@@ -432,26 +432,53 @@ globalThis.AtriumPolygonPour=(()=>{
     // class. Its orientation is normalized so the start is the lower x (then y).
     // Vertices get dense ids, so edge keys are numbers (no string building).
     function merge(E,K){
-      const OFF=33554432,SPAN=67108864,vmap=new Map(),VX=[],VY=[];
+      const n=E.X1.length,OFF=33554432,SPAN=67108864,vmap=new Map(),VX=[],VY=[];
+      // Only use integer accumulators when even all input signs on one edge
+      // cannot overflow. Custom overlays may supply larger or fractional signs.
+      let compact=Number.isInteger(K)&&K>0&&n*K>=1048576&&Number.isSafeInteger(n*K)&&n<=0x7fffffff;
+      if(compact){
+        const signLimit=Math.floor(0x7fffffff/n);
+        for(let i=0;i<n;i++){
+          const c=E.C[i],s=E.S[i];
+          if(!Number.isInteger(c)||c<0||c>=K||!Number.isInteger(s)||Math.abs(s)>signLimit){compact=false;break;}
+        }
+      }
+      const rowOf=compact?new Int32Array(n):null;
       const vid=(x,y)=>{const k=(x+OFF)*SPAN+(y+OFF);let v=vmap.get(k);if(v===undefined){v=VX.length;vmap.set(k,v);VX.push(x);VY.push(y);}return v;};
-      const emap=new Map(),A=[],B=[],T=[],D=[];
-      for(let i=0;i<E.X1.length;i++){
+      const emap=new Map(),A=[],B=[],T=[];
+      let D=[];
+      for(let i=0;i<n;i++){
         let ax=E.X1[i],ay=E.Y1[i],bx=E.X2[i],by=E.Y2[i],s=E.S[i];
-        if(ax>bx||(ax===bx&&ay>by)){let t=ax;ax=bx;bx=t;t=ay;ay=by;by=t;s=-s;}
+        const reverse=ax>bx||(ax===bx&&ay>by);
+        if(reverse){let t=ax;ax=bx;bx=t;t=ay;ay=by;by=t;s=-s;}
         const a=vid(ax,ay),b=vid(bx,by),key=a*SPAN+b;
         let k=emap.get(key);
-        if(k===undefined){k=A.length;emap.set(key,k);A.push(a);B.push(b);T.push(E.T[i]);for(let c=0;c<K;c++)D.push(0);}
-        else if(T[k]!==E.T[i])T[k]=-1;
-        D[k*K+E.C[i]]+=s;
+        if(k===undefined){
+          k=A.length;emap.set(key,k);A.push(a);B.push(b);T.push(E.T[i]);
+          if(!rowOf)for(let c=0;c<K;c++)D.push(0);
+        }else if(T[k]!==E.T[i])T[k]=-1;
+        if(rowOf)rowOf[i]=reverse?~k:k;
+        else D[k*K+E.C[i]]+=s;
       }
-      let m=0;const keep=[];
-      for(let k=0;k<A.length;k++){let any=false;for(let c=0;c<K;c++)if(D[k*K+c]){any=true;break;}if(any){keep.push(k);m++;}}
-      const out={X1:new Int32Array(m),Y1:new Int32Array(m),X2:new Int32Array(m),Y2:new Int32Array(m),A:new Int32Array(m),B:new Int32Array(m),T:new Int32Array(m),D:new Int32Array(m*K),K,
+      // Allocate winding storage for the actual number of distinct edges.
+      // The same scratch indexes are then reused to retain the live row order.
+      if(rowOf){
+        D=new Int32Array(A.length*K);
+        for(let i=0;i<n;i++){
+          const k=rowOf[i],s=E.S[i];
+          if(k<0)D[(~k)*K+E.C[i]]-=s;
+          else D[k*K+E.C[i]]+=s;
+        }
+      }
+      let m=0;const keep=rowOf||[];
+      for(let k=0;k<A.length;k++){let any=false;for(let c=0;c<K;c++)if(D[k*K+c]){any=true;break;}if(any)keep[m++]=k;}
+      const finalD=rowOf&&m===A.length?D:new Int32Array(m*K);
+      const out={X1:new Int32Array(m),Y1:new Int32Array(m),X2:new Int32Array(m),Y2:new Int32Array(m),A:new Int32Array(m),B:new Int32Array(m),T:new Int32Array(m),D:finalD,K,
         VX:Int32Array.from(VX),VY:Int32Array.from(VY)};
-      keep.forEach((k,e)=>{
-        const a=A[k],b=B[k];out.A[e]=a;out.B[e]=b;out.X1[e]=VX[a];out.Y1[e]=VY[a];out.X2[e]=VX[b];out.Y2[e]=VY[b];out.T[e]=T[k];
-        for(let c=0;c<K;c++)out.D[e*K+c]=D[k*K+c];
-      });
+      for(let e=0;e<m;e++){
+        const k=keep[e],a=A[k],b=B[k];out.A[e]=a;out.B[e]=b;out.X1[e]=VX[a];out.Y1[e]=VY[a];out.X2[e]=VX[b];out.Y2[e]=VY[b];out.T[e]=T[k];
+        if(finalD!==D)for(let c=0;c<K;c++)finalD[e*K+c]=D[k*K+c];
+      }
       return out;
     }
     // Winding numbers by an upward ray from an edge midpoint, using doubled
