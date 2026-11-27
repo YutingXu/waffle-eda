@@ -311,6 +311,8 @@ globalThis.AtriumPolygonPour=(()=>{
         }
         data[k]=x;data[k+1]=y;data[k+2]=heads[e];heads[e]=id+1;
       }))return E;
+      // Zero terminates each chain of one-based Uint32 links.
+      if(hits>0xffffffff)throw new RangeError("Too many polygon intersections.");
       const writer=edgeWriter(n+hits),nd=new Uint8Array(n+hits);
       let written=0;
       for(let i=0;i<n;i++){
