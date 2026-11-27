@@ -170,18 +170,18 @@ globalThis.AtriumPolygonPour=(()=>{
       }
       const W=maxX-minX+1,H=maxY-minY+1,lo=Math.max(W/2048,H/2048);
       let cs=Math.max(1,Math.sqrt(W*H/n)*1.5);cs=Math.max(cs,W/2048,H/2048);
-      let cols,rows,cells,cellCount,edgeStart;
+      let cols,rows,cells,cellCount;
       function visit(i,fn){
         const x1=X1[i],y1=Y1[i],x2=X2[i],y2=Y2[i];
         const lx=x1<x2?x1:x2,hx=x1<x2?x2:x1,ly=y1<y2?y1:y2,hy=y1<y2?y2:y1;
         const c0=Math.floor((lx-minX)/cs),c1=Math.floor((hx-minX)/cs),r0=Math.floor((ly-minY)/cs),r1=Math.floor((hy-minY)/cs);
-        if(c0===c1||r0===r1){for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++)fn(r*cols+c);return;}
+        if(c0===c1||r0===r1){for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++)if(fn(r*cols+c))return true;return;}
         const slope=(y2-y1)/(x2-x1);
         for(let c=c0;c<=c1;c++){
           const xa=Math.max(lx,minX+c*cs),xb=Math.min(hx,minX+(c+1)*cs);
           const ya=y1+(xa-x1)*slope,yb=y1+(xb-x1)*slope;
           const ra=Math.max(r0,Math.floor(((ya<yb?ya:yb)-1-minY)/cs)),rb=Math.min(r1,Math.floor(((ya<yb?yb:ya)+1-minY)/cs));
-          for(let r=ra;r<=rb;r++)fn(r*cols+c);
+          for(let r=ra;r<=rb;r++)if(fn(r*cols+c))return true;
         }
       }
       // The candidate loop costs about the sum over cells of their item count squared. Where
@@ -191,15 +191,15 @@ globalThis.AtriumPolygonPour=(()=>{
       let work=0;
       for(;;){
         cols=Math.floor(W/cs)+1;rows=Math.floor(H/cs)+1;cells=cols*rows;
-        cellCount=new Int32Array(cells+1);edgeStart=new Int32Array(n+1);
-        for(let i=0;i<n;i++){let k=0;visit(i,c=>{cellCount[c+1]++;k++;});edgeStart[i+1]=edgeStart[i]+k;}
+        cellCount=new Int32Array(cells+1);
+        for(let i=0;i<n;i++)visit(i,c=>{cellCount[c+1]++;});
         work=0;for(let c=1;c<=cells;c++)work+=cellCount[c]*cellCount[c];
         if(work<=48*n+1048576||cs<=lo)break;
         cs=Math.max(lo,cs/4);
       }
       for(let c=0;c<cells;c++)cellCount[c+1]+=cellCount[c];
-      const cellItems=new Int32Array(cellCount[cells]),fill=cellCount.slice(0,cells),edgeCells=new Int32Array(edgeStart[n]);
-      for(let i=0;i<n;i++){let k=edgeStart[i];visit(i,c=>{cellItems[fill[c]++]=i;edgeCells[k++]=c;});}
+      const cellItems=new Int32Array(cellCount[cells]),fill=cellCount.slice(0,cells);
+      for(let i=0;i<n;i++)visit(i,c=>{cellItems[fill[c]++]=i;});
       // Sub-grids: a cell of m > 256 items gets ceil(sqrt(m/4)) (at most 256) cells a side; an edge
       // visits the sub-cells its part in the cell crosses (clamped: a superset), as above.
       const subOf=new Int32Array(work>48*n+1048576?cells:0).fill(-1),subs=[];
@@ -252,15 +252,15 @@ globalThis.AtriumPolygonPour=(()=>{
               (d3===0&&strictlyOn(cx,cy,dx,dy,ax,ay)&&add(j,ax,ay))||
               (d4===0&&strictlyOn(cx,cy,dx,dy,bx,by)&&add(j,bx,by));
         };
-        for(let k=edgeStart[i];k<edgeStart[i+1];k++){
-          const cell=edgeCells[k],sb=subs.length?subOf[cell]:-1;
+        if(visit(i,cell=>{
+          const sb=subs.length?subOf[cell]:-1;
           if(sb<0){for(let q=cellCount[cell];q<cellCount[cell+1];q++)if(test(cellItems[q]))return true;}
           else{
             const g=subs[sb];let stop=false;
             visitSub(i,g,c=>{for(let q=g.start[c];!stop&&q<g.start[c+1];q++)stop=test(g.items[q]);});
             if(stop)return true;
           }
-        }
+        }))return true;
       }
       return found;
     }
