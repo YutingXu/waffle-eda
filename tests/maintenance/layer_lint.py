@@ -29,26 +29,32 @@ RESIZE_EXEMPT = {".window-resize-edge", ".dv-handle", ".cm-grip"}
 DECORATIONS = [("schematic/naming.js", "nm-ghost", "ghost"), ("pcb/pin-swap.js", "ui-popover pin-swap-hint", "chip"),
                ("pcb/timing-vision.js", "timing-hud", "hud"), ("schematic/connection-preview.js", "sheet-connection-flash", "node"),
                ("notebook/rich-text-editor.js", "rn-editor", r"s\.(?:root|tools|list)"), ("ui/overlay-scroll.js", "ui-scroll-thumb", "t")]
-# Canvas tools that capture the pointer themselves, each with the code that ends its drag however the
-# capture ends. Handles (splitters, sashes, grips, title bars, dividers) use AtriumPointerDrag.follow.
+# Canvas tools that capture the pointer themselves. Each capture site is named by the element it captures
+# on (the expression before .setPointerCapture), with the code that ends that drag however its capture
+# ends. Any other site, in these files or elsewhere, is a handle and drags through AtriumPointerDrag.follow
+# (splitters, sashes, grips, title bars, dividers): a sash added beside a listed canvas fails.
+DOC_LOST = ("the document's lostpointercapture cancels it", r'document\.addEventListener\("lostpointercapture"')
+WINDOW_UP = ("the window hears the release wherever it lands", r'window\.addEventListener\("pointerup", (?:onPointerUp|onUp), true\)')
+CANCEL_OR_LOST = r'for \(const type of \["pointercancel", "lostpointercapture"\]\) {0}\.addEventListener\(type'
 CAPTURE_TOOLS = {
-    "formats/drawing.js": ("the document's lostpointercapture cancels it", r'document\.addEventListener\("lostpointercapture"'),
-    "pcb/panel-ui.js": ("the document's lostpointercapture cancels it", r'document\.addEventListener\("lostpointercapture"'),
-    "canvas/canvas-input.js": ("a lost capture ends the contact", r'lostpointercapture'),
-    "canvas/view3d.js": ("release, cancel and lost capture end it", r'\["pointerup", "pointercancel", "lostpointercapture"\]'),
-    "editor/editor.js": ("a lost capture cancels the canvas contact", r'addEventListener\("lostpointercapture",cancelContact\)'),
-    "library/footprint-editor.js": ("a lost capture cancels it", r'\["pointercancel", "lostpointercapture"\]'),
-    "library/symbol-editor.js": ("a lost capture cancels it", r'\["pointercancel", "lostpointercapture"\]'),
-    "library/library-panel.js": ("a lost capture ends the pan", r'\["pointercancel", "lostpointercapture"\]'),
-    "extension-host/extensions.js": ("a lost capture drops the zoom band", r'\["pointercancel", "lostpointercapture"\]'),
-    "notebook/notebook-image-ui.js": ("a lost capture cancels the crop", r'onlostpointercapture'),
-    "history/diff-view.js": ("a lost capture ends the pan", r'addEventListener\("lostpointercapture", end\)'),
-    "pcb/pcb-draw.js": ("the window hears the release wherever it lands", r'window\.addEventListener\("pointerup", onPointerUp, true\)'),
-    "pcb/rooms.js": ("the window hears the release wherever it lands", r'window\.addEventListener\("pointerup", onUp, true\)'),
-    "history/review-annotate.js": ("the window hears the release wherever it lands", r'addEventListener\("pointerup", onUp, true\)'),
-    "editor/lasso.js": ("the window hears the release and the cancel", r'window\.addEventListener\("pointercancel"'),
+    "formats/drawing.js": {"H.canvas()": DOC_LOST},
+    "pcb/panel-ui.js": {"H.canvas()": DOC_LOST},
+    "canvas/canvas-input.js": {"s.pane.canvas": ("a lost capture ends the contact", r'lost=e\.type==="pointercancel"\|\|e\.type==="lostpointercapture"')},
+    "canvas/view3d.js": {"canvas": ("release, cancel and lost capture end it", r'\["pointerup", "pointercancel", "lostpointercapture"\]\) canvas\.addEventListener\(type, end\)')},
+    "editor/editor.js": {name: ("a lost capture cancels the canvas contact", r'c\.addEventListener\("lostpointercapture",cancelContact\)') for name in ("canvas", "p.canvas")},
+    "library/footprint-editor.js": {"canvas": ("a lost capture cancels the move or marquee", CANCEL_OR_LOST.format("canvas"))},
+    "library/symbol-editor.js": {"canvas": ("a lost capture cancels the move or marquee", CANCEL_OR_LOST.format("canvas"))},
+    "library/library-panel.js": {"canvas": ("a lost capture ends the pan", CANCEL_OR_LOST.format("canvas"))},
+    "extension-host/extensions.js": {"svg": ("a lost capture drops the zoom band", CANCEL_OR_LOST.format("svg"))},
+    "notebook/notebook-image-ui.js": {"overlay": ("a lost capture cancels the crop", r'overlay\.onlostpointercapture=')},
+    "history/diff-view.js": {"c": ("a lost capture ends the pan", r'c\.addEventListener\("lostpointercapture", end\)')},
+    "pcb/pcb-draw.js": {"H.canvas()": WINDOW_UP},
+    "pcb/rooms.js": {"H.canvas()": WINDOW_UP},
+    "history/review-annotate.js": {"pane.canvas": ("the window hears the release wherever it lands", r'addEventListener\("pointerup", onUp, true\)')},
+    "editor/lasso.js": {"pane.canvas": ("the window hears the release and the cancel", r'window\.addEventListener\("pointercancel"')},
 }
-CAPTURE = re.compile(r"\.setPointerCapture\b")
+# The captured element: a name with property steps and calls, not preceded by another name or a dot.
+CAPTURE = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\(\))*)\??\.setPointerCapture\b")
 RESIZE_CURSOR = re.compile(r"\b(?:col|row|ew|ns)-resize\b")
 HANDLES_RULE = re.compile(r":is\(([^)]*\.ui-splitter[^)]*)\):is\(:hover")
 
@@ -114,14 +120,16 @@ def check(root, app):
         if rel.startswith(("vendor/", "extensions/packages/")) or rel == "ui/pointer-drag.js":
             continue
         source = file.read_text(encoding="utf8")
-        if not CAPTURE.search(source) or source.startswith("// Generated by"):  # bundles repeat their sources
+        if source.startswith("// Generated by"):  # bundles repeat their sources
             continue
-        tool = CAPTURE_TOOLS.get(rel)
-        if not tool:
-            line = source[:CAPTURE.search(source).start()].count("\n") + 1
-            problems.append(f"app/{rel}:{line}: a pointer drag captures its pointer itself; use AtriumPointerDrag.follow (ui/pointer-drag.js) so it ends however its capture ends")
-        elif not re.search(tool[1], source):
-            problems.append(f"app/{rel}: its canvas tool captures the pointer and must end however the capture ends ({tool[0]})")
+        tools = CAPTURE_TOOLS.get(rel, {})
+        for match in CAPTURE.finditer(source):
+            line = source[:match.start()].count("\n") + 1
+            tool = tools.get(match[1])
+            if not tool:
+                problems.append(f"app/{rel}:{line}: {match[1]} captures its pointer itself; use AtriumPointerDrag.follow (ui/pointer-drag.js) so the drag ends however its capture ends")
+            elif not re.search(tool[1], source):
+                problems.append(f"app/{rel}:{line}: the canvas tool capturing on {match[1]} must end however the capture ends ({tool[0]})")
     return problems
 
 
@@ -141,6 +149,19 @@ def self_test():
             assert unexpected not in found, (unexpected, found)
         (app / "grip.js").write_text("g.setPointerCapture(e.pointerId);\n")
         (app / "ok.js").write_text("AtriumPointerDrag.follow(g, e, {move});\n")
+        # A listed canvas tool passes; a handle beside it that captures itself does not (the swipe
+        # divider reverted to a pointerup-only drag), nor does the tool once its ending code goes.
+        (app / "history").mkdir()
+        pan = ('try { c.setPointerCapture?.(e.pointerId); } catch {}\n'
+               'c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end); c.addEventListener("lostpointercapture", end);\n')
+        swipe = ('h.addEventListener("pointerdown", e => { e.preventDefault(); h.setPointerCapture?.(e.pointerId);\n'
+                 '  const done = () => { h.removeEventListener("pointerup", done); }; h.addEventListener("pointerup", done); });\n')
+        (app / "history/diff-view.js").write_text(pan + swipe)
         found = "\n".join(check(Path(tmp), app))
-        assert "app/grip.js:1: a pointer drag captures" in found, found
+        assert "app/grip.js:1: g captures" in found, found
         assert "ok.js" not in found, found
+        assert "app/history/diff-view.js:3: h captures its pointer itself" in found, found
+        assert "diff-view.js:1:" not in found, found
+        (app / "history/diff-view.js").write_text(pan.replace(' c.addEventListener("lostpointercapture", end);', ""))
+        found = "\n".join(check(Path(tmp), app))
+        assert "app/history/diff-view.js:1: the canvas tool capturing on c must end" in found, found
