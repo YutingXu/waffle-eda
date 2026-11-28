@@ -128,7 +128,10 @@ def run_once():
             if prof and kind.startswith("ed") and edge == "end": dump(kind, call("Profiler.stop")["result"]["profile"])
             c = cpu()
             if prof and kind.startswith("ed") and edge == "start": call("Profiler.start")
-            if edge == "start": cpuAt[kind] = c
+            if edge == "start":
+                cpuAt[kind] = c
+                # An edit window: the probe dispatches the edit only once this sample is taken.
+                if kind.startswith("ed"): call("Runtime.evaluate", expression="window.__schAck=%s" % json.dumps(tag))
             elif kind in cpuAt:
                 a = cpuAt.pop(kind); wall = max(1e-6, c["t"] - a["t"])
                 windows.setdefault(kind, []).append({"wallS": round(wall, 3), "cpuMs": round((c["task"] - a["task"]) * 1000, 1), "cpuPct": round(100 * (c["task"] - a["task"]) / wall, 2)})

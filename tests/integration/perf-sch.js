@@ -24,6 +24,16 @@ async function schProbe(options) {
   const realTimeout = window.setTimeout.bind(window);
   const wait = ms => new Promise(r => realTimeout(r, ms));
   const mark = tag => {try {options.mark?.(tag);} catch {}};
+  // An edit's measurement starts before the edit is dispatched: the driver takes its CPU sample at the
+  // start mark (it answers window.__schAck = tag), and the edit then runs in a task of its own, so its
+  // own synchronous work is in the window's CPU and in the long tasks counted from `t`.
+  const markStart = async tag => {
+    mark(tag);
+    if (!options.mark) return;
+    const until = performance.now() + 3000;
+    while (window.__schAck !== tag && performance.now() < until) await new Promise(r => realTimeout(r, 1));
+  };
+  const dispatch = fn => new Promise(r => realTimeout(() => r(fn()), 0));
   HTMLCanvasElement.prototype.setPointerCapture = function() {}; HTMLCanvasElement.prototype.releasePointerCapture = function() {};
   const refreshHz = await new Promise(done => {const t = []; const tick = ts => {t.push(ts); if (t.length < 31) requestAnimationFrame(tick); else {
     const d = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b); done(+(1000 / d[d.length >> 1]).toFixed(1));}}; requestAnimationFrame(tick); realTimeout(() => done(null), 2000);});
@@ -131,8 +141,8 @@ async function schProbe(options) {
     metrics.openQuietAfterMs = Math.round(open.ms + metrics.openMs); checks.openSettleWakeups = {total: open.total, top: open.top};
     let w = await quietWindow(); metrics.idleWakeupsPerSec = w.perSec; checks.idleWakeups = w.wakes;
     const tr = d.items.find(i => i.kind === "track" && i.points[0][0] > 100);
-    mark("edit-start");
-    metrics.editFrame = frame(() => H().edit(() => { tr.points[1] = [tr.points[1][0], tr.points[1][1] - .2]; }, "probe", [tr]));
+    await markStart("edit-start");
+    metrics.editFrame = await dispatch(() => frame(() => H().edit(() => { tr.points[1] = [tr.points[1][0], tr.points[1][1] - .2]; }, "probe", [tr])));
     const after = await untilQuiet({armed: true}); mark("edit-end");
     metrics.lastEditQuietAfterMs = after.ms; checks.lastEditSettleWakeups = {total: after.total, top: after.top};
     w = await quietWindow(); metrics.idleWakeupsAfterPerSec = w.perSec; checks.idleWakeupsAfter = w.wakes;
@@ -162,10 +172,10 @@ async function schProbe(options) {
       const autosaved = () => {const s = globalThis.AtriumAutosave?.stats?.() || {}; return {saves: s.saves || 0, written: s.written || 0, at: s.at || 0};};
       const undoBytes = () => globalThis.AtriumUndoStore?.stats?.()?.bytes ?? null;
       for (const [name, run] of series) {
-        const k = rows.length, t = performance.now(), a0 = autosaved(), u0 = undoBytes(), l0 = AtriumPolygonPour?.live?.last;
+        const k = rows.length, a0 = autosaved(), u0 = undoBytes(), l0 = AtriumPolygonPour?.live?.last;
+        await markStart("ed" + k + "-start");
         rafTime.ms = rafTime.max = 0;
-        mark("ed" + k + "-start");
-        const f = frame(run);
+        const t = performance.now(), f = await dispatch(() => frame(run));
         const q = await untilQuiet({armed: true});
         // Autosave waits for its debounce: let it write before the next edit (not counted as quiet time).
         if (globalThis.AtriumAutosave?.stats?.().pending) {const until = performance.now() + 8000; while (globalThis.AtriumAutosave.stats().pending && performance.now() < until) await wait(100); await idleFor(1500);}
@@ -367,9 +377,9 @@ async function schProbe(options) {
     const samples = [], after = [];
     for (let k = 0; k < 5; k++) {
       await settle(1200);
-      mark("edit-start");
+      await markStart("edit-start");
       const t = performance.now();
-      samples.push(frame(() => H().edit(() => {part.y += 2.54 * (k % 2 ? -1 : 1);}, "probe nudge", [part])));   // with its touched set
+      samples.push(await dispatch(() => frame(() => H().edit(() => {part.y += 2.54 * (k % 2 ? -1 : 1);}, "probe nudge", [part]))));   // with its touched set
       await settle(2500);
       mark("edit-end");
       after.push(longIn(t, performance.now()));
