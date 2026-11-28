@@ -89,9 +89,15 @@ function assertNewInstance(copy, source) {
   }
   check(paste(project, board, originals, [20, 20]), "GND");
   check(place(project, board, block, [40, 40]), "B1/GND");
+  const afterFirst = project.library.length;
   check(place(project, board, block, [60, 60]), "B2/GND");
   assert.equal(new Set(board.items.map(item => item.id)).size, board.items.length);
-  assert.equal(project.library.length, 1);
+  // The older block's definition is an earlier import's: it lacks the footprint's library identity
+  // ("Test:R", source.entry) that the KiCad import now keeps, so it is added once beside the board's
+  // own definition, and placing the block again reuses it.
+  assert.equal(defsOf(project).get(part.def).source?.entry, "Test:R");
+  assert.equal(afterFirst, 2);
+  assert.equal(project.library.length, 2);
   assert.deepEqual(originals.map(item => sourceValue(project, item)), before);
 
   const foreign = A.project("Foreign"), foreignBoard = foreign.documents[1];

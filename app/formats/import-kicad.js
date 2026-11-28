@@ -343,8 +343,9 @@ globalThis.AtriumKiCadImport = (() => {
     const normalized=restoreRuleOrigins(R.normalize(set),set.list);
     for(const rule of normalized.list)if(R.kit.allScope(rule.scope)&&!rule.id.startsWith("KiCadViaClass-"))
       rule.origin={kind:"default",key:rule.id};
-    // A KiCad class track width is the width new tracks get: the width rule's preferred value.
-    for(const rule of normalized.list)if(rule.type==="width"&&rule.preferred==null&&rule.min>0)rule.preferred=rule.min;
+    // A KiCad class track width is the width new tracks get: the width rule's preferred value. Only a
+    // width the source gave: the board-wide rule keeps the importer's stock default untouched.
+    for(const rule of normalized.list)if(rule.type==="width"&&rule.preferred==null&&rule.min>0&&(!R.kit.allScope(rule.scope)||defaults?.trackWidth>0))rule.preferred=rule.min;
     F().setClassRules(doc,defaults,overrides,audit,normalized);
     applyBoardExpansions(doc,boardExpansions.get(doc));
   }
