@@ -304,6 +304,11 @@ globalThis.AtriumPCBPatch = (() => {
       seen.add(key);
       // The lock is the source's own: neither adapter rewrites it.
       if((edit.before.locked===true)!==(edit.after?.locked===true))fail(key,(edit.after?.locked===true?"Locking":"Unlocking")+" a source object requires editing in Altium.");
+      // Union membership too (the union words, UNIONINDEX and UnionNames): a union made, broken or changed is refused.
+      {
+        const was=edit.before.unionId??null,now=edit.after?.unionId??null;
+        if(was!==now)fail(key,(was==null?"Adding a source object to a union":now==null?"Removing a source object from its union":"Moving a source object to another union")+" requires editing in Altium.");
+      }
       if(edit.before.kind==="part")partEdits.push(edit);else copperEdits.push(edit);
     }
     const copper=standalone(streams,copperEdits);
