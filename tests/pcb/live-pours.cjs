@@ -358,6 +358,7 @@ async function fadeHold() {
   globalThis.AtriumCanvasFast={lastBoardMs:()=>2};
   last=patchRegion();H.edit(()=>{v.x+=.3;});await arrival(last);
   assert.equal(fades.length,1,"a fast board cross-fades");
+  assert.equal(fades[0].fromInput,true,"the first frame can show the time elapsed since the patch arrived");
   assert.equal(patched(H.doc()),true,"the fading patch is drawn");
   await settleFrames();
   console.log("pour-fade-hold: slow boards hold new patches one frame, earlier patches stay, fast boards fade");

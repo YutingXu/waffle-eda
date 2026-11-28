@@ -6306,7 +6306,7 @@ globalThis.AtriumPolygonPour=(()=>{
       return;
     }
     const ps=[];for(const id in out){const pt=tiles.patches.get(id);if(pt){pt.alpha=0;ps.push(pt);}}
-    tiles.fade=M.animate({duration:"fast",ease:"decelerate",step:a=>{for(const pt of ps)pt.alpha=a;tiles.version++;live.host?.redraw?.();},done:()=>{for(const pt of tiles.patches.values())pt.alpha=1;}});
+    tiles.fade=M.animate({duration:"fast",ease:"decelerate",fromInput:true,step:a=>{for(const pt of ps)pt.alpha=a;tiles.version++;live.host?.redraw?.();},done:()=>{for(const pt of tiles.patches.values())pt.alpha=1;}});
   }
   // Patches are held back until the next animation frame. Frame callbacks run in the order asked: a
   // board frame already requested (the edit's or the undo's own) draws first without them and this one
