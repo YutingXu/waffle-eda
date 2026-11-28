@@ -701,8 +701,10 @@ globalThis.AtriumPCBPatch = (() => {
   // Indexes into a stream that lost records: drop what named a removed record, renumber the rest.
   function renumber(streams,replacements,section,map,gone){
     const name=objectNames[section],current=path=>replacements.get(path)||streams.get(path);
-    for(const [path,fields] of [["extendedprimitiveinformation/data",[["PRIMITIVEOBJECTID","PRIMITIVEINDEX"]]],
-        ["waivedviolations/data",[["PRIM1KIND","PRIM1INDEX"],["PRIM2KIND","PRIM2INDEX"]]]]){
+    /** @type {[string, [string, string][]][]} */
+    const named=[["extendedprimitiveinformation/data",[["PRIMITIVEOBJECTID","PRIMITIVEINDEX"]]],
+      ["waivedviolations/data",[["PRIM1KIND","PRIM1INDEX"],["PRIM2KIND","PRIM2INDEX"]]]];
+    for(const [path,fields] of named){
       const bytes=current(path);
       if(!bytes?.length)continue;
       const rows=propBlocks(bytes,path),keep=[];let touched=false;
@@ -757,7 +759,9 @@ globalThis.AtriumPCBPatch = (() => {
     const result=standalone(streams,copperEdits);
     result.appended=new Map();result.renamed=new Map();
     // Routing goes last: it appends to and removes from streams the edits above have already patched.
-    for(const [run,list] of [[polygonLocks,polygonEdits],[placements,partEdits],[combined=>pourFill(combined,context),null],[combined=>routing(combined,context,streams),null]]){
+    /** @type {[(streams: Map<string, Uint8Array>, edits: any) => any, any][]} */
+    const steps=[[polygonLocks,polygonEdits],[placements,partEdits],[combined=>pourFill(combined,context),null],[combined=>routing(combined,context,streams),null]];
+    for(const [run,list] of steps){
       if(list&&!list.length)continue;
       // A stream can contain both owned artwork and an independently edited track.
       const combined=new Map(streams);for(const [path,bytes] of result.replacements)combined.set(path,bytes);
