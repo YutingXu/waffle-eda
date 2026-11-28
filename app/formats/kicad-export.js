@@ -361,9 +361,25 @@ globalThis.AtriumKiCad = (() => {
     })();
     const ring=pts=>"(pts "+pts.map(p=>"(xy "+point(p)+")").join(" ")+")";
     const MAX_FILL_POINTS=400000;let fillPoints=0;
+    // A pour region keeps its true arcs as runs over sparse vertices (pcb-pours.js contourEdges), and the
+    // Gerber plots them as arcs. A filled_polygon holds points only, so each arc is written as chords within
+    // half a micrometre of it (the pour engine allows a track arc's chords 1 um, TRACK_CHORD_ERROR).
+    const FILL_CHORD=.0005,curves=globalThis.AtriumGeometryCurves;
+    // A ring whose arcs cannot be followed (the curve engine's point budget, or any other refusal) keeps its stored vertices.
+    const fillRing=(edges,stored,chorded)=>{
+      try{const r=curves.project(edges,FILL_CHORD);if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;}
+      catch{chorded.value=true;return stored;}
+    };
+    const pourName=region=>{const p=doc.items.find(i=>i.id===region.polygon);return p?.name||((p?.net||region.net||"No Net")+" on "+(p?.layer||region.layer||"?"));};
     function storedFill(region){
       try{
-        const rings=AtriumPCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
+        const stored=AtriumPCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
+        let rings=stored;
+        if(region.arcs?.length&&curves){
+          const chorded={value:false};
+          try{rings=AtriumPCBPours.contourEdges(region).map((edges,i)=>fillRing(edges,stored[i],chorded));}catch{rings=stored;chorded.value=true;}
+          if(chorded.value)addNote("The arcs of pour "+pourName(region)+" were saved as the chords between their stored points: along them the saved copper differs from the outputs' by the gap between each chord and its arc.");
+        }
         const one=rings.length===1?rings[0]:fracture(rings);
         if(!one||one.length<3)return null;
         if((fillPoints+=one.length)>MAX_FILL_POINTS){addNote("Stored zone fills beyond "+MAX_FILL_POINTS+" vertices were left out; refill zones in KiCad (Edit › Fill All Zones, B).");return null;}
