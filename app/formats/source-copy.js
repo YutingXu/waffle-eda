@@ -108,15 +108,17 @@ globalThis.AtriumSourceCopy = (() => {
       alignPolygons(base.doc,{...target,items:polygons});
     }
     const definitions = new Map();
-    const items = base.doc.items.map((item,i)=>{
+    const items = base.doc.items.flatMap((item,i)=>{
       // An unlinked import can only propose the existing all-fields, in-order review.
       // No matching decision is committed until the caller explicitly applies its receipt.
       const id = review ? target.items[i].id : bindings.get(sourceKey(item)), after = targetItems.get(id);
+      // Removed routing leaves the projection (no item is bound to its record); the board adapter removes it (pcb-patch.js routing).
+      if (!after && !review && target.kind === "pcb" && /^(?:tracks6|arcs6|vias6)\/data#\d+$/.test(item.sourceRecord || "") && item.sourcePour == null) return [];
       if (!after) throw Error("An Altium source object was added, removed, or has no unique retained record.");
-      if (item.kind !== "part") return {...item,id};
+      if (item.kind !== "part") return [{...item,id}];
       if (definitions.has(item.def) && definitions.get(item.def) !== after.def) throw Error("The source library binding changed.");
       definitions.set(item.def,after.def);
-      return {...item,id,def:after.def};
+      return [{...item,id,def:after.def}];
     });
     if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed.");
     const original = {...base.doc,id:target.id,items};
@@ -209,11 +211,13 @@ globalThis.AtriumSourceCopy = (() => {
     if(identity && Number.isInteger(identity.record) && typeof identity.role==="string")return JSON.stringify([identity.record,identity.role]);
     return null;
   }
+  // Objects a native adapter can append: schematic wiring, and board routing (pcb-patch.js routing).
+  const appendable={schematic:new Set(["wire","junction"]),pcb:new Set(["track","via","graphic"])};
   function index(doc, additions=null) {
     const result=new Map();
     for (const i of doc.items) {
       const key=sourceKey(i);
-      if (!key && additions && !Object.hasOwn(i,"schSource") && !Object.hasOwn(i,"sourceRecord") && (i.kind==="wire"||i.kind==="junction")){
+      if (!key && additions && !Object.hasOwn(i,"schSource") && !Object.hasOwn(i,"sourceRecord") && appendable[doc.kind]?.has(i.kind)){
         additions.push(i);continue;
       }
       if (!key) throw Error("The document contains a new or unlinked "+i.kind+". Added objects require KiCad or Waffle export.");
@@ -356,12 +360,15 @@ globalThis.AtriumSourceCopy = (() => {
     if(!projected || !target || !equal(without(projected,definitionFields),without(target,definitionFields)))
       throw Error("The library definition for "+label+" differs from the source. Restore its source symbol or footprint, or export as KiCad.");
   }
-  function verifyResult(doc,defs,reopened,appended,storedRepours) {
+  // appended: item id -> its new record (a schematic {record, role}, a board record key); renamed: a
+  // board record key -> the key it has in the copy, after records before it were removed.
+  function verifyResult(doc,defs,reopened,appended,storedRepours,renamed) {
     verifyDocument(reopened.doc,doc,storedRepours);
     const keyed=index(reopened.doc);
     if(keyed.size!==doc.items.length)throw Error("Reopening the copy changed the number of projected objects.");
     for(const i of doc.items){
-      const newRecord=appended?.get(i.id),actual=keyed.get(newRecord?sourceKey({schSource:newRecord}):sourceKey(i));
+      const newRecord=appended?.get(i.id),key=sourceKey(i);
+      const actual=keyed.get(typeof newRecord==="string"?newRecord:newRecord?sourceKey({schSource:newRecord}):renamed?.get(key)||key);
       // An object drawn in Waffle acquires the source sheet's wire/junction
       // styling on its first native export. A split wire keeps its own styling.
       const ignored=newRecord && !i.schPaint?new Set([...itemFields,"schPaint"]):itemFields;
@@ -438,8 +445,10 @@ globalThis.AtriumSourceCopy = (() => {
         return {...copy,kind:raw.kind};
       })};
     }
-    const additions=[],current=index(doc,doc.kind==="schematic"?additions:null), edits=[];
-    if(current.size!==before.size)throw Error("Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format.");
+    const additions=[],current=index(doc,additions), edits=[];
+    // A board adapter writes removed routing; anything else removed has no native form.
+    const removals=[...before].filter(([key])=>!current.has(key)).map(([,item])=>item);
+    if(removals.length && doc.kind!=="pcb")throw Error("Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format.");
     for(const [key,after] of current){
       const original=before.get(key);
       if(!original || original.kind!==after.kind)throw Error("A source record was replaced or could not be matched: "+describe(after)+".");
@@ -454,15 +463,16 @@ globalThis.AtriumSourceCopy = (() => {
         edits.push({before:previous,after});
       }
     }
-    const context={beforeDoc:base.doc,afterDoc:doc,beforeDefs:base.defs,afterDefs:currentDefs,additions};
+    const context={beforeDoc:base.doc,afterDoc:doc,beforeDefs:base.defs,afterDefs:currentDefs,additions,removals};
     const adapter=doc.kind==="pcb"?AtriumPCBPatch:AtriumSchPatch;
-    const plan=edits.length||additions.length?adapter.plan(base.streams,edits,context):{replacements:new Map(),changes:[],records:[]};
+    const written=edits.length||additions.length||removals.length;
+    const plan=written?adapter.plan(base.streams,edits,context):{replacements:new Map(),changes:[],records:[]};
     // An authored polygon edit can invalidate its fill as well. Report the edit
     // that the source adapter cannot represent before its derived copper mismatch.
     verifyDocument(base.doc,doc,storedRepours);
     const bytes=base.file.write(plan.replacements);
-    if(edits.length||additions.length){
-      verifyResult(doc,currentDefs,readSource(fileName,doc,bytes),plan.appended,storedRepours);
+    if(written){
+      verifyResult(doc,currentDefs,readSource(fileName,doc,bytes),plan.appended,storedRepours,plan.renamed);
       if(doc.kind==="pcb")diagnostics.push("Altium’s stored pours, connectivity cache and violation records are retained. Repour and rerun DRC in Altium after opening the copy.");
     }
     if(doc.kind==="pcb")diagnostics.push("Waffle’s active rule overrides stay in the project. The copy retains the original Altium rule records.");

@@ -267,6 +267,60 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     assert.throws(()=>prepare(persisted(older),bytes),error=>error.message===via.sourceRecord+" \u2014 Locking a source object requires editing in Altium.");
   }
 
+  // Routing: a new track or via is a copy of a free source record with the same other fields, appended to
+  // its stream; a removed one leaves it, and the records after it move down. The stream's count follows.
+  {
+    const count=(b,key)=>Buffer.from(AtriumIO.streams(b).get(key+"/header")).readUInt32LE(0);
+    const routed=clone(pristine),doc=routed.documents[0];
+    const track=doc.items.find(i=>i.kind==="track"&&i.layer==="Top"&&!i.sourcePour&&!i.locked);
+    const via=doc.items.find(i=>i.kind==="via"&&!i.locked&&i.sourceRecord!=="vias6/data#0");
+    const net=doc.items.find(i=>i.kind==="via"&&i.net&&i.net!==via.net).net;
+    const newTrack={...clone(track),id:"new-track",points:[[1,-1],[3.54,-1]],width:.3,net};delete newTrack.sourceRecord;
+    const newVia={...clone(via),id:"new-via",x:2,y:-2.5,net};delete newVia.sourceRecord;
+    doc.items.push(newTrack,newVia);
+    const goneTrack=doc.items.findIndex(i=>i.kind==="track"&&!i.sourcePour&&i!==track);
+    const removedTrack=doc.items.splice(goneTrack,1)[0];
+    const removedVia=doc.items.splice(doc.items.findIndex(i=>i.kind==="via"&&i.sourceRecord==="vias6/data#0"),1)[0];
+    assert.ok(goneTrack>=0&&removedTrack.kind==="track"&&removedVia.kind==="via"&&via!==removedVia);
+    const copy=prepare(persisted(routed),bytes);
+    assert.deepEqual(diff(bytes,copy.bytes),["tracks6/data","vias6/data"]);
+    assert.equal(count(copy.bytes,"tracks6"),count(bytes,"tracks6"));
+    assert.equal(count(copy.bytes,"vias6"),count(bytes,"vias6"));
+    const again=imported(name,copy.bytes).documents[0];
+    const close=(a,b)=>Math.abs(a-b)<1.31e-6;
+    const t=again.items.filter(i=>i.kind==="track"&&i.points.every((q,k)=>close(q[0],newTrack.points[k][0])&&close(q[1],newTrack.points[k][1])));
+    assert.equal(t.length,1);assert.equal(t[0].net,net);assert.ok(close(t[0].width,.3));assert.equal(t[0].layer,"Top");
+    assert.ok(again.items.some(i=>i.kind==="via"&&close(i.x,2)&&close(i.y,-2.5)&&i.net===net));
+    assert.ok(!again.items.some(i=>i.kind==="via"&&close(i.x,removedVia.x)&&close(i.y,removedVia.y)));
+    assert.equal(again.items.length,doc.items.length);
+    // Every other source record keeps its bytes: the stream is the original minus one record plus one.
+    const before=Buffer.from(AtriumIO.streams(bytes).get("vias6/data")),after=Buffer.from(AtriumIO.streams(copy.bytes).get("vias6/data"));
+    assert.equal(after.length,before.length);
+    const size=5+321;
+    assert.deepEqual(after.subarray(0,before.length-size),before.subarray(size));
+    // The new via is the source via's record with only its position, net and nothing else changed.
+    const added=after.subarray(before.length-size),at=Number(via.sourceRecord.split("#")[1])*size,template=before.subarray(at,at+size);
+    const differing=[...added].flatMap((v,i)=>v!==template[i]?[i]:[]);
+    assert.ok(differing.every(i=>(i>=5+3&&i<5+5)||(i>=5+13&&i<5+21)),differing.join(","));
+    {
+      const more=clone(pristine);more.documents[0].items.push({...newTrack});
+      const longer=prepare(persisted(more),bytes);
+      assert.deepEqual(diff(bytes,longer.bytes),["tracks6/data","tracks6/header"]);
+      assert.equal(count(longer.bytes,"tracks6"),count(bytes,"tracks6")+1);
+      // Removing it again gives back every original stream (the container's sector layout is the writer's).
+      const back=imported(name,longer.bytes);
+      const k=back.documents[0].items.findIndex(i=>i.kind==="track"&&i.sourceRecord==="tracks6/data#"+count(bytes,"tracks6"));
+      assert.ok(k>=0);back.documents[0].items.splice(k,1);
+      const shorter=prepare(persisted(back),Buffer.from(longer.bytes));
+      assert.deepEqual(diff(bytes,shorter.bytes),[]);
+    }
+    // A new track on a layer no free source track uses has no exact record; a removed pad has no native form.
+    const inner=clone(pristine);inner.documents[0].items.push({...newTrack,layer:"Bottom",keepoutRestrictions:3});
+    assert.throws(()=>prepare(persisted(inner),bytes),/No free source track matches/);
+    const pad=clone(pristine);pad.documents[0].items.splice(pad.documents[0].items.findIndex(i=>i.kind==="pad"),1);
+    assert.throws(()=>prepare(persisted(pad),bytes),/added,? (?:or )?removed/);
+  }
+
   const altered=clone(p);
   altered.documents[0].pcbDrawing.pours[0].subPolygonIndex++;
   assert.throws(()=>prepare(persisted(altered),bytes),/pcbDrawing field changed/);

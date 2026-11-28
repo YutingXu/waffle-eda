@@ -429,6 +429,139 @@ globalThis.AtriumPCBPatch = (() => {
     replacements.set(path,writeProps(source,components));
     return {replacements,records,changes};
   }
+  // ------------------------------------------------------------------ added and removed routing
+  // A new track, arc or via is a copy of a free source record whose every other modelled field equals
+  // the new object's, with its own points, width, net, size and lock written by the edit code above, so
+  // no byte comes from anywhere but the source. It is appended to its stream; a removed record leaves it,
+  // and the records after it, and every index that names them, move down by one.
+  const routed={track:"tracks6",via:"vias6",arc:"arcs6"};
+  const routeFields={tracks6:["points","width","net","locked"],arcs6:["arc","points","width","net","locked"],vias6:["x","y","diameter","drill","net","locked"]};
+  // What references a primitive by its index in a stream, by stream: Altium's object name and record fields.
+  const objectNames={tracks6:"Track",arcs6:"Arc",vias6:"Via"},guidCodes={tracks6:0x1004,arcs6:0x0d01,vias6:0x0f03};
+  // Non-empty streams that name no track, arc or via by index (classes and rules name nets and classes).
+  const indexFree=new Set(("board6|nets6|components6|polygons6|rules6|classes6|signalclasses|differentialpairs6|pads6|texts6|texts|fills6|regions6|" +
+    "shapebasedregions6|componentbodies6|shapebasedcomponentbodies6|boardregions|models|modelsnoembed|textures|fileversioninfo|unionnames|" +
+    "advanced placer options6|design rule checker options6|pin swap options6|padvialibrary|padvialibrarycache|padvialibrarylinks|" +
+    "primitiveparameters|uniqueidprimitiveinformation|widestrings6|embeddedfonts6|lettersgeometry|layerkindmapping|constraintmanager|tracks6|arcs6|vias6|" +
+    "waivedviolations|extendedprimitiveinformation|primitiveguids").split("|"));
+  // The stream a new object belongs in: a via, an arc (copper or not), or a straight copper or drawn track.
+  const kindOf=item=>item.kind==="via"?"vias6":item.arc?.kind==="arc"&&(item.kind==="track"||item.kind==="graphic")?"arcs6":
+    item.kind==="track"||item.kind==="graphic"&&!item.closed&&!item.fill&&item.points?.length===2?"tracks6":null;
+  function routing(streams,context,original=streams){
+    const additions=context.additions||[],removals=context.removals||[];
+    const replacements=new Map(),records=[],changes=[],appended=new Map(),renamed=new Map();
+    if(!additions.length&&!removals.length)return {replacements,records,changes,appended,renamed};
+    const removed=new Map(),added=new Map();
+    for(const item of removals){
+      const m=/^((tracks6|vias6|arcs6)\/data)#(0|[1-9]\d*)$/.exec(item.sourceRecord||"");
+      if(!m||kindOf(item)!==m[2]||item.sourcePour!=null)
+        fail(item.sourceRecord||"PCB","Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format.");
+      if(!removed.has(m[2]))removed.set(m[2],new Set());
+      removed.get(m[2]).add(Number(m[3]));
+    }
+    for(const item of additions){
+      const section=kindOf(item);
+      if(!section)fail("PCB","The document contains a new or unlinked "+item.kind+". Added objects require KiCad or Waffle export.");
+      if(!added.has(section))added.set(section,[]);
+      added.get(section).push(item);
+    }
+    const streamKey=k=>k.split("/")[0];
+    for(const [stream,bytes] of streams)if(/\/data$/.test(stream)&&bytes.length&&!indexFree.has(streamKey(stream))&&!ancillary.has(streamKey(stream))&&!/^t.+viola(?:tion)?/.test(streamKey(stream)))
+      fail(stream,"This stream may name primitives by their index, so tracks, arcs and vias cannot be added or removed here.");
+    if(context.afterDoc?.sourceDrillDrawing&&(added.has("vias6")||removed.has("vias6")))fail("vias6/data","The board's drill drawing lists its vias by index. Add or remove vias in Altium.");
+    const guids=streams.get("primitiveguids/data");
+    const before=context.beforeDoc?.items||[];
+    for(const section of new Set([...removed.keys(),...added.keys()])){
+      const path=section+"/data",type={tracks6:4,arcs6:1,vias6:3}[section],source=streams.get(path)||new Uint8Array(0);
+      const rows=primitiveFrames(source,type,path),gone=removed.get(section)||new Set(),fresh=added.get(section)||[];
+      if(fresh.length&&guids?.length)for(let p=0;p+24<=guids.length;p+=24)if(new DataView(guids.buffer,guids.byteOffset).getUint32(p,true)===guidCodes[section])
+        fail(path,"This board gives every "+objectNames[section].toLowerCase()+" a primitive GUID. Add it in Altium.");
+      for(const index of gone)if(!rows[index])fail(path+"#"+index,"Source record is missing.");
+      // Old index -> new index for the records that stay.
+      const map=new Map();let next=0;
+      rows.forEach((_,i)=>{if(!gone.has(i))map.set(i,next++);});
+      for(const [from,to] of map)if(from!==to)renamed.set(path+"#"+from,path+"#"+to);
+      const pieces=rows.filter((_,i)=>!gone.has(i)).map(r=>source.subarray(r.at,r.end));
+      for(const index of [...gone].sort((a,b)=>a-b)){
+        const item=removals.find(i=>i.sourceRecord===path+"#"+index);
+        records.push(path+"#"+index);changes.push({record:path+"#"+index,field:"Removed "+(item?.kind||section),before:item?.points||[item?.x,item?.y],after:"—"});
+      }
+      for(const item of fresh){
+        const fields=routeFields[section],skip=new Set(["id","sourceRecord",...fields]);
+        const template=before.find(s=>kindOf(s)===section&&s.sourceRecord?.startsWith(path+"#")&&s.sourcePour==null&&
+          same(Object.fromEntries(Object.entries(s).filter(([k])=>!skip.has(k))),Object.fromEntries(Object.entries(item).filter(([k])=>!skip.has(k)))));
+        const unknown=Object.keys(item).filter(k=>!skip.has(k)&&!Object.hasOwn(template||{},k));
+        if(!template||unknown.length)fail(path,"No free source "+objectNames[section].toLowerCase()+" matches the new one's "+(unknown.length?unknown.join(", "):"layer and settings")+", so it cannot be written exactly.");
+        // The template is read from the original file, before any edit of this save.
+        const bytes=original.get(path),row=primitiveFrames(bytes,type,path)[Number(template.sourceRecord.split("#")[1])],geom=row.geom;
+        const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+        if(view.getUint16(geom.start+7,true)!==NONE||view.getUint16(geom.start+5,true)!==NONE||(bytes[geom.start+1]&2)||bytes[geom.start+2]&2)
+          fail(template.sourceRecord,"The matching source record is owned, generated or a keepout.");
+        // Write the new object's own fields over a lone copy of the template, through the edit code.
+        const single=new Map(streams);single.set(path,bytes.slice(row.at,row.end));
+        const key=path+"#0",edit=standalone(single,[{before:{...template,sourceRecord:key},after:{...item,sourceRecord:key}}]);
+        const record=edit.replacements.get(path)||single.get(path),index=pieces.length;
+        pieces.push(record);
+        appended.set(item.id,path+"#"+index);records.push(path+"#"+index);
+        changes.push({record:path+"#"+index,field:"Added "+item.kind,before:"—",after:item.points||[item.x,item.y]});
+      }
+      const joined=new Uint8Array(pieces.reduce((n,p)=>n+p.length,0));let k=0;for(const p of pieces){joined.set(p,k);k+=p.length;}
+      replacements.set(path,joined);
+      const header=streams.get(section+"/header");
+      if(header?.length===4){
+        const out=new Uint8Array(header),v=new DataView(out.buffer);
+        if(v.getUint32(0,true)!==rows.length)fail(section+"/header","The record count differs from the stream.");
+        v.setUint32(0,pieces.length,true);replacements.set(section+"/header",out);
+      }
+      if(gone.size)renumber(streams,replacements,section,map,gone);
+    }
+    return {replacements,records,changes,appended,renamed};
+  }
+  // Indexes into a stream that lost records: drop what named a removed record, renumber the rest.
+  function renumber(streams,replacements,section,map,gone){
+    const name=objectNames[section],current=path=>replacements.get(path)||streams.get(path);
+    for(const [path,fields] of [["extendedprimitiveinformation/data",[["PRIMITIVEOBJECTID","PRIMITIVEINDEX"]]],
+        ["waivedviolations/data",[["PRIM1KIND","PRIM1INDEX"],["PRIM2KIND","PRIM2INDEX"]]]]){
+      const bytes=current(path);
+      if(!bytes?.length)continue;
+      const rows=propBlocks(bytes,path),keep=[];let touched=false;
+      for(const r of rows){
+        let raw=r.raw,drop=false;
+        for(const [kind,index] of fields){
+          if(String(prop(raw,kind,path)||"").toLowerCase()!==name.toLowerCase())continue;
+          const n=Number(prop(raw,index,path));
+          if(!Number.isInteger(n))fail(path,"An index into "+section+" is unreadable.");
+          if(gone.has(n)){drop=true;break;}
+          if(map.get(n)!==n)raw=setProp(raw,index,String(map.get(n)),path);
+        }
+        if(drop){touched=true;continue;}
+        if(raw!==r.raw){r.output=raw;touched=true;}
+        keep.push(r);
+      }
+      if(touched){
+        replacements.set(path,writeProps(bytes,keep));
+        const header=streams.get(path.replace(/\/data$/,"/header"));
+        if(header?.length===4&&rows.length!==keep.length){
+          const out=new Uint8Array(header),v=new DataView(out.buffer);
+          if(v.getUint32(0,true)===rows.length){v.setUint32(0,keep.length,true);replacements.set(path.replace(/\/data$/,"/header"),out);}
+        }
+      }
+    }
+    const guids=current("primitiveguids/data");
+    if(guids?.length){
+      const out=[],v=new DataView(guids.buffer,guids.byteOffset,guids.byteLength);let touched=false;
+      for(let p=0;p+24<=guids.length;p+=24){
+        if(v.getUint32(p,true)!==guidCodes[section]){out.push(guids.slice(p,p+24));continue;}
+        const n=v.getUint32(p+4,true);
+        if(gone.has(n)){touched=true;continue;}
+        const row=guids.slice(p,p+24);
+        if(map.get(n)!==n){new DataView(row.buffer).setUint32(4,map.get(n),true);touched=true;}
+        out.push(row);
+      }
+      if(guids.length%24)fail("primitiveguids/data","Unfamiliar primitive GUID table.");
+      if(touched){const joined=new Uint8Array(out.length*24);out.forEach((r,i)=>joined.set(r,i*24));replacements.set("primitiveguids/data",joined);}
+    }
+  }
   function plan(streams,edits,context={}){
     const partEdits=[],polygonEdits=[],copperEdits=[],seen=new Set();
     for(const edit of edits){
@@ -441,13 +574,17 @@ globalThis.AtriumPCBPatch = (() => {
       if(edit.before.kind==="part")partEdits.push(edit);else if(edit.before.kind==="polygon")polygonEdits.push(edit);else copperEdits.push(edit);
     }
     const result=standalone(streams,copperEdits);
-    for(const [run,list] of [[polygonLocks,polygonEdits],[placements,partEdits]]){
-      if(!list.length)continue;
+    result.appended=new Map();result.renamed=new Map();
+    // Routing goes last: it appends to and removes from streams the edits above have already patched.
+    for(const [run,list] of [[polygonLocks,polygonEdits],[placements,partEdits],[combined=>routing(combined,context,streams),null]]){
+      if(list&&!list.length)continue;
       // A stream can contain both owned artwork and an independently edited track.
       const combined=new Map(streams);for(const [path,bytes] of result.replacements)combined.set(path,bytes);
       const next=run(combined,list);
       for(const [path,bytes] of next.replacements)result.replacements.set(path,bytes);
       result.records.push(...next.records);result.changes.push(...next.changes);
+      for(const [k,v] of next.appended||[])result.appended.set(k,v);
+      for(const [k,v] of next.renamed||[])result.renamed.set(k,v);
     }
     return result;
   }
