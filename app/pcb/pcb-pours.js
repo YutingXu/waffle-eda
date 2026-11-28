@@ -344,9 +344,10 @@ globalThis.AtriumPCBPours=(()=>{
   }
   // One run of a region's bytes (a copy), with its rings' hashes and offsets, and its true arcs. A run is
   // found by id (key: its rings; id: its rings and arcs). Geometry caches key on key.
-  function runOf(bytes,t,run,arcs=null){
+  // shift: where bytes starts within the region's bytes (bytes decoded from part of its text).
+  function runOf(bytes,t,run,arcs=null,shift=0){
     const at=new Uint32Array(run.k1-run.k0+1);for(let k=run.k0;k<=run.k1;k++)at[k-run.k0]=t.at[k]-run.b0;
-    return made({key:run.key,bytes:bytes.slice(run.b0,run.b1),n:run.k1-run.k0,h1:t.h1.slice(run.k0,run.k1),h2:t.h2.slice(run.k0,run.k1),at,arcs});
+    return made({key:run.key,bytes:bytes.slice(run.b0-shift,run.b1-shift),n:run.k1-run.k0,h1:t.h1.slice(run.k0,run.k1),h2:t.h2.slice(run.k0,run.k1),at,arcs});
   }
   function made(run){
     let id=run.key;
@@ -476,7 +477,8 @@ globalThis.AtriumPCBPours=(()=>{
       const x=at.get(id);
       if(!x||x.bytes)return x||null;
       const g0=Math.floor(x.run.b0/3),g1=Math.ceil(x.run.b1/3),bytes=decode(x.region.data.slice(4*g0,4*g1));
-      const run=intern(runOf(bytes,{...x.t,at:x.t.at.map(v=>v-3*g0)},{...x.run,b0:x.run.b0-3*g0,b1:x.run.b1-3*g0},x.arcs));
+      // Only this run's offsets are read (the region's table stays as it is: not translated per run).
+      const run=intern(runOf(bytes,x.t,x.run,x.arcs,3*g0));
       at.set(id,run);return run;
     };
   }

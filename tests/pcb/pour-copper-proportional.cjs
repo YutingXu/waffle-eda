@@ -343,6 +343,37 @@ await test("the Undo budget counts copper held by redo and alternate branches", 
     assert.equal(U.stats().branches, 0, "the alternate branch holding the island is dropped over the budget: " + JSON.stringify(U.stats()));
   } finally { globalThis.AtriumPref = pref; U.reset(); }
 });
+// (j) A region the editor holds as text (opened from a file) is the source of the runs the live worker
+// names without sending (runLookup). Rebuilding a version that moved one hole reads each reused run
+// from the text alone: the work grows with the region, not with the region times its runs. Two sizes,
+// four times apart, must take about four times as long (sixteen would be quadratic).
+await test("runs reused from a region held as text cost what the region does, not its runs times its rings", async () => {
+  if (!engine) return;
+  const build = n => {
+    const side = Math.ceil(Math.sqrt(n)), sq = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
+    const holes = Array.from({length: n}, (_, k) => sq(1 + (k % side) * 1.5, 1 + Math.floor(k / side) * 1.5, .5));
+    const outer = sq(0, 0, side * 1.5 + 2), moved = holes.map((h, k) => k === n >> 1 ? h.map(([x, y]) => [x + .2, y]) : h);
+    const text = C.region([outer, ...holes], "Top", "GND", {polygon: "big", links: []});
+    const after = C.regionLike(null, [outer, ...moved], "Top", "GND", {polygon: "big", links: []});
+    return {text, after};
+  };
+  const cost = n => {
+    const {text, after} = build(n), ids = C.copperRuns(C.copperOf(after)).map(x => x.id);
+    let best = Infinity;
+    for (let k = 0; k < 3; k++) {
+      const lookup = C.runLookup([text]), sent = new Map(C.copperRuns(C.copperOf(after)).filter(x => !lookup(x.id)).map(x => [x.id, C.runRecord(x)]));
+      const fresh = C.runLookup([{...text}]), t0 = performance.now();
+      const back = C.fromRuns(C.fieldsOf(after), ids, sent, fresh);
+      best = Math.min(best, performance.now() - t0);
+      assert.ok(back && C.sameData(back, after), "rebuilt from the text's runs");
+    }
+    return best;
+  };
+  cost(2000);   // warm up
+  const small = cost(7500), large = cost(30000);
+  console.log("  rebuilt from text runs after one hole moved: 7,500 holes " + small.toFixed(1) + " ms, 30,000 holes " + large.toFixed(1) + " ms");
+  assert.ok(large < 8 * Math.max(small, .5), "30,000 holes cost " + large.toFixed(1) + " ms against " + small.toFixed(1) + " ms for 7,500 (quadratic would be about 16 times)");
+});
 // (f) One copper per content: a region made again from the same rings, or rebuilt from its runs as the
 // live worker sends it, holds the copper object the first one holds, so what is cached by copper (the
 // copper digest, tables, paths) is found again; other rings give another copper.
