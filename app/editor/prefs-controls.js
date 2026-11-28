@@ -152,12 +152,13 @@ globalThis.AtriumPrefsControls = (() => {
         box.append(step);
       }
       input.addEventListener("keydown", event => {
-        if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+        if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || input.disabled || input.readOnly) return;
         if (event.key === "Enter") { input.dispatchEvent(new Event("change", {bubbles:true})); return; }
         const direction = {"+":1, "-":-1, ArrowUp:1, ArrowDown:-1}[event.key];
         const operator = event.key === "+" || event.key === "-";
+        const allowsNegative = input.min === "" || Number(input.min) < 0;
         if (!direction || operator && globalThis.AtriumNumericFields?.draft(input) ||
-            event.key === "-" && !input.value && Number(input.min) < 0) return;
+            event.key === "-" && allowsNegative) return;
         event.preventDefault(); stepNumber(input, direction);
       });
       control.prepend(box);

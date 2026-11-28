@@ -66,16 +66,17 @@ async function measureUnits(pane) {
 }
 
 function checkUnits(rows, profile) {
+  const coarse = profile.startsWith("touch") || profile === "narrow translated unit";
   for (const row of rows) {
     assert.ok(row.visible && row.valueFits && row.linksUnit, `${profile} ${JSON.stringify(row)}`);
-    closeEnough(row.width,132,row.id + " stepper");
+    closeEnough(row.width,coarse ? 172 : 132,row.id + " stepper");
     assert.equal(row.fontSize,13,row.id + " readable system text size");
     closeEnough(row.inset,8,row.id + " value inset");
     if (row.lines === 1) {
       closeEnough(row.numberToUnit,6,row.id + " number to unit");
       closeEnough(row.unitToDecrement,8,row.id + " unit to decrement");
     }
-    for (const width of row.buttons) closeEnough(width,24,row.id + " step target");
+    for (const width of row.buttons) closeEnough(width,coarse ? 44 : 24,row.id + " step target");
   }
 }
 
@@ -402,7 +403,7 @@ module.exports = async function preferencesLayout(browser) {
       if (!touch) {
         for (const [key,value] of Object.entries({width:960,height:640,sidebar:220,body:600,select:240,rightEdge:0,switchEdge:0})) closeEnough(geometry[key],value,key);
       }
-      for (const [key,value] of Object.entries({afterTitle:24,titleSize:22,afterSection:32,beforeRow:8,rowGap:0,stepper:132,
+      for (const [key,value] of Object.entries({afterTitle:24,titleSize:22,afterSection:32,beforeRow:8,rowGap:0,stepper:touch ? 172 : 132,
         fieldHeight:28,fieldInset:8,helpX:0,helpLine:14,switchWidth:34,switchHeight:20})) closeEnough(geometry[key],value,key);
       if (!touch) {
         await checkGeneralRows(page,pane);

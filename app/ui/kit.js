@@ -113,6 +113,7 @@ globalThis.AtriumUIKit = (() => {
     row.append(input, el("span", "ui-field-unit", unit));
     return row;
   }
+  let stepperUnits = 0;
   function stepNumeric(input, direction) {
     if (input.disabled || input.readOnly) return;
     const editing = input.type !== "number", N = globalThis.AtriumNumericFields;
@@ -152,13 +153,19 @@ globalThis.AtriumUIKit = (() => {
     if (invalid) input.setAttribute("aria-invalid", "true");
     if (disabled) input.disabled = true;
     if (readOnly) input.readOnly = true;
-    if (onInput) input.addEventListener("input", () => onInput(input.value, input));
+    if (onInput) input.addEventListener("input", () => onInput(input.value, input), true);
     if (onChange) input.addEventListener("change", () => onChange(input.value, input));
     return adoptStepper(input, {unit, label});
   }
   /** Wrap an existing numeric input in .ui-stepper with optional unit and − / + buttons. */
   function adoptStepper(input, {unit, label, boxClass = "", valueClass = "", buttonClass = ""} = {}) {
-    const name = label || input.getAttribute("aria-label") || "";
+    const nativeLabel = () => {
+      const labeled = input.labels?.[0]?.cloneNode(true);
+      if (!labeled) return "";
+      for (const child of labeled.querySelectorAll("input,select,textarea,button,.ui-field-unit")) child.remove();
+      return labeled.textContent.trim();
+    };
+    const name = label || input.getAttribute("aria-label") || nativeLabel();
     const box = el("span", ("ui-stepper " + boxClass).trim());
     const value = el("span", ("ui-stepper-value " + valueClass).trim());
     if (input.parentNode) input.replaceWith(box);
@@ -166,8 +173,9 @@ globalThis.AtriumUIKit = (() => {
     if (unit) {
       const unitNode = typeof unit === "string" ? el("span", "ui-field-unit", unit) : unit;
       unitNode.classList.add("ui-field-unit");
-      if (input.id && !unitNode.id) unitNode.id = input.id + "-unit";
-      if (unitNode.id) input.setAttribute("aria-describedby", [unitNode.id, input.getAttribute("aria-describedby")].filter(Boolean).join(" "));
+      if (!unitNode.id) unitNode.id = input.id ? input.id + "-unit" : "ui-stepper-unit-" + ++stepperUnits;
+      const described = (input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+      if (!described.includes(unitNode.id)) input.setAttribute("aria-describedby", [unitNode.id, ...described].join(" "));
       value.append(unitNode);
     }
     box.append(value);
@@ -182,13 +190,31 @@ globalThis.AtriumUIKit = (() => {
       box.append(b);
       return b;
     });
+    const syncDisabled = () => {
+      const locked = input.disabled || input.readOnly;
+      for (const b of buttons) b.disabled = locked;
+    };
+    for (const prop of ["disabled", "readOnly"]) {
+      const desc = Object.getOwnPropertyDescriptor(globalThis.HTMLInputElement?.prototype || {}, prop);
+      if (desc?.get && desc?.set) {
+        Object.defineProperty(input, prop, {
+          configurable: true,
+          get() { return desc.get.call(this); },
+          set(v) { desc.set.call(this, v); syncDisabled(); }
+        });
+      }
+    }
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(syncDisabled).observe(input, {attributes: true, attributeFilter: ["disabled", "readonly"]});
+    }
     input.addEventListener("keydown", event => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || input.disabled || input.readOnly) return;
       if (event.key === "Enter") { input.dispatchEvent(new Event("change", {bubbles: true})); return; }
       const direction = ({"+": 1, "-": -1, ArrowUp: 1, ArrowDown: -1})[event.key];
       const operator = event.key === "+" || event.key === "-";
+      const allowsNegative = input.min === "" || Number(input.min) < 0;
       if (!direction || operator && globalThis.AtriumNumericFields?.draft?.(input) ||
-        event.key === "-" && !input.value && Number(input.min) < 0) return;
+        event.key === "-" && allowsNegative) return;
       event.preventDefault(); stepNumeric(input, direction);
     });
     return Object.assign(box, {input, decrease: buttons[0], increase: buttons[1]});
