@@ -52,9 +52,10 @@ globalThis.AtriumPlacement = (() => {
     return rest;
   }
   // The definition in `library` that `definition` is: equal content, a descriptive field missing on either side.
+  // Of several, the last, as a block placement has always taken it.
   function matchingDefinition(library, definition) {
     const key = definitionKey(withoutDescription(definition));
-    return library.find(d => definitionKey(withoutDescription(d)) === key && Object.values(DESCRIPTIVE).every(get => {
+    return library.findLast(d => definitionKey(withoutDescription(d)) === key && Object.values(DESCRIPTIVE).every(get => {
       const a = get(d), b = get(definition);
       return a == null || b == null || definitionKey({value:a}) === definitionKey({value:b});
     })) || null;
