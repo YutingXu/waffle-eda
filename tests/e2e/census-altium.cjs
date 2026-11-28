@@ -400,10 +400,11 @@ const WHY = {
   noTexture:"Placement of a texture image on a body that has none (TEXTURE is blank).",
   generated:"An extruded, cylindrical or spherical body has no model file: Altium generates its shape from the outline and heights, which are compared. Its MODEL.CHECKSUM identifies that generated shape.",
   twinMarker:"Marks a record that carries UNICODE__ copies of its text fields; each copy is accounted with the field it copies.",
+  legacyLayer:"The one-byte layer of a record whose V7_LAYER is a mechanical layer above 16, which one byte cannot name. V7_LAYER is compared.",
   emptyMech:"An enabled mechanical layer that no object in the source lies on: its name and switch draw nothing and no output carries it.",
   stackName:"Altium's default name for the master layer stack or its one board substack. A board with one rigid stack has nothing else to tell apart by it.",
   formula:"A formula of Altium's legacy impedance calculator (impedance from width, width from impedance). What it computes is a result; the stack it reads is compared.",
-  drillDrawing:"Drill-drawing symbol settings (the symbol size, symbols from the Drill Manager or by hole size). They style the drill drawing, an output, not the board.",
+  drillDrawing:"The drill-drawing symbol size Board6 keeps for the editor's display; the drill drawing plots the size its output job sets.",
   teardropDialog:"The last settings of Altium's Teardrops dialog. The teardrops it made are primitives on the board and are compared as such.",
   padViaLibrary:"The board's link to Altium's pad and via template library (<Local> for templates kept in the document), and its cache of those templates. Every pad and via holds its own sizes, which are compared.",
 };
@@ -413,10 +414,12 @@ const NOTE = {
   stack:/^The layer stack comes from the board's layer table\. Altium's Layer Stack Manager data is not imported/,
   library:/^Components with Altium library links \(source libraries, library reference, descriptions\), which Waffle does not keep \(\d+\)\.$/,
   autoposition:/^Components with an Altium designator or comment autoposition, which Waffle does not keep \(\d+\)\.$/,
+  highMech:/^Objects on Altium mechanical layers above 16 keep their source layer name: (.*)\. Waffle's Mechanical 17 to 19/,
   bodyLayer:/^Names of layers that hold only 3D bodies are not kept: (.*)\.$/,
   union:/^Objects in Altium unions inside components, which Waffle does not keep as unions \(\d+\)\.$/,
   bodyUnion:/^3D bodies in Altium unions, which Waffle does not keep as unions \(\d+\)\./,
   footprintParams:/^Footprint parameters of components not kept \(\d+\)\.$/,
+  pourOver:/^Pours set to pour over same-net polygons only \(Altium's pour-over style 2\), which Waffle does not keep \(\d+\)\.$/,
   voidRotation:/^Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep \(\d+\)\.$/,
 };
 WHY.vault = "Altium vault identity of the component (Component.VaultGUID, ItemGUID, RevisionGUID): where its library item lives, not what it is.";
@@ -461,7 +464,12 @@ const lockRule = H((v, e, o, M) => {
 });
 const layerRule = H((v, e, o) => !o || waffleLayer(v) === o.layer || ("layer " + waffleLayer(v) + " ≠ " + o.layer));
 // A layer named in record text (MID2, PLANE1) is a slot of Altium's fixed table; M.layerKey places it in the stack.
-const textLayerRule = H((v, e, o, M) => !o || M.layerKey(v) === o.layer || ("layer " + M.layerKey(v) + " ≠ " + o.layer));
+// Mechanical 17-32 keep their source layer name in Waffle (MECHANICAL26), which an import note names.
+const highMech = name => { const m = /^MECHANICAL(1[7-9]|2\d|3[0-2])$/i.exec(String(name || "").trim()); return m ? "MECHANICAL" + m[1] : null; };
+const highMechNoted = (M, raw, name) => noted(M, "highMech", s => s.split(/, (?=MECHANICAL)/).some(x => x.startsWith(raw + (name ? " \"" + name + "\"" : "") + " ")));
+const textLayerRule = H((v, e, o, M) => !o || (highMech(v) ? o.layer !== highMech(v) ? "layer " + highMech(v) + " ≠ " + o.layer
+  : highMechNoted(M, highMech(v)) ? {reported:true} : "layer " + highMech(v) + " keeps its source name, and no import note says so"
+  : M.layerKey(v) === o.layer || ("layer " + M.layerKey(v) + " ≠ " + o.layer)));
 const netRule = H((v, e, o) => !o || (v || "") === (o.net || o.obj?.net || "") || ("net " + v + " ≠ " + (o.net || o.obj?.net)));
 const compRule = H((v, e, o, M) => {
   if (!o) return false;
@@ -526,7 +534,8 @@ function sweepOK(f, arc) {
 }
 // Region and 3D-body property text (on top of the binary header).
 const REGION_FIELDS = {
-  ...PRIM, NET:H((v, e, o) => !o || (v || "") === (o.net || "") || !v && o.kind === "pour" || "net " + v + " ≠ " + o.net), V7_LAYER:textLayerRule, NAME:H(v => !String(v).trim() || "named region"), KIND:H((v, e, o) => Number(v) === 0 && (!o || !o.obj.cutout && !o.obj.keepout) || Number(v) !== 0 && !!(o?.obj.cutout || o?.obj.keepout) || "region kind " + v),
+  ...PRIM, LAYER:H((v, e, o, M) => (highMech(e.fields.V7_LAYER) ? {outside:WHY.legacyLayer} : layerRule.held(v, e, o, M))),
+  NET:H((v, e, o) => !o || (v || "") === (o.net || "") || !v && o.kind === "pour" || "net " + v + " ≠ " + o.net), V7_LAYER:textLayerRule, NAME:H(v => !String(v).trim() || "named region"), KIND:H((v, e, o) => Number(v) === 0 && (!o || !o.obj.cutout && !o.obj.keepout) || Number(v) !== 0 && !!(o?.obj.cutout || o?.obj.keepout) || "region kind " + v),
   SUBPOLYINDEX:H((v, e, o) => (Number(v) < 0 ? true : o?.kind === "pour" || "an island of a pour, not tied to it")),
   ARCRESOLUTION:OUT("The tessellation tolerance Altium used for this record's stored contour; the contour itself is compared."),
   ISSHAPEBASED:H(v => falsy(v) || "shape-based flag"), CAVITYHEIGHT:H(v => near(dim(v), 0, 1e-9) || "cavity"),
@@ -536,7 +545,7 @@ const isFile = e => Number(e.fields["MODEL.MODELTYPE"]) === 1;  // 0 extruded, 1
 const BODY_FIELDS = {
   ...PRIM, V7_LAYER:textLayerRule, NAME:H(v => !String(v).trim()), KIND:H(v => Number(v) === 0), SUBPOLYINDEX:H(v => Number(v) < 0), UNIONINDEX:noGroup,
   ARCRESOLUTION:OUT("The tessellation tolerance of the body's stored outline."), ISSHAPEBASED:H(v => falsy(v)), CAVITYHEIGHT:H(v => near(dim(v), 0, 1e-9)),
-  LAYER:H((v, e, o) => waffleLayer(v) === o.obj.layer), NET:H(v => !v), POLYGON:H(v => v == null), KEEPOUT:H(v => !v), LOCKED:lockRule,
+  LAYER:H((v, e, o) => (highMech(e.fields.V7_LAYER) ? {outside:WHY.legacyLayer} : waffleLayer(v) === o.obj.layer)), NET:H(v => !v), POLYGON:H(v => v == null), KEEPOUT:H(v => !v), LOCKED:lockRule,
   COMPONENT:H(() => true),
   MODELID:H(() => true), "MODEL.NAME":H((v, e, o, M) => !isFile(e) && !v || (M.doc.bodyModels || []).some(m => m.id === o.obj.modelId && m.file === v) || "model file name"),
   "MODEL.CHECKSUM":H((v, e, o, M) => (!isFile(e) ? {outside:WHY.generated} : (M.doc.bodyModels || []).some(m => m.id === o.obj.modelId && m.checksum === (Number(v) >>> 0)) || "checksum")),
@@ -789,7 +798,12 @@ const BOARD_RULES = [
   [/^V9_STACKCUSTOMDATA$/, H(reportedBy("stack", "Layer Stack Manager data (surface finish, material and impedance properties) not kept"))],
   [/^MECHPAIR<n>L<n>$/, H(reportedBy("mechPair", "mechanical layer pair not kept", (s, v) => s.split(", ").some(p => p.split(" and ").includes("Mechanical " + /\d+$/.exec(v)?.[0]))))],
   [/^(SURFACEMICROSTRIP|SYMMETRICSTRIPLINE)_[IW]$/, OUT(WHY.formula)],
-  [/^(DRILLSYMBOLSIZE|DRILLSYMBOLASENUM)$/, OUT(WHY.drillDrawing)],
+  [/^DRILLSYMBOLSIZE$/, OUT(WHY.drillDrawing)],
+  // 0: the drill drawing takes its symbols from the Drill Manager table, which the importer keeps (doc.sourceDrillDrawing, or a
+  // pad's or via's sourceDrillTool) and fab-outputs.js plots; otherwise symbols go by hole size and no table is kept.
+  [/^DRILLSYMBOLASENUM$/, H((v, e, o, M) => { const table = M.drillTable();
+    return Number(v) === 0 ? !M.drillManager || table || "symbols from the Drill Manager, whose table the model does not hold"
+      : !table || "symbols by hole size, but the model holds a Drill Manager table"; })],
   // FN#n / FV#n: a list of named options of Altium's length tuning, gloss and pin-swap tools (MEANDERCONTROLPERCENT, ISGLOSSENABLED ...).
   [/^VALUECOUNT$/, OUT(WHY.file)], [/^F[NV]#<n>$/, OUT(WHY.tool)],
   [/^TEARDROPPARAM_/, OUT(WHY.teardropDialog)],
@@ -797,6 +811,7 @@ const BOARD_RULES = [
 // Mechanical layer k (1-32): its name, its enabled switch and its kind.
 const mechName = (M, k, v, enabled) => (M.doc.layerNames?.["Mechanical " + k] ?? "Mechanical " + k) === v ||
   (!truthy(enabled) ? {outside:WHY.unused} : !M.sourceLayers.has("Mechanical " + k) ? {outside:WHY.emptyMech}
+    : k > 16 ? highMechNoted(M, "MECHANICAL" + k, v) ? {reported:true} : "name " + JSON.stringify(v) + " of MECHANICAL" + k + " not kept, and no import note says so"
     : noted(M, "bodyLayer", s => s.split(", ").includes("Mechanical " + k + " " + v)) ? {reported:true} : "mechanical layer name " + JSON.stringify(v) + " not kept");
 const mechEnabled = (M, k, v) => !truthy(v) || mechUsed(M, k) || (!M.sourceLayers.has("Mechanical " + k) ? {outside:WHY.emptyMech} : "enabled mechanical layer " + k + " not kept");
 const mechKind = (M, k, v, enabled) => (!(k >= 1 && k <= 32) || !truthy(enabled) ? {outside:WHY.unused}
@@ -874,10 +889,11 @@ const KIND_SPECS = [
       NET:H((v, e, o, M) => o.obj.net === M.netList[+v] || "net"), NAME:H((v, e, o) => o.obj.name === chars(v) || "name"),
       POLYGONTYPE:H(v => /^Polygon$/i.test(v) || "polygon type " + v), POURINDEX:H((v, e, o) => Number(v) === o.obj.pourIndex || "pour order"),
       REMOVEDEAD:H((v, e, o) => truthy(v) === o.obj.removeDeadCopper || "dead copper"), POUROVER:H((v, e, o) => truthy(v) === o.obj.pourOverSameNet || "pour over"),
-      // Altium's three pour-over styles (0 none, 1 all same-net objects, 2 same-net polygons only) map to pourOverSameNet;
-      // the exact style is kept with the import provenance (sourcePourOver), which the Altium writers read back.
-      POUROVERSTYLE:H((v, e, o, M) => { const s = o.obj.sourcePourOver ?? M.provenance(o.obj.id)?.sourcePourOver;
-        return s?.style === Number(v) && s.sameNet === o.obj.pourOverSameNet || "pour-over style " + v + " not kept (sourcePourOver " + JSON.stringify(s) + ")"; }),
+      // Altium's three pour-over styles: 0 none and 1 all same-net objects are pourOverSameNet false and true. Style 2, same-net
+      // polygons only, is neither: the import provenance keeps it for the Altium writers, the design model does not.
+      POUROVERSTYLE:H((v, e, o, M) => (Number(v) === 0 ? o.obj.pourOverSameNet === false || "style 0 but pourOverSameNet " + o.obj.pourOverSameNet
+        : Number(v) === 1 ? o.obj.pourOverSameNet === true || "style 1 but pourOverSameNet " + o.obj.pourOverSameNet
+          : Number(v) === 2 ? reportedBy("pourOver", "pour-over style 2 (same-net polygons only) not kept")(v, e, o, M) : "pour-over style " + v)),
       GRIDSIZE:H((v, e, o) => near(o.obj.hatchPitch, dim(v), 1e-4) || "hatch pitch"), TRACKWIDTH:H((v, e, o) => near(o.obj.hatchWidth, dim(v), 1e-4) || "hatch width"),
       HATCHSTYLE:H((v, e, o) => (/^Solid$/i.test(v) ? !o.obj.fillMode || o.obj.fillMode === "solid" : /^None$/i.test(v) ? o.obj.fillMode === "outline" : o.obj.fillMode === "hatched") || "hatch style"),
       MINPRIMLENGTH:H((v, e, o) => near(o.obj.minPrimLength, dim(v), 1e-4) || "minimum primitive length"),
@@ -952,16 +968,17 @@ function account(entries, imported, files) {
   // Layers some source object lies on (primitive header layer, region and body V7_LAYER, polygon LAYER).
   M.sourceLayers = new Set();
   for (const e of entries) if (/^(Tracks6|Arcs6|Vias6|Pads6|Fills6|Texts6|Regions6|ShapeBasedRegions6|ComponentBodies6|ShapeBasedComponentBodies6|Polygons6)$/.test(e.kind)) {
-    if (e.fields.LAYER != null) M.sourceLayers.add(waffleLayer(e.fields.LAYER));
+    // V7_LAYER, where a record has it, is the layer; the one-byte header layer cannot name Mechanical 17-32.
     if (e.fields.V7_LAYER) M.sourceLayers.add(waffleLayer(e.fields.V7_LAYER));
+    else if (e.fields.LAYER != null) M.sourceLayers.add(waffleLayer(e.fields.LAYER));
   }
-  // Item fields the import provenance keeps beside the model (app/formats/translator-provenance.js).
-  const prov = new Map((imported.provenance?.fields || []).filter(f => f.type === "item").map(f => [f.id, f.values]));
-  M.provenance = id => prov.get(id) || null;
-  M.unionIds = new Map(); M.unionOf = new Map();  // source union index <-> unionId, as noGroup meets them
+  M.unionIds = new Map(); M.unionOf = new Map();
+  M.drillManager = entries.some(e => /^DrillManager/.test(e.kind));
+  M.drillTable = () => !!M.doc.sourceDrillDrawing || M.items.some(i => i.sourceDrillTool != null) ||
+    [...M.defs.values()].some(d => (d.footprint?.pads || []).some(p => p.sourceDrillTool != null));  // source union index <-> unionId, as noGroup meets them
   // MID<n> is slot n + 1 of the fixed layer table, PLANE<n> slot n + 38; a slot's place in the stack chain is its Waffle inner layer.
   const slot = name => { const n = String(name || "").toLowerCase().replace(/[ _-]/g, ""); let m = /^mid(?:layer)?(\d+)/.exec(n); if (m) return +m[1] + 1; m = /^(?:internal)?plane(\d+)/.exec(n); return m ? +m[1] + 38 : 0; };
-  M.layerKey = name => { const pos = M.chain.indexOf(slot(name)); return pos > 0 ? "Inner " + pos : waffleLayer(name); };
+  M.layerKey = name => { const pos = M.chain.indexOf(slot(name)); return pos > 0 ? "Inner " + pos : highMech(name) || waffleLayer(name); };
   M.hasLayer = f => !slot(f) || M.chain.includes(slot(f));
   let owner = null;
   const paramRows = new Map();

@@ -127,7 +127,7 @@ const SNAPSHOT = {
     "nets": ["GP0.3:1", "VCC_3V3:1"],
     "links": [2, 3, 32, 1, 46]
   },
-  "warnings": 29,
+  "warnings": 30,
   "notes": [
     "19 free region(s) imported as filled shapes (Bottom 1, Silk 18).",
     "2 polygon pours imported as editable Waffle pours (outline, net, pour order, island removal). Clearance and connect style come from the design rules.",
@@ -155,6 +155,7 @@ const SNAPSHOT = {
     "Omitted waivedviolations (15).",
     "Omitted widestrings6 (65).",
     "PCB import includes 3D bodies. Layer-specific pad stacks, pours and manufacturing settings require review in the source design.",
+    "Pours set to pour over same-net polygons only (Altium's pour-over style 2), which Waffle does not keep (2).",
     "Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep (2).",
     "Read 4 component classes. 4 of them follow component placement in Altium; Waffle keeps their members from the import.",
     "The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores."

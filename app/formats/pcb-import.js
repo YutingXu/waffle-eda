@@ -25,7 +25,7 @@ globalThis.AtriumPCB = (() => {
     return ({TOP:"Top",TOPLAYER:"Top",BOTTOM:"Bottom",BOTTOMLAYER:"Bottom",TOPOVERLAY:"Silk",
       BOTTOMOVERLAY:"Bottom silk",MULTILAYER:"Multi",KEEPOUT:"Keepout",KEEPOUTLAYER:"Keepout",
       TOPSOLDER:"Top mask",BOTTOMSOLDER:"Bottom mask",TOPPASTE:"Top paste",BOTTOMPASTE:"Bottom paste",DRILLDRAWING:"Drill drawing"})[s] ||
-      (/^MID(?:LAYER)?([1-9]|[1-9]\d|1[01]\d|12[0-6])$/.test(s) ? "Inner "+/\d+/.exec(s)[0] : /^MECHANICAL([1-9]|[12]\d|3[0-2])$/.test(s) ? "Mechanical "+/\d+/.exec(s)[0] : n || "Unknown");
+      (/^MID(?:LAYER)?([1-9]|[1-9]\d|1[01]\d|12[0-6])$/.test(s) ? "Inner "+/\d+/.exec(s)[0] : /^MECHANICAL([1-9]|1[0-6])$/.test(s) ? "Mechanical "+/\d+/.exec(s)[0] : n || "Unknown");
   }
   function copper(l) {return l==="Top" || l==="Bottom" || l==="Multi" || /^Inner \d+$/.test(l);}
   function mm(s) {
@@ -742,11 +742,12 @@ globalThis.AtriumPCB = (() => {
       const key="Mechanical "+(id-56),raw=String(p["LAYER"+id+"NAME"]??"").replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
       if(raw&&raw!==key&&raw.toLowerCase()!==key.toLowerCase())out[key]=raw;
     }
-    // Mechanical 17-32 have no V7 slot; the V8 table names them by LAYERID 0x1020000 + k.
+    // Mechanical 17-32 have no V7 slot; the V8 table names them by LAYERID 0x1020000 + k. Their objects keep the
+    // source layer name (MECHANICAL26), so their names are reported with them (highMechanical), not kept.
     for(let n=0;p["LAYER_V8_"+n+"NAME"]!=null;n++){
       const k=Number(p["LAYER_V8_"+n+"LAYERID"])-0x1020000,key="Mechanical "+k;
       const raw=String(p["LAYER_V8_"+n+"NAME"]).replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
-      if(k>=17&&k<=32&&raw&&raw.toLowerCase()!==key.toLowerCase())out[key]=raw;
+      if(k>=17&&k<=32&&raw&&raw.toLowerCase()!==key.toLowerCase())(out[HIGH]||={})["MECHANICAL"+k]=raw;
     }
     return out;
   }
@@ -778,6 +779,19 @@ globalThis.AtriumPCB = (() => {
     if(pairs.length)notes.push("Mechanical layer pairs are not kept: "+pairs.join(", ")+". Flipping a part in Waffle leaves its mechanical shapes on their layer.");
     if(p.V9_STACKCUSTOMDATA||Object.keys(p).some(k=>/COPPERORIENTATION$/.test(k)))
       notes.push("The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores.");
+  }
+  // Objects on Mechanical 17-32 keep the source layer name (MECHANICAL26): Waffle's "Mechanical 17".."19" are
+  // KiCad's and Eagle's technical layers (adhesive, margin, glue), and every earlier import kept the raw name,
+  // which an Altium copy of it compares. The notes name each such layer, its Altium name and its object count.
+  const HIGH=Symbol("mechanical 17-32 names");
+  function highMechanical(doc,library,names,notes){
+    const counts=new Map(),take=o=>{const m=/^MECHANICAL(1[7-9]|2\d|3[0-2])$/i.exec(o?.layer||"");if(m)counts.set("MECHANICAL"+m[1],(counts.get("MECHANICAL"+m[1])||0)+1);};
+    doc.items.forEach(take);(doc.bodies3d||[]).forEach(take);for(const i of doc.items)(i.bodies3d||[]).forEach(take);
+    for(const def of library){def.footprint?.pads?.forEach(take);def.footprint?.shapes?.forEach(take);}
+    if(!counts.size)return;
+    const own=names?.[HIGH]||{};
+    notes.push("Objects on Altium mechanical layers above 16 keep their source layer name: "+[...counts].sort((a,b)=>a[0].localeCompare(b[0],"en",{numeric:true}))
+      .map(([k,n])=>k+(own[k]?" \""+own[k]+"\"":"")+" ("+n+")").join(", ")+". Waffle's Mechanical 17 to 19 are other formats' adhesive, margin and glue layers.");
   }
   // Names for the layers this board uses. A name shared by two used layers
   // (Altium allows it) gets its layer number so the layer bar stays unambiguous.
@@ -1789,6 +1803,9 @@ globalThis.AtriumPCB = (() => {
         if(!item){evidence?.("Polygon pour",src,"dropped",null,"Non-copper or invalid polygon.");return;}
         item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};zoneIds[i]=item.id;doc.items.push(item);converted++;
         produced(item,src);evidence?.("Polygon pour",src,"kept",item);
+        // Altium's pour-over styles: 0 none, 1 all same-net objects (pourOverSameNet), 2 same-net polygons only, which
+        // pourOverSameNet cannot say; the style is kept only with the import provenance (sourcePourOver).
+        if(/^\s*2\s*$/.test(p.POUROVERSTYLE||""))report("Pours set to pour over same-net polygons only (Altium's pour-over style 2), which Waffle does not keep");
         if(truth(p.OPTIMALVOIDROTATION))report("Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep");
         if(item.fillMode==="hatched")hatched++;
         if(/^(true|1)$/i.test(p.REMOVENECKS||""))necks++;
@@ -2010,7 +2027,7 @@ globalThis.AtriumPCB = (() => {
       renumber(doc,library,keys,new Set(Object.keys(keys).filter(k=>/^PLANE|^Layer /.test(k))));
       if(Object.keys(stack.keys).length)notes.push("Mid layers were renumbered to their stack order: "+Object.entries(stack.keys).map(([a,b])=>a+" → "+b).join(", ")+".");
     }
-    if(!isLib)layerNames(doc,library,mechNames,notes);
+    if(!isLib){layerNames(doc,library,mechNames,notes);highMechanical(doc,library,mechNames,notes);}
     // An Altium hatch can be stored entirely as source-owned tracks and arcs.
     if(!isLib&&appearance&&globalThis.AtriumPCBPours&&doc.items.some(i=>i.sourcePour!=null)){
       (doc.pcbDrawing||={annotations:{}}).sourceFill=true;

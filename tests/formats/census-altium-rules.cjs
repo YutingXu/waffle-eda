@@ -64,7 +64,7 @@ for (const [name, ids] of Object.entries(ROWS)) for (const id of ids) {
 }
 // How each is accounted for, where that is the point.
 const metric = (name, id) => rowOf(baseline[name], id).metric;
-assert.equal(metric("pidp", "Polygons6.POUROVERSTYLE").held, 2, "the pour-over style is held (import provenance)");
+assert.equal(metric("pidp", "Polygons6.POUROVERSTYLE").reported, 2, "style 2 (same-net polygons only) is reported: pourOverSameNet cannot hold it");
 assert.equal(metric("pidp", "Board6.LAYER<n>MECHKIND").reported, 7, "the seven mechanical layer kinds are reported");
 assert.equal(metric("pidp", "Components6.SOURCELIBREFERENCE").reported, 23);
 assert.equal(metric("pairs", "Rules6/RULEKIND=MatchedLengths.CHECKXSIGNALS").held, 1);
@@ -98,8 +98,10 @@ rejects(pidp, "Board6.LAYER<n>NAME", (e, i) => dropNote(i, /hold only 3D bodies/
 rejects(pidp, "Components6.COMMENTAUTOPOSITION", (e, i) => dropNote(i, /autoposition/));
 rejects(pidp, "Components6.SOURCELIBREFERENCE", (e, i) => dropNote(i, /library links/));
 rejects(pidp, "Components6.SOURCEHIERARCHICALPATH", e => { e.find(x => x.kind === "Components6").fields.SOURCEHIERARCHICALPATH = "Top\\Channel1"; }, "unmapped");
-rejects(pidp, "Polygons6.POUROVERSTYLE", e => { e.find(x => x.kind === "Polygons6").fields.POUROVERSTYLE = "0"; });
-rejects(pidp, "Polygons6.POUROVERSTYLE", (e, i) => { for (const f of i.provenance.fields) if (f.values) delete f.values.sourcePourOver; });
+// Styles 0 and 1 are held by pourOverSameNet, exactly; style 2 only by its note, whatever the provenance keeps.
+assert.ok(rowOf(census(pidp, e => { for (const x of e) if (x.kind === "Polygons6") x.fields.POUROVERSTYLE = "0"; }), "Polygons6.POUROVERSTYLE").pass, "style 0 is pourOverSameNet false");
+rejects(pidp, "Polygons6.POUROVERSTYLE", e => { e.find(x => x.kind === "Polygons6").fields.POUROVERSTYLE = "1"; });
+rejects(pidp, "Polygons6.POUROVERSTYLE", (e, i) => dropNote(i, /same-net polygons only/));
 rejects(pidp, "Polygons6.OPTIMALVOIDROTATION", (e, i) => dropNote(i, /Optimal Void Rotation/));
 rejects(pairs, "Rules6/RULEKIND=MatchedLengths.CHECKXSIGNALS", e => { e.find(x => /MatchedLengths/.test(x.kind)).fields.CHECKXSIGNALS = "FALSE"; });
 rejects(pairs, "Rules6/RULEKIND=MatchedLengths.CHECKOTHERS", e => { e.find(x => /MatchedLengths/.test(x.kind)).fields.SCOPE1EXPRESSION = "InNetClass('PCIE')"; });
@@ -112,6 +114,11 @@ rejects(pairs, "Rules6/RULEKIND=MatchedLengths.CHECKOTHERS", e => { e.find(x => 
   rejects(pidp, "Rules6/RULEKIND=Clearance.OBJECTCLEARANCES", e => { rule(e).fields.OBJECTCLEARANCES = "ClearanceObj_Track-ClearanceObj_Via:99999"; });
   rejects(pidp, "Rules6/RULEKIND=Clearance.IGNOREPADTOPADCLEARANCEINFOOTPRINT", e => { rule(e).fields.IGNOREPADTOPADCLEARANCEINFOOTPRINT = "TRUE"; });
 }
+// Drill symbols: PiDP-11 has no Drill Manager table and asks for one (0), so there is nothing to keep. Symbols by size while the
+// model holds a table, or a table the model does not hold, are lost.
+assert.equal(metric("pidp", "Board6.DRILLSYMBOLASENUM").held, 1);
+rejects(pidp, "Board6.DRILLSYMBOLASENUM", (e, i, b) => { b.DRILLSYMBOLASENUM = "1"; pcbOf(i).sourceDrillDrawing = {tools:[]}; });
+rejects(pidp, "Board6.DRILLSYMBOLASENUM", e => { e.push({kind:"DrillManager", id:"DrillManager/Data#0", fields:{}, extra:{counted:true}}); });
 // A line on the Keep-Out layer keeps out by its layer; the same line imported on copper does not.
 rejects(pidp, "Tracks6.KEEPOUT", e => { const t = e.find(x => x.kind === "Tracks6" && x.fields.LAYER === "top"); t.fields.LAYER = "keepout"; });
 rejects(pidp, "ComponentBodies6.BODYPROJECTION", e => { e.find(x => x.kind === "ComponentBodies6").fields.BODYPROJECTION = "1"; });
@@ -156,7 +163,8 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
   assert.ok(doc.notes.includes("Objects in Altium unions inside components, which Waffle does not keep as unions (2)."), "the footprint track and arc, not the second arc");
   assert.deepEqual(doc.items.map(i => i.id), plain.items.map(i => i.id), "a union changes no id");
 }
-// Mechanical 17-32: a track and a body on Mechanical 23 sit on "Mechanical 23", which the V8 layer table names.
+// Mechanical 17-32 keep their source layer name (MECHANICAL23), as earlier imports did: Waffle's Mechanical 17-19 are other
+// formats' adhesive, margin and glue layers. The note names each such layer, its Altium name and its objects.
 {
   const source = ["RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm|LAYER_V8_0NAME=Rear Fab|LAYER_V8_0LAYERID=16908311|LAYER_V8_0MECHENABLED=TRUE",
     "RECORD=Component|ID=0|LAYER=TOP|PATTERN=Box|SOURCEDESIGNATOR=U1|X=10mm|Y=10mm|ROTATION=0",
@@ -165,8 +173,20 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
       "|VX0=8mm|VY0=8mm|VX1=12mm|VY1=8mm|VX2=12mm|VY2=12mm|VX3=8mm|VY3=12mm"].join("\r\n");
   const doc = AtriumIO.read("m.PcbDoc", new TextEncoder().encode(source)).documents[0];
   const bodies = doc.items.flatMap(i => i.bodies3d || []);
-  assert.deepEqual(bodies.map(b => b.layer), ["Mechanical 23"], "the body keeps its mechanical layer, not the raw MECHANICAL23");
-  assert.deepEqual(doc.items.filter(i => i.kind !== "part").map(i => i.layer), ["Mechanical 23"]);
-  assert.equal(doc.layerNames?.["Mechanical 23"], "Rear Fab");
+  assert.deepEqual(bodies.map(b => b.layer), ["MECHANICAL23"]);
+  assert.deepEqual(doc.items.filter(i => i.kind !== "part").map(i => i.layer), ["MECHANICAL23"]);
+  assert.ok(!doc.layerNames?.["Mechanical 23"] && !doc.layerNames?.MECHANICAL23);
+  assert.ok(doc.notes.includes("Objects on Altium mechanical layers above 16 keep their source layer name: MECHANICAL23 \"Rear Fab\" (2). " +
+    "Waffle's Mechanical 17 to 19 are other formats' adhesive, margin and glue layers."), doc.notes.join("\n"));
+}
+// The census on PiDP-11 with its 3D bodies moved to MECHANICAL26 (same-length edit of the body records): the bodies' layer is
+// reported by that note, and lost without it.
+{
+  const bytes = new Uint8Array(Buffer.from(Buffer.from(pidp.files[0].bytes).toString("latin1").replaceAll("V7_LAYER=MECHANICAL6|NAME= |", "V7_LAYER=MECHANICAL26|NAME=|"), "latin1"));
+  const files = [{name:pidp.files[0].name, bytes}], high = {files, entries:C.census(files), imported:AtriumTranslators.import(files, {name:"high", source_rules:"use"})};
+  const rows = census(high), bad = rows.filter(r => !r.pass);
+  assert.deepEqual(bad.map(r => r.id), [], "every row is accounted for: " + bad.map(r => r.id + " " + (r.detail || [])[0]).join("; "));
+  assert.equal(rowOf(rows, "ComponentBodies6.V7_LAYER").metric.reported, 23);
+  rejects(high, "ComponentBodies6.V7_LAYER", (e, i) => dropNote(i, /above 16 keep their source layer name/));
 }
 console.log("PASS Altium census rules: " + Object.values(ROWS).flat().length + " rows accounted for on the vendored boards; each new comparison rejects a changed value");
