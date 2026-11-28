@@ -101,8 +101,8 @@ async function pickerSearch(page) {
         document.querySelector(".gp-search").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
       },
       reply(i, rows, more = false) {
-        reads[i].resolve({commits:rows.map(([subject,touches], index) =>
-          ({revision:revision(i,index), subject, touches, author:"Fixture", date, parents:[]})), more});
+        reads[i].resolve({commits:rows.map(([subject,touches,parents = []], index) =>
+          ({revision:revision(i,index), subject, touches, author:"Fixture", date, parents})), more});
       }
     };
     window.AtriumHost = {...original, folderGitGrant:"picker-fixture", gitQuery(op,args) {
@@ -304,7 +304,52 @@ async function pickerSearch(page) {
   await rows.filter({hasText:"Exact straddled result"}).waitFor();
   await page.locator("dialog.gp-dialog").getByRole("button",{name:"Cancel",exact:true}).click();
   await search.waitFor({state:"detached"});
-  await page.evaluate(() => { window.AtriumHost = pickerFixture.original; delete window.pickerFixture; });
+  await page.evaluate(() => {
+    pickerFixture.reads.length = 0;
+    pickerFixture.graphs = [];
+    const post = Worker.prototype.postMessage;
+    pickerFixture.restoreWorker = () => { Worker.prototype.postMessage = post; };
+    Worker.prototype.postMessage = function (packet, ...rest) {
+      if (packet?.gitGraph) pickerFixture.graphs.push(packet.gitGraph);
+      return post.call(this, packet, ...rest);
+    };
+    void AtriumGitPicker.pickPair();
+  });
+  await waitForReads(1);
+  await page.evaluate(() => {
+    const parents = Array.from({length:12}, (_,i) => (10 + i).toString(16).padStart(40,"0"));
+    pickerFixture.reply(0, [["Merge",true,parents]],true);
+  });
+  const list = page.getByRole("listbox",{name:"Revisions",exact:true});
+  const merge = list.getByRole("option",{name:/^Merge,/});
+  await merge.locator("circle.is-merge").waitFor();
+  await list.press("Home");
+  await merge.evaluate(row => { pickerFixture.merge = row; pickerFixture.svg = row.querySelector("svg"); });
+  await more.click();
+  await waitForReads(2);
+  assert.equal((await reads())[1].skip, 1);
+  await page.evaluate(() => pickerFixture.reply(1, [["Main parent",false],["Topic parent",true]]));
+  await rows.filter({hasText:"Topic parent"}).waitFor();
+  assert.deepEqual(await page.evaluate(() => pickerFixture.graphs.map(input => [input.commits.length,input.tail?.open.length])), [[1,undefined],[2,12]]);
+  assert.equal(await merge.evaluate(row => pickerFixture.merge === row && pickerFixture.svg === row.querySelector("svg")), true);
+  const changedFile = page.getByRole("checkbox",{name:"Only commits that changed this file"});
+  await changedFile.check();
+  assert.deepEqual(await rows.allTextContents(), ["Merge","Topic parent"]);
+  await changedFile.uncheck();
+  assert.deepEqual(await rows.allTextContents(), ["Merge","Main parent","Topic parent"]);
+  assert.equal(await merge.evaluate(row => row.getAttribute("aria-selected") === "true" && pickerFixture.svg === row.querySelector("svg")), true);
+  assert.equal(await merge.evaluate(row => document.querySelector(row.querySelector("use").getAttribute("href")).querySelectorAll("path").length), 12,
+    "reopening the graph restores the dense row’s ordered strokes");
+  assert.equal(await page.evaluate(() => pickerFixture.graphs.length), 2, "filtering reuses the existing graph work");
+  await page.locator(".gp-side").getByRole("button",{name:/feature/}).click();
+  await waitForReads(3);
+  assert.deepEqual((await reads())[2],{refs:["refs/heads/feature"],skip:0,limit:150});
+  await page.evaluate(() => pickerFixture.reply(2, [["Branch tip",true]]));
+  await rows.filter({hasText:"Branch tip"}).waitFor();
+  assert.equal(await page.evaluate(() => pickerFixture.graphs[2].tail), undefined, "another branch starts independent graph lanes");
+  await page.locator("dialog.gp-dialog").getByRole("button",{name:"Cancel",exact:true}).click();
+  await search.waitFor({state:"detached"});
+  await page.evaluate(() => { pickerFixture.restoreWorker(); window.AtriumHost = pickerFixture.original; delete window.pickerFixture; });
 }
 
 async function run(browser) {

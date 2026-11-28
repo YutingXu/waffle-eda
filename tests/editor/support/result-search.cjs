@@ -1,5 +1,6 @@
 "use strict";
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
@@ -7,6 +8,7 @@ const {execFile,execFileSync} = require("node:child_process");
 const run = require("node:util").promisify(execFile);
 const {fixture} = require("../../support/datasheet-pdf.cjs");
 const docs = require("../../support/docs-family-ui.cjs");
+const gitReader = require("./git-read-session.cjs");
 
 async function query({page,type,repeat,workload}, distinct = false) {
   const refs = await page.evaluate(async distinct => {
@@ -121,7 +123,7 @@ async function wizard({page,repeat,clipboard,measure,workload}) {
   }
 }
 
-async function git({page,repeat,type,workload,cleanup}) {
+async function git({page,repeat,measure,clipboard,workload,cleanup}) {
   const root=path.resolve(__dirname,"../../..");
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),"waffle-trace-history-"));
   cleanup.push(()=>fs.rm(dir,{recursive:true,force:true}));
@@ -139,34 +141,94 @@ async function git({page,repeat,type,workload,cleanup}) {
   }
   execFileSync("git",["-C",dir,"fast-import","--quiet"],{input});
   workload.gitCommits=101;
-  workload.gitTransport="Browser binding to isolated Python helper, serial picker reads";
-  await page.exposeFunction("waffleReadGit",async(op,args)=>{
-    if(!["refs","log"].includes(op)) throw Error("Unexpected fixture query "+op);
-    const result=await run("python3",["-I","-B",path.join(root,"native/git_head.py"),"--project",path.join(dir,file),"--query",op,"--args",JSON.stringify(args)]);
-    return JSON.parse(result.stdout);
+  workload.gitTransport="Browser binding to one isolated Python picker session per folder grant";
+  workload.gitColdOpen="Fresh folder grant and an unstarted helper for each opening";
+  workload.gitWarmSearch="One open picker, retaining the last folder grant and its helper";
+  const helper=path.join(root,"native/git_head.py"), project=path.join(dir,file);
+  let active;
+  await page.exposeFunction("waffleReadGit",(grant,op,args)=>{
+    if(active?.grant!==grant) throw Error("The fixture Git grant changed.");
+    return active.reader.read(op,args);
   });
-  await page.evaluate(async()=>{
-    const logs=window.waffleGitLogs=new Map();
-    window.waffleGitReads=0;
-    window.AtriumHost={...window.AtriumHost,folderGitGrant:"trace-folder",gitQuery:async(op,args)=>{
-      if(op==="log") window.waffleGitReads++;
-      const start=performance.now(),result=await window.waffleReadGit(op,args);
-      if(op==="log" && args.search) logs.set(args.search,{start,end:performance.now()});
-      return result;
-    }};
-    const picker=await AtriumLazy.need("AtriumGitPicker"); void picker.pick({});
-  });
-  await page.locator(".gp-subject").first().waitFor();
-  for(let i=0;i<repeat;i++) {
-    const subject="Revision fixture "+String(1+(i*13)%100).padStart(3,"0");
-    await type("git-search-matching-commit",page.locator(".gp-search"),subject,t=>{
-      const initialReads=window.waffleGitReads;
-      return (visible=true)=>{
-        const rows=document.querySelectorAll(".gp-subject"),log=window.waffleGitLogs.get(t);
-        return log && rows.length===1 && rows[0].textContent===t && (!visible || rows[0].getClientRects().length) &&
-          {subject:t,nativeReads:window.waffleGitReads-initialReads,requestMs:log.end-log.start,requestStartMs:log.start-window.waffleResult.input.time};
-      };
-    },subject,".gp-list");
-  }
+  const projectMenu=page.locator('details[data-menu="project"]');
+  const compareBranches='button[data-action="compare-branches"]';
+  const dialog=page.locator("dialog.gp-dialog[open]");
+  const search=dialog.locator(".gp-search");
+  try {
+    for(let i=0;i<repeat;i++) {
+      await active?.reader.close();
+      const grant="trace-folder-"+i;
+      active={grant,reader:gitReader(helper,project)};
+      await page.evaluate(({grant,i})=>{
+        const reads=window.waffleGitReads={refs:[], logs:[]};
+        window.waffleDebug=()=>{
+          const rows=document.querySelectorAll("dialog.gp-dialog[open] .gp-subject");
+          return {rows:rows.length,first:rows[0]?.textContent,reads:JSON.stringify(reads)};
+        };
+        window.AtriumHost={...window.AtriumHost,folderGitGrant:grant,projectGeneration:i,parallelGitReads:true,
+          async gitQuery(op,args){
+            if(op!=="refs" && op!=="log") throw Error("Unexpected fixture query "+op);
+            const entry={term:args?.search,start:performance.now()};
+            (op==="refs" ? reads.refs : reads.logs).push(entry);
+            const {value,transport,startedSession}=await window.waffleReadGit(grant,op,args);
+            Object.assign(entry,{end:performance.now(),transport,startedSession});
+            return value;
+          }};
+      },{grant,i});
+      await projectMenu.locator("summary").click();
+      await projectMenu.getByRole("menuitem",{name:"Git",exact:true}).click();
+      const opened=await measure("git-picker-cold-session-first-history",{type:"click",selector:compareBranches},()=>()=>{
+        const rows=document.querySelectorAll("dialog.gp-dialog[open] .gp-subject");
+        const {refs,logs}=window.waffleGitReads, first=refs[0], history=logs[0];
+        if(rows.length!==101 || rows[0].textContent!=="Revision fixture 100" || !rows[0].getClientRects().length ||
+           !first?.end || !history?.end) return;
+        return {nativeReads:refs.length+logs.length,coldRefsMs:first.end-first.start,historyMs:history.end-history.start,
+          refsTransport:first.transport,historyTransport:history.transport,coldHelper:first.startedSession,
+          historyStartedHelper:history.startedSession};
+      },null,()=>projectMenu.locator(compareBranches).click());
+      assert.equal(opened.detail.nativeReads,2);
+      assert.equal(opened.detail.coldHelper,true);
+      assert.equal(opened.detail.historyStartedHelper,false);
+      assert.equal(opened.detail.refsTransport,"session");
+      assert.equal(opened.detail.historyTransport,"session");
+
+      if(i+1<repeat) {
+        await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+        await dialog.waitFor({state:"hidden"});
+      }
+    }
+
+    async function searchFor(label,subject,action) {
+      await search.focus();
+      await search.press("ControlOrMeta+a");
+      const searched=await measure(label,{type:"input",value:subject,keyOrigin:true,resultRoot:".gp-list"},t=>{
+        const logs=window.waffleGitReads.logs, initialReads=logs.length;
+        return (visible=true)=>{
+          const rows=document.querySelectorAll("dialog.gp-dialog[open] .gp-subject"), log=logs.at(-1);
+          if(log?.term!==t || !log.end || rows.length!==1 || rows[0].textContent!==t ||
+              (visible && !rows[0].getClientRects().length)) return;
+          const terms=logs.slice(initialReads).map(entry=>entry.term);
+          return {subject:t,nativeReads:terms.length,finalReads:terms.filter(term=>term===t).length,terms,
+            requestMs:log.end-log.start,requestStartMs:log.start-window.waffleResult.input.time,
+            transport:log.transport,startedSession:log.startedSession};
+        };
+      },subject,action);
+      assert.equal(searched.detail.finalReads,1,JSON.stringify(searched.detail));
+      assert.equal(searched.detail.startedSession,false);
+      return searched.detail;
+    }
+
+    for(let i=0;i<repeat;i++) {
+      const subject="Revision fixture "+String(1+(i*13+1)%100).padStart(3,"0");
+      await clipboard(subject);
+      const pasted=await searchFor("git-search-pasted-matching-commit",subject,()=>page.keyboard.press("ControlOrMeta+v"));
+      assert.equal(pasted.nativeReads,1,JSON.stringify(pasted));
+      assert.equal(pasted.transport,"session");
+    }
+    for(let i=0;i<repeat;i++) {
+      const subject="Revision fixture "+String(1+(i*13)%100).padStart(3,"0");
+      await searchFor("git-search-matching-commit",subject,()=>page.keyboard.type(subject));
+    }
+  } finally { await active?.reader.close(); }
 }
 module.exports={query,queryFresh:env=>query(env,true),find,comments,pdf,wizard,git};
