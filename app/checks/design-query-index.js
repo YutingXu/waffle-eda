@@ -365,7 +365,7 @@ globalThis.AtriumDesignQueryIndex = (() => {
       return value;
     }
     let projector;
-    const publicRow=row=>(projector ??= plan.projector(o.fields))(row);
+    const publicRow=row=>(projector ??= plan.projector(o.fields,o.presentation && !o.authority))(row);
     function finish(hits,rows,absent,missing) {
       const bad=access();
       if(bad)return bad;

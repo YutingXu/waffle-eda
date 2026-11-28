@@ -167,14 +167,17 @@ globalThis.AtriumHierarchy = (() => {
     const entries = project.documents.some(d => d.kind === "schematic" && d.items.some(i => i.kind === "sheetsymbol" && i.entries?.length));
     return entries ? "hierarchical" : hasPorts(project) ? "flat" : "global";
   }
-  // Both consumers share the estimate. A folder reconciliation can change the
-  // graph without advancing the editor revision.
-  const liveSizes = new WeakMap();
-  function canRefreshAfterFrame(host) {
+  function foregroundSchematic(host) {
     if (host.doc?.()?.kind !== "schematic" || globalThis.AtriumPower?.efficient?.() ||
         host.panes?.().some(pane => host.docById?.(pane.docId)?.kind === "pcb")) return false;
     const folder = host.folderProject?.();
-    if (folder && !folder.completeFor("schematic-connections")) return false;
+    return !folder || folder.completeFor("schematic-connections");
+  }
+  // A folder reconciliation can change the graph without advancing the editor
+  // revision. The synchronous non-editor caller keeps its work estimate.
+  const liveSizes = new WeakMap();
+  function canRefreshAfterFrame(host) {
+    if (!foregroundSchematic(host)) return false;
     const project = host.project(), defs = host.defs?.(), revision = host.revision?.(), journal = globalThis.AtriumUndoStore;
     const key = [project, defs, revision, journal?.reconciledVersion?.()];
     const prior = liveSizes.get(host);
@@ -412,7 +415,6 @@ globalThis.AtriumHierarchy = (() => {
       const rev = host.revision?.(), last = published.get(project);
       if (last?.result !== result || last.rev !== rev) {
         published.set(project, {result, rev});
-        globalThis.AtriumConnectionPreview?.compiled?.(project, result);
       }
     }
     return result;
@@ -464,8 +466,8 @@ globalThis.AtriumHierarchy = (() => {
     return A.sheetNets(project, doc, defs);
   }
   // Depth-first document order for the Projects panel: [{doc, depth, channels}]
-  function tree(project) {
-    const {instances:insts} = instancesCached(project), seen = new Map(), out = [];
+  function tree(project, insts = instancesCached(project).instances) {
+    const seen = new Map(), out = [];
     for (const inst of insts) {
       if (seen.has(inst.doc.id)) {const row = seen.get(inst.doc.id); if (inst.channel) row.channels++; continue;}
       const row = {doc:inst.doc, depth:inst.depth, channels:inst.channel ? 1 : 0, symbol:inst.symbol};
@@ -473,5 +475,5 @@ globalThis.AtriumHierarchy = (() => {
     }
     return out;
   }
-  return {SCOPES, local, instances, instancesCached, effectiveScope, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, sheetNets, tree, sourceType};
+  return {SCOPES, local, instances, instancesCached, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, sheetNets, tree, sourceType};
 })();

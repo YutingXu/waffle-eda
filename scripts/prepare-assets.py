@@ -12,6 +12,7 @@ SCRIPTS = ROOT / "scripts"
 
 APP_ASSETS = (
     "app/worker-source.js", "app/folder-*-worker-source.js", "app/calculation-worker-source.js", "app/datasheet-worker-source.js",
+    "app/design-worker-source.js",
     "app/translator-table.js", "app/translator-worker-modules.js",
     "app/extensions/bundled.js", "app/extensions/manifests.js", "app/extensions/packages/",
     "app/locales/*.js", "app/locales/en-XA.*",

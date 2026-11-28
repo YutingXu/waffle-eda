@@ -13,6 +13,8 @@
 globalThis.AtriumNetsPanel = (() => {
   const C = globalThis.AtriumNavCommon;
   const A = () => globalThis.Atrium;
+  let collator;
+  const compare = (a, b) => (collator ??= new Intl.Collator("en", {numeric:true})).compare(a, b);
   // Distinct, saturated colours that read on the dark board and against copper.
   const PALETTE = ["#ff6b6b", "#ffd166", "#06d6a0", "#4cc9f0", "#b388ff", "#ff9f1c", "#f15bb5", "#9ef01a", "#00bbf9", "#e9c46a", "#ff70a6", "#70d6ff"];
 
@@ -55,9 +57,19 @@ globalThis.AtriumNetsPanel = (() => {
       const n = A().connectivity(doc, defs);
       for (const x of n.nets) rows.push({name:x.name, cls:cls.get(x.name) || "", nodes:x.pins, tracks:0, vias:0, wires:x.wires, length:null, unrouted:null, conflict:!!x.conflict});
     }
-    const natural = new Intl.Collator("en", {numeric:true});
-    rows.sort((a, b) => natural.compare(a.name, b.name));
+    rows.sort((a, b) => compare(a.name, b.name));
     return rows;
+  }
+  function filterRows(rows, {query = "", cls = "", sort = "name", dir = 1} = {}) {
+    const text = query.trim().toLowerCase();
+    const filtered = text || cls ? rows.filter(row => (!text || row.name.toLowerCase().includes(text) ||
+      row.cls.toLowerCase().includes(text)) && (!cls || row.cls === cls)) : rows;
+    if (sort === "name" && dir === 1) return filtered;
+    return filtered.slice().sort((a, b) => {
+      const x = a[sort], y = b[sort];
+      const order = typeof x === "number" || typeof y === "number" ? (x ?? -1) - (y ?? -1) : compare(String(x || ""), String(y || ""));
+      return (order || compare(a.name, b.name)) * dir;
+    });
   }
   function classColours(rows, palette = PALETTE) {
     const byClass = new Map(), out = {};
@@ -109,6 +121,7 @@ globalThis.AtriumNetsPanel = (() => {
       return {netColors:m};
     });
     for (const event of ["change", "document", "folder-owner"]) host.on(event, () => globalThis.AtriumNetsTable?.schedule());
+    host.on("move-end", () => globalThis.AtriumNetsTable?.resume());
     host.on("highlight", () => globalThis.AtriumNetsTable?.highlight());
     if (typeof document === "undefined") return;
     C.setChecked("net-colours", override);
@@ -117,6 +130,6 @@ globalThis.AtriumNetsPanel = (() => {
   }
   C?.ready(attach);
 
-  return {summary, ensureSchematicProject, classOf, classColours, PALETTE, colors, toggle, reveal, setOverride, override:() => override, attach,
+  return {summary, filterRows, ensureSchematicProject, classOf, classColours, PALETTE, colors, toggle, reveal, setOverride, override:() => override, attach,
     isOpen:() => globalThis.AtriumNetsTable?.isOpen() || false, rows:() => globalThis.AtriumNetsTable?.rows() || []};
 })();

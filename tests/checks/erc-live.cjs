@@ -74,3 +74,51 @@ for (const [label,design] of [...nativeCADCases(),["PiDP-11",publicPiDP()]]) {
 }
 console.log("ok - " + files + " corpus projects: the live result equals a fresh run after random edits");
 U.reset();
+
+async function workerTopology() {
+  for (const m of ["schematic-wire", "schematic-worker", "sheet-connections", "nets-panel"])
+    require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const H = AtriumHierarchy, W = AtriumSchematicWire, worker = AtriumSchematicWorker;
+  const project = synthetic(2, 2), [root, child] = project.documents;
+  const symbol = AtriumSchObjects.make("sheetsymbol", [80, 20], {name:"Repeat(CH,1,2)", sheet:child.id});
+  root.items.push(symbol);
+  U.record(project);
+  const fresh = E.run(project);
+  const N = AtriumNetsPanel, compile = H.compileCached, summary = N.summary;
+  let builds = 0, summaries = 0, wire;
+  H.compileCached = (...args) => { builds++; return compile(...args); };
+  N.summary = (...args) => { summaries++; return summary(...args); };
+  try {
+    const context = {project, generation:1, progress:row => {wire = row.hierarchy;}};
+    const reply = await worker.run("schematic-live", {check:true, calculationSnapshot:null}, context);
+    assert.ok(wire, "one check sends its hierarchy before finishing checks");
+    assert.equal(reply.hierarchy, null);
+    const separate = await worker.run("schematic-live", {}, context);
+    assert.equal(separate.hierarchy, wire, "a later navigation request reuses the same hierarchy payload");
+    await worker.run("schematic-connections", {}, context);
+    const nets = await worker.run("schematic-nets", {docId:root.id}, context);
+    const sorted = await worker.run("schematic-nets", {docId:root.id, filter:{sort:"name", dir:-1}}, context);
+    assert.deepEqual(sorted.rows.map(row => row.name), nets.rows.map(row => row.name).reverse());
+    const term = nets.rows[0].name.toLowerCase();
+    const filtered = await worker.run("schematic-nets", {docId:root.id, filter:{query:term}}, context);
+    assert.ok(nets.total > 1 && filtered.rows.length < filtered.total, "the count retains unfiltered rows");
+    assert.equal(nets.total, filtered.total);
+    assert.deepEqual(filtered.rows, nets.rows.filter(row => row.name.toLowerCase().includes(term)));
+    assert.deepEqual(filtered.classes, nets.classes);
+    assert.equal(summaries, 1, "a change to filter or sort reuses the summary");
+    assert.equal(builds, 1);
+    const restore = W.restoreHierarchy(project, globalThis.structuredClone ? structuredClone(wire) : wire);
+    let step;
+    do {step = restore.next();} while (!step.done);
+    const graph = step.value;
+    assert.ok(graph.instances.length > project.documents.length, "repeated occurrences survive the transfer");
+    assert.ok(graph.instances.some(i => i.doc === child && i.symbol === symbol && i.parent.doc === root));
+    assert.deepEqual(graph.nets.map(n => [n.name,n.pins.length]), fresh.hierarchy.nets.map(n => [n.name,n.pins.length]));
+    const net = graph.nets.find(n => n.pins.some(p => p.doc === child));
+    const pin = net.pins.find(p => p.doc === child);
+    assert.ok(child.items.includes(pin.part), "the hydrated pin references its live part");
+    assert.deepEqual(reply.result.messages.map(key), fresh.messages.map(key));
+    console.log("ok - shared worker topology and ERC parity through repeated sheet instances");
+  } finally {H.compileCached = compile; N.summary = summary; U.reset();}
+}
+globalThis.__testDone = workerTopology().catch(error => {console.error(error); process.exitCode = 1;});

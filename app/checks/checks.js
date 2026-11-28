@@ -38,10 +38,12 @@
 //     due(doc), start(doc, slice) -> iterator, unrecorded: "idle"|"sync", heavy?, manual?})
 //     manual: only queue(id, doc) runs it (an edit neither re-plans nor abandons it); a task that
 //     yields scheduler.WAIT ends its slice early (polygon-pour.js: a pour solve without a worker).
+//     An iterator that yields a promise resumes when its background result is ready.
 //   scheduler.plan(id?, o)   scheduler.cancel(id?)   scheduler.stats()
 //
 // Live ERC (§2.3 step 5): the schematic checks re-run after the edit frame through
-// AtriumERC.steps (sliced; each sheet's connectivity graph is cached by its journal version). Until
+// the design worker (headless hosts slice AtriumERC.steps). Each sheet's connectivity graph is
+// cached by its journal version. Until
 // Compile reports a finding it shows at the hint tier (quiet violet, no red while wiring); a finding
 // the last Compile reported keeps its configured severity. Preferences › Design Checks › Live
 // schematic severities ("checks.liveSeverity": hint | real) shows real severities at once.
@@ -122,7 +124,8 @@ globalThis.AtriumChecks = (() => {
     if (e.title) return e.title;
     try {
       if (e.source === "drc") return G.AtriumRules?.types?.[e.ruleTypes[0]]?.title || G.AtriumDRCFixes?.EXTRA?.[rest]?.title || rest;
-      if (e.source === "erc") return G.AtriumERC?.CHECKS?.find(c => c.id === rest)?.name || (rest === "pinMatrix" ? "Connection matrix" : rest);
+      if (e.source === "erc") return G.AtriumERC?.CHECKS?.find(c => c.id === rest)?.name ||
+        live.result?.titles?.[rest] || (rest === "pinMatrix" ? "Connection matrix" : rest);
       if (e.source === "dfm") return G.AtriumDFM?.CHECKS?.find(c => "fab." + c.id === rest)?.title || rest;
       if (e.source === "insights") return G.AtriumInsights?.check?.(rest.slice(5))?.title || rest.slice(5);
     } catch { /* fall back */ }
@@ -511,7 +514,7 @@ globalThis.AtriumChecks = (() => {
         const fire = () => {
           if (c.gen !== gen) return;
           c.timer = null; workChanged(c);
-          for (const d of docs) if (c.due(d, o)) queue(c, d, c.phase?.(d) || "idle", o);
+          for (const d of docs) if (!wait || c.due(d, o)) queue(c, d, c.phase?.(d) || "idle", o);
         };
         if (wait) { c.timer = {id:setTimeout(fire, wait), docs}; workChanged(c); } else fire();
         if (c.heavy && efficient()) c.heavyTimer = setTimeout(() => { c.heavyTimer = 0; if (c.gen === gen) for (const d of docs) queue(c, d, "idle", {...o, heavy: true, now: true, restart: true}); }, c.heavyDelay || 8000);
@@ -520,6 +523,7 @@ globalThis.AtriumChecks = (() => {
     // Queue (or continue) one document's task in an edit-pipeline phase, or at idle without a pipeline.
     function queue(c, d, phase, o = {}) {
       const key = c.key(d), prev = c.tasks.get(key);
+      if (prev?.awaiting && !o.restart) return;
       const task = prev && prev.it && !prev.done && !o.restart ? prev : {d, it: null, done: false, o};
       if (prev && prev !== task) cancelTask(c, key);
       prev?.cancel?.();
@@ -555,13 +559,26 @@ globalThis.AtriumChecks = (() => {
         }
         try {
           for (;;) {
-            const r = task.it.next();
+            const input = task.input;
+            task.input = null;
+            const r = input?.failed ? task.it.throw(input.error) : task.it.next(input?.value);
             if (r.done) {
               task.done = true; removeTask(c, key, task);
               stats.last[c.id] = {ms: r3(now() - s.t0), doc: d.id, phase};
               if (r.value != null) task.span?.ready();
               c.done?.(d, r.value);
               task.span?.end("completed");
+              return;
+            }
+            if (r.value?.then) {
+              task.awaiting = true;
+              const settle = input => {
+                if (c.tasks.get(key) !== task || task.token !== token) return;
+                task.awaiting = false;
+                task.input = input;
+                run();
+              };
+              Promise.resolve(r.value).then(value => settle({value}), error => settle({failed:true, error}));
               return;
             }
             if (r.value === WAIT || s.expired()) break;
@@ -571,7 +588,9 @@ globalThis.AtriumChecks = (() => {
         }
         queue(c, d, "idle", o); // the rest in the next idle slice
       };
-      if (host.stageEdit) {
+      if (c.dispatch?.(phase)) {
+        queueMicrotask(() => run());
+      } else if (host.stageEdit) {
         const ticket = host.stageEdit(phase, key, (current, dl) => { if (current()) run(dl); });
         task.cancel = () => ticket?.cancel?.();
       } else if (G.AtriumIdle) {
@@ -649,18 +668,28 @@ globalThis.AtriumChecks = (() => {
   const live = {project: null, versions: null, result: null, compiled: new Set(), compiledAt: null, ms: 0};
   const liveSeverity = () => pref("checks.liveSeverity", "hint") === "real";
   const liveOn = () => pref("checks.liveErc", true) !== false;
+  const hasEditor = (h = scheduler.host()) => typeof document !== "undefined" && !!h && G.AtriumNavHost === h;
   // What live ERC reads: every sheet (items and other fields), the boards' parts (Components missing
   // from schematic or board), the library and the project settings (project.erc).
   function versionsOf(p) {
-    const store = U(), out = [], boardScopes = G.AtriumERC?.usesBoardScopes?.(p);
-    for (const d of p?.documents || []) {
+    const store = U(), out = [], editor = hasEditor();
+    const docs = p?.documents || [];
+    const versions = store?.projectDocumentVersions?.(p, editor);
+    if (!versions && (editor || store?.projectDocumentVersions)) return null;
+    let boardScopes;
+    for (const [index, d] of docs.entries()) {
       if (d.kind !== "schematic" && d.kind !== "pcb") continue;
-      const v = store?.documentVersions?.(d, p);
+      const v = versions?.[index] ?? store?.documentVersions?.(d, p);
       if (!v) return null;
       // Scoped ERC rules can read class membership on the board. Ordinary checks read its components.
-      out.push(d.id + ":" + (d.kind === "pcb" && !boardScopes ? "p" + partsVersion(d) : v.items + "/" + v.outer));
+      if (d.kind === "pcb") boardScopes ??= editor ? G.AtriumDesignQueryRecord?.ercUsesBoardScopes(p) ?? !!p.rules :
+        !!G.AtriumERC?.usesBoardScopes?.(p);
+      const stamp = d.kind === "pcb" && !boardScopes
+        ? "p" + (editor ? v.assembly : partsVersion(d))
+        : v.items + "/" + v.outer;
+      out.push(d.id + ":" + stamp);
     }
-    const v0 = p?.documents?.[0] && store?.documentVersions?.(p.documents[0], p);
+    const v0 = versions?.[0] ?? (docs[0] && store?.documentVersions?.(docs[0], p));
     const gen = G.AtriumCalculations?.generationOf(p, scheduler.host()?.revision?.()) || 0;
     return v0 ? out.join(",") + "|" + v0.floor + "|" + v0.library + "|" + v0.project + "|" + gen : null;
   }
@@ -699,10 +728,13 @@ globalThis.AtriumChecks = (() => {
   }
   function ercClient(h) {
     let loading = null, planned = null;
-    const foreground = () => G.AtriumHierarchy?.canRefreshAfterFrame?.(h);
+    const editor = () => hasEditor(h);
+    const foreground = () => editor() ? G.AtriumHierarchy?.foregroundSchematic?.(h) : G.AtriumHierarchy?.canRefreshAfterFrame?.(h);
     const ready = p => {
       const L=G.AtriumLazy;
-      const needed=!G.AtriumProjectRules && L?.modules?.().includes("AtriumRules") ? "AtriumRules" : !G.AtriumERC?.steps ? "AtriumERC" :
+      const needed = editor() ? (!G.AtriumLiveSchematic ? "AtriumLiveSchematic" : null) :
+        !G.AtriumProjectRules && L?.modules?.().includes("AtriumRules") ? "AtriumRules" :
+        !G.AtriumERC?.steps ? "AtriumERC" :
         !G.AtriumDesignQuery && L?.needsRuleQuery?.(p.rules,"schematic") ? "AtriumDesignQuery" : null;
       if (!needed) return true;
       if (L?.need && L.modules?.().includes(needed) && !loading)
@@ -711,6 +743,7 @@ globalThis.AtriumChecks = (() => {
     };
     scheduler.client({id: "erc", key: () => "erc:live", efficiency: true,
       phase: () => foreground() ? "rules" : "idle",
+      dispatch: phase => editor() && phase === "rules" && !U()?.unrecorded?.(),
       delay: () => efficient() ? 1500 : 0,
       enabled: () => liveOn(),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "schematic") ? [p] : []; },
@@ -722,7 +755,7 @@ globalThis.AtriumChecks = (() => {
       due(p) {
         // An unused blank project has no findings to publish. Once a pass has run,
         // keep checking through the last deletion so old diagnostics are cleared.
-        if (!G.AtriumERC?.steps && !p.erc && !p.rules && !p.ruleSets &&
+        if (live.project !== p && !G.AtriumERC?.steps && !p.erc && !p.rules && !p.ruleSets &&
             !p.documents.some(d => (d.kind === "schematic" || d.kind === "pcb") && d.items?.length)) return false;
         if (!ready(p)) return false;
         const v = versionsOf(p);
@@ -732,31 +765,48 @@ globalThis.AtriumChecks = (() => {
       *start(p, slice) {
         if (slice.phase === "rules" && !foreground()) yield scheduler.WAIT;
         while (h.drag?.()?.before) yield scheduler.WAIT;
-        const E = G.AtriumERC, t0 = now(), store = U();
-        if (store?.unrecorded?.()) store.sync?.(p);
+        const E = G.AtriumERC, t0 = now(), store = U(), worker = editor();
+        if (!worker && store?.unrecorded?.()) store.sync?.(p);
         const versions = versionsOf(p); // what this pass reads
         const journal = store?.outer?.(), revision = h.revision?.();
         const retry = () => { queueMicrotask(() => {if (h.project?.() === p) scheduler.plan("erc");}); };
         planned = {project:p, versions};
         if (live.project !== p) { live.project = p; live.compiled = new Set(); live.compiledAt = null; live.cache = new WeakMap(); }
-        const v0 = p.documents[0] && store?.documentVersions?.(p.documents[0], p);
-        const calculationSnapshot = G.AtriumCalculations?.knownSnapshot(p, h.revision?.());
-        const it = E.steps(p, {cache: live.cache, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null,
-          calculationSnapshot, publishHierarchy:false});
-        for (;;) {
-          while (h.drag?.()?.before) yield scheduler.WAIT;
-          if (h.project?.() !== p) return;
-          // Folder hydration can update the journal between idle slices.
-          if (journal !== store?.outer?.() || revision !== h.revision?.()) return retry();
-          const r = it.next();
-          if (!r.done) { yield; continue; }
-          if (versions !== versionsOf(p)) return retry();
-          if (r.value.hierarchy) G.AtriumHierarchy?.publish?.(p, r.value.hierarchy);
-          live.ms = r3(now() - t0);
-          live.versions = versions;
-          publishERC(p, r.value);
-          return r.value;
+        const calculationSnapshot = G.AtriumCalculations?.knownSnapshot(p, revision);
+        let result;
+        if (worker) {
+          const controller = new AbortController();
+          try { result = yield G.AtriumLiveSchematic.check(h, {calculationSnapshot, signal:controller.signal}); }
+          catch (error) {
+            if (error?.name !== "AbortError") throw error;
+            return retry();
+          } finally { controller.abort(); }
+        } else {
+          const v0 = p.documents[0] && store?.documentVersions?.(p.documents[0], p);
+          const it = E.steps(p, {cache: live.cache, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null,
+            calculationSnapshot, publishHierarchy:false});
+          for (;;) {
+            while (h.drag?.()?.before) yield scheduler.WAIT;
+            if (h.project?.() !== p) return;
+            if (journal !== store?.outer?.() || revision !== h.revision?.()) return retry();
+            const step = it.next();
+            if (step.done) {result = step.value; break;}
+            yield;
+          }
         }
+        while (h.drag?.()?.before) yield scheduler.WAIT;
+        if (h.project?.() !== p) return;
+        const current = versionsOf(p);
+        // The edit journal can settle while the worker runs. A certified input
+        // must still match, and a newer calculation snapshot needs a new pass.
+        if (revision !== h.revision?.() || versions != null && versions !== current ||
+            (calculationSnapshot?.generation ?? 0) !== (G.AtriumCalculations?.generationOf(p, revision) || 0)) return retry();
+        if (!worker && result.hierarchy) G.AtriumHierarchy?.publish?.(p, result.hierarchy);
+        planned = {project:p, versions:current};
+        live.ms = r3(now() - t0);
+        live.versions = current;
+        publishERC(p, result);
+        return result;
       }});
     h.on?.("folder-owner", () => scheduler.plan("erc"));
   }

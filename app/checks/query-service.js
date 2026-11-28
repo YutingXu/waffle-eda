@@ -140,17 +140,18 @@ globalThis.AtriumQueryService = (() => {
   const wireRow = ({docId,...row}) => ({documentId:docId,...row});
   function cursorKey(query,selected,options) {
     const authority = options.authority;
-    if (options.revision == null || authority && (!authority.id || stamp(authority) == null) || !G.AtriumFormat2) return null;
+    const hash = G.AtriumSHA256?.bytes ?? G.AtriumFormat2?.sha256;
+    if (options.revision == null || authority && (!authority.id || stamp(authority) == null) || !hash) return null;
     const state = [options.project.id,options.revision,query,selected.docs.map(d => d.id),selected.instanceId,selected.fields,
       authority?.id,stamp(authority)];
-    return G.AtriumFormat2.sha256(new TextEncoder().encode(JSON.stringify(state)));
+    return hash(new TextEncoder().encode(JSON.stringify(state)));
   }
   function workSlice(nextTask,check) {
     let until = now()+6;
     async function yieldTask() { await nextTask(); until = now()+6; }
     return {yieldTask,pause:() => now() >= until && yieldTask().then(check)};
   }
-  async function search(input, opts = {}, maxRows = 200) {
+  async function search(input, opts = {}, maxRows = 200, copyPacket = copy) {
     const options = request(opts), selected = scoped(input,options);
     if (!selected.docs) return selected;
     const limit = opts.limit ?? 25;
@@ -171,7 +172,7 @@ globalThis.AtriumQueryService = (() => {
       prepared = ready.prepared;
       const bad = options.check();
       if (bad) return bad;
-      opts.onPrepared(copy(prepared.flatMap(row => row.hints)));
+      opts.onPrepared(copyPacket(prepared.flatMap(row => row.hints)));
     }
     const afterId = cursor?.after.join("\0");
     const rows = [], summaries = [];
@@ -179,7 +180,7 @@ globalThis.AtriumQueryService = (() => {
     const budget = opts.budget ?? {remaining:2000000,deadline:now()+30000};
     const progress = opts.onProgress ?? opts.onPage;
     const publish = (update,callback = opts.onPage) => {
-      if (callback && !options.check()) callback(copy(update));
+      if (callback && !options.check()) callback(copyPacket(update));
     };
     function counting(batch, lowerBound) {
       shown = true;
@@ -229,6 +230,7 @@ globalThis.AtriumQueryService = (() => {
     const visible = rows.slice(0,limit), last = visible.at(-1);
     const nextKey = rows.length > limit ? key ?? cursorKey(query,selected,options) : null;
     const result = {status:"complete",complete:true,snapshotId:options.revision,count:total,rows:visible,visited,unknown,summaries,
+      ...(options.presentation && !options.authority && docs.length === 1 && {documentName:docs[0].name}),
       cursor:nextKey ? {key:nextKey,after:[last.documentId,last.instanceId || "",last.id]} : null};
     publish(result);
     return options.check() || result;
@@ -471,6 +473,8 @@ globalThis.AtriumQueryService = (() => {
     return result;
   }
   return Object.freeze({plan,search:(input,opts) => search(input,opts),
+    // Worker messages already copy their payload at the thread boundary.
+    searchInWorker:(input,opts) => search(input,opts,200,value => value),
     count:(input,opts) => search(input,{...opts,limit:0}),materialize:(input,opts) => materialize(input,opts),
     selection:(input,opts) => materialize(input,{...opts,limit:50000,fields:[]},50000),list,get,save,remove,references,applicability});
 })();

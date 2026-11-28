@@ -289,12 +289,8 @@ globalThis.AtriumERC = (() => {
   // Class (by designator, as on boards) and queries (InComponentClass('TestPoints'), InNet('VBUS') ...).
   const classFamilies = new Set(["netclass","componentclass"]);
   function usesBoardScopes(project) {
-    const P = globalThis.AtriumProjectRules, records = globalThis.AtriumDesignQueryRecord;
-    return !!project?.rules?.list?.some(r => {
-      if (!P?.isErc(r.type) || r.enabled === false || !r.scope) return false;
-      const selector = r.scope.kind ? r.scope : records?.toSelector(r.scope);
-      return !selector || selector.kind === "query" || classFamilies.has(selector.kind);
-    });
+    return globalThis.AtriumDesignQueryRecord?.ercUsesBoardScopes(project) ??
+      !!project?.rules?.list?.some(r => r.scope && r.enabled !== false && globalThis.AtriumProjectRules?.isErc(r.type));
   }
   function scopedRules(project, book = project?.rules, {includeUnscoped = false} = {}) {
     const P = globalThis.AtriumProjectRules, K = globalThis.AtriumRules?.kit;
@@ -377,7 +373,7 @@ globalThis.AtriumERC = (() => {
   function* steps(project, options = {}) {
     options = {...options, entries:new Map()};
     const cfg = options.settings || settings(project), now = options.time || new Date();
-    const defs = new Map(project.library.map(d => [d.id, d]));
+    const defs = options.defs || new Map(project.library.map(d => [d.id, d]));
     const sheets = project.documents.filter(d => d.kind === "schematic");
     const boards = project.documents.filter(d => d.kind === "pcb");
     const messages = [];
@@ -470,7 +466,11 @@ globalThis.AtriumERC = (() => {
     yield "boards";
     // Sheet hierarchy and project-wide net names.
     let hier = null;
-    try {const h = H(); if (h) hier = options.cache ? h.compileCached(project, {defs, scope:cfg.scope, publish:options.publishHierarchy}) : h.compile(project, {defs, scope:cfg.scope});}
+    try {
+      const h = H(), hierarchyOptions = {defs, scope:cfg.scope, publish:options.publishHierarchy};
+      if (options.compileHierarchy) hier = options.compileHierarchy(hierarchyOptions);
+      else if (h) hier = options.cache ? h.compileCached(project, hierarchyOptions) : h.compile(project, hierarchyOptions);
+    }
     catch (error) {messages.push({class:"Warning", source:"Compiler", check:"hierarchy", text:"Hierarchy could not be compiled: " + error.message, document:"", time:now});}
     for (const issue of hier?.issues || []) {
       if (issue.kind === "channelLimit") {

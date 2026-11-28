@@ -351,7 +351,7 @@ globalThis.AtriumDesignQuery = (() => {
         }
         return alternatives.get(key)?.matches(row)===true;
       };
-      function projectRow(row,fields,declarations) {
+      function projectRow(row,fields,declarations,presentation) {
         const out={id:row.id,docId:row.docId || ctx.doc?.id,kind:ctx.kindOf(row)};
         for(const key of ["instanceId","ownerId","pin","padIndex","padId"])if(row[key]!=null)out[key]=row[key];
         if(fields?.length) {
@@ -375,12 +375,13 @@ globalThis.AtriumDesignQuery = (() => {
           }
           out.fields=values;
         }
+        if (presentation) out.presentation=G.AtriumQueryPresentation.describe(out,ctx.doc,row.part ?? row.item);
         return out;
       }
       plan.projectRow=(row,fields)=>projectRow(row,fields);
-      plan.projector=fields=>{
+      plan.projector=(fields,presentation)=>{
         const declarations=!ctx.authority && !ctx.customFieldProjection && fields?.map(key=>ctx.describeField(kind,key));
-        return row=>projectRow(row,fields,declarations);
+        return row=>projectRow(row,fields,declarations,presentation);
       };
       plan.run = (index,options={}) => G.AtriumDesignQueryIndex.run(plan,index,{project:ctx.project,doc:ctx.doc,
         revision:ctx.revision,authority:ctx.authority,signal:ctx.signal,...options});

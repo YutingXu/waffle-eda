@@ -398,7 +398,7 @@ globalThis.AtriumPalette = (() => {
     if (!ui) {
       const lazy = globalThis.AtriumLazy;
       if (lazy?.register && !lazy.modules().includes("AtriumIntelUI"))
-        lazy.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"]});
+        lazy.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"], deps:["AtriumQueryPresentation"]});
       ui = await lazy?.need?.("AtriumIntelUI");
     }
     if (!ui || host.project() !== p || guard && !guard()) return;

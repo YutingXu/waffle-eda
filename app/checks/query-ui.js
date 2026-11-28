@@ -13,31 +13,45 @@ globalThis.AtriumQueryUI = (() => {
   const KEYWORDS = ["where", "and", "or", "not", "in net", "in class", "in component", "on layer", "near"];
   let panel, tabs, tab = "search", input, list, completion, scopeControl, actions, selectButton, saveButton, editor, results, scope = "project";
   let state = {kind:"empty"}, rows = [], paintedRows = [], cursor = null, active = -1, saved = null, request, scopedInstance, openTicket=0;
-  let searchFrame = 0, renderFrame = 0, paintedRequest, hydration, subscriptions = [];
-  const need = async () => G.AtriumQueryService ?? L.need("AtriumQueryService");
+  let renderFrame = 0, paintedRequest, hydration, completeFolder, auxiliary, subscriptions = [];
+  const needWorker = async () => G.AtriumDesignWorker ?? L.need("AtriumDesignWorker");
+  async function compute(h,operation,args,options) {
+    try {
+      const worker = G.AtriumDesignWorker ?? await needWorker();
+      return options.isCurrent() ? await worker.run(h,operation,args,options) : null;
+    } catch (error) {
+      if (!options.isCurrent()) return null;
+      return {status:"failed",complete:false,diagnostic:{message:error.message}};
+    }
+  }
 
   // ------------------------------------------------------------------ completion
   // Kinds first, then keywords after a kind, then field names after where/and/or/not.
-  async function suggestions() {
+  async function suggestions(version) {
     const text = input.value.slice(0, input.selectionStart ?? input.value.length);
     const word = /[\p{L}_.]*$/u.exec(text)[0], before = text.slice(0, text.length - word.length).trim();
     if (!word && !/(?:where|and|or|not)$/i.test(before)) return null;
     const lower = word.toLowerCase(), start = text.length - word.length;
     const previous = /(\S+)\s*$/.exec(before)?.[1]?.toLowerCase();
     let options;
-    if (!before) options = [...(G.AtriumDesignQueryParser?.kinds ?? [])].map(k => ({label:k, insert:k + " "}));
-    else if (["where", "and", "or", "not", "("].includes(previous)) {
-      const F = G.AtriumQueryFields ?? await L.need("AtriumQueryFields").catch(() => null);
+    if (!before) {
+      const P = G.AtriumDesignQueryParser ?? await L.need("AtriumDesignQueryParser").catch(() => null);
+      options = [...(P?.kinds ?? [])].map(k => ({label:k, insert:k + " "}));
+    } else if (["where", "and", "or", "not", "("].includes(previous)) {
       const kind = /^\s*([a-z]+)/i.exec(input.value)?.[1];
-      options = (F?.complete(host().project(), {kind, prefix:word}) ?? []).map(f => ({label:f.id, detail:[f.label !== f.id && f.label, f.unit].filter(Boolean).join(" · "), insert:f.id + " "}));
+      const {signal} = completionRequest = new AbortController();
+      const current = () => !signal.aborted && version === complete.version && panel?.open && tab === "search" && enabled();
+      const result = await compute(host(),"query-fields",{kind,prefix:word},{signal,isCurrent:current,coalesce:true});
+      return result?.options?.length ? {options:result.options,start,end:text.length} : null;
     } else options = KEYWORDS.map(k => ({label:k, insert:k + " "}));
     options = options.filter(o => o.label.toLowerCase().startsWith(lower) && o.label.toLowerCase() !== lower).slice(0, 8);
     return options.length ? {options, start, end:text.length} : null;
   }
-  let offer = null, chosen = 0;
+  let offer = null, chosen = 0, completionRequest;
   async function complete() {
     const version = ++complete.version;
-    const next = await suggestions();
+    completionRequest?.abort(); completionRequest = undefined;
+    const next = await suggestions(version);
     if (version !== complete.version || !offer && !next) return;
     offer = next; chosen = 0; paintCompletion();
   }
@@ -64,35 +78,35 @@ globalThis.AtriumQueryUI = (() => {
   }
   function dismissCompletion() {
     complete.version++;
+    completionRequest?.abort(); completionRequest = undefined;
     if (offer) { offer = null; paintCompletion(); }
   }
 
   // ------------------------------------------------------------------ search
-  function documentName(id) { return host().project().documents.find(d => d.id === id)?.name ?? "Missing document"; }
   function clearMatches() { rows = []; cursor = null; active = -1; }
-  function cancelActiveSearch() {
-    if (renderFrame) { cancelAnimationFrame(renderFrame); renderFrame = 0; }
+  function cancelQuery(keepRender = false) {
+    if (!keepRender && renderFrame) { cancelAnimationFrame(renderFrame); renderFrame = 0; }
     request?.abort(); request = undefined;
   }
-  function cancelQuery() {
-    if (searchFrame) { cancelAnimationFrame(searchFrame); searchFrame = 0; }
-    cancelActiveSearch();
-  }
   function cancelHydration() { hydration?.controller.abort(); hydration = undefined; }
-  function stopSearch() { cancelQuery(); cancelHydration(); }
+  function stopSearch() {
+    cancelQuery(); cancelHydration();
+    completionRequest?.abort(); completionRequest = undefined;
+    auxiliary?.abort(); auxiliary = undefined;
+  }
   function projectClosure(h,folder) {
+    if (folder === completeFolder) return null;
     if (hydration?.folder === folder) return hydration.done;
     cancelHydration();
+    if (folder.completeFor("project")) { completeFolder = folder; return null; }
     // Reading project owners belongs to the open project scope; typing only replaces the query.
     const job = hydration = {folder, controller:new AbortController()};
-    job.done = h.requireProjectClosure({purpose:"project",signal:job.controller.signal}).finally(() => {
+    job.done = h.requireProjectClosure({purpose:"project",signal:job.controller.signal}).then(() => {
+      if (hydration === job && !job.controller.signal.aborted) completeFolder = folder;
+    }).finally(() => {
       if (hydration === job) hydration = undefined;
     });
     return job.done;
-  }
-  function scheduleSearch() {
-    cancelActiveSearch();
-    if (!searchFrame && panel?.open && tab === "search") searchFrame = requestAnimationFrame(() => { searchFrame = 0; run(); });
   }
   function scheduleRender() {
     if (!renderFrame) renderFrame = requestAnimationFrame(() => { renderFrame = 0; render(); });
@@ -105,9 +119,9 @@ globalThis.AtriumQueryUI = (() => {
     scope = value;
     for (const button of scopeControl.querySelectorAll("button")) button.setAttribute("aria-pressed",String(button.value === value));
   }
-  async function run({more = false} = {}) {
+  async function run({more = false,coalesce = false} = {}) {
     if (!panel?.open || tab !== "search" || more && (!cursor || !currentRows())) return;
-    cancelQuery();
+    cancelQuery(true);
     const source = input.value.trim();
     if (!source) { cancelHydration(); state = {kind:"empty"}; clearMatches(); render(); return; }
     const h = host(), project = h.project(), revision = h.revision(), documentId = scope === "document" ? h.currentId() : undefined;
@@ -116,41 +130,43 @@ globalThis.AtriumQueryUI = (() => {
     const current = () => !signal.aborted && panel?.open && tab === "search" && source === input.value.trim() && h.project() === project &&
       h.revision() === revision && (!documentId || documentId === h.currentId()) && enabled();
     if (!more) { state = {kind:"compiling", source, revision}; clearMatches(); scheduleRender(); }
-    const S = await need();
-    if (!current()) return;
     const folder = !documentId && h.folderProject?.();
-    if (folder && !folder.completeFor("project")) {
-      state = {...state, hydrating:true}; scheduleRender();
-      try { await projectClosure(h,folder); } catch (error) { if (current()) { state = {kind:"failed", source, message:error.message}; render(); } return; }
+    if (folder) {
+      try {
+        const closure = projectClosure(h,folder);
+        if (closure) { state = {...state, hydrating:true}; scheduleRender(); await closure; }
+      } catch (error) { if (current()) { state = {kind:"failed", source, message:error.message}; render(); } return; }
     }
     if (!current()) return;
     if (saved && saved.source !== source) saved = null;
-    const common = {project, revision, enabled, isCurrent:current, signal,
-      documentId:saved ? undefined : documentId,
-      ...(scopedInstance && scopedInstance.documentId === documentId && {instanceId:scopedInstance.instanceId})};
     // A saved group runs by its durable ID, so a deleted definition reads as missing, not as no matches.
     const query = saved?.source === source ? {savedQueryId:saved.id} : source;
-    const result = await S.search(query, {...common, limit:PAGE, ...(saved ? {} : {fields:COLUMNS}), ...(more && cursor ? {cursor} : {}),
-      ...(!more && {
-        onPrepared:hints => {
-          if (!current()) return;
-          state = {kind:"counting", source, revision, hints, lowerBound:0};
-          scheduleRender();
-        },
-        onProgress:page => {
-          if (!current()) return;
-          const firstRows = !rows.length && page.rows.length;
-          state = {...state, lowerBound:page.lowerBound};
-          if (page.rows.length > rows.length) rows = page.rows;
-          if (firstRows) render();
-          else scheduleRender();
-        }
-      })});
-    if (!current()) return;
+    const result = await compute(h,"query-search",{
+      query,documentId:saved ? undefined : documentId,limit:PAGE,fields:saved ? undefined : COLUMNS,
+      instanceId:scopedInstance?.documentId === documentId ? scopedInstance?.instanceId : undefined,
+      cursor:more ? cursor : undefined,preview:!more
+    },{
+      signal,isCurrent:current,coalesce,onProgress:more ? undefined : ({hints,page}) => {
+        if (!current()) return;
+        const firstRows = !rows.length && page?.rows.length;
+        state = {...state, kind:"counting", ...(hints && {hints}), lowerBound:page?.lowerBound ?? state.lowerBound ?? 0};
+        if (page?.rows.length > rows.length) rows = page.rows;
+        if (firstRows) render();
+        else scheduleRender();
+      }
+    });
+    if (!result || !current()) return;
+    if (result.hints) state = {...state,hints:result.hints};
+    if (more && result.status === "stale") return run();
     if (result.status === "complete") {
       rows = more ? [...rows, ...result.rows] : result.rows;
       cursor = result.cursor;
-      state = {...state, kind:"complete", count:result.count, revision};
+      state = {...state, kind:"complete", count:result.count, documentName:result.documentName, revision};
+    } else if (result.status === "failed") {
+      const message = result.diagnostic?.message;
+      if (more) { h.info(message); return; }
+      if (state.lowerBound) state = {...state,kind:"partial",message};
+      else state = {kind:"failed",source,revision,message};
     } else if (["partial", "budget", "error"].includes(result.status) && result.lowerBound != null) {
       rows = more ? [...rows, ...(result.rows ?? [])] : result.rows ?? [];
       cursor = null;
@@ -165,11 +181,11 @@ globalThis.AtriumQueryUI = (() => {
   function refreshSearch() {
     if (!input.value.trim()) return;
     state = {...state, stale:true};
-    scheduleSearch();
+    run({coalesce:true});
   }
 
   function rowFor(row, index) {
-    const f = row.fields ?? {}, d = U.describe(row);
+    const f = row.fields ?? {}, d = row.presentation;
     const label = row.pin != null ? (f.designator ?? d.label) + "." + row.pin : f.designator ?? f.name ?? f.text ?? d.label;
     const extra = [U.quantity(f.value), f.layer ?? d.layer, row.kind !== "part" && row.kind !== "net" ? f["net.name"] : null].filter(Boolean).join(" · ");
     const r = K.row({title:String(label), detail:[f.designator ? d.kind : null, d.document, row.instanceId && "occurrence " + row.instanceId].filter(Boolean).join(" · "),
@@ -207,26 +223,14 @@ globalThis.AtriumQueryUI = (() => {
     const {signal} = request ??= new AbortController();
     const current = () => !signal.aborted && panel?.open && enabled() && h.project() === project && h.revision() === revision &&
       h.currentId() === documentId && source === input.value.trim();
-    const S = await need();
-    if (!current()) return;
     const query = saved?.source === source ? {savedQueryId:saved.id} : source;
-    const result = await S.selection(query, {project,revision,enabled,isCurrent:current,signal,documentId,
-      ...(scopedInstance?.documentId === documentId && {instanceId:scopedInstance.instanceId})});
-    if (!current()) return;
+    const result = await compute(h,"query-selection",{
+      query,documentId,instanceId:scopedInstance?.documentId === documentId ? scopedInstance?.instanceId : undefined
+    },{signal,isCurrent:current});
+    if (!result || !current()) return;
     if (!result.complete) { h.info(result.diagnostic?.message ?? "Narrow the query before selecting."); return; }
-    const ids = new Set(), nets = [];
-    for (const row of result.rows) {
-      if (row.kind === "net") nets.push(row.id.slice(4));
-      else ids.add(row.ownerId ?? row.id);
-    }
-    if (nets.length) {
-      const crossProbe=G.AtriumCrossProbe ?? await L.need("AtriumCrossProbe");
-      if(!current())return;
-      for(const {ids:members} of crossProbe.netObjectsBatch(h.doc(),h.defs(),nets,{instanceId:result.rows[0]?.instanceId}).values())
-        for(const id of members)ids.add(id);
-    }
-    h.select([...ids]);
-    h.info(ids.size ? ids.size + " selected in " + h.doc().name : "Nothing in " + h.doc().name + " matches.");
+    h.select(result.ids);
+    h.info(result.ids.length ? result.ids.length + " selected in " + result.documentName : "Nothing in " + result.documentName + " matches.");
   }
 
   function located(source, span, message) {
@@ -252,7 +256,7 @@ globalThis.AtriumQueryUI = (() => {
     if (s.kind === "diagnostic" && !(offer && s.source === input.value.trim())) {
       const d = s.result?.diagnostic;
       const title = {unit:"Unit mismatch", stale:"The design changed", missing:"Missing reference", scope:"Scope conflict"}[d?.code];
-      out.push(...located(s.source, d?.span, (title ? title + ". " : "") + (d?.message || G.AtriumDesignQuery.unavailable())));
+      out.push(...located(s.source, d?.span, (title ? title + ". " : "") + (d?.message || G.AtriumDesignQuery?.unavailable() || "The query is unavailable.")));
     }
     const units = (s.hints ?? []).filter(h => h.code === "inferred-unit" && h.unit)
       .map(h => (typeof h.field === "object" ? h.field.id : h.field) + " in " + h.unit);
@@ -273,10 +277,10 @@ globalThis.AtriumQueryUI = (() => {
     }
     if (s.kind === "denied") out.push(K.notice({tone:"danger", title:"Not allowed.", text:"This query reads a scope you cannot open."}));
     if (s.kind === "missing") out.push(K.notice({tone:"warning", title:"Saved query missing.", text:"The saved definition is no longer in this project. This is not the same as no matches."}));
-    if (s.kind === "failed") out.push(K.notice({tone:"danger", title:"Not run.", text:s.message}));
+    if (s.kind === "failed") out.push(K.notice({tone:"danger", title:"Not run.", text:s.message, live:true}));
     if (s.kind === "partial") out.push(K.notice({tone:"warning", title:"Incomplete.", text:(s.message ?? "Part of the design could not be checked.") +
       " The rows shown matched; the count is a lower bound, not exact."}));
-    if (s.kind === "complete" && s.count === 0) out.push(K.empty({text:"Nothing in " + (scope === "document" ? host().doc().name : "the project") +
+    if (s.kind === "complete" && s.count === 0) out.push(K.empty({text:"Nothing in " + (scope === "document" ? s.documentName ?? "this document" : "the project") +
       " matches. The query ran on every object."}));
     if (rows.length) out.push(list);
     if (cursor && state.kind === "complete") {
@@ -287,35 +291,31 @@ globalThis.AtriumQueryUI = (() => {
   }
 
   // ------------------------------------------------------------------ saved smart groups
-  async function savedRecords() {
-    const S = await need(), h = host();
-    return S.list({project:h.project(), revision:h.revision(), enabled});
-  }
   async function renderSaved() {
-    const h = host(), result = await savedRecords(), readOnly = !!h.project().atriumCompat?.readOnly;
+    const h = host(), project = h.project(), revision = h.revision(), readOnly = !!project.atriumCompat?.readOnly;
+    auxiliary?.abort();
+    const {signal} = auxiliary = new AbortController();
+    const current = () => !signal.aborted && panel?.open && tab === "saved" && enabled() && h.project() === project && h.revision() === revision;
+    const result = await compute(h,"query-saved",{},{signal,isCurrent:current});
+    if (!result || !current()) return null;
     const out = [];
     if (readOnly) out.push(K.notice({tone:"info", title:"Read-only project.", text:"Saved groups can run but cannot change."}));
     if (!result.complete) return [...out, K.notice({tone:"danger", title:"Unavailable.", text:result.diagnostic?.message})];
     const records = result.records;
     if (!records.length) return [...out, K.empty({title:"No saved groups", text:"Save a query from Search to reuse it in views, tables and macros.",
       actions:[K.button("Search…", {size:"sm", run:() => setTab("search")})], centred:true})];
-    const names = new Map();
-    for (const r of records) names.set(r.name.toLowerCase(), (names.get(r.name.toLowerCase()) ?? 0) + 1);
-    const S = await need();
     const rowsOut = [];
     for (const r of records) {
-      const planned = await S.plan({savedQueryId:r.id}, {project:h.project(), revision:h.revision(), enabled});
-      const code = planned.complete ? null : planned.diagnostic?.code;
+      const code = r.diagnostic?.code;
       const meta = K.el("span", "intel-row-badges");
-      if (names.get(r.name.toLowerCase()) > 1) meta.append(K.badge("Duplicate name", "warning"));
+      if (r.duplicateName) meta.append(K.badge("Duplicate name", "warning"));
       if (code === "language" || code === "version") meta.append(K.badge("Newer language", "warning"));
       else if (code) meta.append(K.badge("Needs repair", "danger"));
       if (r.columns?.length) meta.append(K.badge(r.columns.length + " columns"));
-      const where = r.scope.documentId ? documentName(r.scope.documentId) : "Project";
       const actions = [K.button("Run", {variant:"quiet", size:"sm", run:() => openSaved(r)})];
       if (!readOnly) actions.push(U.more("More actions for " + r.name, [{label:"Rename…", run:() => saveDialog(r)}, {label:"Delete…", run:() => deleteSaved(r)}]));
-      const row = K.row({title:r.name, detail:where + " · " + r.query.source, meta, actions, state:code ? "broken" : undefined, role:"listitem"});
-      if (code) row.title = planned.diagnostic.message;
+      const row = K.row({title:r.name, detail:r.documentName + " · " + r.query.source, meta, actions, state:code ? "broken" : undefined, role:"listitem"});
+      if (code) row.title = r.diagnostic.message;
       rowsOut.push(row);
     }
     out.push(K.section("Saved groups", {actions:[K.count(records.length, {label:records.length + " saved"})]}, K.list(rowsOut, {role:"list"})));
@@ -368,7 +368,7 @@ globalThis.AtriumQueryUI = (() => {
     const pick = K.select(rules.map(r => [r.id, r.name + (r.enabled === false ? " (off)" : "")]), {value:ruleId, label:"Rule",
       onChange:value => { ruleId = value; render(); }});
     const out = [K.propRow("Rule", pick)];
-    const S = await need();
+    const S = G.AtriumQueryService ?? await L.need("AtriumQueryService");
     const result = await S.applicability(ruleId, {project, revision:h.revision(), enabled, documentId:doc.id, limit:100});
     if (result.status !== "complete" && result.status !== "partial") return [...out, K.notice({tone:"danger", title:"Unavailable.", text:result.diagnostic?.message})];
     const coverage = {"check-candidates":"Every check candidate", "scope-only":"Scope only", "reported-check-subjects":"Reported findings only", none:"No preview"}[result.coverage];
@@ -407,7 +407,7 @@ globalThis.AtriumQueryUI = (() => {
     if (!panel?.open) return;
     const version = ++render.version;
     const nodes = tab === "search" ? renderSearch() : tab === "saved" ? await renderSaved() : await renderRules();
-    if (!panel?.open || version !== render.version) return;
+    if (!nodes || !panel?.open || version !== render.version) return;
     // The editor stays in place while results change, so typing never loses focus.
     if (tab !== "search") { panel.body.replaceChildren(...nodes); return; }
     showSearch();
@@ -424,9 +424,9 @@ globalThis.AtriumQueryUI = (() => {
     if (editor.parentNode !== panel.body) panel.body.replaceChildren(editor, results);
   }
   function setTab(id, runSearch = false) {
-    if (tab === "search" && id !== "search") {
+    if (tab !== id) {
       stopSearch();
-      dismissCompletion();
+      if (tab === "search") dismissCompletion();
     }
     tab = id;
     for (const b of tabs.querySelectorAll(".ui-tab")) { const on = b.value === id; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; }
@@ -455,11 +455,10 @@ globalThis.AtriumQueryUI = (() => {
     function searchInput(event) {
       const source = input.value.trim();
       if (needsSearch(!!request,source)) {
-        // Committed text can start immediately. Coalesce individual keys for the next frame.
+        // The worker coalesces individual keys independently of renderer paints.
         const committed = event.type === "compositionend" || event.inputType === "insertFromPaste" || event.data?.length > 1;
-        if (committed) run();
-        else scheduleSearch();
-      } else if (searchFrame) cancelQuery();
+        run({coalesce:!committed});
+      }
       complete();
     }
     input.addEventListener("input", event => {
@@ -507,8 +506,16 @@ globalThis.AtriumQueryUI = (() => {
     subscriptions = [
       h.on("change", refreshSearch),
       h.on("document", () => { if (scope === "document") refreshSearch(); if (tab === "rules") render(); }),
+      h.on("folder-owner", () => {
+        completeFolder = undefined;
+        if (!hydration) {
+          if (tab === "saved") render();
+          else refreshSearch();
+        }
+      }),
       h.on("replace", () => {
         stopSearch(); dismissCompletion(); saved = null; scopedInstance = undefined;
+        completeFolder = undefined;
         clearMatches(); state = {kind:"empty"}; input.value = ""; render();
       })
     ];
@@ -516,7 +523,8 @@ globalThis.AtriumQueryUI = (() => {
   async function open({source,scope:targetScope,savedRecord} = {}) {
     if (!panel) build();
     const livePanel=panel, h=host(), project=h.project(), ticket=++openTicket;
-    need().catch(() => {});
+    needWorker().catch(() => {});
+    L.need("AtriumDesignQueryParser").catch(() => {});
     livePanel.show();
     if (source != null) {
       stopSearch(); dismissCompletion();

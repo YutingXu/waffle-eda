@@ -92,20 +92,21 @@ globalThis.AtriumFindReplace = (() => {
     if (o.scope === "project") return docs;
     return docs.filter(d => d.id === o.docId);
   }
-  function search(project, o = {}) {
+  function* searchSteps(project, o = {}) {
     const re = matcher(o), want = o.fields ? {...ALL_FIELDS, ...o.fields} : ALL_FIELDS;
     if (!re) return [];
     const sel = o.scope === "selection" ? new Set(o.selection || []) : null, out = [], start = Date.now();
     let doc, item;
     function match(field, key, label, text) {
-      if (out.length >= MAX_RESULTS || typeof text !== "string" || !text || (o.regex && text.length > MAX_FIELD)) return;
-      re.lastIndex = 0;
-      const m = re.exec(text);
+      if (out.length >= MAX_RESULTS) return;
+      const m = findText(re,text,o.regex);
       if (m) out.push({docId:doc.id, docName:doc.name, id:item.id, kind:item.kind, field, key, label, text, index:m.index, length:m[0].length});
     }
+    let visited = 0;
     for (const d of documents(project, o)) {
       doc = d;
       for (const i of d.items) {
+        if (++visited % 256 === 0) yield;
         // A total time budget, whatever the pattern: the search stops instead of holding the thread.
         if (o.regex && Date.now() - start > BUDGET_MS) throw Error("The search took longer than " + BUDGET_MS / 1000 + " s and was stopped. Narrow the scope or simplify the expression.");
         if (sel && !sel.has(i.id)) continue;
@@ -116,20 +117,64 @@ globalThis.AtriumFindReplace = (() => {
     }
     return out;
   }
+  function search(project, o) {
+    const steps = searchSteps(project, o);
+    for (;;) {
+      const next = steps.next();
+      if (next.done) return next.value;
+    }
+  }
+  function findText(re, text, regex) {
+    if (typeof text !== "string" || !text || (regex && text.length > MAX_FIELD)) return null;
+    re.lastIndex = 0;
+    return re.exec(text);
+  }
+  function replacementFor(re, text, replacement, regex) {
+    re.lastIndex = 0;
+    return regex ? text.replace(re, replacement) : text.replace(re, () => replacement);
+  }
+  const replaceable = (field, next) => next.trim() || field === "text" || field === "parameters";
+  function replacementPlan(hits, replacement, options) {
+    const re = matcher(options), changes = [];
+    if (!re) return changes;
+    const value = String(replacement ?? "");
+    for (const {docId,id,key,text,field} of hits) {
+      const next = replacementFor(re,text,value,options.regex);
+      if (next !== text && replaceable(field,next)) changes.push({docId,id,key,text,next});
+    }
+    return changes;
+  }
+  // The worker proposes changes to one committed snapshot. Check every target before
+  // writing any of them, and give the editor the exact document and item footprint.
+  function prepareChanges(project, changes) {
+    const scopes = new Map(), writes = [];
+    for (const change of changes) {
+      const {docId,docIndex,id,itemIndex,key,text,next} = change;
+      const doc = project.documents[docIndex], item = doc?.items[itemIndex];
+      if (doc?.id !== docId || item?.id !== id || get(item,key) !== text) throw Error("The design changed. Find the text again.");
+      let items = scopes.get(doc);
+      if (!items) scopes.set(doc,items = new Set());
+      items.add(item);
+      writes.push({item,key,next});
+    }
+    const touched = [...scopes].map(([doc,items]) => ({doc,items:[...items]}));
+    return {touched, documents:touched.map(({doc}) => doc.id), items:touched.flatMap(scope => scope.items.map(item => item.id)),
+      apply() { for (const {item,key,next} of writes) set(item,key,next); }};
+  }
   // Replace every match inside each hit's field. With regex on, $1… refer to groups.
   function replace(project, hits, replacement, o = {}) {
     const re = matcher(o);
     if (!re) return 0;
     const byDoc = new Map((project?.documents || []).map(d => [d.id, d]));
     let n = 0;
+    const value = String(replacement ?? "");
     for (const h of hits) {
       const item = byDoc.get(h.docId)?.items.find(i => i.id === h.id);
       if (!item) continue;
       const text = get(item, h.key);
       if (typeof text !== "string") continue;
-      re.lastIndex = 0;
-      const next = o.regex ? text.replace(re, String(replacement ?? "")) : text.replace(re, () => String(replacement ?? ""));
-      if (next !== text && (next.trim() || h.field === "text" || h.field === "parameters")) {set(item, h.key, next); n++;}
+      const next = replacementFor(re,text,value,o.regex);
+      if (next !== text && replaceable(h.field,next)) {set(item, h.key, next); n++;}
     }
     return n;
   }
@@ -169,11 +214,12 @@ globalThis.AtriumFindReplace = (() => {
     const summary = el("p", "", "fr-summary"); summary.setAttribute("role", "status");
     const list = el("ol", null, "fr-results"); list.setAttribute("aria-label", "Results");
     d.append(head, form, summary, list); document.body.append(d); dialog = d;
-    let hits = [], current = -1, frame = 0;
-    const options = () => ({query:find.value, scope:scope.value, docId:H.currentId(), selection:H.selection(), matchCase:matchCase.checked, wholeWord:wholeWord.checked, regex:regex.checked,
+    let hits = [], count = 0, current = -1, queuedSearch, shown, pending, hydration, writing = false, composing = false;
+    const options = () => ({query:find.value, scope:scope.value, docId:scope.value === "project" ? undefined : H.currentId(),
+      selection:scope.value === "selection" ? H.selection() : undefined, matchCase:matchCase.checked, wholeWord:wholeWord.checked, regex:regex.checked,
       fields:Object.fromEntries(Object.entries(fieldBoxes).map(([k, c]) => [k, c.checked]))});
     function render() {
-      const rows = hits.slice(0, 500).map((h, n) => {
+      const rows = hits.map((h, n) => {
         const li = el("li"), b = el("button", null, "fr-hit"); b.type = "button"; b.setAttribute("aria-current", String(n === current));
         const pre = h.text.slice(0, h.index), mid = h.text.slice(h.index, h.index + h.length), post = h.text.slice(h.index + h.length);
         const t = el("span", null, "fr-text"); t.append(pre, el("mark", mid), post);
@@ -187,68 +233,151 @@ globalThis.AtriumFindReplace = (() => {
         li.append(b);
         return li;
       });
-      if (hits.length > 500) rows.push(el("li", "… " + (hits.length - 500) + " more", "fr-more"));
+      if (count > hits.length) rows.push(el("li", "… " + (count - hits.length) + " more", "fr-more"));
       list.replaceChildren(...rows);
     }
-    function go(h) {
-      const owner = H.project().documents.find(x => x.id === h.docId);
-      if (!owner) return;
-      H.messageContext().select(h.id);
+    function go(hit) {
+      if (shown?.key !== JSON.stringify(options()) || shown.project !== H.project() || shown.version !== revision()) return;
+      H.messageContext().select(hit.id);
     }
     function cancelSearch() {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
+      queuedSearch = undefined;
+      pending?.controller.abort();
+      pending = undefined;
     }
-    function scan() {
+    function cancelHydration() {
+      hydration?.controller.abort();
+      hydration = undefined;
+    }
+    function hydrate(project, o) {
+      const folder = H.folderProject?.();
+      if (!folder || o.scope !== "project" || folder.completeFor("project")) return;
+      if (hydration?.project === project) return hydration.done;
+      cancelHydration();
+      const controller = new AbortController();
+      const done = H.requireProjectClosure({purpose:"project",assets:false,signal:controller.signal}).finally(() => {
+        if (hydration?.controller === controller) hydration = undefined;
+      });
+      hydration = {project, controller, done};
+      return done;
+    }
+    const revision = () => H.authoredRevision?.() ?? H.revision();
+    async function request(operation, extra, done, coalesce = false) {
       cancelSearch();
       const project = H.project(), o = options();
-      try {return {hits:search(project, o), project, options:o};}
-      catch (error) {return {hits:[], error};}
+      const key = JSON.stringify(o);
+      if (o.scope !== "project") cancelHydration();
+      if (!o.query) { cancelHydration(); showResults({key,hits:[],count:0}); return; }
+      const job = pending = {controller:new AbortController()};
+      const {signal} = job.controller;
+      const live = () => !signal.aborted && d.open && H.project() === project;
+      try {
+        const worker = globalThis.AtriumDesignWorker ?? await globalThis.AtriumLazy.need("AtriumDesignWorker");
+        if (!live()) return;
+        const closure = hydrate(project,o);
+        if (closure) {
+          summary.textContent = "Loading the rest of the project…";
+          await closure;
+        }
+        if (!live()) return;
+        const version = revision();
+        const isCurrent = () => live() && revision() === version;
+        const args = {key,options:o,...extra};
+        while (isCurrent()) {
+          if (H.drag?.()?.before) {
+            await H.afterWorkspaceGesture(() => {});
+            if (!isCurrent()) return;
+          }
+          const workerVersion = H.revision();
+          let result;
+          try {result = await worker.run(H,operation,args,{signal,isCurrent,coalesce});}
+          catch (error) {
+            // A derived repaint can advance the mirror without changing any text.
+            if (error?.name !== "AbortError" || !isCurrent() || workerVersion === H.revision() && !H.drag?.()?.before) throw error;
+            continue;
+          }
+          if (isCurrent()) done(result,{key,project,version});
+          return;
+        }
+      } catch (error) {
+        if (live() && error?.name !== "AbortError") showResults({key,hits:[],count:0,error});
+      } finally { if (pending === job) pending = undefined; }
     }
-    function showResults(result = scan(), at = 0) {
+    function showResults(result, at = 0, replaced = null) {
+      shown = result;
       hits = result.hits;
+      count = result.count;
       current = Math.min(at, hits.length - 1);
-      summary.textContent = result.error ? result.error.message : !find.value ? "Type the text to find." :
-        hits.length + (hits.length === 1 ? " match" : " matches");
+      summary.textContent = result.error ? result.error.message : !find.value ? "Type the text to find." : replaced == null
+        ? count + (count === 1 ? " match" : " matches")
+        : replaced + (replaced === 1 ? " field replaced" : " fields replaced") + (count ? " · " + count + " still match" : "") + ".";
       summary.classList.toggle("fr-error", !!result.error);
       render();
     }
-    form.onsubmit = e => {e.preventDefault(); showResults(); if (hits[0]) go(hits[0]);};
-    function searchSoon() {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        if (d.open) showResults();
+    function showSearch({at = 0, probe = false, replaced = null, coalesce = false} = {}) {
+      return request("find-search",{},(result,snapshot) => {
+        showResults({...result,...snapshot},at,replaced);
+        if (probe && hits[current]) go(hits[current]);
+      },coalesce);
+    }
+    form.onsubmit = e => {e.preventDefault(); void showSearch({probe:true});};
+    function searchSoon({invalidate = false} = {}) {
+      cancelSearch();
+      if (composing || !d.open) return;
+      if (shown && (invalidate || shown.key !== JSON.stringify(options()))) {
+        shown = undefined;
+        hits = []; count = 0; current = -1;
+        list.replaceChildren();
+      }
+      const queued = queuedSearch = {};
+      queueMicrotask(() => {
+        if (queuedSearch === queued && d.open) void showSearch({coalesce:true});
       });
     }
     find.oninput = e => {if (!e.isComposing) searchSoon();};
-    find.addEventListener("compositionstart", cancelSearch);
-    find.addEventListener("compositionend", searchSoon);
-    for (const c of [matchCase, wholeWord, regex, scope, ...Object.values(fieldBoxes)]) c.onchange = () => showResults();
+    find.addEventListener("compositionstart", () => {composing = true; cancelSearch();});
+    find.addEventListener("compositionend", () => {composing = false; searchSoon();});
+    for (const c of [matchCase, wholeWord, regex, scope, ...Object.values(fieldBoxes)]) c.onchange = searchSoon;
     function replaceMatches(all) {
-      const previous = all || frame ? null : hits[current];
-      const result = scan();
-      if (!result.hits.length) {showResults(result); return;}
-      const at = previous ? result.hits.findIndex(h => h.docId === previous.docId && h.id === previous.id && h.key === previous.key) : -1;
-      const index = Math.max(0, at);
-      const h = result.hits[index];
-      const targets = all ? result.hits : [h];
-      let n = 0;
-      try {H.edit(() => {n = replace(result.project, targets, repl.value, result.options);});}
-      catch (e) {summary.textContent = e.message; return;}
-      showResults(scan(), index);
-      if (all) {
-        H.info("Replace All: " + n + (n === 1 ? " field" : " fields") + " changed (one undo step).");
-        summary.textContent = n + (n === 1 ? " field replaced" : " fields replaced") + (hits.length ? " · " + hits.length + " still match" : "") + ".";
-      } else {
-        H.info(n ? "Replaced in " + h.label.toLowerCase() + " " + h.text + "." : "Nothing replaced.");
-        if (hits[current]) go(hits[current]);
-      }
+      if (composing) return;
+      const previous = !all && shown?.key === JSON.stringify(options()) ? hits[current] : undefined;
+      void request("find-replace",{replacement:repl.value,all,previous},(result,{project}) => {
+        const {index,hit} = result;
+        const n = result.changes.length;
+        if (!n) {
+          H.info("Nothing replaced.");
+          void showSearch({at:index});
+          return;
+        }
+        const edit = prepareChanges(project,result.changes);
+        writing = true;
+        let committed;
+        try {committed = H.edit(edit.apply,all ? "Replace All Text" : "Replace Text",edit.touched,{documents:edit.documents,items:edit.items});}
+        finally {writing = false;}
+        if (!committed) return;
+        shown = undefined;
+        hits = []; count = 0; current = -1;
+        list.replaceChildren();
+        const changed = n + (n === 1 ? " field" : " fields");
+        H.info(all ? "Replace All: " + changed + " changed (one undo step)." : hit
+          ? "Replaced in " + hit.label.toLowerCase() + " " + hit.text + "." : "Text replaced.");
+        summary.textContent = changed + " replaced.";
+        void showSearch({at:index,probe:!all,replaced:all ? n : null});
+      });
     }
     bOne.onclick = () => replaceMatches(false);
     bAll.onclick = () => replaceMatches(true);
+    const subscriptions = [
+      H.on("change", detail => { if (!writing && detail?.source !== "pours") searchSoon({invalidate:true}); }),
+      H.on("replace", () => { cancelHydration(); searchSoon({invalidate:true}); }),
+      H.on("folder-owner", () => { if (!hydration) searchSoon({invalidate:true}); }),
+      H.on("document", () => { if (scope.value !== "project") searchSoon(); }),
+      H.on("selection", () => { if (scope.value === "selection") searchSoon(); })
+    ];
     d.addEventListener("close", () => {
       cancelSearch();
+      cancelHydration();
+      for (const off of subscriptions) off();
       d.remove();
       if (dialog === d) dialog = null;
     }, {once: true});
@@ -266,12 +395,12 @@ globalThis.AtriumFindReplace = (() => {
     if (seed && typeof seed === "string") find.value = seed;
     (focusReplace ? repl : find).focus(); find.select();
     H.info(focusReplace ? "Find and replace: type the text and its replacement." : "Find: type the text to look for.");
-    if (find.value) showResults();
+    if (find.value) void showSearch();
   }
   function install(H) {
     H.registerAction("find-replace", () => open(true));
     H.registerAction("find-text", () => open(false));
   }
   if (globalThis.AtriumNavHost) install(globalThis.AtriumNavHost);
-  return Object.freeze({search, replace, matcher, fieldsOf, open, FIELD_LABELS});
+  return Object.freeze({search, searchSteps, replace, replacementPlan, prepareChanges, matcher, fieldsOf, open, FIELD_LABELS});
 })();

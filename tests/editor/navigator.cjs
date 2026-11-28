@@ -148,11 +148,17 @@ function sharedHierarchyWork() {
       label.text=text;U.checkpoint(history,future,before);U.record(p,{doc:child,items:[label]});
       return N.model(p,defs,navCache,U);
     };
+    const workerCache=new Map(), viewArgs={query:"",expanded:[],collapsed:[],schematicsReady:true};
+    const workerBefore=N.workerView(p,defs,changed.hierarchy,viewArgs,workerCache,1);
     const childRows=navCache.get(child.id).rows, renamed=rename("TEST_OUT");
     assert.equal(renamed.parts,next.parts,"changing a net name reuses the sorted component rows");
     assert.equal(navCache.get(child.id).rows,childRows,"renaming an ordinary net label leaves the document rows alone");
     assert.deepEqual(renamed,N.model(p,defs),"net-label rename agrees with a fresh model");
     assert.ok(N.flatten(renamed,{query:"TEST_OUT"}).some(row=>row.type==="net" && row.label==="TEST_OUT"));
+    const workerAfter=N.workerView(p,defs,H.compileCached(p,{defs}),viewArgs,workerCache,2);
+    assert.equal(workerAfter.rows.find(row=>row.type==="part").entry,workerBefore.rows.find(row=>row.type==="part").entry,
+      "a new worker generation reuses the sorted component entries");
+    assert.ok(workerAfter.rows.some(row=>row.type==="net" && row.label==="TEST_OUT"),"worker generation publishes the new net name");
     assert.ok(rename("DATA[0..3]").buses.some(row=>row.name==="DATA[0..3]"),"typing a bus range adds a Navigator row");
     assert.ok(!rename("DATA").buses.some(row=>row.name==="DATA[0..3]"),"removing the range clears the bus row");
   } finally {A.nearSegment=near;AtriumMultichannel.decorate=decorate;U.reset();}

@@ -106,6 +106,7 @@ async function choose(page, name) {
   await panel.getByRole("searchbox", {name:"Search the Navigator"}).fill(name);
   const row = panel.locator('.navp-row[data-type="net"]:visible').filter({has:page.getByText(name, {exact:true})});
   await row.click();
+  await page.waitForFunction(name => AtriumNavHost.highlight() === name, name);
   return snapshot(page);
 }
 
@@ -162,14 +163,20 @@ async function importedMembership(browser) {
       "a bus does not combine its separate scalar pin memberships into a net row");
     const other = await netsRow(page,"OTHER",1);
     await other.click();
+    await page.waitForFunction(() => AtriumNavHost.highlight() === "OTHER");
     assert.equal(await page.evaluate(() => AtriumNavHost.highlight()), "OTHER");
 
     await page.evaluate(() => AtriumNavHost.act("navigator-panel"));
     const tree = page.getByRole("tree",{name:"Compiled design"});
     await page.getByRole("searchbox",{name:"Search the Navigator"}).fill("SUPPLY");
     await tree.locator('.navp-row[data-type="net"]').filter({has:page.getByText("SUPPLY",{exact:true})}).locator('.navp-twisty').click();
+    await tree.getByText("TP7-1",{exact:true}).waitFor();
     assert.deepEqual(await tree.locator('.navp-row[data-type="pin"] .navp-label').allTextContents(), ["TP1-1","TP5-1","TP7-1"]);
     await tree.getByText("TP7-1",{exact:true}).click();
+    await page.waitForFunction(() => {
+      const h = AtriumNavHost, doc = h.doc();
+      return doc.name === "Remote" && h.selection().some(id => doc.items.find(i => i.id === id)?.ref === "TP7");
+    });
     const services = await page.evaluate(async () => {
       const h = AtriumNavHost, project = h.project(), defs = h.defs(), doc = h.doc();
       const [Q, N, E] = await Promise.all([AtriumLazy.need("AtriumQueryService"), AtriumLazy.need("AtriumNetlist"), AtriumLazy.need("AtriumERC")]);
@@ -231,6 +238,7 @@ async function run(browser, {observe = false} = {}) {
     if (!observe) {
       const row = await netsRow(page,"SENSE_U_B",1);
       await row.click();
+      await page.waitForFunction(() => AtriumNavHost.highlight() === "SENSE_U_B");
       await page.getByRole("grid",{name:"Nets",exact:true}).press("Shift+Enter");
       const exact = await snapshot(page);
       assert.ok(exact.lit.includes("sense-label-b") && !exact.lit.includes("sense-label-a"),

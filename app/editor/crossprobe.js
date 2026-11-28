@@ -111,10 +111,10 @@ globalThis.AtriumCrossProbe = (() => {
     return docs;
   }
   // Selectable objects and pin bounds have different rules from electrical connectivity.
-  function collectNetObjects(doc, defs, rows, {instanceId=undefined,terminals=false}) {
+  function collectNetObjects(doc, defs, rows, {instanceId=undefined,terminals=false,idsOnly=false,project=host?.project?.()}) {
     const single = rows.size === 1, [name,only] = rows.entries().next().value;
     const forNet = net => single ? (net === name ? only : null) : rows.get(net);
-    const addItem = (row,item) => {row.ids.push(item.id); row.box = C.union(row.box,C.itemBox(doc,defs,item));};
+    const addItem = (row,item) => {row.ids.push(item.id); if (!idsOnly) row.box = C.union(row.box,C.itemBox(doc,defs,item));};
     const addPin = (row,pin,r) => {
       const [x,y] = pin.at;
       row.box = C.union(row.box,[x-r,y-r,x+r,y+r]);
@@ -135,18 +135,17 @@ globalThis.AtriumCrossProbe = (() => {
       for (const i of doc.items) {
         if (i.kind === "track" || i.kind === "via" || i.kind === "pad" || i.kind === "polygon") {
           const row = forNet(i.net); if (row) addItem(row,i);
-        } else if (i.kind === "part" && i.pinNets)
+        } else if (!idsOnly && i.kind === "part" && i.pinNets)
           addPartPins(i,pin=>i.pinNets?.[pin.number] ?? pin.net,pin=>Math.max(pin.w || 0,pin.h || 0,.4)/2);
       }
     } else {
-      const project=host?.project?.();
       const occurrence=instanceId && project && globalThis.AtriumHierarchy?.compileCached?.(project,{defs,publish:false})?.byInstance.get(instanceId);
-      const n = occurrence || schematicNets(doc, defs);
+      const n = occurrence || A().sheetNets(project,doc,defs,host);
       for (const i of doc.items) {
         if (i.kind === "wire" || ["netlabel","power","port","offsheet"].includes(i.kind)) {
           const row = forNet(i.kind === "wire" ? n.byWire.get(i.id) ?? i.net : i.text ?? i.name);
           if (row) addItem(row,i);
-        } else if (i.kind === "part") addPartPins(i,pin=>n.byPin.get(i.id + "/" + pin.number),()=>1);
+        } else if (!idsOnly && i.kind === "part") addPartPins(i,pin=>n.byPin.get(i.id + "/" + pin.number),()=>1);
       }
     }
   }
@@ -164,7 +163,7 @@ globalThis.AtriumCrossProbe = (() => {
   }
   function netObjectsBatch(doc,defs,nets,options = {}) {
     const result = new Map(), missing = new Map();
-    const saved = options.instanceId || options.terminals ? null : rememberedNets(doc,defs);
+    const saved = options.instanceId || options.terminals || options.idsOnly ? null : rememberedNets(doc,defs);
     for (const net of nets) {
       if (result.has(net)) continue;
       const old = saved?.get(net);
@@ -265,7 +264,7 @@ globalThis.AtriumCrossProbe = (() => {
   }
 
   // ------------------------------------------------------------------ UI
-  let host = null, crossSelect = false, applying = false;
+  let host = null, crossSelect = false, applying = false, probeRequest;
   const overrides = new Map();   // docId → ids to show (inactive pane) and apply when it activates
   crossSelect = C.crossSelectEnabled();
 
@@ -302,27 +301,35 @@ globalThis.AtriumCrossProbe = (() => {
   }
   function probe(target, keyboard = keyboardProbe()) {
     if (!host) return false;
+    const request = probeRequest = {};
     if (!target) {host.info("Select a component, pin or net to cross-probe."); return false;}
     if (globalThis.AtriumProjectWindowClient?.probeHere(target, keyboard)) return true;
     const p = host.project(), fromId = target.docId || host.currentId();
-    if (target.kind === "net" && host.docById?.(fromId)?.kind === "pcb" && globalThis.document?.createElement) {
+    const from = host.docById?.(fromId), active = host.currentId(), revision = host.revision?.();
+    const current = () => probeRequest === request && host.project() === p && host.docById?.(fromId) === from &&
+      host.currentId() === active && host.revision?.() === revision;
+    const fallback = () => {
+      const res = resolve(p, host.defs(), fromId, target);
+      if (!res) {
+        const what = target.kind === "net" ? "Net " + target.net : (target.ref || "This component") + (target.kind === "pin" ? "-" + target.pin : "");
+        host.info(what + " has no match in the " + otherLabel(from?.kind) + ".");
+        return false;
+      }
+      return go(res,keyboard);
+    };
+    if (target.kind === "net" && from?.kind === "pcb" && globalThis.document?.createElement) {
       const preview = globalThis.AtriumConnectionPreview;
-      if (!preview && globalThis.AtriumLazy) {
-        globalThis.AtriumLazy.need("AtriumConnectionPreview").then(() => {if (host.project()===p && host.currentId()===fromId) probe(target,keyboard);}, err=>host.info(err.message));
+      if (preview || globalThis.AtriumLazy) {
+        Promise.resolve(preview || globalThis.AtriumLazy.need("AtriumConnectionPreview")).then(async api => {
+          if (!current()) return;
+          const schematic = host.panes().find(pane => host.docById(pane.docId)?.kind === "schematic");
+          const targets = await api.connectionsFor(target.net, schematic?.docId);
+          if (targets && current() && !api.probe(targets,target.net,keyboard)) fallback();
+        }).catch(error => {if (current()) host.info(error.message || String(error));});
         return true;
       }
-      if (preview) {
-        const graph = preview.current() || globalThis.AtriumSheetConnections.index(globalThis.AtriumHierarchy.compileCached(p,{defs:host.defs()}));
-        if (preview.probe(graph.connectionsFor(target.net),target.net,keyboard)) return true;
-      }
     }
-    const res = resolve(p, host.defs(), fromId, target);
-    if (!res) {
-      const what = target.kind === "net" ? "Net " + target.net : (target.ref || "This component") + (target.kind === "pin" ? "-" + target.pin : "");
-      host.info(what + " has no match in the " + otherLabel(host.docById(target.docId || host.currentId())?.kind) + ".");
-      return false;
-    }
-    return go(res,keyboard);
+    return fallback();
   }
   function probeSelection() {
     const d = host.doc();
