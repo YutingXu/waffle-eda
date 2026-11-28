@@ -40,6 +40,9 @@ const POSITIONAL = {
   "footprint/group":["name"], gr_text:["text"], gr_text_box:["text"], group:["name"], net:["number", "name"], net_class:["name", "description"],
   "layers/layer":["ordinal", "name", "type", "user_name"], "setup/stackup/layer":["name"], target:["shape"], paper:["size", "width", "height"]
 };
+// A text's bare "locked" comes straight after its token, before the text (an fp_text's before its type):
+// (gr_text locked "Six" (at ...)). A text that reads "locked" has nothing after it.
+const LEADING_LOCK = {gr_text:a => a.length > 1, gr_text_box:a => a.length > 1, "footprint/fp_text":a => ["reference", "value", "user"].includes(a[1])};
 // Child tokens that are objects of their own (everything else is a field of its parent).
 const OBJECTS = {
   footprint:new Set(["property", "fp_text", "fp_text_box", "fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve", "pad", "zone",
@@ -85,7 +88,9 @@ function boardEntries(file, root) {
   out.push(head);
   function walk(node, kind, i, prefix, parent) {
     // A layer-table row has no token: (0 "F.Cu" signal) starts with its ordinal.
-    const addr = {}, fields = {}, pos = POSITIONAL[kind] || [], atoms = (kind === "layers/layer" ? node : node.slice(1)).filter(c => !isL(c));
+    const addr = {}, fields = {}, pos = POSITIONAL[kind] || [];
+    let atoms = (kind === "layers/layer" ? node : node.slice(1)).filter(c => !isL(c));
+    if (LEADING_LOCK[kind] && atoms[0] === "locked" && LEADING_LOCK[kind](atoms)) { fields.locked = true; atoms = atoms.slice(1); }
     const own = prefix === null ? null : address(prefix, node, i);
     atoms.forEach((a, k) => {
       if (k < pos.length) fields[pos[k]] = a;
@@ -117,8 +122,8 @@ function boardEntries(file, root) {
 function entryId(e, i) {
   const f = e.fields, uuid = f.uuid || f.tstamp;
   if (/^(footprint|module)$/.test(e.kind)) {
-    const ref = e.node.find(c => isL(c) && (c[0] === "property" && c[1] === "Reference" || c[0] === "fp_text" && c[1] === "reference"));
-    return ref ? String(ref[2]) : uuid || "#" + i;
+    const ref = e.node.find(c => isL(c) && (c[0] === "property" && c[1] === "Reference" || c[0] === "fp_text" && (c[1] === "reference" || c[1] === "locked" && c[2] === "reference")));
+    return ref ? String(ref[ref[1] === "locked" ? 3 : 2]) : uuid || "#" + i;
   }
   const owner = e.parent && e.parent.id && e.parent.kind !== "setup" && e.parent.kind !== "setup/stackup" ? e.parent.id + "/" : "";
   if (/\/pad$/.test(e.kind)) return owner + "pad " + (f.number || "#" + i);
@@ -262,10 +267,11 @@ const flagHeld = get => ({held:(v, t, e, ctx) => !!get(t, e, ctx) === yes(v)});
 const layerField = {held:(v, t, e, ctx) => layerOk(ctx, e, t, v)};
 const uuid = {outside:ID};
 // A free object, a zone and a footprint hold their lock in the editor's own field. An object inside a
-// footprint (pad, drawing, text) and a board-outline drawing have no lock in Waffle: an unlocked one has
-// nothing to keep, a locked one is reported by its import note.
+// footprint (pad, drawing, text, field) and a board-outline drawing have no lock in Waffle: an unlocked one
+// has nothing to keep. A locked child is reported on its own Import Report record; a locked outline
+// drawing by the import note.
 const locked = {held:(v, t) => !!t?.locked === yes(v)};
-const CHILD_LOCK = {held:v => !yes(v), note:/^Locks on objects inside footprints not kept\b/};
+const CHILD_LOCK = {held:v => !yes(v), reason:/an object inside a footprint has no lock of its own/i};
 const EDGE_LOCK = /^Locks on board outline drawings not kept\b/;
 
 // A technical layer is held when no other source layer lands on the same model layer, so the
@@ -337,7 +343,7 @@ const FP_GRAPHIC = {
   },
   fields:{...GRAPHIC.fields,
     layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v)},
-    locked:{...CHILD_LOCK, note:e => e.fields.layer === "Edge.Cuts" ? EDGE_LOCK : CHILD_LOCK.note}}
+    locked:{...CHILD_LOCK, note:e => e.fields.layer === "Edge.Cuts" ? EDGE_LOCK : null}}
 };
 
 // Footprint text and fields (Reference, Value and user fields), by placement.
@@ -552,8 +558,10 @@ const ZONE = {
     "fill.mode":{held:every((v, t) => (v === "hatch" ? "hatched" : "solid") === (t.fillMode || "solid"))},
     "fill.thermal_gap":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? false : near(t.reliefAirGap, N(v)))},
     "fill.thermal_bridge_width":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? false : near(t.reliefConductorWidth, N(v)))},
-    "fill.island_removal_mode":{held:every((v, t) => +v === 0 ? t.removeDeadCopper === true : +v === 1 ? t.removeDeadCopper === false : false), reason:/unconnected islands above the area limit/i},
-    "fill.island_area_min":{held:every((v, t) => near(t.islandAreaThreshold, N(v)))},
+    // Below an area limit (mode 2): the pour's island area threshold also removes connected copper, so the
+    // limit is not held there; the zone's record reports it.
+    "fill.island_removal_mode":{held:every((v, t) => +v === 0 ? t.removeDeadCopper === true : +v === 1 ? t.removeDeadCopper === false : false), reason:/island area limit is not kept/i},
+    "fill.island_area_min":{held:(v, ts, e) => +(e.fields["fill.island_removal_mode"] ?? 0) !== 2, reason:/island area limit is not kept \(island_area_min /i},
     // Corner smoothing and its radius: held when there is none, else reported.
     "fill.smoothing":{held:(v, ts) => v === "none", reason:/corner smoothing/i},
     "fill.radius":{held:(v, ts, e) => (e.fields["fill.smoothing"] ?? "none") === "none", reason:/corner smoothing/i},
@@ -565,6 +573,7 @@ const ZONE = {
     "fill.hatch_gap":{held:every((v, t) => near(t.hatchPitch - t.hatchWidth, N(v)))},
     "fill.hatch_orientation":{held:every((v, t) => angle(t.hatchAngle, N(v)) || angle(t.hatchAngle, -N(v))), reason:/hatch orientation/i},
     "keepout.*":{held:(v, ts, e, ctx, name) => ts.every(t => keepoutHeld(t, name.split(".")[1], v)), reason:/keepout restrictions/i},
+    "keepout.footprints":{held:every((v, t) => keepoutHeld(t, "footprints", v)), reason:/rule area's footprint restriction is not kept/i},
     "attr.teardrop.type":{held:every((v, t) => t.teardrop === true), reason:/teardrop zone imports as an ordinary pour/i},
     uuid:{outside:ID}
   }
@@ -832,7 +841,7 @@ function account(entries, imported) {
       else if (s === "reported" || droppedAbove(e) ||
         refsAt(e, e.addr[name]).some(x => x.status !== "kept") ||
         own.some(x => x.status === "approximated" && (matches(f.reason, x.reason) || named(name, x.reason))) ||
-        (f.note && (ctx.notes.get(e.file) || []).some(n => reasonOf(f.note, e).test(n)))) how = "reported";
+        (f.note && (ctx.notes.get(e.file) || []).some(n => !!reasonOf(f.note, e)?.test(n)))) how = "reported";
       else if (s === "lost") how = "unplaced";  // its object is the failure; the object row counts it once
       else if (!Object.keys(f).length) how = "unmapped";  // no check, no reason, no note: nothing has looked at it
       else how = "lost";

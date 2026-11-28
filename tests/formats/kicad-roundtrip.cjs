@@ -409,7 +409,8 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.ok(kids(tree, "footprint").every(fp => fp.filter(Array.isArray).every(c => !c.includes("locked"))), "no lock inside a footprint");
   assert.equal(flagged("via").length, 1);
   assert.ok(flagged("segment").length + flagged("arc").length >= 1, "the locked track");
-  assert.equal(flagged("gr_text", 2).length, 1, "the locked label, after its text");
+  assert.deepEqual(kids(tree, "gr_text").filter(n => n[1] === "locked").map(n => n[2]), ["Locked note"], "the locked label, its word before its text as KiCad reads it");
+  assert.ok(kids(tree, "gr_text").every(n => !n.slice(2).includes("locked")), "no lock word after a text");
   assert.equal(flagged("gr_line").length, 1, "the locked silk line");
   assert.equal(flagged("zone").length, 3, "the locked pour, keep-out and net fill");
   const back = reimport(out);

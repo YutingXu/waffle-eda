@@ -225,7 +225,9 @@ if (globalThis.AtriumTranslators) {
    (gr_line (start 0 12) (end 4 12) (stroke (width .1) (type solid)) (layer "F.SilkS") (locked yes) (uuid a008))
    (gr_poly locked (pts (xy 5 12) (xy 6 12) (xy 6 13)) (stroke (width 0) (type solid)) (fill solid) (layer "F.Cu") (uuid a009))
    (gr_text "locked" (at 1 15) (layer "F.SilkS") (uuid a010) (effects (font (size 1 1))))
-   (gr_text "Held" locked (at 4 15) (layer "F.SilkS") (uuid a011) (effects (font (size 1 1))))
+   (gr_text locked "Six" (at 4 15) (layer "F.SilkS") (uuid a011) (effects (font (size 1 1))))
+   (gr_text "Listed" (at 7 15) (layer "F.SilkS") (locked yes) (uuid a012) (effects (font (size 1 1))))
+   (gr_text locked "locked" (at 10 15) (layer "F.SilkS") (uuid a013) (effects (font (size 1 1))))
    (gr_line (start 0 0) (end 20 0) (stroke (width .1) (type solid)) (layer "Edge.Cuts") (uuid e001))
    (gr_line (start 20 0) (end 20 20) (stroke (width .1) (type solid)) (layer "Edge.Cuts") (locked yes) (uuid e002))
    (gr_line (start 20 20) (end 0 20) (stroke (width .1) (type solid)) (layer "Edge.Cuts") (uuid e003))
@@ -241,7 +243,9 @@ if (globalThis.AtriumTranslators) {
   for (const item of doc.items) if (item.locked !== undefined) assert.equal(item.locked, true, "an unlocked object has no locked field, as in the editor");
   const graphic = doc.items.filter(i => i.kind === "graphic" && !i.keepout && i.layer !== "Keepout"), labels = doc.items.filter(i => i.kind === "label");
   assert.deepEqual(graphic.map(i => !!i.locked), [true, true], "board drawings, on copper or not");
-  assert.deepEqual(labels.map(i => [i.text, !!i.locked]), [["locked", false], ["Held", true]], "a text that reads locked is not a lock");
+  // KiCad writes a text's bare word before the text: (gr_text locked "Six" ...).
+  assert.deepEqual(labels.map(i => [i.text, !!i.locked]), [["locked", false], ["Six", true], ["Listed", true], ["locked", true]],
+    "a text's lock before its text, or listed; a text that reads locked is not a lock");
   const zones = doc.items.filter(i => i.kind === "polygon"), keepout = doc.items.find(i => i.kind === "graphic" && i.keepout);
   assert.deepEqual(zones.map(z => [z.layer, !!z.locked]), [["Top", true], ["Bottom", true]], "each layer's pour of a locked zone");
   assert.equal(keepout.locked, true, "a rule area");

@@ -96,7 +96,7 @@ function untouchedChecks(prefix, before, after, touched) {
 // locked (wrapper footprints of free pads aside). A KiCad board saved as KiCad also keeps every lock
 // of a free object, zone and footprint that no edit touched or unlocked, and adds none. Read from the
 // files with the oracle's parser: a bare word
-// "locked" after the record's head (after the name or text of a footprint or gr_text), "(locked)"
+// "locked" after the record's head (after a footprint's name; before a gr_text's text), "(locked)"
 // or "(locked yes)". A footprint's own pads and drawings, and board-outline drawings, have no lock
 // in Waffle (the import reports them), so they are not compared.
 function kicadLocks(text) {
@@ -105,8 +105,10 @@ function kicadLocks(text) {
   const locked = (n, from) => n.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(kid(n, "locked"));
   const r = v => Math.round(+v * 100) / 100, pt = n => n ? r(n[1]) + "," + r(n[2]) : "?";
   for (const n of root.filter(isL)) {
-    const head = n[0], textual = head === "footprint" || head === "module" || head === "gr_text";
-    if (!locked(n, textual ? 2 : 1)) continue;
+    const head = n[0], named = head === "footprint" || head === "module";
+    // A text's word comes before its text: (gr_text locked "Six" ...). A text that reads "locked" has none.
+    const leading = head === "gr_text" && n[1] === "locked" && typeof n[2] === "string", text = leading ? n[2] : n[1];
+    if (!(leading || locked(n, named || head === "gr_text" ? 2 : 1))) continue;
     const layer = (kid(n, "layer") || [])[1];
     if (head === "footprint" || head === "module") {
       const ref = n.find(c => isL(c) && (c[0] === "property" && c[1] === "Reference" || c[0] === "fp_text" && c[1] === "reference"));
@@ -117,7 +119,7 @@ function kicadLocks(text) {
       const first = (kid(kid(n, "polygon") || [], "pts") || []).find(c => isL(c) && c[0] === "xy");
       const layers = kid(n, "layers")?.slice(1) || [layer];
       for (const l of layers) out.set("zone " + l + " " + pt(first), {head});
-    } else if (head === "gr_text") out.set("text " + n[1], {head});
+    } else if (head === "gr_text") out.set("text " + text, {head});
     else if (/^gr_/.test(head) && layer !== "Edge.Cuts") {
       const first = kid(n, "start") || kid(n, "center") || (kid(n, "pts") || []).find(c => isL(c) && c[0] === "xy");
       out.set("drawing " + layer + " " + pt(first), {head});

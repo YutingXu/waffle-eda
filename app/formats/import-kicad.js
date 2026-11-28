@@ -31,6 +31,18 @@ globalThis.AtriumKiCadImport = (() => {
   // "(locked)" or "(locked yes)" (KiCad 8+). from skips a record's name or text, which may be the word.
   const lockedOf = (n, from = 1) => isL(n) && (n.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(one(n, "locked")));
   const lockFields = (n, from) => lockedOf(n, from) ? {locked: true} : {};
+  // KiCad 6-7 write a text's lock as a bare word straight after the token, before the text (and an
+  // fp_text's before its type): (gr_text locked "Six" (at ...)). Read once here, so the text stays the
+  // text and every reader below sees (locked yes). A text that reads "locked" has no word after it.
+  const LEADING_LOCK = {gr_text: n => typeof n[2] === "string", gr_text_box: n => typeof n[2] === "string",
+    fp_text: n => ["reference", "value", "user"].includes(n[2])};
+  function leadingLocks(node) {
+    for (const k of node) {
+      if (!isL(k)) continue;
+      if (Object.hasOwn(LEADING_LOCK, k[0]) && k[1] === "locked" && LEADING_LOCK[k[0]](k)) { k.splice(1, 1); k.push(["locked", "yes"]); }
+      if (k[0] === "footprint" || k[0] === "module") leadingLocks(k);
+    }
+  }
   const CHILD_LOCK = "Locks on objects inside footprints not kept";
   const childLock = "The source lock state is omitted: an object inside a footprint has no lock of its own.";
   // A drawing's dash style (dash, dot, dash_dot...): board and footprint graphics draw solid lines.
@@ -353,6 +365,7 @@ globalThis.AtriumKiCadImport = (() => {
   // text: the file, or an already parsed tree (library-import-kicad.js wraps a .kicad_mod footprint).
   function readBoard(name, text, sink, libraryFootprint = false, audit = observations(sink, name)) {
     const t = typeof text === "string" ? AtriumSexpr.parse(text) : text;
+    leadingLocks(t);
     if (t[0] !== "kicad_pcb") throw Error("This is not a KiCad board (kicad_pcb).");
     audit?.children(t);
     const version = num(val(t, "version"), 0), notes = F().notebook(), defs = F().definitions();
@@ -463,8 +476,10 @@ globalThis.AtriumKiCadImport = (() => {
           (padIssues ||= []).push(message);
           notes.add(message);
         }} : notes));
-        // A pad, drawing or text of the footprint keeps no lock; a footprint zone becomes a board item and keeps its own.
-        if ((pads.length > padIndex || shapes.length > shapeIndex) && lockedOf(k, k[0] === "pad" ? 2 : k[0] === "fp_text" || k[0] === "property" ? 3 : 1)) notes.add(CHILD_LOCK);
+        // A pad, drawing, text or field of the footprint keeps no lock (each record says so); a footprint zone
+        // becomes a board item and keeps its own.
+        const fieldNode = k[0] === "fp_text" || k[0] === "property";
+        if ((pads.length > padIndex || shapes.length > shapeIndex || fieldNode) && lockedOf(k, k[0] === "pad" ? 2 : fieldNode ? 3 : 1)) notes.add(CHILD_LOCK);
         if (audit) {
           if (edges.length > beforeEdge) edgeSources.push(k);
           else if (k[0] === "pad") children.push({k, padIndex: pads.length > padIndex ? padIndex : -1, padIssues});
@@ -484,9 +499,12 @@ globalThis.AtriumKiCadImport = (() => {
                 label.font==="truetype"?"Field placement and font settings are retained. Glyph outlines depend on the available font.":
                 !/^[\t\r\n -}]*$/.test(String(k[2])) || /[_^]\{/.test(String(k[2]))?
                   "Field placement is retained. Characters or formatted text outside the bundled KiCad stroke glyphs use Waffle’s stroke font.":null;
-              audit.record("component-field", reason?"approximated":"kept", k, null, reason);
-            } else if (field && Object.hasOwn(params, field)) audit.record("component-field", hidden(k) && one(k, "at") ? "approximated" : "kept", k, null,
-              hidden(k) && one(k, "at") ? "The value is kept as a parameter; a hidden field's placement and font are not kept." : undefined);
+              const why=reasons(reason||"",lockedOf(k,3)?childLock:"");
+              audit.record("component-field", why?"approximated":"kept", k, null, why);
+            } else if (field && Object.hasOwn(params, field)) {
+              const why = reasons(hidden(k) && one(k, "at") ? "The value is kept as a parameter; a hidden field's placement and font are not kept." : "", lockedOf(k, 3) ? childLock : "");
+              audit.record("component-field", why ? "approximated" : "kept", k, null, why);
+            }
             else audit.record("component-field", "dropped", k, null, "This field has no retained footprint parameter or artwork.");
           } else if (Object.hasOwn(fpMargins, MARGIN_KEY[k[0]] || "")) audit.record("footprint-setting", "kept", k, null);
           else if (!FP_META.has(k[0])) audit.record("footprint-setting", "dropped", k, null, unsupported);
@@ -706,7 +724,8 @@ globalThis.AtriumKiCadImport = (() => {
         keepout && val(k, "name") ? "The rule area's name is not kept." : "",
         !keepout && one(fill, "hatch_orientation") && num(val(fill, "hatch_orientation")) !== item.hatchAngle ? "Hatch orientation is mapped to an available native angle." : "",
         !keepout && one(k, "connect_pads")?.[1] === "thru_hole_only" ? "Thermal reliefs on through-hole pads only are not kept: SMD pads get reliefs too." : "",
-        !keepout && num(val(fill, "island_removal_mode"), 0) === 2 ? "KiCad keeps unconnected islands above the area limit; the pour removes every unconnected island." : "",
+        !keepout && num(val(fill, "island_removal_mode"), 0) === 2 ? "The island area limit is not kept (island_area_min " + (val(fill, "island_area_min") ?? "unset") +
+          " mm²): KiCad keeps unconnected islands above it, and the pour removes every unconnected island." : "",
         !keepout && typeof smoothing === "string" && smoothing !== "none" ? "Corner smoothing (" + smoothing + ") is not applied when the pour is refilled." : "",
         !keepout && hatchExtras.length ? "Hatch fill settings are not kept (" + hatchExtras.join(", ") + ")." : "",
         !keepout && one(one(k, "attr"), "teardrop") ? "A KiCad teardrop zone imports as an ordinary pour." : "",
@@ -833,7 +852,8 @@ globalThis.AtriumKiCadImport = (() => {
     if (net) pad.net = net;
     return pad;
   }
-  const KEEPOUT_BITS = {vias: 1, tracks: 2, copperpour: 4, pads: 24};
+  // KiCad's rule-area restrictions as the editor's keep-out kinds (model.js keepoutBits).
+  const KEEPOUT_KINDS = {vias: ["via"], tracks: ["track"], copperpour: ["copper"], pads: ["smdPad", "throughPad"]};
   function readZone(k, doc, L, netOf, notes, storedFills) {
     const outline = one(k, "polygon"), points = outline ? pts(outline).map(P) : [];
     if (points.length < 3) return;
@@ -845,10 +865,10 @@ globalThis.AtriumKiCadImport = (() => {
       // A rule area is an area: a filled keep-out on its one copper layer, or on the Keep-Out layer
       // (every copper layer) when it spans several, so a re-export writes it back as a rule area.
       // Several copper layers but not all of them: one keep-out on each. KiCad's restrictions are the
-      // editor's keep-out mask (model.js keepoutBits: via 1, track 2, copper pour 4, SMD pad 8, through pad 16).
+      // editor's keep-out mask (model.js keepoutBits); all five blocked is the unmasked keep-out.
       const cu = [...new Set(layers.map(L.layer).filter(isCopper))], every = L.copperNames.map(L.layer).every(l => cu.includes(l));
-      const mask = Object.entries(KEEPOUT_BITS).reduce((m, [name, bits]) => val(keep, name) === "not_allowed" ? m | bits : m, 0);
-      const area = {kind: "graphic", points: [...points, points[0]], width: 0, closed: true, fill: true, ...(mask !== 31 ? {keepoutRestrictions: mask} : {}), ...lockFields(k)};
+      const mask = Object.entries(KEEPOUT_KINDS).reduce((m, [name, kinds]) => val(keep, name) === "not_allowed" ? kinds.reduce((b, kind) => b | A.keepoutBits[kind], m) : m, 0);
+      const area = {kind: "graphic", points: [...points, points[0]], width: 0, closed: true, fill: true, ...(mask !== Object.values(A.keepoutBits).reduce((a, b) => a | b, 0) ? {keepoutRestrictions: mask} : {}), ...lockFields(k)};
       if (cu.length > 1 && every) doc.items.push({id: A.id(), ...area, layer: "Keepout"});
       else for (const l of cu) doc.items.push({id: A.id(), ...area, layer: l, keepout: true});
       notes.add("Rule areas (keepouts) import as keep-out areas");
@@ -857,7 +877,9 @@ globalThis.AtriumKiCadImport = (() => {
     const connect = one(k, "connect_pads"), fill = one(k, "fill"), hatch = val(fill, "mode") === "hatch";
     const style = connect?.[1] === "yes" ? "direct" : connect?.[1] === "no" ? "none" : "relief";
     const clearance = num(val(connect, "clearance"), NaN), priority = num(val(k, "priority"), 0);
-    const islands = num(val(fill, "island_removal_mode") ?? val(k, "island_removal_mode"), 0), islandArea = num(val(fill, "island_area_min"), NaN);
+    // Islands below an area limit (mode 2) are not the pour's island area threshold, which removes connected
+    // copper too: the pour removes every unconnected island, and the import reports the limit (observeZone).
+    const islands = num(val(fill, "island_removal_mode") ?? val(k, "island_removal_mode"), 0);
     // Stored fill (filled_polygon, one fractured ring each; a single-layer zone
     // of KiCad 5 omits the layer): kept as the zone's current copper, linked
     // to the copper it touches when the board is first inspected
@@ -871,8 +893,6 @@ globalThis.AtriumKiCadImport = (() => {
         pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: style === "none" ? "none" : "direct", pourOverSameNet: true,
         removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid"};
       if (lockedOf(k)) item.locked = true;
-      // Islands below an area limit (mode 2): the pour's own island area threshold, in mm² as KiCad writes it.
-      if (islands === 2 && islandArea > 0) item.islandAreaThreshold = islandArea;
       if (clearance >= 0) item.clearance = clearance;
       // KiCad's fill shrinks the copper by half the zone's minimum width and grows it back, so nothing
       // narrower survives and convex corners round to that radius: Remove Necks at that width.

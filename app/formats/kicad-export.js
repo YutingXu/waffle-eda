@@ -304,8 +304,13 @@ globalThis.AtriumKiCad = (() => {
     }
     for(const part of doc.items.filter(i=>i.kind==="part"&&i.link))boardLinkCounts.set(part.link,(boardLinkCounts.get(part.link)||0)+1);
     const stamp=k=>"(tstamp "+uid(doc.id+"\u001f"+k)+")";
-    // Drawings use the importer's technical-layer projection too (fieldLayer): F.Fab, courtyards, adhesive, Eco and Margin.
-    const omitLayer=(raw,what)=>{let mapped=what==="Graphic"?fieldLayer(raw):standardLayer(raw);if(!mapped)addNote(what+" on unsupported layer "+String(raw||"(unset)")+" omitted.");return mapped;};
+    // A drawing read from KiCad goes back to its technical layer (F.Fab, courtyards, adhesive, Eco, Margin) by the
+    // importer's projection (fieldLayer): the board's own when the board came from KiCad (its sourceName), a
+    // footprint's when its definition did. Other boards' Mechanical 11-19 mean what their own tool said: omitted.
+    const kicadBoard=/\.kicad_pcb$/i.test(doc.sourceName||"");
+    let technical=kicadBoard;
+    const kicadDefinition=def=>!!def&&(/\.kicad_(pcb|mod)$/i.test(def.sourceName||"")||def.source?.kind==="kicad-footprint");
+    const omitLayer=(raw,what)=>{let mapped=what==="Graphic"&&technical?fieldLayer(raw):standardLayer(raw);if(!mapped)addNote(what+" on unsupported layer "+String(raw||"(unset)")+" omitted.");return mapped;};
     function effect(size,align="",style) {
       const face=style?.font==="truetype" && style.family?" (face "+q(style.family)+")":"";
       const thickness=style?.width > 0?" (thickness "+n(style.width)+")":style?"":" (thickness "+n(Math.min(.15,size/6))+")";
@@ -314,7 +319,7 @@ globalThis.AtriumKiCad = (() => {
         (style?.bold?" bold":"")+(style?.italic?" italic":"")+spacing+")";
       return "(effects "+font+(align?" (justify "+align+")":"")+")";
     }
-    // A lock is KiCad 6's bare word after the record's head (after the text of a gr_text), which the
+    // A lock is KiCad 6's bare word straight after the record's head, before a gr_text's text, which the
     // importer reads in each form KiCad writes (import-kicad.js lockedOf).
     const lock=o=>o?.locked===true?" locked":"";
     function segments(points,width,layer,net,key,locked=""){
@@ -456,15 +461,15 @@ globalThis.AtriumKiCad = (() => {
     }
     function text(which,label,p,a,l,size,key,align="",hide=false,exact,style,locked=""){
       const head=which==="board"?"gr_text":"fp_text "+which;
-      return "("+head+" "+q(label)+locked+" "+at(p,a,exact)+(style?.upright===false?" unlocked":"")+" (layer "+q(l)+")"+
+      return "("+head+locked+" "+q(label)+" "+at(p,a,exact)+(style?.upright===false?" unlocked":"")+" (layer "+q(l)+")"+
         (hide?" hide":"")+" "+effect(size,align,style)+" "+stamp(key)+")";
     }
-    // A keep-out's mask (model.js keepoutBits: via 1, track 2, copper pour 4, SMD pad 8, through pad 16; none blocks all)
-    // as KiCad's restrictions. KiCad has one pad restriction: it blocks pads when either pad bit is set.
+    // A keep-out's restrictions (model.js keepoutBlocks) as KiCad's. KiCad has one pad restriction: it
+    // blocks pads when the keep-out blocks either kind.
     function keepoutRules(o){
-      const m=o.keepoutRestrictions,on=bit=>m==null||!!(m&bit)?"not_allowed":"allowed";
-      if(m!=null&&!!(m&8)!==!!(m&16))addNote("Keep-outs that block only SMD or only through-hole pads block all pads in KiCad.");
-      return "(tracks "+on(2)+") (vias "+on(1)+") (pads "+on(24)+") (copperpour "+on(4)+") (footprints allowed)";
+      const blocks=kind=>A.keepoutBlocks(o,kind),on=b=>b?"not_allowed":"allowed";
+      if(blocks("smdPad")!==blocks("throughPad"))addNote("Keep-outs that block only SMD or only through-hole pads block all pads in KiCad.");
+      return "(tracks "+on(blocks("track"))+") (vias "+on(blocks("via"))+") (pads "+on(blocks("smdPad")||blocks("throughPad"))+") (copperpour "+on(blocks("copper"))+") (footprints allowed)";
     }
     function graphic(o,parent,key,exactText=false){
       // Keep-outs (pcb-draw.js): KiCad keep-out rule areas on their copper layer, or on all copper layers.
@@ -512,7 +517,7 @@ globalThis.AtriumKiCad = (() => {
         const a=(parent?.angle||0)+(o.angle||0);
         const justify=(o.justify==null?(o.align==="center"?"":o.align==="right"?"right bottom":"left bottom")+(k.mirror?" mirror":""):k.justify).trim();
         counts.graphics++;
-        return ["("+(parent?"fp_text user":"gr_text")+" "+q(o.text)+locked+" "+at([o.x,o.y],a,!parent?observer?.precision?.angle(o):undefined)+" (layer "+q(l)+") (effects (font (size "+n(k.size)+" "+n(k.fontWidth ?? k.size)+") (thickness "+n(o.width>0?o.width:Math.min(.15,k.size/6))+")"+(o.bold?" bold":"")+(k.italic?" italic":"")+")"+(justify?" (justify "+justify+")":"")+") "+stamp(key)+")"];
+        return ["("+(parent?"fp_text user":"gr_text"+locked)+" "+q(o.text)+" "+at([o.x,o.y],a,!parent?observer?.precision?.angle(o):undefined)+" (layer "+q(l)+") (effects (font (size "+n(k.size)+" "+n(k.fontWidth ?? k.size)+") (thickness "+n(o.width>0?o.width:Math.min(.15,k.size/6))+")"+(o.bold?" bold":"")+(k.italic?" italic":"")+")"+(justify?" (justify "+justify+")":"")+") "+stamp(key)+")"];
       }
       if(o.kind==="text"||o.kind==="label"){
         const a=(parent?.angle||0)+(o.angle||0),align=o.align==="center"?"":o.align==="right"?"right bottom":"left bottom";counts.graphics++;
@@ -673,10 +678,12 @@ globalThis.AtriumKiCad = (() => {
       }
       const shapes=observer?observer.items(doc,g.shapes,()=>lines.length+boardObjects.length,"Footprint graphic",item.id):g.shapes;
       let shapeIndex=0;
+      const board=technical;technical=kicadBoard||kicadDefinition(def);
       for(const s of shapes){
         const key=item.id+"/shape/"+shapeIndex++;
         for(const token of graphic(s,frame,key))lines.push("  "+token);
       }
+      technical=board;
       // A standalone pad's synthetic footprint is only an output container. Let
       // the outer item observe the source pad and its diagnostic exactly once.
       const pads=observer&&!wrapper?observer.items(doc,g.pads,()=>counts.pads+counts.vias,"Footprint pad",item.id):g.pads;

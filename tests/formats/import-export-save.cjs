@@ -146,9 +146,14 @@ async function test() {
     points:[[i,0],[i,1]],width:.1,layer:i===0?'Mechanical 14':'Mechanical 13'}))}];
   artwork.library=[];
   const fab=await E.prepare({format:'kicad',project:artwork});
-  // KiCad's fabrication layers (the importer's Mechanical 13 and 14) take these drawings: none is lost.
-  assert.deepEqual(fab.summary.lost.filter(row=>row.label==='Graphic'),[]);
-  const fabText=fab.files.find(f=>f.name.endsWith('.kicad_pcb')).text;
+  const graphics=fab.summary.lost.filter(row=>row.label==='Graphic');
+  assert.deepEqual(graphics,[{label:'Graphic',count:18,
+    detail:'×17 Graphic on unsupported layer Mechanical 13 omitted. · ×1 Graphic on unsupported layer Mechanical 14 omitted.'}]);
+  // A board read from KiCad: its Mechanical 13 and 14 are the importer's F.Fab and B.Fab, and go back there.
+  const kicadArtwork=Atrium.clone(artwork);kicadArtwork.documents[0].sourceName='fab.kicad_pcb';
+  const kicadFab=await E.prepare({format:'kicad',project:kicadArtwork});
+  assert.deepEqual(kicadFab.summary.lost.filter(row=>row.label==='Graphic'),[]);
+  const fabText=kicadFab.files.find(f=>f.name.endsWith('.kicad_pcb')).text;
   assert.equal(fabText.match(/\(gr_line [^\n]*\(layer "F\.Fab"\)/g).length,17);
   assert.equal(fabText.match(/\(gr_line [^\n]*\(layer "B\.Fab"\)/g).length,1);
   // The full report can pack many identities into one reference. The review counts
