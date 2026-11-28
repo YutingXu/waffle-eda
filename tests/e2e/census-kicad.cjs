@@ -257,8 +257,12 @@ const eq = get => ({held:(v, t, e, ctx) => get(t, e, ctx) === v});
 const flagHeld = get => ({held:(v, t, e, ctx) => !!get(t, e, ctx) === yes(v)});
 const layerField = {held:(v, t, e, ctx) => layerOk(ctx, e, t, v)};
 const uuid = {outside:ID};
-const LOCK = /lock state/i;
-const locked = {held:(v, t) => !!t?.locked === yes(v), reason:LOCK};
+// A free object, a zone and a footprint hold their lock in the editor's own field. An object inside a
+// footprint (pad, drawing, text) and a board-outline drawing have no lock in Waffle: an unlocked one has
+// nothing to keep, a locked one is reported by its import note.
+const locked = {held:(v, t) => !!t?.locked === yes(v)};
+const CHILD_LOCK = {held:v => !yes(v), note:/^Locks on objects inside footprints not kept\b/};
+const EDGE_LOCK = /^Locks on board outline drawings not kept\b/;
 
 // A technical layer is held when no other source layer lands on the same model layer, so the
 // model can still tell them apart (one source layer may use several, as F.Fab does).
@@ -316,7 +320,7 @@ const GRAPHIC = {
     fill:{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && !!t.fill === (v === "solid" || v === "yes"), outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
     width:{held:(v, t) => near(t.width, N(v))},
     net:{held:(v, t, e, ctx) => (t.net || "") === boardNet(netName(ctx, e, v))},
-    locked, uuid
+    locked:{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && locked.held(v, t), note:EDGE_LOCK}, uuid
   }
 };
 const FP_GRAPHIC = {
@@ -328,7 +332,8 @@ const FP_GRAPHIC = {
     return claim(ctx, def?.footprint?.shapes || [], graphicTest(e));
   },
   fields:{...GRAPHIC.fields,
-    layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v)}}
+    layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v)},
+    locked:{...CHILD_LOCK, note:e => e.fields.layer === "Edge.Cuts" ? EDGE_LOCK : CHILD_LOCK.note}}
 };
 
 // Footprint text and fields (Reference, Value and user fields), by placement.
@@ -373,7 +378,8 @@ const FIELD_TEXT = {
     type:{held:(v, t) => !!t},
     at:{held:(v, t) => same(t.at, xy(v)) && angle(t.angle, (t.ka || 0) - (+v[2] || 0))},
     hide:{held:(v, t) => t.hidden === yes(v)},
-    "effects.font.size":{held:(v, t) => near(t.size, +v[0]) && (+v[1] === +v[0] || near(t.fontWidth, +v[1]))}
+    "effects.font.size":{held:(v, t) => near(t.size, +v[0]) && (+v[1] === +v[0] || near(t.fontWidth, +v[1]))},
+    locked:CHILD_LOCK
   }
 };
 
@@ -481,7 +487,7 @@ const PAD = {
     solder_paste_margin:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_margin_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
-    locked:{held:(v, t) => !!t.locked === yes(v)},
+    locked:CHILD_LOCK,
     uuid:{outside:ID}
   }
 };
@@ -781,7 +787,7 @@ function account(entries, imported) {
       else if (s === "reported" || droppedAbove(e) ||
         refsAt(e, e.addr[name]).some(x => x.status !== "kept") ||
         own.some(x => x.status === "approximated" && (matches(f.reason, x.reason) || named(name, x.reason))) ||
-        (f.note && (ctx.notes.get(e.file) || []).some(n => f.note.test(n)))) how = "reported";
+        (f.note && (ctx.notes.get(e.file) || []).some(n => reasonOf(f.note, e).test(n)))) how = "reported";
       else if (s === "lost") how = "unplaced";  // its object is the failure; the object row counts it once
       else if (!Object.keys(f).length) how = "unmapped";  // no check, no reason, no note: nothing has looked at it
       else how = "lost";

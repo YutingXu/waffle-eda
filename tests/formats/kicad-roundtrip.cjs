@@ -381,6 +381,52 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad project export: " + names.join(", ") + "; " + linked + " linked parts");
 }
 
+// ------------------------------------------------------------------ 3b. locks
+// A lock set in Waffle (or kept from the source) is written as KiCad 6's bare word and read back on
+// the same object; an unlock made in Waffle leaves no lock in the file. A footprint's pads and
+// drawings have no lock of their own, so none is written there.
+{
+  const lp = AtriumParts.example(), lb = lp.documents.find(d => d.kind === "pcb"), ldefs = defsOf(lp);
+  const pour = PP.make([[2, 2], [12, 2], [12, 10], [2, 10]], {net: "GND", layer: "Bottom", name: "Locked plane"});
+  lb.items.push(pour,
+    {id: "lock-ko", kind: "graphic", layer: "Top", keepout: true, points: [[26, 2], [28, 2], [28, 4], [26, 4], [26, 2]], fill: true, closed: true, width: 0},
+    {id: "lock-silk", kind: "graphic", layer: "Silk", points: [[20, 21], [24, 21]], width: .15},
+    {id: "lock-fill", kind: "graphic", layer: "Top", net: "VIN", points: [[1, 12], [3, 12], [3, 14], [1, 14], [1, 12]], fill: true, closed: true, width: 0},
+    {id: "lock-label", kind: "label", x: 4, y: 21, text: "Locked note", size: 1, layer: "Silk"},
+    {id: "free-label", kind: "label", x: 4, y: 23, text: "Free note", size: 1, layer: "Silk"});
+  PP.apply(lb, ldefs, {project: lp});
+  const part = lb.items.find(i => i.kind === "part"), track = lb.items.find(i => i.kind === "track"), via = lb.items.find(i => i.kind === "via");
+  assert.ok(part && track && via, "the example board has a part, a track and a via");
+  const lockedKinds = [part, track, via, pour, ...lb.items.filter(i => /^lock-/.test(i.id))];
+  for (const i of lockedKinds) i.locked = true;
+  const key = i => i.kind === "part" ? "part " + i.ref : i.kind === "via" ? "via " + i.x + "," + i.y : i.kind === "label" ? "label " + i.text :
+    i.kind === "polygon" ? "polygon " + i.layer + " " + i.net : i.kind + " " + (i.points?.[0] || []).map(v => Math.round(v * 1e4) / 1e4).join(",");
+  const lockedKeys = d => d.items.filter(i => i.locked === true).map(key).sort();
+  const want = lockedKinds.map(i => i.id === "lock-fill" ? "polygon Top VIN" : i.id === "lock-ko" ? "graphic 26,2" : key(i)).sort();
+  const out = K.exportBoard(lp, lb), tree = parse(out.content);
+  const flagged = (head, at = 1) => kids(tree, head).filter(n => n.slice(at).includes("locked"));
+  assert.equal(flagged("footprint", 2).length, 1, "the locked footprint, after its name");
+  assert.ok(kids(tree, "footprint").every(fp => fp.filter(Array.isArray).every(c => !c.includes("locked"))), "no lock inside a footprint");
+  assert.equal(flagged("via").length, 1);
+  assert.ok(flagged("segment").length + flagged("arc").length >= 1, "the locked track");
+  assert.equal(flagged("gr_text", 2).length, 1, "the locked label, after its text");
+  assert.equal(flagged("gr_line").length, 1, "the locked silk line");
+  assert.equal(flagged("zone").length, 3, "the locked pour, keep-out and net fill");
+  const back = reimport(out);
+  // The net fill comes back as a solid zone, which is a pour; the keep-out as a keep-out graphic.
+  assert.deepEqual(lockedKeys(back.board).map(k => k.replace(/^polygon Top .*$/, "polygon Top VIN")).sort(), want, "each lock comes back on its own object");
+  assert.equal(back.board.items.find(i => i.kind === "label" && i.text === "Free note").locked, undefined, "an unlocked object stays unlocked");
+  // Unlock in Waffle, save again: no lock anywhere in the file, none on reimport.
+  for (const i of lb.items) delete i.locked;
+  const unlocked = K.exportBoard(lp, lb);
+  assert.doesNotMatch(unlocked.content, /\blocked\b/, "an unlock is saved");
+  assert.equal(reimport(unlocked).board.items.filter(i => i.locked).length, 0);
+  // Reimport and save again: the source lock survives a second round.
+  const twice = reimport(K.exportBoard(back.project, back.board));
+  assert.equal(lockedKeys(twice.board).length, want.length, "a lock read from KiCad is written back");
+  console.log("PASS KiCad locks: " + want.length + " locked objects round trip, and an unlock is saved");
+}
+
 // ------------------------------------------------------------------ 4. real designs (optional)
 const at = process.argv.indexOf("--real");
 if (at >= 0) {

@@ -313,11 +313,14 @@ globalThis.AtriumKiCad = (() => {
         (style?.bold?" bold":"")+(style?.italic?" italic":"")+spacing+")";
       return "(effects "+font+(align?" (justify "+align+")":"")+")";
     }
-    function segments(points,width,layer,net,key){
+    // A lock is KiCad 6's bare word after the record's head (after the text of a gr_text), which the
+    // importer reads in each form KiCad writes (import-kicad.js lockedOf).
+    const lock=o=>o?.locked===true?" locked":"";
+    function segments(points,width,layer,net,key,locked=""){
       if(!isCu(layer)||!(width>0)){addNote("Tracks with an unresolved copper layer or zero width omitted.");return;}
       for(let i=1;i<points.length;i++){
         const a=point(points[i-1]),b=point(points[i]);if(a===b)continue;
-        boardObjects.push("(segment (start "+a+") (end "+b+") (width "+n(width)+") (layer "+q(layer)+") (net "+(netId.get(net)||0)+") "+stamp(key+"/segment/"+i)+")");counts.segments++;
+        boardObjects.push("(segment"+locked+" (start "+a+") (end "+b+") (width "+n(width)+") (layer "+q(layer)+") (net "+(netId.get(net)||0)+") "+stamp(key+"/segment/"+i)+")");counts.segments++;
       }
     }
     // A track that still follows its arc (model.js pathArc) is one KiCad arc through its start,
@@ -330,10 +333,10 @@ globalThis.AtriumKiCad = (() => {
         const [a,m,b]=[o.points[0],A.arcPoint(g,g.start+A.arcSweep(g)/2),o.points.at(-1)].map(p=>[+n(p[0]),+n(p[1])]);
         const twice=Math.abs((m[0]-a[0])*(b[1]-a[1])-(m[1]-a[1])*(b[0]-a[0])),side=(p,q)=>Math.hypot(q[0]-p[0],q[1]-p[1]);
         if(twice>0&&Math.abs(side(a,m)*side(m,b)*side(a,b)/(2*twice)-g.r)<=g.r*2e-4){
-          boardObjects.push("(arc (start "+point(a)+") (mid "+point(m)+") (end "+point(b)+") (width "+n(o.width)+") (layer "+q(layer)+") (net "+(netId.get(o.net)||0)+") "+stamp(o.id+"/arc")+")");counts.arcs++;return;
+          boardObjects.push("(arc"+lock(o)+" (start "+point(a)+") (mid "+point(m)+") (end "+point(b)+") (width "+n(o.width)+") (layer "+q(layer)+") (net "+(netId.get(o.net)||0)+") "+stamp(o.id+"/arc")+")");counts.arcs++;return;
         }
       }
-      segments(o.points,o.width,layer,o.net,o.id);
+      segments(o.points,o.width,layer,o.net,o.id,lock(o));
     }
     function via(o,p,key){
       if(o.stackMode||o.padStack||o.backdrill||(o.ipc4761&&o.ipc4761!=="none"))addNote("Via stacks (per-layer lands, back-drill, IPC-4761) export as plain vias at the nominal diameter. Recreate them in KiCad.");
@@ -344,7 +347,7 @@ globalThis.AtriumKiCad = (() => {
       const ord=l=>l==="F.Cu"?0:l==="B.Cu"?31:+l.slice(2,-3);
       if(ord(a)>ord(b))[a,b]=[b,a];const blind=a!=="F.Cu"||b!=="B.Cu";
       if(blind)addNote("Blind or buried via spans are preserved. Confirm via construction and drill technology.");
-      boardObjects.push("(via"+(blind?" blind":"")+" "+at(p)+" (size "+n(o.diameter)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+") (net "+(netId.get(o.net)||0)+") "+stamp(key)+")");counts.vias++;
+      boardObjects.push("(via"+(blind?" blind":"")+lock(o)+" "+at(p)+" (size "+n(o.diameter)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+") (net "+(netId.get(o.net)||0)+") "+stamp(key)+")");counts.vias++;
     }
     // ---- zones: polygon pours, cut-outs, net-assigned copper fills and teardrops ----
     const R=globalThis.AtriumRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
@@ -378,7 +381,7 @@ globalThis.AtriumKiCad = (() => {
     const topPriority=exactPriority?Math.max(0,...pourIndices.map(v=>-v))+1:pourIndices.length;
     function zone(o){
       const net=o.net||"",lay=o.layers.length>1?"(layers "+o.layers.map(q).join(" ")+")":"(layer "+q(o.layers[0])+")";
-      const parts=["(zone (net "+(netId.get(net)||0)+") (net_name "+q(net)+") "+lay+" "+stamp(o.key)];
+      const parts=["(zone"+lock(o)+" (net "+(netId.get(net)||0)+") (net_name "+q(net)+") "+lay+" "+stamp(o.key)];
       if(o.name)parts.push("(name "+q(o.name)+")");
       parts.push("(hatch edge 0.5)");
       if(o.priority)parts.push("(priority "+o.priority+")");
@@ -399,7 +402,7 @@ globalThis.AtriumKiCad = (() => {
       let pts=(o.points||[]).slice();if(pts.length>3&&point(pts[0])===point(pts.at(-1)))pts.pop();
       if(pts.length<3){addNote("Polygon pours with fewer than three vertices omitted.");return;}
       if(o.cutout){
-        zone({key:o.id,layers:[l],outline:pts,name:o.name||"",clearance:0,keepout:"(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)"});
+        zone({key:o.id,layers:[l],outline:pts,name:o.name||"",clearance:0,locked:o.locked,keepout:"(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)"});
         counts.keepouts++;addNote("Polygon pour cut-outs became KiCad rule areas that forbid copper pours.");return;
       }
       if(o.shelved)addNote("Shelved polygon pours export as unfilled zones. KiCad has no shelving; refill or delete them there.");
@@ -412,7 +415,7 @@ globalThis.AtriumKiCad = (() => {
       const fills=pours.filter(r=>r.polygon===o.id&&r.layer===o.layer).map(storedFill).filter(Boolean).map(r=>[l,r]);
       const island=o.removeDeadCopper===false?1:o.islandAreaThreshold>0?2:0;
       const hatched=o.fillMode==="hatched";
-      zone({key:o.id,layers:[l],net:o.net,name:o.name||"",priority:priorityOf(o.pourIndex),connect:CONNECT[style]||"",clearance,
+      zone({key:o.id,layers:[l],net:o.net,locked:o.locked,name:o.name||"",priority:priorityOf(o.pourIndex),connect:CONNECT[style]||"",clearance,
         minThickness:Math.min(.25,Math.max(.01,o.minPrimLength||.25)),outline:pts,fills,
         fill:{gap:o.reliefAirGap??.254,bridge:o.reliefConductorWidth??.254,island,islandArea:o.islandAreaThreshold,
           hatch:hatched?{width:o.hatchWidth||.15,gap:Math.max(.01,(o.hatchPitch||.5)-(o.hatchWidth||.15)),angle:o.hatchAngle??45}:null}});
@@ -425,7 +428,7 @@ globalThis.AtriumKiCad = (() => {
       let pts=(o.points||[]).slice();if(pts.length>3&&point(pts[0])===point(pts.at(-1)))pts.pop();
       if(pts.length<3)return false;
       const teardrop=o.teardrop===true||/^teardrop:/.test(o.groupId||"");
-      zone({key,layers:[l],net:o.net,name:teardrop?"Teardrop":"",priority:topPriority,connect:"yes",clearance:rule("clearance",{net:o.net,layer:o.layer})?.gap??.2,
+      zone({key,layers:[l],net:o.net,locked:o.locked,name:teardrop?"Teardrop":"",priority:topPriority,connect:"yes",clearance:rule("clearance",{net:o.net,layer:o.layer})?.gap??.2,
         minThickness:.01,outline:pts,fills:[[l,pts]],fill:{island:1}});
       counts.zones++;counts.zoneFills++;
       if(teardrop){counts.teardrops++;addNote("Teardrops became small solid zones with their exact copper. KiCad 7+ can regenerate native teardrops (Edit › Edit Teardrops).");}
@@ -440,7 +443,7 @@ globalThis.AtriumKiCad = (() => {
       if(!D||!l)return null;
       if((d.type==="linear"||d.type==="aligned")&&!isCu(l)&&o.points?.length>=2){
         const g=D.dimensionGeometry(o),th=d.textHeight||1,units={in:0,mil:1,mm:2}[d.units]??3;
-        const head="(dimension (type "+(d.type==="linear"?"orthogonal":"aligned")+") (layer "+q(l)+") "+stamp(key)+" (pts (xy "+point(o.points[0])+") (xy "+point(o.points[1])+"))";
+        const head="(dimension"+lock(o)+" (type "+(d.type==="linear"?"orthogonal":"aligned")+") (layer "+q(l)+") "+stamp(key)+" (pts (xy "+point(o.points[0])+") (xy "+point(o.points[1])+"))";
         const height=d.type==="linear"?" (height "+n(d.offset||0)+") (orientation "+(d.dir==="v"?1:0)+")":" (height "+n(-(d.offset||0))+")";
         const label=g.text?"(gr_text "+q(g.label)+" "+at(g.text.at,g.text.angle)+" (layer "+q(l)+") "+stamp(key+"/text")+" (effects (font (size "+n(th)+" "+n(th)+") (thickness "+n(Math.min(.3,th/7))+"))))":"";
         counts.dimensions++;counts.graphics++;
@@ -448,11 +451,11 @@ globalThis.AtriumKiCad = (() => {
       }
       if(d.export===false)return [];
       addNote("Radial and angular dimensions (and dimensions on copper) export as plain lines, arrows and text.");
-      return D.dimensionPrimitives(o).flatMap((p,i)=>graphic({...p,dimension:undefined},null,key+"/dim/"+i));
+      return D.dimensionPrimitives(o).flatMap((p,i)=>graphic({...p,dimension:undefined,...(o.locked===true?{locked:true}:{})},null,key+"/dim/"+i));
     }
-    function text(which,label,p,a,l,size,key,align="",hide=false,exact,style){
+    function text(which,label,p,a,l,size,key,align="",hide=false,exact,style,locked=""){
       const head=which==="board"?"gr_text":"fp_text "+which;
-      return "("+head+" "+q(label)+" "+at(p,a,exact)+(style?.upright===false?" unlocked":"")+" (layer "+q(l)+")"+
+      return "("+head+" "+q(label)+locked+" "+at(p,a,exact)+(style?.upright===false?" unlocked":"")+" (layer "+q(l)+")"+
         (hide?" hide":"")+" "+effect(size,align,style)+" "+stamp(key)+")";
     }
     function graphic(o,parent,key,exactText=false){
@@ -461,7 +464,7 @@ globalThis.AtriumKiCad = (() => {
         const all=o.keepout!==true,outlines=globalThis.AtriumPCBDraw?.keepoutOutlines?.(o)||(o.fill&&o.points?.length>2?[o.points]:[]);
         if(!all&&!isCu(standardLayer(o.layer))){addNote("Keep-outs on layers KiCad cannot map omitted.");return [];}
         addNote(outlines.length?"Keepout objects became KiCad keep-out rule areas.":"Keepout tracks and arcs need pcb-draw.js to export as rule areas; omitted.");
-        outlines.forEach((poly,i)=>{counts.graphics++;counts.keepouts++;zone({key:key+"/keepout/"+i,layers:[all?"*.Cu":standardLayer(o.layer)],outline:poly,clearance:0,
+        outlines.forEach((poly,i)=>{counts.graphics++;counts.keepouts++;zone({key:key+"/keepout/"+i,layers:[all?"*.Cu":standardLayer(o.layer)],outline:poly,clearance:0,locked:o.locked,
           keepout:"(tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints allowed)"});});
         return [];
       }
@@ -471,14 +474,15 @@ globalThis.AtriumKiCad = (() => {
         const ref=/^\.designator$/i.test(o.text);
         o={...o,text:o.sourceTextBox?String(parent[ref?"ref":"value"]||""):ref?"${REFERENCE}":"${VALUE}"};
       }
-      const stem=parent?"fp_":"gr_",side=parent?.layer==="Bottom"?"B.":"F.";
+      // A footprint's drawings have no lock of their own (the importer reports a source one).
+      const stem=parent?"fp_":"gr_",side=parent?.layer==="Bottom"?"B.":"F.",locked=parent?"":lock(o);
       const l=o.layer?omitLayer(o.layer,"Graphic"):o.style==="package"?side+"Fab":side+"SilkS";
       if(!l)return [];
       if(isCu(l)&&o.net){
         if(o.points && !o.fill && o.width>0){
           let ps=o.closed?[...o.points,o.points[0]]:o.points;
           if(parent){ps=ps.map(p=>A.world(p,parent));addNote("Net-assigned footprint lines became board segments and move independently of their footprint.");}
-          segments(ps,o.width,l,o.net,key);
+          segments(ps,o.width,l,o.net,key,locked);
         }else if(!parent&&o.fill&&copperZone(o,l,key)){}
         else addNote("Net-assigned copper fills or graphics without a native routed equivalent omitted.");
         return [];
@@ -492,33 +496,33 @@ globalThis.AtriumKiCad = (() => {
         const k=exactText?{mode:"poly",...AtriumPCBText.toPrimitives(o,textLayer)}:AtriumPCBText.kicad(o,textLayer);
         if(k.mode==="poly"){
           const out=[];
-          k.regions.forEach((r,i)=>{counts.graphics++;out.push("("+stem+"poly (pts "+r.map(p=>"(xy "+point(p)+")").join(" ")+") (layer "+q(l)+") (width 0) (fill solid) "+stamp(key+"/poly/"+i)+")");});
-          k.strokes.forEach((st,i)=>{for(let j=1;j<st.points.length;j++){counts.graphics++;out.push("("+stem+"line (start "+point(st.points[j-1])+") (end "+point(st.points[j])+") (layer "+q(l)+") (width "+n(st.width)+") "+stamp(key+"/stroke/"+i+"/"+j)+")");}});
+          k.regions.forEach((r,i)=>{counts.graphics++;out.push("("+stem+"poly"+locked+" (pts "+r.map(p=>"(xy "+point(p)+")").join(" ")+") (layer "+q(l)+") (width 0) (fill solid) "+stamp(key+"/poly/"+i)+")");});
+          k.strokes.forEach((st,i)=>{for(let j=1;j<st.points.length;j++){counts.graphics++;out.push("("+stem+"line"+locked+" (start "+point(st.points[j-1])+") (end "+point(st.points[j])+") (layer "+q(l)+") (width "+n(st.width)+") "+stamp(key+"/stroke/"+i+"/"+j)+")");}});
           return out;
         }
         if(k.note)addNote(k.note);
         const a=(parent?.angle||0)+(o.angle||0);
         const justify=(o.justify==null?(o.align==="center"?"":o.align==="right"?"right bottom":"left bottom")+(k.mirror?" mirror":""):k.justify).trim();
         counts.graphics++;
-        return ["("+(parent?"fp_text user":"gr_text")+" "+q(o.text)+" "+at([o.x,o.y],a,!parent?observer?.precision?.angle(o):undefined)+" (layer "+q(l)+") (effects (font (size "+n(k.size)+" "+n(k.fontWidth ?? k.size)+") (thickness "+n(o.width>0?o.width:Math.min(.15,k.size/6))+")"+(k.italic?" italic":"")+")"+(justify?" (justify "+justify+")":"")+") "+stamp(key)+")"];
+        return ["("+(parent?"fp_text user":"gr_text")+" "+q(o.text)+locked+" "+at([o.x,o.y],a,!parent?observer?.precision?.angle(o):undefined)+" (layer "+q(l)+") (effects (font (size "+n(k.size)+" "+n(k.fontWidth ?? k.size)+") (thickness "+n(o.width>0?o.width:Math.min(.15,k.size/6))+")"+(k.italic?" italic":"")+")"+(justify?" (justify "+justify+")":"")+") "+stamp(key)+")"];
       }
       if(o.kind==="text"||o.kind==="label"){
         const a=(parent?.angle||0)+(o.angle||0),align=o.align==="center"?"":o.align==="right"?"right bottom":"left bottom";counts.graphics++;
-        return [text(parent?"user":"board",o.text,[o.x,o.y],a,l,o.size||.75,key,align,false,!parent?observer?.precision?.angle(o):undefined)];
+        return [text(parent?"user":"board",o.text,[o.x,o.y],a,l,o.size||.75,key,align,false,!parent?observer?.precision?.angle(o):undefined,undefined,locked)];
       }
       if(o.kind==="circle"){
-        counts.graphics++;return ["("+stem+"circle (center "+point([o.x,o.y])+") (end "+point([o.x+o.r,o.y])+") "+common+" (fill "+(o.fill?"solid":"none")+") "+stamp(key)+")"];
+        counts.graphics++;return ["("+stem+"circle"+locked+" (center "+point([o.x,o.y])+") (end "+point([o.x+o.r,o.y])+") "+common+" (fill "+(o.fill?"solid":"none")+") "+stamp(key)+")"];
       }
       let ps=o.points||[];
       const loop=ps.length>2&&point(ps[0])===point(ps.at(-1));
       if(loop)ps=ps.slice(0,-1);
       if((o.fill||o.closed||loop)&&ps.length>=3){
-        counts.graphics++;return ["("+stem+"poly (pts "+ps.map(p=>"(xy "+point(p)+")").join(" ")+") "+common+" (fill "+(o.fill?"solid":"none")+") "+stamp(key)+")"];
+        counts.graphics++;return ["("+stem+"poly"+locked+" (pts "+ps.map(p=>"(xy "+point(p)+")").join(" ")+") "+common+" (fill "+(o.fill?"solid":"none")+") "+stamp(key)+")"];
       }
       const lines=[];
       for(let i=1;i<ps.length;i++){
         if(point(ps[i-1])===point(ps[i]))continue;
-        lines.push("("+stem+"line (start "+point(ps[i-1])+") (end "+point(ps[i])+") "+common+" "+stamp(key+"/line/"+i)+")");counts.graphics++;
+        lines.push("("+stem+"line"+locked+" (start "+point(ps[i-1])+") (end "+point(ps[i])+") "+common+" "+stamp(key+"/line/"+i)+")");counts.graphics++;
       }
       return lines;
     }
@@ -618,7 +622,7 @@ globalThis.AtriumKiCad = (() => {
       const raw=item.layer||"Top";
       if(!["Top","Bottom"].includes(raw)){addNote("Footprints with unresolved component side omitted.");return;}
       const side=raw==="Top"?"F.":"B.";
-      const lines=["(footprint "+q(footprintId(g.name))+" (layer "+q(side+"Cu")+") "+stamp(item.id+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper?undefined:observer?.precision?.angle(item))];
+      const lines=["(footprint "+q(footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+stamp(item.id+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper?undefined:observer?.precision?.angle(item))];
       const linked=schematicLinks.get(item.link);
       if(linked&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q("/"+symbolUuid(linked.sheet,linked.part))+")");
       else if(!wrapper&&schematicLinks.has(item.link))addNote("Ambiguous schematic links omitted from footprint paths.");
@@ -692,7 +696,7 @@ globalThis.AtriumKiCad = (() => {
         const def=defs.get(o.def),g=observer?.precision?.footprint(doc,def) || def?.footprint;if(g)footprint(o,g);else addNote("Components without a footprint omitted.");
       }else if(o.kind==="pad"){
         let ref;do{ref="ATR_PAD"+(++freeIndex);}while(usedRefs.has(ref));usedRefs.add(ref);
-        footprint({id:o.id,ref,value:"Board pad",x:o.x,y:o.y,angle:0,layer:o.layer==="Bottom"?"Bottom":"Top",pinNets:{}},
+        footprint({id:o.id,ref,value:"Board pad",x:o.x,y:o.y,angle:0,layer:o.layer==="Bottom"?"Bottom":"Top",pinNets:{},...(o.locked===true?{locked:true}:{})},
           {name:"BoardPad",shapes:[],pads:[{...o,x:0,y:0}]},true,o);
       }else if(o.kind==="via")via(o,[o.x,o.y],o.id);
       else if(o.kind==="track")track(o,omitLayer(o.layer,"Track"));

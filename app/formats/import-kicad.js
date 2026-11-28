@@ -27,6 +27,12 @@ globalThis.AtriumKiCadImport = (() => {
   const ESCAPES = {dblquote: '"', quote: "'", lt: "<", gt: ">", backslash: "\\", slash: "/", bar: "|", comma: ",", colon: ":", space: " ", dollar: "$", tab: "\t", return: "\n", brace: "{"};
   const unescape = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (m, k) => ESCAPES[k]);
   const plain = s => unescape(String(s ?? "").replace(/~\{([^}]*)\}/g, "$1"));
+  // A source lock, in each way KiCad writes one: a bare word (KiCad 6–7 "locked"), an empty list
+  // "(locked)" or "(locked yes)" (KiCad 8+). from skips a record's name or text, which may be the word.
+  const lockedOf = (n, from = 1) => isL(n) && (n.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(one(n, "locked")));
+  const lockFields = (n, from) => lockedOf(n, from) ? {locked: true} : {};
+  const CHILD_LOCK = "Locks on objects inside footprints not kept";
+  const childLock = "The source lock state is omitted: an object inside a footprint has no lock of its own.";
   const nameOf = id => String(id || "").split(":").pop();
   const linkOf = uuid => "kicad-" + uuid;
   // KiCad 6+ UUIDs and earlier board timestamps identify source objects across revisions.
@@ -86,7 +92,7 @@ globalThis.AtriumKiCadImport = (() => {
   const BOARD_META = new Set(["version", "generator", "generator_version", "host", "general", "layers", "setup", "net", "net_class", "footprint", "module"]);
   const SHEET_META = new Set(["version", "generator", "generator_version", "uuid", "lib_symbols", "symbol_instances", "sheet_instances", "embedded_fonts"]);
   const FP_META = new Set(["version", "generator", "generator_version", "layer", "at", "uuid", "tstamp", "tedit", "path", "sheetname", "sheetfile",
-    "property", "fp_text", "tags", "descr", "attr", "placed"]);
+    "property", "fp_text", "tags", "descr", "attr", "placed", "locked"]);
   const SCHEMATIC_KINDS = new Map(Object.entries({symbol: "part", wire: "wire", bus: "bus", junction: "junction", no_connect: "noerc", bus_entry: "busentry",
     label: "netlabel", global_label: "offsheet", hierarchical_label: "port", text: "label", text_box: "textframe", polyline: "graphic", rectangle: "graphic",
     circle: "graphic", arc: "graphic", bezier: "graphic", sheet: "sheetsymbol", image: "image", netclass_flag: "directive", directive_label: "directive",
@@ -367,7 +373,7 @@ globalThis.AtriumKiCadImport = (() => {
       }
       const [x, y] = position, ka = num(at?.[3]);
       const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -ka || 0;
-      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}};
+      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}, ...lockFields(fp, 2)};
       const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version);
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
       const pathV = val(fp, "path");
@@ -431,12 +437,14 @@ globalThis.AtriumKiCadImport = (() => {
       }
       for (const k of fp) {
         if (!isL(k)) continue;
-        const padIndex = audit && pads.length, shapeIndex = audit && shapes.length, first = audit && doc.items.length, beforeEdge = audit && edges.length;
+        const padIndex = pads.length, shapeIndex = shapes.length, first = audit && doc.items.length, beforeEdge = audit && edges.length;
         let padIssues;
         F().guard(notes, () => readFootprintItem(k, audit && k[0] === "pad" ? {add: message => {
           (padIssues ||= []).push(message);
           notes.add(message);
         }} : notes));
+        // A pad, drawing or text of the footprint keeps no lock; a footprint zone becomes a board item and keeps its own.
+        if ((pads.length > padIndex || shapes.length > shapeIndex) && lockedOf(k, k[0] === "pad" ? 2 : k[0] === "fp_text" || k[0] === "property" ? 3 : 1)) notes.add(CHILD_LOCK);
         if (audit) {
           if (edges.length > beforeEdge) edgeSources.push(k);
           else if (k[0] === "pad") children.push({k, padIndex: pads.length > padIndex ? padIndex : -1, padIssues});
@@ -479,7 +487,7 @@ globalThis.AtriumKiCadImport = (() => {
           const {k} = child;
           if (k[0] === "pad") {
             const pad = shared.footprint.pads[child.padIndex];
-            const reason = pad ? padReason(k, pad, child.padIssues) : child.padIssues?.join(". ") || malformed;
+            const reason = pad ? [padReason(k, pad, child.padIssues), lockedOf(k, 2) ? childLock : ""].filter(Boolean).join(" ") || undefined : child.padIssues?.join(". ") || malformed;
             audit.record("pad", !pad ? "dropped" : reason ? "approximated" : "kept", k, pad, reason);
             if (pad) {
               const extra = k.filter(n => isL(n) && !PAD_FIELDS.has(n[0]));
@@ -489,7 +497,8 @@ globalThis.AtriumKiCadImport = (() => {
               }
             }
           } else {
-            const target = shared.footprint.shapes[child.shapeIndex], reason = curved(k) ? tessellated : undefined;
+            const target = shared.footprint.shapes[child.shapeIndex];
+            const reason = [curved(k) ? tessellated : "", lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : ""].filter(Boolean).join(" ") || undefined;
             audit.record(target.kind === "text" ? "label" : "graphic", reason ? "approximated" : "kept", k, target, reason);
           }
         }
@@ -503,16 +512,16 @@ globalThis.AtriumKiCadImport = (() => {
         const l = L.layer(val(k, "layer")), net = netOf(one(k, "net"));
         if (!isCopper(l)) { notes.add("Tracks on non-copper layers omitted"); return; }
         const a = requiredPoint(one(k, "start")), b = requiredPoint(one(k, "end"));
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", points: [a, b], layer: l, width: num(val(k, "width"), .25), net});
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", points: [a, b], layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)});
         if (net) nets.add(net);
       } else if (head === "arc") {
         const l = L.layer(val(k, "layer")), net = netOf(one(k, "net"));
         if (!isCopper(l)) return;
         const a = requiredPoint(one(k, "start")), m = requiredPoint(one(k, "mid")), b = requiredPoint(one(k, "end"));
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", ...trackArc(a, m, b), layer: l, width: num(val(k, "width"), .25), net});
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", ...trackArc(a, m, b), layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)});
       } else if (head === "via") {
         const at = requiredPoint(one(k, "at")), ls = one(k, "layers"), net = netOf(one(k, "net"));
-        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: num(val(k, "size"), .6), drill: num(val(k, "drill"), .3), layer: "Multi", net};
+        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: num(val(k, "size"), .6), drill: num(val(k, "drill"), .3), layer: "Multi", net, ...lockFields(k)};
         Object.assign(v, sourceIdentity(k));
         const a = L.layer(ls?.[1]), b = L.layer(ls?.[2]);
         if ((k.includes("blind") || k.includes("micro")) && isCopper(a) && isCopper(b) && !(a === "Top" && b === "Bottom")) { v.fromLayer = a; v.toLayer = b; }
@@ -521,19 +530,19 @@ globalThis.AtriumKiCadImport = (() => {
       } else if (/^gr_(line|rect|circle|arc|poly|curve)$/.test(head)) {
         const ln = val(k, "layer"), prim = primitive(k);
         if (!prim) return;
-        if (ln === "Edge.Cuts") { edge(prim); return; }
+        if (ln === "Edge.Cuts") { edge(prim); if (lockedOf(k)) notes.add("Locks on board outline drawings not kept: the board shape has no lock"); return; }
         const l = L.layer(ln);
         if (!l) { notes.add("Board graphics on unsupported layer " + ln + " omitted"); return; }
         const width = strokeWidth(k), net = netOf(one(k, "net"));
         const points = prim.circle ? G().circlePoints(prim.circle.c, prim.circle.r) : prim.points.map(P);
         const closed = !!prim.closed || !!prim.circle;
-        if (isCopper(l) && !prim.fill && !closed) doc.items.push({id: A.id(), kind: "track", points, layer: l, width: width || .2, net});
+        if (isCopper(l) && !prim.fill && !closed) doc.items.push({id: A.id(), kind: "track", points, layer: l, width: width || .2, net, ...lockFields(k)});
         else doc.items.push({id: A.id(), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points,
-          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {})});
+          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...lockFields(k)});
       } else if (head === "gr_text") {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
-        doc.items.push({id: A.id(), kind: "label", x: p[0], y: p[1], text: String(k[1]), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l});
+        doc.items.push({id: A.id(), kind: "label", x: p[0], y: p[1], text: String(k[1]), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l, ...lockFields(k, 2)});
       } else if (head === "zone") readZone(k, doc, L, netOf, notes, storedFills);
       else if (["dimension", "gr_text_box", "image", "target", "table", "group", "generated"].includes(head)) notes.add("Board " + head.replace(/^gr_/, "") + " objects omitted");
     }
@@ -551,7 +560,6 @@ globalThis.AtriumKiCadImport = (() => {
           if (!item) reason = ["track", "via", "graphic", "label"].includes(kind) ? "The record lacks valid geometry or uses an unsupported layer." : unsupported;
           else if ((curved(k) || head === "gr_circle") && !item.arc) reason = tessellated;
           else if (head === "via" && k.includes("micro")) reason = "The microvia becomes a blind or through via.";
-          else if (flag(k, "locked")) reason = "The source lock state is omitted.";
           audit.record(kind, !item ? "dropped" : reason ? "approximated" : "kept", k, item, reason);
           audit.produced("pcb", k, doc.items, first);
         }
@@ -778,7 +786,7 @@ globalThis.AtriumKiCadImport = (() => {
       // A rule area is an area: a filled keep-out on its one copper layer, or on the Keep-Out layer
       // (every copper layer) when it spans several, so a re-export writes it back as a rule area.
       const cu = [...new Set(layers.map(L.layer).filter(isCopper))];
-      if (cu.length) doc.items.push({id: A.id(), kind: "graphic", points: [...points, points[0]], ...(cu.length === 1 ? {layer: cu[0], keepout: true} : {layer: "Keepout"}), width: 0, closed: true, fill: true});
+      if (cu.length) doc.items.push({id: A.id(), kind: "graphic", points: [...points, points[0]], ...(cu.length === 1 ? {layer: cu[0], keepout: true} : {layer: "Keepout"}), width: 0, closed: true, fill: true, ...lockFields(k)});
       notes.add("Rule areas (keepouts) import as keep-out areas");
       return;
     }
@@ -796,7 +804,7 @@ globalThis.AtriumKiCadImport = (() => {
       // KiCad fills higher priorities first; Waffle pours lower pour indices first.
       const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, name: String(val(k, "name") || ""),
         pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: style === "none" ? "none" : "direct", pourOverSameNet: true,
-        removeDeadCopper: num(val(fill, "island_removal_mode") ?? val(k, "island_removal_mode"), 0) !== 1, fillMode: hatch ? "hatched" : "solid"};
+        removeDeadCopper: num(val(fill, "island_removal_mode") ?? val(k, "island_removal_mode"), 0) !== 1, fillMode: hatch ? "hatched" : "solid", ...lockFields(k)};
       if (clearance >= 0) item.clearance = clearance;
       // KiCad's fill shrinks the copper by half the zone's minimum width and grows it back, so nothing
       // narrower survives and convex corners round to that radius: Remove Necks at that width.

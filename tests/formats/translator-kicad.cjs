@@ -204,6 +204,59 @@ if (globalThis.AtriumTranslators) {
   assert.equal(report.modelObjects.find(r => r.kind === "track").count, 1);
   assert.equal(model.documents[0].items.filter(i => i.kind === "track").length, 1);
 }
+// Locks: each way KiCad writes one (a bare word in KiCad 6–7, "(locked)", "(locked yes)" in KiCad 8+)
+// lands in the editor's own `locked` field on every free object, zone and footprint. A name or text
+// that is the word itself is not a lock. Objects inside a footprint have no lock: a note counts them.
+{
+  const pcb = file("locks.kicad_pcb", `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user))
+   (net 1 "N")
+   (footprint "L:Bare" locked (layer "F.Cu") (at 1 1) (uuid f001)
+     (pad "1" smd rect locked (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "N"))
+     (fp_line (start 0 0) (end 1 0) (stroke (width .1) (type solid)) (layer "F.SilkS") (locked yes) (uuid f011)))
+   (footprint "L:Listed" (locked yes) (layer "F.Cu") (at 5 1) (uuid f002) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (locked no)))
+   (footprint "locked" (layer "F.Cu") (at 9 1) (uuid f003) (pad "locked" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))
+   (segment locked (start 0 5) (end 3 5) (width .25) (layer "F.Cu") (net 1) (uuid a001))
+   (segment (start 3 5) (end 6 5) (width .25) (locked) (layer "F.Cu") (net 1) (uuid a002))
+   (segment (start 6 5) (end 9 5) (width .25) (locked yes) (layer "F.Cu") (net 1) (uuid a003))
+   (segment (start 9 5) (end 9 8) (width .25) (locked no) (layer "F.Cu") (net 1) (uuid a004))
+   (arc (start 0 8) (mid 1 9) (end 2 8) (width .2) (layer "F.Cu") (locked yes) (net 1) (uuid a005))
+   (via blind locked (at 3 8) (size .6) (drill .3) (layers "F.Cu" "B.Cu") (net 1) (uuid a006))
+   (via (at 5 8) (size .6) (drill .3) (layers "F.Cu" "B.Cu") (net 1) (uuid a007))
+   (gr_line (start 0 12) (end 4 12) (stroke (width .1) (type solid)) (layer "F.SilkS") (locked yes) (uuid a008))
+   (gr_poly locked (pts (xy 5 12) (xy 6 12) (xy 6 13)) (stroke (width 0) (type solid)) (fill solid) (layer "F.Cu") (uuid a009))
+   (gr_text "locked" (at 1 15) (layer "F.SilkS") (uuid a010) (effects (font (size 1 1))))
+   (gr_text "Held" locked (at 4 15) (layer "F.SilkS") (uuid a011) (effects (font (size 1 1))))
+   (gr_line (start 0 0) (end 20 0) (stroke (width .1) (type solid)) (layer "Edge.Cuts") (uuid e001))
+   (gr_line (start 20 0) (end 20 20) (stroke (width .1) (type solid)) (layer "Edge.Cuts") (locked yes) (uuid e002))
+   (gr_line (start 20 20) (end 0 20) (stroke (width .1) (type solid)) (layer "Edge.Cuts") (uuid e003))
+   (gr_line (start 0 20) (end 0 0) (stroke (width .1) (type solid)) (layer "Edge.Cuts") (uuid e004))
+   (zone (net 1) (net_name "N") (layers "F.Cu" "B.Cu") (uuid z001) (locked yes) (polygon (pts (xy 10 10) (xy 14 10) (xy 14 14))))
+   (zone (net 0) (net_name "") (layer "F.Cu") (uuid z002) (locked yes) (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+     (polygon (pts (xy 15 10) (xy 18 10) (xy 18 13)))))`);
+  const sink = recorder(), [result] = read([pcb], sink), doc = result.documents[0];
+  const bySource = new Map(doc.items.filter(i => i.kicadSourceId).map(i => [i.kicadSourceId, i]));
+  const locked = id => bySource.get(id)?.locked === true;
+  assert.deepEqual(["f001", "f002", "f003"].map(locked), [true, true, false], "a footprint lock in either form; a footprint named locked is not one");
+  assert.deepEqual(["a001", "a002", "a003", "a004", "a005", "a006", "a007"].map(locked), [true, true, true, false, true, true, false], "tracks, arcs and vias");
+  for (const item of doc.items) if (item.locked !== undefined) assert.equal(item.locked, true, "an unlocked object has no locked field, as in the editor");
+  const graphic = doc.items.filter(i => i.kind === "graphic" && !i.keepout && i.layer !== "Keepout"), labels = doc.items.filter(i => i.kind === "label");
+  assert.deepEqual(graphic.map(i => !!i.locked), [true, true], "board drawings, on copper or not");
+  assert.deepEqual(labels.map(i => [i.text, !!i.locked]), [["locked", false], ["Held", true]], "a text that reads locked is not a lock");
+  const zones = doc.items.filter(i => i.kind === "polygon"), keepout = doc.items.find(i => i.kind === "graphic" && i.keepout);
+  assert.deepEqual(zones.map(z => [z.layer, !!z.locked]), [["Top", true], ["Bottom", true]], "each layer's pour of a locked zone");
+  assert.equal(keepout.locked, true, "a rule area");
+  assert.deepEqual(doc.notes.filter(n => /lock/i.test(n)), ["Locks on objects inside footprints not kept (2)",
+    "Locks on board outline drawings not kept: the board shape has no lock"]);
+  const def = result.library.find(d => d.footprint.pads.length && d.footprint.shapes.length);
+  assert.ok([...def.footprint.pads, ...def.footprint.shapes].every(p => !("locked" in p)), "a footprint's pads and drawings carry no lock");
+  // The Import Report: nothing on a free object or zone says its lock was dropped, and a footprint
+  // child's lock is named on its own record.
+  assert.ok(!sink.rows.some(r => /lock state is omitted\.$/.test(r.reason || "")), "no free object is reported as losing its lock");
+  assert.ok(!sink.rows.some(r => r.kind === "footprint-setting" && /locked/.test(r.source.object)), "a footprint's own lock is not a dropped setting");
+  const childRows = sink.rows.filter(r => /inside a footprint has no lock/.test(r.reason || ""));
+  assert.deepEqual(childRows.map(r => [r.kind, r.status]), [["pad", "approximated"], ["graphic", "approximated"]]);
+  assert.ok(Atrium.validate({...Atrium.project("Locks"), documents: [doc], library: result.library}), "the model accepts every kept lock");
+}
 console.log("PASS KiCad source identities, hierarchical links, project rules, real conversion branches and paired library origins");
 
 // One completed document is attributed once. Board and project exports of one polyline
