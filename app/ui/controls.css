@@ -594,13 +594,13 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   & .ui-segmented {gap:2px;padding:2px;border-radius:var(--chrome-control-radius);background:var(--button-face)}
   & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:light-dark(var(--field),var(--raised));min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
   & .ui-segmented > .ui-segment:hover:not(:disabled,:has(:disabled)) {background:var(--button-face);color:var(--ink)}
-  & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 38%,light-dark(var(--field),var(--raised)))}
-  & .ui-segmented > .ui-segment[data-tone=danger] {--ui-seg-fill:color-mix(in srgb,var(--danger) 20%,light-dark(var(--field),var(--raised)))}
+  & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 34%,light-dark(var(--field),var(--raised)))}
+  & .ui-segmented > .ui-segment[data-tone=danger] {--ui-seg-fill:light-dark(color-mix(in srgb,var(--danger) 15%,var(--field)),color-mix(in srgb,var(--danger-fill) 32%,var(--field)))}
   & .ui-segmented > .ui-segment[data-tone=danger][data-strong] {--ui-seg-fill:var(--danger-fill)}
   & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked)) {background:var(--ui-seg-fill);border-color:transparent;color:var(--ink)}
   & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))[data-tone=off] {color:var(--muted)}
   & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))[data-tone=warning] {color:var(--warning)}
-  & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))[data-tone=danger] {color:var(--danger)}
+  & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))[data-tone=danger] {color:var(--error-ink)}
   & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))[data-tone=danger][data-strong] {color:var(--on-danger)}
   /* A change slides the raised face (ui/kit.js sets data-sliding and the thumb's x, width and colour for one move).
      The thumb spans the track and a rounded clip-path cuts the face out of it, so the slide animates the

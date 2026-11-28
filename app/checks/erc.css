@@ -109,7 +109,7 @@
 }
 .erc-nav-item .icon {flex:none;inline-size:16px;block-size:16px;color:var(--muted)}
 .erc-nav-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.erc-nav-item[aria-current=page] .icon {color:inherit}
+.erc-nav-item[aria-selected=true] .icon {color:inherit}
 
 .erc-page {flex:1;min-inline-size:0;overflow:auto;background:var(--erc-content);padding:28px 32px 32px}
 .erc-page-body {max-inline-size:600px;margin-inline:auto;display:grid;grid-template-columns:minmax(0,1fr)}
@@ -121,7 +121,7 @@
 .erc-calc-host {display:grid;grid-template-columns:minmax(0,1fr)}
 .erc-calc-host > :not(:first-child) {margin-block-start:var(--ui-settings-gap)}
 @media (hover:hover) and (pointer:fine) {
-  .work-dialog .erc-nav .erc-nav-item:not([aria-current=page]) {--ui-button-hover:var(--hover)}
+  .work-dialog .erc-nav .erc-nav-item:not([aria-selected=true]) {--ui-button-hover:var(--hover)}
 }
 
 .erc-matrix {inline-size:auto;justify-self:start;border-collapse:separate;border-spacing:2px;margin:0 0 var(--s-16)}
@@ -163,9 +163,11 @@
   .erc-page-select {inline-size:100%}
   .erc-page {padding:16px 12px}
   .erc-options .ui-settings-row {grid-template-columns:minmax(0,1fr)}
-  .erc-options .ui-settings-row:has(> .ui-settings-help) > .ui-settings-control {grid-row:auto}
-  .erc-options .ui-settings-control {grid-area:3 / 1;justify-content:flex-start}
-  .erc-options .ui-settings-reset {inset-inline-end:0;inset-block-start:10px;transform:none}
+  .erc-options .ui-settings-row:has(> .ui-settings-reset:not([hidden])) {grid-template-columns:minmax(0,1fr) auto}
+  .erc-options .ui-settings-row:has(> .ui-settings-help) > .ui-settings-control {grid-row:3}
+  .erc-options .ui-settings-control {grid-column:1 / -1;grid-row:3;justify-content:flex-start}
+  .erc-options .ui-settings-reset {grid-column:2;grid-row:1;align-self:center}
+  .erc-options .ui-settings-row:has(> .ui-settings-help) > .ui-settings-reset {grid-row:1 / span 2}
 }
 @media (any-pointer:coarse) {
   .work-dialog .erc-nav .erc-nav-item {min-block-size:var(--ctl-h-touch)}

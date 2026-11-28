@@ -860,16 +860,28 @@ globalThis.AtriumERC = (() => {
     picker.onchange = () => show(picker.value);
     pickerWrap.append(picker);
 
-    const navScroll = el("nav", null, "erc-page-groups");
+    const navScroll = el("div", null, "erc-page-groups");
+    navScroll.setAttribute("role", "tablist");
+    navScroll.setAttribute("aria-orientation", "vertical");
     navScroll.setAttribute("aria-label", "Project options sections");
     const navButtons = new Map();
+    const tabIds = new Map();
+    let tabIndex = 0;
     for (const grp of NAV_GROUPS) {
-      navScroll.append(el("div", grp.label, "erc-nav-label"));
+      const grpLabel = el("div", grp.label, "erc-nav-label");
+      grpLabel.setAttribute("role", "presentation");
+      navScroll.append(grpLabel);
       const ul = el("ul");
+      ul.setAttribute("role", "presentation");
       for (const item of grp.items) {
         const li = el("li");
+        li.setAttribute("role", "presentation");
+        const tabId = "erc-tab-" + ++tabIndex;
+        tabIds.set(item.id, tabId);
         const btn = uiButton("", () => show(item.id), "erc-nav-item", {variant: "quiet", title: item.title});
+        btn.id = tabId;
         btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-controls", "erc-panel");
         btn.append(navIcon(item.icon), el("span", item.title));
         li.append(btn);
         ul.append(li);
@@ -881,8 +893,8 @@ globalThis.AtriumERC = (() => {
       const ids = ALL_PAGES.map(p => p.id), cur = ids.indexOf(page);
       if (cur < 0) return;
       let next = cur;
-      if (event.key === "ArrowDown") next = (cur + 1) % ids.length;
-      else if (event.key === "ArrowUp") next = (cur - 1 + ids.length) % ids.length;
+      if (event.key === "ArrowDown" || event.key === "ArrowRight") next = (cur + 1) % ids.length;
+      else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = (cur - 1 + ids.length) % ids.length;
       else if (event.key === "Home") next = 0;
       else if (event.key === "End") next = ids.length - 1;
       else return;
@@ -893,6 +905,8 @@ globalThis.AtriumERC = (() => {
     sidebar.append(head, searchBox, pickerWrap, navScroll);
 
     const pane = el("div", null, "erc-page");
+    pane.id = "erc-panel";
+    pane.setAttribute("role", "tabpanel");
     const pageBody = el("div", null, "erc-page-body");
     pane.append(pageBody);
     bodyWrap.append(sidebar, pane);
@@ -911,7 +925,7 @@ globalThis.AtriumERC = (() => {
     };
     const countTotalOverrides = () => countCheckOverrides() + countMatrixOverrides() + (work.scope !== base.scope ? 1 : 0);
 
-    let page = "Error Reporting", query = "", lastMatchCount = null;
+    let page = "Error Reporting", query = "", lastMatchCount = null, resetChecksBtn = null;
     const resetBtn = uiButton("Set to defaults", () => {
       Object.assign(work, defaults());
       render();
@@ -919,6 +933,7 @@ globalThis.AtriumERC = (() => {
 
     function updateSummary() {
       resetBtn.disabled = countTotalOverrides() === 0;
+      if (resetChecksBtn) resetChecksBtn.hidden = countCheckOverrides() === 0;
     }
 
     function settingRow({id, label, help, control, modified, onReset}) {
@@ -992,21 +1007,22 @@ globalThis.AtriumERC = (() => {
     }
 
     function reporting() {
-      const n = countCheckOverrides();
-      const resetPage = n ? uiButton("Reset checks", () => {
+      resetChecksBtn = uiButton("Reset checks", () => {
         Object.assign(work.checks, defaults().checks);
         render();
-      }, "erc-page-reset", {variant: "quiet", size: "sm"}) : null;
-      pageBody.append(pageHead("Error Reporting", resetPage));
+      }, "erc-page-reset", {variant: "quiet", size: "sm"});
+      resetChecksBtn.hidden = countCheckOverrides() === 0;
+      pageBody.append(pageHead("Error Reporting", resetChecksBtn));
       pageBody.append(...buildCheckGroups("").nodes);
     }
 
     function matrix() {
-      const n = countMatrixOverrides();
-      const resetMatrix = n ? uiButton("Reset matrix", () => {
+      const resetMatrix = uiButton("Reset matrix", () => {
         work.matrix = {...MATRIX};
         render();
-      }, "erc-page-reset", {variant: "quiet", size: "sm"}) : null;
+      }, "erc-page-reset", {variant: "quiet", size: "sm"});
+      const syncResetMatrix = () => { resetMatrix.hidden = countMatrixOverrides() === 0; };
+      syncResetMatrix();
       pageBody.append(pageHead("Connection Matrix", resetMatrix));
       const sec = el("section", null, "ui-settings-group");
       sec.append(el("p", "Select a cell to cycle the report mode when pins of these electrical types share a net. Pins without an electrical type are not checked.", "ui-settings-note"));
@@ -1024,8 +1040,8 @@ globalThis.AtriumERC = (() => {
           const cell = button("", () => {
             work.matrix[k] = LEVELS[(LEVELS.indexOf(value()) + 1) % LEVELS.length];
             paint();
+            syncResetMatrix();
             updateSummary();
-            if ((countMatrixOverrides() > 0) !== !!resetMatrix) render();
           }, "ui-severity-cell");
           function paint() {
             const lvl = value(); cell.dataset.severity = levelTone(lvl); cell.textContent = lvl === "No Report" ? "" : lvl[0];
@@ -1140,12 +1156,22 @@ globalThis.AtriumERC = (() => {
     const pages = {"Error Reporting": reporting, "Connection Matrix": matrix, "Options": general, "Calculations": calculations};
 
     function render() {
+      resetChecksBtn = null;
       pageBody.replaceChildren();
       for (const [id, btn] of navButtons) {
-        const active = !query && id === page;
+        const current = id === page;
+        const active = !query && current;
         btn.setAttribute("aria-selected", String(active));
-        if (active) { btn.setAttribute("aria-current", "page"); btn.dataset.variant = "primary"; }
-        else { btn.removeAttribute("aria-current"); btn.dataset.variant = "quiet"; }
+        btn.tabIndex = current ? 0 : -1;
+        btn.dataset.variant = active ? "primary" : "quiet";
+      }
+      if (query) {
+        pane.removeAttribute("aria-labelledby");
+        pane.setAttribute("aria-label", "Search results");
+      } else {
+        pane.removeAttribute("aria-label");
+        const activeTabId = tabIds.get(page);
+        if (activeTabId) pane.setAttribute("aria-labelledby", activeTabId);
       }
       picker.value = page;
       if (query) renderSearch(query);
@@ -1160,6 +1186,9 @@ globalThis.AtriumERC = (() => {
       render();
     }
 
+    searchInput.addEventListener("keydown", event => {
+      if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); }
+    });
     searchInput.addEventListener("input", () => {
       query = searchInput.value.trim();
       if (!query) { lastMatchCount = null; setSearchCount(null); }
