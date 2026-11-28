@@ -361,9 +361,15 @@ globalThis.AtriumKiCad = (() => {
     })();
     const ring=pts=>"(pts "+pts.map(p=>"(xy "+point(p)+")").join(" ")+")";
     const MAX_FILL_POINTS=400000;let fillPoints=0;
+    // A pour region keeps its true arcs as runs over sparse vertices (pcb-pours.js contourEdges), and the
+    // Gerber plots them as arcs. A filled_polygon holds points only, so each arc is written as chords within
+    // half a micrometre of it (the pour engine allows a track arc's chords 1 um, TRACK_CHORD_ERROR).
+    const FILL_CHORD=.0005,curves=globalThis.AtriumGeometryCurves;
+    const fillRing=edges=>{const r=curves.project(edges,FILL_CHORD);if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;};
     function storedFill(region){
       try{
-        const rings=AtriumPCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
+        const rings=region.arcs?.length&&curves?AtriumPCBPours.contourEdges(region).map(fillRing):
+          AtriumPCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
         const one=rings.length===1?rings[0]:fracture(rings);
         if(!one||one.length<3)return null;
         if((fillPoints+=one.length)>MAX_FILL_POINTS){addNote("Stored zone fills beyond "+MAX_FILL_POINTS+" vertices were left out; refill zones in KiCad (Edit › Fill All Zones, B).");return null;}

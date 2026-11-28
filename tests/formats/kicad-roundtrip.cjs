@@ -19,7 +19,9 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const area = r => { let s = 0; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
-const ringsOf = region => AtriumPCBPours.contours(region).map(xy => { const r = []; for (let i = 0; i < xy.length; i += 2) r.push([xy[i], xy[i + 1]]); return r; });
+// A region with true arcs (pcb-pours.js contourEdges) is measured along them, as the outputs plot it.
+const ringsOf = region => region.arcs?.length ? AtriumPCBPours.contourEdges(region).map(edges => AtriumGeometryCurves.project(edges, 1e-5).slice(0, -1)) :
+  AtriumPCBPours.contours(region).map(xy => { const r = []; for (let i = 0; i < xy.length; i += 2) r.push([xy[i], xy[i + 1]]); return r; });
 // Copper area of a stored region: outline minus holes (or one fractured ring).
 const regionArea = region => { const rs = ringsOf(region), a = rs.map(r => Math.abs(area(r))), big = Math.max(...a); return rs.length === 1 ? a[0] : 2 * big - a.reduce((s, v) => s + v, 0); };
 function parse(text) {
@@ -224,6 +226,9 @@ const polys = b2.items.filter(i => i.kind === "polygon");
 // The fill stored above is out of date by now: the keep-outs, teardrops, net fill and rules came
 // after it. The file carries the fill the fabrication outputs plot for the board as it stands.
 const fillOf = (regions, id) => regions.filter(r => r.polygon === id).reduce((s, r) => s + regionArea(r), 0);
+// The saved fill_polygon holds each true arc as chords within 0.5 um of it (kicad-export.js FILL_CHORD).
+const chordSlack = (regions, id) => 5e-4 * regions.filter(r => r.polygon === id && r.arcs?.length)
+  .flatMap(r => AtriumPCBPours.contourEdges(r).flat()).filter(e => e.kind === "arc").reduce((s, e) => s + e.radius * Math.abs(e.sweep) * Math.PI / 180, 0);
 const plotted = PP.outputCopper(board, defs, {project, evaluatedOnly: true});
 assert.ok(plotted.filled.includes(gnd.id), "the GND plane is out of date when it is saved");
 assert.ok(Math.abs(fillOf(plotted.regions, gnd.id) - fillOf(fills, gnd.id)) > 1, "the stale and the current GND fill differ");
@@ -239,7 +244,7 @@ for (const src of nonCutPours) {
   // Saved fill: the same copper area as the outputs' (holes included, fractured into one ring per island).
   const before = fillOf(plotted.regions, src.id);
   const after = fillOf(b2.pcbDrawing?.pours || [], got.id);
-  assert.ok(before > 0 && Math.abs(after - before) <= Math.max(1e-3, before * 1e-5), "fill area " + (src.name || src.net) + ": " + before + " -> " + after);
+  assert.ok(before > 0 && Math.abs(after - before) <= Math.max(1e-3, before * 1e-5) + chordSlack(plotted.regions, src.id), "fill area " + (src.name || src.net) + ": " + before + " -> " + after);
   src.back = got;
 }
 // Priority order survives: the VDD pour (lowest pour index) still pours first.
@@ -276,8 +281,39 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.notDeepEqual(zoneFill(moved.content), zoneFill(first.content), "the saved fill follows a moved via");
   const m = reimport(moved), mg = m.board.items.find(i => i.kind === "polygon" && i.name === "GND plane");
   const got = fillOf(m.board.pcbDrawing.pours, mg.id), exact = fillOf(want, gnd.id);
-  assert.ok(exact > 0 && Math.abs(got - exact) <= exact * 1e-5, "saved fill after the move: " + exact + " -> " + got);
-  console.log("PASS KiCad save after an edit carries the outputs' pour fill");
+  assert.ok(exact > 0 && Math.abs(got - exact) <= exact * 1e-5 + chordSlack(want, gnd.id), "saved fill after the move: " + exact + " -> " + got);
+  // The repoured fill keeps its clearances as true arcs over sparse vertices; the Gerber plots the arcs. The saved
+  // filled_polygon follows each arc to 0.5 um, where the sparse vertices alone leave chords up to 12 um inside a clearance.
+  const arcs = want.filter(r => r.polygon === gnd.id).flatMap(r => AtriumPCBPours.contourEdges(r).flat()).filter(e => e.kind === "arc");
+  const savedRings = m.board.pcbDrawing.pours.filter(r => r.polygon === mg.id).flatMap(ringsOf);
+  let worst = 0;
+  for (const e of arcs) for (let k = 1; k < 8; k++) {
+    const t = (e.start + e.sweep * k / 8) * Math.PI / 180, q = [e.center[0] + e.radius * Math.cos(t), e.center[1] - e.radius * Math.sin(t)];
+    let d = Infinity;
+    for (const ring of savedRings) for (let i = 0; i < ring.length; i++) d = Math.min(d, A.nearSegment(q, ring[i], ring[(i + 1) % ring.length]));
+    worst = Math.max(worst, d);
+  }
+  assert.ok(arcs.length > 10 && worst <= 5e-4 + 2e-6, "the saved fill follows the pour's " + arcs.length + " arcs to " + worst + " mm");
+  console.log("PASS KiCad save after an edit carries the outputs' pour fill, arcs included");
+}
+{
+  // A designator laid out by its Altium source box (sourceTextBox, ink mode) after the part is renamed (a
+  // duplicate, or an edited designator): the box no longer names the text, but its ink mode still places it
+  // (pcb-text.js layout). KiCad justifies text by its glyph metrics, so the save writes the strokes Waffle plots.
+  const p4 = A.clone(project), b4 = p4.documents.find(d => d.id === board.id), part = b4.items.find(i => i.kind === "part" && i.ref);
+  const label = {field: "ref", at: [1.5, -2], angle: 0, layer: "Silk", size: .635, width: .1234, justify: "bottom-center", mirrored: false,
+    sourceTextBox: {font: "stroke", strokeFont: "default", strokeWidth: .1234, mode: "ink", size: .635, height: .761794, width: 1.184991,
+      sourceJustify: "bottom-center", text: part.ref + "0", writingOffset: [-.529, -.1234]}};
+  part.boardLabels = [label];
+  const text = AtriumPCBAppearance.annotationText(part, label), put = q => A.world(q, {x: text.x, y: text.y, angle: text.angle});
+  const want = AtriumPCBText.layoutItem(text, "Silk").strokes.flatMap(s => s.points.slice(1).map((q, i) => [put(s.points[i]), put(q)]));
+  const back = reimport({name: "renamed.kicad_pcb", content: K.exportBoard(p4, b4).content});
+  const fp = back.board.items.find(i => i.kind === "part" && i.ref === part.ref), def = back.project.library.find(d => d.id === fp.def);
+  const strokes = def.footprint.shapes.filter(s => s.kind === "path" && near(s.width, .1234, 1e-6));
+  assert.ok(!def.footprint.shapes.some(s => s.kind === "text" && s.text === part.ref), "the designator is not saved as KiCad text");
+  assert.equal(strokes.length, want.length, "one saved stroke per stroke Waffle plots");
+  for (const [a, b] of want) assert.ok(strokes.some(s => nearP(s.points[0], a, 1e-5) && nearP(s.points.at(-1), b, 1e-5)), "stroke " + a + " " + b);
+  console.log("PASS KiCad save of a renamed Altium designator writes the strokes Waffle plots");
 }
 {
   // demo.kicad_pcb (this repository's own fixture): an arc track, an oval through-hole pad, a
