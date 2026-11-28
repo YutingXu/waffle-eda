@@ -379,7 +379,8 @@ every budget. `editTaskMax` was 0 in all six runs, including Undo and Redo. Medi
 `editCanvasMax` 40 / 44 ms, `editSeriesCpuMs` 366 / 324 ms, `openSettleCpuMs` 1,387 / 1,520 ms.
 Idle wake-ups were 0, and bytes per edit are as in the table above. `--board` passed in both modes.
 `--board nets` passed in Always and failed once in Off at 54 ms on a part move; that board has no pours.
-The pours budgets are unchanged; `editTaskMax` could go from 70 to 50 on these numbers.
+The pours budgets are unchanged; `editTaskMax` could go from 70 to 50 on these numbers. (Those
+`editTaskMax` figures left out each edit's own synchronous task; see "Review of pull request 105".)
 
 Missed damage found by the pixel test after this merge, and fixed. The pour outline edit left a
 one-pixel column along the border between the two top-layer pours (x = 180 mm) stale: 152 pixels up
@@ -398,6 +399,31 @@ Before the fix, one Always run in four also left one frame with 50,391 pixels of
 the whole Top/GND pour. Its pictures were not saved. The same edit moves the GND pour's outer ring,
 whose simplified outline then moves along the whole pour while its changed edges' boxes cover only
 the moved top edge, which fits that frame. It did not recur in the 60 runs after the fix.
+
+## Review of pull request 105 (2026-11-28)
+
+`integrate/pour` took main `2a536fa` and fixed the seven review findings, each with a test that
+failed before the fix:
+- The Chromium pixel test runs in the Chromium CI step in both Efficiency modes and is skipped in
+  JavaScriptCore and the Node lane. Under JavaScriptCore the copper tests now clone typed arrays.
+- A region rebuilt from history gets every field its copper holds: `withCopper(o, c, k)` installs
+  the field the undo store names, so Undo of a net rename keeps the true arcs.
+- The undo journal certifies only committed boards of the project it records, with no drag in
+  progress (`journalCovers`).
+- The Undo budget counts the distinct runs every retained record holds, each once
+  (`copperRunSizes`); an over-budget alternate branch is dropped again.
+- Insights heavy checks owed after a light pass run once Efficiency is off.
+- The perf probe measures from before an edit is dispatched; a run reused from a text-held region
+  reads only its own offsets (30,000 holes: 6 ms, was 134 ms).
+- Worker replies on the run-backed path stay within 128 KB a message.
+
+With the corrected probe, every edit's own task is counted. On this tip, battery power, load average
+2.7–9: all six `--board pours` runs (three per Efficiency mode) passed every budget, with
+`editTaskMax` 0 in each. `editCanvasMax` was 40.5–43.9 ms, `editSeriesCpuMs` 328–399 ms,
+`openSettleCpuMs` 1,403–1,630 ms and the first edit's frame 16.4–20.1 ms. `--board` and
+`--board nets` passed in both modes. Main `2a536fa` with the same probe had `editTaskMax` 392–432 ms
+in five runs and missed the pours budgets in all six; one Always run had almost no edit work and is
+not comparable.
 
 ## Accepted by the owner (2026-11-27)
 
