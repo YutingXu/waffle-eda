@@ -24,16 +24,30 @@ globalThis.AtriumPCBPatch = (() => {
     if(layer==="Bottom")return 32;
     const m=/^Inner ([1-9]|[12]\d|30)$/.exec(layer);return m?Number(m[1])+1:null;
   }
-  function frames(source,type,path){
-    const data=new DataView(source.buffer,source.byteOffset,source.byteLength),result=[];
-    for(let start=0;start<source.length;){
-      if(start+5>source.length||source[start]!==type)fail(path,"Unexpected record framing.");
-      const length=data.getUint32(start+1,true)&0xffffff, pos=start+5;
-      if(pos+length>source.length||length<(type===1?45:type===4?36:31))fail(path,"Truncated or unrecognised PCB record.");
-      result.push({pos,length});start=pos+length;
+  // Every record of a primitive stream: its geometry block (a pad's fifth block, after its name and
+  // three auxiliary blocks; a text's first, before its string) and where the record ends.
+  function primitiveFrames(bytes,type,path){
+    const rows=[];
+    for(let pos=0;pos<bytes.length;){
+      const at=pos;
+      if(bytes[pos++]!==type)fail(path,"Unexpected record framing.");
+      let geom=blockAt(bytes,pos,path);pos=geom.end;
+      if(type===2){for(let n=0;n<4;n++){geom=blockAt(bytes,pos,path);pos=geom.end;}pos=blockAt(bytes,pos,path).end;}
+      else if(type===5)pos=blockAt(bytes,pos,path).end;
+      rows.push({at,end:pos,geom});
     }
-    return result;
+    return rows;
   }
+  function frames(source,type,path){
+    return primitiveFrames(source,type,path).map(({geom})=>{
+      if(geom.size<({1:45,2:60,4:36,5:21}[type]||31))fail(path,"Truncated or unrecognised PCB record.");
+      return {pos:geom.start,length:geom.size};
+    });
+  }
+  const types={arcs6:1,pads6:2,vias6:3,tracks6:4,texts6:5,fills6:6,regions6:11,shapebasedregions6:11};
+  // The flags byte at offset 1 of every primitive header: bit 2 set means unlocked (AtriumPCB.primitiveLocked).
+  function writeLock(bytes,base,locked){bytes[base+1]=locked?bytes[base+1]&~4:bytes[base+1]|4;}
+  const yes=s=>/^(true|t|1)$/i.test(s||"");
   function indexes(names){
     const result=new Map();
     names.forEach((name,i)=>result.set(name,result.has(name)?null:i));
@@ -56,30 +70,54 @@ globalThis.AtriumPCBPatch = (() => {
   function standalone(streams,edits){
     const replacements=new Map(),changes=[],groups=new Map(),seen=new Set();
     const names=AtriumPCB.netNames(streams),nets=indexes(names);
+    let twins;
+    function group(path,type,track){
+      if(!groups.has(path)){
+        const source=streams.get(path);if(!source)fail(path,"Source stream is missing.");
+        const rows=frames(source,type,path),bytes=new Uint8Array(source),data=new DataView(bytes.buffer);
+        groups.set(path,{source,bytes,data,rows,touched:[],layerIds:track?layerIds(data,rows):null});
+      }
+      return groups.get(path);
+    }
+    const touch=(g,index)=>{const {pos,length}=g.rows[index];if(!g.touched.includes(index)&&g.bytes.subarray(pos,pos+length).some((value,n)=>value!==g.source[pos+n]))g.touched.push(index);};
     for(const {before,after} of edits){
       const record=before?.sourceRecord;
       if(!record||after?.sourceRecord!==record||seen.has(record))fail(record||"PCB","Missing, repeated or changed source identity.");
       seen.add(record);
       const fields=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>k!=="id"&&k!=="sourceRecord"&&!same(before[k],after[k]));
       if(!fields.length)continue;
-      const match=/^((tracks6|vias6|arcs6)\/data)#(0|[1-9]\d*)$/.exec(record);
+      const match=/^((tracks6|vias6|arcs6|pads6|texts6|fills6|regions6|shapebasedregions6)\/data)#(0|[1-9]\d*)$/.exec(record);
       if(!match)fail(record,"Only existing standalone copper tracks and vias, and standalone arcs, support native changes.");
-      const track=match[2]==="tracks6",arc=match[2]==="arcs6";
-      const supported=arc?["arc","points","width","net"]:track?["width","net","points","layer"]:["x","y","net","diameter","drill"];
-      if((arc?!["graphic","track"].includes(before.kind):before.kind!==(track?"track":"via"))||fields.some(k=>!supported.includes(k)))fail(record,"Unsupported source edit ("+fields.join(", ")+").");
+      const section=match[2],track=section==="tracks6",arc=section==="arcs6",via=section==="vias6",type=types[section];
+      // Every free primitive keeps its lock in its header; only tracks, arcs and vias have editable geometry here.
+      const shaped=fields.filter(k=>k!=="locked");
+      const supported=arc?["arc","points","width","net"]:track?["width","net","points","layer"]:via?["x","y","net","diameter","drill"]:[];
+      if(shaped.length&&((arc?!["graphic","track"].includes(before.kind):before.kind!==(track?"track":"via"))||shaped.some(k=>!supported.includes(k))))fail(record,"Unsupported source edit ("+fields.join(", ")+").");
       const path=match[1],index=Number(match[3]);
-      if(!groups.has(path)){
-        const source=streams.get(path);if(!source)fail(path,"Source stream is missing.");
-        const rows=frames(source,arc?1:track?4:3,path),bytes=new Uint8Array(source),data=new DataView(bytes.buffer);
-        groups.set(path,{source,bytes,data,rows,touched:[],layerIds:track?layerIds(data,rows):null});
-      }
-      const g=groups.get(path),frame=g.rows[index];
+      const g=group(path,type,track),frame=g.rows[index];
       if(!frame)fail(record,"Source record is missing.");
       const {pos,length}=frame, d=g.data;
       const byte=k=>d.getUint8(pos+k),short=k=>d.getUint16(pos+k,true),int=k=>d.getInt32(pos+k,true),u32=k=>d.getUint32(pos+k,true);
       const setInt=(offset,n)=>d.setInt32(pos+offset,n,true);
       const requireSame=(ok)=>{if(!ok)fail(record,"Record fields differ from the source import.");};
-      if(short(7)!==NONE||short(5)!==NONE||AtriumPCB.primitiveLocked(g.bytes,pos))fail(record,"Owned, polygon-generated or locked copper requires editing in Altium.");
+      if(fields.includes("locked")){
+        requireSame(AtriumPCB.primitiveLocked(g.bytes,pos)===(before.locked===true));
+        writeLock(g.bytes,pos,after.locked===true);
+        // One region is stored twice, as its tessellation and as its shape: both carry the lock.
+        if(type===11){
+          twins??=AtriumPCB.regionTwins(streams);
+          const flat=section==="regions6",pair=twins?.find(t=>(flat?t.flat:t.shape)===index);
+          if(!pair)fail(record,"The paired region records are ambiguous.");
+          const other=flat?pair.shape:pair.flat;
+          if(other!=null){
+            const t=group(flat?"shapebasedregions6/data":"regions6/data",11,false),at=t.rows[other]?.pos;
+            if(at==null||AtriumPCB.primitiveLocked(t.bytes,at)!==(before.locked===true))fail(record,"The paired region records differ in their lock.");
+            writeLock(t.bytes,at,after.locked===true);touch(t,other);
+          }
+        }
+      }
+      if(shaped.length){
+      if(short(7)!==NONE||short(5)!==NONE)fail(record,"Owned or polygon-generated copper requires editing in Altium.");
       if(track&&((byte(1)&2)!==0||(byte(2)&2)!==0||(length>=40&&u32(36)!==0)))fail(record,"Polygon, keepout and union tracks require editing in Altium.");
       const oldNet=short(3);requireSame(before.net===(oldNet===NONE?"":names[oldNet]||"Net "+oldNet));
       if(arc){
@@ -150,7 +188,8 @@ globalThis.AtriumPCBPatch = (() => {
         if(!Number.isInteger(net)||(net>=NONE&&after.net!==""))fail(record,"Choose one existing unambiguous net or clear the net.");
         d.setUint16(pos+3,net,true);
       }
-      if(g.bytes.subarray(pos,pos+length).some((value,n)=>value!==g.source[pos+n]))g.touched.push(index);
+      }
+      touch(g,index);
       for(const field of fields)changes.push({record,field,before:before[field],after:after[field]});
     }
     const records=[];
@@ -178,7 +217,7 @@ globalThis.AtriumPCBPatch = (() => {
     "advanced placer options6|constraintmanager|design rule checker options6|pin swap options6|" +
     "primitiveparameters|primitiveguids|uniqueidprimitiveinformation|extendedprimitiveinformation|" +
     "padvialibrary|padvialibrarycache|unionnames|simbeorcachesection|drillmanager|" +
-    "embeddedfonts6|lettersgeometry").split("|"));
+    "embeddedfonts6|lettersgeometry|waivedviolations").split("|"));
   function blockAt(bytes,pos,path){
     try{
       const found=AtriumAltiumRecords.frame(bytes,pos,4,["Truncated PCB subrecord length.","Truncated PCB subrecord."]);
@@ -221,6 +260,73 @@ globalThis.AtriumPCBPatch = (() => {
     }
     return out;
   }
+  // A source coordinate in mil text, rewritten only where the reader's value round-trips to the same text.
+  const milText=n=>(n/10000)+"mil";
+  function setProp(raw,key,value,path){
+    if(prop(raw,key,path)===undefined)fail(path,"The source record has no "+key+" field.");
+    return raw.replace(new RegExp("(^|\\|)("+key+"=)[^|\\x00]*","i"),(_,p,k)=>p+k+value);
+  }
+  function lockProp(raw,before,after,path){
+    if(yes(prop(raw,"LOCKED",path))!==(before.locked===true))fail(path,"Record fields differ from the source import.");
+    return setProp(raw,"LOCKED",after.locked===true?"TRUE":"FALSE",path);
+  }
+  const changed=(before,after)=>[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>k!=="id"&&!same(before[k],after[k]));
+  // Polygons6 keeps each polygon's lock in its property record.
+  function polygonLocks(streams,edits){
+    const path="polygons6/data",source=streams.get(path),changes=[],records=[],replacements=new Map();
+    if(!source)fail(path,"The Polygons6 stream is missing.");
+    const rows=propBlocks(source,path);
+    for(const {before,after} of edits){
+      const id=before.sourceRecord,m=/^polygons6\/data#(0|[1-9]\d*)$/.exec(id);
+      if(!m||after.sourceRecord!==id||!rows[+m[1]])fail(id,"Source polygon is missing.");
+      const fields=changed(before,after);
+      if(fields.some(f=>f!=="locked"))fail(id,"Only the lock of a source polygon can be written to this Altium source format.");
+      if(!fields.length)continue;
+      const r=rows[+m[1]];r.output=lockProp(r.raw,before,after,id);
+      changes.push({record:id,field:"locked",before:before.locked,after:after.locked});records.push(id);
+    }
+    if(records.length)replacements.set(path,writeProps(source,rows));
+    return {replacements,records,changes};
+  }
+  // A region or 3D body: a 22-byte header (hole count at 14, property length at 18), its properties,
+  // then its contour. A shape-based stream stores the outer contour as 37-byte edges (integer vertex
+  // at 1, integer arc centre at 9 when the edge is an arc); holes, and every contour of a flat stream,
+  // are counted pairs of doubles (AtriumPCB.regionGeometry).
+  function moveContour(view,geom,propEnd,extended,move,key){
+    const end=geom.end,holes=view.getUint16(geom.start+14,true);let c=propEnd;
+    const count=(stride,closure)=>{
+      if(c+4>end)fail(key,"Truncated contour.");
+      const n=view.getUint32(c,true);c+=4;
+      if(n<1||c+(n+closure)*stride>end)fail(key,"Invalid contour vertex count.");
+      return n;
+    };
+    const ints=at=>{for(const [k,d] of [[0,move.dx],[4,move.dy]]){const v=view.getInt32(at+k,true)+d;if(v< -2147483648||v>2147483647)fail(key,"Moving this footprint would exceed PCB coordinate limits.");view.setInt32(at+k,v,true);}};
+    const doubles=at=>{view.setFloat64(at,view.getFloat64(at,true)+move.dx,true);view.setFloat64(at+8,view.getFloat64(at+8,true)+move.dy,true);};
+    if(extended){
+      const n=count(37,1);
+      for(let i=0;i<=n;i++,c+=37){
+        const kind=view.getUint8(c);
+        if(kind>1)fail(key,"Unknown shape-based contour edge.");
+        ints(c+1);if(kind===1)ints(c+9);
+      }
+    }
+    for(let r=extended?1:0;r<=holes;r++){const n=count(16,0);for(let i=0;i<n;i++,c+=16)doubles(c);}
+    if(c!==end)fail(key,"Invalid contour length.");
+  }
+  // A 3D body also places its model in board coordinates (MODEL.2D.X and Y, in mil).
+  function moveBodyProps(raw,move,key){
+    let output=raw;
+    for(const [name,delta] of [["MODEL.2D.X",move.dx],["MODEL.2D.Y",move.dy]]){
+      const text=prop(raw,name.replace(/\./g,"\\."),key),n=ticks(text,key);
+      if(milText(n)!==text.trim())fail(key,"The 3D body placement uses an unfamiliar number format.");
+      output=output.replace(new RegExp("(^|\\|)("+name.replace(/\./g,"\\.")+"=)[^|\\x00]*","i"),(_,p,k)=>p+k+milText(n+delta));
+    }
+    for(const name of ["TEXTURECENTERX","TEXTURECENTERY"]){
+      const text=prop(raw,name,key);
+      if(text!==undefined&&ticks(text,key)!==0)fail(key,"A 3D body with a texture centre requires editing in Altium.");
+    }
+    return output;
+  }
   function placements(streams,edits){
     const path="components6/data",source=streams.get(path);
     if(!source)fail(path,"The supported Components6 placement stream is missing.");
@@ -234,25 +340,30 @@ globalThis.AtriumPCBPatch = (() => {
       const id=before.sourceRecord,m=/^components6\/data#(0|[1-9]\d*)$/.exec(id);
       if(!m || after.sourceRecord!==id || !components[+m[1]])fail(id,"Source component is missing.");
       const index=Number(m[1]),owner=ownerAt[index],r=components[index];
-      const fields=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>k!=="id"&&!same(before[k],after[k]));
-      if(before.kind!=="part" || fields.some(f=>f!=="x"&&f!=="y"))fail(id,"Only X/Y translation of an existing footprint is supported.");
+      const fields=changed(before,after);
+      if(before.kind!=="part" || fields.some(f=>f!=="x"&&f!=="y"&&f!=="locked"))fail(id,"Only X/Y translation of an existing footprint is supported.");
       if(!fields.length)continue;
-      if(/^true$|^t$|^1$/i.test(prop(r.raw,"LOCKED",id)||"") || Number(prop(r.raw,"UNIONINDEX",id)||0)!==0 || Number(prop(r.raw,"GROUPNUM",id)||0)!==0)
-        fail(id,"Locked or grouped footprints require editing in Altium.");
-      const oldX=ticks(prop(r.raw,"X",id),id),oldY=ticks(prop(r.raw,"Y",id),id);
-      if(units(before.x,id)!==oldX || units(-before.y,id)!==oldY)fail(id,"Component coordinates differ from the source.");
-      const x=units(after.x,id),y=units(-after.y,id);
+      let output=r.raw;
+      if(fields.includes("locked"))output=lockProp(output,before,after,id);
       for(const field of fields)changes.push({record:id,field,before:before[field],after:after[field]});
-      if(oldX===x && oldY===y)continue;
-      const coords={X:x,Y:y};let output=r.raw;
-      for(const key of ["X","Y"]){
-        if(coords[key]===(key==="X"?oldX:oldY))continue;
-        output=output.replace(new RegExp("(^|\\|)("+key+"=)[^|\\x00]*","i"),(_,p,k)=>p+k+(coords[key]/10000)+"mil");
+      if(fields.includes("x")||fields.includes("y")){
+        // The lock is the user's to override (the editor asks first); a union moves as one in Altium.
+        if(Number(prop(r.raw,"UNIONINDEX",id)||0)!==0 || Number(prop(r.raw,"GROUPNUM",id)||0)!==0)
+          fail(id,"Grouped footprints require editing in Altium.");
+        const oldX=ticks(prop(r.raw,"X",id),id),oldY=ticks(prop(r.raw,"Y",id),id);
+        if(units(before.x,id)!==oldX || units(-before.y,id)!==oldY)fail(id,"Component coordinates differ from the source.");
+        const x=units(after.x,id),y=units(-after.y,id);
+        const coords={X:x,Y:y};
+        for(const key of ["X","Y"]){
+          if(coords[key]===(key==="X"?oldX:oldY))continue;
+          output=output.replace(new RegExp("(^|\\|)("+key+"=)[^|\\x00]*","i"),(_,p,k)=>p+k+milText(coords[key]));
+        }
+        if(oldX!==x||oldY!==y)moves.set(owner,{dx:x-oldX,dy:y-oldY,id});
       }
-      r.output=output;moves.set(owner,{dx:x-oldX,dy:y-oldY,id});records.push(id);
+      if(output!==r.raw){r.output=output;records.push(id);}
     }
-    if(!moves.size)return {replacements,records,changes};
-    for(const [stream,bytes] of streams){
+    if(!records.length)return {replacements,records,changes};
+    for(const [stream,bytes] of moves.size?streams:[]){
       if(!bytes.length || !/^[^/]+\/data$/.test(stream))continue;
       const section=stream.split("/")[0],layout=sections.get(section);
       // Cached DRC and ratsnest results are retained, like standalone copper edits.
@@ -265,54 +376,80 @@ globalThis.AtriumPCBPatch = (() => {
         continue;
       }
       if(!layout)fail(stream,"This PCB section has no known placement ownership layout.");
-      const [type,sizes,coordinateOffsets]=layout,data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-      let written=null,output=null,entry=0;
-      for(let pos=0;pos<bytes.length;entry++){
-        if(bytes[pos++]!==type)fail(stream,"Unexpected footprint primitive record.");
-        let geom=blockAt(bytes,pos,stream);pos=geom.end;
-        if(type===2){
-          // Name plus three auxiliary subrecords precede pad geometry, followed by the pad stack.
-          for(let n=0;n<4;n++){geom=blockAt(bytes,pos,stream);pos=geom.end;}
-          pos=blockAt(bytes,pos,stream).end;
-        }else if(type===5){pos=blockAt(bytes,pos,stream).end;}
+      const [type,sizes,coordinateOffsets]=layout,contour=type===11||type===12,extended=section.startsWith("shapebased");
+      let written=null,output=null,entry=0;const rebuilt=new Map();
+      for(const {at,end,geom} of primitiveFrames(bytes,type,stream)){
+        const key=stream+"#"+entry++;
         if(geom.size<9)fail(stream,"Missing footprint owner in primitive record.");
+        const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
         const owner=data.getUint16(geom.start+7,true),move=moves.get(owner);if(!move)continue;
-        const key=stream+"#"+entry;
-        if(!coordinateOffsets.length || !sizes.includes(geom.size))fail(move.id,"The footprint owns an unsupported "+key+" record. Move this placement in Altium.");
+        if(contour?geom.size<22||!["regions6","shapebasedregions6","componentbodies6","shapebasedcomponentbodies6"].includes(section):!coordinateOffsets.length || !sizes.includes(geom.size))
+          fail(move.id,"The footprint owns an unsupported "+key+" record. Move this placement in Altium.");
         if(data.getUint16(geom.start+5,true)!==NONE)fail(key,"Polygon-owned footprint geometry cannot be translated.");
         if(!written){written=new Uint8Array(bytes);output=new DataView(written.buffer);}
-        const offsets=type===5 && geom.size>=252 && bytes[geom.start+240] ? [...coordinateOffsets,244] : coordinateOffsets;
-        for(const offset of offsets){
-          for(const [axis,delta] of [[0,move.dx],[4,move.dy]]){
-            const at=geom.start+offset+axis,v=data.getInt32(at,true)+delta;
-            if(v < -2147483648 || v > 2147483647)fail(key,"Moving this footprint would exceed PCB coordinate limits.");
-            output.setInt32(at,v,true);
+        if(contour){
+          const propEnd=geom.start+22+data.getUint32(geom.start+18,true);
+          if(propEnd>geom.end)fail(key,"Truncated record properties.");
+          moveContour(output,geom,propEnd,extended,move,key);
+          if(type===12){
+            const raw=rawString(bytes.subarray(geom.start+22,propEnd)),props=moveBodyProps(raw,move,key);
+            if(props!==raw){
+              if(geom.end!==end)fail(key,"Unfamiliar 3D body record layout.");
+              // The record grows or shrinks with its property text.
+              const size=geom.size-raw.length+props.length,record=new Uint8Array(1+4+size),v=new DataView(record.buffer);
+              record[0]=type;v.setUint32(1,size,true);record[4]=bytes[at+4];
+              record.set(written.subarray(geom.start,geom.start+22),5);v.setUint32(5+18,props.length,true);
+              for(let i=0;i<props.length;i++)record[5+22+i]=props.charCodeAt(i);
+              record.set(written.subarray(propEnd,geom.end),5+22+props.length);
+              if(size>0xffffff)fail(key,"The 3D body record is too large.");
+              rebuilt.set(at,{end,record});
+            }
+          }
+        }else{
+          const offsets=type===5 && geom.size>=252 && bytes[geom.start+240] ? [...coordinateOffsets,244] : coordinateOffsets;
+          for(const offset of offsets){
+            for(const [axis,delta] of [[0,move.dx],[4,move.dy]]){
+              const at=geom.start+offset+axis,v=data.getInt32(at,true)+delta;
+              if(v < -2147483648 || v > 2147483647)fail(key,"Moving this footprint would exceed PCB coordinate limits.");
+              output.setInt32(at,v,true);
+            }
           }
         }
         records.push(key);
+      }
+      if(rebuilt.size){
+        const pieces=[];let pos=0;
+        for(const [at,{end,record}] of [...rebuilt].sort((a,b)=>a[0]-b[0])){pieces.push(written.subarray(pos,at),record);pos=end;}
+        pieces.push(written.subarray(pos));
+        const joined=new Uint8Array(pieces.reduce((n,p)=>n+p.length,0));let k=0;for(const p of pieces){joined.set(p,k);k+=p.length;}
+        written=joined;
       }
       if(written)replacements.set(stream,written);
     }
     replacements.set(path,writeProps(source,components));
     return {replacements,records,changes};
   }
-  function plan(streams,edits){
-    const partEdits=[],copperEdits=[],seen=new Set();
+  function plan(streams,edits,context={}){
+    const partEdits=[],polygonEdits=[],copperEdits=[],seen=new Set();
     for(const edit of edits){
       const key=edit.before?.sourceRecord;
       if(!key || seen.has(key))fail(key||"PCB","Missing or repeated source identity.");
       seen.add(key);
-      // The lock is the source's own: neither adapter rewrites it.
-      if((edit.before.locked===true)!==(edit.after?.locked===true))fail(key,(edit.after?.locked===true?"Locking":"Unlocking")+" a source object requires editing in Altium.");
-      if(edit.before.kind==="part")partEdits.push(edit);else copperEdits.push(edit);
+      // A board imported before locks were read compares against a lock-free source, so a lock there cannot be verified.
+      if(!context.afterDoc?.sourceLockVersion && (edit.before.locked===true)!==(edit.after?.locked===true))
+        fail(key,(edit.after?.locked===true?"Locking":"Unlocking")+" a source object requires editing in Altium.");
+      if(edit.before.kind==="part")partEdits.push(edit);else if(edit.before.kind==="polygon")polygonEdits.push(edit);else copperEdits.push(edit);
     }
-    const copper=standalone(streams,copperEdits);
-    if(!partEdits.length)return copper;
-    // A stream can contain both owned artwork and an independently edited track.
-    const combined=new Map(streams);for(const [path,bytes] of copper.replacements)combined.set(path,bytes);
-    const parts=placements(combined,partEdits);
-    for(const [path,bytes] of parts.replacements)copper.replacements.set(path,bytes);
-    return {replacements:copper.replacements,records:[...copper.records,...parts.records],changes:[...copper.changes,...parts.changes]};
+    const result=standalone(streams,copperEdits);
+    for(const [run,list] of [[polygonLocks,polygonEdits],[placements,partEdits]]){
+      if(!list.length)continue;
+      // A stream can contain both owned artwork and an independently edited track.
+      const combined=new Map(streams);for(const [path,bytes] of result.replacements)combined.set(path,bytes);
+      const next=run(combined,list);
+      for(const [path,bytes] of next.replacements)result.replacements.set(path,bytes);
+      result.records.push(...next.records);result.changes.push(...next.changes);
+    }
+    return result;
   }
   return {plan};
 })();

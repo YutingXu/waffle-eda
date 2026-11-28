@@ -54,7 +54,11 @@ function check(streams,real=false){
   assert.equal(AtriumPCBPatch.plan(streams,[{before:track,after:clone(track)}]).replacements.size,0);
   if(!real){
     const unsafe=(key,mutate,before,after,rx)=>{const m=new Map(streams),b=Buffer.from(m.get(key));mutate(b);m.set(key,b);assert.throws(()=>AtriumPCBPatch.plan(m,[{before,after}]),rx);};
-    const tv=5+49+5;unsafe('tracks6/data',b=>b[tv+1]=0,track,afterTrack,/locked/);unsafe('tracks6/data',b=>b[tv+2]=2,track,afterTrack,/keepout/);
+    const tv=5+49+5;
+    // A locked source track is edited like any other (the editor asks first) and stays locked.
+    {const m=new Map(streams),b=Buffer.from(m.get('tracks6/data'));b[tv+1]=0;m.set('tracks6/data',b);
+      assert.equal(AtriumPCBPatch.plan(m,[{before:track,after:afterTrack}]).replacements.get('tracks6/data')[tv+1],0);}
+    unsafe('tracks6/data',b=>b.writeUInt16LE(0,tv+7),track,afterTrack,/Owned or polygon-generated/);unsafe('tracks6/data',b=>b[tv+2]=2,track,afterTrack,/keepout/);
     unsafe('vias6/data',b=>b[5+74]=1,via,afterVia,/per-layer/);unsafe('vias6/data',b=>b.writeInt32LE(20000,5+75+5*4),via,afterVia,/different per-layer/);
     const m=new Map(streams);m.set('nets6/data',Buffer.concat([props('NAME=Signal'),props('NAME=GND'),props('NAME=GND')]));
     assert.throws(()=>AtriumPCBPatch.plan(m,[{before:track,after:afterTrack}]),/existing unambiguous/);

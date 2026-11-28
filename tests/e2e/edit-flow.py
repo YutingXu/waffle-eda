@@ -61,9 +61,9 @@ VENDORED = [
 TARGETS = {"kicad": ("kicad",), "altium": ("altium-source-copy", "kicad")}
 # What the binary Altium writer cannot hold. It must say so in its own words and write nothing
 # ("lossless or ask"); any other error is a failed save. app/formats/source-copy.js, pcb-patch.js.
-LOCKED = "Locked or grouped footprints"
-COPPER_LOCKED = "locked copper"
-UNLOCKED = "Unlocking a source object"  # a lock is the source's own; the copy cannot change it
+LOCKED = "Grouped footprints"  # a union moves as one in Altium
+COPPER_LOCKED = "polygon-generated copper"
+UNLOCKED = "Unlocking a source object"  # only on a board imported before locks were read
 WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, UNLOCKED, "Only X/Y translation of an existing footprint", "new or unlinked", "added or removed",
                             "source library binding changed", "cannot be written to this Altium source format"))
 REFUSALS = {"rework": {"altium-source-copy": WRITER_REFUSALS}}

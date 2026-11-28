@@ -5,8 +5,10 @@
 globalThis.AtriumSourceCopy = (() => {
   const tickTolerance = 0.00000131; // Half an Altium coordinate tick, in millimetres, plus round-off.
   // Net identifier scope comes from the project manifest, outside the binary sheet or board.
+  // The lock stamp says the source was read with its locks; the locks themselves are compared on every item,
+  // and a copy whose locks were all removed reopens without the stamp.
   const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature",
-    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks"]);
+    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);

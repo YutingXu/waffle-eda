@@ -48,7 +48,7 @@ async function main(){
     .items.find(i=>i.kind==="polygon" && i.copperBasis);
   assert.ok(polygon?.points?.length,"the fixture contains a certified filled polygon");
   polygon.points[0][0]+=.0254;
-  await assert.rejects(()=>copy(polygonEdit),/Only existing standalone copper tracks and vias/);
+  await assert.rejects(()=>copy(polygonEdit),/Only the lock of a source polygon/);
   const donor=structuredClone(project), alias=donor.documents.find(d=>d.id===board.id).bodyModels[0];
   alias.model.sha256="b".repeat(64);
   await assert.rejects(()=>copy(donor),/bodyModels field changed/);

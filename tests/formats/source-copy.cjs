@@ -192,26 +192,71 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   const streams=AtriumIO.streams(current.bytes);
   for(const [key,value] of AtriumIO.streams(bytes))if(key!=="tracks6/data")assert.deepEqual(streams.get(key),value,key);
 
-  // The copy keeps the source's own locks, which this writer cannot change. On a board imported with
-  // its locks, an unlock (the editor deletes the field) and an added lock are both refused by name,
-  // for every kind; nothing is written.
+  // A lock is written into the copy: a primitive's flags bit (both records of a paired region), the LOCKED
+  // field of a component or polygon. Nothing else in the file changes, and the copy reopens with the new lock.
   assert.equal(persisted(p).documents[0].sourceLockVersion,1,"the stamp survives a native save and reopen");
+  const pristine=imported(name,bytes);
+  const diff=(a,b)=>{const left=AtriumIO.streams(a),right=AtriumIO.streams(b),out=[];
+    for(const [key,value] of right)if(!left.has(key)||!Buffer.from(left.get(key)).equals(Buffer.from(value)))out.push(key);
+    for(const key of left.keys())if(!right.has(key))out.push(key);
+    return out.sort();};
+  const reread=(copy,record)=>imported(name,copy.bytes).documents[0].items.find(i=>i.sourceRecord===record);
+  const lockStreams={part:["components6/data"],polygon:["polygons6/data"],via:["vias6/data"],pad:["pads6/data"],label:["texts6/data"],
+    graphic:["regions6/data","shapebasedregions6/data"],track:["tracks6/data"]};
   for(const kind of ["part","polygon","via","pad","label","graphic"]){
-    const unlocked=clone(p),item=unlocked.documents[0].items.find(i=>i.kind===kind&&i.locked);
+    const unlocked=clone(pristine),item=unlocked.documents[0].items.find(i=>i.kind===kind&&i.locked&&(kind!=="graphic"||i.sourceRecord.startsWith("regions6")));
     delete item.locked;
-    assert.throws(()=>prepare(persisted(unlocked),bytes),error=>error.message===item.sourceRecord+" \u2014 Unlocking a source object requires editing in Altium.",kind);
+    const copy=prepare(persisted(unlocked),bytes);
+    assert.deepEqual(diff(bytes,copy.bytes),lockStreams[kind],kind);
+    assert.ok(copy.records.includes(item.sourceRecord),kind);
+    assert.equal(reread(copy,item.sourceRecord).locked,undefined,kind);
+    // Locking it again restores the original bytes.
+    const relocked=imported(name,copy.bytes),again=relocked.documents[0].items.find(i=>i.sourceRecord===item.sourceRecord);
+    again.locked=true;
+    assert.deepEqual(Buffer.from(prepare(persisted(relocked),Buffer.from(copy.bytes)).bytes),bytes,kind);
   }
   for(const kind of ["via","track","graphic"]){
-    const added=clone(p),item=added.documents[0].items.find(i=>i.kind===kind&&!i.locked);
+    const added=clone(pristine),item=added.documents[0].items.find(i=>i.kind===kind&&!i.locked);
     item.locked=true;
-    assert.throws(()=>prepare(persisted(added),bytes),error=>error.message===item.sourceRecord+" \u2014 Locking a source object requires editing in Altium.",kind);
+    const copy=prepare(persisted(added),bytes);
+    assert.deepEqual(diff(bytes,copy.bytes),lockStreams[kind].filter(k=>kind!=="graphic"||true),kind);
+    assert.equal(reread(copy,item.sourceRecord).locked,true,kind);
   }
-  // Moving a source-locked part is refused as before, on a stamped board and on an earlier import.
+  {
+    // A primitive's lock is one bit of its header.
+    const unlocked=clone(pristine),via=unlocked.documents[0].items.find(i=>i.kind==="via"&&i.locked);
+    delete via.locked;
+    const before=AtriumIO.streams(bytes).get("vias6/data"),after=AtriumIO.streams(prepare(persisted(unlocked),bytes).bytes).get("vias6/data");
+    const changed=[...after].flatMap((v,i)=>v!==before[i]?[[i,before[i]^v]]:[]);
+    assert.equal(changed.length,1);assert.equal(changed[0][1],4);
+  }
+  // A footprint moves with every record it owns, its 3D bodies included, locked or not (the editor asks
+  // before moving a locked one), on a stamped board and on an earlier import.
   for(const older of [false,true]){
-    const moved=clone(p),doc=moved.documents[0],part=doc.items.find(i=>i.kind==="part"&&i.locked);
+    const moved=clone(pristine),doc=moved.documents[0],part=doc.items.find(i=>i.kind==="part"&&i.locked);
     if(older){for(const i of doc.items)delete i.locked;delete doc.sourceLockVersion;}
-    part.x+=.254;
-    assert.throws(()=>prepare(persisted(moved),bytes),/Locked or grouped footprints require editing in Altium/);
+    part.x+=.254;part.y-=.127;
+    const copy=prepare(persisted(moved),bytes),again=reread(copy,part.sourceRecord);
+    assert.ok(Math.abs(again.x-part.x)<1e-6&&Math.abs(again.y-part.y)<1e-6);
+    assert.equal(again.bodies3d.length,part.bodies3d.length);
+    assert.ok(diff(bytes,copy.bytes).includes("componentbodies6/data"));
+    assert.ok(diff(bytes,copy.bytes).includes("shapebasedcomponentbodies6/data"));
+    for(const [i,body] of part.bodies3d.entries()){
+      const read=again.bodies3d[i];
+      assert.ok(Math.hypot(read.at[0]-body.at[0],read.at[1]-body.at[1])<1e-6,"the body keeps its place on the part");
+      assert.deepEqual(read.rings.map(r=>r.length),body.rings.map(r=>r.length));
+    }
+    // Moving it back restores the original file.
+    const back=imported(name,copy.bytes),returned=back.documents[0].items.find(i=>i.sourceRecord===part.sourceRecord);
+    returned.x-=.254;returned.y+=.127;
+    if(!older)assert.deepEqual(Buffer.from(prepare(persisted(back),Buffer.from(copy.bytes)).bytes),bytes);
+    // Unlocked and moved in one save.
+    if(!older){
+      const both=clone(pristine),target=both.documents[0].items.find(i=>i.id===part.id);
+      delete target.locked;target.x+=1.27;
+      const out=reread(prepare(persisted(both),bytes),part.sourceRecord);
+      assert.equal(out.locked,undefined);assert.ok(Math.abs(out.x-target.x)<1e-6);
+    }
   }
   // An earlier import in which the user locked an object: still an edit, still named.
   {

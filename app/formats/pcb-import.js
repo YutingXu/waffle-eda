@@ -1987,5 +1987,13 @@ globalThis.AtriumPCB = (() => {
   function netNames(streams){
     return records(streams.get("nets6/data")||streams.get("nets/data")).map((p,i)=>p.NAME||"Net "+i);
   }
-  return {read,asciiRuleRecords,netNames,primitiveLocked,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
+  // The Regions6 and ShapeBasedRegions6 records that hold one region, paired as read() pairs them:
+  // [{flat, shape}] of record indexes (either may be missing). Null when either stream is damaged.
+  function regionTwins(streams){
+    const get=key=>streams.get(key+"6/data")||streams.get(key+"/data");
+    const flats=regionRecords(get("regions"),false,()=>{}),shapes=regionRecords(get("shapebasedregions"),true,()=>{});
+    if(flats.damaged||shapes.damaged)return null;
+    return pairedRegions(flats.rows,shapes.rows).map(({flat,shape})=>({flat:flat?.index,shape:shape?.index}));
+  }
+  return {read,asciiRuleRecords,netNames,primitiveLocked,regionTwins,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
 })();
