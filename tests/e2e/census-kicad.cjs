@@ -194,6 +194,9 @@ function context(entries, imported) {
   const source = new Map();
   for (const f of prov.fields || []) if (f.type === "item" && f.values?.kicadSourceId && byId.has(f.id)) source.set(f.values.kicadSourceId, byId.get(f.id));
   const docSource = new Map((prov.fields || []).filter(f => f.type === "document").map(f => [f.id, f.values || {}]));
+  // Source fields the model keeps beside an object (provenance): a part's sheet path, a definition's library entry.
+  const itemSource = new Map((prov.fields || []).filter(f => f.type === "item").map(f => [f.id, f.values || {}]));
+  const libSource = new Map((prov.fields || []).filter(f => f.type === "library").map(f => [f.id, f.values || {}]));
   const refs = new Map();
   for (const k of report.kinds || []) for (const r of references(k)) {
     const key = r.file + "\0" + r.object;
@@ -208,7 +211,7 @@ function context(entries, imported) {
   for (const d of pcb) (notes.get(d.sourceName) || notes.set(d.sourceName, []).get(d.sourceName)).push(...(d.notes || []));
   const nets = new Map();
   for (const e of entries) if (e.kind === "net") nets.set(e.file + "\0" + e.fields.number, unescape(e.fields.name ?? ""));
-  return {model, pcb, source, refs, notes, nets, docSource, defs:new Map(model.library.map(d => [d.id, d])), used:new Set(),
+  return {model, pcb, source, refs, notes, nets, docSource, itemSource, libSource, defs:new Map(model.library.map(d => [d.id, d])), used:new Set(),
     doc:file => pcb.find(d => d.sourceName === file) || pcb[0], entries, layers:new Map()};
 }
 const netName = (ctx, e, v) => {
@@ -243,6 +246,7 @@ const LEGACY_TD = "Format-conversion marker saying whether teardrops in this fil
 // mask; no mask blocks all five). KiCad's footprint restriction has no Waffle counterpart.
 const KEEPOUT = {vias:[1], tracks:[2], copperpour:[4], pads:[8, 16]};
 function keepoutHeld(t, what, v) {
+  if (t.kind === "graphic" && what === "footprints") return v === "allowed";  // a Waffle keep-out never restricts placement
   if (t.kind !== "graphic" || !KEEPOUT[what]) return false;
   const blocks = bit => t.keepoutRestrictions == null || !!(t.keepoutRestrictions & bit);
   return KEEPOUT[what].every(bit => blocks(bit) === (v === "not_allowed"));
@@ -316,7 +320,7 @@ const GRAPHIC = {
     start:{held:(v, t) => !!t}, end:{held:(v, t) => !!t}, mid:{held:(v, t) => !!t}, center:{held:(v, t) => !!t}, pts:{held:(v, t) => !!t},
     layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v)},
     "stroke.width":{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && near(t.width, N(v)), outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
-    "stroke.type":{held:(v, t, e) => (v === "solid" || v === "default") && !t.dash && !t.lineStyle, outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
+    "stroke.type":{held:(v, t, e) => (v === "solid" || v === "default") && !t.dash && !t.lineStyle, outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE, reason:/dash style is drawn as a solid line/i},
     fill:{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && !!t.fill === (v === "solid" || v === "yes"), outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
     width:{held:(v, t) => near(t.width, N(v))},
     net:{held:(v, t, e, ctx) => (t.net || "") === boardNet(netName(ctx, e, v))},
@@ -382,6 +386,9 @@ const FIELD_TEXT = {
     locked:CHILD_LOCK
   }
 };
+// A hidden user field keeps its value as a part parameter; its placement and font are reported on its record.
+for (const name of ["at", "layer", "unlocked", "effects.font.size", "effects.font.thickness", "effects.font.bold", "effects.font.italic", "effects.font.face", "effects.justify"])
+  FIELD_TEXT.fields[name] = {...FIELD_TEXT.fields[name], reason:/hidden field's placement and font are not kept/i};
 
 // Pads: the footprint definition's pad at the same local position and number.
 function padTarget(e, ctx) {
@@ -476,6 +483,8 @@ const PAD = {
     chamfer_ratio:{held:(v, t, e) => chamferHeld(t, e)}, chamfer:{held:(v, t, e) => chamferHeld(t, e)},
     rect_delta:{held:(v, t, e) => trapezoidHeld(t, e)},
     "options.anchor":{held:(v, t) => t.shape === "custom"},
+    // A custom pad's clearance follows its stored outline: KiCad's "outline", and its "convexhull" when that outline is convex.
+    "options.clearance":{held:(v, t) => t.shape === "custom" && (v === "outline" || v === "convexhull" && convex(t.poly))},
     primitives:{held:(v, t, e) => {
       if (t.shape !== "custom") return false;
       const polys = v.filter(p => isL(p) && p[0] === "gr_poly");
@@ -492,6 +501,18 @@ const PAD = {
   }
 };
 const NP_NUMBER = "A non-plated hole has no pad number; KiCad writes an empty one.";
+function convex(poly) {
+  if (!poly || poly.length < 3) return false;
+  let sign = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [a, b, c] = [poly[i], poly[(i + 1) % poly.length], poly[(i + 2) % poly.length]];
+    const z = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+    if (Math.abs(z) < 1e-9) continue;
+    if (sign && Math.sign(z) !== sign) return false;
+    sign = Math.sign(z);
+  }
+  return true;
+}
 
 // Zones: one polygon pour (or keep-out area) per copper layer, by outline.
 function zoneTargets(e, ctx) {
@@ -519,11 +540,11 @@ const ZONE = {
     net:{held:every((v, t, e, ctx) => (t.net || "") === boardNet(netName(ctx, e, v)))},
     net_name:{held:every((v, t) => (t.net || "") === boardNet(unescape(v)))},
     layer:{held:(v, ts, e, ctx) => sameSet(ts, e, ctx)}, layers:{held:(v, ts, e, ctx) => sameSet(ts, e, ctx)},
-    name:{held:every((v, t) => t.name === v)},
+    name:{held:every((v, t) => t.name === v), reason:/rule area's name is not kept/i},
     locked:{held:every((v, t) => !!t.locked === yes(v))},
     hatch:{outside:HATCH},
     priority:{held:every((v, t) => t.pourIndex === -+v)},
-    connect_pads:{held:every((v, t) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : false)},
+    connect_pads:{held:every((v, t) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : false), reason:/through-hole pads only are not kept/i},
     "connect_pads.clearance":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? +N(v) === 0 : near(t.clearance, N(v)))},
     min_thickness:{outside:ruleArea, held:every((v, t) => t.kind === "graphic" || near(t.neckWidth, N(v)))},
     filled_areas_thickness:{outside:ruleArea, held:(v, ts) => v === "no"},
@@ -531,22 +552,32 @@ const ZONE = {
     "fill.mode":{held:every((v, t) => (v === "hatch" ? "hatched" : "solid") === (t.fillMode || "solid"))},
     "fill.thermal_gap":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? false : near(t.reliefAirGap, N(v)))},
     "fill.thermal_bridge_width":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? false : near(t.reliefConductorWidth, N(v)))},
-    "fill.island_removal_mode":{held:every((v, t) => +v === 0 ? t.removeDeadCopper === true : +v === 1 ? t.removeDeadCopper === false : false)},
+    "fill.island_removal_mode":{held:every((v, t) => +v === 0 ? t.removeDeadCopper === true : +v === 1 ? t.removeDeadCopper === false : false), reason:/unconnected islands above the area limit/i},
+    "fill.island_area_min":{held:every((v, t) => near(t.islandAreaThreshold, N(v)))},
+    // Corner smoothing and its radius: held when there is none, else reported.
+    "fill.smoothing":{held:(v, ts) => v === "none", reason:/corner smoothing/i},
+    "fill.radius":{held:(v, ts, e) => (e.fields["fill.smoothing"] ?? "none") === "none", reason:/corner smoothing/i},
+    "fill.hatch_smoothing_level":{held:v => +v === 0, reason:/hatch fill settings are not kept\b.*hatch_smoothing_level/i},
+    "fill.hatch_smoothing_value":{held:(v, ts, e) => +(e.fields["fill.hatch_smoothing_level"] ?? 0) === 0, reason:/hatch fill settings are not kept\b.*hatch_smoothing_value/i},
+    "fill.hatch_border_algorithm":{reason:/hatch fill settings are not kept\b.*hatch_border_algorithm/i},
+    "fill.hatch_min_hole_area":{held:v => +v === 0, reason:/hatch fill settings are not kept\b.*hatch_min_hole_area/i},
     "fill.hatch_thickness":{held:every((v, t) => near(t.hatchWidth, N(v)))},
     "fill.hatch_gap":{held:every((v, t) => near(t.hatchPitch - t.hatchWidth, N(v)))},
     "fill.hatch_orientation":{held:every((v, t) => angle(t.hatchAngle, N(v)) || angle(t.hatchAngle, -N(v))), reason:/hatch orientation/i},
     "keepout.*":{held:(v, ts, e, ctx, name) => ts.every(t => keepoutHeld(t, name.split(".")[1], v)), reason:/keepout restrictions/i},
-    "attr.teardrop.type":{held:every((v, t) => t.teardrop === true)},
+    "attr.teardrop.type":{held:every((v, t) => t.teardrop === true), reason:/teardrop zone imports as an ordinary pour/i},
     uuid:{outside:ID}
   }
 };
 function sameSet(ts, e, ctx) {
-  const want = zoneCopper(e, ctx).sort(), got = ts.map(t => t.layer).sort();
+  // A keep-out on the Keepout layer blocks every copper layer of the board.
+  const all = ctx.entries.filter(x => x.kind === "layers/layer" && x.file === e.file && /\.Cu$/.test(x.fields.name)).map(x => copperName(x.fields.name));
+  const want = zoneCopper(e, ctx).sort(), got = [...new Set(ts.flatMap(t => t.layer === "Keepout" ? all : [t.layer]))].sort();
   return JSON.stringify(want) === JSON.stringify(got);
 }
 const ZONE_POLYGON = {
   locate:(e, ctx) => ctx.target.get(e.parent) && e.parent.node.filter(c => isL(c) && c[0] === "polygon")[0] === e.node ? ctx.target.get(e.parent) : null,
-  fields:{pts:{held:(v, ts) => !!ts}}, reason:/only the first source contour/i
+  fields:{pts:{held:(v, ts) => !!ts}}, reason:/only the first source contour/i  // on the zone's own record
 };
 const ZONE_FILL = {
   locate(e, ctx) {
@@ -564,20 +595,29 @@ const ZONE_FILL = {
 const FOOTPRINT = {
   locate:(e, ctx) => ctx.source.get(String(e.fields.uuid || e.fields.tstamp || "").toLowerCase()) || null,
   fields:{
-    name:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return !!d && (d.name === v || d.footprint?.name === v || d.source?.id === v); }},
+    // The library identity "Library:Name": the definition's source entry, kept as the footprint library import keeps it.
+    name:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def), src = d && (d.source || ctx.libSource.get(d.id)?.source);
+      return !!d && (src?.kind === "kicad-footprint" && src.entry === v || !String(v).includes(":") && (d.name === v || d.footprint?.name === v)); }},
     layer:{held:(v, t) => t.layer === (v === "B.Cu" ? "Bottom" : "Top")},
     at:{held:(v, t) => same([t.x, t.y], xy(v)) && angle(t.angle, -(+v[2] || 0))},
     locked:{held:(v, t) => !!t.locked === yes(v)},
-    placed:{held:(v, t) => !!t.placed === yes(v)},
+    placed:{held:(v, t) => !!t.placed === yes(v), reason:/placed mark is not kept/i},
     descr:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return d?.description === v || t.description === v; }},
-    tags:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return d?.tags === v || d?.keywords === v; }},
-    path:{held:(v, t) => { const s = String(v).split("/").filter(Boolean); return s.length === 1 && t.link === "kicad-" + s[0]; }},
+    tags:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return d?.parameters?.Keywords === String(v).trim(); }},
+    // The sheet path (provenance kicadPath); its last step is the symbol the part links to.
+    path:{held:(v, t, e, ctx) => { const s = String(v).split("/").filter(Boolean);
+      return s.length > 0 && t.link === "kicad-" + s.at(-1) && (s.length === 1 || ctx.itemSource.get(t.id)?.kicadPath === v); }},
     sheetname:{outside:SHEET_CACHE}, sheetfile:{outside:SHEET_CACHE},
-    "attr.smd":{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return !!d && d.footprint.pads.every(p => p.layer !== "Multi" || p.plated === false); }},
-    "attr.through_hole":{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return !!d && d.footprint.pads.some(p => p.layer === "Multi" && p.plated !== false); }},
+    // The footprint type: Waffle takes it from the pads; a type the pads contradict is reported.
+    "attr.smd":{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return !!d && d.footprint.pads.every(p => p.layer !== "Multi" || p.plated === false); }, reason:/footprint type \(\w+\) is not kept/i},
+    "attr.through_hole":{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return !!d && d.footprint.pads.some(p => p.layer === "Multi" && p.plated !== false); }, reason:/footprint type \(\w+\) is not kept/i},
     "attr.dnp":{held:(v, t) => t.dnp === true},
-    "attr.exclude_from_bom":{held:(v, t) => t.excludeFromBOM === true || t.bom === false},
-    "attr.exclude_from_pos_files":{held:(v, t) => t.excludeFromPlacement === true || t.noPlace === true},
+    "attr.exclude_from_bom":{held:(v, t) => t.excludeFromBOM === true},
+    "attr.exclude_from_pos_files":{reason:/exclusion from position files is not kept/i},
+    // Not in the schematic: the part's "Board only" parameter, as the KiCad footprint library import keeps it.
+    "attr.board_only":{held:(v, t) => t.parameters?.["Board only"] === "yes"},
+    "attr.allow_missing_courtyard":{reason:/DRC exemptions are not kept \([^)]*allow_missing_courtyard/i},
+    "attr.allow_soldermask_bridges":{reason:/DRC exemptions are not kept \([^)]*allow_soldermask_bridges/i},
     solder_mask_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_mask_margin", p => near(p.t.maskExpansion, N(v), 1e-6))},
     solder_paste_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_margin", p => pasteHeld(p.t, p.e, ctx))},
     solder_paste_ratio:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_ratio", p => pasteHeld(p.t, p.e, ctx))},
@@ -608,7 +648,7 @@ const KINDS = {
     fields:{
       ordinal:{outside:"KiCad's fixed number for this layer name; the name identifies the layer."},
       name:{held:(v, d) => !!copperName(v) && !!d.stackup?.layers.some(l => l.key === copperName(v)), reason:/native layer/i},
-      type:{held:(v, d, e) => { const k = copperName(e.fields.name), l = d.stackup?.layers.find(x => x.key === k); return !!l && (v === "signal" ? l.type === "Signal" : v === "power" ? l.type === "Plane" : false); },
+      type:{held:(v, d, e) => { const k = copperName(e.fields.name), l = d.stackup?.layers.find(x => x.key === k); return !!l && (v === "signal" ? l.type === "Signal" : v === "power" ? l.type === "Plane" : false); }, reason:/mixed layer imports as a signal layer/i,
         outside:e => !copperName(e.fields.name) && e.fields.type === "user" && "A technical layer's type is always user; the layer name sets its role."},
       user_name:{reason:/custom layer names/i}
     }
@@ -636,7 +676,7 @@ const KINDS = {
     fields:{
       name:{held:(v, l) => !!l}, type:{held:(v, l) => !!l},
       thickness:num(l => l.thickness), material:eq(l => l.material),
-      epsilon_r:num(l => l.dk), loss_tangent:num(l => l.df), color:eq(l => l.color)
+      epsilon_r:num(l => l.dk), loss_tangent:num(l => l.df), color:{...eq(l => l.color), reason:/layer colour is not kept/i}
     }
   },
   net:{
@@ -669,7 +709,11 @@ const KINDS = {
       }},
       type:{held:(v, t) => v === "blind" ? !!t.fromLayer : v === "through", reason:/microvia/i, note:/micro vias import as blind/i},
       net:{held:(v, t, e, ctx) => (t.net || "") === boardNet(netName(ctx, e, v))}, locked, uuid, tstamp:uuid,
-      free:{held:(v, t) => !!t.free === yes(v)}
+      free:{held:(v, t) => !!t.free === yes(v), reason:/free-via mark is not kept/i},
+      remove_unused_layers:{held:v => !yes(v), reason:/unused-layer pad removal is not kept/i},
+      keep_end_layers:{held:(v, t, e) => !yes(e.fields.remove_unused_layers), reason:/unused-layer pad removal is not kept: .*end layers included/i},
+      zone_layer_connections:{reason:/per-layer zone connections are not kept/i},
+      "teardrops.*":{reason:/teardrop settings are not kept/i}
     }
   },
   zone:ZONE, "footprint/zone":{...ZONE, fields:{...ZONE.fields}},
@@ -758,7 +802,8 @@ function account(entries, imported) {
       const parentLost = e.parent && !ctx.target.get(e.parent) && status.get(e.parent) !== "held" && e.parent.kind !== "kicad_pro";
       const t = !parentLost && spec.locate ? spec.locate(e, ctx) : null;
       if (t) { ctx.target.set(e, t); s = "held"; }
-      else if (droppedAbove(e) || refsAt(e, e.address).some(x => x.status !== "kept")) s = "reported";
+      else if (droppedAbove(e) || refsAt(e, e.address).some(x => x.status !== "kept") ||
+        spec.reason && e.parent && refsAt(e, e.parent.address).some(x => x.status === "approximated" && matches(reasonOf(spec.reason, e), x.reason))) s = "reported";
       else if (e.kind.startsWith("kicad_pro") && !spec.locate) s = "held";
       else s = "lost";
     }

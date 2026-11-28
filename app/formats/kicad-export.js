@@ -458,6 +458,13 @@ globalThis.AtriumKiCad = (() => {
       return "("+head+" "+q(label)+locked+" "+at(p,a,exact)+(style?.upright===false?" unlocked":"")+" (layer "+q(l)+")"+
         (hide?" hide":"")+" "+effect(size,align,style)+" "+stamp(key)+")";
     }
+    // A keep-out's mask (model.js keepoutBits: via 1, track 2, copper pour 4, SMD pad 8, through pad 16; none blocks all)
+    // as KiCad's restrictions. KiCad has one pad restriction: it blocks pads when either pad bit is set.
+    function keepoutRules(o){
+      const m=o.keepoutRestrictions,on=bit=>m==null||!!(m&bit)?"not_allowed":"allowed";
+      if(m!=null&&!!(m&8)!==!!(m&16))addNote("Keep-outs that block only SMD or only through-hole pads block all pads in KiCad.");
+      return "(tracks "+on(2)+") (vias "+on(1)+") (pads "+on(24)+") (copperpour "+on(4)+") (footprints allowed)";
+    }
     function graphic(o,parent,key,exactText=false){
       // Keep-outs (pcb-draw.js): KiCad keep-out rule areas on their copper layer, or on all copper layers.
       if(!parent&&(o.keepout===true||/^keep-?out/i.test(o.layer||""))){
@@ -465,7 +472,7 @@ globalThis.AtriumKiCad = (() => {
         if(!all&&!isCu(standardLayer(o.layer))){addNote("Keep-outs on layers KiCad cannot map omitted.");return [];}
         addNote(outlines.length?"Keepout objects became KiCad keep-out rule areas.":"Keepout tracks and arcs need pcb-draw.js to export as rule areas; omitted.");
         outlines.forEach((poly,i)=>{counts.graphics++;counts.keepouts++;zone({key:key+"/keepout/"+i,layers:[all?"*.Cu":standardLayer(o.layer)],outline:poly,clearance:0,locked:o.locked,
-          keepout:"(tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints allowed)"});});
+          keepout:keepoutRules(o)});});
         return [];
       }
       if(!parent&&o.dimension){const out=dimension(o,key);if(out)return out;}
@@ -504,7 +511,7 @@ globalThis.AtriumKiCad = (() => {
         const a=(parent?.angle||0)+(o.angle||0);
         const justify=(o.justify==null?(o.align==="center"?"":o.align==="right"?"right bottom":"left bottom")+(k.mirror?" mirror":""):k.justify).trim();
         counts.graphics++;
-        return ["("+(parent?"fp_text user":"gr_text")+" "+q(o.text)+locked+" "+at([o.x,o.y],a,!parent?observer?.precision?.angle(o):undefined)+" (layer "+q(l)+") (effects (font (size "+n(k.size)+" "+n(k.fontWidth ?? k.size)+") (thickness "+n(o.width>0?o.width:Math.min(.15,k.size/6))+")"+(k.italic?" italic":"")+")"+(justify?" (justify "+justify+")":"")+") "+stamp(key)+")"];
+        return ["("+(parent?"fp_text user":"gr_text")+" "+q(o.text)+locked+" "+at([o.x,o.y],a,!parent?observer?.precision?.angle(o):undefined)+" (layer "+q(l)+") (effects (font (size "+n(k.size)+" "+n(k.fontWidth ?? k.size)+") (thickness "+n(o.width>0?o.width:Math.min(.15,k.size/6))+")"+(o.bold?" bold":"")+(k.italic?" italic":"")+")"+(justify?" (justify "+justify+")":"")+") "+stamp(key)+")"];
       }
       if(o.kind==="text"||o.kind==="label"){
         const a=(parent?.angle||0)+(o.angle||0),align=o.align==="center"?"":o.align==="right"?"right bottom":"left bottom";counts.graphics++;
@@ -622,12 +629,24 @@ globalThis.AtriumKiCad = (() => {
       const raw=item.layer||"Top";
       if(!["Top","Bottom"].includes(raw)){addNote("Footprints with unresolved component side omitted.");return;}
       const side=raw==="Top"?"F.":"B.";
-      const lines=["(footprint "+q(footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+stamp(item.id+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper?undefined:observer?.precision?.angle(item))];
+      // A footprint read from KiCad keeps its library identity ("Library:Name", import-kicad.js source.entry).
+      const def=defs.get(item.def),entry=def?.source?.kind==="kicad-footprint"&&/^[^:\x00-\x1f]+:[^:\x00-\x1f]+$/.test(def.source.entry||"")?def.source.entry:null;
+      const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+stamp(item.id+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper?undefined:observer?.precision?.angle(item))];
       const linked=schematicLinks.get(item.link);
       if(linked&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q("/"+symbolUuid(linked.sheet,linked.part))+")");
       else if(!wrapper&&schematicLinks.has(item.link))addNote("Ambiguous schematic links omitted from footprint paths.");
+      // Without its schematic in the project, a footprint read from KiCad keeps its own sheet path to its symbol.
+      else if(!wrapper&&!schematicLinks.size&&/^(\/[0-9a-f-]{1,64})+$/i.test(item.kicadPath||"")&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q(item.kicadPath)+")");
+      if(!wrapper&&def?.description)lines.push("  (descr "+q(def.description)+")");
+      if(!wrapper&&def?.parameters?.Keywords)lines.push("  (tags "+q(def.parameters.Keywords)+")");
       const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],localRef=flip(item.refAt)||[(box[0]+box[2])/2,box[1]-.7],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,box[3]+1];
       if(wrapper)lines.push("  (attr exclude_from_bom exclude_from_pos_files)");
+      else{
+        // KiCad 6 attributes the model holds. A do-not-populate part has no KiCad 6 attribute.
+        const attr=[item.parameters?.["Board only"]==="yes"?"board_only":"",item.excludeFromBOM===true?"exclude_from_bom":""].filter(Boolean);
+        if(attr.length)lines.push("  (attr "+attr.join(" ")+")");
+        if(item.dnp===true)addNote("Do-not-populate marks are not written: KiCad 6 boards have no such footprint attribute.");
+      }
       const appearance=globalThis.AtriumPCBAppearance, native=appearance?.sourceLabels(doc,item);
       const placer=globalThis.AtriumDesignators,placed=item.designator && placer?.label(item,defs.get(item.def));
       const fields=new Map([...(item.boardLabels||[]),...(item.hiddenBoardLabels||[])]

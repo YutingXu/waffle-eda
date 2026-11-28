@@ -427,6 +427,46 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad locks: " + want.length + " locked objects round trip, and an unlock is saved");
 }
 
+// ------------------------------------------------------------------ 3c. what a KiCad board says about its footprints, text and keep-outs
+// Read from KiCad, saved back and read again: the footprint's library identity, description, keywords,
+// sheet path and attributes, a text's style, and a rule area's restrictions on the layers it names.
+{
+  const source = `(kicad_pcb (version 20240108)
+   (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (49 "F.Fab" user))
+   (net 1 "N")
+   (footprint "Lib:Part_A" (layer "F.Cu") (uuid f101) (at 10 10)
+     (descr "A described part") (tags "alpha beta")
+     (property "Reference" "U1" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1) (thickness .15))))
+     (path "/e1000000-0000-4000-8000-000000000001/e0000000-0000-4000-8000-000000000002")
+     (attr smd exclude_from_bom)
+     (fp_text user "NOTE" (at 0 2) (layer "F.SilkS") (effects (font (size .8 .6) (thickness .1) bold italic) (justify left)))
+     (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 1 "N")))
+   (footprint "Lib:Tie" (layer "F.Cu") (uuid f102) (at 20 10) (attr board_only)
+     (property "Reference" "NT1" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1) (thickness .15))))
+     (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "N")))
+   (gr_text "BOARD" (at 5 20) (layer "F.SilkS") (effects (font (size 1.5 1.2) (thickness .25) italic) (justify right bottom)))
+   (zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (uuid z101) (name "Keep")
+     (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+     (polygon (pts (xy 30 30) (xy 34 30) (xy 34 34) (xy 30 34)))))`;
+  const first = reimport({name: "held.kicad_pcb", content: source}), saved = K.exportBoard(first.project, first.board), again = reimport(saved);
+  for (const [label, {project: p, board: b}] of [["import", first], ["save and reimport", again]]) {
+    const ds = defsOf(p), u1 = b.items.find(i => i.ref === "U1"), nt1 = b.items.find(i => i.ref === "NT1"), d1 = ds.get(u1.def);
+    assert.deepEqual([d1.source?.entry, d1.description, d1.parameters?.Keywords], ["Lib:Part_A", "A described part", "alpha beta"], label + ": library identity, description, keywords");
+    assert.equal(u1.kicadPath, "/e1000000-0000-4000-8000-000000000001/e0000000-0000-4000-8000-000000000002", label + ": the sheet path");
+    assert.equal(u1.excludeFromBOM, true, label + ": out of the BOM");
+    assert.equal(nt1.parameters?.["Board only"], "yes", label + ": not in the schematic");
+    const note = d1.footprint.shapes.find(s => s.kind === "text" && s.text === "NOTE");
+    assert.deepEqual([note.size, note.fontWidth, note.width, note.bold, note.italic, note.justify], [.8, .6, .1, true, true, "middle-left"], label + ": footprint text style");
+    const text = b.items.find(i => i.kind === "label" && i.text === "BOARD");
+    assert.deepEqual([text.size, text.fontWidth, text.width, text.italic, text.justify, text.mirrored], [1.5, 1.2, .25, true, "bottom-right", false], label + ": board text style");
+    const keep = b.items.filter(i => i.kind === "graphic" && (i.keepout || i.layer === "Keepout"));
+    assert.deepEqual(keep.map(k => [k.layer, k.keepoutRestrictions]).sort(), [["Bottom", 6], ["Top", 6]], label + ": an F.Cu and B.Cu rule area stays off the inner layers, with its own restrictions");
+  }
+  assert.match(saved.content, /\(footprint "Lib:Part_A"/, "the library identity is written");
+  assert.match(saved.content, /\(keepout \(tracks not_allowed\) \(vias allowed\) \(pads allowed\) \(copperpour not_allowed\) \(footprints allowed\)\)/, "restrictions are written");
+  console.log("PASS KiCad footprint identity, attributes, text style and keep-out restrictions round trip");
+}
+
 // ------------------------------------------------------------------ 4. real designs (optional)
 const at = process.argv.indexOf("--real");
 if (at >= 0) {
