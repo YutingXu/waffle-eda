@@ -49,7 +49,8 @@ function editor(project) {
     edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
     derive(fn, touched) { fn(project); U.touch(project, touched); },
     peer(fn, touched) { U.peerPatch(project, () => { fn(project); U.touch(project, touched); }); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; },
+    get position() { return history.length; }
   };
 }
 function board(n) {
@@ -94,6 +95,11 @@ function ops(docOf) {
       ed.edit(() => { for (const s of src) { const c = JSON.parse(JSON.stringify(s)); c.id = fresh(s.kind); if (c.points) c.points = c.points.map(q => [q[0] + .7, q[1] + 1.3]); else { c.x += .7; c.y += 1.3; } if (c.ref) c.ref += "_" + uid; doc.items.push(c); } }); return true; }],
     ["pour outline", (ed, r) => { const p = pick(r, kinds(ed, "polygon")); if (!p) return false; ed.edit(() => { const k = Math.floor(r() * p.points.length); p.points = p.points.map((q, j) => j === k ? [q[0] + (r() - .5) * 3, q[1] + (r() - .5) * 3] : q); }, touched(ed, [p])); return true; }],
     ["pour clearance", (ed, r) => { const p = pick(r, kinds(ed, "polygon")); if (!p) return false; ed.edit(() => { if (p.clearance) delete p.clearance; else p.clearance = .12; }, touched(ed, [p])); return true; }],
+    // A net renamed on the board as a channel sync does it (multichannel.js applySync): its objects and
+    // its poured regions keep their objects and change their net in place.
+    ["rename net", (ed, r) => { const doc = docOf(ed), from = pick(r, ["GND", "VCC", "N0", "N1", "N2", "N3"]), to = from + "_" + (++uid);
+      if (!(doc.pcbDrawing?.pours || []).some(x => x.net === from)) return false;
+      ed.edit(() => { for (const i of doc.items) if (i.kind !== "part" && i.net === from) i.net = to; for (const x of doc.pcbDrawing.pours) if (x.net === from) x.net = to; }); return true; }],
     ["peer edit (touched)", (ed, r) => { const t = near(ed, r, "track", true); if (!t) return false; ed.peer(() => { t.points[0] = [t.points[0][0] + .4, t.points[0][1]]; }, touched(ed, [t])); return true; }],
     ["undo", ed => ed.go(-1)], ["redo", ed => ed.go(1)], ["undo", ed => ed.go(-1)]
   ];
@@ -227,11 +233,42 @@ async function run(label, project, {seed, steps}) {
     for (let n = 0; n < 2000 && C.lod.stats().queued; n++) await new Promise(f => setTimeout(f, 1));
   }
   checkStep(label + " seed " + seed, ed, [], 0, "open");
+  // (g) Undo and Redo give back each state as it was after its refill: the same regions, every field
+  // (true arcs included), and the same current or stale verdict, before anything is refilled again.
+  // states: history position -> that state's regions and stale pours; a peer's edit (not undone by
+  // Undo) ends the comparison of the states recorded before it.
+  const states = new Map(), snapshot = () => {
+    const doc = docOf(ed);
+    return {pours: (doc.pcbDrawing?.pours || []).map(regionJSON), stale: PP.inspectCopper(doc, defsOf(ed.project), {project: ed.project}).stale.slice().sort()};
+  };
+  states.set(ed.position, snapshot());
   for (let s = 1; s <= steps; s++) {
     const before = (docOf(ed).pcbDrawing?.pours || []).slice(), u0 = U.stats().bytes;
     let kind, guard = 0;
     do kind = pick(r, list); while (!kind[1](ed, r) && ++guard < 20);
+    if (/^peer/.test(kind[0])) states.clear();
+    const restored = what => {
+      const was = states.get(ed.position);
+      if (!was) return;
+      const now = snapshot(), tag = label + " seed " + seed + " step " + s + " (" + what + ")";
+      assert.equal(now.pours.length, was.pours.length, tag + ": region count");
+      now.pours.forEach((x, i) => {
+        if (x === was.pours[i]) return;
+        const a = new Map(JSON.parse(x)), b = new Map(JSON.parse(was.pours[i]));
+        const keys = [...new Set([...a.keys(), ...b.keys()])].filter(k => JSON.stringify(a.get(k)) !== JSON.stringify(b.get(k)));
+        assert.fail(tag + ": region " + i + " differs from the state's in " + keys.join(", "));
+      });
+      assert.deepEqual(now.stale, was.stale, tag + ": the restored copper's current or stale verdict");
+      stats.restored = (stats.restored || 0) + 1;
+    };
+    if (/^(undo|redo)$/.test(kind[0])) restored(kind[0]);
     refill(ed, docOf(ed)); U.sync(ed.project);
+    states.set(ed.position, snapshot());
+    // Undo and Redo of this very edit, half the time, so every kind of edit is taken back and redone.
+    if (!/^(undo|redo|peer)/.test(kind[0]) && r() < .5 && ed.go(-1)) {
+      restored("undo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project);
+      if (ed.go(1)) { restored("redo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project); }
+    }
     // What the Undo store holds for a refilled island follows its changed runs, not the island.
     if (engine && /move part \(inside|bend track|add track/.test(kind[0])) {
       const island = Math.max(...docOf(ed).pcbDrawing.pours.map(x => C.copperBytes(C.copperOf(x)) || 0));

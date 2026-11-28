@@ -76,7 +76,7 @@ globalThis.AtriumUndoStore = (() => {
   }
   const copperIn = v => { if (!v?.sh) return null; for (let i = 1; i < v.sh.length; i += 2) if (P()?.isCopper?.(v.sh[i])) return v.sh[i]; return null; };
   // A field back on an object: a shared copper through the pour engine (the region holds it again).
-  const setField = (o, k, x) => { if (P()?.isCopper?.(x)) P().withCopper(o, x); else o[k] = x; };
+  const setField = (o, k, x) => { if (P()?.isCopper?.(x)) P().withCopper(o, x, k); else o[k] = x; };
   const fromShallow = v => { const o = {}; for (let i = 0; i < v.sh.length; i += 2) setField(o, v.sh[i], v.sh[i + 1]); return o; };
   const held = v => v && v.sh ? 64 + v.data + (P()?.copperBytes?.(copperIn(v)) || 0) : size(v);
   const budget = () => Math.max(4, +(G.AtriumPref?.get?.("history.undoBudgetMB", 64)) || 64) * 1048576;

@@ -383,14 +383,18 @@ globalThis.AtriumPCBPours=(()=>{
   }
   // o (an ordinary region object, its other fields in place) now holds c; its data reads as c's text,
   // and its arcs (when c holds them) as c's arcs. Writing either makes it an ordinary field again.
-  function withCopper(o,c){
+  // withCopper(o, c, k): only field k, as an object rebuilt field by field in its own order (the undo
+  // store's shared fields: heldFields named k for c) gets each held field when it reaches it.
+  function withCopper(o,c,k){
     const field=(k,read)=>{
       if(!(k in o))o[k]=null;
       Object.defineProperty(o,k,{enumerable:true,configurable:true,get(){return copperOfRegion.get(this)===c?read(c):undefined;},
         set(v){if(k==="data")copperOfRegion.delete(this);Object.defineProperty(this,k,{value:v,writable:true,enumerable:true,configurable:true});}});
     };
-    field("data",textOf);
-    if(c.arcs&&"arcs" in o)field("arcs",arcsOf);   // (an object rebuilt field by field gets its arcs when it reaches them)
+    if(k===undefined){field("data",textOf);if(c.arcs&&"arcs" in o)field("arcs",arcsOf);}
+    else if(k==="data")field("data",textOf);
+    else if(k==="arcs"&&c.arcs)field("arcs",arcsOf);
+    else{o[k]=c;return o;}
     copperOfRegion.set(o,c);
     return o;
   }
