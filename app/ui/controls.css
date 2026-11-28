@@ -128,10 +128,10 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 :is(.ui-severity-cell,.ui-severity-field,.ui-severity-swatch)[data-severity=error] {--ui-severity-color:var(--erc-error,var(--tint-danger))}
 :is(.ui-severity-cell,.ui-severity-field,.ui-severity-swatch)[data-severity=fatal] {--ui-severity-color:var(--erc-fatal,var(--tint-danger))}
 :is(.ui-severity-cell,.ui-severity-swatch)[data-severity] {background:var(--ui-severity-color,transparent);border:1px solid var(--line)}
-.ui-severity-cell[data-severity] {width:22px;height:var(--ctl-h);min-height:0;padding:0;border-radius:var(--r-sm);font:600 var(--fs-10) var(--mono);color:var(--ink)}
+.ui-severity-cell[data-severity] {box-sizing:border-box;display:inline-grid;place-items:center;inline-size:var(--ctl-h);block-size:var(--ctl-h);min-height:0;padding:0;border-radius:var(--r-sm);font:600 var(--fs-10)/1 var(--mono);color:var(--ink)}
 .ui-severity-cell:hover {outline:1px solid var(--focus)}
 .ui-severity-swatch {width:12px;height:12px}
-.ui-severity-field[data-severity] {width:120px;border-inline-start-color:var(--ui-severity-color,var(--erc-none))}
+.ui-severity-field[data-severity] {width:120px}
 .ui-compact-field {height:var(--ctl-h-sm);padding-inline-start:var(--s-6);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field);color:var(--ink);font-size:var(--fs-11)}
 .ui-field[data-grid-editing] {width:100%;border-color:var(--focus)}
 #inspector input:not([type="checkbox"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
@@ -592,17 +592,25 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 :root:not([data-theme=hc],[data-theme-id=hc-light]) {
   /* Segmented control: a soft track; the chosen segment is raised, not outlined or blue. */
   & .ui-segmented {gap:2px;padding:2px;border-radius:var(--chrome-control-radius);background:var(--button-face)}
-  & .ui-segmented > .ui-segment:is(button,label) {min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
+  & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:light-dark(var(--field),var(--raised));min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
   & .ui-segmented > .ui-segment:hover:not(:disabled,:has(:disabled)) {background:var(--button-face);color:var(--ink)}
-  & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked)) {background:light-dark(var(--field),var(--raised));border-color:transparent;color:var(--ink)}
-  /* A change slides the raised face (ui/kit.js sets data-sliding and the thumb's x and width for one move).
+  & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 34%,light-dark(var(--field),var(--raised)))}
+  & .ui-segmented > .ui-segment[data-tone=danger] {--ui-seg-fill:light-dark(color-mix(in srgb,var(--danger) 15%,var(--field)),color-mix(in srgb,var(--danger-fill) 32%,var(--field)))}
+  & .ui-segmented > .ui-segment[data-tone=danger][data-strong] {--ui-seg-fill:var(--danger-fill)}
+  & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked)) {background:var(--ui-seg-fill);border-color:transparent;color:var(--ink)}
+  & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))[data-tone=off] {color:var(--muted)}
+  & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))[data-tone=warning] {color:var(--warning)}
+  & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))[data-tone=danger] {color:var(--error-ink)}
+  & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))[data-tone=danger][data-strong] {color:var(--on-danger)}
+  /* A change slides the raised face (ui/kit.js sets data-sliding and the thumb's x, width and colour for one move).
      The thumb spans the track and a rounded clip-path cuts the face out of it, so the slide animates the
      clip, not left or width (docs/motion.md: no layout properties). */
   & .ui-segmented {position:relative}
   & .ui-segmented[data-sliding]::before {content:"";position:absolute;inset-block:2px;left:0;right:0;
     clip-path:inset(0 calc(100% - var(--ui-thumb-x) - var(--ui-thumb-w)) 0 var(--ui-thumb-x) round var(--r-md));
-    background:light-dark(var(--field),var(--raised));pointer-events:none}
-  & .ui-segmented[data-sliding=go]::before {transition:clip-path calc(var(--motion-toggle) * var(--motion-move)) var(--ease-decelerate)}
+    background:var(--ui-thumb-bg,light-dark(var(--field),var(--raised)));pointer-events:none}
+  & .ui-segmented[data-sliding=go]::before {transition:clip-path calc(var(--motion-toggle) * var(--motion-move)) var(--ease-decelerate),
+    background-color calc(var(--motion-toggle) * var(--motion-move)) var(--ease-decelerate)}
   & .ui-segmented[data-sliding] > .ui-segment:is(button,label) {background:transparent}
   /* Toggle chips: off is a hairline and muted text, on is a raised neutral fill with ink text. */
   & .bom-chip {font-weight:var(--fw-medium)}
