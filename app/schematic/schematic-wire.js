@@ -3,8 +3,10 @@
 // graph in the worker. Coordinates and object positions are packed once.
 globalThis.AtriumSchematicWire = (() => {
   const pinStride = 5;
+  const localStride = 4, localMemberStride = 2;
   function hierarchy(compiled, store) {
-    const positions = new WeakMap(), groups = new WeakMap(), locals = [];
+    const positions = new WeakMap(), groups = new WeakMap();
+    const localRecords = [], localItems = [], localMembers = [];
     const text = [undefined], codeOf = new Map([[undefined, 0]]);
     function code(value) {
       if (!codeOf.has(value)) {codeOf.set(value, text.length); text.push(value);}
@@ -32,12 +34,14 @@ globalThis.AtriumSchematicWire = (() => {
     function writeLocal({inst, net}) {
       let id = groups.get(net);
       if (id === undefined) {
-        id = locals.length;
+        const {doc, order} = inst, {wires, sources} = net;
+        id = localRecords.length / localStride;
         groups.set(net, id);
-        locals.push({doc:inst.doc.id, wires:Uint32Array.from(net.wires, item => reference(inst.doc, item)),
-          sources:Uint32Array.from(net.sources, src => reference(inst.doc, src.item))});
+        localRecords.push(order, localItems.length, wires.length, sources.length);
+        for (const item of wires) localItems.push(reference(doc, item));
+        for (const {item} of sources) localItems.push(reference(doc, item));
       }
-      return [inst.order, id];
+      localMembers.push(inst.order, id);
     }
     const {scope, effective, roots, instances, nets} = compiled;
     const order = new Map(instances.map(inst => [inst.id, inst.order]));
@@ -56,12 +60,18 @@ globalThis.AtriumSchematicWire = (() => {
         xy[point] = pin.at[0]; xy[point + 1] = pin.at[1];
         offset++;
       }
-      return {key, name, names, global, conflict, wires, start, count:members.length, local:local.map(writeLocal)};
+      const localStart = localMembers.length;
+      for (const member of local) writeLocal(member);
+      return {key, name, names, global, conflict, wires, start, count:members.length, localStart, localCount:local.length};
     });
     const instanceRows = instances.map(({doc, parent, symbol, children, designator, ...inst}) =>
       ({...inst, doc:doc.id, parent:parent?.order, symbol:reference(parent?.doc, symbol)}));
+    // Local nets shared by multiple occurrences have one record and one run of item references.
+    const localOffset = localRecords.length, locals = new Uint32Array(localOffset + localItems.length);
+    locals.set(localRecords);
+    locals.set(localItems, localOffset);
     return {scope, effective, roots:roots.map(inst => inst.order), instances:instanceRows, nets:netRows,
-      locals, objects:Uint32Array.from(objectSlots), text, pins, xy};
+      locals, localOffset, localMembers:Uint32Array.from(localMembers), objects:Uint32Array.from(objectSlots), text, pins, xy};
   }
   // Array length is immediate. Bind only targets the caller actually reads.
   function lazyRows(length, bind) {
@@ -99,14 +109,20 @@ globalThis.AtriumSchematicWire = (() => {
       instances.push(instance);
       parent?.children.push(instance);
     }
-    const locals = lazyRows(wire.locals.length, i => {
-      const row = wire.locals[i], doc = documentOf(row.doc);
-      return {wires:lazyRows(row.wires.length, n => owner(doc, row.wires[n])),
-        sources:lazyRows(row.sources.length, n => ({item:owner(doc, row.sources[n])}))};
+    const {locals:localData, localMembers, localOffset} = wire;
+    const locals = lazyRows(localOffset / localStride, n => {
+      const i = n * localStride, doc = instances[localData[i]].doc;
+      const start = localOffset + localData[i + 1], wireCount = localData[i + 2];
+      return {wires:lazyRows(wireCount, j => owner(doc, localData[start + j])),
+        sources:lazyRows(localData[i + 3], j => ({item:owner(doc, localData[start + wireCount + j])}))};
     });
     const nets = lazyRows(wire.nets.length, n => {
-      const {start, count, local, ...net} = wire.nets[n];
-      return {...net, local:lazyRows(local.length, j => ({inst:instances[local[j][0]], net:locals[local[j][1]]})),
+      const {start, count, localStart, localCount, ...net} = wire.nets[n];
+      return {...net,
+        local:lazyRows(localCount, j => {
+          const i = localStart + j * localMemberStride;
+          return {inst:instances[localMembers[i]], net:locals[localMembers[i + 1]]};
+        }),
         pins:lazyRows(count, j => {
           const position = start + j, i = position * pinStride, point = position * 2;
           const {doc, id:instance} = instances[wire.pins[i]];
