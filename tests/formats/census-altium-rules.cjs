@@ -25,9 +25,13 @@ function load(id) {
 const boards = {pidp:load("altium-pidp11"), pairs:load("altium-pairs-xsignals")};
 const pcbOf = imported => imported.model.documents.find(d => d.kind === "pcb");
 const rowOf = (rows, id) => rows.find(r => r.id === id) || assert.fail("no census row " + id);
+// A deep copy that keeps typed arrays: the census compares a Models/<n> record's raw bytes with the model's payload.
+// (The JavaScriptCore shim's structuredClone is a JSON round trip, which turns a Uint8Array into a plain object.)
+const copy = v => (ArrayBuffer.isView(v) ? v.slice() : Array.isArray(v) ? v.map(copy)
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v);
 // Run the census on a copy, changed by edit(entries, imported, board6 fields).
 function census(board, edit) {
-  const entries = structuredClone(board.entries), imported = structuredClone(board.imported);
+  const entries = copy(board.entries), imported = copy(board.imported);
   if (edit) edit(entries, imported, entries.find(e => e.kind === "Board6").fields);
   return C.account(entries, imported, board.files);
 }
@@ -68,10 +72,13 @@ assert.equal(metric("pidp", "Polygons6.POUROVERSTYLE").reported, 2, "style 2 (sa
 assert.equal(metric("pidp", "Board6.LAYER<n>MECHKIND").reported, 7, "the seven mechanical layer kinds are reported");
 assert.equal(metric("pidp", "Components6.SOURCELIBREFERENCE").reported, 23);
 assert.equal(metric("pairs", "Rules6/RULEKIND=MatchedLengths.CHECKXSIGNALS").held, 1);
+// The copy keeps the embedded models' bytes: all 12 payload streams are found, and none without the model's payload.
+assert.equal(metric("pidp", "Models/<n>").held, 12);
 
 // ---------------------------------------------------------------- 2. each comparison rejects a value
 const {pidp, pairs} = boards;
 const key = (fields, re) => Object.keys(fields).find(k => re.test(k)) || assert.fail("no field " + re);
+rejects(pidp, "Models/<n>", (e, i) => { for (const m of pcbOf(i).bodyModels) delete m.zlib; });
 rejects(pidp, "Board6.V9_MASTERSTACK_NAME", (e, i, b) => { b.V9_MASTERSTACK_NAME = "Rigid core"; });
 rejects(pidp, "Board6.V9_SUBSTACK<n>_SERVICE", (e, i, b) => { b.V9_SUBSTACK0_SERVICE = "TRUE"; });
 rejects(pidp, "Board6.V9_SUBSTACK<n>_TYPE", (e, i, b) => { b.V9_SUBSTACK0_TYPE = "2"; });
