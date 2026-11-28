@@ -560,6 +560,12 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 @media (any-pointer:coarse) {
   :where(.ui-button,.ui-tab,.ui-segment)[data-size],
   :where(.ui-button,.ui-tab,.ui-segment) {--ui-control-height:var(--ctl-h-touch)}
+  :where(.ui-stepper) {
+    grid-template-columns:minmax(0,1fr) var(--ctl-h-touch) var(--ctl-h-touch);
+    inline-size:var(--ui-stepper-width,calc(var(--field-stepper-width) + 2 * (var(--ctl-h-touch) - var(--ctl-h))));
+  }
+  .ui-button.ui-stepper-button {min-block-size:var(--ctl-h-touch)}
+  .ui-stepper > .ui-stepper-value > input {block-size:var(--ctl-h-touch)}
   :where(label.ui-field-row,.ui-field-measure) {min-block-size:var(--ctl-h-touch);align-content:center}
   /* The 44 px measure keeps its field at the top, so the caption is centred on the field, not on the measure: it takes
      the field's 28 px slot and centres its text there (trimmed to its cap height, unpadded, so two lines still fit).

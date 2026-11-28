@@ -200,6 +200,7 @@
 }
 @media (any-pointer:coarse) {
   .prf-dialog {resize:none}
+  .prf-stepper {--ui-stepper-width:calc(var(--prf-stepper-width) + 2 * (var(--ctl-h-touch) - var(--ctl-h)))}
   .work-dialog .prf-nav .prf-nav-item {min-block-size:var(--ctl-h-touch)}
 }
 /* A same-row Appearance caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md ›

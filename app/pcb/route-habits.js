@@ -289,7 +289,7 @@ globalThis.AtriumRouteHabits = (() => {
     const d = globalThis.document; if (!d || !container) return;
     const project = globalThis.AtriumNavHost?.project?.();
     const box = d.createElement("div"); box.className = "rs-habits"; box.dataset.search = "habits learned profile reset export import privacy";
-    const list = d.createElement("ul"); list.className = "rs-habits-list";
+    const list = d.createElement("ul"); list.className = "rs-habits-list"; list.setAttribute("role", "list");
     const fill = () => { list.textContent = ""; for (const line of describe(load(project))) { const li = d.createElement("li"); li.textContent = line; list.append(li); } };
     fill();
     const bar = d.createElement("div"); bar.className = "prf-inline-actions";
