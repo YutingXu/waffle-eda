@@ -166,6 +166,16 @@ async function leftByPress(browser) {
   await page.evaluate(()=>{AtriumNavHost.view().pan(0,80);AtriumNavHost.redraw?.();});await settled();
   assert.deepEqual([(await board()).a,(await board()).selection],[9.5,"b"],"a pan during the wait moved the held press");
   await page.evaluate(()=>{AtriumNavHost.view().pan(0,-80);AtriumNavHost.redraw?.();});
+  // A right-button pan that waits behind a commit pans as far as the pointer moved.
+  await (await typeIn(["a"],padWidth,"9.7 mm")).press("Tab");
+  const before=await page.evaluate(()=>AtriumNavHost.view().worldToScreen([0,0]));
+  const [px,py]=await page.evaluate(()=>{const r=AtriumNavHost.canvas().getBoundingClientRect();return [r.left+r.width*.6,r.top+r.height*.8];});
+  await page.mouse.move(px,py);await page.mouse.down({button:"right"});
+  for(let i=1;i<=5;i++)await page.mouse.move(px+20*i,py);
+  await page.mouse.up({button:"right"});await settled();
+  const panned=await page.evaluate(b=>AtriumNavHost.view().worldToScreen([0,0]).map((v,i)=>Math.round(v-b[i])),before);
+  assert.deepEqual([(await board()).a,panned],[9.7,[100,0]],"a pan that waited behind a commit");
+  await page.keyboard.press("Escape");
   // Keys during the wait keep their native action: Enter presses a focused button once, and a text field's
   // own shortcuts still edit it.
   await page.evaluate(()=>{const b=document.createElement("button"),t=document.createElement("input");
@@ -245,7 +255,7 @@ async function leftByPress(browser) {
   await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
   await page.close();
-  console.log("PASS a press that leaves an evaluating length waits for it: canvas click, drag, Tab then click, Projects tree, rejected value, design-rule question, keys, wheel and a pan during the wait, a commit that never answers, held numeric-fields.js");
+  console.log("PASS a press that leaves an evaluating length waits for it: canvas click, drag, Tab then click, Projects tree, rejected value, design-rule question, keys, wheel, a pan and a held pan during the wait, a commit that never answers, held numeric-fields.js");
 }
 // The demo project: part X, a wire vertex, a locked rotation and a rule, each left by a press while it evaluates.
 async function demoLeftByPress(browser) {

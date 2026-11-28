@@ -1092,14 +1092,22 @@ globalThis.AtriumLazy = (() => {
   function pressedAt(e) {
     const t=e.target;
     if(typeof e.clientX!=="number" || !t?.getBoundingClientRect)return null;
-    const r=t.getBoundingClientRect(),host=globalThis.AtriumNavHost;
-    const world=host?.canvas?.()===t ? host.view?.()?.screenToWorld?.([e.clientX-r.left,e.clientY-r.top]) : null;
-    return {left:r.left,top:r.top,world};
+    const r=t.getBoundingClientRect(),host=globalThis.AtriumNavHost,view=host?.canvas?.()===t ? host.view?.() : null;
+    return {left:r.left,top:r.top,view,world:view?.screenToWorld?.([e.clientX-r.left,e.clientY-r.top])};
   }
-  function samePoint(event,original,at) {
-    if(!at || !original.isConnected)return event;
-    const r=original.getBoundingClientRect(),screen=at.world && globalThis.AtriumNavHost?.view?.()?.worldToScreen?.(at.world);
-    const dx=screen ? r.left+screen[0]-event.clientX : r.left-at.left,dy=screen ? r.top+screen[1]-event.clientY : r.top-at.top;
+  // One shift per pressed element, taken before anything replays (a replayed pan or zoom moves the camera
+  // again): its first held event lands on the same design point, or the same place on the element, and the
+  // rest keep their offsets from it.
+  function shifts(queue) {
+    const out=new Map(),view=globalThis.AtriumNavHost?.view?.();
+    for(const {event,target,at} of queue){
+      if(!at || out.has(target) || !target.isConnected)continue;
+      const r=target.getBoundingClientRect(),screen=at.world && at.view===view && view.worldToScreen?.(at.world);
+      out.set(target,screen ? [r.left+screen[0]-event.clientX,r.top+screen[1]-event.clientY] : [r.left-at.left,r.top-at.top]);
+    }
+    return out;
+  }
+  function shifted(event,[dx,dy]=[0,0]) {
     if(!dx && !dy)return event;
     return new Proxy(event,{get:(e,k)=>k==="clientX" || k==="screenX" ? e[k]+dx : k==="clientY" || k==="screenY" ? e[k]+dy : e[k]});
   }
@@ -1150,7 +1158,7 @@ globalThis.AtriumLazy = (() => {
     }
   }
   function replay(queue,before) {
-    const d=doc(),capture=new Map();let quietMouse=false;
+    const d=doc(),capture=new Map(),moved=shifts(queue);let quietMouse=false;
     for(const {event,target:original,at} of queue){
       if(askedSince(before)){dropPresses(queue.slice(queue.findIndex(q=>q.event===event)));return;}
       const pointer=event.pointerId!=null,point=typeof event.clientX==="number";
@@ -1159,7 +1167,7 @@ globalThis.AtriumLazy = (() => {
         pointer && capture.get(event.pointerId)?.hasPointerCapture?.(event.pointerId) ? capture.get(event.pointerId) : original;
       if(!target?.isConnected)target=point && d.elementFromPoint(event.clientX,event.clientY) || d.body;
       let copy;
-      try {copy=new event.constructor(event.type,samePoint(event,original,at));} catch {continue;}
+      try {copy=new event.constructor(event.type,at ? shifted(event,moved.get(original)) : event);} catch {continue;}
       leavingReplays.add(copy);target.dispatchEvent(copy);
       keyAction(copy,target);
       if(event.type==="pointerdown"){
