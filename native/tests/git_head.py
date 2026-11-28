@@ -154,6 +154,36 @@ class GitBaseline(unittest.TestCase):
         self.commit()
         self.assertIn(b"Waffle project", self.cli(self.file).stderr)
 
+    @unittest.skipIf(os.name == "nt", "Windows disallows newlines in paths")
+    def test_worktree_probe_preserves_unborn_and_detached_head(self):
+        relative = self.file.relative_to(self.repo)
+        root = self.temp / ("Repository\n" + "f" * 40)
+        self.repo.rename(root)
+        self.repo, self.file = root, root / relative
+        self.assertIsNone(helper.query(self.file, "refs")["head"])
+        with self.assertRaisesRegex(helper.BaselineError, "no HEAD"):
+            helper.query(self.file, "log")
+        self.commit()
+        self.git("checkout", "--detach", "-q")
+        self.git("commit", "--allow-empty", "-qm", "Detached")
+        head = self.git("rev-parse", "HEAD").decode().strip()
+        log = helper.query(self.file, "log", {"search": "Detached"})
+        self.assertEqual(log["head"], head)
+        self.assertEqual([row["revision"] for row in log["commits"]], [head])
+
+    def test_worktree_probe_reads_head_from_reported_root(self):
+        outer = self.commit("Outer")
+        origin = self.file.parent
+        self.git("init", "-q", cwd=origin)
+        self.git("config", "core.worktree", str(self.repo), cwd=origin)
+        self.git("config", "user.name", "Nested fixture", cwd=origin)
+        self.git("config", "user.email", "nested@example.invalid", cwd=origin)
+        self.git("commit", "--allow-empty", "-qm", "Nested", cwd=origin)
+        self.assertNotEqual(self.git("rev-parse", "HEAD", cwd=origin).decode().strip(), outer)
+        log = helper.query(self.file, "log")
+        self.assertEqual(log["head"], outer)
+        self.assertEqual([row["revision"] for row in log["commits"]], [outer])
+
     def test_two_commits_history_scope_and_raw_transport(self):
         original = self.file.read_bytes()
         first = self.commit("Imported 电源 | 'board'")
@@ -314,6 +344,23 @@ class GitQueries(unittest.TestCase):
         self.assertFalse(rest["more"])
         self.assertEqual(first["commits"] + rest["commits"], full["commits"])
 
+    def test_log_search_matches_sha256_abbreviations(self):
+        repo = self.repo.parent / "sha256"
+        result = subprocess.run(["git", "init", "-q", "-b", "main", "--object-format=sha256", str(repo)],
+                                capture_output=True)
+        if result.returncode and b"object-format" in result.stderr:
+            self.skipTest("Git does not support SHA-256 repositories")
+        result.check_returncode()
+        self.repo, self.file = repo, repo / self.file.name
+        self.git("config", "user.name", "Ana Tester")
+        self.git("config", "user.email", "ana@example.invalid")
+        revision = self.save("First board")
+        self.assertEqual(len(revision), 64)
+        for length in (7, 40, 52, 64):
+            with self.subTest(length=length):
+                log = self.q("log", {"search": revision[:length].upper()})
+                self.assertEqual([c["revision"] for c in log["commits"]], [revision])
+
     def test_refs_log_search_and_lanes_data(self):
         first = self.save("Initial board")
         second = self.save("Move R1", p1={"x": 11})
@@ -341,6 +388,12 @@ class GitQueries(unittest.TestCase):
         self.assertEqual([c["revision"] for c in only["commits"]], [feature, first])
         self.assertEqual({c["subject"] for c in self.q("log", {"search": "move r"})["commits"]}, {"Move R1", "Feature: move R2"})
         self.assertEqual([c["revision"] for c in self.q("log", {"search": second[:9]})["commits"]], [second])
+        selected = {"refs": ["refs/heads/feature"]}
+        self.assertEqual(self.q("log", {**selected, "search": second[:9]})["commits"], [])
+        self.assertEqual([c["revision"] for c in self.q("log", {**selected, "search": first[:9]})["commits"]], [first])
+        self.assertEqual([c["revision"] for c in self.q("log", {**selected, "search": feature})["commits"]], [feature])
+        mixed = {"refs": ["HEAD", "refs/heads/feature", first], "search": second[:9]}
+        self.assertEqual([c["revision"] for c in self.q("log", mixed)["commits"]], [second])
         self.assertEqual(len(self.q("log", {"search": "ana tester"})["commits"]), 4, "author search")
         self.assertEqual(self.q("log", {"search": ".*"})["commits"], [], "search text is not a pattern")
         page = self.q("log", {"limit": 2})
