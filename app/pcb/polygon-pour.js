@@ -300,36 +300,6 @@ globalThis.AtriumPolygonPour=(()=>{
         edges(){for(const key in rows)rows[key]=rows[key].subarray(0,n);return rows;}
       };
     }
-    // A crossing between any two finished fragments proves the complete split
-    // will fail its planarity check. Nearby input edges often belong to one
-    // graphic. Sample short runs spread across a dense job before allocating
-    // the full provisional graph. A miss always runs the complete check.
-    function hasLocalSplitCrossing(n,splitEdge){
-      const runs=32,width=32,maxFragments=256,maxHitsPerEdge=64;
-      const fragments=[];
-      const sample=(ax,ay,bx,by,dirty)=>{
-        if(fragments.length<maxFragments)fragments.push({ax,ay,bx,by,dirty,
-          loX:Math.min(ax,bx),hiX:Math.max(ax,bx),loY:Math.min(ay,by),hiY:Math.max(ay,by)});
-      };
-      let comparisons=0;
-      for(let run=0;run<runs;run++){
-        fragments.length=0;
-        const start=Math.floor((n-width)*run/(runs-1));
-        for(let i=start;i<start+width&&fragments.length<maxFragments;i++)splitEdge(i,sample,maxHitsPerEdge);
-        fragments.sort((a,b)=>a.loX-b.loX);
-        for(let i=0;i<fragments.length;i++){
-          const a=fragments[i];
-          for(let j=i+1;j<fragments.length;j++){
-            const b=fragments[j];
-            if(b.loX>a.hiX)break;
-            if(++comparisons>131072)return false;
-            if(!(a.dirty||b.dirty)||a.loY>b.hiY||b.loY>a.hiY)continue;
-            if(pairCrosses(a.ax,a.ay,a.bx,a.by,b.ax,b.ay,b.bx,b.by))return true;
-          }
-        }
-      }
-      return false;
-    }
     // Split at rounded crossings and T-junctions. If any finished fragments
     // still cross, route the original edges through the shared grid points.
     function planarize(E,stats){
@@ -350,15 +320,11 @@ globalThis.AtriumPolygonPour=(()=>{
       }))return E;
       // Zero terminates each chain of one-based Uint32 links.
       if(hits>0xffffffff)throw new RangeError("Too many polygon intersections.");
-      function splitEdge(i,emit,maxHits){
+      function splitEdge(i,emit){
         const ax=E.X1[i],ay=E.Y1[i],bx=E.X2[i],by=E.Y2[i];
         if(!heads[i]){emit(ax,ay,bx,by,0,i);return;}
         const vx=bx-ax,vy=by-ay,len=vx*vx+vy*vy,pts=[];
-        let count=0;
         for(let id=heads[i];id;){
-          // An expensive sample edge can be omitted. Never emit a fragment
-          // built from a partial list of crossings.
-          if(++count>maxHits)return;
           const k=((id-1)&mask)*3,data=chunks[(id-1)>>>shift],x=data[k],y=data[k+1];
           const t=(x-ax)*vx+(y-ay)*vy;
           if(t>0&&t<len)pts.push([t,x,y,id]);
@@ -378,16 +344,13 @@ globalThis.AtriumPolygonPour=(()=>{
         const emit=(ax,ay,bx,by,d,i)=>{
           writer.add(ax,ay,bx,by,E.C[i],E.S[i],E.T[i]);dirty[written++]=d;
         };
-        for(let i=0;i<n;i++)splitEdge(i,emit,Infinity);
+        for(let i=0;i<n;i++)splitEdge(i,emit);
         const edges=writer.edges();
         return intersections(edges,dirty.subarray(0,written))?null:edges;
       }
       stats.passes=2;
-      const dense=n>=4096&&hits>=n&&n+hits>=1048576;
-      if(!dense||!hasLocalSplitCrossing(n,splitEdge)){
-        const planar=completeSplit();
-        if(planar)return planar;
-      }
+      const planar=completeSplit();
+      if(planar)return planar;
       // The original intersection stream is already in discovery order.
       // Its rounded points seed the first snap round without another grid search.
       const hot=snapPixels(E,visit=>{
@@ -819,10 +782,13 @@ globalThis.AtriumPolygonPour=(()=>{
       const b=a.box,ib=isl.box;
       if(b[0]>ib[2]||b[2]<ib[0]||b[1]>ib[3]||b[3]<ib[1])return false;
       const r=a.ring,n=r.length>>1;
-      for(let i=0;i<n;i++)if(inIsland(r[2*i],r[2*i+1],isl))return true;
+      if(!n)return false;
+      if(inIsland(r[0],r[1],isl))return true;
       if(pointInRing(isl.ring[0],isl.ring[1],r)>=0)return true;
-      for(const ring of [isl.ring,...isl.holes.map(h=>h.ring)]){
-        const m=ring.length>>1;
+      for(let j=-1;j<isl.holes.length;j++){
+        const contour=j<0?isl:isl.holes[j],cb=contour.box;
+        if(cb[0]>b[2]||cb[2]<b[0]||cb[1]>b[3]||cb[3]<b[1])continue;
+        const ring=contour.ring,m=ring.length>>1;
         for(let i=0,j=m-1;i<m;j=i++){
           const x1=ring[2*j],y1=ring[2*j+1],x2=ring[2*i],y2=ring[2*i+1];
           if(Math.max(x1,x2)<b[0]||Math.min(x1,x2)>b[2]||Math.max(y1,y2)<b[1]||Math.min(y1,y2)>b[3])continue;
@@ -1528,15 +1494,15 @@ globalThis.AtriumPolygonPour=(()=>{
   // winning rule names the Hole cell (Altium has no Hole object before AD20, and its single-value
   // rules never put a barrel farther out than its land). The polygon's own clearance (a KiCad zone's)
   // replaces the rule's gaps, not its hole cell: KiCad keeps hole_clearance from zones as well.
+  const noHoleCell=()=>null;
   function holeCellFor(doc,poly,options){
-    const none=()=>null;
-    if(finite(options.clearance)||typeof options.clearanceFor==="function")return none;
+    if(finite(options.clearance)||typeof options.clearanceFor==="function")return noHoleCell;
     const rules=pourRules(doc,options),R=globalThis.AtriumRules,K=R?.kit,native=Array.isArray(rules?.list);
-    if(!K?.clearanceLimit)return none;
+    if(!K?.clearanceLimit)return noHoleCell;
     // A polygon with its own clearance reads the rules the connect context compiled, if any.
     const compiled=options.connect?.compiled||(poly.clearance==null&&(!rules||rules.version===1||native)&&R.compiled(doc,{rules,defs:options.defs,project:options.project}));
     const list=compiled?.clearanceReady?compiled.byType.clearance:[],cell=K.clearKey("poly","hole");
-    if(!list.some(r=>own(r.objects,cell)))return none;
+    if(!list.some(r=>own(r.objects,cell)))return noHoleCell;
     const subject=K.copperSubject(options.owner||poly,null,"polygon");
     return (net,item,parent,at,core,radius=0)=>{
       const other=K.copperSubject(item||{kind:"pad",layer:poly.layer,net},parent,item?.kind||"pad",at);
@@ -2026,6 +1992,7 @@ globalThis.AtriumPolygonPour=(()=>{
         if(!arc&&!near(clipBox(Atrium.bounds(pts),reach)))continue;
         const close=closed&&pts.length>2,filled=fill&&close,avoid=!same||!P.pourOverSameNet,cls=same?CLS.N:CLS.O;
         const c=filled&&avoid?gap(pts):0;
+        if(trace&&filled)continue; // A filled path made its one clearance decision above.
         for(let i=1;i<pts.length+Number(close);i++){
           const s=[pts[i-1],pts[i%pts.length]];
           if(same&&w>0)anchor(s,w/2,link);
@@ -2053,6 +2020,7 @@ globalThis.AtriumPolygonPour=(()=>{
     // spoke cut on its way, or one the polygon outline clips short of the land, connects nothing.
     // Tiled pours (and options.earlySpokes) draw the spokes in the one overlay and link the land.
     function relief(pc,d,link){
+      if(trace)return;
       const hatched=P.fillMode==="hatched",airGap=d.airGap,cw=d.spokeWidth/2,fallback=Math.hypot(pc.w,pc.h)/2+airGap+Math.max(d.spokeWidth,airGap)+.05;
       // A rectangular land's air gap keeps the land's square corners, as Altium cuts it.
       const gap=!P.powerPlane&&pc.core.length===4&&!(pc.radius>1e-9)&&mitred(pc.core,airGap)||rounded(pc.core,pc.radius+airGap,tol,"outer",arcSink);
@@ -2130,7 +2098,7 @@ globalThis.AtriumPolygonPour=(()=>{
       // A plated barrel of another net also keeps the rule's hole clearance (Altium's Poly-Hole
       // cell), measured from the drill, wherever that reaches past the land's own clearance. Only
       // a gap that shapes copper enters the clearance trace (pour signatures stay as they were).
-      if(pc.drill>0&&!P.powerPlane){
+      if(pc.drill>0&&!P.powerPlane&&gapFor.holeCell!==noHoleCell){
         const drill=drilledShape(p,pc),h=gapFor.holeCell(itemNet,p,parent,drill.center,drill.core,drill.radius);
         if(h!=null&&h>c+1e-9&&holeReach(drill,h,pc,c)){trace?.(h);obstacle(drill.core,drill.radius,h);}
       }
@@ -3021,8 +2989,8 @@ globalThis.AtriumPolygonPour=(()=>{
   // string conversion), each object is hashed once per call and polygons mix
   // in the two-word hashes of the objects near them.
   const F64=new Float64Array(1),U32=new Uint32Array(F64.buffer);
-  function fastHasher(projectPrecision=false){
-    let h1=2166136261,h2=5381;
+  function fastHasher(projectPrecision=false,seed){
+    let h1=seed?seed[0]:2166136261,h2=seed?seed[1]:5381;
     const mix=x=>{h1=Math.imul(h1^x,16777619);h2=(Math.imul(h2,33)^x)|0;};
     function value(v){
       if(typeof v==="number"){F64[0]=projectPrecision&&globalThis.Atrium?.projectNumber?(Atrium.projectNumber(v)||0):v;mix(U32[0]);mix(U32[1]);}
@@ -3138,7 +3106,13 @@ globalThis.AtriumPolygonPour=(()=>{
   // idle slices); polygonSignatures drains it, so both give the same signatures.
   function polygonSignatures(doc,defs,options={}){const g=polygonSignatureSteps(doc,defs,options);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* polygonSignatureSteps(doc,defs,options={},chunk=Infinity){
-    const list=polygons(doc),out={};if(!list.length)return out;
+    const basis=yield* polygonBasisSteps(doc,defs,options,chunk);
+    return yield* regionSignatureSteps(basis,options.sourceInputs?null:doc.pcbDrawing?.pours||[],chunk);
+  }
+  // The circuit inputs and resolved rules do not read the newly poured regions.
+  // A revision-guarded repour prepares them once while the geometry worker runs.
+  function* polygonBasisSteps(doc,defs,options={},chunk=Infinity){
+    const list=polygons(doc),basis=[];if(!list.length)return basis;
     const version=SIGNATURE_VERSION,projectPrecision=true;
     // options.itemHashes: the per-item part of an earlier pass over exactly these items (live
     // pours: the stale check's pass, reused by the commit plan of the same revision).
@@ -3176,7 +3150,7 @@ globalThis.AtriumPolygonPour=(()=>{
     if(reach.override!=null)base.value(["clearance",reach.override]);
     scopeDependencies(base,doc,rules,options);
     const queryClearance=needsScopeTrace(rules,"clearance")&&!finite(options.clearance)&&!options.clearanceFor;
-    const common=base.words(),byPolygon=new Map(),connectRules=projectPrecision&&hasConnectRules(rules);
+    const common=base.words(),connectRules=projectPrecision&&hasConnectRules(rules);
     // Older fills could use a native rule list's serialized mirror after a scoped miss.
     // Only invalidate inherited fills whose old fallback could differ from the normal gap.
     const R=globalThis.AtriumRules;
@@ -3184,7 +3158,6 @@ globalThis.AtriumPolygonPour=(()=>{
       [rules.defaults?.clearance,...Object.values(rules.nets||{}).map(r=>r?.clearance)].some(gap=>finite(gap)&&gap!==.2)&&
       !rules.list.some(r=>r.type==="clearance"&&R.kit.allScope(r.scope)&&R.kit.allScope(r.scope2)&&R.ruleActive(rules,r));
     let connect=options.connect;
-    if(!options.sourceInputs)for(const r of doc.pcbDrawing?.pours||[])if(r.polygon!=null){let l=byPolygon.get(r.polygon);if(!l)byPolygon.set(r.polygon,l=[]);l.push(r);}
     for(const p of list){
       const s=settings(p),h=fastHasher(projectPrecision),area=signatureArea(s,reach);
       const targets=projectPrecision&&variableConnections(s,connectRules)?[]:null;
@@ -3218,18 +3191,27 @@ globalThis.AtriumPolygonPour=(()=>{
           slices:chunk!==Infinity,stats:{},traceClearance:gap=>h.value(gap)});
         regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});
       }
-      // Earlier pours on this layer enter through their stored copper near
-      // this polygon, so an edit far from the shared border leaves it fresh.
-      for(const q of list){
-        if(q===p)break;if(q.layer!==p.layer||s.net&&q.net===s.net)continue;
-        if(options.sourceInputs){if(regionGap)h.value(regionGap(q.net||"","poly",q));continue;}
+      basis.push({p,net:s.net,area,words:h.words(),regionGap});
+      if(chunk!==Infinity)yield;
+    }
+    return basis;
+  }
+  function* regionSignatureSteps(basis,regions,chunk=Infinity){
+    const byPolygon=new Map(),out={};
+    if(regions)for(const r of regions)if(r.polygon!=null){let rows=byPolygon.get(r.polygon);if(!rows)byPolygon.set(r.polygon,rows=[]);rows.push(r);}
+    for(const {p,net,area,words,regionGap} of basis){
+      const h=fastHasher(true,words);
+      // Only earlier copper on this layer that reaches the polygon enters the signature.
+      for(const {p:q} of basis){
+        if(q===p)break;if(q.layer!==p.layer||net&&q.net===net)continue;
+        if(!regions){if(regionGap)h.value(regionGap(q.net||"","poly",q));continue;}
         for(const r of byPolygon.get(q.id)||[]){
           const b=r.bounds;if(!Array.isArray(b)||b[0]>area[2]||b[2]<area[0]||b[1]>area[3]||b[3]<area[1])continue;
           if(regionGap)h.value(regionGap(r.net||"","poly",q));
           const w=regionWords(r,area);h.mix(w[0]);h.mix(w[1]);
         }
       }
-      out[p.id]=version+":"+h.hex();
+      out[p.id]=SIGNATURE_VERSION+":"+h.hex();
       if(chunk!==Infinity)yield;
     }
     return out;
@@ -3962,24 +3944,36 @@ globalThis.AtriumPolygonPour=(()=>{
     }};
   }
   // current() as steps: the signatures hashed in chunks.
-  function* currentSteps(doc,defs,options){
+  function* currentSteps(doc,defs,options,keepBasis){
     const d=doc?.pcbDrawing;
     if(!d||d.sourceFill||!(d.pours||[]).every(r=>r.polygon!=null))return false;
     if(d.pourSignatures&&d.pourSignatureVersion!==SIGNATURE_VERSION)return false;
-    const sigs=yield* polygonSignatureSteps(doc,defs,options,SLICE_CHUNK);
+    const basis=yield* polygonBasisSteps(doc,defs,options,SLICE_CHUNK);
+    keepBasis?.(basis);
+    const sigs=yield* regionSignatureSteps(basis,d.pours||[],SLICE_CHUNK);
     return !staleFromSignatures(doc,sigs).length;
   }
-  // The commit plan's work that needs no new copper, done while the solves run (the main thread
-  // waits on the workers then): the per-item hashes of the pour signatures (itemHashes, unless the
-  // up-to-date check left them) and the board signature, then, as each pour is done, its regions'
-  // canvas paths and the earlier-copper hashes the later pours' signatures read (regionWords, cached
-  // by region). The plan then reuses them and gives the same signatures. step(ms) runs about ms of it,
-  // true while more is left; rest() is the remainder as steps; out holds the results.
-  function planAhead(doc,defs,options,itemHashes){
-    const P=globalThis.AtriumPCBPours,list=polygons(doc),out={itemHashes,sig:null},queue=[];
+  // Verify stored artwork and fingerprint physical inputs while the worker
+  // solves. A revision change discards the whole plan. New copper contributes
+  // only the earlier-region suffix once the workers have finished.
+  function planAhead(doc,defs,options,itemHashes,basis){
+    const P=globalThis.AtriumPCBPours,list=polygons(doc),out={itemHashes,sig:null,basis},queue=[];
     const base=(function*(){
-      if(!out.itemHashes){let h=null;yield* polygonSignatureSteps(doc,defs,{...options,keepItemHashes:x=>{h=x;}},SLICE_CHUNK);out.itemHashes=h;}
-      if(P?.signatureSteps)out.sig=yield* P.signatureSteps(doc,defs,SLICE_CHUNK);
+      const drawing=doc.pcbDrawing,project=copperProject(doc,options);
+      if(drawing?.sourceFill&&P?.signatureSteps){
+        const saved=doc.sourcePourSignature??drawing.sourceHatchSignature;
+        const publication={drawing,saved,keepItemHashes:value=>{out.itemHashes=value;}};
+        if(saved)publication.verified=saved===(yield* P.signatureSteps(doc,defs,SLICE_CHUNK,project,true,options.rules,publication));
+        else publication.verified=false;
+        out.publication=publication;
+        out.sig=publication.sig;
+      }
+      if(!canPlanCommit(doc,options))return;
+      out.basis||=yield* polygonBasisSteps(doc,defs,{...options,itemHashes:out.itemHashes},SLICE_CHUNK);
+      if(!out.sig&&P?.signatureSteps){
+        const view=drawing?.sourceFill?{...doc,pcbDrawing:{...drawing,sourceFill:false}}:doc;
+        out.sig=yield* P.signatureSteps(view,defs,SLICE_CHUNK,project,false,options.rules);
+      }
     })();
     let baseDone=false;
     function* doneSteps(id,regions){
@@ -4011,17 +4005,17 @@ globalThis.AtriumPolygonPour=(()=>{
       // Up to date (current(), in slices): no run, no undo step. Its per-item hashes serve the commit
       // plan when no edit lands in between.
       await yieldTurn();
-      const rev0=H.revision();let hashes=null;
-      const up=await driveSlices(currentSteps(doc,defs,{...options,keepItemHashes:h=>{hashes=h;}}),()=>H.doc?.()===doc);
+      const rev0=H.revision();let hashes=null,basis=null;
+      const up=await driveSlices(currentSteps(doc,defs,{...options,keepItemHashes:h=>{hashes=h;}},value=>{basis=value;}),()=>H.doc?.()===doc);
       if(!up)return;
       if(up.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
-      main+=up.main;rev=H.revision();if(rev!==rev0)hashes=null;
+      main+=up.main;rev=H.revision();if(rev!==rev0){hashes=null;basis=null;}
       info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
         if(H.doc?.()!==doc||signal?.aborted)return;
         const currentDefs=H.defs?.()||defs,opts={...options,project:H.project?.()||options.project};delete opts.signal;
-        const ahead=planAhead(doc,currentDefs,opts,hashes);hashes=null;
+        const ahead=planAhead(doc,currentDefs,opts,hashes,basis);hashes=null;basis=null;
         token.control={};
         const result=await repourParallel(doc,currentDefs,{...opts,active:still,control:token.control,
           onSolving:(id,stage)=>{try{A?.solving?.(token,id,stage);}catch{/* display only */}},
@@ -4037,11 +4031,11 @@ globalThis.AtriumPolygonPour=(()=>{
         const pre=await driveSlices(ahead.rest(),still);
         if(!pre){rev=H.revision();restarts++;continue;}
         main+=pre.main;
-        const plan=await driveSlices(commitPlanSteps(doc,currentDefs,{...opts,result,itemHashes:ahead.out.itemHashes,boardSig:ahead.out.sig},SLICE_CHUNK),still);
+        const plan=await driveSlices(commitPlanSteps(doc,currentDefs,{...opts,result,itemHashes:ahead.out.itemHashes,boardSig:ahead.out.sig},SLICE_CHUNK,ahead.out.basis),still);
         if(!plan){rev=H.revision();restarts++;continue;}
         main+=plan.main;
         const ta=now();let applied=null;
-        edit(()=>{applied=apply(doc,currentDefs,{...opts,result,plan:plan.value});});
+        edit(()=>{applied=apply(doc,currentDefs,{...opts,result,plan:plan.value},ahead.out.publication);});
         if(!applied)return;
         restamp(doc,result.stats.reuseSeq);
         const commit=now()-ta,ms=now()-t0;main+=commit;
@@ -4163,9 +4157,10 @@ globalThis.AtriumPolygonPour=(()=>{
   // regions; doc.sourcePourSignature is refreshed so canvas.pourState() reads
   // "source". Call inside ctx.edit() for undo. options.result: a repourAll
   // result computed earlier for this exact document state (live pours).
-  function apply(doc,defs,options={}){
+  function apply(doc,defs,options={},preparedSource){
     if(!rulesReadyForEdit(doc,options))throw Error("Load the design rules before repouring polygons.");
-    if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false);
+    const publication=preparedSource||{keepItemHashes:value=>{publication.itemHashes=value;}};
+    if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false,publication);
     const result=options.result||runSync(repourSteps(doc,defs,options)),drawing=doc.pcbDrawing||{annotations:{}};
     const previous=drawing.pours||[],imported=previous.filter(r=>r.polygon==null);
     let kept=[];
@@ -4198,14 +4193,14 @@ globalThis.AtriumPolygonPour=(()=>{
     const plan=options.plan&&options.plan.result===result&&!imported.length&&!result.removedTracks?options.plan:null;
     if(all.length){
       drawing.pours=all;
-      const sig=plan?plan.sig:AtriumPCBPours.signature(doc,defs,copperProject(doc,options),false,options.rules);
+      const sig=plan?plan.sig:(!result.removedTracks&&publication.sig)||AtriumPCBPours.signature(doc,defs,copperProject(doc,options),false,options.rules);
       if(sig)doc.sourcePourSignature=sig;
     }else{
       delete drawing.pours;delete doc.sourcePourSignature;
     }
     // An evaluated pour can have zero islands. Keep its signature through save and undo so a
     // subsequent edit can bring the copper back. A never-poured or shelved polygon has no signature.
-    result.signatures=plan?plan.signatures:polygonSignatures(doc,defs,options);
+    result.signatures=plan?plan.signatures:polygonSignatures(doc,defs,publication.itemHashes?{...options,itemHashes:publication.itemHashes}:options);
     const old=drawing.pourSignatureVersion===SIGNATURE_VERSION?drawing.pourSignatures||{}:{},next={};
     for(const [id,signature] of Object.entries(result.signatures)){
       const value=repoured.has(id)?signature:old[id];
@@ -4229,15 +4224,18 @@ globalThis.AtriumPolygonPour=(()=>{
   // document: the signatures over the new copper and the board signature. Only for a result
   // that keeps no imported regions and removes no imported pour tracks (else null).
   function commitPlan(doc,defs,options={}){const g=commitPlanSteps(doc,defs,options);let r=g.next();while(!r.done)r=g.next();return r.value;}
-  function* commitPlanSteps(doc,defs,options={},chunk=Infinity){
-    const result=options.result,drawing=doc.pcbDrawing||{annotations:{}};
-    if(!result||doc?.pcbDrawing?.sourceFill||(drawing.pours||[]).some(r=>r.polygon==null))return null;
+  function canPlanCommit(doc,options){
+    if(sourceMode(doc)==="fill"||(doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null))return false;
     const repoured=new Set(options.only||polygons(doc).map(p=>p.id));
-    if((doc.items||[]).some(i=>i.sourcePour!=null&&repoured.has(i.sourcePour)))return null;
-    const d={...drawing,pours:[...result.regions]};delete d.importedPourSignature;
+    return !(doc.items||[]).some(i=>i.sourcePour!=null&&repoured.has(i.sourcePour));
+  }
+  function* commitPlanSteps(doc,defs,options={},chunk=Infinity,basis){
+    const result=options.result,drawing=doc.pcbDrawing||{annotations:{}};
+    if(!result||!canPlanCommit(doc,options))return null;
+    const d={...drawing,pours:[...result.regions]};delete d.importedPourSignature;delete d.sourceFill;delete d.sourceHatchSignature;
     const view={...doc,pcbDrawing:d};
-    const viewOptions=scopedBoardView(doc,defs,{...options,rules:pourRules(doc,options)});
-    const signatures=yield* polygonSignatureSteps(view,defs,viewOptions,chunk);
+    const signatures=basis?yield* regionSignatureSteps(basis,d.pours,chunk):
+      yield* polygonSignatureSteps(view,defs,scopedBoardView(doc,defs,{...options,rules:pourRules(doc,options)}),chunk);
     // options.boardSig: P.signatureSteps of this board, computed ahead (it reads no pour).
     const sig=options.boardSig??(yield* AtriumPCBPours.signatureSteps(view,defs,chunk,copperProject(doc,options),false,options.rules));
     return {result,signatures,sig};
@@ -4320,7 +4318,7 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     // The editor checks signatures in slices and uses the worker pool even for a single large pour.
     const H=live.host;
-    if(H?.doc?.()===doc&&!doc.pcbDrawing?.sourceFill&&typeof H.revision==="function"){
+    if(H?.doc?.()===doc&&sourceMode(doc)!=="fill"&&typeof H.revision==="function"){
       specOnChange();
       const start=()=>{
         if(H.doc?.()!==doc)return;
@@ -4635,17 +4633,17 @@ globalThis.AtriumPolygonPour=(()=>{
     const undo=globalThis.AtriumUndoStore,project=undo?.root?.();
     if(project?.documents?.includes(doc))undo.touch(project,hint);
   }
-  function adopt(doc,defs,options={},repair=true){
+  function adopt(doc,defs,options={},repair=true,publication){
     const source=sourceMode(doc);
     if(!source||!rulesReadyForEdit(doc,options))return false;
     const mode=doc.pcbDrawing.sourceFill;
     if(source==="legacy"){
-      if(!globalThis.AtriumPCBPours?.matchesSignature?.(doc,defs,copperProject(doc,options),options.rules))return false;
+      if(!globalThis.AtriumPCBPours?.matchesSignature?.(doc,defs,copperProject(doc,options),options.rules,publication))return false;
       doc.pcbDrawing.sourceFill=true;
       delete doc.pcbDrawing.pourSignatures;
       delete doc.pcbDrawing.pourSignatureVersion;
     }
-    const changed=adoptStored(doc,defs,options,repair,source==="legacy");
+    const changed=adoptStored(doc,defs,options,repair,source==="legacy",publication);
     if(!options.detached&&!doc.pcbDrawing.sourceFill){
       stateMemo=null;
       if(live.cache?.doc===doc)live.cache=null;
@@ -4654,7 +4652,7 @@ globalThis.AtriumPolygonPour=(()=>{
     return changed;
   }
   // sourceFill "pour" (Eagle: the file stores no fill): pour the pours that have no copper yet.
-  function adoptStored(doc,defs,options,repair,verifiedArchive){
+  function adoptStored(doc,defs,options,repair,verifiedArchive,publication){
     const d=doc?.pcbDrawing;if(!d?.sourceFill)return false;
     if(d.sourceFill==="pour"){
       delete d.sourceFill;
@@ -4665,7 +4663,10 @@ globalThis.AtriumPolygonPour=(()=>{
     // An edit or precision lost in an old project can make the raw stamp unverifiable.
     // An explicit adoption solves the original zones. Status/export queries leave them stale
     // for the normal live queue or Repour All, and never publish ambiguous imported copper.
-    if(!verifiedArchive&&!globalThis.AtriumPCBPours?.matchesSignature?.(doc,defs,copperProject(doc,options),options.rules)){
+    const saved=doc.sourcePourSignature??d.sourceHatchSignature;
+    const verified=verifiedArchive||(publication?.drawing===d&&publication.saved===saved?publication.verified:
+      globalThis.AtriumPCBPours?.matchesSignature?.(doc,defs,copperProject(doc,options),options.rules,publication));
+    if(!verified){
       const ids=repair?unverifiedZones(doc):[];
       if(!ids.length)return false;
       apply(doc,defs,{...options,only:ids});
@@ -4681,7 +4682,7 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     delete d.sourceFill;
     delete d.sourceHatchSignature;
-    if(d.pours?.length&&needsScopeTrace(pourRules(doc,options)))doc.sourcePourSignature=AtriumPCBPours.signature(doc,defs,copperProject(doc,options),false,options.rules);
+    if(d.pours?.length&&needsScopeTrace(pourRules(doc,options)))doc.sourcePourSignature=publication?.sig||AtriumPCBPours.signature(doc,defs,copperProject(doc,options),false,options.rules);
     if(!ids.size)return false;
     const sigs=polygonSignatures(doc,defs,options),old=d.pourSignatureVersion===SIGNATURE_VERSION?d.pourSignatures||{}:{},next={...old};
     for(const id of ids)if(sigs[id]!=null)next[id]=sigs[id];
