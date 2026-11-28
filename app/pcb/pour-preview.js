@@ -237,7 +237,7 @@ globalThis.AtriumPourPreview=(()=>{
     // the pixels (bounded by opts.view), not the crossings of the arrangement.
     // Copper pixels are 4-connected (an island never joins at a corner).
     function rasterise(task,inside,X0,Y0,p,W,H){
-      const K=task.K,M=2*K,img=new Uint8Array(W*H),cnt=new Int32Array(H+1),X1=X0+W*p,Y1=Y0+H*p;
+      const K=task.K,M=2*K,img=new Uint8Array(W*H),cnt=new Int32Array(H+2),X1=X0+W*p,Y1=Y0+H*p;
       // Rings wholly right of, above or below the grid cross no row left of a pixel centre.
       const live=[];
       for(const s of task.shapes){const b=boxOf(s.ring);if(b[0]<X1&&b[1]<Y1&&b[3]>Y0)live.push(s);}
@@ -247,11 +247,12 @@ globalThis.AtriumPourPreview=(()=>{
         for(let i=0,j=n-1;i<n;j=i++){
           const ya=r[2*j+1],yb=r[2*i+1];if(ya===yb)continue;
           const lo=Math.max(0,Math.ceil(((ya<yb?ya:yb)-Y0)/p-.5)),hi=Math.min(H-1,Math.ceil(((ya<yb?yb:ya)-Y0)/p-.5)-1);
-          for(let y=lo;y<=hi;y++)cnt[y+1]++;
+          if(lo<=hi){cnt[lo+1]++;cnt[hi+2]--;}
         }
       }
-      for(let y=0;y<H;y++)cnt[y+1]+=cnt[y];
-      const keys=new Float64Array(cnt[H]),fill=cnt.slice(0,H);
+      let liveEdges=0,maxRow=0;
+      for(let y=0;y<H;y++){liveEdges+=cnt[y+1];maxRow=Math.max(maxRow,liveEdges);cnt[y+1]=cnt[y]+liveEdges;}
+      const Keys=(W+1)*M<=0x100000000?Uint32Array:Float64Array,keys=new Keys(cnt[H]),fill=cnt.slice(0,H);
       for(const s of live){
         const r=s.ring,n=r.length>>1,cls2=s.cls*2,sign=s.sign;
         for(let i=0,j=n-1;i<n;j=i++){
@@ -263,22 +264,26 @@ globalThis.AtriumPourPreview=(()=>{
           for(let y=lo;y<=hi;y++){
             let x=(xa+(Y0+(y+.5)*p-ya)*slope-X0)/p;
             if(x>=W)x=W;else if(x<0)x=-1;
-            keys[fill[y]++]=(Math.floor(x*256)+512)*M+code;
+            // All crossings before the same pixel centre affect that sample together.
+            const col=Math.max(0,Math.ceil(Math.floor(x*256)/256-.5));
+            keys[fill[y]++]=col*M+code;
           }
         }
       }
-      const w=new Int32Array(K);
+      const w=new Int32Array(K),head=new Int32Array(W+1),next=new Int32Array(maxRow);
       for(let y=0;y<H;y++){
         const a=cnt[y],b=cnt[y+1];if(a===b)continue;
-        const row=keys.subarray(a,b).sort();w.fill(0);
-        for(let k=0;k<row.length;k++){
-          const key=row[k],code=key%M;w[code>>1]+=code&1?1:-1;
-          if(k+1===row.length)break;
-          const ka=Math.floor(key/M),kb=Math.floor(row[k+1]/M);
-          if(kb>ka&&inside(w)){
-            const i0=Math.max(0,Math.ceil((ka-512)/256-.5)),i1=Math.min(W-1,Math.ceil((kb-512)/256-.5)-1),o=y*W;
-            for(let i=i0;i<=i1;i++)img[o+i]=1;
-          }
+        let first=W,last=0;
+        for(let k=a;k<b;k++){
+          const x=Math.floor(keys[k]/M);
+          next[k-a]=head[x];head[x]=k-a+1;first=Math.min(first,x);last=Math.max(last,x);
+        }
+        w.fill(0);let from=first;
+        for(let x=first;x<=last;x++){
+          let link=head[x];if(!link)continue;
+          if(x>from&&inside(w))img.fill(1,y*W+from,y*W+x);
+          do{const i=link-1,code=keys[a+i]%M;w[code>>1]+=code&1?1:-1;link=next[i];}while(link);
+          head[x]=0;from=x;
         }
       }
       return img;

@@ -42,12 +42,12 @@ globalThis.AtriumWorkerPool = (() => {
   let cap = 0;
   /** @type {Map<string, any>} */
   const pools = new Map();
-  const cores = () => {
+  const cores = (reserved = 1) => {
     const n = Number(globalThis.navigator?.hardwareConcurrency) || 1;
     let limit = MAX_WORKERS;
     if (cap > 0) limit = Math.min(limit, cap);
     else { try { if (globalThis.AtriumPower?.efficient?.()) limit = Math.min(limit, EFFICIENT_WORKERS); } catch { /* no power module */ } }
-    return Math.max(1, Math.min(limit, n - 1));
+    return Math.max(1, Math.min(limit, n - reserved));
   };
   /** Cap every pool at n workers (0: no cap). The hook for power settings. @param {number} n */
   function setCap(n) { cap = Math.max(0, Math.floor(+n || 0)); }
@@ -101,12 +101,12 @@ globalThis.AtriumWorkerPool = (() => {
   /**
    * @param {string} name
    * @param {() => string} source worker source, built on first use of each version
-   * @param {{size?: number, local?: (task: any) => any, sourceVersion?: () => string, watchdogMs?: number, crash?: string}} [options]
+   * @param {{size?: number, reserveCores?: number, local?: (task: any) => any, sourceVersion?: () => string, watchdogMs?: number, crash?: string}} [options]
    */
   function create(name, source, options = {}) {
     const watchdog = options.watchdogMs ?? WATCHDOG_MS;
     const component = performanceComponent(name);
-    const fixed = options.size || 0, size = () => Math.max(1, Math.min(MAX_WORKERS, fixed ? Math.min(fixed, cores()) : cores()));
+    const fixed = options.size || 0, size = () => Math.max(1, Math.min(MAX_WORKERS, fixed ? Math.min(fixed, cores(options.reserveCores)) : cores(options.reserveCores)));
     const stat = {jobs: 0, workerMs: 0, local: 0, started: 0};
     const clock = () => globalThis.performance?.now?.() ?? Date.now();
     let generation = {key: "", url: ""};
@@ -336,7 +336,7 @@ globalThis.AtriumWorkerPool = (() => {
   }
   /**
    * The named pool, made on first use (one per kind of task, shared by every caller).
-   * @param {string} name @param {() => string} source @param {{size?: number, local?: (task: any) => any, sourceVersion?: () => string, watchdogMs?: number, crash?: string}} [options]
+   * @param {string} name @param {() => string} source @param {{size?: number, reserveCores?: number, local?: (task: any) => any, sourceVersion?: () => string, watchdogMs?: number, crash?: string}} [options]
    */
   function get(name, source, options) {
     let p = pools.get(name);

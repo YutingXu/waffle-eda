@@ -52,7 +52,7 @@ impl Components {
         i
     }
     fn join(&mut self, a: usize, b: usize) -> usize {
-        if b == NONE {
+        if b == NONE || a == b {
             return a;
         }
         let b = self.root(b);
@@ -77,40 +77,47 @@ struct Start {
     sign: i8,
 }
 
-struct Frontier {
+struct Frontier<'a> {
+    exterior: &'a [i32],
     components: Components,
     merged: u32,
     vertices: u32,
     order: Vec<usize>,
+    positions: Vec<u32>,
     slots: Vec<Active>,
     free: Vec<usize>,
     insert: Vec<usize>,
     w: Vec<i32>,
-    delta: Vec<i32>,
-    changed: Vec<usize>,
     boundary: Vec<(u64, Point, Point, i32)>,
 }
-impl Frontier {
-    fn new(k: usize) -> Self {
+impl<'a> Frontier<'a> {
+    fn new(k: usize, exterior: &'a [i32], sources: usize) -> Self {
         Self {
+            exterior,
             components: Components::default(),
             merged: 0,
             vertices: 0,
             order: vec![],
+            positions: vec![u32::MAX; sources],
             slots: vec![],
             free: vec![],
             insert: vec![],
             w: vec![0; k],
-            delta: vec![0; k],
-            changed: vec![],
             boundary: vec![],
         }
     }
     fn vertex(&mut self, p: Point, outgoing: &mut [Start], inside: &dyn Fn(&[i32]) -> bool) -> bool {
-        let Self { components, merged, vertices, order, slots, free, insert, w, delta, changed, boundary } = self;
+        let Self { exterior, components, merged, vertices, order, positions, slots, free, insert, w, boundary } = self;
         // Incident edges are neighbors at this event. A line continuing
         // through an endpoint without ending there is an unsplit T-junction.
-        let start = order.partition_point(|&s| cross(slots[s].a, slots[s].b, p) > 0);
+        // Consecutive pieces of a source usually meet in the same sweep slot.
+        // Validate that hint against the live endpoint before using its position.
+        let start = outgoing.first().and_then(|e| {
+            let mut i = positions[(e.id >> 32) as usize] as usize;
+            if slots[*order.get(i)?].b != p { return None; }
+            while i > 0 && slots[order[i - 1]].b == p { i -= 1; }
+            (i == 0 || cross(slots[order[i - 1]].a, slots[order[i - 1]].b, p) > 0).then_some(i)
+        }).unwrap_or_else(|| order.partition_point(|&s| cross(slots[s].a, slots[s].b, p) > 0));
         let mut end = start;
         let mut component = NONE;
         while end < order.len() && slots[order[end]].b == p {
@@ -126,35 +133,31 @@ impl Frontier {
         // Walk out from the lower neighbor. Each group of coincident edges
         // changes the winding once; emit only a change in copper membership.
         outgoing.sort_unstable_by(|a, b| {
-            0.cmp(&cross(p, a.other, b.other)).then_with(|| a.other.cmp(&b.other)).then_with(|| a.id.cmp(&b.id))
+            0.cmp(&cross(p, a.other, b.other)).then_with(|| a.other.cmp(&b.other)).then_with(|| a.class.cmp(&b.class))
         });
         let mut lower = start.checked_sub(1).map(|i| order[i]);
         if let Some(s) = lower {
             w.copy_from_slice(&slots[s].above);
-        } else {
+        } else if exterior.is_empty() {
             w.fill(0);
+        } else {
+            w.copy_from_slice(exterior);
         }
         insert.clear();
         let mut filled = lower.map_or_else(|| inside(w), |s| slots[s].filled);
         for group in outgoing.chunk_by(|a, b| a.other == b.other) {
             let first = &group[0];
             let other = first.other;
-            let mut tag = first.tag;
-            for edge in group {
-                let c = edge.class as usize;
-                if delta[c] == 0 {
-                    changed.push(c);
+            let (mut id, mut tag, mut live) = (first.id, first.tag, false);
+            for class in group.chunk_by(|a, b| a.class == b.class) {
+                let mut delta = 0;
+                for edge in class {
+                    delta += i32::from(edge.sign);
+                    id = id.min(edge.id);
+                    if edge.tag != tag { tag = -1; }
                 }
-                delta[c] += i32::from(edge.sign);
-                if edge.tag != tag {
-                    tag = -1;
-                }
-            }
-            let mut live = false;
-            for c in changed.drain(..) {
-                live |= delta[c] != 0;
-                w[c] += delta[c];
-                delta[c] = 0;
+                live |= delta != 0;
+                w[class[0].class as usize] += delta;
             }
             if live {
                 *merged += 1;
@@ -164,7 +167,7 @@ impl Frontier {
                 let left = inside(w);
                 if left != filled {
                     let (a, b) = if left { (p, other) } else { (other, p) };
-                    boundary.push((first.id, a, b, tag));
+                    boundary.push((id, a, b, tag));
                 }
                 filled = left;
             }
@@ -182,19 +185,24 @@ impl Frontier {
                 return false;
             }
             lower = Some(s);
+            positions[(first.id >> 32) as usize] = (start + insert.len()) as u32;
             insert.push(s);
         }
         if end < order.len() && lower.is_some_and(|s| !slots[s].below(&slots[order[end]])) {
             return false;
         }
-        order.splice(start..end, insert.iter().copied());
+        if end - start == insert.len() {
+            order[start..end].copy_from_slice(insert);
+        } else {
+            order.splice(start..end, insert.iter().copied());
+        }
         if component != NONE {
             *vertices += 1;
         }
         true
     }
     fn finish(self, n: usize, stats: &mut Stats) -> Directed {
-        let Self { components, merged, vertices, mut boundary, .. } = self;
+        let Self { exterior, components, merged, vertices, mut boundary, .. } = self;
         stats.edges = n as u32;
         stats.merged = merged;
         if merged != 0 {
@@ -205,7 +213,8 @@ impl Frontier {
         }
         boundary.sort_unstable_by_key(|b| b.0);
         let mut out = Directed::default();
-        for (_, a, b, tag) in boundary {
+        for (rank, a, b, tag) in boundary {
+            if !exterior.is_empty() { out.owners.push((rank >> 32) as u32); }
             out.x1.push(a.0.into());
             out.y1.push(a.1.into());
             out.x2.push(b.0.into());
@@ -223,6 +232,7 @@ impl Frontier {
 pub(super) fn split<const LIMIT: usize>(
     e: &Edges,
     hits: &super::Found,
+    exterior: &[i32],
     k: usize,
     inside: &dyn Fn(&[i32]) -> bool,
     stats: &mut Stats,
@@ -257,7 +267,7 @@ pub(super) fn split<const LIMIT: usize>(
     for (i, (&a, &b)) in e.x1.iter().zip(&e.x2).enumerate() {
         slabs[slab(a.min(b))].input.push(i as u32);
     }
-    let mut sweep = Frontier::new(k);
+    let mut sweep = Frontier::new(k, exterior, n);
     let mut cuts = Vec::new();
     let mut outgoing = Vec::new();
     let mut count = 0;
@@ -272,17 +282,24 @@ pub(super) fn split<const LIMIT: usize>(
             cuts.clear();
             let mut at = hits.head[i];
             while at != u32::MAX {
-                let hit = &hits.hits[(at >> 1) as usize];
-                let projection = i64::from(hit.point.0 - start.0) * dx + i64::from(hit.point.1 - start.1) * dy;
+                let id = (at >> 1) as usize;
+                let point = hits.points[id];
+                let projection = i64::from(point.0 - start.0) * dx + i64::from(point.1 - start.1) * dy;
                 if projection > 0 && projection < length {
                     cuts.push((projection, at));
                 }
-                at = hit.next[(at & 1) as usize];
+                at = hits.links[id][(at & 1) as usize];
             }
             cuts.sort_unstable(); // original hit ID breaks ties in discovery order
+            // An independent grid can discover equal projections in another order. Only
+            // distinct coordinates at a tie could change the reference polyline.
+            if !exterior.is_empty() && cuts.windows(2).any(|v| v[0].0 == v[1].0 &&
+                hits.points[(v[0].1 >> 1) as usize] != hits.points[(v[1].1 >> 1) as usize]) {
+                return Err(super::Error::Fallback);
+            }
             let mut prev = start;
             let mut rank = u64::from(owner) << 32;
-            for next in cuts.iter().map(|&(_, j)| hits.hits[(j >> 1) as usize].point).chain(std::iter::once(end)) {
+            for next in cuts.iter().map(|&(_, j)| hits.points[(j >> 1) as usize]).chain(std::iter::once(end)) {
                 if next == prev {
                     continue;
                 }
@@ -327,10 +344,7 @@ const UNUSED: u32 = u32::MAX - 1;
 pub(super) struct Fragment {
     to: u32,
     next: u32,
-    tag: i32,
-    class: u16,
-    sign: i8,
-    reverse: bool,
+    source: u32, // original edge index and a low direction bit
 }
 pub(super) struct Routes {
     pub points: Vec<Point>,
@@ -344,7 +358,7 @@ impl Routes {
     pub fn len(&self) -> usize {
         self.arcs.len()
     }
-    pub fn push(&mut self, start: u32, end: u32, class: u16, sign: i8, tag: i32) {
+    pub fn push(&mut self, start: u32, end: u32, owner: usize) {
         let reverse = start > end;
         let (a, b) = if reverse { (end, start) } else { (start, end) };
         if self.head[b as usize] == UNUSED {
@@ -352,10 +366,10 @@ impl Routes {
         }
         let next = std::mem::replace(&mut self.head[a as usize], self.arcs.len() as u32);
         let next = if next == UNUSED { u32::MAX } else { next };
-        self.arcs.push(Fragment { to: b, next, tag, class, sign, reverse });
+        self.arcs.push(Fragment { to: b, next, source: (owner as u32) << 1 | reverse as u32 });
     }
-    pub fn boundary(&self, k: usize, inside: &dyn Fn(&[i32]) -> bool, stats: &mut Stats) -> Option<Directed> {
-        let mut active = Frontier::new(k);
+    pub fn boundary(&self, source: &Edges, exterior: &[i32], k: usize, inside: &dyn Fn(&[i32]) -> bool, stats: &mut Stats) -> Option<Directed> {
+        let mut active = Frontier::new(k, exterior, source.len());
         let mut outgoing = Vec::new();
         for id in 0..self.points.len() {
             if self.head[id] == UNUSED {
@@ -365,12 +379,14 @@ impl Routes {
             let mut j = self.head[id];
             while j != u32::MAX {
                 let edge = &self.arcs[j as usize];
+                let owner = (edge.source >> 1) as usize;
+                let sign = source.s[owner];
                 outgoing.push(Start {
                     other: self.points[edge.to as usize],
-                    id: u64::from(j),
-                    tag: edge.tag,
-                    class: edge.class,
-                    sign: if edge.reverse { -edge.sign } else { edge.sign },
+                    id: (u64::from(edge.source >> 1) << 32) | u64::from(j),
+                    tag: source.t[owner],
+                    class: source.c[owner],
+                    sign: if edge.source & 1 == 0 { sign } else { -sign },
                 });
                 j = edge.next;
             }
@@ -380,19 +396,20 @@ impl Routes {
         }
         Some(active.finish(self.len(), stats))
     }
-    pub fn into_edges(self) -> Edges {
+    pub fn into_edges(self, source: &Edges) -> Edges {
         // Only a further round (or the unresolved ray fallback) needs directed
         // source coordinates again. Restore them in discovery order.
         let mut e = Edges::with_capacity(self.len());
         for a in &self.arcs {
-            e.push(0, 0, 0, 0, a.class, a.sign, a.tag);
+            let i = (a.source >> 1) as usize;
+            e.push(0, 0, 0, 0, source.c[i], source.s[i], source.t[i]);
         }
         for (id, mut j) in self.head.into_iter().enumerate() {
             while j < UNUSED {
                 let i = j as usize;
                 let edge = &self.arcs[i];
                 let (a, b) = (self.points[id], self.points[edge.to as usize]);
-                let (a, b) = if edge.reverse { (b, a) } else { (a, b) };
+                let (a, b) = if edge.source & 1 != 0 { (b, a) } else { (a, b) };
                 (e.x1[i], e.y1[i], e.x2[i], e.y2[i]) = (a.0, a.1, b.0, b.1);
                 j = edge.next;
             }

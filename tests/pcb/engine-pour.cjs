@@ -190,6 +190,35 @@ for (const bad of [{...ok, K: 3}, {...ok, shapes: [{...ok.shapes[0], cls: 9}]}, 
 // The hook: PourCore().solve uses the module when it is there and the JS core otherwise.
 assert.deepEqual(clean(core.solve(ok)), clean(withEngine(false, () => core.solve(ok))));
 
+// Independent groups share the rounding decision and reassemble in source order.
+// Repeated vertices exercise large-input dispatch without needing a large fixture.
+{
+  const boundary = new Int32Array(2 * 262144);
+  boundary.set([200000,0,200000,200000,0,200000],boundary.length-6);
+  const ring = (cls, points) => ({cls, sign:1, ring:Int32Array.from(points), tags:null});
+  const shapes = [ring(2,[125000,125000,145000,125000,145000,145000,125000,145000]),
+    {...ring(0,[]),ring:boundary},
+    ring(1,[10754,10119,10972,10090,10539,10071]),
+    ring(4,[10558,10084,10920,10126,10602,10305]),
+    ring(0,[10559,10084,10921,10126,10603,10305])];
+  shapes[0].tags = Int32Array.of(4,-1,-1,5);
+  const task = {...ok,shapes,anchors:[square(2)]};
+  const expected = engine.pourSolve(task);
+  const plan = core.partitionSteps(task,3);
+  let result = plan.next();
+  while (!result.done) result = plan.next();
+  assert.equal(result.value?.length,3,"the production loader exposes the component kernel");
+  const steps = core.componentSteps(task,result.value);
+  let work = steps.next(), forced = false;
+  while (!work.done) {
+    forced ||= work.value.some(t=>t.snap);
+    work = steps.next(work.value.map(t=>core.solvePiece(core.unpack(core.pack(t).task))));
+  }
+  assert.ok(forced,"a crossing in one group forces the same snap in the other two");
+  assert.deepEqual(clean(work.value),clean(expected),"packed workers retain the global trace, tags, links and counts");
+  assert.deepEqual(clean(core.solve(task)),clean(expected),"the synchronous path makes the same decision");
+}
+
 // ---------------------------------------------------------------- 2. boards
 function area(doc) {
   let total = 0;

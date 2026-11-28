@@ -148,8 +148,8 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
 
   // One polygon pour task (polygon-pour.js PourCore().solve): the same {islands, stats} the JS
   // core returns, or null. Timings in stats: tSolve is the whole call; the per-phase ones are 0.
-  function pourSolve(task) {
-    if (!api) return null;
+  function pourSolve(task, mode = 0, componentData = EMPTY) {
+    if (!api || mode && !api.pour_component) return null;
     stats.calls++;
     try {
       const started = typeof performance === "object" && performance.now ? performance.now() : Date.now();
@@ -193,7 +193,16 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
         mv[o++] = mo.mode; mv[o++] = mo.t.length; mv.set(mo.t, o); o += mo.t.length; mv[o++] = u.length; mv.set(u, o); o += u.length; mv[o++] = mo.keep.length;
         for (const r of mo.keep) { mv[o++] = r.length; mv.set(r, o); o += r.length; }
       }
-      const status = api.pour_solve();
+      if (mode) {
+        if (!(componentData instanceof Int32Array) || componentData.length > MAX_POUR_VALUES) return refuse();
+        const p = api.in_i32(2, componentData.length);
+        if (!p) return refuse();
+        i32(p, componentData.length).set(componentData);
+      }
+      const status = mode ? api.pour_component(mode) : api.pour_solve();
+      if (status === 0 && (mode === 1 || mode === 2)) {
+        return {edges: i32(api.out_i32(0), api.out_i32_len(0)).slice(), metrics: u32(api.out_u32(0), 5).slice()};
+      }
       if (status === -2) retireLargePour();
       if (status !== 0) return refuse();
       const out = i32(api.out_i32(0), api.out_i32_len(0)), st = u32(api.out_u32(0), 9);
@@ -226,6 +235,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
     JSON.stringify(kind) + "," + JSON.stringify(base64) + ");\n" : "";
   return Object.freeze({
     get available() { return !!api; },
+    get components() { return !!api?.pour_component; },
     get failure() { return failure ? String(failure.message || failure) : null; },
     get variant() { return api ? kind : null; }, mode, ready, stats, airwires, pourSolve, gridPairs, workerSource
   });
