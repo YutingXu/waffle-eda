@@ -57,6 +57,28 @@ module.exports = async function savedViewsUI(browser) {
     await page.evaluate(() => AtriumNavHost.act("undo"));
     await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n, count);
 
+    // Context menu: a right-click on a row opens its menu 2 px up and left of the pointer; Escape closes it.
+    // A right-click on an unselected row selects it, so the row the menu acts on reads selected.
+    {
+      const rows = pane.locator(".ui-row[data-id]"), selected = () => rows.evaluateAll(list => list.map(r => r.getAttribute("aria-selected")));
+      await rows.first().click();
+      await page.waitForFunction(() => document.querySelector(".panel-views [data-pane=views] .ui-row[data-id]")?.matches("[aria-selected=true][aria-current=true]"));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const name = await rows.nth(1).locator(".ui-row-title").textContent();
+      const box = await rows.nth(1).boundingBox(), at = [Math.round(box.x + 24), Math.round(box.y + box.height / 2)];
+      await page.mouse.click(...at, {button:"right"});
+      const menu = page.locator(".nav-menu[role=menu]", {has:page.getByRole("menuitem", {name:"Go to view", exact:true})});
+      await menu.waitFor();
+      assert.equal(await menu.getAttribute("aria-label"), name);
+      assert.deepEqual((await selected()).slice(0, 2), ["false", "true"], "the right-clicked row reads selected while its menu is open");
+      assert.deepEqual(await menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]), [at[0] - 2, at[1] - 2],
+        "a saved view's context menu starts 2 px up and left of the pointer");
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"hidden"});
+      assert.deepEqual((await selected()).slice(0, 2), ["false", "true"], "the right-clicked row stays selected after its menu closes");
+      assert.equal(await rows.nth(1).evaluate(node => node === document.activeElement), true, "Escape returns focus to the right-clicked row");
+    }
+
     // Export: progress while the PDF is prepared, then a receipt.
     const [download] = await Promise.all([page.waitForEvent("download"), pane.getByRole("button", {name:"Export PDF…"}).click()]);
     assert.match(download.suggestedFilename(), /Saved views\.pdf$/);
