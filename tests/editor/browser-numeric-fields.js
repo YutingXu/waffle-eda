@@ -2,12 +2,17 @@
 const assert=require("node:assert/strict"),path=require("node:path");
 const {pathToFileURL}=require("node:url"),{chromium}=require("../support/playwright.cjs");
 const appURL=pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href;
+// Every page checks each undo hint against a full sync: ATRIUM_UNDO_VERIFY="" turns it off, "true" counts misses.
+const undoVerify=process.env.ATRIUM_UNDO_VERIFY ?? "throw";
+const verifyUndo=page=>page.addInitScript(v=>{if(v)globalThis.ATRIUM_UNDO_VERIFY=v==="true" ? true : v;},undoVerify);
+const noMissedHints=async page=>{if(undoVerify)assert.equal(await page.evaluate(()=>globalThis.AtriumUndoStore?.stats?.().missed ?? 0),0,"undo hints missed a change");};
 // A board with two pads whose Properties numeric-fields.js has not reached yet: the script is held back
 // until window.releaseNumericFields() runs.
 async function heldPadPage(browser) {
   const page=await browser.newPage({viewport:{width:1280,height:850},reducedMotion:"reduce"});
   page.setDefaultTimeout(8000);
   const pageErrors=[];page.on("pageerror",e=>pageErrors.push(e.message));
+  await verifyUndo(page);
   await page.addInitScript(()=>{
     const append=Element.prototype.append;
     Element.prototype.append=function(...nodes){
@@ -65,6 +70,28 @@ async function heldBeforeNumericFields(browser) {
   await page.waitForFunction(()=>AtriumNavHost.project().documents.flatMap(d=>d.items).find(i=>i.id==="held-pad").w===5,null,{timeout:5000})
     .catch(()=>assert.fail("a length left by choosing another document in the Projects tree was dropped"));
   assert.deepEqual(await pads(),{held:5,other:2});
+  // That length is its own Undo step on the board, and undoing a later edit elsewhere leaves it.
+  const toKind=kind=>page.evaluate(k=>{const h=AtriumNavHost;h.selectDocument(h.project().documents.find(d=>d.kind===k).id);},kind);
+  await toKind("pcb");await page.evaluate(()=>AtriumNavHost.act("undo"));
+  assert.deepEqual(await pads(),{held:4,other:2},"one Undo reverts a length that landed after another document opened");
+  await page.evaluate(()=>AtriumNavHost.act("redo"));assert.deepEqual(await pads(),{held:5,other:2});
+  await toKind("schematic");
+  await page.evaluate(()=>{const h=AtriumNavHost;h.edit(()=>h.doc().items.push({id:"late-note",kind:"textframe",x:1,y:1,w:10,h:5,text:"Note"}),"Place text");});
+  await page.evaluate(()=>AtriumNavHost.act("undo"));
+  assert.deepEqual(await pads(),{held:5,other:2},"undoing a later edit on the schematic leaves the late length");
+  assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.some(i=>i.id==="late-note")),false);
+  // The late edit runs the board's own guards: while another user holds the board, it is refused there as Tab
+  // would be, whatever document is open.
+  const holdBoard=()=>page.evaluate(()=>{const h=AtriumNavHost,id=h.project().documents.find(d=>d.kind==="pcb").id,real=globalThis.AtriumCollabLock;
+    window.realCollabLock=real;globalThis.AtriumCollabLock=Object.assign(Object.create(real||null),{guard:doc=>doc===id || !!real?.guard?.(doc)});});
+  const releaseBoard=()=>page.evaluate(()=>{globalThis.AtriumCollabLock=window.realCollabLock;});
+  const leaveForSheet=async()=>{await page.locator("#documents [role=treeitem]").filter({hasText:sheet}).first().click();
+    await page.waitForFunction(()=>AtriumNavHost.doc().kind==="schematic");await page.evaluate(()=>AtriumLazy.finishNumericEdits());
+    await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,100)));};
+  await toKind("pcb");await page.evaluate(()=>AtriumNavHost.select(["held-pad"]));
+  await padWidth.fill("7 mm");await holdBoard();
+  try {await leaveForSheet();} finally {await releaseBoard();}
+  assert.deepEqual(await pads(),{held:5,other:2},"a pad length that landed after the schematic opened skipped the board's collab lock");
   // A width shared by several tracks commits against the board it was typed for, with the same design-rule
   // question as Tab, never against the document chosen to leave the field.
   const tracks=()=>page.evaluate(()=>AtriumNavHost.project().documents.flatMap(d=>d.items).filter(i=>i.id.startsWith("rule-t")).map(i=>i.width));
@@ -85,6 +112,14 @@ async function heldBeforeNumericFields(browser) {
   assert.deepEqual(await tracks(),[.3,.3],"the rule question comes before the width is written");
   await ruleDialog.getByRole("button",{name:"Cancel"}).click();
   assert.deepEqual(await tracks(),[.3,.3]);
+  await selectTracks();await sharedWidth.fill("0.4 mm");await holdBoard();
+  try {await leaveForSheet();} finally {await releaseBoard();}
+  assert.deepEqual(await tracks(),[.3,.3],"a shared width that landed after the schematic opened skipped the board's collab lock");
+  await selectTracks();await sharedWidth.fill("0.4 mm");await leaveForSheet();
+  assert.deepEqual(await tracks(),[.4,.4]);
+  await toKind("pcb");await page.evaluate(()=>AtriumNavHost.act("undo"));
+  assert.deepEqual(await tracks(),[.3,.3],"one Undo reverts a shared width that landed after another document opened");
+  await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
   await page.close();
   // The same while numeric-fields.js is still loading: the commit waits for it, then lands on the first pad.
@@ -95,23 +130,35 @@ async function heldBeforeNumericFields(browser) {
   await page.waitForFunction(()=>AtriumNavHost.doc().items.find(i=>i.id==="held-pad").w===3,null,{timeout:5000})
     .catch(()=>assert.fail("a length left by clicking another object before numeric-fields.js loaded was dropped"));
   assert.deepEqual(await pads(),{held:3,other:2});
+  await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
   await page.close();
   console.log("PASS a held Properties rebuild waits for numeric-fields.js; a length left by choosing another object commits to its own object");
 }
-// The demo's first sheet: a part's X (and a wire vertex) typed in Properties and left by clicking another
-// object on the canvas, or another document in the Projects tree, lands on the object it was typed for.
+// The demo project: lengths typed in Properties and left by clicking another object on the canvas, or another
+// document in the Projects tree, land on the object they were typed for, as one Undo step there.
 async function partLeftBySelection(browser) {
   const page=await browser.newPage({viewport:{width:1280,height:850},reducedMotion:"reduce"});
   page.setDefaultTimeout(8000);
   const pageErrors=[];page.on("pageerror",e=>pageErrors.push(e.message));
+  await verifyUndo(page);
   await page.goto(appURL);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc() && !globalThis.__atriumOpeningProject);
-  const sheetId=await page.evaluate(async()=>{
-    const h=AtriumNavHost,sheet=h.project().documents.find(d=>d.kind==="schematic");h.selectDocument(sheet.id);
-    await AtriumLazy.need("AtriumNumericFields");await new Promise(resolve=>setTimeout(resolve,100));return sheet.id;
+  // The demo opens in steps: open a fresh copy of the sample and wait until it has stayed open for a moment.
+  await page.evaluate(async()=>{
+    const h=AtriumNavHost,name="Late commits",sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    for(let since=Date.now();Date.now()-since<500;await sleep(50))
+      if(h.project().name!==name){await h.replaceProject(Object.assign(AtriumParts.example(),{name}),{force:true,dirty:false}).catch(()=>{});since=Date.now();}
   });
+  const {sheetId,boardId,names}=await page.evaluate(async()=>{
+    const h=AtriumNavHost,docs=h.project().documents,sheet=docs.find(d=>d.kind==="schematic");h.selectDocument(sheet.id);
+    await AtriumLazy.need(["AtriumNumericFields","AtriumSchFields"]);await new Promise(resolve=>setTimeout(resolve,100));
+    return {sheetId:sheet.id,boardId:docs.find(d=>d.kind==="pcb").id,names:Object.fromEntries(docs.map(d=>[d.id,d.name]))};
+  });
+  const leaveTo=async id=>{await page.locator("#documents [role=treeitem]").filter({hasText:names[id]}).first().click();
+    await page.waitForFunction(id=>AtriumNavHost.currentId()===id,id);};
+  const undoOn=id=>page.evaluate(id=>{AtriumNavHost.selectDocument(id);AtriumNavHost.act("undo");},id);
   // A screen point that hits the object, inside the canvas.
   const pointOn=id=>page.evaluate(id=>{
     const h=AtriumNavHost,c=h.canvas(),b=c.getBoundingClientRect(),item=h.doc().items.find(i=>i.id===id),at=item.points?.[0]||[item.x,item.y];
@@ -126,8 +173,8 @@ async function partLeftBySelection(browser) {
   const positions=()=>page.evaluate(id=>Object.fromEntries(AtriumNavHost.project().documents.find(d=>d.id===id).items
     .filter(i=>i.kind==="part").map(i=>[i.id,[i.x,i.y]])),sheetId);
   const partX=page.locator('#inspector input[aria-label^="X ("]').first();
-  const moveBy=async(leave)=>{
-    await page.evaluate(id=>AtriumNavHost.select([id]),first);
+  const moveBy=async(leave,undo)=>{
+    await page.evaluate(([sheet,id])=>{AtriumNavHost.selectDocument(sheet);AtriumNavHost.select([id]);},[sheetId,first]);
     const before=await positions(),shown=Number(await partX.inputValue()),grid=await page.evaluate(()=>AtriumNavHost.doc().grid||1);
     await partX.fill(String(shown+grid*2));
     await leave();
@@ -137,30 +184,84 @@ async function partLeftBySelection(browser) {
     const after=await positions();
     assert.notEqual(after[first][0],before[first][0],"the typed X lands on "+first);
     assert.deepEqual({...after,[first]:before[first]},before,"only "+first+" moves");
+    if(undo){await undoOn(sheetId);assert.deepEqual(await positions(),before,"one Undo moves "+first+" back");}
   };
   await moveBy(async()=>{const [x,y]=await pointOn(second);await page.mouse.click(x,y);
     await page.waitForFunction(id=>AtriumNavHost.selection().join()===id,second);});
-  const boardName=await page.evaluate(()=>AtriumNavHost.project().documents.find(d=>d.kind==="pcb").name);
-  await moveBy(async()=>{await page.locator("#documents [role=treeitem]").filter({hasText:boardName}).first().click();
-    await page.waitForFunction(()=>AtriumNavHost.doc().kind==="pcb");});
-  await page.evaluate(id=>AtriumNavHost.selectDocument(id),sheetId);
-  // A wire vertex, left by clicking a part.
-  const wire=await page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.kind==="wire" && i.points?.length===2)?.id);
+  await moveBy(()=>leaveTo(boardId),true);
+  // One value in the open document: read(doc, item id, reader source) evaluates the reader on that item.
+  const read=(doc,id,body)=>()=>page.evaluate(([d,i,b])=>{const it=AtriumNavHost.project().documents.find(x=>x.id===d).items.find(x=>x.id===i);
+    return JSON.parse(JSON.stringify(new Function("it","h","return ("+b+")")(it,AtriumNavHost) ?? null));},[doc,id,body]);
+  // Type into a Properties field of the objects ids in doc, leave through the Projects tree, expect the value
+  // to land, then one Undo there to restore it.
+  const late=async({doc,ids,prepare,field,text,value,label})=>{
+    await page.evaluate(([d,ids])=>{AtriumNavHost.selectDocument(d);AtriumNavHost.select(ids);},[doc,ids]);
+    if(prepare)await prepare();
+    const input=page.locator(field).first();await input.waitFor();
+    const before=await value();
+    await input.fill(typeof text==="function" ? await text(input) : text);
+    await leaveTo(doc===sheetId ? boardId : sheetId);
+    await page.evaluate(()=>AtriumLazy.finishNumericEdits());
+    for(let i=0;i<50 && JSON.stringify(await value())===JSON.stringify(before);i++)await page.waitForTimeout(100);
+    assert.notDeepEqual(await value(),before,label+" left through the Projects tree was dropped");
+    await undoOn(doc);
+    assert.deepEqual(await value(),before,label+": one Undo reverts it");
+  };
+  // A wire vertex.
+  const wire=await page.evaluate(id=>AtriumNavHost.project().documents.find(d=>d.id===id).items.find(i=>i.kind==="wire" && i.points?.length===2)?.id,sheetId);
   assert.ok(wire,"the demo sheet has a two-point wire");
-  await page.evaluate(id=>AtriumNavHost.select([id]),wire);
   const vertices=page.locator("#inspector details").filter({has:page.locator("summary",{hasText:"Vertices"})});
-  if(!await vertices.evaluate(d=>d.open))await vertices.locator("summary").click();
-  const x1=vertices.getByLabel(/^X1/),before=await page.evaluate(id=>AtriumNavHost.doc().items.find(i=>i.id===id).points.map(p=>p.slice()),wire);
-  await x1.fill(String(Number(await x1.inputValue())+1));
-  const [cx,cy]=await pointOn(second);await page.mouse.click(cx,cy);
-  await page.waitForFunction(id=>AtriumNavHost.selection().join()===id,second);
-  await page.evaluate(()=>AtriumLazy.finishNumericEdits());
-  await page.waitForFunction(([id,x])=>AtriumNavHost.doc().items.find(i=>i.id===id).points[0][0]!==x,[wire,before[0][0]],{timeout:5000})
-    .catch(()=>assert.fail("a wire vertex left by clicking a part was dropped"));
-  assert.deepEqual(await page.evaluate(id=>AtriumNavHost.doc().items.find(i=>i.id===id).points[1],wire),before[1]);
+  await late({doc:sheetId,ids:[wire],label:"a wire vertex",field:'#inspector input[aria-label^="X1"]',
+    prepare:async()=>{if(!await vertices.evaluate(d=>d.open))await vertices.locator("summary").click();},
+    text:async input=>String(Number(await input.inputValue())+1),value:read(sheetId,wire,"it.points")});
+  // Schematic object lengths (sch-object-inspector).
+  await page.evaluate(id=>{const h=AtriumNavHost;h.selectDocument(id);
+    h.edit(()=>h.doc().items.push({id:"late-frame",kind:"textframe",x:0,y:0,w:20,h:10,text:"Note"}),"Place text");},sheetId);
+  await late({doc:sheetId,ids:["late-frame"],label:"a text frame's width",field:'#inspector input[aria-label^="Width ("]',text:"30",
+    value:read(sheetId,"late-frame","it.w")});
+  // A part parameter with a unit (sch-object-inspector).
+  await page.evaluate(([d,id])=>{const h=AtriumNavHost;h.selectDocument(d);const p=h.doc().items.find(i=>i.id===id);
+    h.edit(()=>{p.parameters=Array.isArray(p.parameters)?[...p.parameters,{name:"Power",value:"0.25 W"}]:{...p.parameters,Power:"0.25 W"};},"Set power");},[sheetId,first]);
+  await late({doc:sheetId,ids:[first],label:"a part's Power parameter",field:'#inspector input[aria-label="Power value"]',text:"0.5 W",
+    value:read(sheetId,first,'Array.isArray(it.parameters)?it.parameters.find(r=>r.name==="Power")?.value:(it.parameters.Power?.value ?? it.parameters.Power)')});
+  // A designator's position (sch-fields), chosen by clicking the designator on the canvas.
+  const designatorAt=()=>page.evaluate(id=>{const h=AtriumNavHost,F=AtriumSchFields,f=F.find(h.doc(),h.defs(),{id,key:"ref"}),c=h.canvas(),b=c.getBoundingClientRect();
+    for(let r=0;r<=3;r+=.1)for(let a=0;a<16;a++){const p=[f.at[0]+r*Math.cos(a*Math.PI/8),f.at[1]+r*Math.sin(a*Math.PI/8)],t=F.pick(h.view(),h.doc(),h.defs(),p);
+      if(t?.item?.id===id && t.key==="ref"){const [sx,sy]=h.view().worldToScreen(p);return [sx+b.left,sy+b.top];}}
+    return null;},first);
+  await late({doc:sheetId,ids:[],label:"a designator's X",field:'#inspector input[aria-label="X (from part)"]',
+    prepare:async()=>{const at=await designatorAt();assert.ok(at,"the designator is on screen");await page.mouse.click(...at);},
+    text:async input=>String(Number(await input.inputValue())+2),
+    value:read(sheetId,first,'AtriumSchFields.find(h.project().documents.find(d=>d.items.includes(it)),h.defs(),{id:it.id,key:"ref"}).at')});
+  // Board text height (pcb-text-inspector) and a part's 3D height (part-inspector).
+  await page.evaluate(id=>{const h=AtriumNavHost;h.selectDocument(id);
+    h.edit(()=>h.doc().items.push({id:"late-text",kind:"label",text:"T",x:2,y:2,layer:"Silk",size:1}),"Place text");},boardId);
+  await late({doc:boardId,ids:["late-text"],label:"a board text height",field:'#inspector input[aria-label^="Text height ("]',text:"2",
+    value:read(boardId,"late-text","it.size")});
+  const boardParts=await page.evaluate(id=>AtriumNavHost.project().documents.find(d=>d.id===id).items.filter(i=>i.kind==="part").map(i=>i.id),boardId);
+  const body=page.locator("#inspector details").filter({has:page.locator("summary",{hasText:"3D body"})});
+  await late({doc:boardId,ids:[boardParts[0]],label:"a part's 3D height",field:'#inspector input[aria-label^="3D height ("]',text:"3",
+    prepare:async()=>{if(await body.count() && !await body.first().evaluate(d=>d.open))await body.first().locator("summary").click();},
+    value:read(boardId,boardParts[0],"it.height")});
+  // Locked parts: the late Rotation asks about them, and Unlock acts on the board, then rotates them.
+  const rotated=boardParts.slice(0,2),parts=()=>page.evaluate(([d,ids])=>ids.map(id=>{const i=AtriumNavHost.project().documents.find(x=>x.id===d).items.find(x=>x.id===id);
+    return [i.angle||0,!!i.locked];}),[boardId,rotated]);
+  await page.evaluate(([d,ids])=>{const h=AtriumNavHost;h.selectDocument(d);h.edit(()=>{for(const i of h.doc().items)if(ids.includes(i.id))i.locked=true;},"Lock");},[boardId,rotated]);
+  const locked=await parts(),angle=[90,180,270,45].find(a=>locked.every(([was])=>was!==a));
+  await page.evaluate(([d,ids])=>{AtriumNavHost.selectDocument(d);AtriumNavHost.select(ids);},[boardId,rotated]);
+  await page.locator('#inspector input[aria-label^="Rotation"]').first().fill(String(angle));
+  await leaveTo(sheetId);
+  const lockDialog=page.locator("dialog.pcb-edit-lock[open]");await lockDialog.waitFor();
+  await lockDialog.getByRole("button",{name:"Unlock all in selection"}).click();
+  await page.waitForFunction(([d,ids,a])=>ids.every(id=>{const i=AtriumNavHost.project().documents.find(x=>x.id===d).items.find(x=>x.id===id);return !i.locked && i.angle===a;}),
+    [boardId,rotated,angle],{timeout:5000}).catch(async()=>assert.fail("Unlock all in selection, asked after the schematic opened: "+JSON.stringify(await parts())));
+  assert.equal(await lockDialog.count(),0,"the lock question does not come back");
+  await undoOn(boardId);assert.deepEqual(await parts(),locked.map(([a])=>[a,false]),"one Undo reverts the rotation");
+  await undoOn(boardId);assert.deepEqual(await parts(),locked,"the next Undo locks them again");
+  await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
   await page.close();
-  console.log("PASS a part's X and a wire vertex left by choosing another object or document land on their own object");
+  console.log("PASS lengths left by choosing another object or document land on their own object as one Undo step: part X, wire vertex, text frame, parameter, designator, board text, 3D height, locked rotation");
 }
 async function run() {
   const browser=await chromium.launch({channel:"chrome",headless:true});
@@ -173,7 +274,7 @@ async function run() {
       page.setDefaultTimeout(8000);
       const pageErrors=[];page.on("pageerror",e=>pageErrors.push(e.message));
       await page.clock.install();
-      await page.addInitScript(()=>{globalThis.ATRIUM_UNDO_VERIFY="throw";});
+      await verifyUndo(page);
       await page.goto(appURL);
       assert.equal(await page.evaluate(()=>!!globalThis.AtriumNumericFields || !!globalThis.AtriumCalculationCore),false);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();

@@ -601,7 +601,12 @@ globalThis.AtriumPCBEdit = (() => {
       const body = el("p", locked.length + (locked.length === 1 ? " selected object is" : " selected objects are") + " locked. " + label + " anyway?", "ui-dialog-body");
       const cancel = button("Cancel", () => dlg.close());
       const go = button(label + " anyway", () => { lockBypass = ctx.selectionVersion(); dlg.close(); proceed?.(); });
-      const unlock = button("Unlock all in selection", () => { dlg.close(); ctx.edit(() => applyLock(ctx.doc(), lockPlan(ctx.doc(), ids, false)), undefined, locked); ctx.info(locked.length + " objects unlocked."); proceed?.(); });
+      // d is the document asked about: a late Properties commit may ask after another document opened.
+      const unlock = button("Unlock all in selection", () => {
+        dlg.close();
+        if (ctx.edit(() => applyLock(d, lockPlan(d, ids, false)), undefined, () => [{doc: d, items: locked}], d === ctx.doc() ? undefined : {documents: [d.id]}) === false) return;
+        ctx.info(locked.length + " objects unlocked."); proceed?.();
+      });
       const actions = el("div", null, "ui-dialog-actions");
       for (const action of [cancel, go, unlock]) action.classList.add("ui-button");
       go.dataset.variant = label === "Delete" ? "danger" : "primary";
