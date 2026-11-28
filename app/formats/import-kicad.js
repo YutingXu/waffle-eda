@@ -228,7 +228,7 @@ globalThis.AtriumKiCadImport = (() => {
     return {field, at:P(at), angle:norm(-sourceAngle-partAngle), layer, size, justify, mirrored, upright:!textUnlocked(node), ...rest};
   }
   // Board and footprint text keep the editor's stroke font; a TrueType face is kept by name.
-  const shapeStyle = node => { const {strokeFont, size, ...rest} = textStyle(node); return rest; };
+  const shapeStyle = node => { const {strokeFont, size, ...rest} = /** @type {Record<string, any>} */ (textStyle(node)); return rest; };
   function layerTable(t) {
     const copper = [];
     for (const l of one(t, "layers") || []) if (isL(l) && /\.Cu$/.test(l[1])) copper.push(l);
@@ -385,7 +385,8 @@ globalThis.AtriumKiCadImport = (() => {
       }
       const [x, y] = position, ka = num(at?.[3]);
       const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -ka || 0;
-      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}, ...lockFields(fp, 2)};
+      const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}};
+      if (lockedOf(fp, 2)) item.locked = true;
       const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version);
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
       const pathV = val(fp, "path");
@@ -555,7 +556,8 @@ globalThis.AtriumKiCadImport = (() => {
         doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", ...trackArc(a, m, b), layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)});
       } else if (head === "via") {
         const at = requiredPoint(one(k, "at")), ls = one(k, "layers"), net = netOf(one(k, "net"));
-        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: num(val(k, "size"), .6), drill: num(val(k, "drill"), .3), layer: "Multi", net, ...lockFields(k)};
+        const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: num(val(k, "size"), .6), drill: num(val(k, "drill"), .3), layer: "Multi", net};
+        if (lockedOf(k)) v.locked = true;
         Object.assign(v, sourceIdentity(k));
         const a = L.layer(ls?.[1]), b = L.layer(ls?.[2]);
         if ((k.includes("blind") || k.includes("micro")) && isCopper(a) && isCopper(b) && !(a === "Top" && b === "Bottom")) { v.fromLayer = a; v.toLayer = b; }
@@ -866,7 +868,8 @@ globalThis.AtriumKiCadImport = (() => {
       // KiCad fills higher priorities first; Waffle pours lower pour indices first.
       const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, name: String(val(k, "name") || ""),
         pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: style === "none" ? "none" : "direct", pourOverSameNet: true,
-        removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid", ...lockFields(k)};
+        removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid"};
+      if (lockedOf(k)) item.locked = true;
       // Islands below an area limit (mode 2): the pour's own island area threshold, in mm² as KiCad writes it.
       if (islands === 2 && islandArea > 0) item.islandAreaThreshold = islandArea;
       if (clearance >= 0) item.clearance = clearance;

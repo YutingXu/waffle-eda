@@ -104,7 +104,7 @@ class Flow:
         self.companions = [n for n in names if n != self.board]
         self.before = snapshot(self.source_dir)
         self.results, self.timings = [], {}
-        self.touched = {"refs": set(), "nets": set(), "moved": []}
+        self.touched = {"refs": set(), "nets": set(), "moved": [], "unlocked": set(), "locked": set()}
         self.calls = 0
 
     # ---------------------------------------------------------------- the server
@@ -303,6 +303,7 @@ class Flow:
                 "document_id": self.pcb, "designators": [p["ref"] for p in self.unlock], "locked": False}})
             if error:
                 return
+            self.touched["unlocked"] |= {p["ref"] for p in self.unlock}
         tries = self.parts[:3]
         for index, part in enumerate(tries):
             _, error = self.edit(None, "move_component", {"document_id": self.pcb, "component": part["ref"], "dx": DRAG[0], "dy": DRAG[1]})
@@ -322,7 +323,23 @@ class Flow:
             self.touched["refs"].add(part["ref"])
             self.results.append(row("drag.edit.move", True, {"component": part["ref"], "dxMm": DRAG[0], "dyMm": DRAG[1]}))
             self.results += self.check("drag", saved, refuse=locked)["results"]
+            self.lock(part)
             return
+
+    def lock(self, part):
+        """On a KiCad board, lock the footprint just dragged, as a user would: it then refuses to move, and every later
+        KiCad save must carry the lock (edit-flow.cjs locks). The binary Altium copy cannot write a lock, so not there."""
+        if self.project["translator"] != "kicad":
+            return
+        _, error = self.edit("drag.edit.lock", "run_command", {"command": "set_locked", "args": {
+            "document_id": self.pcb, "designators": [part["ref"]], "locked": True}})
+        if error:
+            return
+        self.touched["locked"].add(part["ref"])
+        _, error = self.edit(None, "move_component", {"document_id": self.pcb, "component": part["ref"], "dx": DRAG[0], "dy": DRAG[1]})
+        self.results.append(row("drag.locked-move-refused", bool(error) and "lock" in error.lower(), {"component": part["ref"], "error": error}))
+        if not error:
+            self.edit("drag.undo.locked-move", "move_component", {"document_id": self.pcb, "component": part["ref"], "dx": -DRAG[0], "dy": -DRAG[1]})
 
     def rework(self):
         others = [p for p in self.parts if p["ref"] != getattr(self, "dragged", None)] or self.parts

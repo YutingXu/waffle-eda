@@ -14,7 +14,7 @@
 // stdin: {root, out, survey:true, original} for the survey, else
 //        {root, out, fixture:{id}, stage, original:{name, path}, native:{dir, manifest},
 //         saved:[{target, files:[{name, path}], error?, written:[names found in the output folder]}],
-//         touched:{refs:[], nets:[], moved:[{from:[x, y], to:[x, y]}]}, refuse:{target: pattern}, mutation?}
+//         touched:{refs:[], nets:[], moved:[{from:[x, y], to:[x, y]}], unlocked:[refs]}, refuse:{target: pattern}, mutation?}
 const fs = require("node:fs"), path = require("node:path"), zlib = require("node:zlib");
 const request = JSON.parse(fs.readFileSync(0, "utf8"));
 require(path.join(request.root, "tests/e2e/modules.cjs")).load(request.root);
@@ -89,6 +89,63 @@ function untouchedChecks(prefix, before, after, touched) {
   const outline = Math.abs(ringArea(before.outline) - ringArea(after.outline));
   out.push(check(prefix + ".board", outline <= 0.05 && before.pours === after.pours, {outlineAreaChangeMm2:Math.round(outline * 1000) / 1000, pours:before.pours, savedPours:after.pours}));
   return out;
+}
+
+// ------------------------------------------------------------------ locks
+// Every KiCad save holds the edited project's locks: each locked footprint and via, and nothing else
+// locked (wrapper footprints of free pads aside). A KiCad board saved as KiCad also keeps every lock
+// of a free object, zone and footprint that no edit touched or unlocked, and adds none. Read from the
+// files with the oracle's parser: a bare word
+// "locked" after the record's head (after the name or text of a footprint or gr_text), "(locked)"
+// or "(locked yes)". A footprint's own pads and drawings, and board-outline drawings, have no lock
+// in Waffle (the import reports them), so they are not compared.
+function kicadLocks(text) {
+  const {parse} = require("./kicad-oracle.cjs"), root = parse(text), out = new Map();
+  const isL = Array.isArray, kid = (n, h) => n.find(c => isL(c) && c[0] === h);
+  const locked = (n, from) => n.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(kid(n, "locked"));
+  const r = v => Math.round(+v * 100) / 100, pt = n => n ? r(n[1]) + "," + r(n[2]) : "?";
+  for (const n of root.filter(isL)) {
+    const head = n[0], textual = head === "footprint" || head === "module" || head === "gr_text";
+    if (!locked(n, textual ? 2 : 1)) continue;
+    const layer = (kid(n, "layer") || [])[1];
+    if (head === "footprint" || head === "module") {
+      const ref = n.find(c => isL(c) && (c[0] === "property" && c[1] === "Reference" || c[0] === "fp_text" && c[1] === "reference"));
+      out.set("footprint " + (ref ? ref[2] : pt(kid(n, "at"))), {head});
+    } else if (head === "segment" || head === "arc") out.set("track " + [pt(kid(n, "start")), pt(kid(n, "end"))].sort().join(" "), {head, at:[+kid(n, "start")[1], +kid(n, "start")[2]]});
+    else if (head === "via") out.set("via " + pt(kid(n, "at")), {head, at:[+kid(n, "at")[1], +kid(n, "at")[2]]});
+    else if (head === "zone") {
+      const first = (kid(kid(n, "polygon") || [], "pts") || []).find(c => isL(c) && c[0] === "xy");
+      const layers = kid(n, "layers")?.slice(1) || [layer];
+      for (const l of layers) out.set("zone " + l + " " + pt(first), {head});
+    } else if (head === "gr_text") out.set("text " + n[1], {head});
+    else if (/^gr_/.test(head) && layer !== "Edge.Cuts") {
+      const first = kid(n, "start") || kid(n, "center") || (kid(n, "pts") || []).find(c => isL(c) && c[0] === "xy");
+      out.set("drawing " + layer + " " + pt(first), {head});
+    }
+  }
+  return out;
+}
+function modelLocks(prefix, model, saved) {
+  const board = P.boardOf(model), r = v => Math.round(+v * 100) / 100, parts = new Set(board.items.filter(i => i.kind === "part").map(i => String(i.ref).toUpperCase()));
+  const want = new Set(board.items.filter(i => i.locked === true && (i.kind === "part" || i.kind === "via"))
+    .map(i => i.kind === "part" ? "FOOTPRINT " + String(i.ref).toUpperCase() : "VIA " + r(i.x) + "," + r(i.y)));
+  const got = new Set([...kicadLocks(new TextDecoder().decode(saved.bytes)).keys()].map(k => k.toUpperCase())
+    .filter(k => /^VIA /.test(k) || /^FOOTPRINT /.test(k) && parts.has(k.slice(10))));
+  const missing = [...want].filter(k => !got.has(k)), extra = [...got].filter(k => !want.has(k));
+  return [check(prefix + ".locks", !missing.length && !extra.length, {locked:want.size, saved:got.size, missing:missing.length, extra:extra.length},
+    [...missing.map(k => "unlocked in the saved file: " + k.toLowerCase()), ...extra.map(k => "locked only in the saved file: " + k.toLowerCase())])];
+}
+function lockChecks(prefix, original, saved, touched) {
+  const before = kicadLocks(new TextDecoder().decode(original.bytes)), after = kicadLocks(new TextDecoder().decode(saved.bytes));
+  const free = (key, o) => {
+    if (/^footprint /.test(key)) { const ref = key.slice(10).toUpperCase(); return touched.refs.has(ref) || touched.unlocked.has(ref); }
+    return !!o.at && touched.moved.some(m => [m.from, m.to].some(p => Math.hypot(p[0] - o.at[0], p[1] - o.at[1]) <= 0.01));
+  };
+  const lost = [...before].filter(([k, o]) => !after.has(k) && !free(k, o)).map(([k]) => "lost the lock of " + k);
+  // A footprint the flow locked in Waffle must be saved locked; no other object gains a lock.
+  for (const ref of touched.locked) if (!after.has("footprint " + ref) && ![...after.keys()].some(k => k.toUpperCase() === "FOOTPRINT " + ref)) lost.push("the lock set in Waffle on " + ref + " was not saved");
+  const added = [...after].filter(([k, o]) => !before.has(k) && !free(k, o) && !touched.locked.has(k.slice(10).toUpperCase())).map(([k]) => "new lock on " + k);
+  return [check(prefix + ".untouched.locks", !lost.length && !added.length, {original:before.size, saved:after.size, missing:lost.length, extra:added.length}, [...lost, ...added])];
 }
 
 // ------------------------------------------------------------------ identities
@@ -178,6 +235,9 @@ const MUTATIONS = {
   "saved-segment-width":text => within(text, lastList(text, "segment"), "width", body => bump(body, 0, 0.05)),
   "saved-drop-segment":text => { const s = lastList(text, "segment"); return s && text.slice(0, s[0]) + text.slice(s[1]); },
   "saved-track-net":text => within(text, lastList(text, "segment"), "net", () => "(net 0)"),
+  // Drop the first lock the writer wrote (a footprint's, or any record's).
+  "saved-drop-lock":text => { const m = /\((?:footprint "(?:[^"\\]|\\.)*"|segment|arc|via(?: blind)?|zone|gr_\w+)( locked)\b/.exec(text);
+    return m && text.slice(0, m.index + m[0].length - m[1].length) + text.slice(m.index + m[0].length); },
   // Exchange the numbers of the first two pads of one footprint.
   "saved-pad-swap":text => {
     const pads = [...text.matchAll(/\(pad "([^"]+)" /g)];
@@ -200,7 +260,8 @@ const MUTATIONS = {
 // ------------------------------------------------------------------ checkpoint
 function run() {
   const results = [], stage = request.stage;
-  const touched = {refs:new Set((request.touched?.refs || []).map(r => r.toUpperCase())), nets:new Set(request.touched?.nets || []), moved:request.touched?.moved || []};
+  const touched = {refs:new Set((request.touched?.refs || []).map(r => r.toUpperCase())), nets:new Set(request.touched?.nets || []), moved:request.touched?.moved || [],
+    unlocked:new Set((request.touched?.unlocked || []).map(r => r.toUpperCase())), locked:new Set((request.touched?.locked || []).map(r => r.toUpperCase()))};
   const original = {name:request.original.name, bytes:bytesOf(request.original.path)};
   const before = stageOf(stage + ".original-read", () => P.oracleBoard(original), results);
   const model = stageOf(stage + ".native-open", () => nativeModel(request.native), results);
@@ -230,6 +291,8 @@ function run() {
     if (!after) continue;
     const sameFormat = before && before.kicad === after.kicad;
     if (sameFormat) stageOf(prefix + ".untouched", () => results.push(...untouchedChecks(prefix + ".untouched", before, after, touched)), results);
+    if (sameFormat && before.kicad) stageOf(prefix + ".untouched.locks", () => results.push(...lockChecks(prefix, original, saved, touched)), results);
+    if (model && /\.kicad_pcb$/i.test(saved.name)) stageOf(prefix + ".locks", () => results.push(...modelLocks(prefix, model, saved)), results);
     if (entry.target === "altium-source-copy" && !touched.refs.size && !touched.nets.size && !touched.moved.length) {
       const same = saved.bytes.length === original.bytes.length && saved.bytes.every((b, i) => b === original.bytes[i]);
       results.push(check(prefix + ".bytes", same, {original:original.bytes.length, saved:saved.bytes.length}));

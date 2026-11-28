@@ -304,7 +304,8 @@ globalThis.AtriumKiCad = (() => {
     }
     for(const part of doc.items.filter(i=>i.kind==="part"&&i.link))boardLinkCounts.set(part.link,(boardLinkCounts.get(part.link)||0)+1);
     const stamp=k=>"(tstamp "+uid(doc.id+"\u001f"+k)+")";
-    const omitLayer=(raw,what)=>{let mapped=standardLayer(raw);if(!mapped)addNote(what+" on unsupported layer "+String(raw||"(unset)")+" omitted.");return mapped;};
+    // Drawings use the importer's technical-layer projection too (fieldLayer): F.Fab, courtyards, adhesive, Eco and Margin.
+    const omitLayer=(raw,what)=>{let mapped=what==="Graphic"?fieldLayer(raw):standardLayer(raw);if(!mapped)addNote(what+" on unsupported layer "+String(raw||"(unset)")+" omitted.");return mapped;};
     function effect(size,align="",style) {
       const face=style?.font==="truetype" && style.family?" (face "+q(style.family)+")":"";
       const thickness=style?.width > 0?" (thickness "+n(style.width)+")":style?"":" (thickness "+n(Math.min(.15,size/6))+")";

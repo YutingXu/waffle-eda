@@ -440,10 +440,12 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
      (path "/e1000000-0000-4000-8000-000000000001/e0000000-0000-4000-8000-000000000002")
      (attr smd exclude_from_bom)
      (fp_text user "NOTE" (at 0 2) (layer "F.SilkS") (effects (font (size .8 .6) (thickness .1) bold italic) (justify left)))
+     (fp_line (start -1 -1) (end 1 -1) (stroke (width .05) (type solid)) (layer "F.CrtYd"))
      (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 1 "N")))
    (footprint "Lib:Tie" (layer "F.Cu") (uuid f102) (at 20 10) (attr board_only)
      (property "Reference" "NT1" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1) (thickness .15))))
      (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "N")))
+   (gr_rect (start 40 40) (end 44 44) (stroke (width .1) (type solid)) (fill none) (layer "F.Fab") (locked yes))
    (gr_text "BOARD" (at 5 20) (layer "F.SilkS") (effects (font (size 1.5 1.2) (thickness .25) italic) (justify right bottom)))
    (zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (uuid z101) (name "Keep")
      (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
@@ -459,12 +461,15 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
     assert.deepEqual([note.size, note.fontWidth, note.width, note.bold, note.italic, note.justify], [.8, .6, .1, true, true, "middle-left"], label + ": footprint text style");
     const text = b.items.find(i => i.kind === "label" && i.text === "BOARD");
     assert.deepEqual([text.size, text.fontWidth, text.width, text.italic, text.justify, text.mirrored], [1.5, 1.2, .25, true, "bottom-right", false], label + ": board text style");
+    // Drawings on KiCad's technical layers (here F.Fab and F.CrtYd) are written back to them.
+    assert.deepEqual(b.items.filter(i => i.kind === "graphic" && i.layer === "Mechanical 13").map(i => i.locked), [true], label + ": a locked F.Fab drawing");
+    assert.ok(d1.footprint.shapes.some(s => s.layer === "Mechanical 15" && s.kind === "path"), label + ": the footprint courtyard");
     const keep = b.items.filter(i => i.kind === "graphic" && (i.keepout || i.layer === "Keepout"));
     assert.deepEqual(keep.map(k => [k.layer, k.keepoutRestrictions]).sort(), [["Bottom", 6], ["Top", 6]], label + ": an F.Cu and B.Cu rule area stays off the inner layers, with its own restrictions");
   }
   assert.match(saved.content, /\(footprint "Lib:Part_A"/, "the library identity is written");
   assert.match(saved.content, /\(keepout \(tracks not_allowed\) \(vias allowed\) \(pads allowed\) \(copperpour not_allowed\) \(footprints allowed\)\)/, "restrictions are written");
-  console.log("PASS KiCad footprint identity, attributes, text style and keep-out restrictions round trip");
+  console.log("PASS KiCad footprint identity, attributes, text style, technical-layer drawings and keep-out restrictions round trip");
 }
 
 // ------------------------------------------------------------------ 4. real designs (optional)
