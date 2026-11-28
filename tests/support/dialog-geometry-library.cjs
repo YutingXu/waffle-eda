@@ -375,6 +375,16 @@ function cases(page) {
       const target = page.locator(`.lib-editor-surface[open][aria-label="${title}"]`);
       await target.waitFor();
       assert.equal(await target.evaluate(node => node.matches(":modal")), false, `The ${title} tab is not modal.`);
+      // The tab adopts its action row as the modal editor's dialog does: Save is the primary button, the
+      // others secondary, and the primary comes first on Windows and last elsewhere.
+      const row = await target.locator(":scope > .lib-actions").evaluate(actions => ({
+        adopted:actions.classList.contains("ui-dialog-actions"), windows:/Win/i.test(navigator.platform),
+        buttons:[...actions.children].filter(node => node.tagName === "BUTTON").map(node => ({label:node.firstChild?.textContent.trim(), variant:node.dataset.variant}))}));
+      assert.ok(row.adopted, `The ${title} tab's action row is adopted.`);
+      const primary = row.buttons.filter(item => item.variant === "primary");
+      assert.deepEqual(primary.map(item => item.label), ["Save"], `The ${title} tab's Save is its one primary action.`);
+      assert.ok(row.buttons.every(item => item.variant === "primary" || item.variant === "secondary"), `The ${title} tab's other actions are secondary.`);
+      assert.equal(row.buttons.indexOf(primary[0]), row.windows ? 0 : row.buttons.length - 1, `The ${title} tab's Save keeps the platform order.`);
       if (title !== "Symbol Editor") return;
       // The pin table's fields and selects only exist once the symbol has a pin.
       await target.getByRole("tab", {name:"Pin table", exact:true}).click();
