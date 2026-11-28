@@ -4,7 +4,7 @@
 //   - the adapters turn each engine's own output into the one violation shape without losing or merging
 //     anything, on the native design corpus and original public PiDP board (keys are stable, positions are not part of them, and a
 //     DRC keys use rule type, rule name and the physical subject or net);
-//   - the scheduler: an edit plans layout rules in the "rules" phase and hints and live ERC at idle, a
+//   - the scheduler: an edit plans layout rules in the "rules" phase and slices live ERC, a
 //     newer edit abandons a pass in flight, long passes run in slices, a covered window waits, nothing
 //     runs while the documents are unchanged;
 //   - live ERC: the sliced, graph-cached run equals a fresh run after edits; findings are hints until
@@ -237,6 +237,30 @@ function emitDocument() {
   finally { if (!browserDocument) delete globalThis.document; }
 }
 const timersOut = () => { for (const [id, t] of [...timers]) { timers.delete(id); t.fn(); } };
+test("the foreground estimate is shared and bounds wide pins and nested sheets", () => {
+  const size = AtriumHierarchy.canRefreshAfterFrame, sheet = A.sheet("schematic", "Root");
+  const project = {library:[], documents:[sheet]}, defs = new Map();
+  const host = {project:()=>project, doc:()=>sheet, defs:()=>defs, revision:()=>1};
+  const small = {id:"small", kind:"part", def:"small", ref:"U1", x:0, y:0};
+  const wide = {id:"wide", symbol:{pins:Array.from({length:1024}, (_, i) => ({number:String(i), x:i, y:0}))}};
+  defs.set(wide.id, wide);
+  sheet.items.push(small);
+  U.reset(); U.record(project);
+  let reads = 0;
+  const docItems = sheet.items;
+  Object.defineProperty(sheet, "items", {configurable:true, enumerable:true, get:() => {reads++; return docItems;}});
+  try {
+    assert.equal(size(host), true);
+    const counted = reads;
+    assert.equal(size(host), true);
+    assert.equal(reads, counted, "the second consumer uses the same estimate");
+    U.reconcile(project, () => {small.def = wide.id;}, {doc:sheet});
+    assert.equal(size(host), false, "a folder owner update invalidates the estimate even at a fixed editor revision");
+  } finally { U.reset(); }
+  const documents = Array.from({length:18}, (_, i) => A.sheet("schematic", "Nested "+i));
+  for (let i=0;i<documents.length-1;i++) documents[i].items.push({kind:"sheetsymbol", sheet:documents[i+1].id});
+  assert.equal(size({project:()=>({library:[], documents}), doc:()=>documents[0]}), false, "a deep nested design stays idle");
+});
 function drain(budget = 100, order = []) {
   for (let guard = 0; guard < 500; guard++) {
     timersOut();
@@ -305,7 +329,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     panes.value = [sheet, board]; emit("panes"); drain();
     sheet.items.push({kind: "part", id: "r2", def: "res", ref: "R2", x: 40, y: 0, angle: 0}); U.touch(project.value); U.sync(project.value); emit("change");
     timersOut();
-    assert.ok(jobs.get("erc:live"), "live ERC is queued after a sheet edit");
+    assert.equal(jobs.get("erc:live")?.phase, "idle", "a visible board keeps precedence for layout rules");
     // Slices: a task of 3 ms steps gets one step per slice when the idle period has no time left.
     let steps = 0, elapsed = 0;
     globalThis.performance = {now: () => elapsed};
@@ -359,6 +383,47 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     visible = true; for (const f of powerFns) f({visible: true});
     assert.ok(drain().includes("rules:online-drc:b"), "the edit is checked once the window shows");
     assert.ok(K.violations({doc: "b", source: "drc"}).some(v => v.check === "layout.clearance"));
+
+    panes.value = [sheet]; emit("panes");
+    let closureReady = false;
+    host.folderProject = () => ({completeFor: purpose => {
+      assert.equal(purpose, "schematic-connections");
+      return closureReady;
+    }});
+    loaded.items[0].ref = "R100";
+    U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
+    assert.equal(jobs.get("erc:live")?.phase, "idle", "a partial folder stays idle");
+    closureReady = true;
+    emit("folder-owner");
+    const foreground = jobs.get("erc:live");
+    assert.equal(foreground?.phase, "rules", "the same pending check can start after paint once the closure is ready");
+    closureReady = false;
+    foreground.fn(() => true, {timeRemaining: () => 8});
+    assert.equal(jobs.get("erc:live")?.phase, "idle", "a queued pass returns to idle if its closure becomes incomplete");
+    assert.ok(!K.violations({source:"erc"}).some(v => v.text.includes("R100")));
+    closureReady = true;
+    drain();
+    assert.ok(K.violations({source:"erc"}).some(v => v.text.includes("R100")));
+    const existingCount = loaded.items.length;
+    loaded.items.push(...Array.from({length:1024}, (_, i) => ({id:"note-"+i, kind:"text", text:"Note", x:0, y:i})));
+    U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
+    assert.equal(jobs.get("erc:live")?.phase, "idle", "large projects stay on the sliced idle path");
+    loaded.items.splice(existingCount);
+    U.touch(project.value); U.sync(project.value); emit("change");
+    drain();
+
+    AtriumPower.efficient = () => true;
+    for (const f of powerFns) f({visible:true, efficient:true});
+    loaded.items[0].ref = "R101";
+    U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
+    assert.ok(!jobs.has("erc:live") && [...timers.values()].some(t => t.delay === 1500), "Efficiency retains its live ERC debounce");
+    timersOut();
+    assert.equal(jobs.get("erc:live")?.phase, "idle");
+    drain();
+    assert.ok(K.violations({source:"erc"}).some(v => v.text.includes("R101")));
+    AtriumPower.efficient = () => false;
+    for (const f of powerFns) f({visible:true, efficient:false});
+    panes.value = [sheet, board]; emit("panes"); drain();
 
     let closed = 0, completed = 0;
     K.scheduler.client({id:"owned-check", key:d => "owned:" + d.id, manual:true, docs:() => [], due:() => false,

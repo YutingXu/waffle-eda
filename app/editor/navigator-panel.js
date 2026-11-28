@@ -14,17 +14,19 @@
 //   AtriumNavigatorPanel.flatten(model, {query, expanded, collapsed}) -> visible rows
 globalThis.AtriumNavigatorPanel = (() => {
   const ROW = 22, OVERSCAN = 8;
+  const PART_ROWS = Symbol("Navigator component rows");
   const natural = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
   const lower = s => String(s ?? "").toLowerCase();
+  const isBus = t => globalThis.AtriumSchObjects?.isBus?.(t) ?? /\[\d+\.\.\d+\]$/.test(String(t || ""));
 
   // ------------------------------------------------------------------ model
   // Per-document rows (parts, ports, board nets), cached by item list and committed document version.
   function docRows(doc, defs) {
     const parts = [], ports = [], frames = [], boardNets = new Map(), buses = new Set();
-    const isBus = t => globalThis.AtriumSchObjects?.isBus?.(t) ?? /\[\d+\.\.\d+\]$/.test(String(t || ""));
     for (const i of doc.items) {
       if (i.kind === "part" && i.ref) {
-        parts.push({type:"part", id:i.id, docId:doc.id, label:i.ref, detail:(i.value || defs.get(i.def)?.name || "") , link:i.link || null});
+        const name = i.value || defs.get(i.def)?.name;
+        parts.push({type:"part", id:i.id, docId:doc.id, label:i.ref, detail:(name ? name + " · " : "") + doc.name, link:i.link || null});
         if (doc.kind === "pcb") {
           let pins = null;
           for (const [pin, net] of Object.entries(i.pinNets || {})) if (net) {
@@ -52,6 +54,9 @@ globalThis.AtriumNavigatorPanel = (() => {
     const otherFields = ({value, comment, ...fields}) => JSON.stringify(fields);
     return otherFields(before) === otherFields(current);
   }
+  function unlistedNetLabel(before, current) {
+    return before.kind === "netlabel" && current.kind === "netlabel" && !isBus(before.text) && !isBus(current.text);
+  }
   function model(project, defs, cache = new Map(), journal, schematicsReady = true) {
     const docs = project.documents.filter(d => d.kind === "schematic" || d.kind === "pcb");
     const schematic = docs.filter(d => d.kind === "schematic"), hierarchy = globalThis.AtriumHierarchy;
@@ -65,18 +70,22 @@ globalThis.AtriumNavigatorPanel = (() => {
       const version = journal?.documentVersions?.(d, project), prior = c?.version;
       // Bulk edits can touch sheets outside either pane. Rebuild if the journal
       // cannot confirm the cached rows cover the current document and library.
-      const structure = !c || c.doc !== d || c.defs !== defs || c.items !== d.items || c.length !== d.items.length;
+      const structure = !c || c.doc !== d || c.name !== d.name || c.defs !== defs || c.items !== d.items || c.length !== d.items.length;
       const metadata = journal && (!version || !prior || prior.seq < version.floor ||
         prior.outer !== version.outer || prior.library !== version.library || prior.project !== version.project);
       if (structure || metadata || prior?.items !== version?.items) {
         // A component's comment can change its row without changing any compiled pin or net.
         if (reuseNets && d.kind === "schematic" && (structure || metadata || !journal?.onlyRecordedItemUpdates?.(d, prior.seq, partTextOnly))) reuseNets = false;
-        c = {doc:d, defs, items:d.items, length:d.items.length, version, rows:docRows(d, defs)};
-        cache.set(d.id, c);
-      } else c.version = version;
+        // Net labels that do not name buses only affect the compiled nets.
+        if (structure || metadata || d.kind !== "schematic" || !journal?.onlyRecordedItemUpdates?.(d, prior.seq, unlistedNetLabel)) {
+          c = {doc:d, name:d.name, defs, items:d.items, length:d.items.length, rows:docRows(d, defs)};
+          cache.set(d.id, c);
+        }
+      }
+      c.version = version;
       per.set(d.id, c.rows);
     }
-    for (const k of [...cache.keys()]) if (!per.has(k) && k !== "#nets") cache.delete(k);
+    for (const k of [...cache.keys()]) if (!per.has(k) && k !== "#nets" && k !== PART_ROWS) cache.delete(k);
     // Sheets in hierarchy order, then boards.
     const sheets = [];
     let order = [];
@@ -86,10 +95,11 @@ globalThis.AtriumNavigatorPanel = (() => {
     for (const r of order) if (r.doc.kind !== "panel") sheets.push({type:"sheet", docId:r.doc.id, label:r.doc.name, indent:r.depth,
       detail:r.doc.kind === "pcb" ? "Board" : "Sheet" + (r.channels > 1 ? " ×" + r.channels : "")});
     const sheetName = new Map(docs.map(d => [d.id, d.name]));
-    const parts = [];
-    const schParts = schematic.flatMap(d => per.get(d.id).parts);
-    for (const p of schParts.length ? schParts : docs.filter(d => d.kind === "pcb").flatMap(d => per.get(d.id).parts)) parts.push({...p, detail:(p.detail ? p.detail + " · " : "") + sheetName.get(p.docId)});
-    parts.sort((a, b) => natural.compare(a.label, b.label));
+    const partDocs = schematic.some(d => per.get(d.id).parts.length) ? schematic : docs.filter(d => d.kind === "pcb");
+    const partInputs = partDocs.map(d => per.get(d.id).parts), cachedParts = cache.get(PART_ROWS);
+    const parts = cachedParts?.inputs.length === partInputs.length && partInputs.every((list, i) => list === cachedParts.inputs[i])
+      ? cachedParts.parts : partInputs.flat().sort((a, b) => natural.compare(a.label, b.label));
+    if (parts !== cachedParts?.parts) cache.set(PART_ROWS, {inputs:partInputs, parts});
     // Nets: compiled across sheets when there are schematics, else the board's nets.
     let nets = [];
     if (reuseNets) nets = memo.nets;
@@ -474,12 +484,13 @@ globalThis.AtriumNavigatorPanel = (() => {
     if (on) {compute(); refresh(); ui.scroller.focus({preventScroll:true}); host.info("Navigator: " + (current.parts.length) + " components, " + current.nets.length + " nets");}
     else {unfilteredRows = null; host.canvas()?.focus();}
   }
-  function scheduleRefresh() {
+  const canRefreshAfterFrame = () => globalThis.AtriumHierarchy?.canRefreshAfterFrame?.(host);
+  function scheduleRefresh(phase) {
     if (!panel || panel.hidden || !dirty || cancelRefresh) return;
     const run = () => {
       cancelRefresh = null;
       if (panel.hidden || !dirty) return;
-      if (host.drag?.()?.before) {scheduleRefresh(); return;}
+      if (host.drag?.()?.before || (phase === "rules" && !canRefreshAfterFrame())) {scheduleRefresh("idle"); return;}
       // The undo recorder may be queued separately. Certify this generation once
       // here so Navigator and the live check can share the compiled result.
       const journal = globalThis.AtriumUndoStore;
@@ -491,7 +502,8 @@ globalThis.AtriumNavigatorPanel = (() => {
       if (!projectLoad) action?.();
     };
     if (host.stageEdit) {
-      const task = host.stageEdit("idle", "navigator:model", current => {if (current()) run();});
+      phase ??= canRefreshAfterFrame() ? "rules" : "idle";
+      const task = host.stageEdit(phase, "navigator:model", current => {if (current()) run();});
       cancelRefresh = () => task?.cancel?.();
     } else {
       const timer = setTimeout(run, 0);

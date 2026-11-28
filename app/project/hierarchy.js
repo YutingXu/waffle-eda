@@ -167,6 +167,48 @@ globalThis.AtriumHierarchy = (() => {
     const entries = project.documents.some(d => d.kind === "schematic" && d.items.some(i => i.kind === "sheetsymbol" && i.entries?.length));
     return entries ? "hierarchical" : hasPorts(project) ? "flat" : "global";
   }
+  // Both consumers share the estimate. A folder reconciliation can change the
+  // graph without advancing the editor revision.
+  const liveSizes = new WeakMap();
+  function canRefreshAfterFrame(host) {
+    if (host.doc?.()?.kind !== "schematic" || globalThis.AtriumPower?.efficient?.() ||
+        host.panes?.().some(pane => host.docById?.(pane.docId)?.kind === "pcb")) return false;
+    const folder = host.folderProject?.();
+    if (folder && !folder.completeFor("schematic-connections")) return false;
+    const project = host.project(), defs = host.defs?.(), revision = host.revision?.(), journal = globalThis.AtriumUndoStore;
+    const key = [project, defs, revision, journal?.reconciledVersion?.()];
+    const prior = liveSizes.get(host);
+    if (revision != null && prior?.key.every((value, i) => value === key[i])) return prior.small;
+    const small = fitsLiveWork(project, defs);
+    if (revision != null) liveSizes.set(host, {key, small});
+    return small;
+  }
+  // Bound both local geometry and the expansion of a small number of sheet symbols.
+  function fitsLiveWork(project, defs) {
+    let remaining = 1024 - (project.library?.length || 0) - (project.rules?.list?.length || 0);
+    let children;
+    for (const doc of project.documents) {
+      remaining -= 1 + doc.items.length;
+      if (remaining < 0) return false;
+      if (doc.kind !== "schematic") continue;
+      for (const item of doc.items) {
+        if (item.kind === "bus" || item.kind === "busentry" || isBus(item.text)) return false;
+        if (item.kind === "part") remaining -= defs?.get(item.def)?.symbol?.pins?.length || 0;
+        else if (item.points) remaining -= Math.max(0, item.points.length - 2);
+        else if (item.kind === "sheetsymbol") {
+          if (item.sheet) {
+            children ??= new Set();
+            if (children.size === 16 || children.has(item.sheet) || repeatOf(item)) return false;
+            children.add(item.sheet);
+          }
+          remaining -= item.entries?.length || 0;
+          if (remaining >= 0 && item.entries?.some(e => isBus(e.name) || repeatEntry(e.name))) return false;
+        }
+        if (remaining < 0) return false;
+      }
+    }
+    return true;
+  }
   function allRuleObjects(scope) {
     if (!globalThis.AtriumDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
     // @ts-ignore Standalone CommonJS callers need just the scope record when a rule is present.
@@ -431,5 +473,5 @@ globalThis.AtriumHierarchy = (() => {
     }
     return out;
   }
-  return {SCOPES, local, instances, instancesCached, effectiveScope, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, sheetNets, tree, sourceType};
+  return {SCOPES, local, instances, instancesCached, effectiveScope, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, sheetNets, tree, sourceType};
 })();

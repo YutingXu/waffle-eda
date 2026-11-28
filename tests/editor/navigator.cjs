@@ -115,7 +115,8 @@ function sharedHierarchyWork() {
   const A=Atrium, N=AtriumNavigatorPanel, H=AtriumHierarchy, U=AtriumUndoStore, E=AtriumERC;
   const p=AtriumParts.example(), [main]=p.documents, child=A.sheet("schematic", "Child");
   const wire={kind:"wire", id:"child-wire", points:[[0,0],[12,0]]};
-  child.items.push(wire, {kind:"netlabel", id:"child-label", text:"TEST", x:0, y:0});
+  const label={kind:"netlabel", id:"child-label", text:"TEST", x:0, y:0};
+  child.items.push(wire, label);
   main.items.push(AtriumSchObjects.make("sheetsymbol", [55,0], {name:"Child", sheet:child.id}));
   p.documents.push(child);
   const defs=new Map(p.library.map(def=>[def.id,def])), navCache=new Map(), ercCache=new WeakMap();
@@ -142,6 +143,18 @@ function sharedHierarchyWork() {
     assert.notEqual(next.nets,first.nets);
     assert.deepEqual([segments,instances],[0,0],"Navigator reuses the new topology without rebuilding the untouched sheet");
     assert.equal(H.compileCached(p,{defs}),changed.hierarchy);
+    const rename = text => {
+      const before=U.mark(p);
+      label.text=text;U.checkpoint(history,future,before);U.record(p,{doc:child,items:[label]});
+      return N.model(p,defs,navCache,U);
+    };
+    const childRows=navCache.get(child.id).rows, renamed=rename("TEST_OUT");
+    assert.equal(renamed.parts,next.parts,"changing a net name reuses the sorted component rows");
+    assert.equal(navCache.get(child.id).rows,childRows,"renaming an ordinary net label leaves the document rows alone");
+    assert.deepEqual(renamed,N.model(p,defs),"net-label rename agrees with a fresh model");
+    assert.ok(N.flatten(renamed,{query:"TEST_OUT"}).some(row=>row.type==="net" && row.label==="TEST_OUT"));
+    assert.ok(rename("DATA[0..3]").buses.some(row=>row.name==="DATA[0..3]"),"typing a bus range adds a Navigator row");
+    assert.ok(!rename("DATA").buses.some(row=>row.name==="DATA[0..3]"),"removing the range clears the bus row");
   } finally {A.nearSegment=near;AtriumMultichannel.decorate=decorate;U.reset();}
 }
 sharedHierarchyWork();

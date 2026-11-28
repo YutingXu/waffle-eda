@@ -40,7 +40,7 @@
 //     yields scheduler.WAIT ends its slice early (polygon-pour.js: a pour solve without a worker).
 //   scheduler.plan(id?, o)   scheduler.cancel(id?)   scheduler.stats()
 //
-// Live ERC (§2.3 step 5): the schematic checks re-run at idle after a schematic edit through
+// Live ERC (§2.3 step 5): the schematic checks re-run after the edit frame through
 // AtriumERC.steps (sliced; each sheet's connectivity graph is cached by its journal version). Until
 // Compile reports a finding it shows at the hint tier (quiet violet, no red while wiring); a finding
 // the last Compile reported keeps its configured severity. Preferences › Design Checks › Live
@@ -699,6 +699,7 @@ globalThis.AtriumChecks = (() => {
   }
   function ercClient(h) {
     let loading = null, planned = null;
+    const foreground = () => G.AtriumHierarchy?.canRefreshAfterFrame?.(h);
     const ready = p => {
       const L=G.AtriumLazy;
       const needed=!G.AtriumProjectRules && L?.modules?.().includes("AtriumRules") ? "AtriumRules" : !G.AtriumERC?.steps ? "AtriumERC" :
@@ -708,7 +709,8 @@ globalThis.AtriumChecks = (() => {
         loading=L.need(needed).then(()=>{loading=null;scheduler.plan("erc",{now:true});},()=>{loading=null;});
       return false;
     };
-    scheduler.client({id: "erc", key: () => "erc:live", phase: () => "idle", efficiency: true,
+    scheduler.client({id: "erc", key: () => "erc:live", efficiency: true,
+      phase: () => foreground() ? "rules" : "idle",
       delay: () => efficient() ? 1500 : 0,
       enabled: () => liveOn(),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "schematic") ? [p] : []; },
@@ -727,7 +729,8 @@ globalThis.AtriumChecks = (() => {
         planned = {project:p, versions:v};
         return live.project !== p || v == null || v !== live.versions;
       },
-      *start(p) {
+      *start(p, slice) {
+        if (slice.phase === "rules" && !foreground()) yield scheduler.WAIT;
         while (h.drag?.()?.before) yield scheduler.WAIT;
         const E = G.AtriumERC, t0 = now(), store = U();
         if (store?.unrecorded?.()) store.sync?.(p);

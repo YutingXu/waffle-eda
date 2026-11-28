@@ -1656,7 +1656,7 @@ globalThis.AtriumUndoStore = (() => {
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
     hash: () => { sync(); return root ? nodeHash(root) : null; }, prime: () => prime(null),
-    unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, reconcile,
+    unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, reconciledVersion: () => diskEpoch, reconcile,
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
