@@ -89,6 +89,8 @@ async function checkColdFlags(browser) {
     });
     await page.goto(pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    // The demo opens in a leave-project transaction: a command dispatched before it lands is refused as stale.
+    await page.waitForFunction(() => AtriumNavHost.project().name === "Sensor interface");
     const feature = await page.evaluate(async()=>{
       await AtriumLazy.need("AtriumButter");
       const id = suffix => `butter.motion.${suffix}`;
