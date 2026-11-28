@@ -184,17 +184,22 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
    rounding, so the capitals could sit up to about a pixel off. A same-row caption is therefore trimmed to its
    cap height and padded back by the same amount on both sides: the box keeps its line-box size, and the row
    centres the caption's capitals exactly, in any font. Where text-box trimming is unavailable the row still
-   centres the line box. */
+   centres the line box.
+   Some label layouts stack only in a narrow window: Multichannel (schematic/multichannel.css), the theme fields
+   (editor/theme.css, editor/prefs.css), the sheet widget editor (notebook/sheet-widgets.css) and the Rules form
+   (checks/rules-editor.css). Their own stylesheets trim the caption only while it is beside its field. Centring
+   them stays here: in a one-column grid it moves nothing. */
 @supports (text-box: trim-both cap alphabetic) {
   :where(
     :is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) label:not(:where(
-      .lib-field,.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label
+      .lib-field,.fe-inline,.bsh-field,.sw-col,.collab-field,.wl-field,.dv-pick-side,.ext-dev-field,.ext-registry-field,.variants-field,.ui-tool-field:not(.ui-tool-bar *),.ar-layers label,.ar-area label,.library-editor label:not(.le-region > label),.calculation-dialog label,.notebook-image-grid label,.notebook-image-pages label,.nav-palette-forms label,.connection-card label,
+      .mc-dialog .mc-form label,.thp-field,.sw-field,.rules-form > .rules-field
     )):has(
       > span:first-child:not([aria-hidden=true],.icon) +
         :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure)
     ) > span:first-child,
     .work-row:has(> span:first-child + :is(select:not([multiple],[size]:not([size="1"])),input:not([type=checkbox],[type=radio]))) > span:first-child,
-    .work-form > label > span:first-child,
+    .work-form > label:not(:where(.mc-dialog .mc-form label)) > span:first-child,
     .work-form > label:not(:has(input,select,textarea,button)):has(+ :is(select:not([multiple],[size]:not([size="1"])),input:not([type=checkbox],[type=radio]))),
     #inspector label.field-row:has(> input:not([type=checkbox],[type=radio],[type=range],[type=color]),> .ui-field-measure) > span
   ) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}

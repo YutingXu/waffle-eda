@@ -266,6 +266,59 @@ async function surfaces(page, sample, profile) {
   await panelCell(page);
   await inspector.getByRole("combobox",{name:"Board in this cell"}).waitFor();
   await sample("Panel · selected board cell",inspector,["Board in this cell","Rotation of this cell"]);
+  await narrowSurfaces(page,sample);
+}
+
+// Label layouts that stack their captions above the field only in a narrow window. Same-row centring and its
+// cap-height trim stay with the wide layout, so in these windows every caption keeps its own line.
+async function narrowSurfaces(page, sample) {
+  const size = page.viewportSize();
+  const closeDialogs = () => page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close()));
+  try {
+    // Multichannel (schematic/multichannel.css) stacks its form at 620 px.
+    await page.setViewportSize({width:600,height:900});
+    await changeDocument(page,"schematic");
+    await openAction(page,"multichannel");
+    await sample("Narrow · Multichannel",page.locator("dialog.mc-dialog[open]"),[{control:"Channel naming",mode:"stacked"}]);
+    await closeDialogs();
+    // The Rules form (checks/rules-editor.css) stacks at 720 px.
+    await page.setViewportSize({width:700,height:900});
+    await changeDocument(page,"pcb");
+    await openAction(page,"rules");
+    const rules = page.locator("dialog.rules-editor[open]");
+    await rules.locator("[role=treeitem][aria-level='4']").first().click();
+    await sample("Narrow · Rules",rules,[{control:"Rule name",mode:"stacked"},{control:"Severity",mode:"stacked"}]);
+    await closeDialogs();
+    // The sheet widget editor (notebook/sheet-widgets.css) stacks at 420 px.
+    await page.setViewportSize({width:400,height:900});
+    await changeDocument(page,"schematic");
+    await page.evaluate(async () => {
+      const host = AtriumNavHost, editor = await AtriumLazy.need("AtriumSheetWidgetEditor");
+      AtriumPrefs.set("labs.notebook",true);
+      const widget = AtriumSheetWidgets.make("calculator",[12,20]);
+      host.edit(() => host.doc().items.push(widget),"Place calculator",[widget]);
+      host.select([widget.id],widget.id);
+      if (!editor.open(widget.id,host)) throw Error("The sheet widget editor did not open.");
+    });
+    await sample("Narrow · sheet widget editor",page.locator("dialog.sw-editor[open]"),[{control:"Calculator",mode:"stacked"}]);
+    await closeDialogs();
+    await page.evaluate(() => AtriumPrefs.set("labs.notebook",false));
+    // Preferences › Appearance following the system shows two theme fields, stacked in a window of 620 px or less.
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(async () => {
+      AtriumTheme.set({followSystem:true});
+      (await AtriumLazy.need("AtriumPrefs")).open("appearance");
+    });
+    const appearance = page.locator(".prf-dialog[open] .prf-page");
+    await appearance.locator("label.thp-field").first().waitFor();
+    await sample("Narrow · Preferences Appearance following the system",appearance,[
+      {control:"Preferred light theme",mode:"stacked"},{control:"Preferred dark theme",mode:"stacked"},
+    ]);
+  } finally {
+    await closeDialogs();
+    await page.evaluate(() => AtriumTheme.set({followSystem:false}));
+    await page.setViewportSize(size);
+  }
 }
 
 async function run(browser) {

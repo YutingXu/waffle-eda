@@ -222,3 +222,8 @@
   .prf-dialog {resize:none}
   .work-dialog .prf-nav button:not(.ui-search *) {min-block-size:var(--ctl-h-touch)}
 }
+/* A same-row Appearance caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md ›
+   Field text alignment). A window of 620 px or less stacks it above the control, where it keeps its line. */
+@supports (text-box: trim-both cap alphabetic) {
+  @container not (max-width:620px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) .prf-appearance label.thp-field > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
+}
