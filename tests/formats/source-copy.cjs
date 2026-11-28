@@ -294,6 +294,16 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     assert.throws(()=>prepare(persisted(flipped),bytes),/flipped to the other board side/);
   }
 
+  // Adding or removing a footprint is refused by name: its texts are indexed by WideStrings6, which has no reader.
+  {
+    const removed=clone(pristine),docR=removed.documents[0],k=docR.items.findIndex(i=>i.kind==="part"&&i.ref==="U1");
+    docR.items.splice(k,1);
+    assert.throws(()=>prepare(persisted(removed),bytes),/Footprint U1 was removed\. Its texts are named by index in WideStrings6/);
+    const added=clone(pristine),docA=added.documents[0],copy={...clone(docA.items.find(i=>i.kind==="part"&&i.ref==="U1")),id:"u1-copy",ref:"U9",x:30};
+    delete copy.sourceRecord;docA.items.push(copy);
+    assert.throws(()=>prepare(persisted(added),bytes),/new or unlinked footprint U9 \(placed or duplicated in Waffle\)/);
+  }
+
   // Routing: a new track or via is a copy of a free source record with the same other fields, appended to
   // its stream; a removed one leaves it, and the records after it move down. The stream's count follows.
   {

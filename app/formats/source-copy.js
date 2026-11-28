@@ -117,6 +117,7 @@ globalThis.AtriumSourceCopy = (() => {
       const id = review ? target.items[i].id : bindings.get(sourceKey(item)), after = targetItems.get(id);
       // Removed routing leaves the projection (no item is bound to its record); the board adapter removes it (pcb-patch.js routing).
       if (!after && !review && target.kind === "pcb" && /^(?:tracks6|arcs6|vias6)\/data#\d+$/.test(item.sourceRecord || "") && item.sourcePour == null) return [];
+      if (!after && !review && item.kind === "part") throw Error(footprintChange("removed",item));
       if (!after) throw Error("An Altium source object was added, removed, or has no unique retained record.");
       if (item.kind !== "part") return [{...item,id}];
       if (definitions.has(item.def) && definitions.get(item.def) !== after.def) throw Error("The source library binding changed.");
@@ -226,6 +227,7 @@ globalThis.AtriumSourceCopy = (() => {
       if (!key && additions && !Object.hasOwn(i,"schSource") && !Object.hasOwn(i,"sourceRecord") && appendable[doc.kind]?.has(i.kind)){
         additions.push(i);continue;
       }
+      if (!key && doc.kind==="pcb" && i.kind==="part") throw Error(footprintChange("added",i));
       if (!key) throw Error("The document contains a new or unlinked "+i.kind+". Added objects require KiCad or Waffle export.");
       if (result.has(key)) throw Error("Two objects claim the same Altium source record. The copy cannot be matched uniquely.");
       result.set(key,i);
@@ -233,6 +235,13 @@ globalThis.AtriumSourceCopy = (() => {
     return result;
   }
   const refs = defs => new Map(defs.map(d=>[d.id,d]));
+  // A footprint owns designator and comment texts. Adding or removing one adds or shifts Texts6 records, which
+  // LettersGeometry and WideStrings6 name by index; WideStrings6 has no reader here, so its entries cannot be
+  // shown to follow.
+  const footprintChange = (how,i) => (how==="added" ?
+    "The document contains a new or unlinked footprint "+(i.ref||i.id)+" (placed or duplicated in Waffle)." :
+    "Footprint "+(i.ref||i.id)+" was removed.")+
+    " Its texts are named by index in WideStrings6, whose layout is not known, so adding or removing a footprint cannot be written to this Altium source format yet. Use KiCad or Waffle export.";
   const describe = i => i.ref || (i.kind+" "+(i.sourceRecord || i.schSource?.record || i.id));
   function sourceFootprint(original,saved) {
     if(!original?.pads||!saved?.pads||original.pads.length!==saved.pads.length)return original;
