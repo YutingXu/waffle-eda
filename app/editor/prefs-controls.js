@@ -178,7 +178,6 @@ globalThis.AtriumPrefsControls = (() => {
       if (!event.isPrimary || event.pointerType === "touch" || event.button !== 0 || event.target.closest("button")) return;
       event.preventDefault();
       const {left,top,width,height} = dialog.getBoundingClientRect(), x = event.clientX, y = event.clientY, id = event.pointerId;
-      handle.setPointerCapture(id);
       const move = event => {
         if (event.pointerId !== id) return;
         const constrain = (value, space) => Math.round(Math.max(8, Math.min(space - 8, value)));
@@ -187,8 +186,7 @@ globalThis.AtriumPrefsControls = (() => {
         const safeTop = Math.max(8, (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0) + 8);
         dialog.style.setProperty("--prf-window-y", Math.max(safeTop, constrain(top + event.clientY - y, innerHeight - height)) + "px");
       };
-      handle.addEventListener("pointermove", move);
-      handle.addEventListener("lostpointercapture", () => handle.removeEventListener("pointermove", move), {once:true});
+      globalThis.AtriumPointerDrag.follow(handle, event, {move});
     });
     globalThis.addEventListener("resize", center);
   }

@@ -91,6 +91,9 @@ function assertNewInstance(copy, source) {
   check(place(project, board, block, [40, 40]), "B1/GND");
   check(place(project, board, block, [60, 60]), "B2/GND");
   assert.equal(new Set(board.items.map(item => item.id)).size, board.items.length);
+  // The older block's definition is an earlier import's, without the library identity ("Test:R") the
+  // KiCad import now keeps: it is still the board's own footprint.
+  assert.equal(defsOf(project).get(part.def).source?.entry, "Test:R");
   assert.equal(project.library.length, 1);
   assert.deepEqual(originals.map(item => sourceValue(project, item)), before);
 
@@ -103,6 +106,30 @@ function assertNewInstance(copy, source) {
   const restored = paste(project, board, originals, [part.x, part.y], true);
   assert.deepEqual(restored, originals);
   assert.deepEqual(restored.map(item => sourceValue(project, item)), before);
+  A.validate(project);
+}
+
+// Descriptive fields (source, description, keywords) match when one side lacks them; two definitions
+// that both have one and differ stay two.
+{
+  const project = importedProject(AtriumKiCadImport.readBoard("Described.kicad_pcb", `(kicad_pcb (version 20240108)
+    (footprint "Test:D" (layer "F.Cu") (at 5 5) (uuid "d0000000-0000-4000-8000-000000000001") (descr "Alpha") (tags "first")
+      (property "Reference" "D1") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))))`));
+  const [board] = project.documents, own = project.library[0];
+  assert.deepEqual([own.description, own.parameters?.Keywords, own.source?.entry], ["Alpha", "first", "Test:D"]);
+  const blockOf = changes => {
+    const def = {...A.clone(own), id:"footprint-1", ...changes};
+    for (const [k, v] of Object.entries(changes)) if (v === undefined) delete def[k];
+    return B.validate({format:"atrium-block", version:1, name:"D", size:[2, 2], library:[def],
+      items:[{id:"item-1", kind:"part", def:"footprint-1", ref:"D1", value:"", x:5, y:5, angle:0, layer:"Top", pinNets:{}}]});
+  };
+  const placedDef = block => place(project, board, block, [20, 20])[0].def;
+  assert.equal(placedDef(blockOf({description:undefined, parameters:undefined, source:undefined})), own.id, "an older block without them reuses the board's");
+  assert.equal(project.library.length, 1);
+  assert.notEqual(placedDef(blockOf({description:"Beta"})), own.id, "a different description is another definition");
+  assert.equal(project.library.length, 2);
+  assert.notEqual(placedDef(blockOf({parameters:{Keywords:"second"}})), own.id, "different keywords too");
+  assert.equal(project.library.length, 3);
   A.validate(project);
 }
 

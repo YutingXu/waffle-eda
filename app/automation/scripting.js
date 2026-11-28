@@ -260,11 +260,10 @@ return parts.length + " rows";`}
     }
     // Drag the top edge to resize.
     sash.addEventListener("pointerdown", e => {
-      e.preventDefault(); sash.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
       const y0 = e.clientY, h0 = root.offsetHeight;
-      const move = ev => { root.style.height = Math.max(140, Math.min(globalThis.innerHeight * .85, h0 + y0 - ev.clientY)) + "px"; };
-      const up = () => { sash.removeEventListener("pointermove", move); sash.removeEventListener("pointerup", up); ls.set(HEIGHT, root.offsetHeight); };
-      sash.addEventListener("pointermove", move); sash.addEventListener("pointerup", up);
+      globalThis.AtriumPointerDrag.follow(sash, e, {move: ev => { root.style.height = Math.max(140, Math.min(globalThis.innerHeight * .85, h0 + y0 - ev.clientY)) + "px"; },
+        end: () => ls.set(HEIGHT, root.offsetHeight)});
     });
     sash.addEventListener("keydown", e => {
       const step = e.key === "ArrowUp" ? 20 : e.key === "ArrowDown" ? -20 : 0;

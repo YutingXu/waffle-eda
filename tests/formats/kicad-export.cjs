@@ -54,6 +54,30 @@ const csv=K.exportBOM(synthetic,b).content;assert.ok(csv.includes('"R""1","10k",
   const negative=bom("-5");assert.ok(negative.includes('"-5"')&&!negative.includes("'-5"),"negative numbers are written as they are");
   assert.ok(bom("=1+1").includes(`"'=1+1"`),"formulas are still guarded");
 }
+{ // A stored fill too large for the curve engine to follow its arcs (resolved-geometry-curves.js MAX_POINTS) is still
+  // saved: that ring keeps its stored vertices, and the report names the pour. Never a dropped fill.
+  require("../../app/pcb/resolved-geometry-curves.js");require("../../app/pcb/pcb-pours.js");
+  const p=A.project("Notched",AtriumParts.catalogue),d=p.documents[1],N=500,R=1,S=10,ring=[],arcs=[];
+  d.outline=[[-1,-2],[2*N+1,-2],[2*N+1,8],[-1,8],[-1,-2]];
+  // N semicircular notches of radius 1 along y=0, each stored as S chords over a true-arc run.
+  for(let k=0;k<N;k++){
+    for(let j=0;j<S;j++){const t=Math.PI*j/S;ring.push([2*k+1-R*Math.cos(t),R*Math.sin(t)]);}
+    arcs.push(0,S*k,S*k+S,2*k+1,0);
+  }
+  ring.push([2*N,0],[2*N,5],[0,5]);
+  d.items=[{id:"notched",kind:"polygon",name:"Notched plane",layer:"Top",net:"GND",points:[[0,0],[2*N,0],[2*N,5],[0,5]]}];
+  d.pcbDrawing={pours:[AtriumPCBPours.region([ring],"Top","GND",{polygon:"notched",arcs})]};
+  AtriumPCBPours.storeSignature(d,new Map(p.library.map(x=>[x.id,x])),p);
+  const edges=AtriumPCBPours.contourEdges(d.pcbDrawing.pours[0])[0];
+  assert.equal(edges.filter(e=>e.kind==="arc").length,N);
+  assert.throws(()=>AtriumGeometryCurves.project(edges,.0005),/budget/,"the ring is over the curve engine's point limit");
+  const out=K.exportBoard(p,d),zone=items(parse(out.content),"zone").find(z=>one(z,"name")?.[1]==="Notched plane"),fill=one(zone,"filled_polygon");
+  assert.ok(fill,"the fill is written");
+  assert.equal(items(one(fill,"pts"),"xy").length,ring.length,"from its stored vertices");
+  assert.ok(out.diagnostics.some(s=>/arcs of pour Notched plane were saved as the chords/.test(s)),out.diagnostics.join(" | "));
+  assert.ok(!out.diagnostics.some(s=>/could not be read/.test(s)));
+  console.log("PASS a pour fill over the curve engine's point limit is saved from its stored vertices, and named in the report");
+}
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"atrium-kicad-"));
 try{
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");

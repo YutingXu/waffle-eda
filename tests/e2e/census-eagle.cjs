@@ -160,6 +160,22 @@ function boardFacts(ctx, e) {
   const root = rootOf(e.node), key = "board\0" + e.file;
   if (ctx.cache.has(key)) return ctx.cache.get(key);
   const brd = kid(kid(kid(root, "eagle"), "drawing"), "board");
+  const packages = new Map();
+  for (const lib of kids(kid(brd, "libraries"), "library")) for (const p of kids(kid(lib, "packages"), "package")) packages.set(lib.attrs.name + "\0" + p.attrs.name, p);
+  const placements = new Map();
+  for (const el of kids(kid(brd, "elements"), "element")) {
+    const k = el.attrs.library + "\0" + el.attrs.package;
+    if (!placements.has(k)) placements.set(k, []);
+    placements.get(k).push(el);
+  }
+  const signals = kids(kid(brd, "signals"), "signal");
+  const facts = {brd, ...boardRules(brd), packages, placements, signals};
+  ctx.cache.set(key, facts);
+  return facts;
+}
+// A board's copper layer names and the design rules Eagle applies to every pad and via (also read by
+// eagle-oracle.cjs, the edit flow's reader of saved boards).
+function boardRules(brd) {
   const dr = {};
   for (const p of kids(kid(brd, "designrules"), "param")) dr[p.attrs.name] = p.attrs.value;
   // Copper stack order: the layer setup when it names the layers, else the copper layers in use.
@@ -175,20 +191,11 @@ function boardFacts(ctx, e) {
   // Restring and elongation, as Eagle applies them (DRC Restring and Shapes tabs).
   const ratio = (k, d) => { const v = parseFloat(dr[k]); return Number.isFinite(v) ? v : d; };
   const len = (k, d) => { const v = mm(dr[k]); return Number.isFinite(v) ? v : d; };
-  const ring = (drill, k) => Math.min(len("rlMax" + k, .508), Math.max(len("rlMin" + k, .254), drill * ratio("rv" + k, .25)));
+  // Restring defaults when the board names no rule (unverified against Eagle; shared by the importer's own defaults,
+  // so a wrong default here is invisible to every check): 25 %, at least 10 mil for pads, 8 mil for vias, at most 20 mil.
+  const ring = (drill, k) => Math.min(len("rlMax" + k, .508), Math.max(len("rlMin" + k, k.startsWith("Via") ? .2032 : .254), drill * ratio("rv" + k, .25)));
   const elongation = {long: ratio("psElongationLong", 100), offset: ratio("psElongationOffset", 100)};
-  const packages = new Map();
-  for (const lib of kids(kid(brd, "libraries"), "library")) for (const p of kids(kid(lib, "packages"), "package")) packages.set(lib.attrs.name + "\0" + p.attrs.name, p);
-  const placements = new Map();
-  for (const el of kids(kid(brd, "elements"), "element")) {
-    const k = el.attrs.library + "\0" + el.attrs.package;
-    if (!placements.has(k)) placements.set(k, []);
-    placements.get(k).push(el);
-  }
-  const signals = kids(kid(brd, "signals"), "signal");
-  const facts = {brd, dr, copper, ring, elongation, packages, placements, signals};
-  ctx.cache.set(key, facts);
-  return facts;
+  return {dr, copper, inner, ring, elongation};
 }
 const rootOf = el => { while (el.parent) el = el.parent; return el; };
 const SWAP = {1: 16, 21: 22, 25: 26, 27: 28, 29: 30, 31: 32, 35: 36, 39: 40, 41: 42, 51: 52};
@@ -213,7 +220,8 @@ function layerHeld(facts, l, it, mirror = false) {
     const side = el === 41 ? "Top" : "Bottom";
     return it.keepout && it.layer === side ? HELD : lost("restrict layer " + l + " keeps copper off " + side + " only; the model has " + fmt(it.layer) + (it.keepout ? " keepout" : ""));
   }
-  if (el === 43) return it.keepout && Number.isFinite(it.keepoutRestrictions) ? HELD : lost("vRestrict keeps out vias only; the model has " + fmt(it.layer));
+  // vRestrict keeps vias off every layer: an all-layer keep-out that restricts vias (model.js keepoutBits.via) and nothing else.
+  if (el === 43) return (it.keepout || it.layer === "Keepout") && it.keepoutRestrictions === 1 ? HELD : lost("vRestrict keeps out vias only; the model has " + fmt(it.layer) + " restricting " + fmt(it.keepoutRestrictions ?? "everything"));
   const role = layerRole(el);
   if (!role) return lost("Eagle layer " + l + " has no counterpart; the model has " + fmt(it.layer));
   return role.is(it.layer) ? HELD : lost("on " + fmt(it.layer) + ", source layer " + l + " is " + role.name);
@@ -224,7 +232,7 @@ function layerHeld(facts, l, it, mirror = false) {
 function elementPlacement(ctx, elNode) {
   const facts = boardFacts(ctx, elNode.entry), part = ctx.byFile.get(elNode.entry.file).parts.get(elNode.attrs.name)?.[0]?.item;
   const r = rot(elNode.attrs.rot), at = [n(elNode.attrs.x), n(elNode.attrs.y)];
-  return {facts, part, def: part && ctx.defs.get(part.def), r, at, world: p => W(eaglePlace(at, r, p)), model: q => placeW(part, q)};
+  return {facts, part, def: part && ctx.defs.get(part.def), r, at, elNode, world: p => W(eaglePlace(at, r, p)), model: q => placeW(part, q)};
 }
 // A package child is checked where its first element places it.
 function packageHost(ctx, e) {
@@ -329,7 +337,8 @@ const capStyle = (v, it) => v === "round" || it?.cap === v ? HELD : lost("flat l
 // With the drawing setting alwaysvectorfont, Eagle draws and plots every text in its vector font.
 const vectorAlways = e => kids(kid(kid(kid(rootOf(e.node), "eagle"), "drawing"), "settings"), "setting").some(s => s.attrs.alwaysvectorfont === "yes");
 const fontOf = (e, v = e.fields.font) => vectorAlways(e) ? "vector" : v || "proportional";
-function textFields(get) {
+// board: a mirrored board text turns the other way in Waffle (see textTurn).
+function textFields(get, board = false) {
   return {
     "#text": (v, e, ctx, t) => { const it = get(t); return it ? same(v, it.text, "text") : lost("text not found"); },
     size: (v, e, ctx, t) => { const it = get(t); return it ? sameMm(v, it.size, "size") : lost("no text size in the model"); },
@@ -346,7 +355,7 @@ function textFields(get) {
       const it = get(t), r = rot(v);
       if (!it) return lost("text not found");
       const errs = [];
-      if (angleDiff(it.angle || 0, -r.angle) > .01) errs.push("angle " + fmt(it.angle || 0) + " for " + v);
+      if (angleDiff(it.angle || 0, board && r.mirror ? r.angle : -r.angle) > .01) errs.push("angle " + fmt(it.angle || 0) + " for " + v);
       const mirrored = typeof it.mirrored === "boolean" ? it.mirrored : /^Bottom/.test(it.layer || "");
       if (mirrored !== r.mirror) errs.push(r.mirror ? "not mirrored" : "mirrored");
       if (r.spin && it.upright !== false) errs.push("spin (no upright turn) is not kept");
@@ -354,6 +363,16 @@ function textFields(get) {
     }
   };
 }
+
+// Import Report wording that names a dropped or approximated property (a reason on the element's own
+// row, or a note for the file).
+const TOLD = {
+  library: /library names, URNs, versions, local-modification flags and 3D package links are not kept/,
+  font: /fonts are drawn in the vector font/, style: /line styles are drawn solid/, cap: /line ends are drawn round/,
+  pen: /pen width is not applied/, thermals: /thermals=no\) are not kept/, route: /route=any|route tags are not kept/,
+  field: /name and value text style/, ratio: /stroke ratio is not kept/, align: /alignment is not kept/, rot: /rotation is not kept/
+};
+const LIB_TOLD = Object.fromEntries(["name", "urn", "library_version", "locally_modified", "library", "library_urn", "package3d_urn"].map(k => [k, TOLD.library]));
 
 // ------------------------------------------------------------ the table
 // rule: {find(e, ctx) -> model target | null | {missing}, fields: {name: (value, e, ctx, target) -> result},
@@ -413,10 +432,10 @@ const plainBoard = kind => ({
     orphans: (v, e, ctx, t) => t?.kind === "polygon" ? (t.removeDeadCopper === !yes(v) ? HELD : lost("removeDeadCopper " + t.removeDeadCopper)) : lost("no pour to hold orphans"),
     rank: (v, e, ctx, t) => t?.kind === "polygon" ? (t.pourIndex === +v ? HELD : lost("pourIndex " + t.pourIndex + ", source " + v)) : lost("no pour to hold rank"),
     spacing: (v, e, ctx, t) => t?.kind === "polygon" && close(t.hatchPitch, n(v)) ? HELD : lost("hatch spacing " + v + "; the model pitch is " + fmt(t?.hatchPitch)),
-    ...textFields(t => t)
+    ...textFields(t => t, true)
   },
   told: {curve: /Curves were converted/, rot: /rectangle rotation was omitted/, x1: /rectangle rotation was omitted/, y1: /rectangle rotation was omitted/,
-    x2: /rectangle rotation was omitted/, y2: /rectangle rotation was omitted/}
+    x2: /rectangle rotation was omitted/, y2: /rectangle rotation was omitted/, font: TOLD.font, style: TOLD.style, cap: TOLD.cap, width: TOLD.pen}
 });
 for (const k of ["wire", "circle", "rectangle", "polygon", "hole", "text", "dimension", "frame"]) rule(["board/plain/" + k], plainBoard(k));
 // Unsupported layer notes name a layer; they count for that layer's objects only.
@@ -433,11 +452,13 @@ const libField = (what) => (v, e, ctx) => {
   const hit = ctx.model.library.some(d => [d.library, d.sourceLibrary, d.source?.library, d.urn, d.libraryVersion].includes(v));
   return hit ? HELD : lost(what + " " + fmt(v) + " is not recorded on any definition");
 };
-rule([BRD_LIB, SCH_LIB], {find: (e, ctx) => ctx.model.library.length ? ctx.model.library : null, fields: {name: libField("library name"), urn: libField("library URN")}});
+rule([BRD_LIB, SCH_LIB], {find: (e, ctx) => ctx.model.library.length ? ctx.model.library : null, fields: {name: libField("library name"), urn: libField("library URN")},
+  told: {name: TOLD.library, urn: TOLD.library}});
 rule([PKG], {
   find: (e, ctx) => ctx.model.library.find(d => d.footprint?.name === e.fields.name) || null,
   fields: {name: (v, e, ctx, t) => t ? HELD : lost("no footprint named " + v), urn: libField("package URN"), library_version: libField("library version"),
-    locally_modified: (v, e, ctx, t) => t?.locallyModified === yes(v) ? HELD : lost("locally modified flag is not recorded")}
+    locally_modified: (v, e, ctx, t) => t?.locallyModified === yes(v) ? HELD : lost("locally modified flag is not recorded")},
+  told: {urn: TOLD.library, library_version: TOLD.library, locally_modified: TOLD.library}
 });
 rule([BRD_LIB + "/packages3d/package3d", BRD_LIB + "/packages3d/package3d/packageinstances/packageinstance"], {
   find: (e, ctx) => ctx.model.library.find(d => d.footprint?.bodyModels?.length) || null,
@@ -451,6 +472,14 @@ function padExpect(facts, a, smd) {
   const shape = a.shape || "round", long = shape === "long" || shape === "offset";
   const grow = d0 => long ? d0 * (1 + facts.elongation[shape] / 100) : d0;
   return {w: grow(top), h: top, bottom: {w: grow(bottom), h: bottom}, drill};
+}
+// A package text's Waffle angle. The element turns the text by its angle and then mirrors it (as
+// eaglePlace does a point); mirroring a text keeps its rotation value and toggles its M flag. Waffle
+// draws a text turned by -r, a mirrored one by +r (its glyphs are reflected before it turns).
+function textTurn(pl, a) {
+  const r = rot(a.rot), e = pl.r;
+  if (!e.mirror) return r.mirror ? r.angle - e.angle : -(e.angle + r.angle);
+  return r.mirror ? e.angle - r.angle : e.angle + r.angle;
 }
 function padTurn(pl, a) {
   // The pad's long axis in Eagle's world, then in Waffle's (Y down: the angle changes sign).
@@ -470,8 +499,8 @@ const padFields = smd => ({
     const fits = close(p.w, want.w) && close(p.h, want.h) && (straight || close(p.w, p.h)) || close(p.w, want.h) && close(p.h, want.w) && across;
     if (!fits) return lost("pad " + fmt(p.w) + " x " + fmt(p.h) + " at " + fmt(have) + " deg; Eagle makes " + fmt(want.w) + " x " + fmt(want.h) + " at " + fmt(turnW) + " deg");
     if (!smd && k === "diameter" && !(close(want.bottom.w, want.w) && close(want.bottom.h, want.h))) {
-      const b = p.padStack?.Bottom || p.padStack?.bottom;
-      if (!(b && close(b.w, want.bottom.w) && close(b.h, want.bottom.h))) return lost("bottom land " + fmt(want.bottom.w) + " x " + fmt(want.bottom.h) + " (bottom restring); the model has one land size");
+      const b = p.stackMode && p.stackMode !== "simple" ? p.padStack?.Bottom : null;
+      if (!(b && close(b.w, want.bottom.w) && close(b.h, want.bottom.h))) return lost("bottom land " + fmt(want.bottom.w) + " x " + fmt(want.bottom.h) + " (bottom restring); the model has " + (b ? fmt(b.w) + " x " + fmt(b.h) : "one land size"));
     }
     return HELD;
   }])),
@@ -513,8 +542,8 @@ const padFields = smd => ({
     return !yes(v) || !(ps > 0) ? HELD : lost("first-pad shape rule psFirst " + ps + " is not applied");
   }
 });
-rule([PKG + "/smd"], {find: (e, ctx) => packageTarget(ctx, e), fields: padFields(true), told: {roundness: /Roundness mapped/}});
-rule([PKG + "/pad"], {find: (e, ctx) => packageTarget(ctx, e), fields: padFields(false), told: (e, name) => name === "shape" && e.fields.shape === "offset" ? /Offset pad/ : null});
+rule([PKG + "/smd"], {find: (e, ctx) => packageTarget(ctx, e), fields: padFields(true), told: {roundness: /Roundness mapped/, thermals: TOLD.thermals}});
+rule([PKG + "/pad"], {find: (e, ctx) => packageTarget(ctx, e), fields: padFields(false), told: (e, name) => name === "shape" && e.fields.shape === "offset" ? /Offset pad/ : name === "thermals" ? TOLD.thermals : null});
 rule([PKG + "/hole"], {find: (e, ctx) => packageTarget(ctx, e), fields: {
   x: (v, e, ctx, t) => t?.hit ? HELD : lost(t?.missing), y: (v, e, ctx, t) => t?.hit ? HELD : lost(t?.missing),
   drill: (v, e, ctx, t) => t?.hit ? (close(t.hit.drill, n(v)) ? HELD : lost("drill " + fmt(t.hit.drill))) : lost(t?.missing)}});
@@ -544,29 +573,47 @@ const pkgShape = {
       if (!t?.hit) return lost(t?.missing || "not found");
       if (e.node.name === "rectangle") return corners(t.hit);
       if (t.hit.field) return lost("the " + t.hit.field + " placeholder's rotation is not kept");
-      return angleDiff((t.hit.angle || 0) + (t.pl.part.angle || 0), padTurn(t.pl, e.fields)) < .01 ? HELD : lost("text angle " + fmt((t.hit.angle || 0) + (t.pl.part.angle || 0)));
+      return angleDiff((t.hit.angle || 0) + (t.pl.part.angle || 0), textTurn(t.pl, e.fields)) < .01 ? HELD : lost("text angle " + fmt((t.hit.angle || 0) + (t.pl.part.angle || 0)) + ", Eagle " + fmt(textTurn(t.pl, e.fields)));
     },
     ...textFields(t => t?.hit?.field ? null : t?.hit),
     "#text": (v, e, ctx, t) => t?.hit?.field ? HELD : t?.hit ? same(v, t.hit.text, "text") : lost(t?.missing || "text not found")
   },
-  told: {curve: /Curves were converted/, ...Object.fromEntries(["rot", "x1", "y1", "x2", "y2"].map(k => [k, /rectangle rotation was omitted/]))}
+  told: {curve: /Curves were converted/, ...Object.fromEntries(["rot", "x1", "y1", "x2", "y2"].map(k => [k, /rectangle rotation was omitted/])), font: TOLD.font, style: TOLD.style, cap: TOLD.cap}
 };
 for (const k of ["wire", "circle", "rectangle", "polygon", "text", "dimension", "frame"]) rule([PKG + "/" + k], pkgShape);
 // >NAME and >VALUE in a package place the designator; its font and size are the part's label.
+// A smashed element draws its own NAME and VALUE attributes instead (element/attribute below).
 const placeholder = pkgShape.fields;
-for (const k of ["size", "ratio", "font", "align"]) {
+for (const k of ["size", "ratio", "font", "align", "rot", "layer"]) {
   const plain = placeholder[k];
-  placeholder[k] = (v, e, ctx, t) => t?.hit?.field ? labelField(k, v, e, t.pl.part, t.hit.field) : plain(v, e, ctx, t);
+  placeholder[k] = (v, e, ctx, t) => {
+    if (!t?.hit?.field) return plain(v, e, ctx, t);
+    // The first element that draws this placeholder (one that does not smash the field).
+    const els = t.pl.facts.placements.get(up(e.node, "library").attrs.name + "\0" + up(e.node, "package").attrs.name) || [];
+    const pl = [t.pl, ...els.map(el => elementPlacement(ctx, el))].find(p => p.part && !smashedField(p, t.hit.field));
+    return pl ? labelField(k, v, e, pl, t.hit.field) : outside("every element that places this package draws its own " + (t.hit.field === "ref" ? "NAME" : "VALUE") + " attribute");
+  };
 }
-function labelField(k, v, e, part, field) {
-  const lab = (part.boardLabels || []).find(l => l.field === field);
+const smashedField = (pl, field) => kids(pl.elNode, "attribute").some(a => a.attrs.name === (field === "ref" ? "NAME" : "VALUE") && a.attrs.x != null);
+const justifyOf = v => v === "center-left" ? "middle-left" : v === "center-right" ? "middle-right" : v || "bottom-left";
+const labelJustify = lab => lab.justify || "bottom-left";
+function labelField(k, v, e, pl, field) {
+  const part = pl.part, lab = [...(part.boardLabels || []), ...(part.hiddenBoardLabels || [])].find(l => l.field === field);
   // Without a font of its own the label draws in Waffle's stroke font, which is Eagle's vector font.
   if (k === "font" && !lab?.font) return fontOf(e, v) === "vector" ? HELD : lost(fontOf(e, v) + " font");
   if (!lab) return lost("the " + field + " label's " + k + " is not kept (no board label)");
   if (k === "size") return sameMm(v, lab.size, field + " label size");
-  if (k === "ratio") return close(lab.width, n(e.fields.size) * n(v) / 100) ? HELD : lost(field + " label stroke " + fmt(lab.width));
+  if (k === "ratio") return fontOf(e) !== "vector" || close(lab.width, n(e.fields.size, 1.27) * n(v) / 100) ? HELD : lost(field + " label stroke " + fmt(lab.width));
   if (k === "font") return fontOf(e, v) === "vector" ? HELD : lost(fontOf(e, v) + " font");
-  if (k === "align") return lab.justify === v ? HELD : lost("anchor " + fmt(lab.justify));
+  if (k === "align") return labelJustify(lab) === justifyOf(v) ? HELD : lost("anchor " + fmt(labelJustify(lab)));
+  if (k === "rot") {
+    const r = rot(v), errs = [];
+    if (angleDiff((part.angle || 0) + lab.angle, textTurn(pl, e.fields)) > .01) errs.push("angle " + fmt((part.angle || 0) + lab.angle) + ", Eagle " + fmt(textTurn(pl, e.fields)));
+    if (!!lab.mirrored !== (r.mirror !== pl.r.mirror)) errs.push(lab.mirrored ? "mirrored" : "not mirrored");
+    if ((r.spin || pl.r.spin) === (lab.upright !== false)) errs.push("spin (no upright turn) is " + (r.spin || pl.r.spin ? "not kept" : "set"));
+    return errs.length ? lost(errs.join("; ")) : HELD;
+  }
+  if (k === "layer") return layerHeld(pl.facts, +v, lab, pl.r.mirror);
   return lost(k);
 }
 rule([PKG + "/polygon/vertex"], vertexRule((ctx, pe) => pe && packageTarget(ctx, pe)?.hit));
@@ -605,8 +652,12 @@ rule(["board/classes/class"], {
   fields: {
     number: () => outside("an index linking signals to their class; membership is checked through signal.class"),
     name: (v, e, ctx) => {
-      const nc = ctx.model.rules?.netClasses || ctx.byFile.get(e.file).pcb?.rules?.netClasses || ctx.model.netClasses;
-      return nc && Object.hasOwn(nc, v) ? HELD : lost("net class name " + fmt(v) + " is not in the model (rules are scoped to net names)");
+      if (e.fields.number === "0") return outside("class 0 is Eagle's default class, which the board's default rules hold; its name only labels those defaults");
+      // A net class is a signal tag (signals.js) that each of the class's nets carries.
+      const S = ctx.model.signals, nets = classNets(ctx, e, e.fields.number);
+      if (!(S?.tags || []).some(t => t.name === v)) return lost("net class name " + fmt(v) + " is not in the model (rules are scoped to net names)");
+      const missing = nets.filter(net => !(S.nets?.[net]?.tags || []).includes(v));
+      return missing.length ? lost("net class " + fmt(v) + " is not on " + missing.join(", ")) : HELD;
     },
     width: (v, e, ctx) => n(v) > 0 ? classRule(ctx, e, "width", n(v), r => r.min) : HELD,
     drill: (v, e, ctx) => n(v) > 0 ? classRule(ctx, e, "viaStyle", n(v), r => r.holeMin) : HELD
@@ -627,7 +678,8 @@ rule(["board/classes/class/clearance"], {
       const near = ctx.rules.filter(r => r.type === "clearance" && close(r.gap, gap)).map(r => (r.scope?.source || "") + " / " + (r.scope2?.source || ""));
       return lost("clearance " + fmt(gap) + " between class " + a + " and class " + b + (near.length ? "; the model applies it to " + near.join(" | ") : "; no such rule"));
     }
-  }
+  },
+  told: {value: /class clearance applies between the class's nets and every object/}
 });
 // Design rules: each <param> is a field of <designrules>.
 const DR_MD = ["mdWireWire", "mdWirePad", "mdWireVia", "mdPadPad", "mdPadVia", "mdViaVia", "mdSmdPad", "mdSmdVia", "mdSmdSmd"];
@@ -644,7 +696,7 @@ rule(["board/designrules"], {
     mlMinStopFrame: (v, e, ctx) => ctx.rules.some(r => r.type === "solderMask" && r.origin?.kind !== "default" && close(r.expansion, n(v))) ? HELD : lost("solder-mask expansion " + fmt(n(v)) + " mm; the model has the default " + fmt(ctx.rules.find(r => r.type === "solderMask")?.expansion)),
     mlMinCreamFrame: (v, e, ctx) => ctx.rules.some(r => r.type === "pasteMask" && r.origin?.kind !== "default" && close(-r.expansion, n(v))) ? HELD : lost("paste reduction " + fmt(n(v)) + " mm; the model has the default " + fmt(ctx.rules.find(r => r.type === "pasteMask")?.expansion))
   },
-  told: (e, name) => /^md(Wire|Pad|Via|Smd)/.test(name) ? /Pair-specific/ : /^r[vl]/.test(name) ? /rule itself was not retained/ : name === "layerSetup" ? /layer setup/i : null
+  told: (e, name) => /^md(Wire|Pad|Via|Smd)/.test(name) ? /Pair-specific/ : /^r[vl]/.test(name) ? /rule itself was not retained/ : name === "layerSetup" ? /layer setup/i : name === "name" ? /design rule set name .* is not kept/ : null
 });
 rule(["board/autorouter/pass"], {find: () => null});
 
@@ -671,12 +723,14 @@ rule(["board/elements/element"], {
     locked: (v, e, ctx, t) => t && !!t.locked === yes(v) ? HELD : lost("locked " + v + "; the model part is " + (t?.locked ? "locked" : "not locked")),
     populate: (v, e, ctx, t) => t && !!t.dnp === (v === "no") ? HELD : lost("populate " + v + "; the model part is " + (t?.dnp ? "do-not-populate" : "populated")),
     smashed: (v, e, ctx, t) => !yes(v) || t?.refAt || t?.boardLabels?.length ? HELD : lost("smashed labels have no separate position")
-  }
+  },
+  told: {library: TOLD.library, library_urn: TOLD.library, package3d_urn: TOLD.library}
 });
 // Element attributes: NAME and VALUE place the designator and value; others are the part's properties.
 rule(["board/elements/element/attribute"], {
   find: (e, ctx) => ctx.byFile.get(e.file).parts.get(e.node.parent.attrs.name)?.[0]?.item || null,
-  fields: attributeFields("board")
+  fields: attributeFields("board"),
+  told: {display: /shows the value only/, font: TOLD.font}
 });
 function attributeFields(where) {
   const role = e => e.fields.name === "NAME" ? "ref" : e.fields.name === "VALUE" ? "value" : null;
@@ -687,7 +741,7 @@ function attributeFields(where) {
     if (where === "board") return placeW({x: t.x, y: t.y, angle: t.angle}, at);
     return placeW(t, at);
   };
-  const lab = (e, t) => (t.boardLabels || []).find(l => l.field === role(e));
+  const lab = (e, t) => [...(t.boardLabels || []), ...(t.hiddenBoardLabels || [])].find(l => l.field === role(e));
   return {
     name: (v, e, ctx, t) => !t ? lost("part not found") : role(e) ? (labelAt(e, t) || role(e) === "value" && t.value != null ? HELD : lost(v + " position not kept")) :
       t.parameters && Object.hasOwn(t.parameters, v) || ctx.defs.get(t.def)?.parameters && Object.hasOwn(ctx.defs.get(t.def).parameters, v) ? HELD : lost("no parameter " + v + " on " + t.ref),
@@ -713,12 +767,12 @@ function attributeFields(where) {
       if (v === "off") return shown ? lost("shown") : HELD;
       return shown ? (v === "value" ? HELD : lost("display " + v + " is shown as the value only")) : lost(e.fields.name + " is shown in Eagle; not in the model");
     },
-    size: (v, e, ctx, t) => labelProp(e, t, "size", v),
-    layer: (v, e, ctx, t) => labelProp(e, t, "layer", v),
-    ratio: (v, e, ctx, t) => labelProp(e, t, "ratio", v),
-    font: (v, e, ctx, t) => labelProp(e, t, "font", v),
-    rot: (v, e, ctx, t) => labelProp(e, t, "rot", v),
-    align: (v, e, ctx, t) => labelProp(e, t, "align", v),
+    size: (v, e, ctx, t) => labelProp(e, t, "size", v, ctx),
+    layer: (v, e, ctx, t) => labelProp(e, t, "layer", v, ctx),
+    ratio: (v, e, ctx, t) => labelProp(e, t, "ratio", v, ctx),
+    font: (v, e, ctx, t) => labelProp(e, t, "font", v, ctx),
+    rot: (v, e, ctx, t) => labelProp(e, t, "rot", v, ctx),
+    align: (v, e, ctx, t) => labelProp(e, t, "align", v, ctx),
     constant: (v) => dflt(v, "no", "constant=" + v + " (the value may not be changed per part) is not kept")
   };
   function posField(e, t, at) {
@@ -727,15 +781,25 @@ function attributeFields(where) {
     if (!role(e)) return lost(e.fields.name + " is drawn at a position; the model has no placed property text");
     return p && closeP(p, src) ? HELD : lost(e.fields.name + " drawn at " + fmt(src) + "; the model puts it at " + fmt(p));
   }
-  function labelProp(e, t, k, v) {
+  function labelProp(e, t, k, v, ctx) {
     if (!t) return lost("part not found");
     if (!role(e)) return lost(e.fields.name + " text " + k + " has nothing to land on");
     if (k === "font") return fontOf(e, v) === "vector" ? HELD : lost(fontOf(e, v) + " font");
     const l = where === "board" ? lab(e, t) : t[role(e) + "Text"];
     if (!l) return lost("the " + e.fields.name + " text " + k + " " + v + " is not kept");
     if (k === "size") return sameMm(v, l.size, "size");
-    if (k === "rot") return angleDiff(l.angle || 0, -rot(v).angle) < .01 ? HELD : lost("angle " + fmt(l.angle));
-    if (k === "layer") return HELD;
+    if (where !== "board") return lost(k);
+    // A smashed attribute's place, angle and layer are absolute: it does not turn or mirror with the element.
+    if (k === "rot") {
+      const r = rot(v), want = r.mirror ? r.angle : -r.angle, have = (t.angle || 0) + (l.angle || 0), errs = [];
+      if (angleDiff(have, want) > .01) errs.push("angle " + fmt(have) + ", Eagle " + fmt(want));
+      if (!!l.mirrored !== r.mirror) errs.push(l.mirrored ? "mirrored" : "not mirrored");
+      if (r.spin === (l.upright !== false)) errs.push("spin (no upright turn) is " + (r.spin ? "not kept" : "set"));
+      return errs.length ? lost(errs.join("; ")) : HELD;
+    }
+    if (k === "layer") return layerHeld(boardFacts(ctx, e), +v, l);
+    if (k === "ratio") return fontOf(e) !== "vector" || close(l.width, n(e.fields.size, l.size) * n(v) / 100) ? HELD : lost("stroke " + fmt(l.width) + " for ratio " + v);
+    if (k === "align") return (l.justify || "bottom-left") === (v === "center-left" ? "middle-left" : v === "center-right" ? "middle-right" : v) ? HELD : lost("anchor " + fmt(l.justify || "bottom-left"));
     return lost(k);
   }
 }
@@ -764,7 +828,8 @@ rule(["board/signals/signal/contactref"], {
     pad: (v, e, ctx, t) => t?.pinNets?.[v] === e.node.parent.attrs.name ? HELD : lost(e.fields.element + "." + v + " is on " + fmt(t?.pinNets?.[v]) + ", source " + e.node.parent.attrs.name),
     route: (v) => dflt(v, "all", "route=" + v + " (only one of the pads joined by this contact must be routed) is not kept"),
     routetag: (v) => lost("route tag " + fmt(v) + " is not kept")
-  }
+  },
+  told: {route: TOLD.route, routetag: TOLD.route}
 });
 rule(["board/signals/signal/wire"], {
   find: (e, ctx) => {
@@ -779,7 +844,7 @@ rule(["board/signals/signal/wire"], {
     style: (v, e, ctx, t) => lineStyle(v, t), cap: (v, e, ctx, t) => capStyle(v, t),
     extent: (v) => lost("extent " + v)
   },
-  told: {curve: /Curves were converted|Curved tracks/}
+  told: {curve: /Curves were converted|Curved tracks/, style: TOLD.style, cap: TOLD.cap}
 });
 rule(["board/signals/signal/via"], {
   find: (e, ctx) => ctx.byFile.get(e.file).pcb?.items.find(it => it.kind === "via" && closeP([it.x, it.y], W([n(e.fields.x), n(e.fields.y)]))) || null,
@@ -789,8 +854,10 @@ rule(["board/signals/signal/via"], {
     diameter: (v, e, ctx, t) => {
       if (!t) return lost("no via");
       const f = boardFacts(ctx, e), drill = n(e.fields.drill), d = n(v), outer = Math.max(d, drill + 2 * f.ring(drill, "ViaOuter")), inner = Math.max(d, drill + 2 * f.ring(drill, "ViaInner"));
-      if (!close(t.diameter, outer)) return lost("diameter " + fmt(t.diameter) + "; Eagle's restring makes " + fmt(outer));
-      if (!close(inner, outer) && !(t.padStack || t.innerDiameter)) return lost("inner-layer diameter " + fmt(inner) + " (via inner restring); the model has one diameter");
+      // A Top-Middle-Bottom via stack (viastack.js) holds the outer and the inner lands.
+      const stack = t.stackMode === "tmb" ? t.padStack : null, top = stack?.Top?.diameter ?? t.diameter, mid = stack?.Mid?.diameter ?? t.diameter;
+      if (!close(top, outer) || stack && !close(stack.Bottom?.diameter ?? t.diameter, outer)) return lost("diameter " + fmt(top) + "; Eagle's restring makes " + fmt(outer));
+      if (!close(mid, inner)) return lost("inner-layer diameter " + fmt(inner) + " (via inner restring); the model has " + fmt(mid));
       return HELD;
     },
     extent: (v, e, ctx, t) => {
@@ -817,7 +884,8 @@ const pourRule = {
       return close(t.width, n(v)) ? HELD : lost("copper reaches " + fmt(n(v) / 2) + " mm past the vertices (the pen width " + v + ")" + (e.fields.pour === "hatch" ? "; only the hatch width is kept" : "; the model pour has no width"));
     },
     ...Object.fromEntries(["isolate", "thermals", "orphans", "rank", "spacing", "pour"].map(k => [k, (v, e, ctx, t) => plainBoard().fields[k](v, e, ctx, t)]))
-  }
+  },
+  told: {width: TOLD.pen}
 };
 rule(["board/signals/signal/polygon"], pourRule);
 rule(["board/signals/signal/polygon/vertex"], vertexRule((ctx, pe) => pe && pourRule.find(pe, ctx)));
@@ -827,7 +895,8 @@ rule(["board/errors/approved"], {find: () => null, fields: {hash: v => lost("app
 rule(["schematic"], {
   find: (e, ctx) => ctx.byFile.get(e.file).docs[0] || null,
   fields: {xreflabel: (v, e, ctx, t) => t?.xrefLabel === v ? HELD : lost("cross-reference label format " + fmt(v) + " is not kept"),
-    xrefpart: (v, e, ctx, t) => t?.xrefPart === v ? HELD : lost("part cross-reference format " + fmt(v) + " is not kept")}
+    xrefpart: (v, e, ctx, t) => t?.xrefPart === v ? HELD : lost("part cross-reference format " + fmt(v) + " is not kept")},
+  told: {xreflabel: /cross-reference label and part formats/, xrefpart: /cross-reference label and part formats/}
 });
 const sheetDoc = (ctx, e) => {
   const sheet = e.node.name === "sheet" ? e.node : up(e.node, "sheet"), i = sheet && sheet.parent.kids.filter(k => k.name === "sheet").indexOf(sheet);
@@ -891,7 +960,9 @@ const pinRule = {
     direction: (v, e, ctx, t) => {
       if (t?.power) return v === "sup" ? HELD : lost(v);
       if (!t?.hit) return lost(t?.missing);
-      return Object.hasOwn(PIN_TYPE, v) ? same(PIN_TYPE[v], t.hit.electrical, "electrical type") : lost("pin direction " + v + " has no Waffle pin type; the model pin is type " + t.hit.electrical);
+      // nc: a pin left unconnected on purpose (a no-connect pin, which ERC does not report).
+      if (v === "nc") return t.hit.noConnect === true ? HELD : lost("pin direction nc; the model pin is not a no-connect pin");
+      return Object.hasOwn(PIN_TYPE, v) ? (t.hit.noConnect ? lost("a no-connect pin") : same(PIN_TYPE[v], t.hit.electrical, "electrical type")) : lost("pin direction " + v + " has no Waffle pin type; the model pin is type " + t.hit.electrical);
     },
     length: (v, e, ctx, t) => pinBody(v, e, t), rot: (v, e, ctx, t) => pinBody(v, e, t),
     visible: (v, e, ctx, t) => {
@@ -901,13 +972,21 @@ const pinRule = {
       const wantName = v === "both" || v === "pin", wantNumber = v === "both" || v === "pad";
       const errs = [];
       if (nameShown !== wantName && t.hit.name) errs.push(wantName ? "name hidden" : "name shown");
-      if (!wantNumber && !t.hit.numberHidden && !t.hit.hideNumber) errs.push("pad number hidden in Eagle; the model pin has no way to hide it");
+      if (!!t.hit.hideName === wantName && t.hit.name) errs.push(wantName ? "the pin is marked name hidden" : "the pin is not marked name hidden");
+      if (!!t.hit.hideNumber === wantNumber) errs.push(wantNumber ? "the pad number is marked hidden" : "pad number hidden in Eagle; the model pin shows it");
       return errs.length ? lost("visible=" + v + ": " + errs.join(", ")) : HELD;
     },
-    function: (v, e, ctx, t) => v === "none" || t?.hit && (t.hit.function === v || t.hit.shape === v) ? HELD : lost("pin function " + v + " (" + {dot: "inversion bubble", clk: "clock wedge", dotclk: "bubble and clock"}[v] + ") is not drawn or kept"),
+    // dot: an inversion bubble, clk: a clock wedge (the symbol pin's inverted and clock flags).
+    function: (v, e, ctx, t) => {
+      if (t?.power) return v === "none" ? HELD : lost("pin function " + v + " on a supply symbol");
+      if (!t?.hit) return lost(t?.missing);
+      const want = {none: [false, false], dot: [true, false], clk: [false, true], dotclk: [true, true]}[v];
+      if (!want) return lost("pin function " + v + " has no counterpart");
+      return !!t.hit.inverted === want[0] && !!t.hit.clock === want[1] ? HELD : lost("pin function " + v + "; the model pin is " + (t.hit.inverted ? "inverted" : "not inverted") + (t.hit.clock ? ", clock" : ""));
+    },
     swaplevel: (v, e, ctx, t) => v === "0" || t?.hit?.swap === v || t?.hit?.swapGroup != null ? HELD : lost("swap level " + v + " (pins that may be swapped) is not kept")
   },
-  told: {direction: /[Ss]upply symbol/}
+  told: {direction: /[Ss]upply symbol/, swaplevel: /[Pp]in swap levels are not kept/}
 };
 function pinBody(v, e, t) {
   if (t?.power) return HELD;
@@ -919,8 +998,12 @@ function pinBody(v, e, t) {
     if (v === a.length) return t.h.def.symbol.shapes.some(s => t.h.mine(s) && s.kind === "path" && closeP(t.h.model(s.points?.[0] || []), t.h.world(hot))) ? lost("a point pin has a pin line") : HELD;
     return a.visible === "off" || a.visible === "pad" ? HELD : lost("a point pin's direction (" + (a.rot || "R0") + ") places its name; the model pin has no direction");
   }
-  const body = t.h.world([hot[0] + len * Math.cos(rad(ang)), hot[1] + len * Math.sin(rad(ang))]), start = t.h.world(hot);
-  return t.h.def.symbol.shapes.some(s => t.h.mine(s) && s.kind === "path" && endsMatch(s.points?.map(t.h.model), start, body)) ? HELD : lost("no pin line of length " + len + " towards " + (a.rot || "R0"));
+  // An inverted pin's line stops at its bubble, which closes the gap to the body.
+  const bubble = t.hit.inverted ? .5 : 0, reach = len - 2 * bubble;
+  const at = k => t.h.world([hot[0] + k * Math.cos(rad(ang)), hot[1] + k * Math.sin(rad(ang))]), start = t.h.world(hot), body = at(reach), centre = at(len - bubble);
+  const line = t.h.def.symbol.shapes.some(s => t.h.mine(s) && s.kind === "path" && endsMatch(s.points?.map(t.h.model), start, body));
+  const dot = !bubble || t.h.def.symbol.shapes.some(s => t.h.mine(s) && s.kind === "circle" && close(s.r, bubble) && closeP(t.h.model([s.x, s.y]), centre));
+  return line && dot ? HELD : lost(line ? "no inversion bubble at the pin's body end" : "no pin line of length " + reach + " towards " + (a.rot || "R0"));
 }
 rule([SYM + "/pin"], pinRule);
 const symShape = {
@@ -954,7 +1037,12 @@ const symShape = {
     ...textFields(t => t?.hit?.field ? null : t?.hit),
     "#text": (v, e, ctx, t) => t?.power || t?.hit?.field ? HELD : t?.hit ? same(v, t.hit.text, "text") : lost(t?.missing || "text not found")
   },
-  told: {curve: /Curves were converted/, ...Object.fromEntries(["rot", "x1", "y1", "x2", "y2"].map(k => [k, /rectangle rotation was omitted/])), ...Object.fromEntries(["columns", "rows", "border-left", "border-right", "border-top", "border-bottom"].map(k => [k, /rectangular drawing frame/]))}
+  told: (e, name) => ({curve: /Curves were converted/, ...Object.fromEntries(["x1", "y1", "x2", "y2"].map(k => [k, /rectangle rotation was omitted/])),
+    ...Object.fromEntries(["columns", "rows", "border-left", "border-right", "border-top", "border-bottom"].map(k => [k, /rectangular drawing frame/])),
+    font: TOLD.font, style: TOLD.style, cap: TOLD.cap,
+    // A >NAME or >VALUE text's style belongs to the part's label; another text's to the text.
+    ...(/^>(NAME|VALUE)$/i.test(e.fields["#text"] || "") ? {size: TOLD.field, ratio: TOLD.field, align: TOLD.field, rot: TOLD.field} :
+      {ratio: TOLD.ratio, align: TOLD.align, rot: e.node.name === "rectangle" ? /rectangle rotation was omitted/ : TOLD.rot})})[name] || null
 };
 for (const k of ["wire", "circle", "rectangle", "polygon", "text", "frame", "dimension"]) rule([SYM + "/" + k], symShape);
 // >NAME and >VALUE in a symbol place the part's labels; their own size and angle have no field.
@@ -966,7 +1054,8 @@ rule([SYM + "/polygon/vertex"], vertexRule((ctx, pe) => pe && symbolTarget(ctx, 
 rule([SYM], {
   find: (e, ctx) => { const h = symbolHost(ctx, {node: e.node.kids[0] ? e.node.kids[0] : e.node, file: e.file}); return h.missing ? null : h; },
   fields: {name: (v, e, ctx, t) => t?.def?.symbolName === v ? HELD : lost("symbol name " + fmt(v) + " is not kept (the definition is named after the device)"), urn: libField("symbol URN"),
-    library_version: libField("library version"), locally_modified: v => lost("locally modified flag")}
+    library_version: libField("library version"), locally_modified: v => lost("locally modified flag")},
+  told: {name: /symbol names are not kept/, urn: TOLD.library, library_version: TOLD.library, locally_modified: TOLD.library}
 });
 // Device sets, gates, devices, connects and technologies: the definition a part is made from.
 const dsDefs = (ctx, e) => {
@@ -985,7 +1074,7 @@ rule([DS], {
     uservalue: (v, e, ctx, t) => t?.def && (t.def.userValue ?? t.def.uservalue) === yes(v) ? HELD : lost("uservalue=" + v + " (whether a part must be given its own value) is not kept"),
     urn: libField("device set URN"), library_version: libField("library version"), locally_modified: v => lost("locally modified flag")
   },
-  told: {prefix: /[Ss]upply symbol/}
+  told: {prefix: /[Ss]upply symbol/, uservalue: /user-value flag .* is not kept/, urn: TOLD.library, library_version: TOLD.library, locally_modified: TOLD.library}
 });
 rule([DS + "/gates/gate"], {
   find: (e, ctx) => dsDefs(ctx, e)[0] || null,
@@ -998,12 +1087,14 @@ rule([DS + "/gates/gate"], {
       return v === String.fromCharCode(65 + i) ? HELD : lost("gate name " + fmt(v) + " shows as " + String.fromCharCode(65 + i) + " (gates are numbered)");
     },
     symbol: (v, e, ctx, t) => t ? HELD : lost("no definition"),
+    // Where a gate is placed when its device is added: library data the model has no field for.
     x: (v, e) => n(v) === 0 && n(e.fields.y) === 0 ? HELD : lost("gate offset (" + e.fields.x + ", " + e.fields.y + ") for adding the device is not kept"),
     y: (v, e) => n(v) === 0 && n(e.fields.x) === 0 ? HELD : lost("gate offset is not kept"),
     addlevel: (v) => dflt(v, "next", "addlevel " + v + " (how the gate is added: must, can, request, always) is not kept"),
     swaplevel: (v) => dflt(v, "0", "gate swap level " + v + " is not kept")
   },
-  told: {name: /[Ss]upply symbol/, addlevel: /[Ss]upply symbol/}
+  told: {name: /[Ss]upply symbol/, addlevel: /[Ss]upply symbol|[Gg]ate add levels .* are not kept/, swaplevel: /[Gg]ate swap levels are not kept/,
+    x: /gate offsets .* are not kept/, y: /gate offsets .* are not kept/}
 });
 rule([DS + "/devices/device"], {
   find: (e, ctx) => dsDefs(ctx, e).find(x => x.power || (x.part.attrs.device || "") === (e.fields.name || "")) || null,
@@ -1019,7 +1110,8 @@ rule([DS + "/devices/device/connects/connect"], {
     pin: (v, e, ctx, t) => t ? connectPads(e, t) : lost("no definition"),
     pad: (v, e, ctx, t) => t ? connectPads(e, t) : lost("no definition"),
     route: (v) => dflt(v, "all", "route=" + v + " (any one of the pads may carry the connection) is not kept")
-  }
+  },
+  told: {route: /route=any \(any one of the pads may carry the connection\) is not kept/}
 });
 function connectPads(e, t) {
   const gates = kids(up(e.node, "deviceset").kids.find(k => k.name === "gates"), "gate"), unit = gates.length > 1 ? gates.findIndex(g => g.attrs.name === e.fields.gate) + 1 : 0;
@@ -1043,7 +1135,8 @@ rule([DS + "/devices/device/technologies/technology/attribute"], {
 rule([DS + "/devices/device/package3dinstances/package3dinstance"], {find: () => null, fields: {package3d_urn: v => lost("3D package " + v + " is not linked")}});
 rule([SCH_LIB + "/packages/package"], {
   find: (e, ctx) => ctx.model.library.find(d => d.footprintName === e.fields.name) || null,
-  fields: {name: (v, e, ctx, t) => t ? HELD : lost("no definition names footprint " + v), urn: libField("package URN"), library_version: libField("library version"), locally_modified: v => lost("locally modified flag")}
+  fields: {name: (v, e, ctx, t) => t ? HELD : lost("no definition names footprint " + v), urn: libField("package URN"), library_version: libField("library version"), locally_modified: v => lost("locally modified flag")},
+  told: {urn: TOLD.library, library_version: TOLD.library, locally_modified: TOLD.library}
 });
 
 // Parts and instances.
@@ -1058,11 +1151,12 @@ rule(["schematic/parts/part"], {
     library: libField("library name"), library_urn: libField("library URN"),
     package3d_urn: v => lost("3D package " + v + " is not linked")
   },
-  told: {name: /[Ss]upply symbol/, deviceset: /[Ss]upply symbol/, device: /[Ss]upply symbol/, library: /[Ss]upply symbol/}
+  told: {name: /[Ss]upply symbol/, deviceset: /[Ss]upply symbol/, device: /[Ss]upply symbol/, library: RegExp("[Ss]upply symbol|" + TOLD.library.source), library_urn: TOLD.library, package3d_urn: TOLD.library}
 });
+const fieldTold = {size: TOLD.field, layer: TOLD.field, ratio: TOLD.field, rot: TOLD.field, align: TOLD.field, font: TOLD.font};
 rule(["schematic/parts/part/attribute"], {
   find: (e, ctx) => ctx.byFile.get(e.file).parts.get(e.node.parent.attrs.name)?.[0]?.item || null,
-  fields: attributeFields("schematic")
+  fields: attributeFields("schematic"), told: fieldTold
 });
 rule([SHEET + "/instances/instance"], {
   find: (e, ctx) => {
@@ -1104,7 +1198,7 @@ rule([SHEET + "/instances/instance/attribute"], {
     const inst = e.node.parent, list = ctx.byFile.get(e.file).parts.get(inst.attrs.part) || [], doc = sheetDoc(ctx, e), at = W([n(inst.attrs.x), n(inst.attrs.y)]);
     return list.find(x => x.doc === doc && closeP([x.item.x, x.item.y], at))?.item || null;
   },
-  fields: attributeFields("schematic")
+  fields: attributeFields("schematic"), told: fieldTold
 });
 rule([SHEET + "/busses/bus"], {
   find: (e, ctx) => ctx.byFile.get(e.file).items.find(x => x.item.kind === "bus") || null,
@@ -1124,13 +1218,14 @@ const schWire = (kind, layer) => ({
     curve: (v, e, ctx, t) => t?.arc ? HELD : lost("the curve is not a true arc"),
     style: (v, e, ctx, t) => lineStyle(v, t), cap: (v, e, ctx, t) => capStyle(v, t)
   },
-  told: {curve: /Curves were converted/}
+  told: {curve: /Curves were converted/, style: TOLD.style, cap: TOLD.cap}
 });
 rule([SHEET + "/busses/bus/segment/wire"], schWire("bus", 92));
 rule([SHEET + "/nets/net/segment/wire"], {...schWire("wire", 91), find: (e, ctx) => { const t = wireItem("wire")(e, ctx); return t && t.net === up(e.node, "net").attrs.name ? t : null; }});
 rule([SHEET + "/nets/net"], {
   find: (e, ctx) => sheetDoc(ctx, e)?.items.find(it => it.net === e.fields.name || it.kind === "netlabel" && it.text === e.fields.name || it.kind === "power" && it.text === e.fields.name) || null,
-  fields: {name: (v, e, ctx, t) => t ? HELD : lost("net " + v + " not on its sheet"), class: (v, e, ctx) => v === "0" ? HELD : lost("net class " + v + " is not kept on the schematic net")}
+  fields: {name: (v, e, ctx, t) => t ? HELD : lost("net " + v + " not on its sheet"), class: (v, e, ctx) => v === "0" ? HELD : lost("net class " + v + " is not kept on the schematic net")},
+  told: {class: /Schematic net classes are not kept/}
 });
 rule([SHEET + "/nets/net/segment/pinref"], {find: () => null, told: {part: /[Pp]in membership/, gate: /[Pp]in membership/, pin: /[Pp]in membership/}});
 rule([SHEET + "/nets/net/segment/junction"], {
@@ -1154,7 +1249,7 @@ rule([SHEET + "/nets/net/segment/label"], {
     ratio: (v, e, ctx, t) => fontOf(e) !== "vector" || t && close(t.width, n(e.fields.size) * n(v) / 100) ? HELD : lost("stroke ratio " + v + "% is not kept"),
     align: (v, e, ctx, t) => t?.justify === v ? HELD : lost("anchor " + v + " is not kept")
   },
-  told: {x: /moved onto the nearest wire/, y: /moved onto the nearest wire/}
+  told: {x: /moved onto the nearest wire/, y: /moved onto the nearest wire/, xref: /Cross-reference labels import as plain net labels/, font: TOLD.font, ratio: TOLD.ratio, align: TOLD.align}
 });
 // Sheet <plain>: free text and drawing.
 const schPlain = {
@@ -1180,7 +1275,8 @@ const schPlain = {
     ...textFields(t => t)
   },
   told: {curve: /Curves were converted/, ...Object.fromEntries(["rot", "x1", "y1", "x2", "y2"].map(k => [k, /rectangle rotation was omitted/])),
-    ...Object.fromEntries(["columns", "rows", "border-left", "border-right", "border-top", "border-bottom"].map(k => [k, /rectangular drawing frame/]))}
+    ...Object.fromEntries(["columns", "rows", "border-left", "border-right", "border-top", "border-bottom"].map(k => [k, /rectangular drawing frame/])),
+    font: TOLD.font, style: TOLD.style, cap: TOLD.cap, ratio: TOLD.ratio, align: TOLD.align, layer: /Guide-layer text/}
 };
 for (const k of ["wire", "circle", "rectangle", "polygon", "text", "frame", "dimension"]) rule([SHEET + "/plain/" + k], schPlain);
 rule([SHEET + "/plain/polygon/vertex"], vertexRule((ctx, pe) => pe && schPlain.find(pe, ctx)));
@@ -1237,4 +1333,4 @@ const FIXTURES = [
   {id: "eagle-census", files: ["tests/fixtures/census/eagle/census.brd", "tests/fixtures/census/eagle/census.sch"]}
 ];
 
-module.exports = {FIXTURES, census, account, parse};
+module.exports = {FIXTURES, census, account, parse, kids, kid, mm, rot, eaglePlace, boardRules, padExpect, padTurn, SWAP, textOf};

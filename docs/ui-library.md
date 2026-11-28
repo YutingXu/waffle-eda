@@ -9,7 +9,7 @@ Build all Waffle UI from these components. Do not create your own controls. If a
 | Builders that add roles, state and keys | [`app/ui/kit.js`](../app/ui/kit.js): `await AtriumLazy.need("AtriumUIKit")` (lazy) |
 | Dialogs | `AtriumShell.dialog`, `adoptDialog`, `openDialog` ([`app/ui/dialog.js`](../app/ui/dialog.js)) |
 | Dropdown lists | native `<select>`; [`ui/select-popup.js`](../app/ui/select-popup.js) opens every one |
-| Menus | `AtriumContextMenu.popup`, `.dropdown`; `AtriumNavCommon.actionMenu` |
+| Menus | `AtriumContextMenu.popup` (context menus), `.dropdown` (menu buttons); `AtriumNavCommon.actionMenu` |
 | Tooltips and hover cards | `title` or `data-tooltip`; [`ui/tooltip.js`](../app/ui/tooltip.js) |
 | Keycaps | `AtriumShortcut.render(binding, {variant})` ([`ui/shortcut.js`](../app/ui/shortcut.js)) |
 | Toasts | `AtriumToast.show(text, {kind})` |
@@ -120,7 +120,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 - **Stepper commands** use `.ui-stepper-button` with the quiet button face. The square leading hairline separates the command from its number field in either text direction.
 - **Matrix values** use `.ui-field-number[data-value-source]` for compact clearance cells. `inherited` shows the faint fallback, `authored` marks a stored constraint, and `override` marks a per-object rule override. Lay the cells out in `table.ui-matrix`: muted column heads (`th[scope=col]`), end-aligned row heads (`th[scope=row]`) and 8 px by 6 px between cells; a lower-triangular matrix leaves the upper cells empty. The Rules dialog's clearance matrix uses it.
 - **Tokens** `--field`, `--input-line`, `--field-height`, `--field-number-width`, `--fs-12`.
-- **Do** use a native `<label>` or `aria-label`, and keep the caption, value and unit on one baseline. **Don't** turn on spelling or autocorrect in single-line fields. `shell.js` turns them off.
+- **Do** use a native `<label>` or `aria-label`. Centre a same-row caption on the field's box and keep a unit on the value's baseline ([Field text alignment](design-system.md)); the shared rows do both. **Don't** turn on spelling or autocorrect in single-line fields. `shell.js` turns them off.
 
 <a id="select"></a>
 ### Selects
@@ -149,7 +149,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 ![Checkboxes](ui-library/checkbox.png)
 
 - **Markup** `<label class="ui-checkbox-row"><input class="ui-checkbox" type="checkbox"><span>Label</span></label>`, or `K.checkbox(label, {checked, indeterminate})`.
-- **Face** the library draws the box (not the platform widget): 14 px, `--r-md`, the field's `--input-line` border; checked and mixed fill with `--primary` and draw the tick (`--glyph-check`) or bar in `--on-primary`. The tick appears with the fill's fade over `--motion-fast`, at once with Reduced motion. Forced colours fall back to the platform checkbox. Full-cell grid checkboxes (`[data-checkbox-cells]`) keep their own face.
+- **Face** the library draws the box (not the platform widget): 14 px, `--r-md`, the field's `--input-line` border; checked and mixed fill with `--primary` and draw the tick (`--glyph-check`) or bar in `--on-primary`. The tick grows in over `--motion-fast` and appears at once with Reduced motion. Forced colours fall back to the platform checkbox. Full-cell grid checkboxes (`[data-checkbox-cells]`) keep their own face.
 - **States** checked, indeterminate, `disabled` (hairline border, muted well; a checked one fades its fill), keyboard focus. The row is 44 px high on touch.
 
 <a id="radio"></a>
@@ -161,7 +161,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 - **Use** for two to five exclusive options that need a sentence each. Use a segmented control when the labels are short.
 - **Markup** `<fieldset class="ui-radio-group"><label class="ui-radio-row"><input class="ui-radio" type="radio" name="side"><span>Top side</span></label>…</fieldset>`, or `K.radioGroup(options, {value, onChange})`.
-- **Face** drawn with the checkbox: a 14 px circle with the field line; checked fills with `--primary` and grows an `--on-primary` dot.
+- **Face** drawn with the checkbox: a 14 px circle with the field line; checked fills with `--primary` and grows an `--on-primary` dot over `--motion-fast`, at once with Reduced motion.
 
 - **Canvas choices** use `.ui-choice.ui-choice-tinted` on a native button. Markers add `.ui-choice-marker` and use `role=radio` and `aria-checked`. Touch modifiers use `data-size=touch` and `aria-pressed`. Their caller owns selection and grouping.
 
@@ -278,6 +278,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
   An error uses `.ui-prop-error`. `K.propRow(caption, control|text, {error, stacked})` builds the same rows; `AtriumNavCommon.appendPropertyRow`, `appendSwitchRow` and `measure` build them in eager code. In `data-stacked` rows the caption sits above the value.
 - **Value column** the caption takes `--ui-prop-label` (42 % by default; the docked Properties sets `min(84px, 42%)`: 84 px from a 224 px dock, narrower below it, so every row's value starts on the same line at any dock width. There a caption that does not fit ends in an ellipsis, its full text in its tooltip). Every control and read-only value starts on that column. Text fields, selects, textareas, numbers and segmented controls fill it, so their end edges line up too; a switch keeps its natural width. Read-only text wraps, which suits a sentence such as a reason. A row whose value is a short name or number sets `data-clip` (`K.propRow(caption, text, {clip: true})`; `appendPropertyRow` sets it) to keep it on one line.
 - **States** read-only text (regular weight, inset to line up with the text inside fields; with `data-clip`, one line ending in an ellipsis, the full text as the row's tooltip), editable, a number with its unit inside the box (the focus ring, `aria-invalid` and `data-edit-rejected` borders, and the disabled and read-only faces are on the box), invalid (with its message under the value), and a switch at the start of the value column. Every row is as tall as a field row (28 px plus 2 px above and below), so read-only text keeps the same rhythm as editable values. Rows are 44 px high on touch; a field stays 28 px and a switch's hit area reaches 44 px.
+- **Alignment** the caption is centred by its cap height when the value is a single-line control: a field, a select, a number with its unit, a segmented control, a switch, or a group of fields ([Field text alignment](design-system.md)). Beside anything else (read-only text, code, badges, a textarea, a list box) it shares the value's first baseline, so it stays on the value's first line.
 - The PCB and schematic Properties panel (`#inspector`) uses `.ui-prop-row` for every object's rows, with 12 px side padding.
 
 <a id="row"></a>
@@ -327,7 +328,8 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 ![Menus](ui-library/menu.png)
 
-- **Use** `AtriumContextMenu.popup` for context menus and `AtriumNavCommon.actionMenu(trigger, commands)` for a "⋯" or "Options…" button. Commands are `{label, run, enabled, shortcut, checked, sub}`, and `"-"` is a separator. The menu bar uses `.work-menu > .menu-items`.
+- **Use** `AtriumContextMenu.popup(ctx, entries, heading, x, y, focus, {pointer})` for a panel's context menu. `ctx` is `{host}`, `heading` names the menu, and Escape or a command returns focus to `focus`. Pass `{pointer:true}` when a right-click or touch hold opened the menu at the pointer: it then starts 2 px up and left, so the pointer lands inside it. A keyboard menu (Shift+F10, the menu key) passes the element's corner and no `pointer`, so it sits flush. Use `AtriumContextMenu.dropdown(button, entries)` or `AtriumNavCommon.actionMenu(trigger, commands)` for a "⋯" or "Options…" button.
+- **Entries** are `{label, run, enabled, checked, radio, action}`, enabled unless `enabled:false`. A submenu is `{sub:label, items}` and `"-"` is a separator. A command without `run` dispatches its `action`, and its keycap comes from that action's binding in the keymap. The menu bar uses `.work-menu > .menu-items`.
 - **Header triggers** `.ui-chrome-action[data-hover=raised]` shares the menu bar hover and open faces. A button-only export list uses `.ui-menu-buttons`. Use `.ui-menu-picks` for browsable native command buttons with a preview selection. A native group disclosure can use `.ui-chrome-action-compact` for its radius and `data-fill="soft"` for the group header.
 - **Selection face** the library styles the active choice in a menu bar or context menu. A menu with custom placement such as Visual Diff uses `.ui-menu-item` for the same highlight.
 - **States** hover and keyboard (selection fill), disabled (faint), checked (✓), submenu (›). Shortcuts sit at the end and are drawn by `AtriumShortcut`.
@@ -348,7 +350,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 ![Dialog](ui-library/dialog.png)
 
-- **Use** `AtriumShell.dialog({title, body, actions, sheet})` for a new prompt. Use `adoptDialog` or `openDialog` for existing markup ([Dialog inventory](dialog-inventory.md)). Dialogs are compact rows in the Output Job style. A dialog's title does not repeat the command name, and it has no subtitle.
+- **Use** `AtriumShell.dialog({title, body, actions, sheet})` for a new prompt. Use `adoptDialog` or `openDialog` for existing markup ([Dialog inventory](dialog-inventory.md)). A dialog surface hosted in an editor tab instead (the Library's Symbol and Footprint Editors) adopts its action row with `AtriumUI.adoptActions`. Dialogs are compact rows in the Output Job style. A dialog's title does not repeat the command name, and it has no subtitle.
 - **States** the default action (`data-ui-default`), a safe initial focus for destructive choices, a status line leading the action row (`.ui-dialog-status`) and sticky actions (`.ui-sticky-actions`). Dialogs centre in the safe area (`--dialog-safe-top`, `--dialog-avail-*`). Primary comes last on macOS and Linux and first on Windows.
 
 ### Window safe area

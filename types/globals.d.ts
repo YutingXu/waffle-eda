@@ -199,6 +199,8 @@ interface AtriumModelAPI {
   };
   footprintPadKeys(definition: string, pad: PadDef, index: number, count: number): {padKey: string; padFallback?: string};
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;
+  /** A symbol pin's line, inversion bubble and clock wedge, each marked pinArt. */
+  pinArt(pin: {x: number; y: number; inverted?: boolean; clock?: boolean}, dir: readonly number[], length: number, tag?: object): Shape[];
   padNumericSpec(field: string): {unit: string; storageUnit?: string; min?: number; max?: number; period?: number; nanometres?: boolean; positiveWrap?: boolean; omitZero?: boolean} | undefined;
   padDimensions<T extends {w: number; h: number; drill?: number; layer?: string}>(pad: T, field: "w" | "h" | "drill", value: number): T;
   /** Point identity at 0.1 µm. */
@@ -244,6 +246,7 @@ interface AtriumModelAPI {
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
   pathArc(item: object): CircularArc | null;
   pathLength(item: object): number;
+  readonly keepoutBits: Readonly<{via: number; track: number; copper: number; smdPad: number; throughPad: number}>;
   keepoutBlocks(item: object, kind: "via"|"track"|"copper"|"smdPad"|"throughPad"): boolean;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
   landWithin(round: boolean, w: number, h: number, ring: readonly (readonly number[])[]): boolean;
