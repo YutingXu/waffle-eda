@@ -156,10 +156,125 @@ async function checkCustomButtonHover(browser, failures) {
   }
 }
 
+// Full motion: a pointer change slides the segmented control's raised face by a rounded clip-path from the old
+// segment to the new one (ui/kit.js, ui/controls.css), and the checkbox tick and radio dot grow in with
+// background-size. Reduced and Efficiency change both at once. The probe runs inside the change's own event,
+// after the kit's handler, so it pauses each transition before the kit's end-of-slide timer can fire.
+async function checkToggleMotion(browser, failures) {
+  const profile = PROFILES[0];
+  const page = await browser.newPage({viewport:profile.viewport, reducedMotion:"no-preference", deviceScaleFactor:1});
+  await efficiencyOff(page);
+  try {
+    await open(page, profile);
+    await page.evaluate(() => AtriumLazy.need("AtriumMotionUI"));
+    await page.evaluate(() => {
+      // A computed inset() keeps calc(100% - Npx) for the right edge; % is of the clipped box's width.
+      const inset = (css, width) => {
+        const match = /^inset\((.*?)(?:\s+round\s+([^()]*))?\)$/.exec(css || "");
+        if (!match) return null;
+        const words = match[1].match(/calc\([^()]*\)|\S+/g);
+        const length = word => [...word.matchAll(/([+-])?\s*(\d*\.?\d+(?:e[+-]?\d+)?)(px|%)/g)]
+          .reduce((sum, [, sign, n, unit]) => sum + (sign === "-" ? -1 : 1) * Number(n) * (unit === "%" ? width / 100 : 1), 0);
+        const [t, r = t, b = t, l = r] = words.map(length);
+        return {t, r, b, l, round:(match[2] || "").trim().split(/\s+/).map(parseFloat)};
+      };
+      // The segmented thumb: its clip rect (x and width in the track's padding box) paused at 0, 0.3 and the end.
+      window.probeSlide = event => {
+        const g = event.target.closest?.(".ui-segmented");
+        if (!g) return null;
+        const box = g.getBoundingClientRect();
+        const segments = Object.fromEntries([...g.children].map(n => {
+          const r = n.getBoundingClientRect();
+          return [n.textContent, {x:r.left - box.left - g.clientLeft, w:r.width}];
+        }));
+        const clip = () => {
+          const css = getComputedStyle(g, "::before").clipPath, value = inset(css, g.clientWidth);
+          return value ? {x:value.l, w:g.clientWidth - value.l - value.r, round:value.round} : {css};
+        };
+        const result = {sliding:g.dataset.sliding ?? null, segments, radius:parseFloat(getComputedStyle(g).getPropertyValue("--r-md"))};
+        const slide = g.getAnimations({subtree:true}).find(a => a.effect?.pseudoElement === "::before" && a.transitionProperty === "clip-path");
+        if (!slide) return {...result, animated:false, end:clip()};
+        const duration = slide.effect.getComputedTiming().duration;
+        slide.pause();
+        slide.currentTime = 0; const start = clip();
+        slide.currentTime = duration * 0.3; const mid = clip();
+        slide.finish(); const end = clip();
+        return {...result, animated:true, duration, start, mid, end};
+      };
+      // A checkbox tick or radio dot: background-size at the start, halfway and the end of its grow.
+      window.probeGlyph = input => {
+        const size = () => getComputedStyle(input).backgroundSize.split(" ").map(parseFloat);
+        const grow = input.getAnimations().find(a => a.transitionProperty === "background-size");
+        if (!grow) return {animated:false, end:size()};
+        const duration = grow.effect.getComputedTiming().duration;
+        grow.pause();
+        grow.currentTime = 0; const start = size();
+        grow.currentTime = duration * 0.5; const mid = size();
+        grow.finish(); const end = size();
+        return {animated:true, duration, start, mid, end};
+      };
+      window.probed = [];
+      addEventListener("click", event => { const r = window.probeSlide(event); if (r) window.probed.push(r); });
+    });
+
+    const group = page.locator("#ui-segmented .ui-segmented").first();
+    await group.getByRole("button", {name:"Split", exact:true}).click();
+    const [slide] = await page.evaluate(() => window.probed.splice(0));
+    const near = (a, b) => Math.abs(a - b) < 0.05;
+    const between = (v, a, b) => v > Math.min(a, b) + 0.1 && v < Math.max(a, b) - 0.1;
+    if (!slide?.animated) failures.push("segmented: a pointer change with Full motion slides the thumb (" + JSON.stringify(slide) + ")");
+    else {
+      const from = slide.segments["2D"], to = slide.segments.Split;
+      const progress = key => (slide.mid[key] - from[key]) / (to[key] - from[key]);
+      if (!(Math.abs(to.w - from.w) > 2)) failures.push("segmented: the specimen's 2D and Split segments need different widths");
+      if (!near(slide.start.x, from.x) || !near(slide.start.w, from.w)) failures.push("segmented: the thumb starts on the old segment " + JSON.stringify({start:slide.start, from}));
+      if (!between(slide.mid.x, from.x, to.x) || !between(slide.mid.w, from.w, to.w) || Math.abs(progress("x") - progress("w")) > 0.02)
+        failures.push("segmented: mid-slide the clip moves and resizes together between the segments " + JSON.stringify({mid:slide.mid, from, to}));
+      if (!near(slide.end.x, to.x) || !near(slide.end.w, to.w)) failures.push("segmented: the thumb ends exactly on the new segment " + JSON.stringify({end:slide.end, to}));
+      for (const [name, clip] of [["start", slide.start], ["mid", slide.mid], ["end", slide.end]])
+        if (!(slide.radius > 0) || clip.round.some(r => r !== slide.radius)) failures.push("segmented: the " + name + " clip keeps --r-md corners " + JSON.stringify({round:clip.round, radius:slide.radius}));
+    }
+    await page.waitForFunction(() => !document.querySelector("#ui-segmented .ui-segmented[data-sliding]"));
+    await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
+    await group.getByRole("button", {name:"3D", exact:true}).click();
+    const [reduced] = await page.evaluate(() => { delete document.documentElement.dataset.motion; return window.probed.splice(0); });
+    if (reduced && (reduced.animated || reduced.sliding !== null)) failures.push("segmented: Reduced motion changes at once " + JSON.stringify(reduced));
+
+    for (const [family, name, target] of [["checkbox", "Unchecked", 10], ["radio", "Bottom side", 12]]) {
+      const input = page.locator("#ui-" + family).getByRole(family, {name, exact:true});
+      const grow = await input.evaluate(node => { node.click(); return window.probeGlyph(node); });
+      const label = family + " " + name;
+      if (!grow.animated) failures.push(label + ": the glyph grows in with Full motion " + JSON.stringify(grow));
+      else {
+        if (grow.start.some(v => v !== 0)) failures.push(label + ": the glyph grows from 0 " + JSON.stringify(grow.start));
+        if (grow.mid.some(v => !(v > 0.1 && v < target - 0.1))) failures.push(label + ": halfway the glyph is between 0 and " + target + "px " + JSON.stringify(grow.mid));
+      }
+      if (grow.end.some(v => v !== target)) failures.push(label + ": the glyph ends at " + target + "px " + JSON.stringify(grow.end));
+      for (const [attribute, value] of [["data-motion", "reduce"], ["data-efficient", ""]]) {
+        const still = await input.evaluate((node, [attribute, value]) => {
+          const root = document.documentElement;
+          // Back to unchecked, at once, before each run.
+          if (node.type === "radio") node.closest("fieldset,[role=radiogroup]").querySelector("input").checked = true;
+          else node.checked = false;
+          for (const n of document.querySelectorAll(".ui-checkbox,.ui-radio")) n.getAnimations().forEach(a => a.finish());
+          root.setAttribute(attribute, value);
+          node.click();
+          const result = window.probeGlyph(node);
+          root.removeAttribute(attribute);
+          return result;
+        }, [attribute, value]);
+        if (still.animated || still.end.some(v => v !== target)) failures.push(label + ": " + attribute + " shows the glyph at once " + JSON.stringify(still));
+      }
+    }
+  } catch (error) { failures.push("toggle motion: " + error.message.split("\n")[0]); }
+  finally { await page.close(); }
+}
+
 module.exports = async function gallery(browser) {
   const failures = [], styles = {}, out = opt("--out"), docs = opt("--docs");
   const families = documented();
   await checkCustomButtonHover(browser, failures);
+  await checkToggleMotion(browser, failures);
   for (const profile of PROFILES) {
     const page = await browser.newPage({viewport:profile.viewport, hasTouch:profile.touch, reducedMotion:"reduce", deviceScaleFactor:1});
     await efficiencyOff(page);
@@ -203,13 +318,32 @@ module.exports = async function gallery(browser) {
         await page.keyboard.press("Shift+Tab");
         await page.keyboard.press("Tab");
         const ring = await target.evaluate(n => {
-          const cs = getComputedStyle(n);
-          return n === document.activeElement && document.documentElement.dataset.focusNav === "keys" && (cs.outlineStyle !== "none" || cs.boxShadow !== "none");
+          const hasRing = el => { const cs = getComputedStyle(el); return cs.outlineStyle !== "none" || cs.boxShadow !== "none"; };
+          const frame = n.closest(".ui-stepper,.ui-field-measure");
+          return n === document.activeElement && document.documentElement.dataset.focusNav === "keys" && (hasRing(n) || (!!frame && hasRing(frame)));
         });
         if (!ring) rings.push(await target.evaluate(n => n.className));
       }
       await page.mouse.click(4, 4);
       failures.push(...rings.map(r => profile.name + ": no keyboard focus ring on " + r));
+      // Stepper minus/plus icons sit dead-centre inside their full-height buttons.
+      const stepperOff = await page.evaluate(() => {
+        const out = [];
+        for (const stepper of document.querySelectorAll("#ui-stepper .ui-stepper")) {
+          const box = stepper.getBoundingClientRect();
+          for (const btn of stepper.querySelectorAll(".ui-stepper-button")) {
+            const br = btn.getBoundingClientRect(), svg = btn.querySelector("svg.icon");
+            if (!svg) { out.push("missing icon in stepper button"); continue; }
+            const ir = svg.getBoundingClientRect();
+            const dy = (ir.top + ir.height / 2) - (br.top + br.height / 2);
+            const dx = (ir.left + ir.width / 2) - (br.left + br.width / 2);
+            if (Math.abs(dy) > 0.5 || Math.abs(dx) > 1) out.push(`stepper icon off-centre dx=${dx.toFixed(2)} dy=${dy.toFixed(2)}`);
+            if (Math.abs(br.height - (box.height - 2)) > 0.5) out.push(`stepper button height ${br.height} vs box ${box.height}`);
+          }
+        }
+        return out;
+      });
+      failures.push(...stepperOff.map(m => profile.name + ": " + m));
       // The computed face of every specimen root.
       styles[profile.name] = await page.evaluate(FACE => {
         const out = {};

@@ -149,6 +149,13 @@ async function test() {
   const graphics=fab.summary.lost.filter(row=>row.label==='Graphic');
   assert.deepEqual(graphics,[{label:'Graphic',count:18,
     detail:'×17 Graphic on unsupported layer Mechanical 13 omitted. · ×1 Graphic on unsupported layer Mechanical 14 omitted.'}]);
+  // A board read from KiCad: its Mechanical 13 and 14 are the importer's F.Fab and B.Fab, and go back there.
+  const kicadArtwork=Atrium.clone(artwork);kicadArtwork.documents[0].sourceName='fab.kicad_pcb';
+  const kicadFab=await E.prepare({format:'kicad',project:kicadArtwork});
+  assert.deepEqual(kicadFab.summary.lost.filter(row=>row.label==='Graphic'),[]);
+  const fabText=kicadFab.files.find(f=>f.name.endsWith('.kicad_pcb')).text;
+  assert.equal(fabText.match(/\(gr_line [^\n]*\(layer "F\.Fab"\)/g).length,17);
+  assert.equal(fabText.match(/\(gr_line [^\n]*\(layer "B\.Fab"\)/g).length,1);
   // The full report can pack many identities into one reference. The review counts
   // represented objects, including any which have no detailed reason of their own.
   const packedReasons=E.summary({kinds:[{kind:'graphic',dropped:5021,references:[
