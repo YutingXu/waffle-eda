@@ -123,7 +123,8 @@ globalThis.AtriumPCBPatch = (() => {
       if(arc){
         const s=Atrium.pathArc(before),g=Atrium.pathArc(after);
         if(!s||!g||!g.ccw)fail(record,"A native Altium arc needs one counter-clockwise circular path.");
-        if(![56,60].includes(length)||(byte(1)&2)||u32(45)!==0)fail(record,"This arc has an unsupported layout or belongs to a polygon or union.");
+        // At 45 (u16) a polygon outline's arc keeps its sub-polygon index; an arc's union word is the u32 at 48.
+        if(![56,60].includes(length)||(byte(1)&2)||short(45)!==0||u32(48)!==0)fail(record,"This arc has an unsupported layout or belongs to a polygon or union.");
         const signedRadius=int(21),shift=signedRadius<0?180:0;
         const angle=k=>d.getFloat64(pos+k,true)+shift;
         requireSame(s.ccw && units(s.c[0],record)===int(13) && units(-s.c[1],record)===int(17) &&
@@ -651,7 +652,12 @@ globalThis.AtriumPCBPatch = (() => {
       const rows=primitiveFrames(source,type,path),gone=removed.get(section)||new Set(),fresh=added.get(section)||[];
       if(fresh.length&&guids?.length)for(let p=0;p+24<=guids.length;p+=24)if(new DataView(guids.buffer,guids.byteOffset).getUint32(p,true)===guidCodes[section])
         fail(path,"This board gives every "+objectNames[section].toLowerCase()+" a primitive GUID. Add it in Altium.");
-      for(const index of gone)if(!rows[index])fail(path+"#"+index,"Source record is missing.");
+      for(const index of gone){
+        if(!rows[index])fail(path+"#"+index,"Source record is missing.");
+        // A union lists its members (UnionNames, SmartUnions): a track's union word is at 36, an arc's at 48.
+        const g=rows[index].geom,at={tracks6:36,arcs6:48}[section],v=new DataView(source.buffer,source.byteOffset,source.byteLength);
+        if(at!=null&&g.size>=at+4&&v.getUint32(g.start+at,true)!==0)fail(path+"#"+index,"Removing a member of an Altium union requires editing in Altium.");
+      }
       // Old index -> new index for the records that stay.
       const map=new Map();let next=0;
       rows.forEach((_,i)=>{if(!gone.has(i))map.set(i,next++);});
