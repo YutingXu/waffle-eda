@@ -64,15 +64,16 @@ async function rename(env) {
     const before=i%2?"FANOUT_B":"FANOUT_A",after=i%2?"FANOUT_A":"FANOUT_B";
     await find.fill(before);await replace.fill(after);
     await dialog.locator(".fr-hit").nth(1).waitFor();
-    await measure("net-rename-navigator-and-live-erc",{type:"click"},({before,after})=>{
+    await measure("net-rename-navigator-and-live-erc",{type:"click",resultRoot:".navp-scroll",checks:true},({before,after})=>{
       let navMs,ercMs;
-      return ()=>{
+      return (visible=true)=>{
         const start=window.waffleResult.input.time;
         const row=document.querySelector('.navp-row[data-type=net] .navp-label');
-        if(navMs===undefined && row?.getClientRects().length && row.textContent===after) navMs=performance.now()-start;
+        const renamed=row?.textContent===after;
+        if(navMs===undefined && renamed) navMs=performance.mark("waffle.navigator-row-ready").startTime-start;
         const nets=AtriumChecks.live().result?.hierarchy.nets || [];
         if(ercMs===undefined && nets.some(n=>n.name===after && n.pins.length===256) && !nets.some(n=>n.name===before)) ercMs=performance.now()-start;
-        return navMs!==undefined && ercMs!==undefined && {net:after,navMs,ercMs,pins:256};
+        return renamed && ercMs!==undefined && (!visible || row.getClientRects().length) && {net:after,navMs,ercMs,pins:256};
       };
     },{before,after},()=>dialog.getByRole("button",{name:"Replace All",exact:true}).click());
   }

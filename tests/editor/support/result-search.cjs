@@ -8,19 +8,24 @@ const run = require("node:util").promisify(execFile);
 const {fixture} = require("../../support/datasheet-pdf.cjs");
 const docs = require("../../support/docs-family-ui.cjs");
 
-async function query({page,type,repeat}) {
-  const refs = await page.evaluate(async () => {
+async function query({page,type,repeat,workload}, distinct = false) {
+  const refs = await page.evaluate(async distinct => {
     await AtriumLazy.need("AtriumButterEditor"); await AtriumLazy.need("AtriumIntelUI");
     await (await AtriumLazy.need("AtriumQueryUI")).open();
+    if (distinct) return [...new Set(AtriumNavHost.project().documents.flatMap(doc =>
+      doc.items.filter(item=>item.kind==="part" && item.ref).map(item=>item.ref)))];
     return AtriumNavHost.doc().items.filter(i=>i.kind==="part").slice(0,2).map(i=>i.ref);
-  });
+  },distinct);
+  if (distinct && refs.length < repeat) throw Error("Too few distinct designators for this run");
+  workload.queryDesignators = distinct ? repeat : Math.min(refs.length,repeat);
   const box = page.locator(".intel-query-source");
+  const label = distinct ? "design-query-new-expression-first-object" : "design-query-first-object";
   for (let i=0;i<repeat;i++) {
-    const ref = refs[i%2];
-    await type("design-query-first-object",box,'part where designator = "'+ref+'"', ref=>() => {
+    const ref = refs[distinct ? Math.floor(i*refs.length/repeat) : i%refs.length];
+    await type(label,box,'part where designator = "'+ref+'"', ref=>(visible=true) => {
       const first = document.querySelector('.intel-query-results [data-index="0"]');
-      if (first?.getClientRects().length && first.querySelector(".ui-row-title")?.textContent===ref) return ref;
-    },ref);
+      if (first?.querySelector(".ui-row-title")?.textContent===ref && (!visible || first.getClientRects().length)) return ref;
+    },ref,".intel-query-results");
   }
 }
 
@@ -134,15 +139,17 @@ async function git({page,repeat,type,workload,cleanup}) {
   }
   execFileSync("git",["-C",dir,"fast-import","--quiet"],{input});
   workload.gitCommits=101;
+  workload.gitTransport="Browser binding to isolated Python helper, serial picker reads";
   await page.exposeFunction("waffleReadGit",async(op,args)=>{
     if(!["refs","log"].includes(op)) throw Error("Unexpected fixture query "+op);
-    const result=await run("python3",["-B",path.join(root,"native/git_head.py"),"--project",path.join(dir,file),"--query",op,"--args",JSON.stringify(args)]);
+    const result=await run("python3",["-I","-B",path.join(root,"native/git_head.py"),"--project",path.join(dir,file),"--query",op,"--args",JSON.stringify(args)]);
     return JSON.parse(result.stdout);
   });
   await page.evaluate(async()=>{
+    const logs=window.waffleGitLogs=new Map();
     window.AtriumHost={...window.AtriumHost,folderGitGrant:"trace-folder",gitQuery:async(op,args)=>{
       const start=performance.now(),result=await window.waffleReadGit(op,args);
-      if(op==="log" && args.search) window.waffleGitLog={term:args.search,start,end:performance.now()};
+      if(op==="log" && args.search) logs.set(args.search,{start,end:performance.now()});
       return result;
     }};
     const picker=await AtriumLazy.need("AtriumGitPicker"); void picker.pick({});
@@ -150,12 +157,12 @@ async function git({page,repeat,type,workload,cleanup}) {
   await page.locator(".gp-subject").first().waitFor();
   for(let i=0;i<repeat;i++) {
     const subject="Revision fixture "+String(1+(i*13)%100).padStart(3,"0");
-    await type("git-search-matching-commit",page.locator(".gp-search"),subject,t=>()=>{
+    await type("git-search-matching-commit",page.locator(".gp-search"),subject,t=>(visible=true)=>{
       const rows=document.querySelectorAll(".gp-subject");
-      const log=window.waffleGitLog;
-      return rows.length===1 && rows[0].getClientRects().length && rows[0].textContent===t && log?.term===t &&
+      const log=window.waffleGitLogs.get(t);
+      return log && rows.length===1 && rows[0].textContent===t && (!visible || rows[0].getClientRects().length) &&
         {subject:t,requestMs:log.end-log.start,requestStartMs:log.start-window.waffleResult.input.time};
-    },subject);
+    },subject,".gp-list");
   }
 }
-module.exports={query,find,comments,pdf,wizard,git};
+module.exports={query,queryFresh:env=>query(env,true),find,comments,pdf,wizard,git};

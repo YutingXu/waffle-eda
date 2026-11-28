@@ -145,7 +145,7 @@ Run the result probes with the same Chromium and Playwright installation. The de
 NODE_PATH="$PWD/scripts/ci/node_modules" node scripts/perf-results.cjs --out /tmp/waffle-results
 ```
 
-Use `--help` for suite names or pass a comma-separated list to `--suite`. Each suite writes its observed results to JSON and records a compressed Chromium trace. Open the trace in DevTools Performance and look for the `waffle.result-input.` and `waffle.result-frame.` marks. `--no-trace` runs the same assertions and records just the samples.
+Use `--help` for suite names or pass a comma-separated list to `--suite`. Each suite writes its observed results to JSON and records a compressed Chromium trace. Open the trace in DevTools Performance and look for the `waffle.result-input.` and `waffle.result-frame.` marks. The `git`, `query`, `queryFresh` and `rename` suites also emit `waffle.result-ready.` when the expected result appears in the panel or live check. Use `queryFresh` to type a different real designator on every trial. `--no-trace` runs the same assertions and records just the samples.
 
 Each timer starts at a trusted browser event. The probe checks the requested result in an animation frame and records `frameMs` in a task posted from that frame. This measures a browser rendering opportunity. Search debounces start at the final key. Palette, Quick Open and library searches start at the first key in a burst paced at 24 ms per character and finish when the intended row is visible and enabled. Enter has its own timer.
 

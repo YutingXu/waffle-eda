@@ -17,8 +17,16 @@ const suites = {...require("../tests/editor/support/result-search.cjs"),
 
 function arm({ready, event, name, observationMs}) {
   const state = window.waffleResult = {name, input:null, outcome:null};
-  let start, lastKey, stopFrame;
+  const sampleFrame = window.AtriumIdle?.sampleFrame ?? requestAnimationFrame.bind(window);
+  let start, lastKey, stopFrame, results, stopChecks, matched;
   function key(e) { if (e.isTrusted) lastKey = e.timeStamp; }
+  function markResult(source) {
+    if (matched) return;
+    const mark = performance.mark("waffle.result-ready." + name);
+    matched = {matchedMs:mark.startTime-start, matchedBy:source};
+    results.disconnect();
+    stopChecks?.();
+  }
   function sample() {
     if (window.waffleResult !== state) { stopFrame?.(); return; }
     let detail;
@@ -29,16 +37,17 @@ function arm({ready, event, name, observationMs}) {
         stopFrame?.();
         performance.mark("waffle.result-missing." + name);
         state.outcome = {event:event.type,status:"no-result",observedMs:elapsed};
-      } else if (!event.canvasFrame) requestAnimationFrame(sample);
+      } else if (!event.canvasFrame) sampleFrame(sample);
       return;
     }
     stopFrame?.();
     const observed = performance.now();
+    if (results) markResult("frame");
     // A task posted from rAF runs after the frame's rendering steps.
     setTimeout(() => {
       const end = performance.now();
       performance.mark("waffle.result-frame." + name);
-      state.outcome = {event:event.type,status:"completed", readyMs:observed-start, frameMs:end-start, detail};
+      state.outcome = {event:event.type,status:"completed", readyMs:observed-start, frameMs:end-start, ...matched, detail};
     }, 0);
   }
   function input(e) {
@@ -51,10 +60,17 @@ function arm({ready, event, name, observationMs}) {
     start = event.keyOrigin ? lastKey : e.timeStamp;
     state.input = {type:e.type, time:start, composing:e.isComposing};
     performance.mark("waffle.result-input." + name, {startTime:start});
+    // Mark the correct result as soon as the panel publishes it. Keep the existing
+    // visible-frame check below so this milestone can be compared with its paint.
+    if (event.resultRoot) {
+      results = new MutationObserver(() => { if (ready(false)) markResult("mutation"); });
+      results.observe(document.querySelector(event.resultRoot), {childList:true, characterData:true, subtree:true});
+      if (event.checks) stopChecks = AtriumChecks.on(() => { if (ready(false)) markResult("checks"); });
+    }
     // A callback registered during input capture can run ahead of the editor's draw
     // in the same frame. Canvas probes verify the scene as that draw finishes.
     if (event.canvasFrame) stopFrame = AtriumNavHost.on("frame", sample);
-    else requestAnimationFrame(sample);
+    else sampleFrame(sample);
   }
   if (event.keyOrigin) window.addEventListener("keydown", key, true);
   window.addEventListener(event.type, input, true);
@@ -92,10 +108,10 @@ async function record(browser, url, name, out, repeat, trace) {
         throw e;
       } finally { await ready.dispose(); }
     }
-    async function type(label, input, value, install, arg) {
+    async function type(label, input, value, install, arg, resultRoot) {
       await input.focus();
       await input.press("ControlOrMeta+a");
-      await measure(label, {type:"input",value,keyOrigin:true}, install, arg, () => page.keyboard.type(value));
+      await measure(label, {type:"input",value,keyOrigin:true,resultRoot}, install, arg, () => page.keyboard.type(value));
     }
     async function clipboard(value) { await page.evaluate(s => navigator.clipboard.writeText(s), value); }
     await suites[name]({page,cdp,repeat,measure,type,clipboard,workload,cleanup});
