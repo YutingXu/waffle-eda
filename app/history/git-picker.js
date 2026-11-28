@@ -288,7 +288,7 @@ globalThis.AtriumGitPicker = (() => {
   const SVG = "http://www.w3.org/2000/svg";
   const LANE = 12, ROW = 30, MAX_LANES = 8;
   const PAGE = 150;
-  const SEARCH_QUIET = 40;
+  const SEARCH_SETTLE = 8, SEARCH_QUIET = 40;
   let host = null;
 
   // ------------------------------------------------------------------ graph cell
@@ -362,7 +362,8 @@ globalThis.AtriumGitPicker = (() => {
       const ok = btn(pair ? "Compare" : "Choose", finish, "is-primary"), cancel = btn("Cancel", () => d.close());
       const foot = el("div", null, "work-actions ui-dialog-actions gp-foot"); foot.append(status, cancel, ok);
       d.append(head, chips, baseRow, tools, body, foot);
-      let refs = null, refsError, query, requested, page, frame = 0, retry = 0, composing = false, quietUntil = 0;
+      let refs = null, refsError, query, requested, page, frame = 0, retry = 0, composing = false;
+      let quietUntil = 0, quietDelay = 0;
       let waitingForRefs = git && parallelReads === false;
       let cursor = -1, result = null, refFilter = null;
       const files = [], tips = new Map(), pending = new Set();
@@ -512,7 +513,8 @@ globalThis.AtriumGitPicker = (() => {
       function queueSearch(trigger) {
         if (!git || !current()) return;
         const next = {ref: refFilter, text: search.value.trim()};
-        if (!sameQuery(query, next)) {
+        const changed = !sameQuery(query, next);
+        if (changed) {
           query = next;
           clearTimeout(retry);
           if (page) {
@@ -524,10 +526,13 @@ globalThis.AtriumGitPicker = (() => {
           }
         }
         if (page) return;
-        // Once typing supersedes a native read, keep only the latest query until input pauses.
-        if (trigger !== "input") quietUntil = 0;
-        else if (!composing && (pending.size || quietUntil)) {
-          quietUntil = performance.now() + SEARCH_QUIET;
+        // Carry a short typing burst across a frame. Once a native read has
+        // started, use the longer quiet period until its replacement can start.
+        const coalescing = quietUntil > 0;
+        if (trigger !== "input") quietUntil = quietDelay = 0;
+        else if (!composing && (changed || pending.size || coalescing)) {
+          quietDelay = pending.size ? SEARCH_QUIET : quietDelay || SEARCH_SETTLE;
+          quietUntil = performance.now() + quietDelay;
           showLoading(query.text ? "Searching…" : "Reading the history…");
         }
         if (trigger === "immediate") {
@@ -535,6 +540,7 @@ globalThis.AtriumGitPicker = (() => {
           frame = 0;
           loadCommits();
         } else if (!frame && !composing) {
+          if (coalescing && quietUntil) { loadCommits(); return; }
           frame = requestAnimationFrame(() => { frame = 0; loadCommits(); });
         }
       }
@@ -547,7 +553,7 @@ globalThis.AtriumGitPicker = (() => {
           retry = setTimeout(loadCommits, Math.ceil(wait));
           return;
         }
-        quietUntil = 0;
+        quietUntil = quietDelay = 0;
         const previous = page, request = {...query, previous};
         requested = query;
         pending.add(request);
@@ -556,7 +562,7 @@ globalThis.AtriumGitPicker = (() => {
           const r = await GIT.log({refs: request.ref ? [request.ref] : "all", skip: previous?.commits.length || 0,
             limit: PAGE, search: request.text});
           if (!current() || !matches(request)) return;
-          quietUntil = 0;
+          quietUntil = quietDelay = 0;
           const commits = append ? previous.commits.concat(r.commits) : r.commits;
           page = {text: request.text, commits, more: !!r.more};
           more.hidden = !page.more;
@@ -567,7 +573,7 @@ globalThis.AtriumGitPicker = (() => {
         } catch (e) {
           if (current() && matches(request)) {
             requested = query;
-            quietUntil = 0;
+            quietUntil = quietDelay = 0;
             status.textContent = e.message;
           }
         } finally {

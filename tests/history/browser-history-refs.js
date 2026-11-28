@@ -290,8 +290,18 @@ async function pickerSearch(page) {
       pickerFixture.reply(1, [["Obsolete late result",true]]);
       pickerFixture.reply(2, [["Exact explicit result",true]]);
     });
+    await page.evaluate(() => {
+      requestAnimationFrame(() => setTimeout(() => {
+        pickerFixture.input("Leading text");
+        setTimeout(() => pickerFixture.input("Committed across the frame"), 4);
+      }, 14));
+    });
+    await page.clock.runFor(64);
+    assert.deepEqual((await reads()).slice(3).map(q => q.search), ["Committed across the frame"],
+      "a short burst crossing its first animation frame sends one native read");
+    await page.evaluate(() => pickerFixture.reply(3, [["Exact straddled result",true]]));
   } finally { await page.clock.resume(); }
-  await rows.filter({hasText:"Exact explicit result"}).waitFor();
+  await rows.filter({hasText:"Exact straddled result"}).waitFor();
   await page.locator("dialog.gp-dialog").getByRole("button",{name:"Cancel",exact:true}).click();
   await search.waitFor({state:"detached"});
   await page.evaluate(() => { window.AtriumHost = pickerFixture.original; delete window.pickerFixture; });

@@ -147,7 +147,9 @@ async function git({page,repeat,type,workload,cleanup}) {
   });
   await page.evaluate(async()=>{
     const logs=window.waffleGitLogs=new Map();
+    window.waffleGitReads=0;
     window.AtriumHost={...window.AtriumHost,folderGitGrant:"trace-folder",gitQuery:async(op,args)=>{
+      if(op==="log") window.waffleGitReads++;
       const start=performance.now(),result=await window.waffleReadGit(op,args);
       if(op==="log" && args.search) logs.set(args.search,{start,end:performance.now()});
       return result;
@@ -157,11 +159,13 @@ async function git({page,repeat,type,workload,cleanup}) {
   await page.locator(".gp-subject").first().waitFor();
   for(let i=0;i<repeat;i++) {
     const subject="Revision fixture "+String(1+(i*13)%100).padStart(3,"0");
-    await type("git-search-matching-commit",page.locator(".gp-search"),subject,t=>(visible=true)=>{
-      const rows=document.querySelectorAll(".gp-subject");
-      const log=window.waffleGitLogs.get(t);
-      return log && rows.length===1 && rows[0].textContent===t && (!visible || rows[0].getClientRects().length) &&
-        {subject:t,requestMs:log.end-log.start,requestStartMs:log.start-window.waffleResult.input.time};
+    await type("git-search-matching-commit",page.locator(".gp-search"),subject,t=>{
+      const initialReads=window.waffleGitReads;
+      return (visible=true)=>{
+        const rows=document.querySelectorAll(".gp-subject"),log=window.waffleGitLogs.get(t);
+        return log && rows.length===1 && rows[0].textContent===t && (!visible || rows[0].getClientRects().length) &&
+          {subject:t,nativeReads:window.waffleGitReads-initialReads,requestMs:log.end-log.start,requestStartMs:log.start-window.waffleResult.input.time};
+      };
     },subject,".gp-list");
   }
 }
