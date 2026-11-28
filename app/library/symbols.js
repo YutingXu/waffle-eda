@@ -141,6 +141,7 @@ globalThis.AtriumSymbols = (() => {
         rows.append(empty);
       }
     }
+    search.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();}});
     search.oninput=renderRows;renderRows();
     mapGroup.append(mapHead,rows);
 
