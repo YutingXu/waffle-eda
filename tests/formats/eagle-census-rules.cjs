@@ -92,6 +92,8 @@ const CASES = [
   ["eagle-census", "schematic/libraries/library/symbols/symbol/text.rot", (m, r) => untell(r, /Text rotation is not kept\./)],
   ["eagle-census", "schematic/libraries/library/devicesets/deviceset.uservalue", (m, r) => untell(r, /The device set's user-value flag[^.]*\./)],
   ["eagle-census", "schematic/libraries/library/devicesets/deviceset/gates/gate.addlevel", (m, r) => untell(r, /Gate add levels[^.]*\./)],
+  ["eagle-census", "schematic/libraries/library/devicesets/deviceset/gates/gate.x", (m, r) => untell(r, /Eagle gate offsets.*/)],
+  ["eagle-demo", "schematic/libraries/library/devicesets/deviceset/gates/gate.y", (m, r) => untell(r, /Eagle gate offsets.*/)],
   ["eagle-census", "schematic/libraries/library/devicesets/deviceset/gates/gate.swaplevel", (m, r) => untell(r, /Gate swap levels are not kept\./)],
   ["eagle-census", "schematic/libraries/library/devicesets/deviceset/devices/device/connects/connect.route", (m, r) => untell(r, /route=any \(any one of the pads[^.]*\./)],
   ["eagle-census", "schematic/sheets/sheet/plain/text.layer", (m, r) => untell(r, /Guide-layer text[^.]*\./)],

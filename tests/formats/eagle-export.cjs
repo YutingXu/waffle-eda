@@ -199,6 +199,47 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   delete parts(imported.model).find(i=>i.ref === "U1").locked;
   assert.doesNotMatch(brd(board),/locked=/,"an unlocked part is written without a lock");
 }
+// Pad details the model holds: a roundrect corner with no ratio of its own is the model's default
+// (Atrium.padCornerRatio), an SMD's mask opening is on its own side (a bottom tent on a top pad
+// leaves it open), a through pad is tented only on both sides, and a full stack is reported.
+// Keep-outs go to the EAGLE restrict layer that blocks what they block (Atrium.keepoutBlocks).
+{
+  const free = A.project("Pads"), board = free.documents.find(d=>d.kind === "pcb");
+  free.library.push({id:"fp",name:"FP",footprint:{name:"FP",shapes:[],pads:[
+    {number:"1",x:0,y:0,w:.8,h:.95,shape:"roundrect",layer:"Top",drill:0},
+    {number:"2",x:2,y:0,w:.8,h:.95,shape:"rect",layer:"Top",drill:0,tent:{bottom:true}},
+    {number:"3",x:4,y:0,w:.8,h:.95,shape:"rect",layer:"Top",drill:0,tent:{top:true}},
+    {number:"4",x:6,y:0,w:1.6,h:1.6,shape:"round",layer:"Multi",drill:.8,tent:{top:true}},
+    {number:"5",x:8,y:0,w:1.6,h:1.6,shape:"round",layer:"Multi",drill:.8,stackMode:"full",padStack:{Top:{w:1.6,h:1.6},"Inner 1":{w:1.2,h:1.2},Bottom:{w:1.6,h:1.6}}}]}});
+  const ring = (x,y) => [[x,y],[x+2,y],[x+2,y+2],[x,y+2],[x,y]];
+  board.items.push({id:"u1",kind:"part",def:"fp",ref:"U1",value:"",x:10,y:10,angle:0,layer:"Top",pinNets:{}},
+    {id:"ko-all",kind:"graphic",layer:"Top",keepout:true,points:ring(0,0),closed:true,fill:true,width:0},
+    {id:"ko-via",kind:"graphic",layer:"Top",keepout:true,keepoutRestrictions:1,points:ring(5,0),closed:true,fill:true,width:0},
+    {id:"ko-tracks",kind:"graphic",layer:"Keepout",keepoutRestrictions:2,points:ring(10,0),closed:true,fill:true,width:0});
+  const out = write(free,undefined,{scope:"document",documentId:board.id}), text = out.files[0].text;
+  const smd = name => text.match(new RegExp('<smd name="'+name+'"[^>]*>'))[0], pad = name => text.match(new RegExp('<pad name="'+name+'"[^>]*>'))[0];
+  assert.match(smd("1"),/ roundness="36"/,"0.18 of the shorter side, the model's default corner");
+  assert.doesNotMatch(smd("2"),/stop=/,"a bottom tent does not cover a top pad");
+  assert.match(smd("3"),/ stop="no"/);
+  assert.doesNotMatch(pad("4"),/stop=/,"a through pad tented on one side keeps its openings");
+  const row = id => out.rows.filter(r=>r.source.object === id).map(r=>[r.status,r.reason]);
+  assert.deepEqual(out.rows.filter(r=>r.source.object === "fp/pad/5").map(r=>r.status),["approximated"],"the full stack's inner row is not written");
+  assert.deepEqual(row("ko-all"),[["kept",undefined]]);
+  assert.match(text,/<polygon width="0" layer="41">\s*<vertex x="0" y="0"\/>/);
+  assert.equal(row("ko-via")[0][0],"approximated");
+  assert.match(text,/<polygon width="0" layer="43">\s*<vertex x="5" y="0"\/>/,"a via-only keep-out is a via restrict area");
+  assert.equal(row("ko-tracks")[0][0],"approximated");
+  assert.doesNotMatch(text,/layer="43">\s*<vertex x="10"/,"a track-only keep-out restricts no via");
+}
+
+// A gate offset (where EAGLE places a gate when its device is added) has no field: the writer says so.
+{
+  const pair = ["census.sch","census.brd"].map(n=>file(n,fs.readFileSync(path.join(__dirname,"../fixtures/census/eagle",n),"utf8")));
+  const imported = importPair(pair), out = write(imported.model,imported.provenance,{scope:"project"});
+  assert.deepEqual(out.rows.filter(r=>r.kind === "Original EAGLE gate offset").map(r=>[r.status,r.count]),[["approximated",1]],"gate B at (25.4, 0)");
+  assert.ok(imported.model.documents.some(d=>(d.notes || []).some(t=>/gate offsets/.test(t))),"the import says it too");
+}
+
 // The census board saved as EAGLE reads back with what the import held: keep-outs on their restrict
 // layers (not copper), the pour cutout, pad and via lands with their restring stacks, tenting, paste,
 // corner ratios, via shapes, do-not-populate, part labels and curved copper as arcs. One oblong pad

@@ -229,7 +229,7 @@ const EAGLE_MUTATIONS = {
 };
 
 // Locks: the parts the edited project locks are the elements the saved Eagle board locks.
-function lockChecks(prefix, after, model) {
+function eagleLockChecks(prefix, after, model) {
   const want = new Set(P.boardOf(model).items.filter(i => i.kind === "part" && i.locked === true).map(i => String(i.ref).toUpperCase()));
   const have = new Set(after.fixed.refs.map(r => r.toUpperCase())), wrong = [...want].filter(r => !have.has(r)).map(r => "unlocked " + r).concat([...have].filter(r => !want.has(r)).map(r => "locked " + r));
   return [check(prefix + ".locks", !wrong.length, {locked:want.size, saved:have.size, wrong:wrong.length}, wrong)];
@@ -288,7 +288,7 @@ function run() {
       finally { for (const r of rows) results.push({...r, id:prefix + r.id.slice("model".length), gating:r.gating && (sameFormat || r.id !== "model.pours")}); }
     }, results);
     if (model) stageOf(prefix + ".identities", () => results.push(...identityChecks(prefix, after, model)), results);
-    if (model && after.eagle) stageOf(prefix + ".locks", () => results.push(...lockChecks(prefix, after, model)), results);
+    if (model && after.eagle) stageOf(prefix + ".locks", () => results.push(...eagleLockChecks(prefix, after, model)), results);
     if (model && request.outputs !== false) stageOf(prefix + ".outputs", () => results.push(...outputChecks(prefix, model, saved, sameFormat)), results);
   }
   return {id:request.fixture.id, stage, results, mutation:request.mutation || null, mutationApplied};

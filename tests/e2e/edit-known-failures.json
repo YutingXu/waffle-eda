@@ -142,13 +142,13 @@
     "xorMm2.G2": 2.56,
     "xorMm2.GBL": 1.804,
     "xorMm2.GTO": 0,
-    "xorMm2.GBO": 4.77,
+    "xorMm2.GBO": 0,
     "xorMm2.GTS": 2.015,
     "xorMm2.GBS": 2.026,
     "xorMm2.GTP": 0,
     "xorMm2.GBP": 0,
     "xorMm2.GM1": 0,
-    "xorMm2.GM13": 2.768
+    "xorMm2.GM13": 0
    },
    "slide.eagle.untouched.pads": {
     "unattributed": 4
@@ -165,13 +165,13 @@
     "xorMm2.G2": 2.56,
     "xorMm2.GBL": 1.804,
     "xorMm2.GTO": 0,
-    "xorMm2.GBO": 4.77,
+    "xorMm2.GBO": 0,
     "xorMm2.GTS": 2.015,
     "xorMm2.GBS": 2.026,
     "xorMm2.GTP": 0,
     "xorMm2.GBP": 0,
     "xorMm2.GM1": 0,
-    "xorMm2.GM13": 2.768
+    "xorMm2.GM13": 0
    },
    "drag.eagle.pads": {
     "missing": 2,
@@ -185,13 +185,13 @@
     "xorMm2.G2": 2.37,
     "xorMm2.GBL": 1.83,
     "xorMm2.GTO": 0,
-    "xorMm2.GBO": 4.781,
+    "xorMm2.GBO": 0,
     "xorMm2.GTS": 2.023,
     "xorMm2.GBS": 2.049,
     "xorMm2.GTP": 0,
     "xorMm2.GBP": 0,
     "xorMm2.GM1": 0,
-    "xorMm2.GM13": 2.768
+    "xorMm2.GM13": 0
    },
    "rework.eagle.pads": {
     "missing": 2,
@@ -205,13 +205,13 @@
     "xorMm2.G2": 2.37,
     "xorMm2.GBL": 1.83,
     "xorMm2.GTO": 0,
-    "xorMm2.GBO": 4.781,
+    "xorMm2.GBO": 0,
     "xorMm2.GTS": 2.023,
-    "xorMm2.GBS": 2.919,
+    "xorMm2.GBS": 2.049,
     "xorMm2.GTP": 0,
     "xorMm2.GBP": 0,
     "xorMm2.GM1": 0,
-    "xorMm2.GM13": 3.705
+    "xorMm2.GM13": 0
    }
   }
  }

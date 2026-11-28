@@ -191,7 +191,9 @@ function boardRules(brd) {
   // Restring and elongation, as Eagle applies them (DRC Restring and Shapes tabs).
   const ratio = (k, d) => { const v = parseFloat(dr[k]); return Number.isFinite(v) ? v : d; };
   const len = (k, d) => { const v = mm(dr[k]); return Number.isFinite(v) ? v : d; };
-  const ring = (drill, k) => Math.min(len("rlMax" + k, .508), Math.max(len("rlMin" + k, .254), drill * ratio("rv" + k, .25)));
+  // Restring defaults when the board names no rule (unverified against Eagle; shared by the importer's own defaults,
+  // so a wrong default here is invisible to every check): 25 %, at least 10 mil for pads, 8 mil for vias, at most 20 mil.
+  const ring = (drill, k) => Math.min(len("rlMax" + k, .508), Math.max(len("rlMin" + k, k.startsWith("Via") ? .2032 : .254), drill * ratio("rv" + k, .25)));
   const elongation = {long: ratio("psElongationLong", 100), offset: ratio("psElongationOffset", 100)};
   return {dr, copper, inner, ring, elongation};
 }
@@ -1085,13 +1087,14 @@ rule([DS + "/gates/gate"], {
       return v === String.fromCharCode(65 + i) ? HELD : lost("gate name " + fmt(v) + " shows as " + String.fromCharCode(65 + i) + " (gates are numbered)");
     },
     symbol: (v, e, ctx, t) => t ? HELD : lost("no definition"),
-    // Where the library editor drops this gate when the device is added; every placed gate has its own position.
-    x: () => outside("the gate's offset from the device origin only places the gate when a user adds the device; placed instances carry their own positions"),
-    y: () => outside("the gate's offset from the device origin only places the gate when a user adds the device; placed instances carry their own positions"),
+    // Where a gate is placed when its device is added: library data the model has no field for.
+    x: (v, e) => n(v) === 0 && n(e.fields.y) === 0 ? HELD : lost("gate offset (" + e.fields.x + ", " + e.fields.y + ") for adding the device is not kept"),
+    y: (v, e) => n(v) === 0 && n(e.fields.x) === 0 ? HELD : lost("gate offset is not kept"),
     addlevel: (v) => dflt(v, "next", "addlevel " + v + " (how the gate is added: must, can, request, always) is not kept"),
     swaplevel: (v) => dflt(v, "0", "gate swap level " + v + " is not kept")
   },
-  told: {name: /[Ss]upply symbol/, addlevel: /[Ss]upply symbol|[Gg]ate add levels .* are not kept/, swaplevel: /[Gg]ate swap levels are not kept/}
+  told: {name: /[Ss]upply symbol/, addlevel: /[Ss]upply symbol|[Gg]ate add levels .* are not kept/, swaplevel: /[Gg]ate swap levels are not kept/,
+    x: /gate offsets .* are not kept/, y: /gate offsets .* are not kept/}
 });
 rule([DS + "/devices/device"], {
   find: (e, ctx) => dsDefs(ctx, e).find(x => x.power || (x.part.attrs.device || "") === (e.fields.name || "")) || null,

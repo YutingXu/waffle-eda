@@ -284,7 +284,7 @@ globalThis.AtriumEagleImport = (() => {
     if (!angleKept && rotOf(a.rot).angle) out.push(REASON_SCH.rot);
     return out.filter(Boolean).join(" ") || undefined;
   }
-  // Pin function: dot is an inversion bubble, clk a clock wedge (library-panel.js draws the same art).
+  // Pin function: dot is an inversion bubble, clk a clock wedge (drawn by Atrium.pinArt).
   const PIN_FUNCTION = {dot: {inverted: true}, clk: {clock: true}, dotclk: {inverted: true, clock: true}};
   function symbolGeometry(sym, mirror, pinNumber, notes, morePads = () => [], evidence, always = false) {
     const mx = mirror ? -1 : 1, map = p => [r4(mx * p[0]), r4(-p[1])], shapes = [], pins = [], fields = {};
@@ -306,18 +306,15 @@ globalThis.AtriumEagleImport = (() => {
         const c = [num(a.x), num(a.y)], r = rotOf(a.rot).angle * Math.PI / 180, len = Object.hasOwn(PIN_LENGTH, a.length || "long") ? PIN_LENGTH[a.length || "long"] : 7.62;
         const body = [c[0] + len * Math.cos(r), c[1] + len * Math.sin(r)], hot = map(c), inner = map(body);
         const number = pinNumber(a.name), name = pinLabel(a.name), vis = a.visible || "both", fn = Object.hasOwn(PIN_FUNCTION, a.function) ? PIN_FUNCTION[a.function] : {};
+        // The pin points from the body to its connection point: its orientation and length are the
+        // symbol editor's (library-panel.js), and its line, bubble and wedge are the shared pin art.
+        const dir = [Math.round(Math.cos(r)) * mx, -Math.round(Math.sin(r))].map(v => -v + 0), orientation = dir[0] < 0 ? "left" : dir[0] > 0 ? "right" : dir[1] < 0 ? "up" : "down";
         // visible: which of the pin name and the pad number Eagle shows; nc is a pin left unconnected on purpose.
-        pins.push({x: hot[0], y: hot[1], number, name, hidden: false, electrical: Object.hasOwn(DIRECTION, a.direction || "io") ? DIRECTION[a.direction || "io"] : 1,
+        pins.push({x: hot[0], y: hot[1], number, name, hidden: false, electrical: Object.hasOwn(DIRECTION, a.direction || "io") ? DIRECTION[a.direction || "io"] : 1, orientation, length: len,
           ...(vis === "off" || vis === "pad") && {hideName: true}, ...(vis === "off" || vis === "pin") && {hideNumber: true}, ...a.direction === "nc" && {noConnect: true}, ...fn});
         // A pin that connects several pads (connect pad="10 33") gets a stacked pin per extra pad.
         for (const pad of morePads(a.name)) pins.push({...pins.at(-1), number: pad});
-        const dir = len > 0 ? [(hot[0] - inner[0]) / len, (hot[1] - inner[1]) / len] : null, dot = fn.inverted && len > 1 ? .5 : 0;
-        if (len > 0) shapes.push({kind: "path", style: "body", points: [hot, dot ? [r4(inner[0] + dir[0] * 2 * dot), r4(inner[1] + dir[1] * 2 * dot)] : inner], closed: false, fill: false, width: .1524});
-        if (dot) shapes.push({kind: "circle", style: "body", x: r4(inner[0] + dir[0] * dot), y: r4(inner[1] + dir[1] * dot), r: dot, width: .1524});
-        if (fn.clock && dir) {
-          const nrm = [-dir[1], dir[0]];
-          shapes.push({kind: "path", style: "body", points: [[inner[0] + nrm[0] * .7, inner[1] + nrm[1] * .7], [inner[0] - dir[0] * 1.1, inner[1] - dir[1] * 1.1], [inner[0] - nrm[0] * .7, inner[1] - nrm[1] * .7]].map(q => q.map(r4)), closed: false, fill: false, width: .1524});
-        }
+        if (len > 0) shapes.push(...A.pinArt(pins[pinStart], dir, len));
         const dx = Math.sign(r4(inner[0] - hot[0]));
         if ((vis === "both" || vis === "pin") && name && dx) {
           const size = 1.778 * .8, w = name.length * size * .6;
@@ -346,6 +343,8 @@ globalThis.AtriumEagleImport = (() => {
     libraryNotes(sch, notes);
     if (sch.attrs.xreflabel != null || sch.attrs.xrefpart != null) notes.add("Eagle cross-reference label and part formats (xreflabel, xrefpart) are not kept");
     if (kids(kid(sch, "libraries"), "library").some(l => kids(kid(l, "symbols"), "symbol").length)) notes.add("Eagle symbol names are not kept; each definition is named after its device");
+    const gates = kids(kid(sch, "libraries"), "library").flatMap(l => kids(kid(l, "devicesets"), "deviceset").flatMap(d => kids(kid(d, "gates"), "gate")));
+    if (gates.some(g => num(g.attrs.x) || num(g.attrs.y))) notes.add("Eagle gate offsets (where a gate is placed when its device is added) are not kept");
     const sheets = kids(kid(sch, "sheets"), "sheet"), documents = [], base = F().stem(name);
     // Supply parts take the name of the net they sit on.
     const supplyNet = new Map();
@@ -572,7 +571,9 @@ globalThis.AtriumEagleImport = (() => {
         const key = prefix + k;
         if (Number.isFinite(prefix === "rv" ? ratio(key, NaN) : rule(key, NaN))) evidence.use(ruleSources.get(key), null, "Applied to a pad or via diameter; the rule itself was not retained.");
       }
-      return Math.min(rule("rlMax" + k, .508), Math.max(rule("rlMin" + k, .254), drill * ratio("rv" + k, .25)));
+      // Defaults when the board names no rule: 25 %, at least 10 mil for pads and 8 mil for vias, at most
+      // 20 mil. Not verified against Eagle itself; the 8 mil via minimum is what the vendored boards set.
+      return Math.min(rule("rlMax" + k, .508), Math.max(rule("rlMin" + k, k.startsWith("Via") ? .2032 : .254), drill * ratio("rv" + k, .25)));
     };
     // Inner copper layers keep their stack order.
     const used = new Set();
