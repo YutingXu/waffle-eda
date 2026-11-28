@@ -36,7 +36,7 @@ globalThis.AtriumGit = (() => {
   const short = id => String(id || "").slice(0, 7);
   const workerURL = new URL("../workers/diff-worker.js", document.currentScript?.src || new URL("history/git-picker.js", document.baseURI)).href;
   let cache;
-  function reset() { cache = {refs:null, refsAt:0, ticket:0, current:bound()}; }
+  function reset() { cache = {refs:null, refsAt:0, pending:null, current:bound()}; }
   async function q(op, args, options) {
     if (!available()) throw Error("Git history is available in the desktop app for a project saved inside a Git repository.");
     return H().gitQuery(op, args || {}, options);
@@ -44,15 +44,20 @@ globalThis.AtriumGit = (() => {
   async function refs(force) {
     if (!cache?.current()) reset();
     const scope = cache;
+    if (!force && scope.pending) return scope.pending;
     if (!force && scope.refs && Date.now() - scope.refsAt < 15000) return scope.refs;
-    const ticket = ++scope.ticket;
-    const result = await q("refs");
-    if (!scope.current()) throw Error("The active project changed. Open revision review again.");
-    if (cache === scope && scope.ticket === ticket) {
-      scope.refs = result;
-      scope.refsAt = Date.now();
-    }
-    return result;
+    const request = q("refs").then(result => {
+      if (!scope.current()) throw Error("The active project changed. Open revision review again.");
+      if (cache === scope && scope.pending === request) {
+        scope.refs = result;
+        scope.refsAt = Date.now();
+      }
+      return result;
+    }).finally(() => {
+      if (scope.pending === request) scope.pending = null;
+    });
+    scope.pending = request;
+    return request;
   }
   const log = (o = {}) => q("log", clean(o, ["refs", "limit", "skip", "search"]));
   const status = options => q("status",undefined,options);
@@ -283,7 +288,7 @@ globalThis.AtriumGitPicker = (() => {
   const SVG = "http://www.w3.org/2000/svg";
   const LANE = 12, ROW = 30, MAX_LANES = 8;
   const PAGE = 150;
-  const SLOW_READ = 150;
+  const SEARCH_QUIET = 40;
   let host = null;
 
   // ------------------------------------------------------------------ graph cell
@@ -316,7 +321,8 @@ globalThis.AtriumGitPicker = (() => {
   function open(o = {}) {
     const pair = o.mode === "pair", git = GIT.available();
     const active = GIT.readBound(G.AtriumNavHost || {});
-    const parallel = G.AtriumHost?.parallelGitReads === true;
+    const parallelReads = G.AtriumHost?.parallelGitReads;
+    const parallel = parallelReads === true;
     return new Promise(resolve => {
       const d = el("dialog", null, "work-dialog ui-dialog gp-dialog"); d.setAttribute("aria-label", o.title || "Choose a revision");
       const head = el("header", null, "gp-head");
@@ -356,7 +362,8 @@ globalThis.AtriumGitPicker = (() => {
       const ok = btn(pair ? "Compare" : "Choose", finish, "is-primary"), cancel = btn("Cancel", () => d.close());
       const foot = el("div", null, "work-actions ui-dialog-actions gp-foot"); foot.append(status, cancel, ok);
       d.append(head, chips, baseRow, tools, body, foot);
-      let refs = null, refsError, query, requested, page, frame = 0, retry = 0, composing = false;
+      let refs = null, refsError, query, requested, page, frame = 0, retry = 0, composing = false, quietUntil = 0;
+      let waitingForRefs = git && parallelReads === false;
       let cursor = -1, result = null, refFilter = null;
       const files = [], tips = new Map(), pending = new Set();
       const entries = []; // what the list shows: {spec, node}
@@ -489,14 +496,20 @@ globalThis.AtriumGitPicker = (() => {
       search.onkeydown = e => {
         if (composing || e.isComposing) return;
         if (e.key === "ArrowDown") { e.preventDefault(); list.focus(); focusRow(entries.length ? Math.max(0, cursor) : -1); }
-        else if (e.key === "Enter") { e.preventDefault(); queueSearch(true); }
+        else if (e.key === "Enter") { e.preventDefault(); queueSearch("immediate"); }
       };
-      search.oninput = e => { composing = e.isComposing; queueSearch(); };
-      search.oncompositionend = () => { composing = false; queueSearch(); };
+      search.oninput = e => { composing = e.isComposing; queueSearch("input"); };
+      search.oncompositionstart = () => { composing = true; };
+      search.oncompositionend = () => { composing = false; queueSearch("input"); };
       onlyBox.onchange = () => paintList();
       const sameQuery = (a, b) => a && a.text === b.text && a.ref === b.ref;
       const matches = request => sameQuery(query, request) && (!request.previous || page === request.previous);
-      function queueSearch(immediate = false) {
+      function showLoading(message) {
+        more.disabled = true;
+        if (!list.hasAttribute("aria-busy")) list.setAttribute("aria-busy", "true");
+        if (status.textContent !== message) status.textContent = message;
+      }
+      function queueSearch(trigger) {
         if (!git || !current()) return;
         const next = {ref: refFilter, text: search.value.trim()};
         if (!sameQuery(query, next)) {
@@ -511,7 +524,13 @@ globalThis.AtriumGitPicker = (() => {
           }
         }
         if (page) return;
-        if (immediate) {
+        // Once typing supersedes a native read, keep only the latest query until input pauses.
+        if (trigger !== "input") quietUntil = 0;
+        else if (!composing && (pending.size || quietUntil)) {
+          quietUntil = performance.now() + SEARCH_QUIET;
+          showLoading(query.text ? "Searching…" : "Reading the history…");
+        }
+        if (trigger === "immediate") {
           cancelAnimationFrame(frame);
           frame = 0;
           loadCommits();
@@ -520,30 +539,24 @@ globalThis.AtriumGitPicker = (() => {
         }
       }
       async function loadCommits(append = false) {
-        if (!current() || !query || frame || composing || (append ? !page?.more : page)) return;
-        const previous = page, now = performance.now();
-        if (pending.size) {
-          const [running] = pending;
-          if (!parallel || pending.size > 1 || matches(running)) return;
-          // Give a superseded request time to finish before opening a second slot on a parallel host.
-          const wait = SLOW_READ - (now - running.startedAt);
-          if (wait > 0) {
-            clearTimeout(retry);
-            retry = setTimeout(() => loadCommits(append && previous === page), Math.ceil(wait));
-            return;
-          }
-        }
+        if (!current() || !query || frame || composing || waitingForRefs || (append ? !page?.more : page)) return;
+        if (pending.size && (!parallel || pending.size > 1 || [...pending].some(matches))) return;
+        const wait = quietUntil - performance.now();
         clearTimeout(retry);
-        const request = {...query, previous, startedAt: now};
+        if (wait > 0) {
+          retry = setTimeout(loadCommits, Math.ceil(wait));
+          return;
+        }
+        quietUntil = 0;
+        const previous = page, request = {...query, previous};
         requested = query;
         pending.add(request);
-        more.disabled = true;
-        list.setAttribute("aria-busy", "true");
-        status.textContent = append ? "Reading more commits…" : request.text ? "Searching…" : "Reading the history…";
+        showLoading(append ? "Reading more commits…" : request.text ? "Searching…" : "Reading the history…");
         try {
           const r = await GIT.log({refs: request.ref ? [request.ref] : "all", skip: previous?.commits.length || 0,
             limit: PAGE, search: request.text});
           if (!current() || !matches(request)) return;
+          quietUntil = 0;
           const commits = append ? previous.commits.concat(r.commits) : r.commits;
           page = {text: request.text, commits, more: !!r.more};
           more.hidden = !page.more;
@@ -554,15 +567,17 @@ globalThis.AtriumGitPicker = (() => {
         } catch (e) {
           if (current() && matches(request)) {
             requested = query;
+            quietUntil = 0;
             status.textContent = e.message;
           }
         } finally {
           pending.delete(request);
-          if (![...pending].some(matches)) {
+          const queued = requested !== query && !page;
+          if (![...pending].some(matches) && !(queued && quietUntil && !composing)) {
             more.disabled = false;
             list.removeAttribute("aria-busy");
           }
-          if (requested !== query && !page) loadCommits();
+          if (queued) loadCommits();
         }
       }
       function finish() {
@@ -603,8 +618,16 @@ globalThis.AtriumGitPicker = (() => {
           if (!current()) return;
           refsError = error;
           if (page && !list.hasAttribute("aria-busy")) status.textContent = error.message;
+        }).finally(() => {
+          // A serial host queues log behind refs. Keep the latest query here
+          // until that native read can actually start.
+          if (!waitingForRefs) return;
+          waitingForRefs = false;
+          loadCommits();
         });
-        queueSearch();
+        // Start the default log once the picker can take input. A committed
+        // search entered during its first frame can take the native read slot.
+        G.AtriumIdle.afterFrame(() => { if (!query) queueSearch("immediate"); });
       } else status.textContent = "Without Git, compare the working design with saved project ZIPs.";
     });
   }

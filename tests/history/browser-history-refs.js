@@ -91,11 +91,14 @@ async function pickerSearch(page) {
     const revision = (read,index) => (read * 10 + index).toString(16).padStart(40, "0");
     const date = "2025-01-02T03:04:05Z", head = revision(1,0);
     window.pickerFixture = {
-      original, reads,
+      original, reads, refRequests:0,
       input(text, isComposing = false) {
         const input = document.querySelector(".gp-search");
         input.value = text;
         input.dispatchEvent(new InputEvent("input", {bubbles:true, isComposing}));
+      },
+      submit() {
+        document.querySelector(".gp-search").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
       },
       reply(i, rows, more = false) {
         reads[i].resolve({commits:rows.map(([subject,touches], index) =>
@@ -104,12 +107,14 @@ async function pickerSearch(page) {
     };
     window.AtriumHost = {...original, folderGitGrant:"picker-fixture", gitQuery(op,args) {
       if (op === "refs") return new Promise(resolve => {
+        pickerFixture.refRequests++;
         pickerFixture.replyRefs = () => resolve({head, ref:"refs/heads/feature",
           refs:[{name:"refs/heads/feature", kind:"branch", short:"feature", revision:head, date}]});
       });
       if (op !== "log") throw Error("Unexpected Git query " + op);
       return new Promise((resolve,reject) => reads.push({args, resolve, reject}));
     }};
+    pickerFixture.branchRead = AtriumGit.refs(true);
     void AtriumGitPicker.pickPair().then(result => { pickerFixture.result = result; });
   });
   const reads = () => page.evaluate(() => pickerFixture.reads.map(read => read.args));
@@ -117,6 +122,7 @@ async function pickerSearch(page) {
   const search = page.locator(".gp-search");
   const rows = page.locator(".gp-subject");
   await waitForReads(1);
+  assert.equal(await page.evaluate(() => pickerFixture.refRequests), 1, "the picker shares the active project's pending branch read");
   await page.evaluate(() => {
     pickerFixture.input("partial", true);
     pickerFixture.reply(0, [["Obsolete initial history",true]]);
@@ -142,6 +148,7 @@ async function pickerSearch(page) {
     pickerFixture.replyRefs();
   });
   await page.locator(".gp-chip").filter({hasText:"feature"}).waitFor();
+  assert.equal(await page.evaluate(async () => (await pickerFixture.branchRead).ref), "refs/heads/feature");
   assert.ok(await page.evaluate(() => pickerFixture.selected === document.querySelector(".gp-row[aria-selected=true]")),
     "late refs add badges without rebuilding or unselecting the results");
   await page.getByRole("checkbox",{name:"Only commits that changed this file"}).check();
@@ -209,6 +216,82 @@ async function pickerSearch(page) {
   await waitForReads(6);
   await page.evaluate(() => pickerFixture.reply(5, [["Retried result",true]]));
   await rows.filter({hasText:"Retried result"}).waitFor();
+  await page.locator("dialog.gp-dialog").getByRole("button",{name:"Cancel",exact:true}).click();
+  await search.waitFor({state:"detached"});
+  await page.evaluate(async () => {
+    pickerFixture.reads.length = 0;
+    AtriumHost.parallelGitReads = true;
+    void AtriumGitPicker.pick();
+    await new Promise(resolve => requestAnimationFrame(() => {
+      pickerFixture.input("Search on opening");
+      resolve();
+    }));
+  });
+  await waitForReads(1);
+  assert.deepEqual(await reads(), [{refs:"all",skip:0,limit:150,search:"Search on opening"}],
+    "search on the opening frame takes the native read without first browsing history");
+  await page.evaluate(() => {
+    pickerFixture.reply(0, [["Search on opening result",true]]);
+    pickerFixture.replyRefs();
+  });
+  await rows.filter({hasText:"Search on opening result"}).waitFor();
+  await page.locator("dialog.gp-dialog").getByRole("button",{name:"Cancel",exact:true}).click();
+  await search.waitFor({state:"detached"});
+  await page.evaluate(async () => {
+    pickerFixture.reads.length = 0;
+    AtriumHost.parallelGitReads = false;
+    AtriumGit.reset();
+    void AtriumGitPicker.pick().then(result => { pickerFixture.serialSelection = result; });
+    await new Promise(requestAnimationFrame);
+    pickerFixture.input("Short prefix");
+    await new Promise(requestAnimationFrame);
+    pickerFixture.input("Current serial query");
+    await new Promise(requestAnimationFrame);
+  });
+  assert.deepEqual(await reads(), [], "the serial host has no obsolete log queued behind refs");
+  await page.evaluate(() => pickerFixture.replyRefs());
+  await waitForReads(1);
+  assert.deepEqual(await reads(), [{refs:"all",skip:0,limit:150,search:"Current serial query"}]);
+  await page.evaluate(() => pickerFixture.reply(0, [["Selected serial result",true]]));
+  await rows.filter({hasText:"Selected serial result"}).waitFor();
+  await search.press("ArrowDown");
+  await page.getByRole("listbox",{name:"Revisions",exact:true}).press("Enter");
+  await search.waitFor({state:"detached"});
+  assert.deepEqual(await page.evaluate(() => pickerFixture.serialSelection),
+    {type:"commit",rev:"0".repeat(40),label:"Selected serial result"});
+
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 500));
+  try {
+    await page.evaluate(() => {
+      pickerFixture.reads.length = 0;
+      AtriumHost.parallelGitReads = true;
+      void AtriumGitPicker.pick();
+      pickerFixture.input("Running request");
+      pickerFixture.submit();
+      pickerFixture.input("Intermediate prefix");
+      pickerFixture.reply(0, [["Obsolete result",true]]);
+    });
+    await page.clock.runFor(20);
+    assert.deepEqual((await reads()).map(q => q.search), ["Running request"], "a stale native completion cannot release a queued prefix");
+    assert.equal(await page.getByRole("listbox",{name:"Revisions",exact:true}).getAttribute("aria-busy"), "true");
+    assert.equal(await rows.count(), 0);
+    await page.evaluate(() => pickerFixture.input("Latest committed query"));
+    await page.clock.runFor(32);
+    assert.equal((await reads()).length, 1, "typing restarts the quiet period even after the old request has finished");
+    await page.clock.runFor(16);
+    assert.deepEqual((await reads()).map(q => q.search), ["Running request","Latest committed query"]);
+    await page.evaluate(() => {
+      pickerFixture.input("Explicit next query");
+      pickerFixture.submit();
+    });
+    assert.deepEqual((await reads()).map(q => q.search), ["Running request","Latest committed query","Explicit next query"], "Enter uses the free parallel slot immediately");
+    await page.evaluate(() => {
+      pickerFixture.reply(1, [["Obsolete late result",true]]);
+      pickerFixture.reply(2, [["Exact explicit result",true]]);
+    });
+  } finally { await page.clock.resume(); }
+  await rows.filter({hasText:"Exact explicit result"}).waitFor();
   await page.locator("dialog.gp-dialog").getByRole("button",{name:"Cancel",exact:true}).click();
   await search.waitFor({state:"detached"});
   await page.evaluate(() => { window.AtriumHost = pickerFixture.original; delete window.pickerFixture; });
