@@ -25,7 +25,8 @@ globalThis.AtriumPCBTextInspector = (() => {
     }
     function register(input,path,spec) {
       const h=globalThis.AtriumNavHost;
-      globalThis.AtriumLazy?.numericField?.(input,{...spec,target:path && h?.currentId?.() ? {scope:"item",documentId:h.currentId(),itemId:item.id,path} : undefined});
+      // apply is the Properties panel's scoped edit of this item, so a late length lands on it.
+      globalThis.AtriumLazy?.numericField?.(input,{...spec,detachedCommit:true,target:path && h?.currentId?.() ? {scope:"item",documentId:h.currentId(),itemId:item.id,path} : undefined});
     }
     function length(label, value, update, min = 0, path) {
       const i = el("input"); i.type = "text"; i.inputMode = "decimal"; i.autocomplete = "off"; i.spellcheck = false; i.dataset.unit = unit;

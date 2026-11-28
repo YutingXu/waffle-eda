@@ -805,7 +805,7 @@
       globalThis.AtriumLazy?.numericField?.(inp,{unit:u,storageUnit:opt.length?"mm":u,nanometres:!!opt.length,
         declaration:opt.valueUnit ? {kind:"part",item,definition:defs.get(item.def),field:"value",documentId:d.id}:undefined,
         min:opt.min,max:opt.length||opt.number?1e7:undefined,period:opt.period,optional:!!opt.allowEmpty,integer:opt.step===1,target,textValue:!!opt.valueUnit,allowText:!!opt.valueUnit,
-        locals:()=>globalThis.AtriumNumericFields.geometryLocals(item,d.id)});
+        detachedCommit:!!opt.detached,locals:()=>globalThis.AtriumNumericFields.geometryLocals(item,d.id)});
     }
     inp.onchange=()=>{
       if(opt.length){
@@ -821,6 +821,10 @@
       const v=opt.number?Number(inp.value):opt.values?inp.value:inp.value.trim();if((opt.number&&(!inp.value||!Number.isFinite(v)||Math.abs(v)>1e7||v<(opt.min??-Infinity)))||(!opt.number&&!v&&!opt.allowEmpty)){inp.value=value;return;}update(v);};
     l.append(u?measure(inp,u):inp);parent.append(l);return inp;
   }
+  // An edit for a document Properties was built for. While that document is current it is an ordinary edit;
+  // a length that commits after another document opened is scoped to it, so its read-only, collab-lock and
+  // settle steps run there.
+  const scopeFor=d=>d===doc()?undefined:{documents:[d.id]};
   function amend(fn,label,touched,scope){
     if(globalThis.AtriumRevisions?.guard?.(project))return false;
     return applyEdit(fn,label,touched,true,scope);
@@ -875,12 +879,12 @@
     return {doc:d,items:t,library:s.library};
   }
   // A part transform reports its attached wires as well as the part; following designators may move neighbours.
-  function editTransform(item,props,follow=false,ghost=false){
-    const d=doc();let moved=[],library=false;
+  function editTransform(item,props,follow=false,ghost=false,d=doc()){
+    let moved=[],library=false;
     edit(()=>{moved=A.transformPart(d,item,defs.get(item.def),props,undefined,{defs,query:b=>view.query(d,defs,b),avoidPinShorts:true});
-      if(follow)moved.push(...followDesignators([item.id]));
+      if(follow)moved.push(...followDesignators([item.id],d));
       if(ghost)library=!!pcbEdit?.commitGhost(item);
-    },undefined,()=>[{doc:d,items:moved,library}]);
+    },undefined,()=>[{doc:d,items:moved,library}],scopeFor(d));
   }
   // git-blame: under Properties, who last changed the selected object (blame.js, lazy; desktop with a Git project only).
   function revealInspector(launch=false){if(inspectorDirty&&$("inspector").getClientRects().length){inspectorVisible=true;inspectInBackground(false,launch);}}
@@ -932,7 +936,7 @@
       details.ontoggle=null;
     }
     panel.replaceChildren();const item=active(), d=doc();if(d.kind==="panel"){globalThis.AtriumPanel?.inspect(panel,navHost);return;}if(d.kind==="drawing"&&globalThis.AtriumDrawing){AtriumDrawing.inspect(panel,navHost);return;}pcbEdit?.filterBar(panel);if(pcb()&&globalThis.AtriumPCBDraw?.inspectTool(panel))return;
-    if(fieldSel&&d.kind==="schematic"&&SF()?.inspect(panel,{doc,defs:()=>defs,edit:(fn,touched)=>edit(fn,undefined,touched),field,section,row,select:id=>{choose(id);inspect();syncTools();draw();}},fieldSel))return;
+    if(fieldSel&&d.kind==="schematic"&&SF()?.inspect(panel,{doc:()=>d,defs:()=>defs,edit:(fn,touched)=>edit(fn,undefined,touched,scopeFor(d)),field,section,row,select:id=>{choose(id);inspect();syncTools();draw();}},fieldSel))return;
     if(d.kind==="schematic" && selectedIds.size===1 && notebookLocked(item)){
       const compat=globalThis.AtriumNotebookCompat,sectionNode=section(panel,"Notebook · Read-only");
       const summary=el("p",compat?.description(item,project) || item.text || item.alt || "");summary.style.whiteSpace="pre-wrap";
@@ -958,10 +962,13 @@
       if(!options.includes(layer))changeLayer(options[0]||"");
       const s=section(panel,toolName(tool));
       field(s,"Copper layer",layer,v=>{changeLayer(v);syncLayerControl();inspect();draw();},{values:options}).disabled=!options.length;
-      if(routing())field(s,unitLabel("Width"),routeWidth,v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},{length:true,min:.001});
+      if(routing())field(s,unitLabel("Width"),routeWidth,v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},{length:true,min:.001,detached:true});
       field(s,"Net",routeNet,v=>{routeNet=v;},{allowEmpty:true});}
     if(item){
-      const def=defs.get(item.def),editItem=fn=>edit(fn,undefined,[item]),board=pcb()&&item.kind==="part";const s=section(panel,item.kind==="part"?item.ref:globalThis.AtriumSchObjects?.isFrame(item)?"Frame":item.calculation?"Calculation":propLabel[item.kind]||"Object");
+      // Its handlers act on this document and selection, even for a length that commits after another
+      // object or document was chosen (detached), with the guards an edit there would have.
+      const ids=new Set(selectedIds);
+      const def=defs.get(item.def),editItem=fn=>edit(fn,undefined,[item],scopeFor(d)),board=pcb()&&item.kind==="part";const s=section(panel,item.kind==="part"?item.ref:globalThis.AtriumSchObjects?.isFrame(item)?"Frame":item.calculation?"Calculation":propLabel[item.kind]||"Object");
       // group(key): a named section in a fixed order, whoever asks first; another key is s. A module that
       // loads after shell.js has made the section collapsible gets its body, so its rows collapse too.
       const order=board?["Placement","Show on board","3D body","Parameters","Web links"]:item.kind==="part"?["Web links"]:pcb()&&item.kind==="track"?["Mask expansion"]:[],at={};
@@ -990,14 +997,14 @@
         else if(matches.length)s.append(inspectorButton("Show on board",go));
         else if(!pcb()){s.append(inspectorButton("Place footprint on board",()=>{focusedPart=item;if(def.footprint)placeLinked(def);else {swapFootprint=item;showLibrary("pcb");}}));}
       }
-      if(globalThis.AtriumSchObjects){if(item.kind==="part")AtriumSchObjects.partParameters(panel,item,def,{...schCtx(editItem),linked:linkedParts,place:node=>group("Web links",node)});else if(!pcb()&&AtriumSchObjects.KINDS.has(item.kind))AtriumSchObjects.inspector(s,item,schCtx(editItem));}
+      if(globalThis.AtriumSchObjects){if(item.kind==="part")AtriumSchObjects.partParameters(panel,item,def,{...schCtx(editItem,d),linked:linkedParts,place:node=>group("Web links",node)});else if(!pcb()&&AtriumSchObjects.KINDS.has(item.kind))AtriumSchObjects.inspector(s,item,schCtx(editItem,d));}
       if(item.kind==="label"&&pcb()&&globalThis.AtriumPCBText)AtriumPCBText.inspector(s,item,fn=>editItem(()=>fn(item)),unit(),{info});
       else if(item.kind==="label"||item.kind==="netlabel")field(s,"Text",item.text,v=>editItem(()=>{item.text=v;if(item.autoName)delete item.autoName;}));
       if(!pcb())globalThis.AtriumSchObjects?.directives?.(s,item,schCtx(editItem));
       if("x" in item){
         const p=group("Placement");
-        for(const k of ["x","y"])field(p,unitLabel(k.toUpperCase()),item[k],v=>item.kind==="part"?editTransform(item,{[k]:v}):globalThis.AtriumSchObjects?.isFrame(item)?nudgeSelection(k==="x"?v-item.x:0,k==="y"?v-item.y:0):editItem(()=>{item[k]=v;}),{length:true,key:k});
-        if(item.kind==="part")field(p,"Rotation (°)",item.angle||0,v=>editTransform(item,{angle:v%360}),{number:true,numericUnit:"deg",key:"angle",period:360});
+        for(const k of ["x","y"])field(p,unitLabel(k.toUpperCase()),item[k],v=>item.kind==="part"?editTransform(item,{[k]:v},false,false,d):globalThis.AtriumSchObjects?.isFrame(item)?nudgeSelection(k==="x"?v-item.x:0,k==="y"?v-item.y:0,d,ids):editItem(()=>{item[k]=v;}),{length:true,key:k,detached:true});
+        if(item.kind==="part")field(p,"Rotation (°)",item.angle||0,v=>editTransform(item,{angle:v%360},false,false,d),{number:true,numericUnit:"deg",key:"angle",period:360,detached:true});
       }
       if(pcb())globalThis.AtriumPCBDraw?.inspectItem(s,item);
       pcbEdit?.inspectItem(s,item,group);
@@ -1007,7 +1014,7 @@
       }
       if(item.kind==="wire"&&nets().byWire.has(item.id))row(s,"Connected net",nets().byWire.get(item.id));
       if(item.points && ["wire","track"].includes(item.kind) && !A.pathArc(item)){
-        disclosure(panel,"Vertices",vs=>{item.points.forEach((p,j)=>{const group=el("div",null,"vertex-row");vs.append(group);for(const [axis,k]of ["X","Y"].map((a,k)=>[a,k]))field(group,axis+(j+1),p[k],v=>editItem(()=>p[k]=v),{length:true});});});}
+        disclosure(panel,"Vertices",vs=>{item.points.forEach((p,j)=>{const group=el("div",null,"vertex-row");vs.append(group);for(const [axis,k]of ["X","Y"].map((a,k)=>[a,k]))field(group,axis+(j+1),p[k],v=>editItem(()=>p[k]=v),{length:true,detached:true});});});}
       
     }else{
       const s=section(panel,pcb()?"Board":"Sheet");
@@ -1153,19 +1160,20 @@
   const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,doc().grid));
   function selectable(i){return view.selectable(i,doc(),lineOpts(),defs)&&(!pcbEdit||pcbEdit.selectable(i));}
   function pruneSelection(){assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i)).map(i=>i.id),selected,true);}
-  function makeTranslation(frameOnly=false){
-    return AtriumEditSelection.translation(doc(),defs,doc().items.filter(i=>selectedIds.has(i.id)),
-      {frameOnly,query:b=>view.query(doc(),defs,b)});
+  function makeTranslation(frameOnly=false,d=doc(),ids=selectedIds){
+    return AtriumEditSelection.translation(d,defs,d.items.filter(i=>ids.has(i.id)),
+      {frameOnly,query:b=>view.query(d,defs,b)});
   }
-  function nudgeSelection(dx,dy){
-    if(!selectedIds.size || !doc().items.some(i=>selectedIds.has(i.id) && !notebookLocked(i)))return;
-    if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
-    let moved=[];edit(()=>{const t=makeTranslation();t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
+  // d and ids default to the current document and selection; Properties passes the ones it was built for.
+  function nudgeSelection(dx,dy,d=doc(),ids=selectedIds){
+    if(!ids.size || !d.items.some(i=>ids.has(i.id) && !notebookLocked(i)))return;
+    if(pcbEdit&&!pcbEdit.guardLocked(ids,"Nudge",()=>nudgeSelection(dx,dy,d,ids),d))return;
+    let moved=[];edit(()=>{const t=makeTranslation(false,d,ids);t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id),d)];},undefined,()=>moved,scopeFor(d));
   }
   // Re-place the designators of moved or rotated parts (and any they now cover). Call inside edit().
-  function followDesignators(ids){
-    if(!designatorFollow||!pcb()||!ids.length||!globalThis.AtriumDesignators)return [];
-    return AtriumDesignators.apply(doc(),AtriumDesignators.relayout(doc(),defs,ids,{project}))||[];
+  function followDesignators(ids,d=doc()){
+    if(!designatorFollow||d.kind!=="pcb"||!ids.length||!globalThis.AtriumDesignators)return [];
+    return AtriumDesignators.apply(d,AtriumDesignators.relayout(d,defs,ids,{project}))||[];
   }
   function alignCommand(a){
     const guides=globalThis.AtriumGuides;
@@ -1613,7 +1621,7 @@
   let extensionHost=null;
   function attachExtensions(){if(extensionHost&&globalThis.AtriumExtensions){const h=extensionHost;extensionHost=null;AtriumExtensions.attach(h);}}
   // Schematic place objects and the sheet hierarchy (sch-objects.js, hierarchy.js).
-  function schCtx(change=edit){return {project:()=>project,doc,defs:()=>defs,edit:change,info,draw,setTool,selectDocument,canvas,view,unit,refresh,
+  function schCtx(change=edit,built){return {project:()=>project,doc:built?()=>built:doc,defs:()=>defs,edit:change,info,draw,setTool,selectDocument,canvas,view,unit,refresh,
     choose:(id,center)=>choose(id,center),selected:()=>active(),pickFile:AtriumIO.pickFile};}
   // Mirror X / Y, the Tab placement popover (sch-place.js) and checked toggle menu items.
   function placeCtx(){return {tool:()=>tool,pending:()=>pending,project:()=>project,doc,defs:()=>defs,draw,info,canvas};}

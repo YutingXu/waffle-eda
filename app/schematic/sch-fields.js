@@ -307,11 +307,11 @@ globalThis.AtriumSchFields = (() => {
       else p[SHOW[key]] = false;
     }));
     const local = toLocal(f.at, part);
-    ctx.field(s, "X (from part)", local[0], v => edit(p => setPosition(p, f.def, key, f.pos, [v, local[1]])), {length:true});
-    ctx.field(s, "Y (from part)", local[1], v => edit(p => setPosition(p, f.def, key, f.pos, [local[0], v])), {length:true});
+    ctx.field(s, "X (from part)", local[0], v => edit(p => setPosition(p, f.def, key, f.pos, [v, local[1]])), {length:true, detached:true});
+    ctx.field(s, "Y (from part)", local[1], v => edit(p => setPosition(p, f.def, key, f.pos, [local[0], v])), {length:true, detached:true});
     ctx.field(s, "Rotation (°)", String(norm(f.paint.angle)), v => edit(p => rotate(p, f.def, key, f.pos, norm(+v - norm(f.paint.angle)))),
       {values:["0", "90", "180", "270"].map(a => [a, a + "°"])});
-    ctx.field(s, "Font size (pt)", String(Math.round((f.paint.size || SIZE) / .2032 * 10) / 10), v => edit(p => setSize(p, f.def, key, f.pos, Math.max(1, Math.min(200, v)) * .2032)), {number:true, min:1, step:1});
+    ctx.field(s, "Font size (pt)", String(Math.round((f.paint.size || SIZE) / .2032 * 10) / 10), v => edit(p => setSize(p, f.def, key, f.pos, Math.max(1, Math.min(200, v)) * .2032)), {number:true, min:1, step:1, detached:true});
     ctx.row(s, "Font", f.paint.family || FAMILY);
     ctx.row(s, "Owner", part.ref || part.def);
     const go = document.createElement("button"); go.type = "button"; go.textContent = "Select " + (part.ref || "part");

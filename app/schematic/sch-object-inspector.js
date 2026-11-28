@@ -122,7 +122,8 @@ globalThis.AtriumSchObjectInspector = (() => {
     const len = (label, key, obj = item, min = 0) => {const input=field(s, label + " (" + c.unit() + ")", A.units.value(obj[key], c.unit()), v => {
       const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;} edit(() => {if (obj.widget && globalThis.AtriumSheetWidgets) {const [w,h]=AtriumSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;} else if (obj.kind === "sheetsymbol") {const wires = entryWires(c.doc(), c.defs?.(), obj); obj[key]=n; reflow(obj); wires.apply(); wires.finish();} else obj[key]=n;});
     });
-      globalThis.AtriumLazy?.numericField?.(input,{unit:c.unit(),storageUnit:"mm",nanometres:true,min:min+1e-6,
+      // c.edit and c.doc are the Properties panel's own (editor.js schCtx), so a late length lands here.
+      globalThis.AtriumLazy?.numericField?.(input,{unit:c.unit(),storageUnit:"mm",nanometres:true,min:min+1e-6,detachedCommit:true,
         locals:()=>globalThis.AtriumNumericFields.geometryLocals(item,c.doc().id),
         target:obj===item?{scope:"item",documentId:c.doc().id,itemId:item.id,path:[key]}:undefined});return input;
     };
@@ -241,7 +242,7 @@ globalThis.AtriumSchObjectInspector = (() => {
         const schema={kind:"part",field:k,item:part,definition:def,documentId:c.doc().id},
           path=metadata && typeof metadata==="object" ? ["parameters",metadata.id?{id:metadata.id}:k,"value"]:["parameters",k];
         globalThis.AtriumLazy?.numericField?.(value,{unit:declared || undefined,textValue:true,declaration:schema,
-          target:{scope:"item",documentId:c.doc().id,itemId:part.id,path},optional:true});
+          target:{scope:"item",documentId:c.doc().id,itemId:part.id,path},optional:true,detachedCommit:true});
       }
       const remove = button("×", () => c.edit(() => {
         const p=Array.isArray(part.parameters)?part.parameters.filter(r=>r.name!==k):{...part.parameters};

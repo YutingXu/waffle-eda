@@ -99,11 +99,75 @@ async function heldBeforeNumericFields(browser) {
   await page.close();
   console.log("PASS a held Properties rebuild waits for numeric-fields.js; a length left by choosing another object commits to its own object");
 }
+// The demo's first sheet: a part's X (and a wire vertex) typed in Properties and left by clicking another
+// object on the canvas, or another document in the Projects tree, lands on the object it was typed for.
+async function partLeftBySelection(browser) {
+  const page=await browser.newPage({viewport:{width:1280,height:850},reducedMotion:"reduce"});
+  page.setDefaultTimeout(8000);
+  const pageErrors=[];page.on("pageerror",e=>pageErrors.push(e.message));
+  await page.goto(appURL);
+  await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+  await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc() && !globalThis.__atriumOpeningProject);
+  const sheetId=await page.evaluate(async()=>{
+    const h=AtriumNavHost,sheet=h.project().documents.find(d=>d.kind==="schematic");h.selectDocument(sheet.id);
+    await AtriumLazy.need("AtriumNumericFields");await new Promise(resolve=>setTimeout(resolve,100));return sheet.id;
+  });
+  // A screen point that hits the object, inside the canvas.
+  const pointOn=id=>page.evaluate(id=>{
+    const h=AtriumNavHost,c=h.canvas(),b=c.getBoundingClientRect(),item=h.doc().items.find(i=>i.id===id),at=item.points?.[0]||[item.x,item.y];
+    for(let r=0;r<=4;r+=.25)for(let a=0;a<16;a++){const p=[at[0]+r*Math.cos(a*Math.PI/8),at[1]+r*Math.sin(a*Math.PI/8)],[sx,sy]=h.view().worldToScreen(p);
+      if(sx>20&&sy>20&&sx<c.clientWidth-20&&sy<c.clientHeight-20&&h.hitAt(p)?.id===id)return [sx+b.left,sy+b.top];}
+    return null;},id);
+  const choice=await page.evaluate(()=>AtriumNavHost.doc().items.filter(i=>i.kind==="part").map(i=>i.id));
+  let pair=[];
+  for(const id of choice){if(await pointOn(id))pair.push(id);if(pair.length===2)break;}
+  assert.equal(pair.length,2,"two demo parts are on screen");
+  const [first,second]=pair;
+  const positions=()=>page.evaluate(id=>Object.fromEntries(AtriumNavHost.project().documents.find(d=>d.id===id).items
+    .filter(i=>i.kind==="part").map(i=>[i.id,[i.x,i.y]])),sheetId);
+  const partX=page.locator('#inspector input[aria-label^="X ("]').first();
+  const moveBy=async(leave)=>{
+    await page.evaluate(id=>AtriumNavHost.select([id]),first);
+    const before=await positions(),shown=Number(await partX.inputValue()),grid=await page.evaluate(()=>AtriumNavHost.doc().grid||1);
+    await partX.fill(String(shown+grid*2));
+    await leave();
+    await page.evaluate(()=>AtriumLazy.finishNumericEdits());
+    await page.waitForFunction(([sheet,id,x])=>AtriumNavHost.project().documents.find(d=>d.id===sheet).items.find(i=>i.id===id).x!==x,
+      [sheetId,first,before[first][0]],{timeout:5000}).catch(()=>{});
+    const after=await positions();
+    assert.notEqual(after[first][0],before[first][0],"the typed X lands on "+first);
+    assert.deepEqual({...after,[first]:before[first]},before,"only "+first+" moves");
+  };
+  await moveBy(async()=>{const [x,y]=await pointOn(second);await page.mouse.click(x,y);
+    await page.waitForFunction(id=>AtriumNavHost.selection().join()===id,second);});
+  const boardName=await page.evaluate(()=>AtriumNavHost.project().documents.find(d=>d.kind==="pcb").name);
+  await moveBy(async()=>{await page.locator("#documents [role=treeitem]").filter({hasText:boardName}).first().click();
+    await page.waitForFunction(()=>AtriumNavHost.doc().kind==="pcb");});
+  await page.evaluate(id=>AtriumNavHost.selectDocument(id),sheetId);
+  // A wire vertex, left by clicking a part.
+  const wire=await page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.kind==="wire" && i.points?.length===2)?.id);
+  assert.ok(wire,"the demo sheet has a two-point wire");
+  await page.evaluate(id=>AtriumNavHost.select([id]),wire);
+  const vertices=page.locator("#inspector details").filter({has:page.locator("summary",{hasText:"Vertices"})});
+  if(!await vertices.evaluate(d=>d.open))await vertices.locator("summary").click();
+  const x1=vertices.getByLabel(/^X1/),before=await page.evaluate(id=>AtriumNavHost.doc().items.find(i=>i.id===id).points.map(p=>p.slice()),wire);
+  await x1.fill(String(Number(await x1.inputValue())+1));
+  const [cx,cy]=await pointOn(second);await page.mouse.click(cx,cy);
+  await page.waitForFunction(id=>AtriumNavHost.selection().join()===id,second);
+  await page.evaluate(()=>AtriumLazy.finishNumericEdits());
+  await page.waitForFunction(([id,x])=>AtriumNavHost.doc().items.find(i=>i.id===id).points[0][0]!==x,[wire,before[0][0]],{timeout:5000})
+    .catch(()=>assert.fail("a wire vertex left by clicking a part was dropped"));
+  assert.deepEqual(await page.evaluate(id=>AtriumNavHost.doc().items.find(i=>i.id===id).points[1],wire),before[1]);
+  assert.deepEqual(pageErrors,[]);
+  await page.close();
+  console.log("PASS a part's X and a wire vertex left by choosing another object or document land on their own object");
+}
 async function run() {
   const browser=await chromium.launch({channel:"chrome",headless:true});
   const themes=process.env.WAFFLE_NUMERIC_THEME?[process.env.WAFFLE_NUMERIC_THEME]:["light","dark"];
   try {
     await heldBeforeNumericFields(browser);
+    await partLeftBySelection(browser);
     for(const theme of themes) {
       const page=await browser.newPage({viewport:{width:1280,height:850},reducedMotion:"reduce",colorScheme:theme});
       page.setDefaultTimeout(8000);
@@ -279,17 +343,18 @@ async function run() {
       await volts.press("Enter");
       await page.waitForFunction(id=>AtriumNavHost.doc().items.find(i=>i.id===id)?.widget.state.vin===1.5,calcId);
       await widget.getByRole("button",{name:"Done"}).click();
-      // A part's X commits through a handler that reads the current document, so a value still evaluating when
-      // the Projects tree opens the board is cancelled rather than applied to the board.
+      // A part's X left by opening the board in the Projects tree moves that part on its own sheet.
       await page.evaluate(()=>{AtriumNavHost.selectDocument("s");AtriumNavHost.select(["r7"]);});
-      const partX=await page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.id==="r7").x);
-      await x.fill(String(partX+2));
+      const sheetParts=()=>page.evaluate(()=>Object.fromEntries(AtriumNavHost.project().documents.find(d=>d.id==="s").items
+        .filter(i=>i.kind==="part").map(i=>[i.id,[i.x,i.y]])));
+      const beforeParts=await sheetParts();
+      await x.fill(String(beforeParts.r7[0]+2));
       const boardName=await page.evaluate(()=>AtriumNavHost.project().documents.find(d=>d.kind==="pcb").name);
       await page.locator("#documents [role=treeitem]").filter({hasText:boardName}).first().click();
       await page.waitForFunction(()=>AtriumNavHost.doc().kind==="pcb");
       await page.evaluate(()=>AtriumLazy.finishNumericEdits());await page.clock.runFor(100);
-      assert.equal(await page.evaluate(()=>AtriumNavHost.project().documents.find(d=>d.id==="s").items.find(i=>i.id==="r7").x),partX,
-        "a part's X left through the Projects tree acted on the board");
+      assert.deepEqual(await sheetParts(),{...beforeParts,r7:[beforeParts.r7[0]+2,beforeParts.r7[1]]},
+        "a part's X left through the Projects tree lands on that part");
       assert.deepEqual(pageErrors,[]);
       await page.evaluate(async()=>{
         const h=AtriumNavHost;await AtriumLazy.need(["AtriumProjectRules","AtriumRules"]);

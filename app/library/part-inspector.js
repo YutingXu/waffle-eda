@@ -23,7 +23,8 @@ globalThis.AtriumPartInspector = (() => {
     const U = globalThis.Atrium?.units, unit = ctx.unit || "mm";
     const l = el("label", null, "ui-prop-row"), f = el("input", null, "ui-field");
     f.type = "text"; f.inputMode = "decimal"; f.autocomplete = "off"; f.spellcheck = false; f.dataset.unit = unit;
-    globalThis.AtriumLazy?.numericField?.(f,{unit,storageUnit:"mm",nanometres:true,min:1e-6,max:1000,optional:true,target});
+    // ctx.edit is the Properties panel's scoped edit of this part, so a late length lands on it.
+    globalThis.AtriumLazy?.numericField?.(f,{unit,storageUnit:"mm",nanometres:true,min:1e-6,max:1000,optional:true,target,detachedCommit:true});
     f.value = mm == null ? "" : String(U ? U.value(mm, unit) : mm);
     if (placeholder) f.placeholder = placeholder;
     f.title = (library ? "Library value " + library + " " + unit + ". " : "") + "Value in " + unit + ". Suffixes such as mil, mm or in are accepted. Leave empty to use the library value.";
