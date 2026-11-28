@@ -91,6 +91,7 @@ globalThis.AtriumNotebookImageUI = (() => {
       else {firstTap=null;save(a,b);}paint();
     };
     overlay.onpointercancel=()=>{dragId=null;start=last=firstTap=null;paint();};
+    overlay.onlostpointercapture=e=>{if(e.pointerId===dragId)overlay.onpointercancel();};
     return {canvas,region:()=>crop.slice(),set,paint,modeChanged,setOwner:id=>{context=id;},fit(w,h){
       const k=Math.min(1,850/w,460/h);canvas.width=overlay.width=Math.max(1,Math.round(w*k));
       canvas.height=overlay.height=Math.max(1,Math.round(h*k));view.style.aspectRatio=w+"/"+h;paint();

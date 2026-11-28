@@ -236,13 +236,11 @@ globalThis.AtriumViewConfig=(()=>{
     head.addEventListener("pointerdown",e=>{
       if(e.target.closest("button"))return;
       const r=panel.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
-      head.setPointerCapture?.(e.pointerId);
       const move=m=>{
         panel.style.left=Math.max(0,Math.min(innerWidth-60,m.clientX-dx))+"px";
         panel.style.top=Math.max((parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0),Math.min(innerHeight-40,m.clientY-dy))+"px"; // below the title barpanel.style.right="auto";
       };
-      const up=()=>{head.removeEventListener("pointermove",move);head.removeEventListener("pointerup",up);};
-      head.addEventListener("pointermove",move);head.addEventListener("pointerup",up);
+      globalThis.AtriumPointerDrag.follow(head,e,{move});
     });
     document.body.append(panel);
   }

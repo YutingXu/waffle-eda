@@ -618,10 +618,9 @@ globalThis.AtriumDiffView = (() => {
     const setW = w => { S.sideW = Math.round(Math.min(720, Math.max(260, w))); root.style.setProperty("--dv-side-w", S.sideW + "px"); };
     setW(S.sideW);
     sash.addEventListener("pointerdown", e => {
-      e.preventDefault(); sash.setPointerCapture?.(e.pointerId);
-      const r = root.getBoundingClientRect(), mv = ev => { setW(r.right - ev.clientX); for (const p of S.panes) p.view.resized?.(); renderSoon(); };
-      const up = () => { sash.removeEventListener("pointermove", mv); sash.removeEventListener("pointerup", up); savePrefs(); };
-      sash.addEventListener("pointermove", mv); sash.addEventListener("pointerup", up);
+      e.preventDefault();
+      const r = root.getBoundingClientRect();
+      globalThis.AtriumPointerDrag.follow(sash, e, {move: ev => { setW(r.right - ev.clientX); for (const p of S.panes) p.view.resized?.(); renderSoon(); }, end: savePrefs});
     });
     sash.addEventListener("keydown", e => { const d = {ArrowLeft: 20, ArrowRight: -20}[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); setW(S.sideW + d); savePrefs(); renderSoon(); });
     side.prepend(sash);
@@ -1095,7 +1094,8 @@ globalThis.AtriumDiffView = (() => {
           if (hit) select(hit, {fly: false});
         } else renderSoon();
       };
-      c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
+      // A capture taken mid-pan ends it like a cancel (after a release there is no drag left).
+      c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end); c.addEventListener("lostpointercapture", end);
       c.addEventListener("pointerleave", () => { S.pointer = null; paintCrossSoon(); });
       c.addEventListener("dblclick", e => {
         const r = c.getBoundingClientRect(), w = p.view.screenToWorld([e.clientX - r.left, e.clientY - r.top]), hit = hitChange(p, w);
@@ -1119,10 +1119,8 @@ globalThis.AtriumDiffView = (() => {
     // Swipe divider: drag, arrow keys, Home/End.
     const h = S.handle;
     h.addEventListener("pointerdown", e => {
-      e.preventDefault(); h.setPointerCapture?.(e.pointerId);
-      const follow = ev => { const r = S.panesNode.getBoundingClientRect(); S.swipe = Math.min(1, Math.max(0, (ev.clientX - r.left) / Math.max(1, r.width))); applySwipe(); };
-      const done = () => { h.removeEventListener("pointermove", follow); h.removeEventListener("pointerup", done); h.removeEventListener("pointercancel", done); };
-      h.addEventListener("pointermove", follow); h.addEventListener("pointerup", done); h.addEventListener("pointercancel", done);
+      e.preventDefault();
+      globalThis.AtriumPointerDrag.follow(h, e, {move: ev => { const r = S.panesNode.getBoundingClientRect(); S.swipe = Math.min(1, Math.max(0, (ev.clientX - r.left) / Math.max(1, r.width))); applySwipe(); }});
     });
     h.addEventListener("keydown", e => {
       const step = {ArrowLeft: -.02, ArrowRight: .02, PageDown: -.1, PageUp: .1}[e.key];

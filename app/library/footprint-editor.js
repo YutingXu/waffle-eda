@@ -411,7 +411,9 @@ globalThis.AtriumFootprintEditor = (() => {
       }
     }
     canvas.addEventListener("dblclick", () => { if (drawing?.kind === "line") finishDrawing(); });
-    canvas.addEventListener("pointercancel", () => {
+    // A capture taken mid-move or mid-marquee cancels it (after a release there is no drag left).
+    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, e => {
+      if (e.type === "lostpointercapture" && !drag) return;
       const before=drag?.moved && drag.before;drag=null;guideSession=null;guideResult=null;
       if(before)restore(before);else stage.render();
     });
