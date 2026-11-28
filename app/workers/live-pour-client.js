@@ -1,6 +1,6 @@
 "use strict";
-// The live pour worker holds a mirror at the last sent journal position. A reset seeds the
-// mirror in small messages; an ordinary edit sends just the changed rows in board order.
+// DRC and live refill both mirror a board at its committed journal position. A cold read
+// sends bounded messages; an ordinary edit sends only changed rows, in document order.
 globalThis.AtriumLivePourClient = (() => {
   const ROWS = 64, SLICE_MS = 4, IDLE_MS = 30000, TIMEOUT_MS = 120000;
   const moved = () => Object.assign(Error("The board changed."), {cancelled:true});
@@ -9,18 +9,21 @@ globalThis.AtriumLivePourClient = (() => {
     else setTimeout(resolve, 0);
   });
 
-  function create() {
+  function create(createWorker = () => AtriumWorkerPool.script("workers/live-pour-worker.js"), copy) {
     let worker, mirror, active, retire, sequence = 0;
+    // Command macros receive read-only proxies. Project those to plain records one bounded
+    // message at a time; editor documents already support native structured cloning.
+    const post = data => worker.postMessage(copy ? copy(data) : data);
     function ask(data, still, drive) {
       return new Promise((resolve, reject) => {
-        const span = globalThis.AtriumDiagnostics?.performance?.queue("pours", "request");
+        const span = globalThis.AtriumDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
         const request = {id:++sequence, resolve, reject, rows:[], receive:0, span};
         active = request;
-        request.timer = setTimeout(() => close(Object.assign(Error("The live pour worker stopped responding."), {hung:true})), TIMEOUT_MS);
+        if (data.type !== "drc") request.timer = setTimeout(() => close(Object.assign(Error("The live pour worker stopped responding."), {hung:true})), TIMEOUT_MS);
         drive(request.id).then(() => {
           if (active !== request || !still()) throw moved();
           request.span?.start();
-          worker.postMessage({...data, id:request.id});
+          post({...data, id:request.id});
         }).catch(error => {
           if (active !== request) return;
           // An interrupted reset or delta may only have sent part of its data.
@@ -55,11 +58,12 @@ globalThis.AtriumLivePourClient = (() => {
     }
     function open() {
       if (worker) return;
-      const opened = AtriumWorkerPool.script("workers/live-pour-worker.js");
+      const opened = createWorker();
+      if (!opened) throw Error("The board worker could not start.");
       worker = opened;
       const crashed = event => {
         event.preventDefault?.();
-        if (worker === opened) close(Error(event.message || "The live pour worker could not start."));
+        if (worker === opened) close(Error(event.message || "The board worker could not start."));
       };
       opened.onerror = crashed;
       opened.onmessageerror = crashed;
@@ -133,16 +137,16 @@ globalThis.AtriumLivePourClient = (() => {
           v.parameters === x.parameters && (d === doc || v.items === x.items);
       });
     }
-    const versionsFor = (project, journal) => project.documents.map(d => [d, journal?.documentVersions?.(d, project, true)]);
+    const versionsFor = (project, journal) => project.documents.map(d => [d, journal?.documentVersions?.(d, project, true) ?? journal?.verifiedDocumentVersions?.(d, project)]);
 
-    async function refill(doc, defs, project, journal, known, failed, still) {
+    async function send(doc, defs, project, journal, still, command) {
       if (!still()) throw moved();
       const start = performance.now();
       open();
       clearTimeout(retire);
       const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
-      const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = globalThis.AtriumPourMarker.read(drawing);
-      const previous = mirror, scoped = AtriumPolygonPour._internal.scopedWorkerSnapshot(doc,project);
+      const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = globalThis.AtriumPourMarker?.read(drawing);
+      const previous = mirror, scoped = command.type === "refill" && AtriumPolygonPour._internal.scopedWorkerSnapshot(doc,project);
       const edits = !scoped && v && previous?.doc === doc && previous.project === project && previous.defs === defs &&
         previous.pours === pours && previous.signatures === signatures && previous.unverified === unverified && previous.stamp === doc.sourcePourSignature &&
         stableVersions(previous.versions, versions, doc) &&
@@ -165,7 +169,7 @@ globalThis.AtriumLivePourClient = (() => {
       const messages = edits ? changes() : snapshot(project, doc, defs, stats, ids);
       // Invalidate a partial mirror until every message has been sent.
       mirror = null;
-      const result = await ask({type:"refill", known:[...known], failed, incremental:!!edits,
+      const result = await ask({...command, incremental:!!edits, from:edits ? previous.seq : null,
         variant:globalThis.AtriumEngine?.variant, length:!!globalThis.AtriumLength}, still, async id => {
         let item;
         do {
@@ -175,7 +179,7 @@ globalThis.AtriumLivePourClient = (() => {
             item = messages.next();
             if (item.done) break;
             const before = performance.now();
-            worker.postMessage(item.value);
+            post(item.value);
             stats.clone = Math.max(stats.clone, performance.now() - before);
             stats.messages++;
           } while (performance.now() - start < SLICE_MS);
@@ -199,7 +203,22 @@ globalThis.AtriumLivePourClient = (() => {
       Object.assign(mirror, {versions,seq:versions.find(([d]) => d === doc)?.[1]?.seq,defs,
         pours:doc.pcbDrawing?.pours,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.AtriumPourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
-    return {refill, accept, cancel, close};
+    const refill = (doc, defs, project, journal, known, failed, still) =>
+      send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});
+    const check = (doc, defs, project, journal, still, options) =>
+      send(doc,defs,project,journal,still,{type:"drc",...options});
+    return {refill, check, accept, cancel, close};
   }
-  return Object.freeze({create});
+  async function check(doc, defs, project, still, {copy,...options}, session) {
+    if (!globalThis.AtriumDRCWorkerSource) await globalThis.AtriumLazy.need("AtriumDRCWorkerSource");
+    if (!still()) throw moved();
+    const client = session?.worker ?? create(() => AtriumWorkerPool.blobWorker(
+      '"use strict";\n' + (globalThis.AtriumEngine?.workerSource?.() || "") + "\n" + AtriumDRCWorkerSource),copy);
+    if (session) session.worker = client;
+    const preferences = Object.fromEntries(Object.values(AtriumRules.OPT_IN).map(key =>
+      [key,globalThis.AtriumPref?.get?.(key,false) === true]));
+    try {return await client.check(doc,defs,project,globalThis.AtriumUndoStore,still,{...options,preferences});}
+    finally {if (!session) client.close();}
+  }
+  return Object.freeze({create,check});
 })();

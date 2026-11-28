@@ -261,13 +261,19 @@ globalThis.AtriumMacros = (() => {
     const doc = documentFor(a, {...c, documentId:current?.id}, "pcb"), R = G.AtriumRules, D = G.AtriumDRC;
     const defs = new Map(c.project.library.map(def => [def.id, def]));
     if (a.rules?.some(type => !own(R.types, type))) invalid("Choose known PCB rule types.");
-    const rules = R.stored(doc, c.project) || R.defaults();
-    const pending = D.prepare(rules);
-    if (pending) {
-      await pending;
+    let result;
+    if (typeof window !== "undefined" && window.document) {
+      if (!G.AtriumLivePourClient) await G.AtriumLazy.need("AtriumLivePourClient");
+      const still = () => c.isCurrent?.() !== false;
+      try {({result} = await G.AtriumLivePourClient.check(doc,defs,c.project,still,{operation:"report",types:a.rules,copy:clone}));}
+      catch (error) {if (!error.cancelled) throw error;}
+      if (!result || !still()) fail("stale_source", "The design changed during the rule check.");
+    } else {
+      const rules = R.stored(doc, c.project) || R.defaults(), pending = D.prepare(rules);
+      if (pending) await pending;
       if (c.isCurrent?.() === false) fail("stale_source", "The design changed while preparing the rule check.");
+      result = D.batch(doc, defs, rules, {project:c.project, types:a.rules});
     }
-    let result = D.batch(doc, defs, rules, {project:c.project, types:a.rules});
     if (doc.drcWaivers?.length) result = G.AtriumDRCWaivers.apply(doc, result).result;
     return {documentId:doc.id, total:result.total, rules:result.rules.map(rule => ({id:rule.id, count:rule.count})),
       notes:result.notes, complete:result.complete, diagnostics:result.diagnostics};

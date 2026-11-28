@@ -31,11 +31,10 @@
 // re-plan it; nothing runs while the documents are unchanged (each client reads the undo journal
 // from its own cursor, AtriumUndoStore.changed(doc, since)). Work runs in the edit pipeline's phases
 // (host.stageEdit): layout rules first, right after the edit's first frame (first markers within
-// about 30 ms), then hints and live ERC at idle. Each client's task is an iterator: every next() is a
-// checkpoint where a slice ends (8 ms in idle time, 6 ms when forced) and where a newer edit abandons
-// it (the finished parts stay with the client).
+// about 30 ms), then hints and live ERC at idle. A task can await a worker or yield checkpoints in an iterator.
+// Iterator slices get 8 ms in idle time and 6 ms when forced. A newer edit supersedes either kind.
 //   scheduler.attach(host)   scheduler.client({id, key(doc), phase(doc), delay(), enabled(), docs(),
-//     due(doc), start(doc, slice) -> iterator, unrecorded: "idle"|"sync", heavy?, manual?})
+//     due(doc), start(doc, slice) -> iterator or promise, unrecorded: "idle"|"sync", heavy?, manual?})
 //     manual: only queue(id, doc) runs it (an edit neither re-plans nor abandons it); a task that
 //     yields scheduler.WAIT ends its slice early (polygon-pour.js: a pour solve without a worker).
 //   scheduler.plan(id?, o)   scheduler.cancel(id?)   scheduler.stats()
@@ -519,6 +518,7 @@ globalThis.AtriumChecks = (() => {
     // Queue (or continue) one document's task in an edit-pipeline phase, or at idle without a pipeline.
     function queue(c, d, phase, o = {}) {
       const key = c.key(d), prev = c.tasks.get(key);
+      if (prev?.it?.then && !o.restart) return;
       const task = prev && prev.it && !prev.done && !o.restart ? prev : {d, it: null, done: false, o};
       if (prev && prev !== task) cancelTask(c, key);
       prev?.cancel?.();
@@ -542,6 +542,14 @@ globalThis.AtriumChecks = (() => {
         }
         const s = task.slice = sliceOf(deadline, phase);
         stats.slices++;
+        const complete = value => {
+          if (!removeTask(c,key,task)) return;
+          task.done = true;
+          stats.last[c.id] = {ms:r3(now() - s.t0),doc:d.id,phase};
+          if (value != null) task.span?.ready();
+          c.done?.(d,value);
+          task.span?.end("completed");
+        };
         if (!task.it) {
           // The task reads the current slice through this view (each slice is a new deadline).
           const view = {timeRemaining: () => task.slice.timeRemaining(), expired: () => task.slice.expired(), get phase() { return phase; }};
@@ -551,18 +559,17 @@ globalThis.AtriumChecks = (() => {
           }
           stats.runs++;
           if (!task.it) { task.span?.end("completed"); removeTask(c, key, task); return; }
+          if (typeof task.it.then === "function") {
+            task.it.then(complete, error => {
+              if (removeTask(c,key,task)) {task.span?.end("failed"); G.console?.warn?.("Checks", c.id, error);}
+            });
+            return;
+          }
         }
         try {
           for (;;) {
             const r = task.it.next();
-            if (r.done) {
-              task.done = true; removeTask(c, key, task);
-              stats.last[c.id] = {ms: r3(now() - s.t0), doc: d.id, phase};
-              if (r.value != null) task.span?.ready();
-              c.done?.(d, r.value);
-              task.span?.end("completed");
-              return;
-            }
+            if (r.done) {complete(r.value); return;}
             if (r.value === WAIT || s.expired()) break;
           }
         } catch (e) {

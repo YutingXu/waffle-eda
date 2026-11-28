@@ -279,9 +279,9 @@ globalThis.AtriumXSignals = (() => {
   // ------------------------------------------------------------------ rules scoped to xSignals
   const isXsRule = r => Rl()?.isXsScope(r) === true;
   // xSignals a compiled rule (r.m1) covers: the matcher sees {net, xSignal}.
-  function members(board, rule, parts = partsByRef(board)) {
+  function members(board, rule, parts = partsByRef(board), paths = view(board).xSignals) {
     const out = [];
-    for (const x of view(board).xSignals) { const nets = netsOf(board, x, parts); if (rule.m1({kind:"signal",name:x.name,net:nets[0] || "",xSignal:x.name})) out.push(x); }
+    for (const x of paths) { const nets = netsOf(board, x, parts); if (rule.m1({kind:"signal",name:x.name,net:nets[0] || "",xSignal:x.name})) out.push(x); }
     return out;
   }
   // Groups for the Length Manager and DRC: one per xSignal-scoped Matched Lengths / Delays rule.
@@ -290,8 +290,7 @@ globalThis.AtriumXSignals = (() => {
     if (!R || !stored.xSignals.length) return out;
     const parts = indexedParts || partsByRef(board);
     const pairsOf = list => {
-      const P = [], byNet = new Map(); for (const x of list) byNet.set(x.name, x);
-      const dp = new Map(); for (const p of R.pairs?.values?.() || []) { dp.set(p.positive, p); dp.set(p.negative, p); }
+      const P = [], dp = R.pairOfNet;
       const used = new Set();
       for (const x of list) {
         if (used.has(x.name)) continue;
@@ -304,7 +303,7 @@ globalThis.AtriumXSignals = (() => {
     const claimed = new Map([["matchedLengths", new Set()], ["matchedDelays", new Set()]]);
     for (const type of ["matchedLengths", "matchedDelays"]) for (const r of R.byType[type] || []) {
       if (!isXsRule(r)) continue;
-      const used = claimed.get(type), m = members(board, r, parts).filter(x => !used.has(x.name));
+      const used = claimed.get(type), m = members(board, r, parts, stored.xSignals).filter(x => !used.has(x.name));
       if (!m.length) continue;
       for (const x of m) used.add(x.name);
       const delay = type === "matchedDelays";
@@ -318,13 +317,14 @@ globalThis.AtriumXSignals = (() => {
   // DRC (rules.js): Length, Propagation Delay, Matched Lengths and Matched Delays rules scoped to
   // xSignals. rules.js removes these rules from its net checks and passes them here. Each xSignal
   // belongs to the first (highest-priority) rule of a type that scopes it, as nets do.
-  function drc(doc, defs, {R, active, flag, notes}) {
+  function drc(doc, defs, {R, active, flag, notes, routingIndex}) {
     const E = L();
     const types = ["length", "delay", "matchedLengths", "matchedDelays"].filter(t => active(t) && (R.byType[t] || []).some(isXsRule));
     if (!types.length) return;
     if (!E?.xSignalLength || !E?.evaluateGroup) { notes.push("xSignal rules need the length engine (length-tuning.js)."); return; }
-    const parts = partsByRef(doc), cache = new Map();
-    const run = x => { if (!cache.has(x.name)) { let r; try { r = E.xSignalLength(doc, defs, x, {}); } catch (e) { r = {unrouted: true, reason: e.message}; } cache.set(x.name, r); } return cache.get(x.name); };
+    routingIndex ??= E.routingIndex(doc, defs);
+    const options = {routingIndex}, parts = routingIndex.parts, cache = new Map();
+    const run = x => { if (!cache.has(x.name)) { let r; try { r = E.xSignalLength(doc, defs, x, options); } catch (e) { r = {unrouted: true, reason: e.message}; } cache.set(x.name, r); } return cache.get(x.name); };
     for (const type of ["length", "delay"]) {
       if (!types.includes(type)) continue;
       const rules = R.byType[type].filter(isXsRule), ps = type === "delay";
@@ -339,9 +339,9 @@ globalThis.AtriumXSignals = (() => {
         else flag(r, {...base, actual: v, required: low ? min : max, limit: low ? "min" : "max"});
       }
     }
-    for (const g of ruleGroups(doc, R)) {
+    for (const g of ruleGroups(doc, R, parts)) {
       if (!types.includes(g.ruleType)) continue;
-      const r = R.byType[g.ruleType].find(x => x.id === g.ruleId), ev = E.evaluateGroup(doc, defs, g, {});
+      const r = R.byType[g.ruleType].find(x => x.id === g.ruleId), ev = E.evaluateGroup(doc, defs, g, options);
       const ps = g.ruleType === "matchedDelays";
       for (const m of ev.members) {
         if (m.status === "pass" || m.status === "unrouted" || m.status === "length") continue;

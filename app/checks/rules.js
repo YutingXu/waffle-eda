@@ -956,7 +956,7 @@ globalThis.AtriumRules = (() => {
   // (highest-priority) rule that scopes it.
   const XS_SCOPE=r=>!!r?.scopePlan?.dependencies?.some(k=>k==="relation:xsignal"||k==="relation:xsignalclass");
   function matchedGroups(board,options={}){
-    const R=compile(migrate(options.rules??stored(board,options.project)),{doc:board,project:options.project,explicit:options.rules!=null});
+    const R=options.compiled??compile(migrate(options.rules??stored(board,options.project)),{doc:board,project:options.project,explicit:options.rules!=null});
     if(!R.byType.matchedLengths.length)return [];
     const nets=options.nets?[...options.nets]:boardNets(board,R.set,options.boardNames);
     const groups=R.byType.matchedLengths.map(r=>({ruleId:r.id,ruleName:r.name,priority:r.priority,tolerance:r.tolerance,withinPair:r.withinPair,pairTolerance:r.pairTolerance,nets:[],pairs:[]}));
@@ -1982,6 +1982,11 @@ globalThis.AtriumRules = (() => {
         }
       }
     }
+    // All matched paths in this pass use the same per-net copper and pad graphs.
+    const xsActive=Object.entries(xsBy).some(([type,rules])=>(!only||only.has(type))&&rules.length);
+    const L=globalThis.AtriumLength;
+    const timing=xsActive||active("matchedLengths")||active("delay")||active("matchedDelays");
+    const routingIndex=timing&&L ? L.routingIndex(doc,defs,{project:options.project}) : undefined;
     if(active("length")||active("matchedLengths")){
       const lengths=globalThis.AtriumLength?.netLengths?netLengths(doc,defs,{viaHeights:options.viaHeights}):null;
       if(!lengths)notes.push("Length checks need the length module (length-tuning.js).");
@@ -1991,9 +1996,9 @@ globalThis.AtriumRules = (() => {
         if(e.length+EPS<r.min)flag(r,{id:e.id,title:"Net "+e.net,what:"Length",actual:e.length,required:r.min,limit:"min",at:e.first});
         else if(r.max!=null&&e.length-EPS>r.max)flag(r,{id:e.id,title:"Net "+e.net,what:"Length",actual:e.length,required:r.max,limit:"max",at:e.first});
       }
-      if(lengths&&active("matchedLengths"))for(const g of matchedGroups(doc,{rules:set,nets:[...lengths.keys()]})){
+      if(lengths&&active("matchedLengths"))for(const g of matchedGroups(doc,{compiled:R,nets:lengths.keys()})){
         // hs-series: a net through a series part (or in a stored xSignal) is matched source pin → part → load pin (AtriumLength.matchLength).
-        const ML=globalThis.AtriumLength?.matchLength,xl=new Map(),mx=n=>{if(!ML)return null;if(!xl.has(n)){let x=null;try{x=ML(doc,defs,n);}catch{x=null;}xl.set(n,x&&x.xSignal&&!x.unrouted?x:null);}return xl.get(n);};
+        const ML=globalThis.AtriumLength?.matchLength,xl=new Map(),mx=n=>{if(!ML)return null;if(!xl.has(n)){let x=null;try{x=ML(doc,defs,n,{routingIndex});}catch{x=null;}xl.set(n,x&&x.xSignal&&!x.unrouted?x:null);}return xl.get(n);};
         const r=R.byType.matchedLengths.find(x=>x.id===g.ruleId),len=n=>(mx(n)?.length??lengths.get(n)?.length)||0,seenXs=new Set();
         const target=Math.max(...g.nets.map(len));
         for(const n of g.nets){const e=lengths.get(n),xs=mx(n);if(xs){if(seenXs.has(xs.xSignal))continue;seenXs.add(xs.xSignal);}if(target-len(n)>r.tolerance+EPS)
@@ -2004,8 +2009,8 @@ globalThis.AtriumRules = (() => {
       }
     }
     // Propagation Delay and Matched Delays (timing-vision.js): delays from the layer stack.
-    if(active("delay")||active("matchedDelays")){const T=globalThis.AtriumTiming;if(T)T.drc(doc,defs,{R,active,flag,notes});else notes.push("Delay checks need the timing module (timing-vision.js).");}
-    if(Object.values(xsBy).some(l=>l.length)){const X=globalThis.AtriumXSignals;if(X)X.drc(doc,defs,{R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
+    if(active("delay")||active("matchedDelays")){const T=globalThis.AtriumTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex});else notes.push("Delay checks need the timing module (timing-vision.js).");}
+    if(xsActive){const X=globalThis.AtriumXSignals;if(X)X.drc(doc,defs,{routingIndex,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
     // hs-rules: routing topology (topology.js), parallel segments (parallel-segment.js), return path (return-path.js).
     if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.AtriumTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
     if(active("parallelSegment")){const P=globalThis.AtriumParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}

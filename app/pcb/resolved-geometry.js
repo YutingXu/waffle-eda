@@ -240,20 +240,20 @@ globalThis.AtriumResolvedGeometry = (() => {
     return error;
   }
 
-  function sourceBoard(project, doc, binding, transform, instancePath, panelProfile) {
-    const {defs, defaults} = binding, {items, ...metadata} = doc;
-    // Detached input is already owned by this binding. Live revisions still
-    // copy any data whose source may be changed by a later edit.
-    const source = binding.detached ? metadata : clone(metadata);
+  function boardGeometry(project, doc, binding, transform, instancePath, panelProfile) {
+    const {items, ...metadata} = doc;
     const layers = immutable(material().layers(doc, project));
     const substrateTop = layers.find(layer => layer.kind === "dielectric" && layer.z)?.z[1];
     const boreCopper = new Map(layers.filter(layer => layer.kind === "copper").map(layer => [layer.name, layer.z]));
-    const copper = binding.outputRegions ? {state:"current", regions:binding.outputRegions} : source.pcbDrawing?.pours?.length ?
-      module("AtriumPolygonPour").inspectCopper(doc, defs, {project}) : null;
-    return {doc: source, project, defs, defaults, layers, transform, substrateTop, boreCopper,
-      landRules: module("AtriumMaskOpenings").rulesForView(doc, project),
-      documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile,
-      ...currentCopper(copper, binding.detached)};
+    return {doc:binding.detached ? metadata : clone(metadata),project,defs:binding.defs,defaults:binding.defaults,
+      layers,transform,substrateTop,boreCopper,landRules:module("AtriumMaskOpenings").rulesForView(doc, project),
+      documentId:panelProfile ? binding.root.id : doc.id,instancePath:Object.freeze(instancePath),panelProfile};
+  }
+  function sourceBoard(project, doc, binding, transform, instancePath, panelProfile) {
+    const geometry = boardGeometry(project,doc,binding,transform,instancePath,panelProfile);
+    const copper = binding.outputRegions ? {state:"current", regions:binding.outputRegions} : doc.pcbDrawing?.pours?.length ?
+      module("AtriumPolygonPour").inspectCopper(doc, binding.defs, {project}) : null;
+    return Object.assign(geometry,currentCopper(copper,binding.detached));
   }
   function currentCopper(report, owned) {
     if (!report || report.state === "none") return {copper: null, copperProblem: null};
@@ -867,6 +867,13 @@ globalThis.AtriumResolvedGeometry = (() => {
       if (!detached || !row || row.item.kind !== "track" && row.item.kind !== "graphic")
         throw TypeError("Expected detached track or graphic artwork");
       return {features:resolved(row, true), ambiguous};
+    },
+    // A synchronous PCB scan can consume each owner's physical bounds immediately. Use the same
+    // resolver as a revisioned view, releasing each owner's artwork after its bounds are read.
+    boardItemBounds(project, doc, defs) {
+      if (liveDrag(project) || requiresRuleQuery(project,doc)) return null;
+      const geometry = boardGeometry(project,doc,{detached:true,defs,defaults:defaultsOf()},null,[],false);
+      return item => resolved(rowFor(geometry,item)).bounds;
     },
     ownerBounds(view, owner) {
       const state = views.get(view);

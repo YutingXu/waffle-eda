@@ -609,6 +609,27 @@ async function pooled() {
     assert.ok(PP.live.last?.slices?.some(x => x[0] === "pool"), "live pours ran on the pool: " + JSON.stringify(PP.live.last));
   }
   assert.ok(pool.jobs > jobs0, "solves on the pool");
+
+  // Readers of the stored revision can overlap a live solve. It resumes the same
+  // job after both readers finish, including when one check fails.
+  gate = new Promise(r => {open = r;});
+  H.edit(() => {vias()[7].x += .1;});
+  PP.live.schedule();
+  await until(() => pool.active, "live job reached the solver");
+  const job = PP.live.running, revision = H.revision();
+  let finishRead, failRead;
+  const first = PP.live.readStored(H.doc(), () => new Promise(r => {finishRead = r;}));
+  const second = PP.live.readStored(H.doc(), () => new Promise((_r, reject) => {failRead = reject;}));
+  open(); gate = null;
+  await until(() => !pool.active, "already submitted solves returned");
+  finishRead(); await first;
+  assert.equal(PP.live.running, job);
+  assert.equal(H.revision(), revision);
+  failRead(Error("check failed"));
+  await assert.rejects(second, /check failed/);
+  await until(() => !PP.live.busy && !PP.stale(H.doc(),H.defs(),{project:p}).length, "refill resumed after its last reader");
+  assert.equal(json(H.doc()), expected(p));
+
   let visible = false, changePower;
   globalThis.AtriumPower = {visible: () => visible, efficient: () => true, onChange(fn) { changePower=fn; return () => {}; }};
   PP.live.attach(H);

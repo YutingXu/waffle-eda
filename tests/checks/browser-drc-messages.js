@@ -13,6 +13,109 @@ function onlyOneOwner() {
   assert.match(source("drc-view.js"), /\.groupAt\(host, pane, shown/);
 }
 
+async function supersedeRunningBatch(page) {
+  for (const action of ["edit", "replace"]) {
+    const result = await page.evaluate(async action => {
+      const h = AtriumNavHost, board = h.doc(), WorkerClass = globalThis.Worker;
+      let started, closed = false;
+      const running = new Promise(resolve => {started = resolve;});
+      // Hold the actual worker's reply so the edit deterministically races publication.
+      // Hook the prototype to cover both a warm board mirror and a newly launched one.
+      const post = WorkerClass.prototype.postMessage, terminate = WorkerClass.prototype.terminate;
+      let target, receive;
+      WorkerClass.prototype.postMessage = function (data, ...rest) {
+        if (data.operation === "batch") {
+          target = this; receive = this.onmessage;
+          this.onmessage = e => {
+            if (e.data.type === "result" && e.data.id === data.id) started(true);
+            else receive.call(this,e);
+          };
+        }
+        return post.call(this,data,...rest);
+      };
+      WorkerClass.prototype.terminate = function () {if (this === target) closed = true; return terminate.call(this);};
+      try {
+        const done = AtriumDRCView.run();
+        if (!await Promise.race([running, done.then(() => false)])) throw Error(action + " batch did not reach the worker: " + document.querySelector(".msg-foot")?.textContent);
+        if (action === "edit") h.edit(() => {board.name += " edited";});
+        else {
+          const copy = Atrium.clone(h.project());
+          copy.documents.sort((a,b) => Number(b.id === board.id) - Number(a.id === board.id));
+          if (!await h.replaceProject(copy,{force:true,dirty:false}) || h.doc() === board || h.doc().id !== board.id)
+            throw Error("The replacement must reuse the board ID on a new document");
+        }
+        const cancelled = (await done) === null;
+        return {cancelled, closed, report:!!document.querySelector(".msg-foot button[title='Export an HTML report']")};
+      } finally {
+        if (target) target.onmessage = receive;
+        WorkerClass.prototype.postMessage = post;
+        WorkerClass.prototype.terminate = terminate;
+      }
+    }, action);
+    assert.deepEqual(result,{cancelled:true,closed:true,report:false}, action + " supersedes a running batch");
+  }
+}
+
+async function incrementalWorker(page) {
+  const begin = await page.evaluate(async () => {
+    const h = AtriumNavHost, p = Atrium.project("Worker checks", []);
+    const board = {...Atrium.sheet("pcb","Worker board"),id:"worker-board",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+      items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
+        {id:"b",kind:"track",layer:"Top",net:"B",width:.2,points:[[0,5],[10,5]]}]};
+    p.documents = [board];
+    await h.replaceProject(p,{force:true,dirty:false});
+    const calls = [], local = [], restores = [], post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data, ...rest) {
+      if (data.type === "drc") {
+        const call = {operation:data.operation,incremental:data.incremental};
+        calls.push(call);
+        const reply = event => {
+          if (event.data.type !== "result" || event.data.id !== data.id) return;
+          call.mode = event.data.result?.mode;
+          this.removeEventListener("message",reply);
+        };
+        this.addEventListener("message",reply);
+      }
+      return post.call(this,data,...rest);
+    };
+    // Either checker executing on the editor thread fails this test, including native extras and pours.
+    for (const [name, methods] of [["AtriumRules",["drc"]],["AtriumDRC",["batch"]],
+        ["AtriumDRCFixes",["checks","online","augment"]],["AtriumDRCPours",["verify","steps"]]]) {
+      const before = globalThis[name];
+      globalThis[name] = {...before,...Object.fromEntries(methods.map(m => [m,() => {
+        local.push(name+"."+m); throw Error("Rule evaluation ran in the editor");
+      }]))};
+      restores.push(() => {globalThis[name] = before;});
+    }
+    window.workerChecks = {calls,local,restore() {Worker.prototype.postMessage=post; for (const f of restores) f();}};
+    AtriumUndoStore.sync(h.project());
+    const r = await AtriumDRCView.run();
+    return {complete:r?.complete,clearance:r?.violations.filter(v => v.type === "clearance").length};
+  });
+  try {
+    assert.deepEqual(begin,{complete:true,clearance:0});
+    await page.evaluate(() => {
+      const h=AtriumNavHost;
+      h.edit(() => {h.doc().items[1].points = [[0,.05],[10,.05]];});
+    });
+    await page.waitForFunction(() => AtriumDRCView.violations("worker-board").some(v => v.type === "clearance"));
+    await page.evaluate(() => {
+      const h=AtriumNavHost;
+      h.edit(() => {h.doc().items[1].points = [[0,5],[10,5]];});
+    });
+    await page.waitForFunction(() => AtriumDRCView.status() === null &&
+      !AtriumDRCView.violations("worker-board").some(v => v.type === "clearance"));
+    const {local,calls,cached} = await page.evaluate(async () => {
+      const result = await AtriumDRCView.check();
+      return {local:workerChecks.local,calls:workerChecks.calls,cached:[result.mode,result.violations.length]};
+    });
+    assert.deepEqual(cached,["none",await page.evaluate(() => AtriumDRCView.violations("worker-board").length)]);
+    assert.deepEqual(local,[]);
+    assert.ok(calls.filter(c => c.operation === "online" && c.incremental && c.mode === "incremental").length >= 2,
+      "both edits must use the batch worker's mirror and incremental rules: " + JSON.stringify(calls));
+  } finally {await page.evaluate(() => workerChecks.restore());}
+}
+
 async function insightStatus(page) {
   await page.evaluate(async () => {
     await AtriumLazy.need(["AtriumDRCView", "AtriumInsightsUI", "AtriumChecks"]);
@@ -113,10 +216,14 @@ async function run(browser) {
     await page.evaluate(async () => {
       await AtriumLazy.need(["AtriumDRCView", "AtriumDRC", "AtriumMessages", "AtriumEditorWorkflows"]);
       await AtriumNavHost.act("drc");
-      const prepare = AtriumDRC.prepare;
+      const client = AtriumLivePourClient;
       let release;
-      AtriumDRC.prepare = () => new Promise(resolve => {release = resolve;});
-      window.releaseDRC = () => {AtriumDRC.prepare = prepare; release();};
+      const held = new Promise(resolve => {release=resolve;});
+      globalThis.AtriumLivePourClient = {...client, async check(...args) {
+        if (args[4].operation === "batch") await held;
+        return client.check(...args);
+      }};
+      window.releaseDRC = () => {globalThis.AtriumLivePourClient=client; release();};
       window.drc = AtriumDRCView.run({});
     });
     const messages = page.locator(".msg-panel");
@@ -211,6 +318,8 @@ async function run(browser) {
     });
     assert.match(await messages.locator(".msg-foot").innerText(), /Open a board in the editor/);
     assert.equal(await page.locator("dialog[open]").count(), 0);
+    await supersedeRunningBatch(page);
+    await incrementalWorker(page);
     await insightStatus(page);
     assert.deepEqual(errors, []);
     console.log("PASS hosted DRC waits for its revision, filters, locates both objects, changes units, discloses rules and runs from Rules");

@@ -1,12 +1,12 @@
 "use strict";
-// A dedicated, ordered board mirror. The editor acknowledges a fill only after its revision
+// An ordered board mirror for live refill and DRC. The editor acknowledges a fill only after its revision
 // has been checked and committed. A dropped reply can never become the next job's stored copper.
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
   let project, board, defs, positions, area, pending, lastRow, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
   const pause = () => new Promise(resolve => setTimeout(resolve, 0));
   function load() {
-    if (ready) return;
+    if (ready || G.AtriumDRCWorker) return;
     importScripts("../translator-worker-modules.js");
     importScripts(...G.AtriumTranslatorWorkerModules["polygon-pour"].map(path => "../" + path));
     ready = true;
@@ -27,7 +27,7 @@
     if (!area.changedItems) return;
     if (old) area.changedItems.add(old.id);
     if (row) area.changedItems.add(row.id);
-    if (area.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
+    if (!G.AtriumDRCWorker && area.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
   }
   function index(items) {
     if (!positions) positions = new Map(items.map((row, i) => [row.id, i]));
@@ -152,7 +152,20 @@
           else lastRow[m.field] += m.value;
           if (area?.changedItems?.size) area.dirtyBoxes = null; // Split rows finish after the delta is applied.
         } else if (m.type === "append" || m.type === "remove" || m.type === "replace") patch(m);
-        else if (m.type === "refill") {
+        else if (m.type === "drc") {
+          const doc = project.documents[board], ids = area.changedItems;
+          // Detached query indexes observe the item-array identity between reads. Retain the
+          // unchanged rows and give a committed delta its own array, even for an in-place move.
+          if (ids.size) doc.items = doc.items.slice();
+          const items = new Map();
+          for (const id of ids) {
+            const at = index(doc.items).get(id);
+            if (at != null) items.set(id,doc.items[at]);
+          }
+          const result = G.AtriumDRCWorker.check(project,doc,defs,m,{ids,items});
+          ids.clear();
+          G.postMessage({type:"result",id:m.id,result});
+        } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);
           else {area.sessions.clear();area.dirtyBoxes = null;}

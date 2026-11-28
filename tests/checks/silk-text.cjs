@@ -235,34 +235,36 @@ const remote = {...plainPart, ref: "L", x: 0, y: 0, showRef: true,
 const edited = pad("moving-pad", 102, -3);
 const updateBoard = board([remote, edited]);
 const live = AtriumDRCView.online(), resolver = AtriumResolvedGeometry, receipts = AtriumGeometryReceipts;
-let snapshots = 0, bounds = 0;
-globalThis.AtriumResolvedGeometry = {...resolver,read(source) {
-  assert.equal(source.kind,"snapshot");
-  snapshots++;
-  return resolver.read(source);
-}};
-globalThis.AtriumGeometryReceipts = {...receipts,ownerBounds(...args) {
-  bounds++;
-  return receipts.ownerBounds(...args);
+let scans = 0, bounds = 0;
+globalThis.AtriumGeometryReceipts = {...receipts,boardItemBounds(project,doc,defs) {
+  scans++;
+  const reference = resolver.read({kind:"snapshot",project,root:doc,
+    revision:{kind:"snapshot",projectId:project.id,rootId:doc.id,generation:"bounds"}});
+  const read = receipts.boardItemBounds(project,doc,defs);
+  return item => {
+    bounds++;
+    const box = read(item);
+    assert.deepEqual(box,receipts.ownerBounds(reference,{documentId:doc.id,instancePath:[],kind:"item",id:item.id}));
+    return box;
+  };
 }};
 try {
   assert.deepEqual(hits(live.update(updateBoard, defs, rules)), []);
-  assert.deepEqual([snapshots,bounds],[1,2],"one detached board supplies both initial bounds");
+  assert.deepEqual([scans,bounds],[1,2],"one scan supplies both initial bounds");
   edited.x = 100;
   const incremental = live.update(updateBoard, defs, rules);
   assert.equal(incremental.mode, "incremental");
   assert.deepEqual(hits(incremental), hits(findings(updateBoard, defs)));
   assert.deepEqual(hits(incremental), [["part-owner", "moving-pad"]]);
   assert.equal(live.update(updateBoard,defs,rules).mode,"none");
-  assert.deepEqual([snapshots,bounds],[2,3],"the edit resolves just the edited owner and an unchanged call resolves nothing");
+  assert.deepEqual([scans,bounds],[2,3],"the edit resolves just the edited owner and an unchanged call resolves nothing");
 
-  delete globalThis.AtriumResolvedGeometry;
+  delete globalThis.AtriumGeometryReceipts;
   edited.x = 102;
   const cold = live.update(updateBoard,defs,rules);
   assert.equal(cold.why,"geometry unavailable");
   assert.deepEqual(hits(cold),hits(findings(updateBoard,defs)));
 } finally {
-  globalThis.AtriumResolvedGeometry = resolver;
   globalThis.AtriumGeometryReceipts = receipts;
 }
 

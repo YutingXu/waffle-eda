@@ -116,10 +116,11 @@ globalThis.AtriumLength = (() => {
   // net -> {gap, profile} for every member of a differential pair with a gap or impedance profile to time it by.
   function pairCoupling(board) {
     const R = globalThis.AtriumRules, out = new Map();
-    if (!R?.diffPairs || !R?.query) return out;
-    let pairs = []; try { pairs = R.diffPairs(board) || []; } catch { pairs = []; }
+    if (!R?.diffPairs || !R?.resolver) return out;
+    let pairs, resolve;
+    try { pairs = R.diffPairs(board); if (!pairs.length) return out; resolve = R.resolver(board); } catch { return out; }
     for (const p of pairs) {
-      let r = null; try { r = R.query(board, "diffPairsRouting", {net: p.positive, pair: p.name}); } catch { r = null; }
+      let r = null; try { r = resolve("diffPairsRouting", {net: p.positive, pair: p.name}); } catch { r = null; }
       const gap = r?.gapPreferred > 0 ? r.gapPreferred : r?.gapMin > 0 ? r.gapMin : 0;
       if (!gap && !r?.impedanceProfile) continue;
       const o = {gap, profile: r?.impedanceProfile || null};

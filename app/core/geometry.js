@@ -48,34 +48,41 @@ globalThis.AtriumGeometry = (() => {
   function strictCrossing(a, b, c, d) {
     return opposite(orient(c, d, a), orient(c, d, b)) && opposite(orient(a, b, c), orient(a, b, d));
   }
+  function fraction(x, y, dx, dy) {
+    const length2 = dx * dx + dy * dy;
+    return length2 ? Math.max(0, Math.min(1, (x * dx + y * dy) / length2)) : 0;
+  }
   function projectPointOnSegment(p, a, b) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], length2 = dx * dx + dy * dy;
-    const t = length2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2)) : 0;
+    const dx = b[0] - a[0], dy = b[1] - a[1], t = fraction(p[0] - a[0], p[1] - a[1], dx, dy);
     return [a[0] + dx * t, a[1] + dy * t];
   }
-  // Keep witnesses on the first and second segment respectively. Ties retain
-  // the first candidate, in the order of the endpoints p, q, r, s.
-  function closestSegments(p, q, r, s) {
+  // Keep only the closest witness across the caller's segments. Ties retain the
+  // first pair in endpoint order p, q, r, s. Only a winning projection needs a point.
+  function closestSegments(p, q, r, s, best = null) {
+    if (best?.d === 0) return best;
     const o1 = orient(p, q, r), o2 = orient(p, q, s), o3 = orient(r, s, p), o4 = orient(r, s, q);
     if (opposite(o1, o2) && opposite(o3, o4)) {
       const t = o3 / (o3 - o4), at = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
       return {d:0, pa:at, pb:at};
     }
-    let best = {d:Infinity};
-    const witnesses = [[p, projectPointOnSegment(p, r, s)], [q, projectPointOnSegment(q, r, s)],
-      [projectPointOnSegment(r, p, q), r], [projectPointOnSegment(s, p, q), s]];
-    for (const [pa, pb] of witnesses) {
-      const d = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]);
-      if (d < best.d) best = {d, pa, pb};
+    function consider(point, a, b, reverse) {
+      const dx = b[0] - a[0], dy = b[1] - a[1], t = fraction(point[0] - a[0], point[1] - a[1], dx, dy);
+      const x = a[0] + dx * t, y = a[1] + dy * t, ex = point[0] - x, ey = point[1] - y;
+      if (best && (Math.abs(ex) >= best.d || Math.abs(ey) >= best.d)) return;
+      const d = Math.hypot(ex, ey);
+      if (!best || d < best.d) best = reverse ? {d, pa:[x,y], pb:point} : {d, pa:point, pb:[x,y]};
     }
+    consider(p, r, s, false);
+    if (p !== q) consider(q, r, s, false);
+    consider(r, p, q, true);
+    if (r !== s) consider(s, p, q, true);
     return best;
   }
   // Route gap tests use the residual in segment-local coordinates. Adding a
   // large origin to the projected vector first changes the rounded distance.
   function pointSegmentDistance(p, a, b) {
     const x = p[0] - a[0], y = p[1] - a[1], dx = b[0] - a[0], dy = b[1] - a[1];
-    const length2 = dx * dx + dy * dy;
-    const t = length2 ? Math.max(0, Math.min(1, (x * dx + y * dy) / length2)) : 0;
+    const t = fraction(x, y, dx, dy);
     return Math.hypot(x - t * dx, y - t * dy);
   }
   function segmentDistance(a, b, c, d) {
