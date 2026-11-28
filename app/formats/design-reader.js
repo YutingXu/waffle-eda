@@ -49,7 +49,7 @@ globalThis.AtriumDesignReader = (() => {
     for (const file of files) {
       work.check();
       if (!file.slice || inspected.has(file)) continue;
-      const bytes = new Uint8Array(await file.slice(0,AtriumObsoleteProject.limit).arrayBuffer());
+      const bytes = new Uint8Array(await file.slice(0,limits.sniffBytes).arrayBuffer());
       work.check();
       if (!R.detect(file.name,bytes) && !(altiumSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name))) {
         const named = R.forName(file.name,null);

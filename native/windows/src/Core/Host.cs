@@ -251,7 +251,6 @@ namespace Waffle.Windows
         void Reply(int id, object value = null, string error = null)
         {
             var message = new Dictionary<string, object> { { "id", id }, { "result", value }, { "error", error } };
-            if (error == Policy.PreReleaseMessage) message["code"] = "pre-release-format";
             ui.Post(Json.Write(message));
         }
 
@@ -605,8 +604,7 @@ namespace Waffle.Windows
             {
                 if (paths == null || paths.Count == 0) { Reply(id, new List<object>()); return; }
                 foreach (var p in paths)
-                    if (Policy.Extension(p) == "atrium") { Reply(id, null, Policy.PreReleaseMessage); return; }
-                    else if (!types.Contains(Policy.Extension(p))) { Reply(id, null, "Choose one of the requested document types."); return; }
+                    if (!types.Contains(Policy.Extension(p))) { Reply(id, null, "Choose one of the requested document types."); return; }
                 if (picking || detached) ReadFiles(paths, id, picking, library, detached: detached);
                 else OpenDesignFiles(paths, id);
             });
@@ -619,7 +617,6 @@ namespace Waffle.Windows
                 if(hasProject || openingProject || AdoptedPath!=null) { ui.OpenProjectWindow(paths); Reply(id,new List<object>()); return; }
                 openingProject=true; OfferFolder(paths[0],id,true); return;
             }
-            if (paths.Any(path => Policy.Extension(path) == "atrium")) { Reply(id, null, Policy.PreReleaseMessage); return; }
             if (paths.Any(path => !translators.Accepts(path))) { Reply(id, null, "Choose a file in a supported import format."); return; }
             bool independent = false;
             string manifest = null;

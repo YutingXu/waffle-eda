@@ -21,7 +21,6 @@ globalThis.AtriumHistorySource = (() => {
     if (drawings.length) throw Error("Incomplete historical project · " + drawings.length + " referenced drawings unavailable.");
     const files = snapshot.files.map(f => ({name: f.name, altiumPath: f.altiumPath,
       bytes: AtriumImportFormats.base64(f.data)}));
-    for (const file of files) AtriumObsoleteProject.reject(file.bytes, file.name);
     const first = files[0];
     if (files.length === 1 && !missing.length && /\.prjpcb$/i.test(first.name)) {
       const {manifest} = AtriumIO.read(first.name, first.bytes, {allowEmptyManifest: true});

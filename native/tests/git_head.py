@@ -224,7 +224,6 @@ class GitBaseline(unittest.TestCase):
                 proc = self.cli(self.file,*arguments)
                 self.assertNotEqual(proc.returncode,0)
                 self.assertEqual(proc.stdout,b"")
-                self.assertEqual(proc.stderr.decode().strip(),str(helper.ObsoleteProject()))
         self.assertEqual(self.file.read_bytes(),original)
         # Supplying a cached historical object under a current revision cannot register it as current.
         forged = {"revision":head,"path":self.file.relative_to(self.repo).as_posix(),"text":old_bytes.decode()}
@@ -552,15 +551,6 @@ class MergeDriver(unittest.TestCase):
         head = self.git("rev-parse","HEAD").stdout.strip()
         snap = helper.query(self.file,"folderRevisions",{"revisions":[head]})["revisions"][0]
         self.assertEqual(set(snap["files"]),{self.file.name,sheet.name})
-
-    def test_registered_driver_refuses_obsolete_without_writing(self):
-        base, ours, theirs = (self.repo.parent / n for n in ("b","o","t"))
-        base.write_text('{"format":"atrium","version":1,"documents":[]}'); ours.write_text(project(parts())); theirs.write_text(project(parts()))
-        held = ours.read_bytes()
-        result = subprocess.run([sys.executable,"-I","-B",str(HELPER),"--merge-driver",str(base),str(ours),str(theirs)],capture_output=True)
-        self.assertEqual(result.returncode,2)
-        self.assertEqual(result.stderr.decode().strip(),helper.ObsoleteProject().args[0])
-        self.assertEqual(ours.read_bytes(),held)
 
     def test_driver_refuses_bad_input_and_leaves_ours(self):
         base, ours, theirs = (self.repo.parent / n for n in ("b", "o", "t"))

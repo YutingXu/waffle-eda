@@ -1,11 +1,11 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
-for (const name of ["obsolete-project","model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
+for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
   "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 
-const T = AtriumTranslators, P = AtriumTranslatorProvenance, obsolete = AtriumObsoleteProject;
+const T = AtriumTranslators, P = AtriumTranslatorProvenance;
 const fixture = path.join(__dirname,"../fixtures");
 const encoded = (name,text) => ({name,bytes:new TextEncoder().encode(text)});
 const row = (report,kind) => report.kinds.find(r=>r.kind===kind);
@@ -171,14 +171,6 @@ assert.ok(!written.documents[0].sourceRules?.length);
 asProject.importNotes=asProject.importNotes.filter(note=>note!==libraryNote.summary);
 assert.ok(!P.toLegacy(asProject,importedLibrary.provenance).importNotes.some(note=>note.includes(libraryRule)));
 
-const corpus=path.join(fixture,"compat","projects"), entries=JSON.parse(fs.readFileSync(path.join(fixture,"compat","index.json"),"utf8"));
-for (const {file} of entries.projects) {
-  const input=read(corpus,file), exact=Buffer.from(input.bytes);
-  for (const options of [{},{translator:"legacy"},{translator:"easyeda"}]) {
-    assert.throws(()=>T.import([input],options),{code:obsolete.code,message:obsolete.note},file);
-  }
-  assert.deepEqual(Buffer.from(input.bytes),exact,file);
-}
 const enclosure=Atrium.project("Enclosure"), d=enclosure.documents[1], step="ISO-10303-21;\nEND-ISO-10303-21;";
 d.mcad={enclosure:{name:"housing.step",digest:"source-A",text:step}};
 const savedGroup={version:1,files:[]}; P.separate(enclosure,savedGroup);
@@ -261,4 +253,4 @@ assert.ok(AtriumUUID.isV7(profileJob.id) && AtriumUUID.isV7(profileJob.outputs[0
 assert.equal(profileJob.board, profileImport.model.documents[0].id);
 const profileAgain = T.import(profileInput, {identityBindings:profileImport.provenance.identityBindings});
 assert.deepEqual(profileAgain.model.outputJobs, profileImport.model.outputJobs);
-console.log("Design translators: licensed Altium source records and edited projections pass. Historical project fixtures are rejected.");
+console.log("Design translators: licensed Altium source records and edited projections pass.");

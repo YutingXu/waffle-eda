@@ -1458,10 +1458,7 @@
     if(openBusy||webPicker)return;
     const source=$("file-input"), input=extensions?document.createElement("input"):source;
     if(extensions){input.type="file";input.multiple=true;input.accept=extensions.join(",");input.onchange=()=>importFiles(input.files);}
-    if(globalThis.AtriumHost)AtriumHost.open(extensions||source.getAttribute("accept").split(",")).then(files=>importFiles(files)).catch(async error=>{
-      info(error.message);
-      if(error.code==="pre-release-format")(await fileUI()).report([error.message],"Couldn’t open this file");
-    });
+    if(globalThis.AtriumHost)AtriumHost.open(extensions||source.getAttribute("accept").split(",")).then(files=>importFiles(files)).catch(error=>info(error.message));
     // The browser API rejects KiCad's underscore suffixes in a type filter. The
     // normal intake still validates selected formats after this multi-file chooser.
     else if(!extensions&&location.protocol!=="file:"&&globalThis.isSecureContext&&typeof showOpenFilePicker==="function")

@@ -31,10 +31,7 @@ globalThis.AtriumFormat2Git = (() => {
   const rootId = side => side?.blob || null;
 
   async function read(side, objects) {
-    if (side?.text != null) {
-      G.AtriumObsoleteProject.reject(side.text, side.path || "Project.waffle");
-      throw Error("Git returned project text without a native folder.");
-    }
+    if (side?.text != null) throw Error("Git returned project text without a native folder.");
     const blob = rootId(side);
     if (!blob) return {blob: null, version: null, project: null};
     if (!side.manifest) throw Error("Git returned a project revision without its native manifest.");
@@ -50,7 +47,6 @@ globalThis.AtriumFormat2Git = (() => {
       return data;
     }
     const raw = bytes(side.manifest);
-    G.AtriumObsoleteProject.reject(raw, side.manifest);
     const manifest = M.parse(raw, {kind: "project"}), root = M.manifest(manifest);
     const files = new Map();
     const {sha256: version} = await C.verify(manifest, bytes, {

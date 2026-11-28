@@ -348,7 +348,7 @@ for(const side of [1,2]){
   holes.allowStackedMicrovias=false;assert.equal(R.drc(board,new Map(),rules,{types:["holeToHole"]}).total,1);
 }
 
-for(const f of ["obsolete-project","altium-ids","sexpr","library-import-altium","translator-table","translator-registry","translator-provenance","translator-adapters","translators"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
+for(const f of ["altium-ids","sexpr","library-import-altium","translator-table","translator-registry","translator-provenance","translator-adapters","translators"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
 require("../../mcp/headless.js");
 const headless=(files,source_rules)=>{
   const ans=AtriumHeadless(JSON.stringify({op:"translate",args:{direction:"import",translator:"altium",options:{source_rules}}}),JSON.stringify(files));

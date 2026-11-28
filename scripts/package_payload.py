@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Python companions and MCP modules that ship beside the native editor.
 
-The five helpers are the files the macOS app stage copies into Resources/native.
+The four helpers are the files the macOS app stage copies into Resources/native.
 Flat MCP siblings are the top-level mcp/*.py and mcp/*.js modules. server.py
 imports siblings such as commands.py and review.py lazily, so each sibling ships.
 
@@ -16,7 +16,6 @@ import shutil
 # Donor order from the macOS resource stage.
 PYTHON_HELPERS = (
     "git_head.py",
-    "obsolete_project.py",
     "project_archive.py",
     "import_sources.py",
     "import_export.py",

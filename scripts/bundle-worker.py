@@ -15,7 +15,7 @@ from board_runner import resolve
 # The headless runner supplies the dependency order for the same serializers and readers.
 # These optional accelerators and PDF display assets have JS/data-only paths in a worker.
 OMIT = {"engine-core.js", "vendor/dejavu-sans.js", "formats/pdf.js", "core/path-record.js"}
-FRAMEWORK = ("project/obsolete-project.js", "translator-table.js", "formats/translator-registry.js", "translator-worker-modules.js", "formats/translators.js")
+FRAMEWORK = ("translator-table.js", "formats/translator-registry.js", "translator-worker-modules.js", "formats/translators.js")
 ADAPTERS = ("formats/translator-provenance.js", "formats/translator-adapters.js", "formats/translator-exports.js", "formats/translator-manufacturing.js")
 NATIVE_OPEN = (".waffle", ".wpcb", ".wsch", ".wlib", ".wdraw", ".wpanel")
 FOLDER_WORKER = (

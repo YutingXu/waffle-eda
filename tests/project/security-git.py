@@ -18,7 +18,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "native" / "git_head.py"
 MANIFEST = "Board.waffle"
-LEGACY = '{"format":"atrium","version":1,"library":[],"documents":[]}'
 
 
 def write_project(root, *, revision=0, note=""):
@@ -229,14 +228,6 @@ class ReadOnlyQueries(Scratch):
             with self.subTest(op=op, args=args), self.assertRaises(GH.BaselineError):
                 GH.query(root / MANIFEST, op, args)
         self.assertEqual(GH.query(root / MANIFEST, "log", {"search": "-notes"})["commits"], [])
-
-    def test_ok_retired_project_is_an_explicit_negative(self):
-        root = self.repo()
-        old = root / "old.atrium"
-        old.write_text(LEGACY, encoding="utf-8")
-        result = run_cli(old, "status")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"Waffle", result.stderr)
 
 
 class MergeDriverInstallScope(Scratch):

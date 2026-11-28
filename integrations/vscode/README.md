@@ -8,8 +8,6 @@ Open a Waffle project folder in VS Code and select its `.waffle` manifest. **Waf
 
 Checks, outputs and Git access require a trusted workspace. The viewer runs locally with a restrictive Content Security Policy. The extension writes outputs only on request. Make design changes and save coherent project revisions in Waffle.
 
-Files from pre-release Waffle builds require re-import from their original EDA source.
-
 ## Run or install
 
 VS Code 1.80 or later is supported. Build from the Waffle repository with `python3 integrations/vscode/scripts/package-vsix.py`. Install the resulting VSIX using **Extensions: Install from VSIX…**.

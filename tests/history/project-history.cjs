@@ -1,7 +1,7 @@
 "use strict";
 // Shared worker/headless presentation. Check the counts against Compare itself and preserve
 // the two coordinate frames, including distant PCB regions and changes to a placed library part.
-const assert = require("node:assert/strict"), fs = require("node:fs");
+const assert = require("node:assert/strict");
 for (const file of ["model", "parts", "board-shape", "sch-objects", "hierarchy", "waivers", "net-intent", "signals", "diff", "project-history-summary"])
   require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 const S = AtriumHistorySummary, A = Atrium;
@@ -41,9 +41,8 @@ assert.deepEqual(report(manifest, text(old), text(fresh)), r);
 assert.match(report(manifest, text(old), text(old)).text, /Saved files changed/);
 assert.deepEqual(report({...manifest, same: true}, "", ""), S.unchanged());
 assert.throws(() => report(manifest, "{", text(old)));
-const obsolete = fs.readFileSync(__dirname + "/../fixtures/compat/projects/v1.4-sample.atrium", "utf8");
 for (const header of [{}, {same: true}, {nativeFolder: "true"}, {nativeFolder: true, sources: true}]) {
-  assert.throws(() => report({before: "a", after: "b", ...header}, obsolete, text(fresh)),
+  assert.throws(() => report({before: "a", after: "b", ...header}, text(old), text(fresh)),
     /requires a verified Waffle folder or source EDA revision/);
 }
 assert.equal(S.fromTexts, undefined);

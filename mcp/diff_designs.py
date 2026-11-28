@@ -18,7 +18,6 @@ import sys
 from board_runner import MODULES, APP, HERE
 from folder_design import FolderProject
 from folder_files import FolderFiles, is_folder_selection
-from obsolete_project import LIMIT as HEADER_LIMIT, reject_path
 
 MODULES.setdefault("waivers", (APP / "checks/waivers.js", ("headless",), False))  # waivers: the "waivers" diff category
 MODULES.setdefault("diff", (APP / "history/diff.js", ("headless", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "notebook"), False))  # signals: model-level signal and tag diffs (format 1.4)
@@ -73,7 +72,6 @@ def _read_file(path, roots, runner):
         raise ValueError("The design file was not found.") from None
     if roots is not None and not any(real == root or root in real.parents for root in roots):
         raise ValueError("Compare files inside the project folder or its Git worktree.")
-    reject_path(real)
     if not is_folder_selection(real):
         raise ValueError("Choose a native Waffle project folder or its manifest.")
     files = FolderFiles(real)
@@ -112,9 +110,9 @@ def _read_ref(server, ref, repo_path=None):
         path = history.path
         if repo_path and repo_path != path:
             # An explicit historical path can refer to a project deleted from the live tree.
-            from git_head import current_project
+            from git_head import HEADER_LIMIT, current_project
             location = Path(repo_path)
-            if location.is_absolute() or ".." in location.parts or location.suffix.lower() not in (".waffle", ".atrium"):
+            if location.is_absolute() or ".." in location.parts or location.suffix.lower() != ".waffle":
                 raise ValueError("Give the design's path inside the repository, ending in .waffle.")
             path = location.as_posix()
             oid = history.literal_blob(commit, path)
@@ -139,7 +137,7 @@ def side(server, spec, repo_path=None):
     project = server.path
     if spec in ("saved", "working", "file"):
         return {"label": "saved " + project.name, "source": "saved", "path": str(project)}, server.saved_bytes(require=True)
-    if spec.lower().endswith((".waffle", ".atrium")):
+    if spec.lower().endswith(".waffle"):
         roots = [project.parent.resolve()]
         try:
             roots.append(_history(project)[0].root)

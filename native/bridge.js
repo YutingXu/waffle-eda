@@ -112,9 +112,6 @@
       failure = Error("The verified read did not match its native lease.");
     else if (error) {
       failure = Error(error);
-      if (error === (globalThis.AtriumObsoleteProject?.note ??
-          "This file is from a pre-release Waffle build; re-import the design from its source EDA"))
-        Object.assign(failure,{code:"pre-release-format"});
       if (/^The export destination (?:changed|grant expired)/.test(error))
         Object.assign(failure,{code:"stale_destination"});
     }

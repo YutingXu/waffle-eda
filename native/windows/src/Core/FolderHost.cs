@@ -156,14 +156,9 @@ namespace Waffle.Windows
                 path = names[0];
             }
             if (!Policy.ProjectName(path)) return;
-            if (Policy.Extension(path) == "atrium") throw new HostError(Policy.PreReleaseMessage);
             if (!File.Exists(path)) return;
             using (var stream = fs is IFolderPlatform native ? native.OpenRegular(path) : File.OpenRead(path))
             {
-                var bytes = new byte[65536]; int used = 0, n;
-                while (used < bytes.Length && (n = stream.Read(bytes,used,bytes.Length-used)) > 0) used += n;
-                if (Policy.ObsoleteProject(bytes,used)) throw new HostError(Policy.PreReleaseMessage);
-                stream.Position = 0;
                 if (!FolderFormat.IsManifest(FolderFormat.Header(stream))) throw new HostError("Choose a Waffle folder-format project manifest.");
             }
         }

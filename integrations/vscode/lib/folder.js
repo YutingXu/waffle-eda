@@ -3,25 +3,23 @@
 // selected manifest grants document and library paths to this read-only viewer.
 const fs = require("node:fs");
 const path = require("node:path");
-const modules = ["project/obsolete-project.js", "core/sha256.js", "project/source-file.js", "formats/format-2-codec.js", "formats/format-2-units.js", "formats/format-2-values.js", "formats/format-2-model.js"];
+const modules = ["core/sha256.js", "project/source-file.js", "formats/format-2-codec.js", "formats/format-2-units.js", "formats/format-2-values.js", "formats/format-2-model.js"];
 const kinds = {".waffle": "project", ".wsch": "schematic", ".wpcb": "pcb", ".wdraw": "drawing", ".wpanel": "panel", ".wlib": "library", ".wblock": "block"};
 // Match the native folder hosts' per-file and per-batch read limits.
 const oneFile = 256 * 1024 * 1024, totalSize = 2 * oneFile;
 const utf8Length = typeof Buffer.byteLength === "function" ? Buffer.byteLength : s => new TextEncoder().encode(s).length;
 
 function core() {
-  if (!globalThis.AtriumFormat2Model || !globalThis.AtriumObsoleteProject) {
+  if (!globalThis.AtriumFormat2Model) {
     const packaged = path.join(__dirname, "../media/app");
     const dir = fs.existsSync(path.join(packaged, modules[0])) ? packaged : path.join(__dirname, "../../../app");
     for (const file of modules) require(path.join(dir, file));
   }
-  return {codec: globalThis.AtriumFormat2, model: globalThis.AtriumFormat2Model, obsolete: globalThis.AtriumObsoleteProject};
+  return {codec: globalThis.AtriumFormat2, model: globalThis.AtriumFormat2Model};
 }
 
 function parse(text, name, expected = {}) {
-  const {model, obsolete} = core();
-  obsolete.reject(text, name);
-  if (/\.atrium$/i.test(name)) throw Error(obsolete.note);
+  const {model} = core();
   const kind = kinds[path.extname(name).toLowerCase()];
   if (!kind) throw Error("Choose a Waffle project folder or its .waffle manifest.");
   return model.parse(text, {...expected, kind});
@@ -29,10 +27,7 @@ function parse(text, name, expected = {}) {
 
 function manifest(text, name) {
   const byteLength = typeof text === "string" ? utf8Length(text) : text.byteLength;
-  if (byteLength > oneFile) {
-    core().obsolete.reject(text,name);
-    throw Error("The native manifest exceeds the preview’s size limit.");
-  }
+  if (byteLength > oneFile) throw Error("The native manifest exceeds the preview’s size limit.");
   const file = parse(text, name);
   if (file.header.kind !== "project") throw Error("Choose the .waffle manifest in the project folder.");
   return {file, byteLength, ...core().model.manifest(file)};
@@ -72,12 +67,10 @@ function diskBytes(root, relative, observed, headerOnly = false) {
   try {
     const held = fs.fstatSync(fd, {bigint: true});
     if (!sameFile(entry,held) || !held.isFile() || held.nlink !== 1n) throw Error("Choose an ordinary native project member.");
-    const obsolete = core().obsolete;
-    const prefix = Buffer.alloc(Math.min(obsolete.limit, Number(held.size)));
+    const prefix = Buffer.alloc(Math.min(64 * 1024, Number(held.size)));
     const length = fs.readSync(fd,prefix,0,prefix.length,0);
     let raw = prefix.subarray(0,length);
     if (!headerOnly) {
-      obsolete.reject(raw,relative);
       if (held.size > BigInt(oneFile)) throw Error("The native member exceeds the preview's size limit.");
       raw = Buffer.alloc(Number(held.size));
       prefix.copy(raw,0,0,length);
@@ -123,7 +116,6 @@ function selection(file) {
 function fromDisk(input, currentText, openMember) {
   const file = selection(input), root = path.dirname(file);
   const selected = path.basename(file);
-  if (/\.atrium$/i.test(selected)) throw Error(core().obsolete.note);
   const journal = path.join(root, ".waffle", "journal", "active");
   if (fs.existsSync(journal)) {
     throw Error("Open this project in Waffle to finish its pending native save, then reload the preview.");

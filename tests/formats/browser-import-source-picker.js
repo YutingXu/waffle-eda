@@ -40,7 +40,6 @@ async function run(browser) {
     addEventListener("atrium-opening", event => state.events.push(event.detail.into));
   });
   const rootSheet = await fs.readFile(p("root.kicad_sch")), childSheet = await fs.readFile(p("child.kicad_sch"));
-  const historical = await fs.readFile(path.join(ROOT,"tests/fixtures/compat/projects/v1.4-generic-parts.atrium"));
   const output = "outputs/design-export.zip", otherOutput = "outputs/copy-export.zip";
   const digest = body => createHash("sha256").update(body).digest("hex");
   async function open(files,mode,destination=output) {
@@ -130,14 +129,12 @@ async function run(browser) {
   try {
     const a = "source-a/Board.kicad_pcb", b = "source-b/Board.kicad_pcb";
     const initial=await open([a]);
-    await initial.evaluate(async ({a,b,original,rootSheet,childSheet,historical})=>{
+    await initial.evaluate(async ({a,b,original,rootSheet,childSheet})=>{
       await proof.write(a,original);await proof.write(b,original);
       await proof.write("source-a/unrecognised.txt",btoa("Plain project notes outside the design."));
       await proof.write("source-a/renamed.data",original);
-      await proof.write("source-a/old-build.kicad_pcb",historical);
       await proof.write("source-a/root.kicad_sch",rootSheet);await proof.write("source-a/child.kicad_sch",childSheet);
-    },{a,b,original:original.toString("base64"),rootSheet:rootSheet.toString("base64"),childSheet:childSheet.toString("base64"),
-      historical:historical.toString("base64")});
+    },{a,b,original:original.toString("base64"),rootSheet:rootSheet.toString("base64"),childSheet:childSheet.toString("base64")});
     await pickerButton(initial).click();await settle(initial);
     assert.deepEqual(await initial.evaluate(()=>openCalls),[{multiple:true}]);
     assert.deepEqual(await initial.evaluate(()=>fileReads),["Board.kicad_pcb"]);
@@ -245,12 +242,6 @@ async function run(browser) {
     assert.deepEqual([discovery.full,discovery.starter],[0,true]);
     await unrelated.close();
 
-    const old=await open(["source-a/old-build.kicad_pcb"]);
-    await pickerButton(old).click();
-    await old.getByRole("dialog",{name:"Couldn’t open this file"}).getByText("This file is from a pre-release Waffle build; re-import the design from its source EDA",{exact:true}).waitFor();
-    assert.equal(await old.evaluate(()=>fullReads),0);
-    await old.close();
-
     const renamed=await open(["source-a/renamed.data"]);
     await pickerButton(renamed).click();await settle(renamed);
     assert.equal(await editorSource(renamed),"renamed.data");
@@ -283,7 +274,7 @@ async function run(browser) {
     await recovery.waitForFunction(async id=>!(await AtriumFolderDrafts.storage.list("foreign-import-v1")).some(draft=>draft.writer===id),beforeRecovery.id);
     assert.equal(await recovery.evaluate(()=>saveCalls),0);
     assert.equal(await outputHash(recovery,otherOutput),otherSecond);
-    console.log("PASS actual Open, multi-select, cross-window handle, current manifest and ZIP, cancel, bounded discovery, historical and renamed inputs, HTML fallback, independent remembered destinations for byte-identical copies, and ordinary recovered draft");
+    console.log("PASS actual Open, multi-select, cross-window handle, current manifest and ZIP, cancel, bounded discovery, renamed inputs, HTML fallback, independent remembered destinations for byte-identical copies, and ordinary recovered draft");
   } finally {
     await context.close();
     await new Promise(resolve=>app.close(resolve));

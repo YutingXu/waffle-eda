@@ -53,7 +53,6 @@ MODULES = {
     "collab-crdt": _app("project/collab-crdt"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models"), False),
     # The format registry and native editor validation are shared with the desktop.
-    "obsolete-project": _app("project/obsolete-project"),
     "uuid-v7": _app("core/uuid-v7"),
     "pour-marker": _app("pcb/pour-marker"),
     "model": _app("core/model", "uuid-v7"),
@@ -235,7 +234,7 @@ MODULES = {
     "mcad-idf": _app("formats/mcad-idf", "mcad", "mcad-idx", optional=True),
     "mcad-step": _app("formats/mcad-step", "mcad", "step-import", "collision-3d", optional=True),
     "translator-table": _app("translator-table"),
-    "translator-registry": _app("formats/translator-registry", "translator-table", "obsolete-project"),
+    "translator-registry": _app("formats/translator-registry", "translator-table"),
     "translator-precision": _app("formats/translator-precision", "format-2-model"),
     "translator-provenance": _app("formats/translator-provenance"),
     "import-export": _app("formats/import-export", "model", "translator-registry"),
@@ -356,7 +355,7 @@ def translator_table():
 
 def translator_modules(entries, direction):
     roots = tuple(dict.fromkeys(root for entry in entries for root in entry["modules"][direction]))
-    return ("headless", "translators", "model") + (("obsolete-project",) if direction == "import" else ()) + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
+    return ("headless", "translators", "model") + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
 
 
 def load_jsc():

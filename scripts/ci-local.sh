@@ -176,7 +176,6 @@ for step in $steps; do
              run "i18n-extract tests" python3 tests/maintenance/i18n-extract.py
              run "startup-budget --static" scripts/startup-budget.sh --static
              run "compat-guard --check" python3 scripts/compat-guard.py --check
-             run "compat-corpus --check" python3 scripts/compat-corpus.py --check
              run "independent native format reader" python3 tests/formats/format-2-independent-reader.py
              run "generate collaboration installers" python3 scripts/gen-collab-launch.py
              run "gen-collab-launch --check" python3 scripts/gen-collab-launch.py --check

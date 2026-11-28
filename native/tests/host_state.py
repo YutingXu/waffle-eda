@@ -14,7 +14,6 @@ import sys
 import tempfile
 
 NATIVE = Path(__file__).resolve().parents[1]
-CORPUS = NATIVE.parent / "tests/fixtures/compat/projects"
 
 
 def load_linux():
@@ -58,22 +57,9 @@ def translator_fixture(path):
     ]))
 
 
-def pre_release_fixture(work):
-    original = work / "Original.ATRIUM"
-    base = b'{"format":"atrium","version":1,"formatVersion":"1.4","name":"Before"}'
-    original.write_bytes(base)
-    (work / "Original.ATRIUM.journal").write_bytes(b"ATRIUM-JOURNAL 1\nnever replay this")
-    (work / "Original.ATRIUM~").write_bytes(b"private draft sentinel")
-    return original
-
-
 def linux_tests(tmp):
     app = load_linux()
     app.TRANSLATORS = app.TranslatorFiles(tmp / "translators.json")
-    corpus = sorted((tmp / "corpus").iterdir())
-    assert len(corpus) >= 33
-    for file in corpus:
-        expect_error(lambda: app.check_open_selection([file]),app.PRE_RELEASE_MESSAGE)
 
     capability = "window-test:"
     command = json.dumps({"action": "dirty", "dirty": False})
@@ -111,18 +97,7 @@ def linux_tests(tmp):
     project = work / "Board.waffle"
     project.write_text('{"kind":"project","formatVersion":"2.0","id":"board","name":"Board"}\n')
     app.check_open_selection([project])
-    original = pre_release_fixture(work)
-    affected = [original,work / "Original.ATRIUM.journal",work / "Original.ATRIUM~"]
-    before = [(path.read_bytes(),path.stat().st_mtime_ns) for path in affected]
-    old = work / "Old.waffle"
-    old.write_bytes(original.read_bytes())
     assert ".atrium" not in app.TRANSLATORS.open_types(None)
-    receipts = {}
-    for path in (original,old):
-        expect_error(lambda: app.encode_files([path],receipts=receipts),app.PRE_RELEASE_MESSAGE)
-        assert not receipts
-    assert before == [(path.read_bytes(),path.stat().st_mtime_ns) for path in affected]
-    assert not (work / ".waffle").exists()
     secret = outside / "secret.waffle"
     secret.write_text('{"secret":true}')
 
@@ -231,11 +206,6 @@ def linux_tests(tmp):
     except app.HostError as error:
         assert "symbolic link" in str(error)
 
-    for path in (old,original):
-        held = list(windows)
-        expect_error(lambda: opening.open([path]),app.PRE_RELEASE_MESSAGE)
-        assert windows == held, "a refused input must not create another editor window"
-
     # private_atomic_write leaves the old file intact when the write fails.
     keep = work / "keep.json"
     keep.write_text("old")
@@ -270,7 +240,7 @@ def linux_tests(tmp):
     assert "data" in f.read(models, ["Test.step"])[0]
     f.forget(read_grant)
     expect_error(lambda: f.list(read_grant), "Choose this library folder again")
-    print("linux: selection filters, read-only imports, pre-release rejection, paths, recent list and libraries passed")
+    print("linux: selection filters, read-only imports, paths, recent list and libraries passed")
 
 
 SWIFT_WORKER = r"""
@@ -285,24 +255,13 @@ let work = URL(fileURLWithPath: args[1]), outside = URL(fileURLWithPath: args[2]
 HostFiles.supportDirectory = URL(fileURLWithPath: args[3])
 let fm = FileManager.default
 let translators = TranslatorFiles(URL(fileURLWithPath: args[4]))
-let corpus = try! fm.contentsOfDirectory(at:URL(fileURLWithPath:args[5]),includingPropertiesForKeys:nil)
-expect(corpus.count >= 33,"complete pre-release corpus")
-for file in corpus {
-    fails("retired " + file.lastPathComponent,ProjectFileType.preReleaseMessage) { try ProjectFileType.checkSelection(file) }
-}
 expect(translators.accepts(work.appendingPathComponent("Test.KICAD_SCH")) && translators.libraries.contains("kicad_sym"), "registered design and library")
 expect(try! translators.openTypes([".KICAD_SCH"]) == ["kicad_sch"], "narrowed design filter")
 fails("read-only Open filters", "Unrecognised import") { _ = try translators.openTypes([".gbr"]) }
 fails("malformed Open filters", "Unrecognised import") { _ = try translators.openTypes([".waffle", "*.txt"]) }
 let original = work.appendingPathComponent("Original.ATRIUM")
-let companions = [original,work.appendingPathComponent("Original.ATRIUM.journal"),work.appendingPathComponent("Original.ATRIUM~")]
-let before = try! companions.map { try Data(contentsOf:$0) }
-fails("explicit native pre-release file",ProjectFileType.preReleaseMessage) { try ProjectFileType.checkSelection(original) }
 let oldWaffle = work.appendingPathComponent("Retired.waffle")
-try! before[0].write(to:oldWaffle)
-fails("old Waffle suffix",ProjectFileType.preReleaseMessage) { try ProjectFileType.checkSelection(oldWaffle) }
 expect(!translators.accepts(original) && translators.accepts(oldWaffle),"only the current project extension appears in File Open")
-expect(try! companions.map { try Data(contentsOf:$0) } == before,"authored project and companions untouched")
 HostFiles.storeJSON("renderer-crashes.json", (0..<32).map { ["at": $0, "kind": "renderer", "type": "macOS", "reason": "terminated"] })
 CrashHistory.noteTermination()
 let failures = CrashHistory.listing()
@@ -421,17 +380,15 @@ def swift_tests(tmp):
     for name in ("work", "outside"):
         (tmp / ("s-" + name)).mkdir()
     altium_fixture(tmp / "s-work", tmp / "s-outside")
-    pre_release_fixture(tmp / "s-work")
-    result = subprocess.run([str(binary), str(tmp / "s-work"), str(tmp / "s-outside"), str(tmp / "s-support"), str(tmp / "translators.json"), str(tmp / "corpus")],
+    result = subprocess.run([str(binary), str(tmp / "s-work"), str(tmp / "s-outside"), str(tmp / "s-support"), str(tmp / "translators.json")],
                             capture_output=True, text=True)
     assert result.returncode == 0 and "PASS" in result.stdout, result.stdout + result.stderr
-    print("macos: selection filters, read-only imports, pre-release rejection, paths, recent list and libraries passed")
+    print("macos: selection filters, read-only imports, paths, recent list and libraries passed")
 
 
 def main():
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(os.path.realpath(folder))
-        shutil.copytree(CORPUS,tmp / "corpus")
         translator_fixture(tmp / "translators.json")
         linux_tests(tmp)
         swift_tests(tmp)
