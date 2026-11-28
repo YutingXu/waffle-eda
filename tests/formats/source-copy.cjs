@@ -11,6 +11,9 @@ const {reopenAltium}=require("../support/altium-folder.cjs");
 const clone=structuredClone;
 const originals=new Map(), entries=new Map(), retained=new WeakMap();
 const digest=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
+// A copper edit writes its record and, where the pour engine refills a polygon around it, that polygon's islands.
+const fillRecord=/^(?:shapebased)?regions6\/data#\d+$/,fillStream=/^(?:shapebased)?regions6\/(?:data|header)$/;
+const editAndFill=(records,record)=>{assert.equal(records[0],record);assert.ok(records.slice(1).every(r=>fillRecord.test(r)),records.join(" "));};
 const prepare=(project,bytes)=>AtriumSourceCopy.prepare(project.documents[0],project.library,bytes,{provenance:retained.get(project)});
 function persisted(project) {
   const id=project.documents[0].id;
@@ -156,7 +159,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   const track=doc.items.find(i=>i.kind==="track"&&i.layer==="Top"&&i.sourceRecord.startsWith("tracks6/data#"));
   track.width+=.0254;
   const copy=prepare(persisted(old),bytes);
-  assert.deepEqual(copy.records,[track.sourceRecord]);
+  editAndFill(copy.records,track.sourceRecord);
   assert.deepEqual(imported(name,copy.bytes).documents[0].origin,[0,0]);
 }
 
@@ -169,7 +172,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   const track=doc.items.find(i=>i.kind==="track"&&i.sourceRecord.startsWith("tracks6/data#")&&!i.sourcePour);
   track.width+=.0254;
   const current=prepare(persisted(p),bytes);
-  assert.deepEqual(current.records,[track.sourceRecord]);
+  editAndFill(current.records,track.sourceRecord);
   const proof=clone(p),saved=proof.documents[0];
   saved.appliedSourceRuleRecords=[1];
   assert.ok(saved.bodyModels.some(asset=>asset.checksum!=null));
@@ -190,7 +193,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   for(const pad of pads){delete pad.stackMode;delete pad.padStack;}
   assert.deepEqual(prepare(persisted(proof),bytes).bytes,current.bytes);
   const streams=AtriumIO.streams(current.bytes);
-  for(const [key,value] of AtriumIO.streams(bytes))if(key!=="tracks6/data")assert.deepEqual(streams.get(key),value,key);
+  for(const [key,value] of AtriumIO.streams(bytes))if(key!=="tracks6/data"&&!fillStream.test(key))assert.deepEqual(streams.get(key),value,key);
 
   // A lock is written into the copy: a primitive's flags bit (both records of a paired region), the LOCKED
   // field of a component or polygon. Nothing else in the file changes, and the copy reopens with the new lock.

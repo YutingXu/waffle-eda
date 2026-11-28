@@ -380,6 +380,44 @@ globalThis.AtriumSourceCopy = (() => {
       }
     }
   }
+  // After an edit, the pour engine's fill for each polygon whose stored islands it no longer matches
+  // (AtriumPolygonPour.outputCopper, as the KiCad writer saves it). The board adapter writes those
+  // islands in place of the stored ones; a polygon it cannot write keeps its stored fill, named here.
+  // poured: the document as the editor holds it, whose fill the outputs plot; doc: its source projection.
+  function refills(base,poured,doc,defs,project) {
+    const engine=globalThis.AtriumPolygonPour, archive=globalThis.AtriumPCBPours, none={fill:[],owners:new Set(),stale:[]};
+    if(doc.kind!=="pcb" || !base.doc.pcbDrawing?.pours?.some(r=>r.polygon!=null))return none;
+    if(!engine || !archive)return {...none,stale:["the pour engine is not loaded"]};
+    // Without the project the engine cannot read the board's rules, so its fill would not be the outputs' fill.
+    if(!project)return {...none,stale:["the project's design rules were not given"]};
+    let current;
+    try{current=engine.outputCopper(poured,defs,{project,evaluatedOnly:true});}
+    catch(error){return {...none,stale:[error.message]};}
+    if(!current.regions)return {...none,stale:["the fill is still being computed"]};
+    const key=r=>[r.layer,r.net||"",r.count,r.data].join("\u0000"),group=regions=>{
+      const out=new Map();
+      for(const r of regions)if(r.polygon!=null){if(!out.has(r.polygon))out.set(r.polygon,[]);out.get(r.polygon).push(r);}
+      return out;
+    };
+    const stored=group(base.doc.pcbDrawing.pours),filled=group(current.regions),result={fill:[],owners:new Set(),stale:[],regions:filled};
+    for(const p of doc.items.filter(i=>i.kind==="polygon")){
+      const a=(stored.get(p.id)||[]).map(key),b=(filled.get(p.id)||[]).map(key);
+      if(a.length===b.length && a.every((k,i)=>k===b[i]))continue;
+      const m=/^polygons6\/data#(0|[1-9]\d*)$/.exec(p.sourceRecord||"");
+      // A hatched pour is drawn with tracks the board adapter does not regenerate.
+      if(!m || doc.items.some(i=>i.sourcePour===p.id)){result.stale.push(describe(p)+" is drawn with tracks");continue;}
+      result.fill.push({index:Number(m[1]),polygon:p.id,regions:(filled.get(p.id)||[]).map(r=>archive.nativeContours(r))});
+      result.owners.add(p.id);
+    }
+    return result;
+  }
+  function verifyFill(reopened,refill) {
+    const key=r=>[r.layer,r.net||"",r.count,r.data].join("\u0000");
+    for(const id of refill.owners){
+      const saved=(reopened.doc.pcbDrawing?.pours||[]).filter(r=>r.polygon===id).map(key),want=(refill.regions.get(id)||[]).map(key);
+      if(saved.length!==want.length || saved.some((k,i)=>k!==want[i]))throw Error("Reopening the copy did not reproduce the fill of polygon "+id+". No file was written.");
+    }
+  }
   function bindingFingerprint(doc) {
     // Bind the reviewed state, including geometry and IDs. A dialog or a worker
     // can yield to another edit between planning and committing the link.
@@ -421,7 +459,7 @@ globalThis.AtriumSourceCopy = (() => {
     if(!fileName || !fileName.toLowerCase().endsWith("."+ext.toLowerCase()))throw Error("Select a document imported from an Altium binary source.");
     const digest=AtriumSourceFile.sha256(originalBytes);
     if(doc.sourceSha256 && digest!==doc.sourceSha256)throw Error("The selected file differs from the imported original (SHA-256 mismatch). Select the original revision.");
-    const base=readSource(fileName,doc,originalBytes), reviewed=doc;
+    const base=readSource(fileName,doc,originalBytes), reviewed=doc, reviewedLibrary=library;
     library = library.map(Atrium.definitionGeometry);
     const storedRepours=doc.sourceSha256===digest ? verifiedNativeRepours(project,doc.id) : new Set();
     if (provenance) ({doc,library}=nativeSourceProjection(base,doc,library,digest,provenance,storedRepours));
@@ -463,17 +501,24 @@ globalThis.AtriumSourceCopy = (() => {
         edits.push({before:previous,after});
       }
     }
-    const context={beforeDoc:base.doc,afterDoc:doc,beforeDefs:base.defs,afterDefs:currentDefs,additions,removals};
-    const adapter=doc.kind==="pcb"?AtriumPCBPatch:AtriumSchPatch;
     const written=edits.length||additions.length||removals.length;
+    const refill=written?refills(base,reviewed,doc,refs(reviewedLibrary),project):{fill:[],owners:new Set(),stale:[]};
+    const context={beforeDoc:base.doc,afterDoc:doc,beforeDefs:base.defs,afterDefs:currentDefs,additions,removals,fill:refill.fill};
+    const adapter=doc.kind==="pcb"?AtriumPCBPatch:AtriumSchPatch;
     const plan=written?adapter.plan(base.streams,edits,context):{replacements:new Map(),changes:[],records:[]};
     // An authored polygon edit can invalidate its fill as well. Report the edit
     // that the source adapter cannot represent before its derived copper mismatch.
     verifyDocument(base.doc,doc,storedRepours);
     const bytes=base.file.write(plan.replacements);
     if(written){
-      verifyResult(doc,currentDefs,readSource(fileName,doc,bytes),plan.appended,storedRepours,plan.renamed);
-      if(doc.kind==="pcb")diagnostics.push("Altium’s stored pours, connectivity cache and violation records are retained. Repour and rerun DRC in Altium after opening the copy.");
+      const reopened=readSource(fileName,doc,bytes);
+      verifyResult(doc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed);
+      verifyFill(reopened,refill);
+      if(doc.kind==="pcb"){
+        if(refill.owners.size)diagnostics.push("The edited board’s pour fill was written for "+refill.owners.size+" polygon"+(refill.owners.size===1?"":"s")+", as Waffle pours it.");
+        if(refill.stale.length)diagnostics.push("Altium’s stored pour fill is retained where it could not be written ("+refill.stale.join("; ")+"). Repour in Altium after opening the copy.");
+        diagnostics.push("Altium’s connectivity cache and violation records are retained. Rerun DRC in Altium after opening the copy.");
+      }
     }
     if(doc.kind==="pcb")diagnostics.push("Waffle’s active rule overrides stay in the project. The copy retains the original Altium rule records.");
     const name=fileName.replace(/\.[^.]+$/,"").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"-")+"-edited."+ext;

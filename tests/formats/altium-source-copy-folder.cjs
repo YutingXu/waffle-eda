@@ -71,10 +71,25 @@ async function main(){
   track.width+=.0254;
   await assert.rejects(()=>copy(moved,[unlinked]),/older import has edited or reordered/);
   const output=await copy(moved);
-  assert.equal(output.details.records.length,1);
+  // The wider track changes the pour around it: the copy holds the track and the pour engine's new fill.
+  const records=Array.from(output.details.records);
+  assert.equal(records.filter(r=>r.startsWith("tracks6/data#")).length,1);
+  assert.ok(records.some(r=>r.startsWith("regions6/data#"))&&records.every(r=>/^(?:tracks6|regions6|shapebasedregions6)\/data#\d+$/.test(r)),records.join(" "));
   const before=AtriumSourceFile.open(original.bytes), after=AtriumSourceFile.open(output.files[0].bytes);
   const changedStreams=before.paths().filter(p=>AtriumSourceFile.sha256(before.read(p))!==AtriumSourceFile.sha256(after.read(p)));
-  assert.deepEqual(changedStreams.map(p=>p.toLowerCase()),["tracks6/data"]);
+  assert.ok(changedStreams.map(p=>p.toLowerCase()).every(p=>/^(?:tracks6\/data|(?:shapebased)?regions6\/(?:data|header))$/.test(p)),changedStreams.join(" "));
+  assert.ok(output.details.diagnostics.some(line=>/pour fill was written/.test(line)));
+  {
+    const key=r=>[r.layer,r.net||"",r.count,r.data].join("|");
+    // The engine pours the editor project, as the outputs do.
+    const legacy=AtriumTranslatorProvenance.toLegacy(structuredClone(moved),[saved.retained]),doc=legacy.documents.find(d=>d.id===board.id);
+    const poured=AtriumPolygonPour.outputCopper(doc,new Map(legacy.library.map(d=>[d.id,d])),{project:legacy,evaluatedOnly:true}).regions.filter(r=>r.polygon!=null);
+    const reread=received(await C.import([{name,bytes:output.files[0].bytes}],{translator:"altium"})).model.documents.find(d=>d.kind==="pcb");
+    const stored=reread.pcbDrawing.pours.filter(r=>r.polygon!=null);
+    // A fresh import names the polygons anew; this board has one pour per layer.
+    for(const layer of ["Top","Bottom"])
+      assert.deepEqual(stored.filter(r=>r.layer===layer).map(key),poured.filter(r=>r.layer===layer).map(key),"the copy stores the engine's "+layer+" fill");
+  }
   assert.deepEqual((await copy()).files[0].bytes,original.bytes,"unchanged source and design still reproduce the original after rejected attempts");
   console.log("PASS retained Altium source copy through the registered worker: exact original, scoped precision, model identity and one edited stream");
   await pairedRepour();
@@ -103,7 +118,18 @@ async function pairedRepour() {
   assert.ok(!fresh.pcbDrawing.pourSignatures);
   const result=await copy(saved.model,saved.retained);
   assert.deepEqual(result.files[0].bytes,warm.files[0].bytes);
-  assert.deepEqual(Array.from(result.details.records),["tracks6/data#131"]);
+  // The copy holds the edited track and the polygon's native repour, in place of its stored islands.
+  const written=Array.from(result.details.records);
+  assert.equal(written[0],"tracks6/data#131");
+  assert.ok(written.length>1&&written.slice(1).every(r=>/^(?:shapebased)?regions6\/data#\d+$/.test(r)),written.join(" "));
+  {
+    const key=r=>[r.layer,r.net||"",r.count,r.data].join("|");
+    const reread=received(await C.import([{name,bytes:result.files[0].bytes}],{translator:"altium"})).model.documents.find(d=>d.kind==="pcb");
+    assert.deepEqual(reread.pcbDrawing.pours.filter(r=>r.layer===polygon.layer).map(key),
+      pcb.pcbDrawing.pours.filter(r=>r.polygon===polygon.id).map(key),"the copy stores the native repour");
+    assert.deepEqual(reread.pcbDrawing.pours.filter(r=>r.layer!==polygon.layer).map(key),
+      pcb.pcbDrawing.pours.filter(r=>r.polygon!==polygon.id&&r.polygon!=null).map(key),"the other pour keeps its stored islands");
+  }
   for (const key of ["inputs","contours"]) {
     const changed=structuredClone(saved.model), p=board(changed).items.find(i=>i.id===polygon.id);
     p.copperBasis[key]="unverified";

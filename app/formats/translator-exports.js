@@ -296,7 +296,8 @@ globalThis.AtriumTranslatorExports = (() => {
       const digest = AtriumSourceFile.sha256(original.bytes);
       if (!linked.some(f => f.sha256 === digest)) throw Error("The selected source differs from this document's recorded import digest.");
     }
-    const r = AtriumSourceCopy.prepare(doc,p.library,original.bytes,{provenance:options.provenance,project:model});
+    // The pour engine reads the board's rules from the editor project, as the KiCad writer's does.
+    const r = AtriumSourceCopy.prepare(doc,p.library,original.bytes,{provenance:options.provenance,project:p});
     if (r.binding) {
       fidelity.note("Review the verified original and link the older document before creating a copy.");
       return {files:[],details:{binding:r.binding}};
