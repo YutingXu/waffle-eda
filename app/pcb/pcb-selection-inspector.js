@@ -175,7 +175,10 @@ globalThis.AtriumPCBSelectionInspector = (() => {
       const more=globalThis.AtriumNavHost.ui.button("Cross-section…",()=>globalThis.AtriumNavHost.act("viaStack"));more.title="The via drawn through the layer stack, with a land shape per layer";s.append(more);
     }
     function inspectMulti(panel, section) {
-      const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids);
+      // A length commits after its field has gone when focus left it by choosing another object or document.
+      // Every write below then acts on this board and this selection, with the same rule and lock checks.
+      const d = ctx.doc(), ids = new Set(ctx.selection()), info = sharedFields(d, ids);
+      const scope = () => ctx.doc() === d ? undefined : {documents: [d.id]};
       if (info.kinds.size > 1) {
         // Kind chips: narrow the selection to one kind, as Altium's selection filter chips.
         const chips = el("div", null, "ui-chips pcb-edit-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Narrow selection to one kind");
@@ -190,7 +193,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
         const macros = info.kind === "track" && key === "width" && globalThis.AtriumMacros;
         const before = macros ? new Map(info.items.map(item => [item.id, item.width])) : null;
         const accepted = ctx.edit(() => applyField(d, ctx.project(), ids, key, value, ctx.defs(), {values, touched}), undefined,
-          () => [{doc:d, items:touched, library:key === "side"}]);
+          () => [{doc:d, items:touched, library:key === "side"}], scope());
         if (macros && accepted !== false) {
           const unlocked = info.items.filter(item => !item.locked);
           const groups = new Map();
@@ -208,8 +211,8 @@ globalThis.AtriumPCBSelectionInspector = (() => {
       };
       const commit = (key, value) => {
         // Side and rotation move placed parts: locked parts ask first.
-        if ((key === "side" || key === "angle") && !guardLocked(ids, key === "side" ? "Flip" : "Rotate", () => commit(key, value))) return;
-        const chk = ruleCheck(ctx.doc(), ctx.project(), ids, key, value);
+        if ((key === "side" || key === "angle") && !guardLocked(ids, key === "side" ? "Flip" : "Rotate", () => commit(key, value), d)) return;
+        const chk = ruleCheck(d, ctx.project(), ids, key, value);
         if (chk.issues.length) ruleDialog(chk, () => apply(key, value), () => apply(key, value, chk.values)); else apply(key, value);
       };
       for (const f of info.fields) {
@@ -229,7 +232,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
           if(f.type==="length" || f.type==="number") {
             const length=f.type==="length",numeric=length ? ctx.unit() : f.key==="angle" ? "deg" : "";
             input.inputMode="decimal";
-            globalThis.AtriumLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? .000001 : undefined});
+            globalThis.AtriumLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? .000001 : undefined,detachedCommit:true});
             unit = numeric === "deg" ? "°" : numeric;
           }
           input.placeholder = mixed ? "<varies>" : "";

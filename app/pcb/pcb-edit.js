@@ -593,8 +593,8 @@ globalThis.AtriumPCBEdit = (() => {
     function pointerDown(p) { origin = p; }
 
     // ---------- locks
-    function guardLocked(ids, label, proceed) {
-      const d = ctx.doc(), locked = lockedIn(d, ids);
+    function guardLocked(ids, label, proceed, d = ctx.doc()) {
+      const locked = lockedIn(d, ids);
       if (!locked.length || lockBypass === ctx.selectionVersion()) return true;
       const dlg = el("dialog", null, "ui-dialog message-dialog pcb-edit-lock"); dlg.setAttribute("aria-label", "Locked objects");
       const title = el("h2", "Locked objects", "ui-dialog-title");

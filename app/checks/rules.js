@@ -2841,7 +2841,9 @@ globalThis.AtriumRules = (() => {
     }
     function numberField(input, r, path, options) {
       const target={scope:"rule",documentId:doc.id,ruleId:r.id,path};
-      globalThis.AtriumLazy?.numericField?.(input,{...options,target,project,
+      // Every rule field's change handler writes to its own rule draft (r), so a length that lands after
+      // another rule was chosen still belongs to this rule.
+      globalThis.AtriumLazy?.numericField?.(input,{...options,target,project,detachedCommit:true,
         prior:()=>{const ui=globalThis.AtriumNumericFields, k=ui.key(target);return fieldDrafts.has(k)?fieldDrafts.get(k).entry:ui.stored(project,target);},
         stage:entry=>{const ui=globalThis.AtriumNumericFields,k=ui.key(target);
           if(entry || ui.stored(project,target))fieldDrafts.set(k,{target,entry});else fieldDrafts.delete(k);}

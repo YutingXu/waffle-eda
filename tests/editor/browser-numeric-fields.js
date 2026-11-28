@@ -65,6 +65,26 @@ async function heldBeforeNumericFields(browser) {
   await page.waitForFunction(()=>AtriumNavHost.project().documents.flatMap(d=>d.items).find(i=>i.id==="held-pad").w===5,null,{timeout:5000})
     .catch(()=>assert.fail("a length left by choosing another document in the Projects tree was dropped"));
   assert.deepEqual(await pads(),{held:5,other:2});
+  // A width shared by several tracks commits against the board it was typed for, with the same design-rule
+  // question as Tab, never against the document chosen to leave the field.
+  const tracks=()=>page.evaluate(()=>AtriumNavHost.project().documents.flatMap(d=>d.items).filter(i=>i.id.startsWith("rule-t")).map(i=>i.width));
+  const selectTracks=()=>page.evaluate(()=>{const h=AtriumNavHost;h.selectDocument(h.project().documents.find(d=>d.kind==="pcb").id);h.select(["rule-t1","rule-t2"]);});
+  await page.evaluate(()=>{const h=AtriumNavHost;h.selectDocument(h.project().documents.find(d=>d.kind==="pcb").id);
+    h.edit(()=>h.doc().items.push({kind:"track",id:"rule-t1",layer:"Top",net:"A",width:.3,points:[[4,12],[8,12]]},
+      {kind:"track",id:"rule-t2",layer:"Top",net:"A",width:.3,points:[[4,14],[8,14]]}),"Place tracks");});
+  await selectTracks();
+  const sharedWidth=page.getByRole("textbox",{name:"Width",exact:true}),ruleDialog=page.locator("dialog.pcb-edit-rules[open]");
+  await sharedWidth.fill("0.01 mm");await sharedWidth.press("Tab");
+  await ruleDialog.waitFor();assert.deepEqual(await tracks(),[.3,.3]);
+  await ruleDialog.getByRole("button",{name:"Cancel"}).click();
+  await selectTracks();await sharedWidth.fill("0.01 mm");
+  await page.locator("#documents [role=treeitem]").filter({hasText:sheet}).first().click();
+  await page.waitForFunction(()=>AtriumNavHost.doc().kind==="schematic");
+  await page.evaluate(()=>AtriumLazy.finishNumericEdits());
+  await ruleDialog.waitFor({timeout:3000}).catch(async()=>assert.fail("a below-minimum width left through the Projects tree skipped the rule check: "+JSON.stringify(await tracks())));
+  assert.deepEqual(await tracks(),[.3,.3],"the rule question comes before the width is written");
+  await ruleDialog.getByRole("button",{name:"Cancel"}).click();
+  assert.deepEqual(await tracks(),[.3,.3]);
   assert.deepEqual(pageErrors,[]);
   await page.close();
   // The same while numeric-fields.js is still loading: the commit waits for it, then lands on the first pad.
@@ -259,6 +279,18 @@ async function run() {
       await volts.press("Enter");
       await page.waitForFunction(id=>AtriumNavHost.doc().items.find(i=>i.id===id)?.widget.state.vin===1.5,calcId);
       await widget.getByRole("button",{name:"Done"}).click();
+      // A part's X commits through a handler that reads the current document, so a value still evaluating when
+      // the Projects tree opens the board is cancelled rather than applied to the board.
+      await page.evaluate(()=>{AtriumNavHost.selectDocument("s");AtriumNavHost.select(["r7"]);});
+      const partX=await page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.id==="r7").x);
+      await x.fill(String(partX+2));
+      const boardName=await page.evaluate(()=>AtriumNavHost.project().documents.find(d=>d.kind==="pcb").name);
+      await page.locator("#documents [role=treeitem]").filter({hasText:boardName}).first().click();
+      await page.waitForFunction(()=>AtriumNavHost.doc().kind==="pcb");
+      await page.evaluate(()=>AtriumLazy.finishNumericEdits());await page.clock.runFor(100);
+      assert.equal(await page.evaluate(()=>AtriumNavHost.project().documents.find(d=>d.id==="s").items.find(i=>i.id==="r7").x),partX,
+        "a part's X left through the Projects tree acted on the board");
+      assert.deepEqual(pageErrors,[]);
       await page.evaluate(async()=>{
         const h=AtriumNavHost;await AtriumLazy.need(["AtriumProjectRules","AtriumRules"]);
         const board=h.project().documents.find(d=>d.kind==="pcb");h.selectDocument(board.id);h.act("rules");

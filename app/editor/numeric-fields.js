@@ -776,10 +776,15 @@ globalThis.AtriumNumericFields = (() => {
         const r=cache && source===text && evaluatedRevision===rev ? cache : await run();
         const ready=r?.ok && prepareTarget(spec.target);if(ready)await ready;
         // A commit starts when focus leaves the field or the field is removed while focused (the browser sends
-        // change then), as a plain field's change handler runs. A surface that replaces the field while the value
-        // evaluates (Properties or a rule list choosing another object) does not cancel it: it lands on the field's
-        // own target. An edit, Undo or another project in the meantime does.
-        if (input.value!==text || owner!==project() || host && rev!==host.revision?.()) return false;
+        // change then), as a plain field's change handler runs. A surface may replace the field while the value
+        // evaluates (Properties or a rule list choosing another object). The value still lands where nothing it
+        // does can depend on what is current now: a write to the field's own target, or a surface that declares
+        // (detachedCommit) its change handler acts only on the objects and document it was built for. Any other
+        // removed field is cancelled, since its handler would read the new selection or document. An edit, Undo
+        // or another project in the meantime cancels every commit.
+        const detached=input.isConnected===false && !spec.detachedCommit;
+        if (input.value!==text || owner!==project() || host && rev!==host.revision?.() ||
+          detached && !(spec.target && !spec.stage && !spec.commit)) return false;
         if (!r?.ok) {
           if (r?.diagnostic) message(r.diagnostic.message,true,true);
           return false;
@@ -794,6 +799,7 @@ globalThis.AtriumNumericFields = (() => {
             message(changedColumnUnit,true,true);return false;
           }
         }
+        if (detached && !destination?.write) return false;
         const saved=committing;
         const transaction=committing={project:owner,target:spec.target,result:r,spec,captured:false};
         state.echo=true;

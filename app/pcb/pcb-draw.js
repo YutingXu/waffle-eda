@@ -1478,18 +1478,20 @@ globalThis.AtriumPCBDraw = (() => {
   /** Extra Properties rows for a selected board object (editor inspect() hook). */
   function inspectItem(sec, item) {
     if (!H || !item || !isPcb()) return;
-    const edit = fn => { try { H.edit(fn, undefined, [item]); } catch (e) { H.info(e.message); } };
+    // A pad length commits after its field has gone when focus left it by choosing another object or
+    // document: the edit then still acts on this board (its guards and settling), never the current one.
+    const docId = H.doc().id;
+    const edit = fn => { try { H.edit(fn, undefined, [item], H.doc().id === docId ? undefined : {documents: [docId]}); } catch (e) { H.info(e.message); } };
     const add = f => field(sec, f);
     if (item.kind === "pad") {
       add({label: "Designator", value: item.number || "", set: v => edit(() => { if (v) item.number = v; else delete item.number; }), type: "text"});
       add({label: "Shape", value: item.shape || "round", set: v => edit(() => item.shape = v), type: "select", values: SHAPES.map(x => [x, x])});
       if (item.shape === "roundrect") add(cornerField(item,r=>edit(()=>{item.roundrectRadiusRatio=r;})));
-      const docId=H.doc().id;
       const address=key=>({scope:"item",documentId:docId,itemId:item.id,path:[key]});
       for(const [key,label] of /** @type {const} */ ([["w","X size"],["h","Y size"],["drill","Hole"]])) {
         const spec=A().padNumericSpec(key);
         add({label,value:item[key] ?? 0,type:"length",min:spec.min,
-          numeric:{...spec,target:address(key),locals:()=>globalThis.AtriumNumericFields.geometryLocals(item,docId)},
+          numeric:{...spec,target:address(key),detachedCommit:true,locals:()=>globalThis.AtriumNumericFields.geometryLocals(item,docId)},
           set:v=>edit(()=>{
             const next=A().padDimensions(item,key,v);
             for(const field of [key,"drill","layer"]) {
@@ -1499,7 +1501,7 @@ globalThis.AtriumPCBDraw = (() => {
       }
       add({label: "Layer", value: item.layer || "Multi", set: v => edit(() => item.layer = v), type: "select", values: layerChoices(["Multi", ...copperLayers()])});
       add({label: "Rotation (°)", value: item.angle || 0, set: v => edit(() => { item.angle = mod(v, 360); }), type: "number",unit:"deg",
-        numeric:{...A().padNumericSpec("angle"),target:address("angle")}});
+        numeric:{...A().padNumericSpec("angle"),target:address("angle"),detachedCommit:true}});
       return;
     }
     if (item.kind === "polygon") { sec.append(el("p", "Drag vertex handles to reshape, midpoints to add a vertex, edges to move them. Double-click for pour properties.", "pcbdraw-hint")); return; }
