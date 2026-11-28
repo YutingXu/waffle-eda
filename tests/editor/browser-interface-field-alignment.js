@@ -134,8 +134,10 @@ async function surfaces(page, sample, profile) {
     await page.keyboard.press("Escape");
     await window.waitFor({state:"hidden"});
   }
-  // The docked Library has no heading of its own: its dock tab closes it.
+  // A closable dock tab takes over its panel header's Close (dock.css), so close through whichever shows:
+  // the dock tab's or the heading's.
   await click(page.locator('button:is([aria-label="Close Library"],[aria-label="Close the Library panel"]):visible').first());
+  await library.waitFor({state:"hidden"});
 
   await windowPanel(page,"nets",{touch:profile.touch});
   const nets = page.locator(".panel-nets:visible");
@@ -225,6 +227,27 @@ async function surfaces(page, sample, profile) {
   await sample("Schematic · placed component",inspector,["Designator","Comment",/^Rotation/]);
   await changeDocument(page,"schematic",["netlabel"]);
   await sample("Schematic · net label",inspector,["Text",/^X/]);
+  // A generic resistor's Properties section stacks its Value caption above the field and its hints
+  // (library/generic-parts.css), beside same-row Package and rating rows.
+  await page.evaluate(async () => {
+    await AtriumLazy.need("AtriumGenericPartsUI");
+    const host = AtriumNavHost;
+    let part;
+    host.edit(() => { part = AtriumGenericParts.place(host.project(),host.doc(),[40,40],{family:"resistor",value:"4k7"}).part; },
+      "Place generic resistor");
+    host.select([part.id]);
+  });
+  await inspector.locator(".gp-inspector input[aria-label=Value]").waitFor();
+  await sample("Schematic · generic resistor",inspector,[{control:"Value",mode:"stacked"},"Package"]);
+  // A property row whose value is a four-row textarea: the caption keeps to the textarea's first line.
+  await page.evaluate(() => {
+    const host = AtriumNavHost, frame = {id:Atrium.id(), kind:"textframe", x:10, y:10, w:40, h:20,
+      text:"Field text fixture\nSecond line\nThird line"};
+    host.edit(() => host.doc().items.push(frame), "Place text frame", [frame]);
+    host.select([frame.id]);
+  });
+  await inspector.locator(".ui-prop-row > textarea[aria-label=Text]").waitFor();
+  await sample("Schematic · text frame",inspector,[{control:"Text",mode:"multiline"}]);
   await sample("Workbench · schematic Active Bar",page.locator("#tools"),[]);
 
   await populateDrawings(page);
@@ -243,6 +266,59 @@ async function surfaces(page, sample, profile) {
   await panelCell(page);
   await inspector.getByRole("combobox",{name:"Board in this cell"}).waitFor();
   await sample("Panel · selected board cell",inspector,["Board in this cell","Rotation of this cell"]);
+  await narrowSurfaces(page,sample);
+}
+
+// Label layouts that stack their captions above the field only in a narrow window. Same-row centring and its
+// cap-height trim stay with the wide layout, so in these windows every caption keeps its own line.
+async function narrowSurfaces(page, sample) {
+  const size = page.viewportSize();
+  const closeDialogs = () => page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close()));
+  try {
+    // Multichannel (schematic/multichannel.css) stacks its form at 620 px.
+    await page.setViewportSize({width:600,height:900});
+    await changeDocument(page,"schematic");
+    await openAction(page,"multichannel");
+    await sample("Narrow · Multichannel",page.locator("dialog.mc-dialog[open]"),[{control:"Channel naming",mode:"stacked"}]);
+    await closeDialogs();
+    // The Rules form (checks/rules-editor.css) stacks at 720 px.
+    await page.setViewportSize({width:700,height:900});
+    await changeDocument(page,"pcb");
+    await openAction(page,"rules");
+    const rules = page.locator("dialog.rules-editor[open]");
+    await rules.locator("[role=treeitem][aria-level='4']").first().click();
+    await sample("Narrow · Rules",rules,[{control:"Rule name",mode:"stacked"},{control:"Severity",mode:"stacked"}]);
+    await closeDialogs();
+    // The sheet widget editor (notebook/sheet-widgets.css) stacks at 420 px.
+    await page.setViewportSize({width:400,height:900});
+    await changeDocument(page,"schematic");
+    await page.evaluate(async () => {
+      const host = AtriumNavHost, editor = await AtriumLazy.need("AtriumSheetWidgetEditor");
+      AtriumPrefs.set("labs.notebook",true);
+      const widget = AtriumSheetWidgets.make("calculator",[12,20]);
+      host.edit(() => host.doc().items.push(widget),"Place calculator",[widget]);
+      host.select([widget.id],widget.id);
+      if (!editor.open(widget.id,host)) throw Error("The sheet widget editor did not open.");
+    });
+    await sample("Narrow · sheet widget editor",page.locator("dialog.sw-editor[open]"),[{control:"Calculator",mode:"stacked"}]);
+    await closeDialogs();
+    await page.evaluate(() => AtriumPrefs.set("labs.notebook",false));
+    // Preferences › Appearance following the system shows two theme fields, stacked in a window of 620 px or less.
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(async () => {
+      AtriumTheme.set({followSystem:true});
+      (await AtriumLazy.need("AtriumPrefs")).open("appearance");
+    });
+    const appearance = page.locator(".prf-dialog[open] .prf-page");
+    await appearance.locator("label.thp-field").first().waitFor();
+    await sample("Narrow · Preferences Appearance following the system",appearance,[
+      {control:"Preferred light theme",mode:"stacked"},{control:"Preferred dark theme",mode:"stacked"},
+    ]);
+  } finally {
+    await closeDialogs();
+    await page.evaluate(() => AtriumTheme.set({followSystem:false}));
+    await page.setViewportSize(size);
+  }
 }
 
 async function run(browser) {
@@ -262,7 +338,7 @@ async function run(browser) {
       await page.evaluate(theme => AtriumTheme.set({preset:theme,followSystem:false,motion:"off"}),theme);
       assert.equal(await page.evaluate(() => matchMedia("(any-pointer:coarse)").matches),touch);
       const probes = [], failures = [];
-      const read = scope => geometry.textBaselines(page,session,scope);
+      const read = scope => geometry.measureFieldText(page,session,scope);
       await surfaces(page,async (title, scope, required, panel) => {
         await scope.waitFor();
         const results = await read(scope);
@@ -276,18 +352,57 @@ async function run(browser) {
             result.disposition === "measured"),
           `${name} ${title}: expected measured ${String(control)}${mode ? " (" + mode + ")" : ""}; saw ${results.map(row=>row.label + "/" + row.mode).join(", ")}`);
         }
-        failures.push(...geometry.failures([...geometry.baselineResults(results), ...metrics]).map(item => ({surface:title, ...item})));
+        failures.push(...geometry.failures([...geometry.fieldTextResults(results), ...metrics]).map(item => ({surface:title, ...item})));
         report.push({title,results,panel,census});
         const row = async expected => (await read(scope)).find(item => item.control === expected || item.label === expected);
         if (title === "PCB · document Properties") {
-          // A property row puts its caption and its field on one baseline, so text moved inside the field
-          // takes the caption with it. Move the caption alone: the measurement must still see the 1px.
-          const caption = scope.getByRole("combobox",{name:"Component class filter"}).locator("xpath=preceding-sibling::*[1]");
-          probes.push(...await geometry.assertBaselinePerturbations(caption,() => row("Component class filter"),{captionOnly:true}));
+          // Properties rows are library .ui-prop-row grids that centre their cells, so the caption sits on the
+          // select's centre. Move the caption's painted text, then the select, to prove the checker rejects
+          // a 1px drift either way, in every profile.
+          const control = scope.getByRole("combobox",{name:"Component class filter"});
+          const caption = control.locator("xpath=preceding-sibling::*[1]");
+          probes.push(...await geometry.assertFieldTextPerturbations(caption,() => row("Component class filter"),{move:"caption"}));
+          probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Component class filter"),{move:"field"}));
+        }
+        if (name === "light" && title === "PCB · copper track") {
+          // A number with its unit inside the field's box: the caption centres on the box, and the unit shares
+          // the value's baseline. Moving the caption, the box (with its text and unit) or the unit by 1px must each fail.
+          const control = scope.locator(".ui-prop-row > .ui-field-measure > input[aria-label^=\"Width\"]").first();
+          const read = () => row("Width");
+          assert.equal((await read())?.mode,"compound","the track width carries its unit");
+          probes.push(...await geometry.assertFieldTextPerturbations(control.locator("xpath=../../span[1]"),read,{move:"caption"}));
+          probes.push(...await geometry.assertFieldTextPerturbations(control.locator("xpath=.."),read,{move:"field"}));
+          probes.push(...await geometry.assertFieldTextPerturbations(control.locator("xpath=../span[contains(@class,'ui-field-unit')]"),read,{move:"unit"}));
+        }
+        if (name === "light" && title === "Schematic · text frame") {
+          const caption = scope.locator(".ui-prop-row > textarea[aria-label=Text]").locator("xpath=../span[1]");
+          probes.push(...await geometry.assertFieldTextPerturbations(caption,() => row("Text"),{move:"caption"}));
+        }
+        if (name === "light" && title === "Schematic · generic resistor") {
+          // A stacked caption keeps its own line and its row's start: the check rejects one trimmed to its cap
+          // height, one given the field's 28 px slot, and one moved off its row's start.
+          const caption = scope.locator(".gp-inspector > .gp-field-value > span:first-child");
+          const original = await caption.getAttribute("style");
+          const stackedFailures = async () => geometry.failures(geometry.fieldTextResults([await row("Value")]))
+            .filter(metric => metric.kind.startsWith("stacked caption")).map(metric => metric.kind);
+          assert.deepEqual(await stackedFailures(),[],"The Properties Value caption keeps its stacked line");
+          try {
+            for (const [style, kind] of [
+              ["text-box:trim-both cap alphabetic", "stacked caption keeps its line (above)"],
+              ["box-sizing:border-box;min-block-size:28px;padding-top:0;align-content:center", "stacked caption keeps its line (above)"],
+              ["justify-self:center", "stacked caption starts its row"],
+            ]) {
+              await caption.evaluate((node, value) => node.setAttribute("style", value), style);
+              assert.ok((await stackedFailures()).includes(kind), `${style} must fail: ${kind}`);
+              probes.push({label:"Value stacked caption " + style});
+            }
+          } finally {
+            await caption.evaluate((node, value) => value === null ? node.removeAttribute("style") : node.setAttribute("style", value), original);
+          }
         }
         if (name === "light" && title === "PCB · View Configuration") {
           const control = scope.locator('output[aria-labelledby="vc-opacity-track"]');
-          probes.push(...await geometry.assertBaselinePerturbations(control,() => row("Tracks")));
+          probes.push(...await geometry.assertFieldTextPerturbations(control,() => row("Tracks"),{move:"field"}));
         }
         if (name === "light" && title === "Footprint Editor · Properties and toolbar") {
           const caption = scope.getByLabel("Drawing layer",{exact:true}).locator("xpath=../span[1]");
@@ -303,7 +418,7 @@ async function run(browser) {
         for (const row of census.unmeasured) noValue[row.family] = (noValue[row.family] || 0) + 1;
       }
       const count = report.filter(entry=>entry.panel).length;
-      console.log(`PASS field alignment ${name}: ${report.length} states, ${count} Dock panels, ${JSON.stringify(modes)}; controls without value text ${JSON.stringify(noValue)}; ±1px probes rejected`);
+      console.log(`PASS field alignment ${name}: ${report.length} states, ${count} Dock panels, ${JSON.stringify(modes)}; controls without value text ${JSON.stringify(noValue)}; ${probes.length} ±1px caption, field and unit probes rejected`);
       reports.push({profile:name, surfaces:report, probes, modes, noValue});
     } finally {
       await session.detach();
