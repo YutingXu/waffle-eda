@@ -149,7 +149,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 ![Checkboxes](ui-library/checkbox.png)
 
 - **Markup** `<label class="ui-checkbox-row"><input class="ui-checkbox" type="checkbox"><span>Label</span></label>`, or `K.checkbox(label, {checked, indeterminate})`.
-- **Face** the library draws the box (not the platform widget): 14 px, `--r-md`, the field's `--input-line` border; checked and mixed fill with `--primary` and draw the tick (`--glyph-check`) or bar in `--on-primary`. The tick appears with the fill's fade over `--motion-fast`, at once with Reduced motion. Forced colours fall back to the platform checkbox. Full-cell grid checkboxes (`[data-checkbox-cells]`) keep their own face.
+- **Face** the library draws the box (not the platform widget): 14 px, `--r-md`, the field's `--input-line` border; checked and mixed fill with `--primary` and draw the tick (`--glyph-check`) or bar in `--on-primary`. The tick grows in over `--motion-fast` and appears at once with Reduced motion. Forced colours fall back to the platform checkbox. Full-cell grid checkboxes (`[data-checkbox-cells]`) keep their own face.
 - **States** checked, indeterminate, `disabled` (hairline border, muted well; a checked one fades its fill), keyboard focus. The row is 44 px high on touch.
 
 <a id="radio"></a>
@@ -161,7 +161,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 - **Use** for two to five exclusive options that need a sentence each. Use a segmented control when the labels are short.
 - **Markup** `<fieldset class="ui-radio-group"><label class="ui-radio-row"><input class="ui-radio" type="radio" name="side"><span>Top side</span></label>…</fieldset>`, or `K.radioGroup(options, {value, onChange})`.
-- **Face** drawn with the checkbox: a 14 px circle with the field line; checked fills with `--primary` and grows an `--on-primary` dot.
+- **Face** drawn with the checkbox: a 14 px circle with the field line; checked fills with `--primary` and grows an `--on-primary` dot over `--motion-fast`, at once with Reduced motion.
 
 - **Canvas choices** use `.ui-choice.ui-choice-tinted` on a native button. Markers add `.ui-choice-marker` and use `role=radio` and `aria-checked`. Touch modifiers use `data-size=touch` and `aria-pressed`. Their caller owns selection and grouping.
 

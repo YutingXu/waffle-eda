@@ -127,7 +127,8 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   // The library's checkbox tick and radio dot may grow with background-size (an input has no pseudo-element
   // to scale); nothing else may, and the segmented thumb and the switch knob move with clip-path and transform.
   const glyphRule = ":where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input),.ui-radio)";
-  assert.deepEqual(motionProblems(new Map([["ui/controls.css", `${glyphRule} {transition:background-color 140ms,background-size 140ms}`]])),
+  assert.deepEqual(motionProblems(new Map([["ui/controls.css", tokensForFixtures +
+    `${glyphRule} {--ui-check-time:calc(140ms * var(--motion-move));transition:background-color var(--ui-check-time),background-size var(--ui-check-time)}`]])),
     [], "the library's input glyphs grow with background-size");
   for (const [file, css] of [["ui/controls.css", ".ui-chip {transition:background-size 140ms}"], ["feature.css", `${glyphRule} {transition:background-size 140ms}`],
     ["ui/controls.css", `${glyphRule} {transition:background-position 140ms}`], ["ui/controls.css", ".ui-segmented::before {transition:left 160ms,width 160ms}"]]) {
@@ -135,6 +136,31 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   }
   assert.match(motionProblems(new Map([["ungated.css", "@keyframes move {from {translate:0 calc(5% * var(--motion-move, 1))}}"]])).join("\n"),
     /moving keyframe move/, "the movement token needs both preference paths to turn it off");
+  // A clip-path slide and a background-size grow move, as translate does: each needs its duration scaled by
+  // --motion-move (through a variable is fine) or both Reduce paths, never a bare duration.
+  for (const [bad, diagnostic] of [
+    [".ui-segmented::before {transition:clip-path 160ms}", /\.ui-segmented::before moves in a transition/],
+    [".reveal {transition:opacity 140ms,clip-path 140ms}\n:root[data-motion=reduce] .reveal {transition-property:opacity}", /\.reveal moves in a transition without a prefers-reduced-motion path/],
+    [".ui-segmented::before {transition:clip-path calc(160ms * var(--motion-move)),opacity 140ms,transform 140ms}", /\.ui-segmented::before moves in a transition/],
+  ]) assert.match(inspect(bad), diagnostic, bad);
+  assert.equal(inspect(".ui-segmented::before {--time:calc(160ms * var(--motion-move));transition:clip-path var(--time),opacity 140ms}"), "",
+    "a clip-path scaled by --motion-move through a variable");
+  assert.match(motionProblems(new Map([["ui/controls.css", `${glyphRule} {transition:background-size calc(140ms * var(--motion-move))}`]])).join("\n"),
+    /moves in a transition/, "--motion-move scaling needs both preference paths to set it to 0");
+  // The shipped rules pass, and each loses its Reduced path when its --motion-move factor is dropped.
+  if (styles.has("style.css") && styles.has("ui/controls.css")) {
+    const controls = styles.get("ui/controls.css");
+    const shipped = new Map([["style.css", styles.get("style.css")], ["ui/controls.css", controls]]);
+    assert.deepEqual(motionProblems(shipped), [], "the shipped segmented slide and input glyphs pass");
+    for (const [from, to, subject] of [
+      ["transition:clip-path calc(var(--motion-toggle) * var(--motion-move))", "transition:clip-path var(--motion-toggle)", /\.ui-segmented\[data-sliding=go\]::before moves in a transition/],
+      ["--ui-check-time:calc(var(--motion-fast) * var(--motion-move))", "--ui-check-time:var(--motion-fast)", /\.ui-radio\) moves in a transition/],
+    ]) {
+      assert.ok(controls.includes(from), "ui/controls.css still has " + from);
+      const mutated = new Map(shipped).set("ui/controls.css", controls.replace(from, to));
+      assert.match(motionProblems(mutated).join("\n"), subject, "dropping --motion-move from " + from);
+    }
+  }
 
   // Decision 1 (2026-11-23): loading indicators may loop past 300 ms; Reduced and the system setting hold them still.
   const loaderCss = body => motionProblems(new Map([["ui/components.css", tokensForFixtures + "\n" + body]])).join("\n");

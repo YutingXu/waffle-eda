@@ -7,6 +7,9 @@ const syntax = /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|[(){};\
 const delimiter = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|[(),\s]/g;
 const numeric = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(ms|s|deg|rad|turn|px|em|rem|%)?$/i;
 const movement = new Set(["transform", "translate", "scale", "rotate", "offset-distance", "offset-position"]);
+// What a transition moves (Reduced drops it): the movement properties, a clip-path slide or wipe, and a
+// background grow (only the input glyphs may transition it; see inputGlyphs).
+const travel = new Set([...movement, "clip-path", "background-size", "background-position"]);
 
 function readStyles(app, explicitFiles) {
   function files(dir) {
@@ -304,19 +307,27 @@ function motionProblems(styles) {
       }
     }
   }
-  // A transition that moves (transform, translate, scale, rotate) keeps only its fade under Reduced:
-  // both Preferences › Motion › Reduce and the system setting must narrow it, or its duration must scale
-  // with --motion-move. Off already stops every transition.
+  // A transition that moves keeps only its fade under Reduced: both Preferences › Motion › Reduce and the
+  // system setting must narrow it, or every moving item's duration must come to 0 when --motion-move is 0
+  // (and both preference paths set it to 0). Moving means transform, translate, scale and rotate, a
+  // clip-path (the segmented thumb's slide, a reveal's wipe) and the input glyphs' background-size grow.
+  // Off already stops every transition.
+  const movesItem = item => split(item, " ").some(word => travel.has(word.toLowerCase()));
+  const movingItems = value => split(value, ",").filter(movesItem);
+  const scaled = rule => gatesMovement && expand(rule.value, reducedVariables, false).every(value => movingItems(value).every(item => {
+    const duration = split(item, " ").find(word => time.test(word));
+    return duration !== undefined && math(duration) === 0;
+  }));
   const reducedBase = selector => selector.replace(/^:root:is\([^)]*\)\s*/i, "").replace(reducedRoot, "").replace(/^:root\s+/i, "").trim();
   const narrows = rule => (rule.property === "transition" || rule.property === "transition-property") &&
-    !expand(rule.value, variables).some(value => split(value, ",").some(item => split(item, " ").some(word => movement.has(word.toLowerCase()))));
+    !expand(rule.value, variables).some(value => movingItems(value).length);
   for (const rule of rules) {
     if (rule.property !== "transition" && rule.property !== "transition-property") continue;
     if (inManualReduce(rule) || mediaRequires(rule.stack, reducedMedia) || rule.stack.some(part => /^@keyframes/i.test(part))) continue;
     if (selectors(rule).some(part => /data-motion|data-efficient/.test(part))) continue;
     const values = expand(rule.value, variables);
-    if (!values.some(value => split(value, ",").some(item => split(item, " ").some(word => movement.has(word.toLowerCase()))))) continue;
-    if (/--motion-move/.test(rule.value)) continue;
+    if (!values.some(value => movingItems(value).length)) continue;
+    if (rule.property === "transition" && scaled(rule)) continue;
     for (const selector of selectors(rule)) {
       const overrides = rules.filter(candidate => narrows(candidate) && selectors(candidate).some(part => reducedBase(part) === selector));
       const manual = overrides.some(inManualReduce), system = overrides.some(candidate => mediaRequires(candidate.stack, reducedMedia));

@@ -185,7 +185,9 @@ This keeps your view continuous; it isn't decoration.
 - nothing loops except `.ui-spinner` and `.ui-progress[data-indeterminate]` in `ui/components.css`,
   and each of those has a still path for both Reduced and the system setting;
 - every `:hover` rule that changes a transform sits inside the pointer media query;
-- a reduced-motion path for every keyframe that moves something.
+- a reduced-motion path for every keyframe that moves something, and for every transition that moves
+  (`transform`, `translate`, `scale`, `rotate`, a `clip-path` slide or wipe, and the glyphs' `background-size`):
+  its duration scales with `--motion-move`, or both Reduce and the system setting narrow it to its fade.
 
 Feel can't be judged from code. Before review, record each surface on the 120 Hz MacBook, play it at
 2–5× slower in the animation inspector, and look again the next day.
