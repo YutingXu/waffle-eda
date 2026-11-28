@@ -239,7 +239,11 @@ async function run(label, project, {seed, steps}) {
   // Undo) ends the comparison of the states recorded before it.
   const states = new Map(), snapshot = () => {
     const doc = docOf(ed);
-    return {pours: (doc.pcbDrawing?.pours || []).map(regionJSON), stale: PP.inspectCopper(doc, defsOf(ed.project), {project: ed.project}).stale.slice().sort()};
+    const copy = JSON.parse(JSON.stringify(doc)), cold = PP.inspectCopper(copy, defsOf(ed.project), {project: {...ed.project, documents: [copy]}}).stale.slice().sort();
+    const stale = PP.inspectCopper(doc, defsOf(ed.project), {project: ed.project}).stale.slice().sort();
+    // The verdict equals one of a copy nothing has been computed for.
+    assert.deepEqual(stale, cold, label + " seed " + seed + ": the current or stale verdict differs from a cold copy's");
+    return {pours: (doc.pcbDrawing?.pours || []).map(regionJSON), stale};
   };
   states.set(ed.position, snapshot());
   for (let s = 1; s <= steps; s++) {
@@ -266,8 +270,9 @@ async function run(label, project, {seed, steps}) {
     states.set(ed.position, snapshot());
     // Undo and Redo of this very edit, half the time, so every kind of edit is taken back and redone.
     if (!/^(undo|redo|peer)/.test(kind[0]) && r() < .5 && ed.go(-1)) {
-      restored("undo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project);
-      if (ed.go(1)) { restored("redo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project); }
+      // A refill after Undo or Redo is part of the state it reached (history records it with that state).
+      restored("undo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project); states.set(ed.position, snapshot());
+      if (ed.go(1)) { restored("redo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project); states.set(ed.position, snapshot()); }
     }
     // What the Undo store holds for a refilled island follows its changed runs, not the island.
     if (engine && /move part \(inside|bend track|add track/.test(kind[0])) {
@@ -280,11 +285,12 @@ async function run(label, project, {seed, steps}) {
 const steps = quick ? 8 : 24;
 const more = (from, n = +(process.env.SEEDS || 0)) => Array.from({length: n}, (_, i) => from + i);
 (async () => { await test("kept copper and every cache equal a cold start after random edits and refills", async () => {
-  for (const seed of [1, 2, 3, 4, ...more(100)]) await run("board 40", board(40), {seed, steps});
+  for (const seed of process.env.ONLY_SEED ? [+process.env.ONLY_SEED] : [1, 2, 3, 4, ...more(100)]) await run("board 40", board(40), {seed, steps});
   assert.ok(stats.kept > 0, "some islands were kept by a refill");
   if (engine) assert.ok(stats.changes > 0 && stats.lod > 0, "changed copper and LOD were compared " + JSON.stringify({...stats, digests: 0}));
   if (engine) { const g = stats.undoGrowth.sort((a, b) => a - b), med = g[g.length >> 1]; stats.undoGrowth = {n: g.length, median: +med.toFixed(3), max: +g.at(-1).toFixed(3)}; assert.ok(med < .5, "Undo holds about the changed runs of an island, not the island: " + JSON.stringify(stats.undoGrowth)); }
 });
+if (digestFile) fs.writeFileSync(digestFile, JSON.stringify(stats.digests, null, 0));   // (d), before the checks a base build cannot run
 // (h) The undo journal vouches for a board's items (the pour signatures skip their field check) only
 // for a board of the project it records, as committed: not for a board it does not cover (a detached
 // copy), and not while an edit is in progress (a drag preview moving objects in place). A via moved in
@@ -411,6 +417,5 @@ await test("damage at a display LOD level covers where a changed ring's simplifi
   assert.ok(moved.every(e => inside(lod, e)), "damage at the LOD level covers every moved segment");
 });
 console.log("  " + JSON.stringify({...stats, digests: stats.digests.length}));
-if (digestFile) fs.writeFileSync(digestFile, JSON.stringify(stats.digests, null, 0));
 console.log(passed + " pour copper tests passed" + (engine ? "" : " (no runs on this build: (c) skipped)"));
 })().catch(e => { console.error(e); process.exitCode = 1; });
