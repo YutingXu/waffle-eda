@@ -106,13 +106,28 @@
       // A new region held as runs (AtriumPCBPours) goes as its fields and run keys: only the runs the
       // editor does not hold travel (those of the regions it has now, which this mirror shares, do not).
       const known = P.runIds([...previous.keys()]);
+      const LIMIT = 131072, flush = () => { G.postMessage({type:"regions", id, rows:rows.splice(0), runs:runs.splice(0)}); weight = 0; };
+      // A new run travels with the rows before it, a message at most LIMIT bytes of copper. A run larger
+      // than that goes alone: its tables first, then its arcs and bytes in parts the editor joins (a
+      // record with more: true is continued by the next one of its id). slice, not subarray: a view
+      // would carry its whole buffer in every message.
+      const send = record => {
+        const n = record.bytes.byteLength + (record.arcs?.byteLength || 0) + 12 * record.n + 64;
+        if ((rows.length || runs.length) && weight + n > LIMIT) flush();
+        if (n <= LIMIT) {runs.push(record); weight += n; return;}
+        const chunks = [];
+        if (record.arcs) for (let k = 0; k < record.arcs.length; k += LIMIT / 8) chunks.push(["arcs", record.arcs.slice(k, k + LIMIT / 8)]);
+        for (let k = 0; k < record.bytes.byteLength; k += LIMIT) chunks.push(["bytes", record.bytes.slice(k, k + LIMIT)]);
+        runs.push({...record, bytes:new Uint8Array(0), arcs:record.arcs ? new Float64Array(0) : null, more:true}); flush();
+        chunks.forEach(([field, value], i) => { runs.push({id:record.id, [field]:value, more:i < chunks.length - 1}); flush(); });
+      };
       for (const region of pours || []) {
         const retained = previous.get(region), copper = retained == null ? P.copperOf(region) : null;
         let row = retained ?? region, size = 16;
         if (copper) {
           row = {fields:P.fieldsOf(region), runs:copper.runs.map(run => run.id)};
-          size = 64 + (region.links?.length || 0) * 32;
-          for (const run of copper.runs) if (!known.has(run.id)) {known.add(run.id); runs.push(P.runRecord(run)); size += run.size;}
+          size = 64 + (region.links?.length || 0) * 32 + row.runs.reduce((n, key) => n + key.length + 8, 0);
+          for (const run of copper.runs) if (!known.has(run.id)) {known.add(run.id); send(P.runRecord(run));}
         } else if (retained == null) size = P.dataLength(region) + (region.links?.length || 0) * 32 + (region.arcs?.length || 0) * 8;
         if (rows.length && (rows.length >= 64 || weight + size > 131072)) {
           // Runs go with any message: the editor builds the regions once every message has come.

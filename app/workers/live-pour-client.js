@@ -74,7 +74,19 @@ globalThis.AtriumLivePourClient = (() => {
         if (data.type === "regions") {
           // Rows: a kept region's index, a region held as runs ({fields, runs: keys}), or a region.
           request.rows.push(...data.rows);
-          for (const run of data.runs || []) {request.runs.set(run.id, run); request.bytes += weigh(run);}
+          // A run larger than a message comes in parts (more: true until the last): its arcs and bytes are joined.
+          for (const run of data.runs || []) {
+            const had = request.runs.get(run.id);
+            let next = run;
+            if (had?.more) {
+              next = {...had, more: !!run.more};
+              for (const field of ["bytes", "arcs"]) if (run[field]) {
+                const a = had[field], joined = new a.constructor(a.length + run[field].length);
+                joined.set(a); joined.set(run[field], a.length); next[field] = joined;
+              }
+            }
+            request.runs.set(run.id, next); request.bytes += weigh(run);
+          }
           for (const row of data.rows) if (typeof row !== "number") request.bytes += weigh(row);
         } else if (data.type === "regionField") {
           const row = request.rows.at(-1), field = row[data.field];
