@@ -98,36 +98,64 @@ globalThis.AtriumAI=(()=>{
   }
   function open(ctx){
     const mk=(tag,t,cl)=>AtriumNavCommon.el(tag, t, cl);
-    const dlg=mk("dialog",null,"work-dialog"),title=mk("h2","AI integration"),content=mk("div"),body=mk("div",null,"work-list"),msg=mk("p"),footer=mk("div",null,"work-actions");
-    const button=(text,run,variant="secondary")=>{const b=mk("button",text,"ui-button");b.type="button";b.dataset.variant=variant;b.onclick=run;return b;};
+    const dlg=mk("dialog",null,"work-dialog ui-dialog ai-integration-dialog"),title=mk("h2","AI integration"),content=mk("div"),body=mk("div",null,"ai-settings-body"),msg=mk("p",null,"ui-status-line"),footer=mk("div",null,"work-actions");
+    const button=(text,run,variant="secondary",size)=>{
+      if(globalThis.AtriumUI?.nativeButton)return AtriumUI.nativeButton(text,run,null,null,{variant,size});
+      const b=mk("button",text,"ui-button");b.type="button";b.dataset.variant=variant;if(size)b.dataset.size=size;b.onclick=run;return b;
+    };
+    const settingRow=(label,help,control,id)=>{
+      const row=mk("div",null,"ui-settings-row"),lbl=mk(id?"label":"span",label,"ui-settings-label"),slot=mk("div",null,"ui-settings-control");
+      if(id)lbl.setAttribute("for",id);
+      row.append(lbl);
+      if(help)row.append(mk("span",help,"ui-settings-help"));
+      slot.append(control);row.append(slot);
+      return row;
+    };
     const close=button("Close",()=>dlg.close());msg.setAttribute("role","alert");content.append(body,msg);dlg.append(title,content,footer);
     dlg.onclose=()=>dlg.remove();
-    body.append(mk("p","Connect an MCP client to a saved project to inspect components and nets, check connectivity, or explain Altium rules. Review proposed edits here."));
+    body.append(mk("p","Connect an MCP client to a saved project to inspect components and nets, check connectivity, or explain Altium rules. Review proposed edits here.","ui-settings-note"));
     let pythonScript="/absolute/path/to/Waffle/mcp/server.py";
     if(globalThis.location?.protocol==="file:"){try{pythonScript=decodeURIComponent(new URL("../mcp/server.py",location.href).pathname);}catch{}}
     pythonScript=globalThis.AtriumHost?.mcpServerPath||pythonScript;
-    const access=mk("select",null,"ui-field");access.setAttribute("aria-label","Saved project access");
+    const access=mk("select",null,"ui-field");access.id="ai-saved-access";access.setAttribute("aria-label","Saved project access");
     for(const [v,t] of [["read","Read only"],["proposal","Propose changes for review"],["write","Allow writes to this saved project"]])access.add(new Option(t,v));
     const configuration=path=>JSON.stringify({mcpServers:{"waffle-eda":{command:"python3",args:serverArgs(pythonScript,path||"/absolute/path/to/Design.waffle",access.value)}}},null,2);
-    const card=mk("div"), details=mk("details",null,"connection-card"), label=mk("label","Saved project ","ui-field-row");
-    const input=mk("input",null,"ui-field"), output=mk("pre"), copy=mk("button","Copy configuration","ui-button"), status=mk("span");
-    input.type="text";input.value=globalThis.AtriumHost?.projectPath||"";input.placeholder="/path/to/Design.waffle";
-    input.spellcheck=false;input.autocomplete="off";input.setAttribute("data-project-path","");
-    output.setAttribute("data-config-preview","");copy.type="button";copy.setAttribute("data-copy-config","");
+    const input=mk("input",null,"ui-field"), output=mk("pre",null,"ai-code-block"), copy=button("Copy configuration",null,"secondary","sm"), status=mk("span",null,"ui-status-line");
+    input.id="ai-saved-project";input.type="text";input.value=globalThis.AtriumHost?.projectPath||"";input.placeholder="/path/to/Design.waffle";
+    input.spellcheck=false;input.autocomplete="off";input.setAttribute("data-project-path","");input.setAttribute("aria-label","Saved project");
+    output.setAttribute("data-config-preview","");copy.setAttribute("data-copy-config","");
     status.setAttribute("data-copy-status","");status.setAttribute("role","status");
-    label.append(input);details.append(mk("summary","Client configuration"),label,output,copy,status);card.append(details);
-    const accessLabel=mk("label","Saved project access ","ui-field-row");accessLabel.append(access);body.append(accessLabel,card);
+
+    const accessGroup=mk("section",null,"ui-settings-group");
+    accessGroup.append(
+      mk("h3","Server access","ui-settings-group-title"),
+      settingRow("Saved project access","Choose whether clients can only read or propose edits.",access,access.id),
+      settingRow("Saved project","Absolute path to a saved .waffle project for the MCP command.",input,input.id)
+    );
+    const details=mk("details",null,"connection-card ai-raw-config");
+    const rawActions=mk("div",null,"ai-code-actions");rawActions.append(status,copy);
+    details.append(mk("summary","Client configuration"),output,rawActions);
+    accessGroup.append(details);
+
     function update(){
       const path=input.value.trim();output.textContent=configuration(path);copy.disabled=!/^(?:\/|[A-Za-z]:[\\/]|\\\\).+\.(?:waffle|atrium)$/i.test(path);
       status.textContent=path&&copy.disabled?"Enter the absolute path to a saved .waffle project.":"";
     }
-    const setup=mk("details",null,"connection-card mcp-setup"),pick=mk("select",null,"ui-field"),where=mk("p",null,"side-note"),steps=mk("ol",null,"side-note"),pre=mk("pre"),note=mk("p",null,"side-note"),row=mk("div",null,"ui-dialog-actions"),said=mk("span");
-    setup.open=true;setup.append(mk("summary","Set up an AI client"),pick,where,steps,pre,note,row);pick.setAttribute("aria-label","MCP client");
+    const clientGroup=mk("section",null,"ui-settings-group");
+    const pick=mk("select",null,"ui-field");pick.id="ai-mcp-client";pick.setAttribute("aria-label","MCP client");
+    const setup=mk("details",null,"connection-card mcp-setup ai-setup"),where=mk("p",null,"ui-settings-note"),steps=mk("ol",null,"ai-steps"),pre=mk("pre",null,"ai-code-block"),note=mk("p",null,"ui-settings-note"),row=mk("div",null,"ai-code-actions"),said=mk("span",null,"ui-status-line");
+    setup.open=true;
     let list=[],alt=false;
     const copyText=async text=>{try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(text);return true;}catch{const t=mk("textarea");t.value=text;document.body.append(t);t.select();let ok=false;try{ok=document.execCommand?.("copy")===true;}catch{}t.remove();return ok;}};
-    const copyBtn=button("Copy",async()=>{said.textContent=await copyText(pre.textContent)?"Copied. Paste it where shown above.":"Select the text and copy it.";});
-    const altBtn=button("",()=>{alt=!alt;show();});
+    const copyBtn=button("Copy",async()=>{said.textContent=await copyText(pre.textContent)?"Copied. Paste it where shown above.":"Select the text and copy it.";},"secondary","sm");
+    const altBtn=button("",()=>{alt=!alt;show();},"quiet","sm");
     row.append(said,altBtn,copyBtn);
+    setup.append(mk("summary","Setup instructions"),where,steps,pre,row,note);
+    clientGroup.append(
+      mk("h3","Set up an AI client","ui-settings-group-title"),
+      settingRow("MCP client","Generates the configuration snippet for your client.",pick,pick.id),
+      setup
+    );
     function show(){
       const c=list.find(x=>x.id===pick.value)||list[0];if(!c)return;
       where.textContent="Goes in: "+(alt&&c.alternate?c.alternate.label+" in the project folder":c.file);
@@ -138,7 +166,7 @@ globalThis.AtriumAI=(()=>{
     pick.onchange=()=>{alt=false;show();};
     function refreshClients(){const keep=pick.value;list=clients({serverPath:pythonScript,access:access.value,projectPath:/^(?:\/|[A-Za-z]:\\|\\\\).+\.(?:waffle|atrium)$/i.test(input.value.trim())?input.value.trim():""});
       if(!pick.options.length)for(const c of list)pick.add(new Option(c.name,c.id));pick.value=keep||list[0].id;show();}
-    body.append(setup,mk("p","To chat with Claude, ChatGPT or a local model inside Waffle, open Tools › AI Assistant.","side-note"));
+    body.append(accessGroup,clientGroup,mk("p","To chat with Claude, ChatGPT or a local model inside Waffle, open Tools › AI Assistant.","ui-settings-note ai-assistant-note"));
     input.addEventListener("input",refreshClients);
     access.onchange=()=>{update();refreshClients();};
     input.oninput=update;update();refreshClients();

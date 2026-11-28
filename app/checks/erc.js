@@ -751,65 +751,285 @@ globalThis.AtriumERC = (() => {
     return result;
   }
   const levelTone = v => v === "No Report" ? "none" : v.toLowerCase();
-  function levelSelect(value, label, onchange) {
-    const s = el("select", null, "ui-severity-field"); s.dataset.severity = levelTone(value); s.setAttribute("aria-label", label);
-    for (const v of LEVELS) s.add(new Option(v, v));
-    s.value = value; s.onchange = () => {s.dataset.severity = levelTone(s.value); onchange(s.value);};
-    return s;
+  const SEVERITY_SEGMENTS = [
+    ["No Report", "Off", "off", false],
+    ["Warning", "Warn", "warning", false],
+    ["Error", "Error", "danger", false],
+    ["Fatal", "Fatal", "danger", true]
+  ];
+  function severitySegmented(value, label, onchange) {
+    const group = el("div", null, "ui-segmented");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    const buttons = SEVERITY_SEGMENTS.map(([levelVal, text, toneName, strong]) => {
+      const b = el("button", text, "ui-segment");
+      b.type = "button";
+      b.value = levelVal;
+      b.dataset.size = "sm";
+      b.dataset.tone = toneName;
+      if (strong) b.dataset.strong = "";
+      b.setAttribute("aria-pressed", String(levelVal === value));
+      b.title = levelVal;
+      b.addEventListener("click", () => {
+        if (b.getAttribute("aria-pressed") === "true") return;
+        for (const other of buttons) other.setAttribute("aria-pressed", String(other === b));
+        onchange(levelVal);
+      });
+      return b;
+    });
+    group.append(...buttons);
+    group._setValue = next => {
+      for (const b of buttons) b.setAttribute("aria-pressed", String(b.value === next));
+    };
+    return group;
   }
-  // Project Options → Error Reporting and Connection Matrix.
+  function uiButton(text, fn, cls, {variant, size, title, ariaLabel, disabled} = {}) {
+    if (globalThis.AtriumUI?.nativeButton)
+      return AtriumUI.nativeButton(text, fn, cls, title, {variant, size, ariaLabel, disabled});
+    const b = button(text, fn, ("ui-button " + (cls || "")).trim());
+    if (variant) b.dataset.variant = variant;
+    if (size) b.dataset.size = size;
+    if (title) b.title = title;
+    if (ariaLabel) b.setAttribute("aria-label", ariaLabel);
+    if (disabled) b.disabled = true;
+    return b;
+  }
+  const navIcon = name => globalThis.AtriumNavCommon?.icon ? AtriumNavCommon.icon(name) : el("span");
+  // Project Options → Error Reporting, Connection Matrix, Net Scope Options and Calculations.
   function options(ctx) {
     const project = ctx.currentProject?.() || ctx.project, L = globalThis.AtriumLazy;
     if (!globalThis.AtriumProjectRules && L?.modules?.().includes("AtriumRules")) return L.need("AtriumRules").then(() => options(ctx), e => ctx.info?.(e.message));
-    const work = settings(project), P = globalThis.AtriumProjectRules;
+    const base = defaults(), work = settings(project), P = globalThis.AtriumProjectRules;
     const authored = project.rules?.list?.filter(r => r.type === P?.CALCULATION) || [];
     const calcRules = A.clone(authored), baseDefaults = {...project.rules?.calculationTolerances}, calcDefaults = {...baseDefaults};
-    const d = el("dialog", null, "work-dialog erc-options"); d.setAttribute("aria-label", "Project options");
+    const d = el("dialog", null, "work-dialog ui-dialog erc-options"); d.setAttribute("aria-label", "Project options");
     d.onclose = () => d.remove(); document.body.append(d);
-    const tabs = el("div", null, "ui-tabs erc-tabs"), body = el("div", null, "erc-tab-body"), foot = el("div", null, "work-actions");
-    tabs.setAttribute("role", "tablist");
-    d.append(el("h2", "Project options · " + (project.name || "Project")), tabs, body, foot);
-    const pages = {"Error Reporting":reporting, "Connection Matrix":matrix, "Options":general, "Calculations":calculations};
-    let page = "Error Reporting";
-    function show(name) {
-      page = name;
-      for (const t of tabs.children) t.setAttribute("aria-selected", String(t.textContent === name));
-      body.replaceChildren(); pages[name]();
-    }
-    for (const name of Object.keys(pages)) {const t = button(name, () => show(name), "ui-tab"); t.setAttribute("role", "tab"); tabs.append(t);}
-    function reporting() {
-      const table = el("table", null, "erc-report-table"), head = el("tr");
-      head.append(el("th", "Violation type"), el("th", "Report mode"));
-      table.append(el("thead")); table.tHead.append(head);
-      const tbody = el("tbody"); table.append(tbody);
-      let group = "";
-      for (const c of CHECKS.filter(c => !c.authored)) {
-        if (c.group !== group) {group = c.group; const r = el("tr", null, "erc-group"); const th = el("th", "Violations associated with " + group.toLowerCase()); th.colSpan = 2; r.append(th); tbody.append(r);}
-        const r = el("tr"), name = el("td"); name.append(el("span", c.name), el("small", c.help));
-        const cell = el("td"); cell.append(levelSelect(work.checks[c.id], c.name, v => {work.checks[c.id] = v;}));
-        r.append(name, cell); tbody.append(r);
+
+    const NAV_GROUPS = [
+      {label: "Electrical checks", items: [
+        {id: "Error Reporting", title: "Error Reporting", icon: "schematic"},
+        {id: "Connection Matrix", title: "Connection Matrix", icon: "grid"}
+      ]},
+      {label: "Project", items: [
+        {id: "Options", title: "Options", icon: "branch"},
+        {id: "Calculations", title: "Calculations", icon: "measure"}
+      ]}
+    ];
+    const ALL_PAGES = NAV_GROUPS.flatMap(g => g.items);
+    const SCOPE_LABELS = {global: "Global", automatic: "Automatic", flat: "Flat", hierarchical: "Hierarchical"};
+    const SCOPE_NOTES = [
+      ["Global", "Net labels, ports and power ports connect across all schematic sheets."],
+      ["Automatic", "Uses hierarchical scope when sheet symbols have entries, flat scope when the project has ports, and global scope otherwise."],
+      ["Flat", "Net labels stay local to their sheet; ports, off-sheet connectors and power ports connect across sheets. Duplicate nets are reported."],
+      ["Hierarchical", "Ports connect to the matching sheet entries on their parent sheet symbol. Duplicate nets are reported."],
+      ["Power ports and harnesses", "Power ports are always global. Imported harness connections are not modelled."]
+    ];
+
+    const bodyWrap = el("div", null, "erc-body");
+    const sidebar = el("aside", null, "erc-nav");
+    const head = el("div", null, "erc-window-head");
+    const titleEl = el("h2", "Project options", "erc-title");
+    const projName = el("span", project.name || "Project", "erc-project-name");
+    projName.title = project.name || "Project";
+    head.append(titleEl, projName);
+
+    const searchInput = el("input", null, "ui-field");
+    searchInput.type = "search";
+    searchInput.placeholder = "Search project options";
+    searchInput.setAttribute("aria-label", "Search project options");
+    const searchBox = globalThis.AtriumUI?.searchField
+      ? AtriumUI.searchField(searchInput, {cls: "erc-search-box"})
+      : (() => { const w = el("div", null, "ui-search erc-search-box"); w.append(navIcon("search"), searchInput); return w; })();
+    let searchCount = searchBox.querySelector(".ui-search-count");
+    if (!searchCount) { searchCount = el("span", null, "ui-search-count"); searchBox.append(searchCount); }
+    const setSearchCount = text => {
+      if (searchBox.setCount) { searchBox.setCount(text); return; }
+      searchCount.textContent = text == null ? "" : String(text);
+      searchBox.style.setProperty("--ui-search-count-w", searchCount.textContent.length + "ch");
+    };
+    L?.need?.("AtriumUIKit")?.then(K => {
+      if (!d.isConnected || !K?.adoptSearch) return;
+      K.adoptSearch(searchInput, {label: "Search project options"});
+      if (query) setSearchCount(lastMatchCount);
+    })?.catch(() => {});
+
+    const pickerWrap = el("div", null, "erc-page-picker");
+    const picker = el("select", null, "ui-field erc-page-select");
+    picker.setAttribute("aria-label", "Project options section");
+    for (const item of ALL_PAGES) picker.add(new Option(item.title, item.id));
+    picker.onchange = () => show(picker.value);
+    pickerWrap.append(picker);
+
+    const navScroll = el("nav", null, "erc-page-groups");
+    navScroll.setAttribute("aria-label", "Project options sections");
+    const navButtons = new Map();
+    for (const grp of NAV_GROUPS) {
+      navScroll.append(el("div", grp.label, "erc-nav-label"));
+      const ul = el("ul");
+      for (const item of grp.items) {
+        const li = el("li");
+        const btn = uiButton("", () => show(item.id), "erc-nav-item", {variant: "quiet", title: item.title});
+        btn.setAttribute("role", "tab");
+        btn.append(navIcon(item.icon), el("span", item.title));
+        li.append(btn);
+        ul.append(li);
+        navButtons.set(item.id, btn);
       }
-      body.append(table);
+      navScroll.append(ul);
     }
+    navScroll.addEventListener("keydown", event => {
+      const ids = ALL_PAGES.map(p => p.id), cur = ids.indexOf(page);
+      if (cur < 0) return;
+      let next = cur;
+      if (event.key === "ArrowDown") next = (cur + 1) % ids.length;
+      else if (event.key === "ArrowUp") next = (cur - 1 + ids.length) % ids.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = ids.length - 1;
+      else return;
+      event.preventDefault();
+      show(ids[next]);
+      navButtons.get(ids[next])?.focus();
+    });
+    sidebar.append(head, searchBox, pickerWrap, navScroll);
+
+    const pane = el("div", null, "erc-page");
+    const pageBody = el("div", null, "erc-page-body");
+    pane.append(pageBody);
+    bodyWrap.append(sidebar, pane);
+
+    const foot = el("div", null, "work-actions erc-footer");
+    d.append(bodyWrap, foot);
+
+    const countCheckOverrides = () => CHECKS.filter(c => !c.authored && work.checks[c.id] !== base.checks[c.id]).length;
+    const countMatrixOverrides = () => {
+      let n = 0;
+      for (let a = 0; a < 8; a++) for (let b = a; b < 8; b++) {
+        const k = pairKey(a, b);
+        if ((work.matrix[k] || "No Report") !== (base.matrix[k] || "No Report")) n++;
+      }
+      return n;
+    };
+    const countTotalOverrides = () => countCheckOverrides() + countMatrixOverrides() + (work.scope !== base.scope ? 1 : 0);
+
+    let page = "Error Reporting", query = "", lastMatchCount = null;
+    const resetBtn = uiButton("Set to defaults", () => {
+      Object.assign(work, defaults());
+      render();
+    }, "erc-reset", {variant: "quiet"});
+
+    function updateSummary() {
+      resetBtn.disabled = countTotalOverrides() === 0;
+    }
+
+    function settingRow({id, label, help, control, modified, onReset}) {
+      const row = el("div", null, "ui-settings-row");
+      if (modified) row.dataset.modified = "";
+      const caption = el(id ? "label" : "span", label, "ui-settings-label");
+      if (id) caption.setAttribute("for", id);
+      row.append(caption);
+      if (help) row.append(el("span", help, "ui-settings-help"));
+      const slot = el("div", null, "ui-settings-control");
+      slot.append(control);
+      row.append(slot);
+      if (onReset) {
+        const rst = uiButton("Reset", onReset, "ui-settings-reset", {variant: "quiet", size: "sm", ariaLabel: "Reset " + label});
+        if (!modified) rst.hidden = true;
+        row.append(rst);
+        row._setModified = isMod => {
+          if (isMod) row.dataset.modified = ""; else delete row.dataset.modified;
+          rst.hidden = !isMod;
+        };
+      }
+      return row;
+    }
+
+    function pageHead(title, action) {
+      const h = el("div", null, "erc-content-head");
+      h.append(el("h3", title, "erc-page-title"));
+      if (action) h.append(action);
+      return h;
+    }
+
+    function buildCheckGroups(filterText) {
+      const q = (filterText || "").trim().toLowerCase();
+      const grouped = new Map();
+      let matched = 0;
+      for (const c of CHECKS.filter(item => !item.authored)) {
+        if (q) {
+          const hay = (c.name + " " + c.help + " " + c.group + " " + work.checks[c.id]).toLowerCase();
+          if (!hay.includes(q)) continue;
+        }
+        matched++;
+        if (!grouped.has(c.group)) grouped.set(c.group, []);
+        grouped.get(c.group).push(c);
+      }
+      const nodes = [];
+      for (const [groupName, checks] of grouped) {
+        const sec = el("section", null, "ui-settings-group");
+        sec.append(el("h4", groupName, "ui-settings-group-title"));
+        for (const c of checks) {
+          let row;
+          const control = severitySegmented(work.checks[c.id], c.name, v => {
+            work.checks[c.id] = v;
+            row._setModified(v !== base.checks[c.id]);
+            updateSummary();
+          });
+          row = settingRow({
+            label: c.name, help: c.help, control,
+            modified: work.checks[c.id] !== base.checks[c.id],
+            onReset: () => {
+              work.checks[c.id] = base.checks[c.id];
+              control._setValue(base.checks[c.id]);
+              row._setModified(false);
+              updateSummary();
+            }
+          });
+          sec.append(row);
+        }
+        nodes.push(sec);
+      }
+      return {nodes, matched};
+    }
+
+    function reporting() {
+      const n = countCheckOverrides();
+      const resetPage = n ? uiButton("Reset checks", () => {
+        Object.assign(work.checks, defaults().checks);
+        render();
+      }, "erc-page-reset", {variant: "quiet", size: "sm"}) : null;
+      pageBody.append(pageHead("Error Reporting", resetPage));
+      pageBody.append(...buildCheckGroups("").nodes);
+    }
+
     function matrix() {
-      body.append(el("p", "Select a cell to change the report mode when pins of these types share a net. Pins without an electrical type are not checked."));
-      const grid = el("table", null, "erc-matrix"), head = el("tr");
-      head.append(el("th"));
-      for (const t of PIN_TYPES) {const th = el("th"); th.append(el("span", t)); th.scope = "col"; head.append(th);}
-      grid.append(el("thead")); grid.tHead.append(head);
+      const n = countMatrixOverrides();
+      const resetMatrix = n ? uiButton("Reset matrix", () => {
+        work.matrix = {...MATRIX};
+        render();
+      }, "erc-page-reset", {variant: "quiet", size: "sm"}) : null;
+      pageBody.append(pageHead("Connection Matrix", resetMatrix));
+      const sec = el("section", null, "ui-settings-group");
+      sec.append(el("p", "Select a cell to cycle the report mode when pins of these electrical types share a net. Pins without an electrical type are not checked.", "ui-settings-note"));
+      const grid = el("table", null, "erc-matrix"), trHead = el("tr");
+      trHead.append(el("th"));
+      for (const t of PIN_TYPES) { const th = el("th"); th.append(el("span", t)); th.scope = "col"; trHead.append(th); }
+      grid.append(el("thead")); grid.tHead.append(trHead);
       const tbody = el("tbody"); grid.append(tbody);
       for (let a = 0; a < 8; a++) {
         const r = el("tr"), th = el("th", PIN_TYPES[a]); th.scope = "row"; r.append(th);
         for (let b = 0; b < 8; b++) {
           const td = el("td");
-          if (b > a) {td.className = "erc-cell-mirror"; r.append(td); continue;}
+          if (b > a) { td.className = "erc-cell-mirror"; r.append(td); continue; }
           const k = pairKey(a, b), value = () => work.matrix[k] || "No Report";
           const cell = button("", () => {
-            work.matrix[k] = LEVELS[(LEVELS.indexOf(value()) + 1) % LEVELS.length]; paint();
+            work.matrix[k] = LEVELS[(LEVELS.indexOf(value()) + 1) % LEVELS.length];
+            paint();
+            updateSummary();
+            if ((countMatrixOverrides() > 0) !== !!resetMatrix) render();
           }, "ui-severity-cell");
           function paint() {
-            const level = value(); cell.dataset.severity = levelTone(level); cell.textContent = level === "No Report" ? "" : level[0];
-            cell.title = PIN_TYPES[a] + " / " + PIN_TYPES[b] + ": " + level;
+            const lvl = value(); cell.dataset.severity = levelTone(lvl); cell.textContent = lvl === "No Report" ? "" : lvl[0];
+            cell.title = PIN_TYPES[a] + " / " + PIN_TYPES[b] + ": " + lvl;
             cell.setAttribute("aria-label", cell.title);
           }
           paint(); td.append(cell); r.append(td);
@@ -817,26 +1037,137 @@ globalThis.AtriumERC = (() => {
         tbody.append(r);
       }
       const legend = el("div", null, "erc-legend");
-      for (const v of LEVELS) {const s = el("span", v), swatch = el("i", null, "ui-severity-swatch"); swatch.dataset.severity = levelTone(v); s.prepend(swatch); legend.append(s);}
-      body.append(grid, legend);
+      for (const v of LEVELS) { const s = el("span", v), swatch = el("i", null, "ui-severity-swatch"); swatch.dataset.severity = levelTone(v); s.prepend(swatch); legend.append(s); }
+      sec.append(grid, legend);
+      pageBody.append(sec);
     }
+
+    function scopeRow() {
+      let row;
+      const select = el("select", null, "ui-field");
+      select.id = "erc-net-scope";
+      select.setAttribute("aria-label", "Net identifier scope");
+      for (const [v, text] of Object.entries(SCOPES)) select.add(new Option(SCOPE_LABELS[v] || text, v));
+      select.value = work.scope;
+      select.onchange = () => {
+        work.scope = select.value;
+        row._setModified(work.scope !== base.scope);
+        updateSummary();
+      };
+      row = settingRow({
+        id: "erc-net-scope",
+        label: "Net identifier scope",
+        help: "Controls how net labels, ports and sheet entries connect across schematic sheets.",
+        control: select,
+        modified: work.scope !== base.scope,
+        onReset: () => {
+          work.scope = base.scope;
+          select.value = base.scope;
+          row._setModified(false);
+          updateSummary();
+        }
+      });
+      return row;
+    }
+
     function general() {
-      const select = el("select"); select.setAttribute("aria-label", "Net identifier scope");
-      for (const [v, t] of Object.entries(SCOPES)) select.add(new Option(t, v));
-      select.value = work.scope; select.onchange = () => {work.scope = select.value;};
-      const row = el("label", null, "work-row"); row.append(el("span", "Net identifier scope"), select);
-      body.append(row, el("p", "Automatic uses hierarchical scope when sheet symbols have entries, flat scope when the project has ports, and global scope otherwise. Duplicate nets are reported with flat and hierarchical scope. Power ports are always global. Imported harness connections are not modelled."));
+      pageBody.append(pageHead("Options"));
+      const conn = el("section", null, "ui-settings-group");
+      conn.append(el("h4", "Schematic connectivity", "ui-settings-group-title"), scopeRow());
+      const guide = el("section", null, "ui-settings-group");
+      guide.append(el("h4", "Scope reference", "ui-settings-group-title"));
+      for (const [name, desc] of SCOPE_NOTES) {
+        const r = el("div", null, "ui-settings-row");
+        r.dataset.note = "";
+        r.append(el("span", name, "ui-settings-label"), el("span", desc, "ui-settings-help"));
+        guide.append(r);
+      }
+      pageBody.append(conn, guide);
     }
+
     function calculations() {
+      pageBody.append(pageHead("Calculations"));
+      const wrap = el("div", null, "erc-calc-host");
+      pageBody.append(wrap);
       const module = globalThis.AtriumCalculationChecks || L?.need("AtriumCalculationChecks");
       Promise.resolve(module).then(C => {
-        if (!C || !d.isConnected || page !== "Calculations") return;
-        C.render(body, {project, rules:calcRules, defaults:calcDefaults,
+        if (!C || !d.isConnected || page !== "Calculations" || query) return;
+        wrap.replaceChildren();
+        C.render(wrap, {project, rules: calcRules, defaults: calcDefaults, layout: "settings",
+          onChange: updateSummary,
           onEdit: target => C.focus(globalThis.AtriumNavHost, target).catch(e => ctx.info?.(e.message))});
       }).catch(e => ctx.info?.(e.message));
     }
-    const reset = button("Set to defaults", () => {Object.assign(work, defaults()); show(page);});
-    const compileNow = button("OK and compile", () => apply(true));
+
+    function renderSearch(q) {
+      pageBody.append(pageHead("Search results"));
+      const low = q.toLowerCase();
+      let total = 0;
+      const {nodes, matched} = buildCheckGroups(q);
+      total += matched;
+      pageBody.append(...nodes);
+      if (("net identifier scope " + Object.values(SCOPES).join(" ") + " flat hierarchical global automatic power ports").toLowerCase().includes(low)) {
+        const sec = el("section", null, "ui-settings-group");
+        sec.append(el("h4", "Options", "ui-settings-group-title"), scopeRow());
+        pageBody.append(sec);
+        total++;
+      }
+      if (("connection matrix pin electrical type " + PIN_TYPES.join(" ")).toLowerCase().includes(low)) {
+        const sec = el("section", null, "ui-settings-group");
+        sec.append(el("h4", "Connection Matrix", "ui-settings-group-title"));
+        const openBtn = uiButton("Open Connection Matrix", () => { searchInput.value = ""; query = ""; setSearchCount(null); show("Connection Matrix"); }, null, {variant: "secondary", size: "sm"});
+        sec.append(settingRow({label: "Pin connection matrix", help: "Set report modes for pairs of pin electrical types sharing a net.", control: openBtn}));
+        pageBody.append(sec);
+        total++;
+      }
+      if ("calculations default part tolerances resistors capacitors inductors assertions".includes(low)) {
+        const sec = el("section", null, "ui-settings-group");
+        sec.append(el("h4", "Calculations", "ui-settings-group-title"));
+        const openBtn = uiButton("Open Calculations", () => { searchInput.value = ""; query = ""; setSearchCount(null); show("Calculations"); }, null, {variant: "secondary", size: "sm"});
+        sec.append(settingRow({label: "Calculation tolerances and assertions", help: "Configure default resistor, capacitor and inductor tolerances and schematic assertions.", control: openBtn}));
+        pageBody.append(sec);
+        total++;
+      }
+      lastMatchCount = String(total);
+      setSearchCount(lastMatchCount);
+      if (!total) {
+        const empty = el("div", null, "ui-empty");
+        empty.append(el("p", "No project options match \u201C" + q + "\u201D."));
+        pageBody.append(empty);
+      }
+    }
+
+    const pages = {"Error Reporting": reporting, "Connection Matrix": matrix, "Options": general, "Calculations": calculations};
+
+    function render() {
+      pageBody.replaceChildren();
+      for (const [id, btn] of navButtons) {
+        const active = !query && id === page;
+        btn.setAttribute("aria-selected", String(active));
+        if (active) { btn.setAttribute("aria-current", "page"); btn.dataset.variant = "primary"; }
+        else { btn.removeAttribute("aria-current"); btn.dataset.variant = "quiet"; }
+      }
+      picker.value = page;
+      if (query) renderSearch(query);
+      else pages[page]();
+      updateSummary();
+    }
+
+    function show(name) {
+      page = name;
+      if (query) { query = ""; searchInput.value = ""; setSearchCount(null); }
+      pane.scrollTop = 0;
+      render();
+    }
+
+    searchInput.addEventListener("input", () => {
+      query = searchInput.value.trim();
+      if (!query) { lastMatchCount = null; setSearchCount(null); }
+      pane.scrollTop = 0;
+      render();
+    });
+
+    const compileNow = uiButton("OK and compile", () => apply(true));
     function apply(then) {
       const before = JSON.stringify(stored(settings(project))), after = JSON.stringify(stored(work));
       const calcChanged = JSON.stringify([calcRules, calcDefaults]) !== JSON.stringify([authored, baseDefaults]);
@@ -848,10 +1179,11 @@ globalThis.AtriumERC = (() => {
       d.close();
       if (then) compile(ctx);
     }
-    reset.classList.add("erc-reset");
-    foot.append(reset, button("Cancel", () => d.close()), compileNow, button("OK", () => apply(false), "is-primary"));
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:d.firstElementChild, body, actions:foot});
-    show(page); d.showModal();
+    const footLead = el("div", null, "erc-footer-lead");
+    footLead.append(resetBtn);
+    foot.append(footLead, uiButton("Cancel", () => d.close()), compileNow, uiButton("OK", () => apply(false), "is-primary", {variant: "primary"}));
+    globalThis.AtriumShell?.adoptDialog?.(d, {title: titleEl, body: bodyWrap, actions: foot});
+    render(); d.showModal();
   }
   return {CHECKS, LEVELS, PIN_TYPES, MATRIX, SCOPES, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps, compile,
     options, pinType, loadCalculations, prepareCalculations,

@@ -285,15 +285,20 @@ globalThis.AtriumUIKit = (() => {
     }
     return g;
   }
-  /** A segmented control of buttons with aria-pressed; arrows move through it (ui/dialog.js). */
+  /** A segmented control of buttons with aria-pressed; arrows move through it (ui/dialog.js).
+   *  Each option may be a string, [value, label] or [value, label, {tone, strong}]. */
   function segmented(options, {value, label, onChange, size} = {}) {
     const g = el("div", "ui-segmented");
     g.setAttribute("role", "group"); if (label) g.setAttribute("aria-label", label);
     const buttons = options.map(o => {
-      const [v, text] = Array.isArray(o) ? o : [o, o];
+      const [v, text, meta] = Array.isArray(o) ? o : [o, o, null];
       const b = /** @type {HTMLButtonElement} */ (el("button", "ui-segment", String(text)));
       b.type = "button"; b.value = String(v); b.setAttribute("aria-pressed", String(String(v) === String(value)));
       if (size) b.dataset.size = size;
+      if (meta && typeof meta === "object") {
+        if (meta.tone) b.dataset.tone = meta.tone;
+        if (meta.strong) b.dataset.strong = "";
+      } else if (typeof meta === "string") b.dataset.tone = meta;
       b.addEventListener("click", () => {
         for (const other of buttons) other.setAttribute("aria-pressed", String(other === b));
         onChange?.(b.value, b);
@@ -380,6 +385,48 @@ globalThis.AtriumUIKit = (() => {
     if (typeof value === "string") row.title = value;
     row.append(el("span", null, caption), control);
     if (error) { const e = el("span", "ui-prop-error", error); row.append(e); control.setAttribute?.("aria-invalid", "true"); }
+    return row;
+  }
+  /** A hairline-separated settings group with a heading, optional trailing control/action and intro note. */
+  function settingGroup(title, {action, note, level = 3} = {}, ...rows) {
+    const sec = el("section", "ui-settings-group");
+    const h = el("h" + level, "ui-settings-group-title", title);
+    if (action) {
+      const head = el("div", "ui-settings-group-head");
+      head.append(h, action);
+      sec.append(head);
+    } else sec.append(h);
+    if (note) sec.append(el("p", "ui-settings-note", note));
+    sec.append(...rows);
+    return sec;
+  }
+  /** A settings row: caption + optional help on the start side, trailing control on the end side,
+   *  optional modified dot and hover-revealed quiet Reset button. */
+  function settingRow(caption, control, {id, help, modified, onReset} = {}) {
+    const row = el("div", "ui-settings-row");
+    if (modified) row.dataset.modified = "";
+    const label = el(id ? "label" : "span", "ui-settings-label", caption);
+    if (id) label.setAttribute("for", id);
+    row.append(label);
+    if (help) row.append(el("span", "ui-settings-help", help));
+    if (control) {
+      const slot = el("div", "ui-settings-control");
+      slot.append(control);
+      row.append(slot);
+    } else row.dataset.note = "";
+    if (onReset) {
+      const rst = button("Reset", {variant: "quiet", size: "sm", run: onReset});
+      rst.classList.add("ui-settings-reset");
+      rst.setAttribute("aria-label", "Reset " + caption);
+      if (!modified) rst.hidden = true;
+      row.append(rst);
+      return Object.assign(row, {
+        setModified(on) {
+          if (on) row.dataset.modified = ""; else delete row.dataset.modified;
+          rst.hidden = !on;
+        }
+      });
+    }
     return row;
   }
   /** A list row. Pass selected for the selection fill, checked for a radio-like choice (role "radio",
@@ -610,27 +657,31 @@ globalThis.AtriumUIKit = (() => {
   const SEGMENT_ON = ".ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))";
   const segmentOn = g => [...g.children].find(n => n.matches?.(SEGMENT_ON)) || null;
   const segmentFrom = new WeakMap();
+  const segFill = n => globalThis.getComputedStyle(n).getPropertyValue("--ui-seg-fill").trim();
   const segmentPrime = event => {
     const g = event.target?.closest?.(".ui-segmented");
-    if (g) segmentFrom.set(g, segmentOn(g));
+    const from = g && segmentOn(g);
+    if (g && from) segmentFrom.set(g, {el: from, bg: segFill(from)});
   };
   function segmentSlide(event) {
     const g = event.target?.closest?.(".ui-segmented");
     if (!g || !segmentFrom.has(g)) return;
-    const from = segmentFrom.get(g), to = segmentOn(g);
+    const {el: from, bg: fromBg} = segmentFrom.get(g), to = segmentOn(g);
     if (to === from) return; // a label's click comes before its radio's change
     segmentFrom.delete(g);
     const root = doc.documentElement;
     if (!from || !to || !from.isConnected || root.matches("[data-theme=hc],[data-theme-id=hc-light]") ||
       !globalThis.AtriumMotionUI?.moves?.(event)) return;
+    const toBg = segFill(to);
     const box = g.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
     const place = r => { g.style.setProperty("--ui-thumb-x", (r.left - box.left - g.clientLeft) + "px"); g.style.setProperty("--ui-thumb-s", String(r.width / (a.width || 1))); };
     g.style.setProperty("--ui-thumb-w", a.width + "px");
+    if (fromBg) g.style.setProperty("--ui-thumb-bg", fromBg);
     clearTimeout(segmentTimers.get(g));
     place(a); g.dataset.sliding = "";
     void g.offsetWidth; // the thumb starts on the old choice
-    place(b); g.dataset.sliding = "go";
-    const done = () => { delete g.dataset.sliding; g.style.removeProperty("--ui-thumb-x"); g.style.removeProperty("--ui-thumb-w"); g.style.removeProperty("--ui-thumb-s"); };
+    place(b); if (toBg) g.style.setProperty("--ui-thumb-bg", toBg); g.dataset.sliding = "go";
+    const done = () => { delete g.dataset.sliding; g.style.removeProperty("--ui-thumb-x"); g.style.removeProperty("--ui-thumb-w"); g.style.removeProperty("--ui-thumb-s"); g.style.removeProperty("--ui-thumb-bg"); };
     const ms = parseFloat(globalThis.getComputedStyle(root).getPropertyValue("--motion-toggle")) || 0;
     segmentTimers.set(g, setTimeout(done, ms + 40));
   }
@@ -642,7 +693,7 @@ globalThis.AtriumUIKit = (() => {
   globalThis.AtriumLazy?.need?.("AtriumMotionUI")?.catch?.(() => {});
 
   return {el, icon, button, iconButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, radioGroup,
-    segmented, tabs, search, adoptSearch, section, propRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,
+    segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,
     avatar, overlayLabel,
     splitter, dragHandle, dropState, turn, cite, recording, panel};
 })();

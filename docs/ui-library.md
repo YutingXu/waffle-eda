@@ -184,7 +184,8 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Use** for two to five exclusive modes or filters.
 - **Markup** `.ui-segmented` around `.ui-segment` buttons with `aria-pressed`, or around labels that wrap native radio buttons. `K.segmented(options, {value, onChange, size})`. Arrow keys, Home and End move through the segments (`ui/dialog.js`).
 - **States** a soft track with the chosen segment raised (`light-dark(--field, --raised)`), hover, disabled, keyboard focus. High contrast keeps outlined segments.
-- **Motion** a pointer change slides the raised face from the old segment to the new one over `--motion-toggle`, like the switch knob. `ui/kit.js` adopts every `.ui-segmented`, built by the kit or in feature markup, once the kit has loaded (lazy.js prefetches it at idle); before that a change applies at once. Keyboard changes, Reduced motion, Off and high contrast change at once.
+- **Status tones** individual segments may carry `data-tone="off|warning|danger"` (plus `data-strong` on `danger` for fatal/solid fill), e.g. `K.segmented([["off","Off","off"], ["warn","Warn","warning"], ["err","Error","danger"], ["fatal","Fatal",{tone:"danger",strong:true}]], {value, size:"sm"})`.
+- **Motion** a pointer change slides the raised face from the old segment to the new one over `--motion-toggle` (crossfading its status colour alongside the slide), like the switch knob. `ui/kit.js` adopts every `.ui-segmented`, built by the kit or in feature markup, once the kit has loaded (lazy.js prefetches it at idle); before that a change applies at once. Keyboard changes, Reduced motion, Off and high contrast change at once.
 - **In a property row** the control fills the value column with equal segments, as Properties' Side does.
 
 <a id="tabs"></a>
@@ -290,6 +291,16 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Value column** the caption takes `--ui-prop-label` (42 % by default; the docked Properties sets `min(84px, 42%)`: 84 px from a 224 px dock, narrower below it, so every row's value starts on the same line at any dock width. There a caption that does not fit ends in an ellipsis, its full text in its tooltip). Every control and read-only value starts on that column. Text fields, selects, textareas, numbers and segmented controls fill it, so their end edges line up too; a switch keeps its natural width. Read-only text wraps, which suits a sentence such as a reason. A row whose value is a short name or number sets `data-clip` (`K.propRow(caption, text, {clip: true})`; `appendPropertyRow` sets it) to keep it on one line.
 - **States** read-only text (regular weight, inset to line up with the text inside fields; with `data-clip`, one line ending in an ellipsis, the full text as the row's tooltip), editable, a number with its unit inside the box (the focus ring, `aria-invalid` and `data-edit-rejected` borders, and the disabled and read-only faces are on the box), invalid (with its message under the value), and a switch at the start of the value column. Every row is as tall as a field row (28 px plus 2 px above and below), so read-only text keeps the same rhythm as editable values. Rows are 44 px high on touch; a field stays 28 px and a switch's hit area reaches 44 px.
 - The PCB and schematic Properties panel (`#inspector`) uses `.ui-prop-row` for every object's rows, with 12 px side padding.
+
+<a id="settings-row"></a>
+### Settings rows
+
+![Settings rows](ui-library/settings-row.png)
+
+- **Use** in settings dialogs and windows (Preferences, Project Options, Symbol Styles, AI Integration) where each row carries a caption, optional help sentence, and a trailing control separated by hairlines rather than boxes.
+- **Markup** `<section class="ui-settings-group"><div class="ui-settings-group-head"><h3 class="ui-settings-group-title">Heading</h3>…</div><div class="ui-settings-row" data-modified><label class="ui-settings-label">Caption</label><span class="ui-settings-help">Help text.</span><div class="ui-settings-control">…</div><button class="ui-button ui-settings-reset" data-variant="quiet" data-size="sm">Reset</button></div></section>`, or `K.settingGroup(title, {action, note}, ...rows)` and `K.settingRow(caption, control, {id, help, modified, onReset})`.
+- **States** `data-modified` shows a 6 px `--accent` dot in the start gutter and reveals `.ui-settings-reset` on row hover or focus. `data-note` spans a full-width reference row without a trailing control column.
+- **Tokens** `--ui-settings-control-width` (240 px default), `--ui-settings-gap`, `--ui-settings-title-size`, `--line`, `--accent`, `--accent-text`.
 
 <a id="row"></a>
 ### List and tree rows

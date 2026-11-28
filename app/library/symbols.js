@@ -78,26 +78,28 @@ globalThis.AtriumSymbols = (() => {
   }
   function open(ctx) {
     const {project,edit,info}=ctx, prefs=preferences(project), mapped=new Map(prefs.mappings);
-    const node=(tag,text)=>AtriumNavCommon.el(tag, text);
+    const node=(tag,text,cls)=>AtriumNavCommon.el(tag, text, cls);
     function dropdown(values,value,label,update) {
-      const s=node("select");s.setAttribute("aria-label",label);
+      const s=node("select",null,"ui-field");s.setAttribute("aria-label",label);
       for(const [v,t] of values)s.add(new Option(t,v));
       s.value=value;s.onchange=()=>update(s.value);
       return s;
     }
-    const dialog=node("dialog");dialog.className="work-dialog symbol-styles-dialog";dialog.setAttribute("aria-labelledby","symbol-styles-title");
+    function settingRow(text,control,id) {
+      const row=node("div",null,"ui-settings-row"), lbl=node(id?"label":"span",text,"ui-settings-label"), slot=node("div",null,"ui-settings-control");
+      if(id)lbl.setAttribute("for",id);
+      slot.append(control);row.append(lbl,slot);
+      return row;
+    }
+    const dialog=node("dialog",null,"work-dialog ui-dialog symbol-styles-dialog");dialog.setAttribute("aria-labelledby","symbol-styles-title");
     const heading=node("h2","Symbol styles");heading.id="symbol-styles-title";
-    const explanation=node("p","Choose the drawings used by mapped symbols across this project.");
-    dialog.append(heading,explanation);
+    const explanation=node("p","Choose the drawings used by mapped symbols across this project.","ui-settings-note");
     const groups=new Map();
     for(const d of project.library){
       if(!d.symbol)continue;
       const key=keyFor(d);if(!groups.has(key))groups.set(key,{key,def:d,count:0});groups.get(key).count++;
     }
-    function field(text,input) {
-      const label=node("label");label.append(node("span",text),input);return label;
-    }
-    const previews=node("div");previews.className="symbol-previews";
+    const previews=node("div",null,"symbol-previews");
     function redraw(){
       previews.replaceChildren();
       for(const [family,id] of [["resistor","std-r"],["capacitor","std-c"]]){
@@ -108,14 +110,22 @@ globalThis.AtriumSymbols = (() => {
         previews.append(canvas);AtriumCanvas.preview(canvas,def,"schematic");
       }
     }
-    const styles=node("div");styles.className="work-form";
+    const stylesGroup=node("section",null,"ui-settings-group");
+    stylesGroup.append(node("h3","Default drawings","ui-settings-group-title"));
     for(const [family,label] of [["resistor","Resistors"],["capacitor","Non-polar capacitors"]]){
-      styles.append(field(label,dropdown(choices[family],prefs[family],label,v=>{prefs[family]=v;redraw();})));
+      const sel=dropdown(choices[family],prefs[family],label,v=>{prefs[family]=v;redraw();});
+      sel.id="sym-style-"+family;
+      stylesGroup.append(settingRow(label,sel,sel.id));
     }
-    dialog.append(styles);
-    dialog.append(previews,node("h3","Library mappings"));
-    const search=node("input");search.type="search";search.placeholder="Find a symbol";search.setAttribute("aria-label","Find a library symbol");
-    const rows=node("div");rows.className="work-form work-list symbol-mappings";
+    stylesGroup.append(previews);
+
+    const mapGroup=node("section",null,"ui-settings-group");
+    const mapHead=node("div",null,"ui-settings-group-head");
+    const search=node("input",null,"ui-field");search.type="search";search.placeholder="Find a symbol";search.setAttribute("aria-label","Find a library symbol");
+    const searchBox=globalThis.AtriumUI?.searchField?AtriumUI.searchField(search,{cls:"symbol-search"}):search;
+    globalThis.AtriumLazy?.need?.("AtriumUIKit")?.then(K=>dialog.isConnected&&K?.adoptSearch?.(search,{label:"Find a library symbol"}))?.catch(()=>{});
+    mapHead.append(node("h3","Library mappings","ui-settings-group-title"),searchBox);
+    const rows=node("div",null,"symbol-mappings");
     function renderRows(){
       rows.replaceChildren();
       const term=search.value.trim().toLowerCase();
@@ -123,28 +133,33 @@ globalThis.AtriumSymbols = (() => {
       entries.sort((a,b)=>Number(Boolean(mapped.get(b.key)))-Number(Boolean(mapped.get(a.key)))||a.def.name.localeCompare(b.def.name));
       for(const {key,def,count} of entries){
         const name=def.name+(count>1?" ("+count+")":"");
-        rows.append(field(name,dropdown(options,mapped.get(key)||"","Mapping for "+name,v=>mapped.set(key,v))));
+        rows.append(settingRow(name,dropdown(options,mapped.get(key)||"","Mapping for "+name,v=>mapped.set(key,v))));
       }
-      if(!entries.length)rows.append(node("p",groups.size?"No library symbols match “"+search.value.trim()+"”.":"This project has no library symbols to map yet. Place a component first."));
+      if(!entries.length){
+        const empty=node("div",null,"ui-empty");
+        empty.append(node("p",groups.size?"No library symbols match “"+search.value.trim()+"”.":"This project has no library symbols to map yet. Place a component first."));
+        rows.append(empty);
+      }
     }
-    search.oninput=renderRows;renderRows();search.className="symbol-search";dialog.append(search,rows);
-    const actions=node("div");actions.className="work-actions";
-    const cancel=node("button","Cancel"),apply=node("button","Apply to project");
-    cancel.type="button";apply.type="button";apply.className="is-primary";cancel.onclick=()=>dialog.close();
-    apply.onclick=()=>{
+    search.oninput=renderRows;renderRows();
+    mapGroup.append(mapHead,rows);
+
+    const actions=node("div",null,"work-actions");
+    const mkBtn=(text,fn,cls,variant)=>globalThis.AtriumUI?.nativeButton?AtriumUI.nativeButton(text,fn,cls,null,{variant}):Object.assign(node("button",text,cls),{type:"button",onclick:fn});
+    const cancel=mkBtn("Cancel",()=>dialog.close()),apply=mkBtn("Apply to project",()=>{
       const settings={...prefs,mappings:[...mapped]};
       let report;edit(()=>{report=applyPreferences(project,settings);});
       const msg=report.changed+" symbol definition"+(report.changed===1?"":"s")+" updated.";
       info(msg);if(!report.skipped.length){dialog.close();return;}
       dialog.replaceChildren(heading,node("p",msg),node("p","These symbols kept their library drawings."));
       const ul=node("ul");for(const message of report.skipped)ul.append(node("li",message));dialog.append(ul);
-      const footer=node("div"),done=node("button","Done");footer.className="work-actions";done.type="button";done.className="is-primary";
-      done.onclick=()=>dialog.close();footer.append(done);dialog.append(footer);
+      const footer=node("div",null,"work-actions"),done=mkBtn("Done",()=>dialog.close(),"is-primary","primary");
+      footer.append(done);dialog.append(footer);
       globalThis.AtriumShell?.adoptDialog?.(dialog, {title:heading, body:ul, actions:footer});
       done.focus();
-    };
-    actions.append(cancel,apply);dialog.append(actions);document.body.append(dialog);
-    globalThis.AtriumShell?.adoptDialog?.(dialog, {title:heading, body:[explanation,styles,previews,search,rows], actions});
+    },"is-primary","primary");
+    actions.append(cancel,apply);dialog.append(heading,explanation,stylesGroup,mapGroup,actions);document.body.append(dialog);
+    globalThis.AtriumShell?.adoptDialog?.(dialog, {title:heading, body:[explanation,stylesGroup,mapGroup], actions});
     dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();redraw();
   }
   return {open,applyPreferences,preferences,keyFor};
