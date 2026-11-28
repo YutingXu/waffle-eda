@@ -196,7 +196,7 @@ async function toolbarsPage(browser) {
       return {count:AtriumPrefs.get("workbench.bars").active.schematic.length, status:document.querySelector(".prf-page [role=status]")?.textContent};
     });
     assert.equal(full.count, 24); assert.match(full.status, /at most 24/);
-    // Reset puts this kind back; Restore Defaults clears every bar and the remembered faces.
+    // Reset puts this kind back with its faces; Restore Defaults puts every kind's bar back.
     await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Reset").click());
     await settle(page);
     assert.equal(await stored(), null);
@@ -205,8 +205,35 @@ async function toolbarsPage(browser) {
     await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Restore Defaults"));
     await page.evaluate(() => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Restore Defaults").click());
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, localStorage.getItem("atrium.bar-faces")]), [null, null]);
-    assert.equal((await visible(page))[0], "select");
+    assert.equal(await page.evaluate(() => AtriumPrefs.get("workbench.bars") ?? null), null);
+    // The list removed mid-drag (its dialog closed under a lifted row): the drag ends without a move and
+    // leaves no lifted row, no drop line and no listener on the document or the window.
+    const cdp = await page.context().newCDPSession(page);
+    const listeners = async () => {
+      const out = {};
+      for (const target of ["document", "window"]) {
+        const {result} = await cdp.send("Runtime.evaluate", {expression:target});
+        for (const l of (await cdp.send("DOMDebugger.getEventListeners", {objectId:result.objectId})).listeners)
+          if (["keydown", "pointerup", "pointercancel", "lostpointercapture", "pointermove"].includes(l.type)) out[target + ":" + l.type] = (out[target + ":" + l.type] || 0) + 1;
+      }
+      return out;
+    };
+    const before = await listeners(), order = await stored();
+    const grip = await page.evaluate(() => {
+      const row = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === "Pan");
+      const h = row.querySelector(".ui-drag-handle").getBoundingClientRect(), to = row.parentElement.lastElementChild.getBoundingClientRect();
+      return {x:h.x + h.width / 2, y:h.y + h.height / 2, to:to.y + to.height - 2};
+    });
+    await page.mouse.move(grip.x, grip.y); await page.mouse.down();
+    await page.mouse.move(grip.x, grip.to, {steps:6});
+    const lifted = await page.evaluate(() => { globalThis.__list = document.querySelector(".prf-page [role=tree]"); return !!__list.querySelector(".ui-drag-lift"); });
+    await page.evaluate(() => { __list.remove(); AtriumPrefs.close(); });
+    await page.mouse.move(grip.x + 200, grip.to + 40, {steps:3}); await page.mouse.up(); await settle(page);
+    const after = await page.evaluate(() => [!!__list.querySelector(".ui-drag-lift"), !!__list.querySelector(".ui-drop-line"), !!document.querySelector(".ui-drag-lift,.ui-drop-line")]);
+    assert.equal(lifted, true, "the row is lifted while it is dragged");
+    assert.deepEqual(after, [false, false, false], "no lifted row or drop line is left");
+    assert.deepEqual(await listeners(), before, "no drag listener is left on the document or the window");
+    assert.deepEqual(await stored(), order, "a drag that did not end in a release moves nothing");
     console.log("PASS Toolbars page: add, remove, reorder by keyboard, mouse and touch, group, separator, limits, reset, restore");
   } finally { await page.close(); }
 }
@@ -460,7 +487,7 @@ async function settings(browser) {
       const cleared = [AtriumPrefs.get("workbench.bars") ?? null, localStorage.getItem("atrium.bar-faces")];
       const result = AtriumPrefs.importSettings(text);
       await new Promise(r => setTimeout(r, 100));
-      return {exported:[data.prefs["workbench.bars"], data.layout.barFaces], cleared, applied:result.applied,
+      return {exported:[data.prefs["workbench.bars"], JSON.parse(data.storage["atrium.bar-faces"])], cleared, applied:result.applied,
         back:[AtriumPrefs.get("workbench.bars"), JSON.parse(localStorage.getItem("atrium.bar-faces"))], face:document.querySelector("#tools > :first-child").dataset.action};
     });
     assert.deepEqual(r.exported, [{version:1, active:{pcb:["select", "|", {face:"route", more:["route-diffpair", "via"]}, "unknown.cmd"]}}, {schematic:{select:"pan"}}]);
@@ -628,7 +655,7 @@ async function facesFollowSettings(browser) {
     // An import that changes only the faces (no preference, no key map in the file).
     const imported = await page.evaluate(async () => {
       const P = await AtriumLazy.need("AtriumPrefs"), data = JSON.parse(P.exportSettings());
-      data.layout.barFaces = {schematic:{select:"pan"}}; delete data.keymap; delete data.theme;
+      data.storage["atrium.bar-faces"] = JSON.stringify({schematic:{select:"pan"}}); delete data.keymap; delete data.theme;
       P.importSettings(JSON.stringify(data));
       await new Promise(r => setTimeout(r, 100));
       return document.querySelector("#tools > :first-child").dataset.action;
@@ -640,7 +667,7 @@ async function facesFollowSettings(browser) {
   try {
     const imported = await fresh.evaluate(async () => {
       const loaded = !!globalThis.AtriumBars, P = await AtriumLazy.need("AtriumPrefs"), data = JSON.parse(P.exportSettings());
-      data.layout.barFaces = {schematic:{select:"pan"}};
+      data.storage["atrium.bar-faces"] = JSON.stringify({schematic:{select:"pan"}}); delete data.keymap; delete data.theme;
       P.importSettings(JSON.stringify(data));
       for (let i = 0; i < 40 && document.querySelector("#tools > :first-child").dataset.action !== "pan"; i++) await new Promise(r => setTimeout(r, 50));
       return [loaded, document.querySelector("#tools > :first-child").dataset.action];

@@ -10,7 +10,7 @@
 //       value draws the default. Settings export, import and Restore Defaults carry it as any preference.
 //       "seen":{<kind>:[id…]} lists the extension buttons a customised bar has already met: a new one is
 //       added once at the end, and one the user removed stays removed.
-//   "atrium.bar-faces" (localStorage, view state beside the dock's collapsed panels, exported with them)
+//   "atrium.bar-faces" (localStorage; exported, imported and reset with the tools' settings, prefs-storage.js)
 //       {<kind>:{<slot>:face}}: the last flyout choice per button (sticky flyouts). A face is a command
 //       id, or {id, label, icon, group} for an entry a module provides (the notebook's Widgets).
 //
@@ -24,8 +24,7 @@ globalThis.AtriumBars = (() => {
     "bars.more_tools": "More tools",
     "bars.customise": "Customise Active Bar…",
     "bars.power_port": "{net} power port",
-    "bars.unavailable": "{name} is not available here.",
-    "bars.toolbars": "Toolbars"
+    "bars.unavailable": "{name} is not available here."
   }) || ((k, p) => k);
   const object = v => !!v && typeof v === "object" && !Array.isArray(v);
   const isId = v => typeof v === "string" && v !== SEP && /^[^\s"'<>`\\]{1,160}$/.test(v);
@@ -521,11 +520,8 @@ globalThis.AtriumBars = (() => {
     const prefs = P => P?.on?.("", () => later());
     if (G.AtriumPrefs) prefs(G.AtriumPrefs); else G.AtriumLazy?.need?.("AtriumPrefs").then(prefs, () => {});
     G.addEventListener?.("storage", e => { if (e.key === FACES) render(); });
-    G.AtriumLazy?.register?.("AtriumToolbarsPage", {scripts:["editor/toolbars-page.js"], deps:["AtriumUIKit"]});
-    const page = P => P?.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, keywords:"toolbars active bar customise customize buttons tools flyout overflow macros",
-      resetKeys:[PREF], reset:clearFaces,
-      render(c, api) { G.AtriumLazy.appendOnLoad("AtriumToolbarsPage", c, (ui, into) => ui.render(into, api), m => api.el && c.append(api.el("p", "prf-note", m))); }});
-    if (G.AtriumPrefs) page(G.AtriumPrefs); else G.AtriumLazy?.need?.("AtriumPrefs").then(page, () => {});
+    // View › Customise Active Bar… (a built-in command; lazy.js loads this module for it).
+    G.AtriumNavCommon?.ready?.(h => h.registerAction?.("customise-active-bar", customise));
     pairIcons();
     queueMicrotask(fit);
   }

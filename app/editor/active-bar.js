@@ -40,8 +40,15 @@ globalThis.AtriumActiveBar = (() => {
     const bar = D.getElementById("tools");
     if (!bar) return;
     titles(); bars();
-    // A settings import changes the key map and may bring flyout faces (written a moment later).
-    G.AtriumKeymap?.onChange?.(() => { titles(); queueMicrotask(() => bars()); });
+    G.AtriumKeymap?.onChange?.(titles);
+    // Preferences › Toolbars, listed from the start (its code and the bar's load when it opens). A settings
+    // import or Reset all that changes the bar or its faces redraws it, also before the bar code loads.
+    const t = G.AtriumI18n?.define?.({"bars.toolbars": "Toolbars"}) || (() => "Toolbars");
+    G.AtriumLazy.need("AtriumPrefs").then(P => {
+      P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, keywords:"toolbars active bar customise customize buttons tools flyout overflow macros",
+        resetKeys:["workbench.bars"], render(c, api) { G.AtriumLazy.appendOnLoad("AtriumToolbarsPage", c, (ui, into) => ui.render(into, api), m => c.append(api.el("p", "prf-note", m))); }});
+      for (const key of ["workbench.bars", "atrium.bar-faces"]) P.on?.(key, () => queueMicrotask(() => bars()));
+    }, () => {});
     new MutationObserver(() => { titles(); bars(); }).observe(D.body, {attributes:true, attributeFilter:["data-kind"]});
     new ResizeObserver(() => { if (bar.scrollWidth > bar.clientWidth + 1) bars(true); }).observe(bar);
     // Every flyout owner opens the same way: a markup tool, a user's group, More tools.

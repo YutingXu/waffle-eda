@@ -58,7 +58,7 @@ The Mac interface uses the same modifier symbols as System Settings. For example
 
 ## Everything at once
 
-**Preferences → General → Settings sync** offers **Export all settings…** and **Import all settings…**. The bundle includes preferences (among them the customised Active Bars, `workbench.bars`), theme, key map and panel layout (among them the remembered Active Bar flyout choices, `atrium.bar-faces`). Waffle filters recognised secret fields. Review the export for private settings or paths before sharing it.
+**Preferences → General → Settings sync** offers **Export all settings…** and **Import all settings…**. The bundle includes preferences (among them the customised Active Bars, `workbench.bars`), theme, key map, panel layout and the tools' own settings (among them the remembered Active Bar flyout choices, `atrium.bar-faces`). Waffle filters recognised secret fields. Review the export for private settings or paths before sharing it.
 
 ## Further customisation
 

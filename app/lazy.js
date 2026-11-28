@@ -40,6 +40,7 @@ globalThis.AtriumLazy = (() => {
     AtriumWireEdit: {scripts: ["schematic/wire-edit.js"]}, AtriumSchCurves: {scripts: ["schematic/sch-curves.js"]},
     AtriumCanvasInput: {scripts: ["canvas/canvas-input.js"], deps:["AtriumWireEdit"]},
     AtriumActiveBarMenu: {scripts: ["editor/active-bar-menu.js", "editor/bars.js"]},
+    AtriumToolbarsPage: {scripts: ["editor/toolbars-page.js"], deps: ["AtriumUIKit", "AtriumActiveBarMenu"]},
     AtriumNavigator: {scripts: ["editor/navigator.js"]},
     AtriumProjectTree: {scripts: ["project/project-tree.js"], deps:["AtriumSpatialMotion"]},
     AtriumProjectConnections: {scripts: ["project/project-connections.js"], css: ["project/project-connections.css"]},
@@ -367,6 +368,7 @@ globalThis.AtriumLazy = (() => {
   let registeringBuiltins = true;
   const on = (names, ...actions) => { builtinEntries.add(names); for (const a of actions) ACTIONS[a] = names; };
   on(["AtriumAbout"], "about", "licenses");
+  on(["AtriumActiveBarMenu"], "customise-active-bar");
   on(["AtriumCrossProbe"], "cross-probe", "cross-select", "context-menu");
   on(["AtriumNetsPanel"], "net-colours", "nets-panel");
   on({schematic:["AtriumWireEdit"]}, "junction", "split-wire");
