@@ -507,6 +507,8 @@ globalThis.AtriumPCBPours=(()=>{
   const runRecord=run=>({id:run.id,key:run.key,bytes:run.bytes,n:run.n,h1:run.h1,h2:run.h2,at:run.at,arcs:run.arcs});
   const copperRuns=c=>c.runs;
   const copperBytes=c=>c?c.size:0;
+  // Each run of copper c with its size in bytes: visit(run, bytes) (the undo store counts each run once).
+  const copperRunSizes=(c,visit)=>{if(c)for(const r of c.runs)visit(r,r.size);};
   // The bytes of a's runs that b (a copper, or a list of them) does not hold: what an Undo record keeps
   // alive when b replaces a.
   function copperDelta(a,b){
@@ -1083,7 +1085,7 @@ globalThis.AtriumPCBPours=(()=>{
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
   const api={read,signalScope,signature,signatureSteps,matchesSignature,storeSignature,contours,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,cached,view,viewDamage,
-    copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runRecord,copperRuns,copperArcs,copperBytes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
+    copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.AtriumPCBPours;

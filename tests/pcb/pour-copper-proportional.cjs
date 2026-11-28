@@ -315,6 +315,34 @@ await test("the journal certifies only committed boards it covers", async () => 
     assert.ok(PP.inspectCopper(doc, defs, {project: ed.project}).stale.length > 0, "a drag preview: a pour the via reaches is not reported current");
   } finally { globalThis.AtriumNavHost = host; }
 });
+// (i) The Undo budget counts the copper every retained record holds (Undo, Redo, alternate branches),
+// each run once, whether or not the live board still holds it: a 6 MB island an Undo took off the
+// board, kept by Redo and then by an alternate branch, is over a 4 MB budget, so the branch is dropped
+// at the next edit (as when the data was text).
+await test("the Undo budget counts copper held by redo and alternate branches", async () => {
+  if (!engine) return;
+  const pref = globalThis.AtriumPref;
+  globalThis.AtriumPref = {get: (k, d) => k === "history.undoBudgetMB" ? 4 : d, set() {}, on() {}};
+  try {
+    const p = A.project("Budget"), d = {id: "budget-board", kind: "pcb", items: [], outline: [[0, 0], [100, 0], [100, 100], [0, 100]], pcbDrawing: {pours: [], annotations: {}}};
+    p.documents = [d];
+    const ed = editor(p), doc = () => ed.project.documents[0];
+    // About 6 MB of rings: 1,500 rings of 250 vertices.
+    const rings = Array.from({length: 1500}, (_, k) => Array.from({length: 250}, (_, n) => { const t = 2 * Math.PI * n / 250; return [k % 40 * 2.4 + 1 + Math.cos(t), Math.floor(k / 40) * 2.4 + 1 + Math.sin(t)]; }));
+    const big = C.regionLike(null, rings, "Top", "GND", {polygon: "budget", links: []}), size = C.copperBytes(C.copperOf(big));
+    assert.ok(size > 5.5e6, "a large island: " + size);
+    ed.edit(() => { doc().pcbDrawing.pours.push(big); });
+    U.sync(ed.project);
+    assert.ok(ed.go(-1), "Undo takes the island off the board");
+    U.sync(ed.project);
+    assert.equal(doc().pcbDrawing.pours.length, 0);
+    assert.ok(U.stats().bytes >= size, "Redo still holds the island's copper: " + U.stats().bytes + " of " + size);
+    // A new edit turns the Redo into an alternate branch; the budget drops it.
+    ed.edit(() => { doc().items.push({id: "budget-t", kind: "track", layer: "Top", net: "A", width: .2, points: [[1, 1], [2, 2]]}); }, {doc: doc(), items: []});
+    U.sync(ed.project);
+    assert.equal(U.stats().branches, 0, "the alternate branch holding the island is dropped over the budget: " + JSON.stringify(U.stats()));
+  } finally { globalThis.AtriumPref = pref; U.reset(); }
+});
 // (f) One copper per content: a region made again from the same rings, or rebuilt from its runs as the
 // live worker sends it, holds the copper object the first one holds, so what is cached by copper (the
 // copper digest, tables, paths) is found again; other rings give another copper.

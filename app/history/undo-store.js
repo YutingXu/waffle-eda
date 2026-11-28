@@ -55,9 +55,10 @@ globalThis.AtriumUndoStore = (() => {
   // shares the strings with the live region instead of copying them into JSON. A record that keeps
   // an old region counts its data (data) against the budget.
   // A region the pour engine holds as runs shares its copper (AtriumPCBPours.copperOf: runs shared by
-  // every version of the island) in place of its data text, which is never joined here: a record that
-  // replaces a region counts only the runs the old version has and the new one does not
-  // (copperDelta), so a run is counted once however many versions of the region hold it.
+  // every version of the island) in place of its data text, which is never joined here. The budget
+  // counts the distinct runs every retained record holds (Undo, Redo, alternate branches), each once,
+  // whether or not the live board still holds them (copperHeld; the engine names the runs and their
+  // sizes, copperRunSizes); a record itself counts only its fields.
   const P = () => G.AtriumPCBPours;
   // The fields the engine says e's copper holds (heldFields, asked once per object; null for any
   // other object) read as that copper; every other field as it is.
@@ -78,7 +79,38 @@ globalThis.AtriumUndoStore = (() => {
   // A field back on an object: a shared copper through the pour engine (the region holds it again).
   const setField = (o, k, x) => { if (P()?.isCopper?.(x)) P().withCopper(o, x, k); else o[k] = x; };
   const fromShallow = v => { const o = {}; for (let i = 0; i < v.sh.length; i += 2) setField(o, v.sh[i], v.sh[i + 1]); return o; };
-  const held = v => v && v.sh ? 64 + v.data + (P()?.copperBytes?.(copperIn(v)) || 0) : size(v);
+  const held = v => v && v.sh ? 64 + v.data : size(v);
+  // The coppers a record holds (its before and after values, or the elements it removes and inserts).
+  const recordCoppers = new WeakMap();
+  function coppersOf(r) {
+    let l = recordCoppers.get(r);
+    if (l) return l;
+    l = [];
+    if (r.t === "e") { const {before, after} = valuesOf(r); for (const v of [before, after]) { const c = copperIn(v); if (c) l.push(c); } }
+    else if (r.t === "s") for (const ops of [r.removed, r.inserted]) for (const op of ops) { const c = copperIn(op[2]); if (c) l.push(c); }
+    recordCoppers.set(r, l);
+    return l;
+  }
+  // The copper the retained records hold: {bytes, drop(recs)}, bytes the size of the distinct runs of
+  // every record of the log, the Redo states and the alternate branches; drop(recs) takes records that
+  // are no longer retained out (each run counted while any record left holds it).
+  function copperHeld() {
+    const E = P(), refs = new Map();
+    let bytes = 0;
+    const each = (recs, d) => {
+      if (!E?.copperRunSizes) return;
+      for (const r of recs || []) for (const c of coppersOf(r)) E.copperRunSizes(c, (run, n) => {
+        const k = (refs.get(run) || 0) + d;
+        if (k > 0) refs.set(run, k); else refs.delete(run);
+        if (d > 0 && k === 1) bytes += n; else if (d < 0 && k === 0) bytes -= n;
+      });
+    };
+    each(log, 1);
+    if (F) for (const f of F) each(f.recs, 1);
+    for (const br of branches) each(branchRecs(br), 1);
+    return {get bytes() { return bytes; }, drop: recs => each(recs, -1)};
+  }
+  const branchRecs = br => [...(br.ancestry || []), ...br.trees.flatMap(t => t.recs || [])];
   const budget = () => Math.max(4, +(G.AtriumPref?.get?.("history.undoBudgetMB", 64)) || 64) * 1048576;
   const listeners = new Set(), libraryListeners = new Set(), authoredListeners = new Set();
   const emit = () => { for (const f of listeners) try { f(); } catch (e) { G.console?.error?.(e); } };
@@ -738,18 +770,16 @@ globalThis.AtriumUndoStore = (() => {
       const {before,after}=valuesOf(r);
       const cb = copperIn(before), ca = copperIn(after);
       w+= r.cellOffset!==undefined ? 160+144*cellHeight(after.cells)+8*CELL_CHUNK :
-        cb || ca ? 128 + before.data + after.data + P().copperDelta(cb, ca) : held(before)+held(after);
+        cb || ca ? 128 + before.data + after.data : held(before)+held(after);
       w+=r.tableEdit?size(r.tableEdit.before)+size(r.tableEdit.after):0;
       const stretch = wireEdits.get(r);
       if (stretch) w += stretchSize(stretch[0]) + stretchSize(stretch[1]);
     }
     else if (r.t === "k") w += size(r.before) + size(r.after);
     else if (r.t === "s") {
-      // A refill splices the new version of an island in for the old: only the old version's runs the
-      // new ones do not hold count, as for a replaced region.
-      const added = r.inserted.map(op => copperIn(op[2])).filter(Boolean);
-      for (const op of r.removed) { const c = copperIn(op[2]); w += 24 + (c ? 64 + op[2].data + P().copperDelta(c, added) : held(op[2])) + stretchSize(wireSplices.get(op)); }
-      for (const op of r.inserted) { const c = copperIn(op[2]); w += 24 + (c ? 64 + op[2].data : held(op[2])) + stretchSize(wireSplices.get(op)); }
+      // A refill splices the new version of an island in for the old: its fields count here, its copper
+      // with every other record's (copperHeld).
+      for (const op of [...r.removed, ...r.inserted]) w += 24 + held(op[2]) + stretchSize(wireSplices.get(op));
     }
     else w += r.before.bytes;
     return r.w = w;
@@ -1255,25 +1285,29 @@ globalThis.AtriumUndoStore = (() => {
     return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? nodeHash(root) : null};
   }
   const recsBytes = recs => recs.reduce((a, r) => a + weigh(r), 0);
-  function bytes() {
+  // Records' own bytes (copper apart).
+  function recordBytes() {
     let b = shadowBytes + logBytes;
     if (F) for (const f of F) if (f.recs) b += f.bytes ??= recsBytes(f.recs);
     for (const br of branches) b += br.bytes;
     return b;
   }
+  const bytes = () => recordBytes() + copperHeld().bytes;
   function trim(history) {
     while (history.length > MAX_STEPS) history.shift();
-    const max = budget();
-    while (bytes() > max && branches.length) branches.shift();
-    while (bytes() > max && history.length > 1) { history.shift(); dropBefore(history[0].pos); }
-    dropBefore(history.length ? history[0].pos : end());
+    const max = budget(), copper = copperHeld(), over = () => recordBytes() + copper.bytes > max;
+    while (over() && branches.length) copper.drop(branchRecs(branches.shift()));
+    while (over() && history.length > 1) { history.shift(); dropBefore(history[0].pos, copper); }
+    dropBefore(history.length ? history[0].pos : end(), copper);
   }
-  function dropBefore(pos) {
+  // copper (optional): a copperHeld() account the dropped records leave.
+  function dropBefore(pos, copper) {
     if (!(pos > base)) return;
     const k = Math.min(log.length, pos - base);
     for (let i = 0; i < k; i++) logBytes -= weigh(log[i]);
+    copper?.drop(log.slice(0, k));
     log.splice(0, k); base += k;
-    for (let i = branches.length - 1; i >= 0; i--) if (branches[i].anchor < base) branches.splice(i, 1);
+    for (let i = branches.length - 1; i >= 0; i--) if (branches[i].anchor < base) copper?.drop(branchRecs(branches.splice(i, 1)[0]));
   }
   // Redo states an edit is about to discard become an alternate branch (oldest first, tip last).
   function fork(future, keep) {
