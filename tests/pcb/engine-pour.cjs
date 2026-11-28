@@ -190,6 +190,9 @@ for (const bad of [{...ok, K: 3}, {...ok, shapes: [{...ok.shapes[0], cls: 9}]}, 
   {...ok, minArea: NaN}]) assert.equal(engine.pourSolve(bad), null);
 // The hook: PourCore().solve uses the module when it is there and the JS core otherwise.
 assert.deepEqual(clean(core.solve(ok)), clean(withEngine(false, () => core.solve(ok))));
+const packed = core.pack(ok).task;
+assert.deepEqual(clean(core.solve(packed)), clean(engine.pourSolve(ok)));
+assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engine.pourSolve(ok)));
 
 // Independent groups share the rounding decision and reassemble in source order.
 // Repeated vertices exercise large-input dispatch without needing a large fixture.
@@ -218,6 +221,32 @@ assert.deepEqual(clean(core.solve(ok)), clean(withEngine(false, () => core.solve
   assert.ok(forced,"a crossing in one group forces the same snap in the other two");
   assert.deepEqual(clean(work.value),clean(expected),"packed workers retain the global trace, tags, links and counts");
   assert.deepEqual(clean(core.solve(task)),clean(expected),"the synchronous path makes the same decision");
+
+  // The live tile keeps independent boundaries through successive edits. An
+  // external winding, a new crossing or a change of source order must still
+  // give exactly the same rings, tags, anchor links and stats as a fresh solve.
+  const outline = {...shapes[1],ring:boundary.slice(-2048)};
+  const [obstacle,,a,b,c] = shapes;
+  const before = [obstacle,outline,a,b,c];
+  let previous = new WeakMap();
+  function edit(shapes,options={}) {
+    const t = {...task,shapes,...options}, cache = {previous,next:new WeakMap()};
+    const calls = engine.stats.calls, result = core.solve(t,cache), used = engine.stats.calls-calls;
+    previous = cache.next;
+    assert.deepEqual(clean(result),clean(engine.pourSolve(t)));
+    return used;
+  }
+  const first = edit(before);
+  assert.ok(edit(before)<first,"an unchanged group reuses its native boundary");
+  edit([c,b,a,outline,obstacle]);
+  const join = ring(2,[10700,10000,140000,135000,139900,135100,10600,10100]);
+  edit([outline,obstacle,join,a,b,c]);
+  edit([outline,obstacle,a]);
+  const surround = ring(2,[9700,9700,11500,9700,11500,11300,9700,11300]);
+  edit([outline,obstacle,a,surround]);
+  edit([outline,obstacle,a,surround],{hasBoard:true});
+  edit([outline,obstacle,a,surround],{hasBoard:true,K:7});
+  edit([outline,obstacle,a],{anchors:[obstacle.ring],removeDead:true});
 }
 
 // ---------------------------------------------------------------- 2. boards

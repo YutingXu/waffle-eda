@@ -43,9 +43,9 @@
 globalThis.AtriumPourPreview=(()=>{
   function PourPreview(){
     const now=()=>globalThis.performance?.now?.()??Date.now();
-    function boxOf(r){
+    function boxOf(r,from=0,end=r.length){
       let a=Infinity,b=Infinity,c=-Infinity,d=-Infinity;
-      for(let i=0;i<r.length;i+=2){const x=r[i],y=r[i+1];if(x<a)a=x;if(x>c)c=x;if(y<b)b=y;if(y>d)d=y;}
+      for(let i=from;i<end;i+=2){const x=r[i],y=r[i+1];if(x<a)a=x;if(x>c)c=x;if(y<b)b=y;if(y>d)d=y;}
       return [a,b,c,d];
     }
     function area2(r){
@@ -162,9 +162,26 @@ globalThis.AtriumPourPreview=(()=>{
       }
       return q.length>=6?q:null;
     }
+    // The rasterizer only reads coordinates. Walk the transferred spans in
+    // place so a whole-board preview needs no per-ring objects or copied points.
+    function eachShape(task,visit){
+      if(task.packed){
+        const {head,data}=task;let at=0;
+        for(let i=0;i<task.nShapes;i++){
+          const h=4*i,end=at+head[h+2];visit(data,at,end,head[h],head[h+1],i);
+          at=end+Math.max(0,head[h+3]);
+        }
+        return;
+      }
+      task.shapes.forEach((s,i)=>visit(s.ring,0,s.ring.length,s.cls,s.sign,i));
+    }
     function outlineBox(task){
       let box=null;
-      for(const s of task.shapes)if(s.cls===0){const b=boxOf(s.ring);box=box?[Math.min(box[0],b[0]),Math.min(box[1],b[1]),Math.max(box[2],b[2]),Math.max(box[3],b[3])]:b;}
+      eachShape(task,(r,from,end,cls)=>{
+        if(cls!==0)return;
+        const b=boxOf(r,from,end);
+        box=box?[Math.min(box[0],b[0]),Math.min(box[1],b[1]),Math.max(box[2],b[2]),Math.max(box[3],b[3])]:b;
+      });
       return box;
     }
     // Default reduction for a pixel of `pixel` frame units: the deviation stays
@@ -239,24 +256,25 @@ globalThis.AtriumPourPreview=(()=>{
     function rasterise(task,inside,X0,Y0,p,W,H){
       const K=task.K,M=2*K,img=new Uint8Array(W*H),cnt=new Int32Array(H+2),X1=X0+W*p,Y1=Y0+H*p;
       // Rings wholly right of, above or below the grid cross no row left of a pixel centre.
-      const live=[];
-      for(const s of task.shapes){const b=boxOf(s.ring);if(b[0]<X1&&b[1]<Y1&&b[3]>Y0)live.push(s);}
+      const live=new Uint8Array(task.packed?task.nShapes:task.shapes.length);
       // Rows whose centre line an edge crosses: centres in [min y, max y).
-      for(const s of live){
-        const r=s.ring,n=r.length>>1;
-        for(let i=0,j=n-1;i<n;j=i++){
-          const ya=r[2*j+1],yb=r[2*i+1];if(ya===yb)continue;
+      eachShape(task,(r,from,end,cls,sign,k)=>{
+        const b=boxOf(r,from,end);if(!(b[0]<X1&&b[1]<Y1&&b[3]>Y0))return;
+        live[k]=1;
+        for(let i=from,j=end-2;i<end;j=i,i+=2){
+          const ya=r[j+1],yb=r[i+1];if(ya===yb)continue;
           const lo=Math.max(0,Math.ceil(((ya<yb?ya:yb)-Y0)/p-.5)),hi=Math.min(H-1,Math.ceil(((ya<yb?yb:ya)-Y0)/p-.5)-1);
           if(lo<=hi){cnt[lo+1]++;cnt[hi+2]--;}
         }
-      }
+      });
       let liveEdges=0,maxRow=0;
       for(let y=0;y<H;y++){liveEdges+=cnt[y+1];maxRow=Math.max(maxRow,liveEdges);cnt[y+1]=cnt[y]+liveEdges;}
       const Keys=(W+1)*M<=0x100000000?Uint32Array:Float64Array,keys=new Keys(cnt[H]),fill=cnt.slice(0,H);
-      for(const s of live){
-        const r=s.ring,n=r.length>>1,cls2=s.cls*2,sign=s.sign;
-        for(let i=0,j=n-1;i<n;j=i++){
-          const xa=r[2*j],ya=r[2*j+1],xb=r[2*i],yb=r[2*i+1];if(ya===yb)continue;
+      eachShape(task,(r,from,end,cls,sign,k)=>{
+        if(!live[k])return;
+        const cls2=cls*2;
+        for(let i=from,j=end-2;i<end;j=i,i+=2){
+          const xa=r[j],ya=r[j+1],xb=r[i],yb=r[i+1];if(ya===yb)continue;
           const lo=Math.max(0,Math.ceil(((ya<yb?ya:yb)-Y0)/p-.5)),hi=Math.min(H-1,Math.ceil(((ya<yb?yb:ya)-Y0)/p-.5)-1);
           if(lo>hi)continue;
           // Winding seen from the left: a downward edge of a +1 ring adds 1.
@@ -269,7 +287,7 @@ globalThis.AtriumPourPreview=(()=>{
             keys[fill[y]++]=col*M+code;
           }
         }
-      }
+      });
       const w=new Int32Array(K),head=new Int32Array(W+1),next=new Int32Array(maxRow);
       for(let y=0;y<H;y++){
         const a=cnt[y],b=cnt[y+1];if(a===b)continue;
@@ -385,12 +403,16 @@ globalThis.AtriumPourPreview=(()=>{
         if(a>0)c.outer=t.ring;else c.holes.push(t.ring);
       }
       // Anchors link the components their vertices (or centre) land in.
-      task.anchors.forEach((a,k)=>{
+      let at=task.packed?task.data.length:0;
+      if(task.packed)for(let k=4*task.nShapes;k<task.head.length;k++)at-=task.head[k];
+      for(let k=0;k<(task.packed?task.nAnchors:task.anchors.length);k++){
+        const end=task.packed?at+task.head[4*task.nShapes+k]:0;
+        const a=task.packed?task.data.subarray(at,end):task.anchors[k];at=end;
         const seen=new Set(),n=a.length>>1;let cx=0,cy=0;
         const hit=(x,y)=>{const i=Math.floor((x-X0)/px),j=Math.floor((y-Y0)/px);if(i<0||j<0||i>=W||j>=H)return;const l=lab.at(i,j);if(l>=0&&!seen.has(l)){seen.add(l);comp.get(l).links.push(k);}};
         for(let i=0;i<n;i++){hit(a[2*i],a[2*i+1]);cx+=a[2*i];cy+=a[2*i+1];}
         if(n)hit(cx/n,cy/n);
-      });
+      }
       const islands=[];let verts=0,dead=0;
       const pack=r=>{const ring=toFrame(smoothRing(r,smooth));verts+=ring.length>>1;return {ring,tags:new Int32Array(ring.length>>1).fill(-1)};};
       for(const c of comp.values()){
@@ -410,7 +432,7 @@ globalThis.AtriumPourPreview=(()=>{
     // raster: view [x0, y0, x1, y1] (frame units) limits the work to the visible part,
     // smooth (pixels, default 0.5) straightens the pixel staircase;
     // reduce: tolPx / gridPx / dropPx (fractions of a pixel) or tol / grid / drop, clip, centre.
-    function solve(task,opts={}){return opts.method==="reduce"?solveReduced(task,opts):solveRaster(task,opts);}
+    function solve(task,opts={}){return opts.method==="reduce"?solveReduced(task.packed?coreOf(opts).unpack(task):task,opts):solveRaster(task,opts);}
     // Guidance: is a raster preview worth showing before the exact solve? Cost
     // model fitted on the dense board (25.6k objects, ten pours; Chrome and JSC):
     // exact ~0.5 us per input vertex with the WebAssembly core (~1.2 us in JS);

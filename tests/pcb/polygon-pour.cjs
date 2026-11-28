@@ -34,6 +34,21 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   for(const options of [{},{keyed:true,frame:{ox:15,oy:10,S:100000,extent:160}}])
     assert.deepEqual(shapes(board([p,invalid]),options),shapes(board([p]),options),"a non-finite cutout cannot turn into copper geometry at zero");
 }
+{
+  // The outline alone fits the finest frame. A cutout that overlaps the pour
+  // can extend well beyond it, even far enough to require a larger clearance margin.
+  const p=PP.make(rect(0,0,30,20),{id:"plane",layer:"Top",removeDeadCopper:false});
+  for(const reach of [180,500]){
+    const cutout=PP.make(rect(5,5,reach,10),{id:"void",layer:"Top",cutout:true});
+    const doc=board([p,cutout,via(3,3,"SIG")]);
+    const prepare=opts=>PP._internal.prepare(doc,new Map(),p,opts);
+    const eager=prepare({clearance:.2}),deferred=prepare({clearanceFor:()=>.2});
+    assert.ok(eager.S<100000);
+    assert.equal(eager.S,deferred.S);
+    assert.deepEqual(eager.task,deferred.task,"all rings use the final verified scale");
+    assert.deepEqual(eager.arcs,deferred.arcs);
+  }
+}
 
 // 1. simple full-board pour, one anchor
 {
