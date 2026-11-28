@@ -16,6 +16,13 @@ require("../pcb/dense-board.js");
 const A = Atrium, ECO = AtriumECO, SC = AtriumSaveCache, PP = AtriumPolygonPour, C = AtriumPCBPours;
 const arg = n => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : null; };
 
+// Structured clone as IndexedDB does it: typed arrays survive (the JavaScriptCore test shim's
+// structuredClone goes through JSON, which would not keep them).
+const clone = (() => {
+  try { if (structuredClone(new Uint8Array(1)) instanceof Uint8Array) return structuredClone; } catch { /* below */ }
+  const deep = v => ArrayBuffer.isView(v) ? v.slice() : Array.isArray(v) ? v.map(deep) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v;
+  return deep;
+})();
 // An IndexedDB with structured clone (typed arrays survive), counting what each write puts.
 function fakeIDB(seed) {
   const data = seed || new Map(), f = {data, bytes: 0};
@@ -28,14 +35,20 @@ function fakeIDB(seed) {
       t.abort = () => {};
       t.objectStore = n => {
         const st = data.get(n), req = fn => { const r = {}; ops.push(() => { r.result = fn(); r.onsuccess?.(); }); return r; };
-        return {put(v) { if (n === "data") f.bytes += size(v); return req(() => { st.set(v[st.keyPath], structuredClone(v)); }); },
-          get: k => req(() => structuredClone(st.get(k))), getAll: () => req(() => [...st.values()].map(x => structuredClone(x))), getAllKeys: () => req(() => [...st.keys()]), delete: k => req(() => { st.delete(k); })};
+        return {put(v) { if (n === "data") f.bytes += size(v); return req(() => { st.set(v[st.keyPath], clone(v)); }); },
+          get: k => req(() => clone(st.get(k))), getAll: () => req(() => [...st.values()].map(x => clone(x))), getAllKeys: () => req(() => [...st.keys()]), delete: k => req(() => { st.delete(k); })};
       };
       later(() => later(() => { for (const op of ops) op(); t.oncomplete?.(); }));
       return t;
     }};
   f.open = () => { const r = {}; later(() => { r.result = db; if (!data.size) r.onupgradeneeded?.(); r.onsuccess?.(); }); return r; };
   return f;
+}
+// Two texts equal, or the first difference with its neighbourhood.
+function sameText(a, b, label) {
+  if (a === b) return;
+  let i = 0; while (i < a?.length && a[i] === b[i]) i++;
+  assert.fail(label + ": lengths " + a?.length + " / " + b.length + ", first difference at " + i + ": " + JSON.stringify(a?.slice(i - 60, i + 60)) + " / " + JSON.stringify(b.slice(i - 60, i + 60)));
 }
 function lsFake() { const m = new Map(); return {getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k)}; }
 function board() {
@@ -90,7 +103,7 @@ async function drafts(idb, p) {
   const second = await save();
   const island = Math.max(...d.pcbDrawing.pours.map(r => C.dataLength(r)));
   assert.ok(second.bytes < island / 4, "an edit writes far less than the island: " + second.bytes + " of " + island);
-  assert.equal((await Au.read(second.m.id)).text, ECO.serialize(p), "the draft reads back as the project's text");
+  sameText((await Au.read(second.m.id)).text, ECO.serialize(p), "the draft reads back as the project's text");
   // The first draft still reads (its runs are kept while it refers to them) and restores.
   const text1 = (await Au.read(first.m.id)).text;
   assert.ok(text1.length > 0 && text1 !== ECO.serialize(p));

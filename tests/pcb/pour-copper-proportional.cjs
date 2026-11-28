@@ -28,6 +28,13 @@ const A = Atrium, U = AtriumUndoStore, PP = AtriumPolygonPour, C = AtriumPCBPour
 const quick = process.argv.includes("--quick"), digestAt = process.argv.indexOf("--digest"), digestFile = digestAt > 0 ? process.argv[digestAt + 1] : null;
 const engine = typeof C.table === "function";   // the base branch has no runs: (c) is skipped there
 let passed = 0;
+// Structured clone as a worker message does it: typed arrays survive (the JavaScriptCore test shim's
+// structuredClone goes through JSON, which would not keep them).
+const cloned = (() => {
+  try { if (structuredClone(new Uint8Array(1)) instanceof Uint8Array) return structuredClone; } catch { /* below */ }
+  const deep = v => ArrayBuffer.isView(v) ? v.slice() : Array.isArray(v) ? v.map(deep) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v;
+  return deep;
+})();
 const test = async (name, fn) => { await fn(); passed++; console.log("ok - " + name); };
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const pick = (r, list) => list[Math.floor(r() * list.length)];
@@ -182,15 +189,15 @@ function checkStep(label, ed, before, step, kind) {
     const copper = C.copperOf(r);
     if (copper) {
       const lookup = C.runLookup(before), keys = copper.runs.map(x => x.id);
-      const sent = new Map(copper.runs.filter(x => !lookup(x.id)).map(x => [x.id, structuredClone(C.runRecord(x))]));
-      const back = C.fromRuns(structuredClone(C.fieldsOf(r)), keys, sent, C.runLookup(before));
+      const sent = new Map(copper.runs.filter(x => !lookup(x.id)).map(x => [x.id, cloned(C.runRecord(x))]));
+      const back = C.fromRuns(cloned(C.fieldsOf(r)), keys, sent, C.runLookup(before));
       assert.ok(back && regionJSON(back) === regionJSON(r) && C.sameData(back, r), "a region rebuilt from runs");
       assert.ok(sameRings(C.contours(back), cold), "contours of a region rebuilt from runs");
       assert.equal(C.dataLength(r), r.data.length, "data length without the text");
       stats.transfers++; stats.sentRuns += sent.size; stats.allRuns += keys.length;
       // The same from regions held as text (a worker mirror just after open): their runs are named alike.
       const texts = before.map(x => ({...x})), textLookup = C.runLookup(texts);
-      const viaText = C.fromRuns(structuredClone(C.fieldsOf(r)), keys, new Map(copper.runs.filter(x => !textLookup(x.id)).map(x => [x.id, structuredClone(C.runRecord(x))])), C.runLookup(texts));
+      const viaText = C.fromRuns(cloned(C.fieldsOf(r)), keys, new Map(copper.runs.filter(x => !textLookup(x.id)).map(x => [x.id, cloned(C.runRecord(x))])), C.runLookup(texts));
       assert.ok(viaText && regionJSON(viaText) === regionJSON(r), "a region rebuilt from runs of regions held as text");
       assert.deepEqual([...C.runIds(texts)].sort(), [...C.runIds(before)].sort(), "runs of text and of copper are named alike");
     }
