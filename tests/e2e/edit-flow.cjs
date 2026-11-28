@@ -110,6 +110,20 @@ function identityChecks(prefix, after, model) {
     check(prefix + ".pad-numbers", !pads.length, {compared:faces.length, wrong:pads.length}, pads)];
 }
 
+// ------------------------------------------------------------------ locks
+// The Altium copy writes locks. The oracle reads a component's LOCKED field (or its union or group) and a
+// via's header lock bit; they must be the edited board's.
+function lockChecks(prefix, after, model) {
+  const board = P.boardOf(model), wrong = [];
+  const refs = new Set(board.items.filter(i => i.kind === "part" && i.locked === true).map(i => String(i.ref).toUpperCase()));
+  const saved = new Set((after.fixed?.refs || []).map(r => String(r).toUpperCase()));
+  for (const ref of new Set([...refs, ...saved])) if (refs.has(ref) !== saved.has(ref)) wrong.push(ref + (saved.has(ref) ? " is locked in the saved file" : " is unlocked in the saved file"));
+  const at = v => v.map(n => Math.round(n * 1000)).join(","), vias = new Set(board.items.filter(i => i.kind === "via" && i.locked === true).map(i => at([i.x, i.y])));
+  const savedVias = new Set((after.fixed?.vias || []).map(at));
+  for (const v of new Set([...vias, ...savedVias])) if (vias.has(v) !== savedVias.has(v)) wrong.push("via at " + v + (savedVias.has(v) ? " is locked in the saved file" : " is unlocked in the saved file"));
+  return check(prefix + ".locks", !wrong.length, {parts:refs.size, vias:vias.size, wrong:wrong.length}, wrong);
+}
+
 // ------------------------------------------------------------------ outputs
 function outputChecks(prefix, model, saved, sameFormat) {
   const fixture = {...request.fixture, origin:"auto"};
@@ -197,6 +211,47 @@ const MUTATIONS = {
   },
 };
 
+// Each damages the saved Altium source copy the way a writer bug would, in its binary records.
+function altiumMutation(name, bytes, touched) {
+  const file = AtriumSourceFile.open(bytes), get = k => file.read(k), replacements = new Map();
+  const blocks = b => { const out = [], v = new DataView(b.buffer, b.byteOffset, b.byteLength); for (let p = 0; p < b.length;) { const n = v.getUint32(p, true) & 0xffffff; out.push({at:p, end:p + 4 + n, text:Buffer.from(b.subarray(p + 4, p + 4 + n)).toString("latin1")}); p += 4 + n; } return out; };
+  const records = b => { const out = [], v = new DataView(b.buffer, b.byteOffset, b.byteLength); for (let p = 0; p < b.length;) { const n = v.getUint32(p + 1, true) & 0xffffff; out.push({at:p, geom:p + 5, end:p + 5 + n}); p += 5 + n; } return out; };
+  const field = (text, key) => (new RegExp("\\|" + key + "=([^|\\0]*)").exec(text) || [])[1];
+  const setField = (text, key, value) => text.replace(new RegExp("(\\|" + key + "=)[^|\\0]*"), (_, k) => k + value);
+  // One Components6 record rewritten: the first a stage edited, else the first.
+  function component(change) {
+    const b = get("Components6/Data"), rows = blocks(b);
+    const row = rows.find(r => touched.refs.has(String(field(r.text, "SOURCEDESIGNATOR") || "").toUpperCase())) || rows[0];
+    const text = change(row.text), out = Buffer.alloc(4 + text.length);
+    out.writeUInt32LE(text.length, 0); out[3] = b[row.at + 3]; out.write(text, 4, "latin1");
+    replacements.set("components6/data", new Uint8Array(Buffer.concat([Buffer.from(b.subarray(0, row.at)), out, Buffer.from(b.subarray(row.end))])));
+  }
+  const mil = t => Number(String(t).replace(/mil$/i, ""));
+  if (name === "saved-altium-footprint-shift") component(t => setField(t, "X", (mil(field(t, "X")) + 20) + "mil"));
+  else if (name === "saved-altium-turn") component(t => setField(t, "ROTATION", " " + ((Number(field(t, "ROTATION")) + 90) % 360).toExponential(14).replace(/e([+-])(\d+)/, (_, s, d) => "E" + s + d.padStart(4, "0"))));
+  else if (name === "saved-altium-unlock") component(t => setField(t, "LOCKED", /^true$/i.test(field(t, "LOCKED")) ? "FALSE" : "TRUE"));
+  else if (name === "saved-altium-drop-track" || name === "saved-altium-track-net") {
+    const b = new Uint8Array(get("Tracks6/Data")), rows = records(b), last = rows.at(-1);
+    if (name === "saved-altium-drop-track") {
+      replacements.set("tracks6/data", b.slice(0, last.at));
+      const h = new Uint8Array(get("Tracks6/Header")); new DataView(h.buffer).setUint32(0, rows.length - 1, true); replacements.set("tracks6/header", h);
+    } else {
+      const v = new DataView(b.buffer), nets = blocks(get("Nets6/Data")).length, net = v.getUint16(last.geom + 3, true);
+      v.setUint16(last.geom + 3, net === 0xffff ? 0 : (net + 1) % nets, true); replacements.set("tracks6/data", b);
+    }
+  } else if (name === "saved-altium-fill-shift") {
+    const b = new Uint8Array(get("Regions6/Data")), v = new DataView(b.buffer);
+    const row = records(b).find(r => v.getUint16(r.geom + 5, true) !== 0xffff && v.getUint16(r.geom + 7, true) === 0xffff);
+    if (!row) return null;
+    for (let c = row.geom + 22 + v.getUint32(row.geom + 18, true); c + 4 <= row.end;) {
+      const n = v.getUint32(c, true); c += 4;
+      for (let i = 0; i < n; i++, c += 16) v.setFloat64(c, v.getFloat64(c, true) + 196850, true);  // half a millimetre
+    }
+    replacements.set("regions6/data", b);
+  } else return null;
+  return file.write(replacements);
+}
+
 // ------------------------------------------------------------------ checkpoint
 function run() {
   const results = [], stage = request.stage;
@@ -222,8 +277,10 @@ function run() {
     const saved = {name:file.name, bytes:bytesOf(file.path)};
     if (request.mutation) {
       const text = /\.kicad_pcb$/i.test(saved.name) && MUTATIONS[request.mutation]?.(new TextDecoder().decode(saved.bytes));
-      mutationApplied = !!text || mutationApplied === true;
+      const binary = !text && /\.pcbdoc$/i.test(saved.name) ? altiumMutation(request.mutation, saved.bytes, touched) : null;
+      mutationApplied = !!text || !!binary || mutationApplied === true;
       if (text) saved.bytes = new TextEncoder().encode(text);
+      if (binary) saved.bytes = new Uint8Array(binary);
     }
     results.push(check(prefix + ".saved", true, {file:saved.name, bytes:saved.bytes.length}));
     const after = stageOf(prefix + ".oracle-read", () => P.oracleBoard(saved), results);
@@ -250,6 +307,7 @@ function run() {
       finally { for (const r of rows) results.push({...r, id:prefix + r.id.slice("model".length), gating:r.gating && (sameFormat || r.id !== "model.pours")}); }
     }, results);
     if (model) stageOf(prefix + ".identities", () => results.push(...identityChecks(prefix, after, model)), results);
+    if (model && entry.target === "altium-source-copy") stageOf(prefix + ".locks", () => results.push(lockChecks(prefix, after, model)), results);
     if (model && request.outputs !== false) stageOf(prefix + ".outputs", () => results.push(...outputChecks(prefix, model, saved, sameFormat)), results);
   }
   return {id:request.fixture.id, stage, results, mutation:request.mutation || null, mutationApplied};

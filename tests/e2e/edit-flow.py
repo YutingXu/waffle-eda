@@ -10,6 +10,7 @@ other tool would read.
   clean       save back with no edits: the saved file must read the same as the original
   slide       drag one via through a script transaction, save back
   drag        move one footprint, save back
+  turn        a quarter turn of one footprint and one routed connection, saved as the Altium copy only
   rework      rotate, flip, duplicate (place) and route, save back
   sidecar     the project still opens with its .waffle folder deleted
   safety      the source files are byte-identical and nothing was created beside them
@@ -18,9 +19,10 @@ Every edit is a real tools/call over the server's stdio transport in write mode,
 revision the previous one returned. Each save-back target is one of the registered writers:
 
   kicad               the KiCad writer (from a KiCad source: the same format; from Altium: a conversion)
-  altium-source-copy  the binary Altium writer, which patches the original records. It holds a
-                      footprint translation and changes to existing tracks, arcs and vias; anything
-                      else must be refused by name with nothing written.
+  altium-source-copy  the binary Altium writer, which patches the original records. It holds lock
+                      changes, a footprint's translation and quarter turns, changes to tracks, arcs and
+                      vias, added and removed routing, and the pour engine's fill of the edited board;
+                      anything else must be refused by name with nothing written.
 
 tests/e2e/edit-flow.cjs reads every saved file with the independent oracles and never with the
 importer it is checking. Results use the end-to-end suite's rows and report; edit-known-failures.json
@@ -63,9 +65,8 @@ TARGETS = {"kicad": ("kicad",), "altium": ("altium-source-copy", "kicad")}
 # ("lossless or ask"); any other error is a failed save. app/formats/source-copy.js, pcb-patch.js.
 LOCKED = "Grouped footprints"  # a union moves as one in Altium
 COPPER_LOCKED = "polygon-generated copper"
-UNLOCKED = "Unlocking a source object"  # only on a board imported before locks were read
-WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, UNLOCKED, "Only X/Y translation of an existing footprint", "new or unlinked", "added or removed",
-                            "source library binding changed", "cannot be written to this Altium source format"))
+WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation and quarter turns", "between Altium's 2.54 nm coordinates",
+                            "flipped to the other board side", "new or unlinked", "added or removed", "cannot be written to this Altium source format"))
 REFUSALS = {"rework": {"altium-source-copy": WRITER_REFUSALS}}
 BINARY = "altium-source-copy"
 SLIDE = """const vias = await api.items.list({doc: args.doc, kind: "via", fields: ["id", "net", "x", "y"]});
@@ -106,6 +107,7 @@ class Flow:
         self.results, self.timings = [], {}
         self.touched = {"refs": set(), "nets": set(), "moved": []}
         self.calls = 0
+        self.mutate, self.altium_mutations = False, []
 
     # ---------------------------------------------------------------- the server
     def call(self, project, tool, args=None, flags=(), transport="cli"):
@@ -185,7 +187,7 @@ class Flow:
         # The independent reader says what the source fixes in place, so the edits go to objects the binary
         # writer can hold when the board has any. Footprints the import holds as locked are edited last, and
         # only after the flow unlocks them as a user would (drag): on a board that locks every footprint,
-        # three are unlocked, and the Altium copy must then refuse, since it cannot change a source lock.
+        # three are unlocked, and the Altium copy writes the unlock.
         self.fixed = self.node_json({"survey": True, "original": {"name": self.board, "path": str(self.source_dir / self.board)}}, "survey").get("fixed")
         fixed = {ref.upper() for ref in (self.fixed or {}).get("refs", [])}
         locked = [c for c in self.parts if c.get("locked")]
@@ -309,13 +311,13 @@ class Flow:
             if error:
                 self.results.append(row("drag.edit.move", False, {"component": part["ref"], "error": error}))
                 return
-            if index < len(tries) - 1 and (self.refuses("drag", LOCKED) or self.unlock and self.refuses("drag", UNLOCKED)):
+            if index < len(tries) - 1 and self.refuses("drag", LOCKED):
                 self.edit("drag.undo.%s" % part["ref"], "move_component", {"document_id": self.pcb, "component": part["ref"], "x": part["x"], "y": part["y"]})
                 continue
             saved = self.save_back("drag")
             # The footprint is locked or grouped in the Altium source (and here unlocked first, where the import
             # holds the lock); the binary writer will not move it. Reported, not gated.
-            locked = {s["target"]: reason for s in saved for reason in (LOCKED, UNLOCKED) if s["error"] and reason in s["error"]}
+            locked = {s["target"]: LOCKED for s in saved if s["error"] and LOCKED in s["error"]}
             for target in locked:
                 self.results.append(row("drag.%s.source-locks-footprints" % target, False, {"tried": [p["ref"] for p in tries[:index + 1]]}, gating=False))
             self.dragged = part["ref"]
@@ -323,6 +325,32 @@ class Flow:
             self.results.append(row("drag.edit.move", True, {"component": part["ref"], "dxMm": DRAG[0], "dyMm": DRAG[1]}))
             self.results += self.check("drag", saved, refuse=locked)["results"]
             return
+
+    def turn(self):
+        """A quarter turn of a footprint the flow unlocked, and one routed connection: edits the binary Altium
+        writer holds, saved as that copy only (the KiCad target is saved by every other stage)."""
+        if BINARY not in TARGETS[self.project["translator"]]:
+            return
+        part = next((p for p in self.parts if p["ref"] != getattr(self, "dragged", None)), None)
+        if not part:
+            return
+        _, error = self.edit("turn.edit.rotate", "move_component", {"document_id": self.pcb, "component": part["ref"],
+                                                                   "rotation": (part.get("angle", 0) + 90) % 360})
+        if not error:
+            self.touched["refs"].add(part["ref"])
+        self.route("turn")
+        self.turn_saved = self.save_back("turn", only=BINARY)
+        report = self.check("turn", self.turn_saved)
+        self.results += report["results"]
+        # The checks read the project as it stands, so the saved copy is damaged now, before rework edits it further.
+        saved = [s for s in self.turn_saved if not s["error"]]
+        for name in json.loads((HERE / "mutations.json").read_text())["editFlowAltium"] if self.mutate and saved else []:
+            mutated = self.check("turn", saved, mutation=name)
+            # A check that already fails here (a known failure) is red when it fails worse than it did.
+            before = {r["id"]: r for r in report["results"] if r["gating"] and not r["pass"]}
+            red = {r["id"] for r in mutated["results"] if r["gating"] and not r["pass"] and
+                   (r["id"] not in before or worse(r, measures(before[r["id"]]["metric"])))}
+            self.altium_mutations.append((name, mutated.get("mutationApplied"), sorted(red)))
 
     def rework(self):
         others = [p for p in self.parts if p["ref"] != getattr(self, "dragged", None)] or self.parts
@@ -338,14 +366,14 @@ class Flow:
             "document_id": self.pcb, "designators": [others[-1]["ref"]], "dx": 2.54, "dy": 2.54}})
         for item in ((placed or {}).get("untrusted_design_text") or {}).get("items", []):
             self.touched["refs"].add(item["ref"])
-        self.route()
+        self.route("rework")
         self.rework_saved = self.save_back("rework")
         self.results += self.check("rework", self.rework_saved)["results"]
         for s in self.rework_saved:  # "show exactly what": a refusal should name the object it cannot hold
             if s["error"] and not any(mark in s["error"] for mark in ("#", "new or unlinked")):
                 self.results.append(row("rework.%s.refusal-names-no-object" % s["target"], False, {"reason": s["error"][:160]}, gating=False))
 
-    def route(self):
+    def route(self, stage):
         """Route the shortest open pad-to-pad connections until one is committed."""
         page, error = self.call(self.manifest, "board_connectivity", {"document_id": self.pcb, "section": "airwires", "limit": 200}, flags=("--read-only",))
         pad = lambda label: dict(zip(("component", "pad"), label.rsplit(".", 1))) if "." in (label or "") else None
@@ -357,10 +385,10 @@ class Flow:
                                                                  "time_limit_ms": 5000})
             if not error:
                 self.touched["nets"].add(routed.get("net", wire["net"]))
-                self.results.append(row("rework.edit.route", True, {"net": wire["net"], "from": wire["fromLabel"], "to": wire["toLabel"], "changes": routed.get("changes")}))
+                self.results.append(row(stage + ".edit.route", True, {"net": wire["net"], "from": wire["fromLabel"], "to": wire["toLabel"], "changes": routed.get("changes")}))
                 return
             tried.append(wire["fromLabel"] + "-" + wire["toLabel"] + ": " + error[:120])
-        self.results.append(row("rework.edit.route", False, {"candidates": len(wires), "error": error or "the edited board has no open pad-to-pad connection"}, tried))
+        self.results.append(row(stage + ".edit.route", False, {"candidates": len(wires), "error": error or "the edited board has no open pad-to-pad connection"}, tried))
 
     def sidecar(self):
         """The project opens, and says the same design, without the parts of .waffle its .gitignore sets aside."""
@@ -396,7 +424,7 @@ class Flow:
 
     def run(self):
         if self.timed("import", self.open):
-            for name in ("clean", "protocol", "slide", "drag", "rework", "sidecar"):
+            for name in ("clean", "protocol", "slide", "drag", "turn", "rework", "sidecar"):
                 try:
                     self.timed(name, getattr(self, name))
                 except Exception as error:  # one broken stage must not hide the others, or the safety check
@@ -405,15 +433,15 @@ class Flow:
         return {"id": self.project["id"], "results": self.results, "timings": self.timings, "calls": self.calls}
 
     def mutations(self, clean, known):
-        """Damage the saved KiCad board as a writer bug would: the gate itself must turn red."""
-        saved = [s for s in getattr(self, "rework_saved", []) if s["target"] == "kicad" and not s["error"]]
-        names = json.loads((HERE / "mutations.json").read_text())["editFlow"]
+        """Damage the saved KiCad board, and the saved Altium copy, as a writer bug would: the gate itself must turn red."""
+        listed = json.loads((HERE / "mutations.json").read_text())
         green, out = failing(clean, known), []
-        for name in names if saved else []:
+        saved = [s for s in getattr(self, "rework_saved", []) if s["target"] == "kicad" and not s["error"]]
+        for name in listed["editFlow"] if saved else []:
             mutated = self.check("rework", saved, mutation=name)
             mutated["id"] = self.project["id"]
             out.append((name, mutated.get("mutationApplied"), sorted(failing(mutated, known) - green)))
-        return out
+        return out + self.altium_mutations  # run by the turn stage, against the project as it was saved
 
 
 # ---------------------------------------------------------------- the gate
@@ -503,6 +531,7 @@ def main():
             flow = None
             try:
                 flow = Flow(project, project["files"], work, args.node)
+                flow.mutate = args.mutations
                 report = flow.run()
             except Exception as error:
                 report = {"id": project["id"], "crash": f"{type(error).__name__}: {error}"[:600]}

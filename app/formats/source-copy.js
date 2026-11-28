@@ -126,7 +126,7 @@ globalThis.AtriumSourceCopy = (() => {
     });
     const mirrored=[...definitions.values()].find(id=>!libraryIds.has(id) && library.find(d=>d.id===id)?.mirrorOf);
     // Waffle holds a part flipped to the other side as a mirrored copy of its footprint (pcb-edit.js counterpart).
-    if (mirrored) throw Error("A footprint was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet.");
+    if (mirrored) throw Error("Footprint "+(target.items.find(i=>i.def===mirrored)?.ref||mirrored)+" was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet.");
     if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed.");
     const original = {...base.doc,id:target.id,items};
     const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));
