@@ -1456,6 +1456,7 @@ globalThis.AtriumLibrary = (() => {
       });
       canvas.addEventListener("pointermove", e => { if (!panFrom) return; s.pan(e.clientX - panFrom[0], e.clientY - panFrom[1]); panFrom = [e.clientX, e.clientY]; e.stopImmediatePropagation(); });
       canvas.addEventListener("pointerup", e => { if (panFrom) { panFrom = null; e.stopImmediatePropagation(); } });
+      for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, () => { panFrom = null; });
       canvas.addEventListener("contextmenu", e => e.preventDefault());
       return s;
     }

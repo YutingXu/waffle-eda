@@ -570,6 +570,7 @@ async function main(){
     if(process.argv.includes("--panel-chrome-only")){await require("./editor/browser-panel-chrome.js")(browser);return;}
     if(process.argv.includes("--review-composer-only")){await require("./history/browser-review-composer.js")(browser);return;}
     if(process.argv.includes("--compare-release-only")){await require("./history/browser-compare-release.js")(browser);return;}
+    if(process.argv.includes("--pointer-drag-only")){await require("./ui/browser-pointer-drag.js")(browser);return;}
     if(process.argv.includes("--calculators-only")){await require("./analysis/browser-calculators.js")(browser);return;}
     if(process.argv.includes("--import-only")){await importSurfaces(browser);return;}
     if(process.argv.includes("--demo-workflow-only")){await demoProjectWorkflow();return;}
@@ -909,6 +910,7 @@ async function main(){
     await require("./editor/browser-inline-stack.js")(browser);
     await require("./editor/browser-panel-chrome.js")(browser);
     await require("./ui/browser-owner-layers.cjs")(browser);
+    await require("./ui/browser-pointer-drag.js")(browser);
     await require("./editor/browser-scripting-console.cjs")(browser);
   }
 

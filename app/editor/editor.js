@@ -171,7 +171,7 @@
   function bindSash(sash){
     const host=$("editor-panes"),stacked=()=>getComputedStyle(host).flexDirection==="column";
     sash.addEventListener("pointerdown",e=>{
-      if(e.button!==0)return;e.preventDefault();sash.setPointerCapture?.(e.pointerId);sash.classList.add("is-dragging");
+      if(e.button!==0)return;e.preventDefault();sash.classList.add("is-dragging");
       let last=null,raf=0;
       const apply=()=>{
         raf=0;const ev=last;if(!ev||!splitState)return;last=null;
@@ -181,8 +181,8 @@
       };
       // One layout per frame; the panes then redraw in that frame (paneObserver).
       const follow=ev=>{last={clientX:ev.clientX,clientY:ev.clientY};if(!raf)raf=requestAnimationFrame(apply);};
-      const done=()=>{if(raf)cancelAnimationFrame(raf);apply();sash.classList.remove("is-dragging");sash.removeEventListener("pointermove",follow);sash.removeEventListener("pointerup",done);sash.removeEventListener("pointercancel",done);saveSplit();};
-      sash.addEventListener("pointermove",follow);sash.addEventListener("pointerup",done);sash.addEventListener("pointercancel",done);
+      // It ends with its capture (released, cancelled or taken), never on a later hover.
+      globalThis.AtriumPointerDrag.follow(sash,e,{move:follow,end:()=>{if(raf)cancelAnimationFrame(raf);apply();sash.classList.remove("is-dragging");saveSplit();}});
     });
     sash.addEventListener("dblclick",()=>{splitState.ratio=.5;applySplitLayout();saveSplit();});
     sash.addEventListener("keydown",e=>{

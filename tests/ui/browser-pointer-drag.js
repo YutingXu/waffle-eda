@@ -1,0 +1,308 @@
+"use strict";
+
+// A pointer drag ends when its capture ends (ui/pointer-drag.js, docs/design-system.md › Layers).
+//
+// Stolen capture, for every handle that drags through AtriumPointerDrag.follow: the handle is dragged
+// with the mouse, another element takes the pointer's capture and the button is released over it, as
+// when a dialog or the system grabs the pointer mid-drag. The handle never hears that release. Moves
+// and a release sent to the handle afterwards (the pointer crossing it, a later click on it) must
+// leave what it drives as it was: before the fix a handle kept following every hover, or (the notebook
+// table grip) applied a stale resize on the next release over it. The handles: the UI kit splitter, a
+// dock sash, the split-pane sash, a floating window's title bar, the Messages column and height grips,
+// the BOM Columns panel edge and column grips, the Constraint Manager column grips and height grip, the
+// view configuration title bar, the visual comparison's change-list sash and swipe divider, the
+// scripting console sash, the PCB List grip, the minimap and the notebook table column grip.
+//
+// Release commits, with a mouse, a pen and a touch: the comparison's change-list width is saved, the
+// minimap's view jump settles, and the table column takes its new width. Then the helper itself: a
+// handle removed mid-drag ends its drag exactly once.
+//
+// Two handles already ended on a lost capture before they moved to the helper, the Preferences title
+// bar and the command palette's swipe grip; reverting them is caught by layer_lint.py (rule 5).
+// Run standalone: node tests/ui/browser-pointer-drag.js
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+
+const APP = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
+const frames = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+async function demo(browser, {touch = false, notebook = false} = {}) {
+  const page = await browser.newPage({viewport:{width:1400, height:900}, reducedMotion:"reduce", hasTouch:touch});
+  page.errors = [];
+  page.on("pageerror", e => page.errors.push(e.message));
+  page.setDefaultTimeout(15000);
+  if (notebook) await require("../fixtures/notebook-labs.cjs").profile(page);
+  await page.goto(APP);
+  await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+  await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.kind === "pcb" && !!globalThis.AtriumDock?.current?.() && !document.querySelector("dialog.sp-dialog[open]"));
+  // The element that takes the capture, away from every handle.
+  await page.evaluate(() => {
+    const t = Object.assign(document.createElement("div"), {id:"pd-thief"});
+    t.style.cssText = "position:fixed;left:1380px;top:880px;width:16px;height:16px;z-index:2147483647";
+    document.documentElement.append(t);
+  });
+  return page;
+}
+
+// The first match of selector the pointer reaches at its centre, and its index among the matches, to
+// find it again after a re-render replaces it (a header painted afresh on release).
+const reach = (page, selector) => page.evaluate(selector => {
+  const all = [...document.querySelectorAll(selector)];
+  const index = all.findIndex(n => { const r = n.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.width > 0 && r.height > 0 && !!e && (e === n || n.contains(e)); });
+  if (index < 0) return null;
+  const r = all[index].getBoundingClientRect(); return {selector, index, x:r.left + r.width / 2, y:r.top + r.height / 2};
+}, selector);
+
+// Drag the handle by dx, dy; take its capture; release; then cross it and release over it.
+// where reads what the drag drives (the handle's own position unless given). live: the drag shows
+// while it moves (the table grip only resizes on release).
+async function stolen(page, name, selector, [dx, dy], {where = null, live = true} = {}) {
+  const box = await reach(page, selector);
+  assert.ok(box, name + ": its handle is shown");
+  const at = () => page.evaluate(([box, where]) => {
+    if (where) return String((0, eval)(where)());
+    const r = document.querySelectorAll(box.selector)[box.index].getBoundingClientRect(); return Math.round(r.left) + "," + Math.round(r.top);
+  }, [box, where]);
+  const start = await at();
+  await page.mouse.move(box.x, box.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + dx, box.y + dy, {steps:4});
+  await frames(page);
+  const dragged = await at();
+  await page.evaluate(() => document.getElementById("pd-thief").setPointerCapture(1));
+  // The next pointer event delivers the capture to the thief; the release goes to it.
+  await page.mouse.move(box.x + dx + 1, box.y + dy + 1);
+  await page.mouse.up();
+  await frames(page);
+  const released = await at();
+  // The pointer crosses the handle with no button held, then a release lands on it.
+  await page.evaluate(([box, dx, dy]) => {
+    const h = document.querySelectorAll(box.selector)[box.index], r = h.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const send = (type, k) => h.dispatchEvent(new PointerEvent(type, {bubbles:true, composed:true, pointerId:1, pointerType:"mouse", isPrimary:true, clientX:x + dx * 2 * k, clientY:y + dy * 2 * k}));
+    for (let k = 1; k <= 3; k++) send("pointermove", k);
+    send("pointerup", 4);
+  }, [box, dx, dy]);
+  await frames(page);
+  const crossed = await at();
+  if (live) assert.notEqual(dragged, start, name + ": the drag moves it (" + start + " → " + dragged + ")");
+  assert.equal(crossed, released, name + ": once its capture is taken, the drag is over and a hover or release no longer moves it (" + released + " → " + crossed + ")");
+  return name;
+}
+
+// A drag from (x, y) by dx, dy with a mouse, a pen or a touch, as real input through the DevTools protocol.
+async function press(page, cdp, kind, {x, y}, [dx, dy]) {
+  const steps = 5, at = k => ({x:Math.round(x + dx * k / steps), y:Math.round(y + dy * k / steps)});
+  if (kind === "touch") {
+    await cdp.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[{...at(0), id:1}]});
+    for (let k = 1; k <= steps; k++) await cdp.send("Input.dispatchTouchEvent", {type:"touchMove", touchPoints:[{...at(k), id:1}]});
+    await cdp.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+  } else {
+    const pointerType = kind === "pen" ? "pen" : "mouse";
+    await cdp.send("Input.dispatchMouseEvent", {type:"mouseMoved", ...at(0), pointerType});
+    await cdp.send("Input.dispatchMouseEvent", {type:"mousePressed", ...at(0), button:"left", buttons:1, clickCount:1, pointerType});
+    for (let k = 1; k <= steps; k++) await cdp.send("Input.dispatchMouseEvent", {type:"mouseMoved", ...at(k), button:"left", buttons:1, pointerType});
+    await cdp.send("Input.dispatchMouseEvent", {type:"mouseReleased", ...at(steps), button:"left", buttons:0, clickCount:1, pointerType});
+  }
+  await frames(page);
+}
+
+// The visual comparison of the working design against itself with one part moved.
+async function openCompare(page) {
+  await page.evaluate(async () => {
+    const [V] = await Promise.all([AtriumLazy.need("AtriumDiffView"), AtriumLazy.need("AtriumGitPicker")]);
+    const h = AtriumNavHost, before = JSON.parse(JSON.stringify(h.project())), part = h.doc().items.find(i => i.kind === "part");
+    h.edit(() => { part.x += 1.27; }, "Move part", [part]);
+    const after = await AtriumGit.readSpec({type:"working"}, h);
+    await V.start({project:before, label:"before"}, {project:after.project, label:after.label, working:true});
+  });
+  await page.waitForFunction(() => !!document.querySelector("section.dv .dv-side-sash")?.getClientRects().length);
+}
+
+// The notebook table editor on a schematic, upgraded to a full table.
+async function openTable(page) {
+  await page.evaluate(async () => {
+    const h = AtriumNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+    await AtriumLazy.need("AtriumSheetWidgetEditor"); const i = AtriumSheetWidgets.make("table", [12, 20]);
+    h.edit(() => { h.doc().items.push(i); }, "Place table", [i]); await AtriumPrefs.set("butter.tables", true); h.select([i.id], i.id); AtriumSheetWidgetEditor.open(i.id, h);
+  });
+  await page.getByRole("button", {name:"Upgrade to full table"}).click();
+  await page.getByRole("dialog", {name:"Edit table", exact:true}).getByRole("grid").waitFor();
+  await page.waitForFunction(() => !!document.querySelector(".table-resize")?.getClientRects().length);
+}
+const tableWidth = "() => document.querySelector('.table-resize').closest('.table-col').getBoundingClientRect().width.toFixed(1)";
+
+async function pointerDrag(browser) {
+  const covered = [], pages = [];
+  try {
+    const page = await demo(browser);
+    pages.push(page);
+    const done = name => covered.push(name);
+
+    // The UI kit splitter between two panes.
+    await page.evaluate(async () => {
+      const K = await AtriumLazy.need("AtriumUIKit");
+      const row = Object.assign(document.createElement("div"), {id:"pd-row"});
+      row.style.cssText = "position:fixed;left:200px;top:120px;width:600px;height:200px;display:flex;z-index:9;background:var(--panel-bg,#fff)";
+      const left = Object.assign(document.createElement("div"), {id:"pd-left"}); left.style.cssText = "flex:none;width:200px";
+      const s = K.splitter({label:"Resize probe", onResize: d => { left.style.width = left.offsetWidth + d + "px"; }}); s.id = "pd-splitter";
+      row.append(left, s, document.createElement("div")); document.body.append(row);
+    });
+    done(await stolen(page, "UI kit splitter", "#pd-splitter", [40, 0]));
+    await page.evaluate(() => document.getElementById("pd-row").remove());
+
+    // A dock sash beside a side area.
+    done(await stolen(page, "dock sash", ".dock-sash[data-sash=left], .dock-sash[data-sash=right]", [-30, 0]));
+
+    // The split-pane sash between two editor panes.
+    await page.evaluate(() => AtriumNavHost.act("split-right"));
+    await page.waitForFunction(() => [...document.querySelectorAll(".split-sash")].some(s => s.getClientRects().length && s.checkVisibility()));
+    done(await stolen(page, "split-pane sash", ".split-sash", [-40, 0]));
+    await page.evaluate(() => AtriumNavHost.act("split-toggle"));
+
+    // A floating window's title bar.
+    const id = await page.evaluate(() => document.getElementById("inspector").closest("[data-dock-panel]").dataset.dockPanel);
+    await page.evaluate(id => AtriumDock.moveTo(id, {area:"float", rect:{x:40, y:60, w:420, h:360}}), id);
+    await page.waitForFunction(() => !!document.getElementById("inspector").closest(".dock-float"));
+    done(await stolen(page, "floating window bar", ".dock-float .dock-float-bar", [60, 40]));
+    await page.evaluate(id => AtriumDock.moveTo(id, {area:"right", mode:"end"}), id);
+
+    // The Messages column grip, and its height grip (drawn when Messages stands on its own).
+    await page.evaluate(() => AtriumNavHost.act("messages"));
+    await page.waitForFunction(() => !!document.querySelector(".msg-panel")?.closest("[data-dock-panel]"));
+    // Wide enough for its table, whose header has the grips.
+    await page.evaluate(() => AtriumDock.moveTo(document.querySelector(".msg-panel").closest("[data-dock-panel]").dataset.dockPanel, {area:"bottom", mode:"end"}));
+    await page.waitForFunction(() => [...document.querySelectorAll(".msg-col-grip")].some(g => g.getBoundingClientRect().width > 0));
+    done(await stolen(page, "Messages column grip", ".msg-col-grip", [30, 0]));
+    // A grip the dock hides is shown in place, so it can be dragged.
+    const showGrip = selector => page.evaluate(selector => { document.querySelector(selector).style.cssText = "display:block;position:absolute;left:0;right:0;top:0;height:6px;z-index:9"; }, selector);
+    const hideGrip = selector => page.evaluate(selector => { document.querySelector(selector).style.cssText = ""; }, selector);
+    await showGrip(".msg-panel > .msg-grip");
+    done(await stolen(page, "Messages height grip", ".msg-panel > .msg-grip", [0, -30], {where:"() => document.querySelector('.msg-panel').style.height"}));
+    await hideGrip(".msg-panel > .msg-grip");
+    await page.evaluate(() => AtriumNavHost.act("messages"));
+
+    // The PCB List's height grip (drawn when the list stands on its own).
+    await page.evaluate(() => AtriumNavHost.act("pcb-list"));
+    await page.waitForFunction(() => !!document.querySelector(".pl-panel > .pl-grip"));
+    await showGrip(".pl-panel > .pl-grip");
+    done(await stolen(page, "PCB List grip", ".pl-panel > .pl-grip", [0, -30], {where:"() => document.querySelector('.pl-panel').style.height"}));
+    await hideGrip(".pl-panel > .pl-grip");
+    await page.evaluate(() => AtriumNavHost.act("pcb-list"));
+
+    // The scripting console's top edge (drawn when the console stands on its own).
+    await page.evaluate(() => AtriumNavHost.act("scripting-console"));
+    await page.waitForFunction(() => !!document.querySelector(".script-console > .script-sash"));
+    await showGrip(".script-console > .script-sash");
+    done(await stolen(page, "scripting console sash", ".script-console > .script-sash", [0, -30], {where:"() => document.querySelector('.script-console').style.height"}));
+    await hideGrip(".script-console > .script-sash");
+    await page.evaluate(() => AtriumNavHost.act("scripting-console"));
+
+    // The view configuration panel's title bar.
+    await page.evaluate(async () => { AtriumNavHost.canvas().focus(); (await AtriumLazy.need("AtriumViewConfig")).open(); });
+    await page.waitForFunction(() => !!document.querySelector(".vc-head")?.getClientRects().length);
+    done(await stolen(page, "view configuration title bar", ".vc-head", [-60, 40]));
+    await page.evaluate(() => AtriumViewConfig.close());
+
+    // The minimap: dragging its view box moves the camera.
+    await page.evaluate(() => AtriumNavHost.act("minimap"));
+    await page.waitForFunction(() => !!document.querySelector(".cam-minimap-view")?.getClientRects().length);
+    const camera = "() => JSON.stringify(AtriumNavHost.view().camera())";
+    done(await stolen(page, "minimap", ".cam-minimap-view", [12, 8], {where:camera}));
+
+    // The BOM: the Columns panel edge and a column grip.
+    await page.evaluate(() => AtriumNavHost.act("bom"));
+    await page.waitForFunction(() => !!document.querySelector("dialog.bom-dialog[open] .bom-panel-edge")?.getClientRects().length);
+    done(await stolen(page, "BOM Columns panel edge", "dialog.bom-dialog[open] .bom-panel-edge", [-40, 0]));
+    done(await stolen(page, "BOM column grip", "dialog.bom-dialog[open] thead .ui-sheet-resize", [40, 0]));
+    await page.evaluate(() => document.querySelector("dialog.bom-dialog[open]").close());
+
+    // The Constraint Manager: a column grip and the panel's height grip.
+    await page.evaluate(() => AtriumNavHost.act("constraints"));
+    await page.waitForFunction(() => !!document.querySelector("dialog.cm-dialog[open] thead .ui-sheet-resize")?.getClientRects().length);
+    done(await stolen(page, "Constraint Manager column grip", "dialog.cm-dialog[open] thead .ui-sheet-resize", [40, 0]));
+    done(await stolen(page, "Constraint Manager height grip", "dialog.cm-dialog[open] .cm-grip", [0, -30], {where:"() => document.querySelector('dialog.cm-dialog[open]').style.height"}));
+    await page.evaluate(() => document.querySelector("dialog.cm-dialog[open]").close());
+
+    // The visual comparison: the change-list sash and, in Swipe, the divider.
+    await openCompare(page);
+    done(await stolen(page, "comparison change-list sash", "section.dv .dv-side-sash", [-40, 0]));
+    await page.evaluate(() => AtriumDiffView.setMode("swipe"));
+    await page.waitForFunction(() => !!document.querySelector("section.dv .dv-handle")?.getClientRects().length);
+    done(await stolen(page, "comparison swipe divider", "section.dv .dv-handle", [80, 0]));
+    await page.evaluate(() => { AtriumDiffView.setMode("side"); AtriumDiffView.close(); });
+
+    // The helper: a handle removed mid-drag ends its drag exactly once, on the release that lands elsewhere.
+    await page.evaluate(() => {
+      const h = Object.assign(document.createElement("div"), {id:"pd-handle"});
+      h.style.cssText = "position:fixed;left:300px;top:300px;width:40px;height:40px;z-index:9";
+      document.body.append(h);
+      globalThis.__pd = {moves:0, ends:[]};
+      h.addEventListener("pointerdown", e => AtriumPointerDrag.follow(h, e, {move: () => __pd.moves++, end: ev => __pd.ends.push(ev?.type || null)}));
+    });
+    await page.mouse.move(320, 320); await page.mouse.down(); await page.mouse.move(330, 330, {steps:2});
+    await page.evaluate(() => document.getElementById("pd-handle").remove());
+    await page.mouse.move(600, 600, {steps:2}); await page.mouse.up();
+    const removed = await page.evaluate(() => ({moves:__pd.moves > 0, ends:__pd.ends}));
+    assert.equal(removed.moves, true, "the helper follows the pointer's moves");
+    assert.equal(removed.ends.length, 1, "a handle removed mid-drag ends its drag exactly once: " + removed.ends.join());
+    assert.ok(["pointerup", "lostpointercapture"].includes(removed.ends[0]), "it ends on the release or the lost capture: " + removed.ends[0]);
+
+    // The notebook table's column grip resizes on release.
+    const table = await demo(browser, {notebook:true});
+    pages.push(table);
+    await openTable(table);
+    done(await stolen(table, "notebook table column grip", ".table-resize", [40, 0], {where:tableWidth, live:false}));
+
+    // A release commits, with a mouse, a pen and a touch.
+    const commits = [];
+    for (const kind of ["mouse", "pen", "touch"]) {
+      const p = kind === "touch" ? await demo(browser, {touch:true}) : page;
+      if (p !== page) pages.push(p);
+      const cdp = await p.context().newCDPSession(p);
+      // The comparison's change-list width is saved on release.
+      await openCompare(p);
+      const sash = await reach(p, "section.dv .dv-side-sash");
+      const savedBefore = await p.evaluate(() => JSON.parse(localStorage.getItem("atrium.diff.prefs.v1") || "{}").sideW ?? null);
+      await press(p, cdp, kind, sash, [-50, 0]);
+      const saved = await p.evaluate(() => ({width:AtriumDiffView.session().sideW, saved:JSON.parse(localStorage.getItem("atrium.diff.prefs.v1") || "{}").sideW}));
+      assert.notEqual(saved.saved, savedBefore, kind + ": the change list's new width is saved on release");
+      assert.equal(saved.saved, saved.width, kind + ": the saved width is the one shown");
+      await p.evaluate(() => AtriumDiffView.close());
+      // The minimap's view jump settles on release.
+      if (!(await p.evaluate(() => !!document.querySelector(".cam-minimap-view")?.getClientRects().length))) await p.evaluate(() => AtriumNavHost.act("minimap"));
+      await p.waitForFunction(() => !!document.querySelector(".cam-minimap-view")?.getClientRects().length);
+      await p.evaluate(() => { const C = AtriumCamera, settle = C.__pdSettle ||= C.settle; globalThis.__pdSettled = 0; C.settle = (...a) => { __pdSettled++; return settle(...a); }; });
+      const view = await reach(p, ".cam-minimap-view");
+      const cam0 = await p.evaluate(() => JSON.stringify(AtriumNavHost.view().camera()));
+      // Each kind lands somewhere new (the pen follows the mouse on the same page).
+      const k = kind === "pen" ? -1 : 1;
+      await press(p, cdp, kind, {x:view.x - 20 * k, y:view.y - 10 * k}, [30 * k, 16 * k]);
+      const mini = await p.evaluate(() => ({cam:JSON.stringify(AtriumNavHost.view().camera()), settled:__pdSettled}));
+      assert.notEqual(mini.cam, cam0, kind + ": dragging the minimap moves the view");
+      assert.ok(mini.settled >= 1, kind + ": the minimap's view jump settles on release");
+      await cdp.detach();
+      commits.push(kind);
+    }
+    // The table column takes its width on release, with each kind of pointer.
+    const touchTable = await demo(browser, {touch:true, notebook:true});
+    pages.push(touchTable);
+    await openTable(touchTable);
+    for (const [p, kind] of [[table, "mouse"], [table, "pen"], [touchTable, "touch"]]) {
+      const cdp = await p.context().newCDPSession(p);
+      const grip = await reach(p, ".table-resize"), w0 = await p.evaluate(where => (0, eval)(where)(), tableWidth);
+      await press(p, cdp, kind, grip, [36, 0]);
+      await p.waitForFunction(([where, w0]) => (0, eval)(where)() !== w0, [tableWidth, w0], {timeout:5000}).catch(() => {});
+      const w1 = await p.evaluate(where => (0, eval)(where)(), tableWidth);
+      assert.ok(+w1 > +w0, kind + ": the table column takes its new width on release (" + w0 + " → " + w1 + ")");
+      await cdp.detach();
+    }
+    for (const p of pages) assert.deepEqual(p.errors, []);
+    console.log("PASS pointer drags end with their capture: " + covered.join(", ") + "; release commits the comparison width, the minimap jump and the table column with " + commits.join(", ") + "; a removed handle's drag ends once");
+  } finally { for (const p of pages) await p.close(); }
+}
+
+if (require.main === module)
+  require("../support/standalone-chromium.cjs")({headless:true, ...(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"})}, pointerDrag, error => { console.error(error); process.exitCode = 1; });
+module.exports = pointerDrag;

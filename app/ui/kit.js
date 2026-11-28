@@ -441,11 +441,11 @@ globalThis.AtriumUIKit = (() => {
     const along = orientation === "vertical" ? "clientX" : "clientY";
     s.addEventListener("pointerdown", event => {
       if (event.button) return;
-      event.preventDefault(); s.setPointerCapture(event.pointerId); s.classList.add("is-dragging");
+      event.preventDefault(); s.classList.add("is-dragging");
       let last = event[along];
-      const move = e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); };
-      const up = () => { s.classList.remove("is-dragging"); s.removeEventListener("pointermove", move); s.removeEventListener("pointerup", up); s.removeEventListener("pointercancel", up); };
-      s.addEventListener("pointermove", move); s.addEventListener("pointerup", up); s.addEventListener("pointercancel", up);
+      // The drag ends with its capture (released, cancelled or taken), never on a later hover.
+      globalThis.AtriumPointerDrag.follow(s, event, {move: e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); },
+        end: () => s.classList.remove("is-dragging")});
     });
     s.addEventListener("keydown", event => {
       const keys = orientation === "vertical" ? {ArrowLeft: -1, ArrowRight: 1} : {ArrowUp: -1, ArrowDown: 1};
