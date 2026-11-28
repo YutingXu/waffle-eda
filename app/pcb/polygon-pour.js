@@ -142,9 +142,14 @@ globalThis.AtriumPolygonPour=(()=>{
     // input: [{cls, ring:int[], sign, tags?}]; tags[i] labels edge i (vertex i
     // to i+1) with the true arc it approximates, or -1.
     function edgeList(input){
-      let capacity=0;
-      for(const {ring} of input)if(ring.length>=6)capacity+=ring.length>>1;
-      const writer=edgeWriter(capacity);
+      let capacity=0,byteClasses=true,unitSigns=true;
+      for(const {ring,cls,sign} of input){
+        if(ring.length<6)continue;
+        capacity+=ring.length>>1;
+        if(!Number.isInteger(cls)||cls<0||cls>255)byteClasses=false;
+        if(sign!==1&&sign!==-1)unitSigns=false;
+      }
+      const writer=edgeWriter(capacity,byteClasses,unitSigns);
       for(const {cls,ring,sign,tags} of input){
         const n=ring.length>>1;if(n<3)continue;
         for(let i=0;i<n;i++){
@@ -154,6 +159,27 @@ globalThis.AtriumPolygonPour=(()=>{
         }
       }
       return writer.edges();
+    }
+    // A proper crossing or an endpoint strictly inside the other segment.
+    // Without a sink this is just the planarity predicate, including T-junctions.
+    function pairCrosses(ax,ay,bx,by,cx,cy,dx,dy,i,j,hit){
+      const d1=orient(ax,ay,bx,by,cx,cy),d2=orient(ax,ay,bx,by,dx,dy);
+      if((d1>0&&d2>0)||(d1<0&&d2<0))return false;
+      const d3=orient(cx,cy,dx,dy,ax,ay),d4=orient(cx,cy,dx,dy,bx,by);
+      if((d3>0&&d4>0)||(d3<0&&d4<0))return false;
+      if(d1!==0&&d2!==0&&d3!==0&&d4!==0){
+        if(hit){
+          const t=d3/(d3-d4),x=Math.round(ax+t*(bx-ax)),y=Math.round(ay+t*(by-ay));
+          hit(i,x,y);hit(j,x,y);
+        }
+        return true;
+      }
+      let found=false;
+      if(d1===0&&strictlyOn(ax,ay,bx,by,cx,cy)){if(!hit)return true;hit(i,cx,cy);found=true;}
+      if(d2===0&&strictlyOn(ax,ay,bx,by,dx,dy)){if(!hit)return true;hit(i,dx,dy);found=true;}
+      if(d3===0&&strictlyOn(cx,cy,dx,dy,ax,ay)){if(!hit)return true;hit(j,ax,ay);found=true;}
+      if(d4===0&&strictlyOn(cx,cy,dx,dy,bx,by)){if(!hit)return true;hit(j,bx,by);found=true;}
+      return found;
     }
     // Uniform-grid candidate search. Each edge registers in the cells its
     // supercover crosses; only pairs with at least one changed edge are tested.
@@ -228,7 +254,6 @@ globalThis.AtriumPolygonPour=(()=>{
       }
       const mark=new Int32Array(n).fill(-1);
       let found=false;
-      const add=(e,x,y)=>{found=true;if(hit)hit(e,x,y);return !hit;};
       for(let i=0;i<n;i++){
         if(!dirty[i])continue;
         const ax=X1[i],ay=Y1[i],bx=X2[i],by=Y2[i];
@@ -238,19 +263,7 @@ globalThis.AtriumPolygonPour=(()=>{
             if(dirty[j]&&j<i)return;
             const cx=X1[j],cy=Y1[j],dx=X2[j],dy=Y2[j];
             if((cx<dx?dx:cx)<alx||(cx<dx?cx:dx)>ahx||(cy<dy?dy:cy)<aly||(cy<dy?cy:dy)>ahy)return;
-            const d1=orient(ax,ay,bx,by,cx,cy),d2=orient(ax,ay,bx,by,dx,dy);
-            if((d1>0&&d2>0)||(d1<0&&d2<0))return;
-            const d3=orient(cx,cy,dx,dy,ax,ay),d4=orient(cx,cy,dx,dy,bx,by);
-            if((d3>0&&d4>0)||(d3<0&&d4<0))return;
-            if(d1!==0&&d2!==0&&d3!==0&&d4!==0){
-              const t=d3/(d3-d4),px=Math.round(ax+t*(bx-ax)),py=Math.round(ay+t*(by-ay));
-              if(add(i,px,py))return true;
-              add(j,px,py);return false;
-            }
-            return (d1===0&&strictlyOn(ax,ay,bx,by,cx,cy)&&add(i,cx,cy))||
-              (d2===0&&strictlyOn(ax,ay,bx,by,dx,dy)&&add(i,dx,dy))||
-              (d3===0&&strictlyOn(cx,cy,dx,dy,ax,ay)&&add(j,ax,ay))||
-              (d4===0&&strictlyOn(cx,cy,dx,dy,bx,by)&&add(j,bx,by));
+            if(pairCrosses(ax,ay,bx,by,cx,cy,dx,dy,i,j,hit)){found=true;return !hit;}
         };
         if(visit(i,cell=>{
           const sb=subs.length?subOf[cell]:-1;
@@ -264,22 +277,14 @@ globalThis.AtriumPolygonPour=(()=>{
       }
       return found;
     }
-    // Split at every crossing and T-junction, at the crossing rounded to the
-    // grid (under one unit away). When that leaves the arrangement planar (the
-    // second pass finds nothing) it is done: the usual case. Otherwise the
-    // rounding made new crossings, and rounding those again could move copper
-    // by more than a grid unit or never settle (near-parallel edges), so the
-    // input edges are snap rounded instead (snapRound).
-    function planarize(E,stats){
-      return splitAtIntersections(E,stats)||snapRound(E,stats);
-    }
-    // Core inputs use signed integer grid coordinates and integer arc tags.
-    // Keep winding signs as Numbers. The snap round may need room for more
-    // hot pixels than the original intersection incidence count.
-    function edgeWriter(capacity){
+    // Subdivision copies the source class and winding sign to every piece.
+    // Boards usually need one byte for each. Custom overlays retain the full
+    // class and sign types when their inputs require them.
+    function edgeWriter(capacity,byteClasses,unitSigns){
+      const ClassArray=byteClasses?Uint8Array:Int32Array,SignArray=unitSigns?Int8Array:Float64Array;
       const rows={X1:new Int32Array(capacity),Y1:new Int32Array(capacity),
-        X2:new Int32Array(capacity),Y2:new Int32Array(capacity),C:new Int32Array(capacity),
-        S:new Float64Array(capacity),T:new Int32Array(capacity)};
+        X2:new Int32Array(capacity),Y2:new Int32Array(capacity),C:new ClassArray(capacity),
+        S:new SignArray(capacity),T:new Int32Array(capacity)};
       let n=0;
       return {
         add(ax,ay,bx,by,c,s,g){
@@ -295,7 +300,39 @@ globalThis.AtriumPolygonPour=(()=>{
         edges(){for(const key in rows)rows[key]=rows[key].subarray(0,n);return rows;}
       };
     }
-    function splitAtIntersections(E,stats){
+    // A crossing between any two finished fragments proves the complete split
+    // will fail its planarity check. Nearby input edges often belong to one
+    // graphic. Sample short runs spread across a dense job before allocating
+    // the full provisional graph. A miss always runs the complete check.
+    function hasLocalSplitCrossing(n,splitEdge){
+      const runs=32,width=32,maxFragments=256,maxHitsPerEdge=64;
+      const fragments=[];
+      const sample=(ax,ay,bx,by,dirty)=>{
+        if(fragments.length<maxFragments)fragments.push({ax,ay,bx,by,dirty,
+          loX:Math.min(ax,bx),hiX:Math.max(ax,bx),loY:Math.min(ay,by),hiY:Math.max(ay,by)});
+      };
+      let comparisons=0;
+      for(let run=0;run<runs;run++){
+        fragments.length=0;
+        const start=Math.floor((n-width)*run/(runs-1));
+        for(let i=start;i<start+width&&fragments.length<maxFragments;i++)splitEdge(i,sample,maxHitsPerEdge);
+        fragments.sort((a,b)=>a.loX-b.loX);
+        for(let i=0;i<fragments.length;i++){
+          const a=fragments[i];
+          for(let j=i+1;j<fragments.length;j++){
+            const b=fragments[j];
+            if(b.loX>a.hiX)break;
+            if(++comparisons>131072)return false;
+            if(!(a.dirty||b.dirty)||a.loY>b.hiY||b.loY>a.hiY)continue;
+            if(pairCrosses(a.ax,a.ay,a.bx,a.by,b.ax,b.ay,b.bx,b.by))return true;
+          }
+        }
+      }
+      return false;
+    }
+    // Split at rounded crossings and T-junctions. If any finished fragments
+    // still cross, route the original edges through the shared grid points.
+    function planarize(E,stats){
       // Each hit is three integers. Edge heads point to the newest hit.
       // Preserve the original order when two distinct rounded points tie
       // on projection along the edge.
@@ -313,13 +350,15 @@ globalThis.AtriumPolygonPour=(()=>{
       }))return E;
       // Zero terminates each chain of one-based Uint32 links.
       if(hits>0xffffffff)throw new RangeError("Too many polygon intersections.");
-      const writer=edgeWriter(n+hits),nd=new Uint8Array(n+hits);
-      let written=0;
-      for(let i=0;i<n;i++){
-        const ax=E.X1[i],ay=E.Y1[i],bx=E.X2[i],by=E.Y2[i],c=E.C[i],s=E.S[i],g=E.T[i];
-        if(!heads[i]){writer.add(ax,ay,bx,by,c,s,g);written++;continue;}
+      function splitEdge(i,emit,maxHits){
+        const ax=E.X1[i],ay=E.Y1[i],bx=E.X2[i],by=E.Y2[i];
+        if(!heads[i]){emit(ax,ay,bx,by,0,i);return;}
         const vx=bx-ax,vy=by-ay,len=vx*vx+vy*vy,pts=[];
+        let count=0;
         for(let id=heads[i];id;){
+          // An expensive sample edge can be omitted. Never emit a fragment
+          // built from a partial list of crossings.
+          if(++count>maxHits)return;
           const k=((id-1)&mask)*3,data=chunks[(id-1)>>>shift],x=data[k],y=data[k+1];
           const t=(x-ax)*vx+(y-ay)*vy;
           if(t>0&&t<len)pts.push([t,x,y,id]);
@@ -329,14 +368,36 @@ globalThis.AtriumPolygonPour=(()=>{
         let px=ax,py=ay;
         for(const [,x,y] of pts){
           if((x===px&&y===py)||(x===bx&&y===by))continue;
-          writer.add(px,py,x,y,c,s,g);nd[written++]=1;px=x;py=y;
+          emit(px,py,x,y,1,i);px=x;py=y;
         }
-        writer.add(px,py,bx,by,c,s,g);nd[written++]=1;
+        emit(px,py,bx,by,1,i);
       }
-      chunks.length=0;
-      const R=writer.edges();
+      function completeSplit(){
+        const writer=edgeWriter(n+hits,E.C instanceof Uint8Array,E.S instanceof Int8Array),dirty=new Uint8Array(n+hits);
+        let written=0;
+        const emit=(ax,ay,bx,by,d,i)=>{
+          writer.add(ax,ay,bx,by,E.C[i],E.S[i],E.T[i]);dirty[written++]=d;
+        };
+        for(let i=0;i<n;i++)splitEdge(i,emit,Infinity);
+        const edges=writer.edges();
+        return intersections(edges,dirty.subarray(0,written))?null:edges;
+      }
       stats.passes=2;
-      return intersections(R,nd.subarray(0,written))?null:R;
+      const dense=n>=4096&&hits>=n&&n+hits>=1048576;
+      if(!dense||!hasLocalSplitCrossing(n,splitEdge)){
+        const planar=completeSplit();
+        if(planar)return planar;
+      }
+      // The original intersection stream is already in discovery order.
+      // Its rounded points seed the first snap round without another grid search.
+      const hot=snapPixels(E,visit=>{
+        for(let first=0;first<hits;first+=block){
+          const data=chunks[first>>>shift],end=Math.min(block,hits-first)*3;
+          for(let k=0;k<end;k+=3)visit(data[k],data[k+1]);
+        }
+      });
+      chunks.length=0;
+      return snapRound(E,stats,hot);
     }
     // Snap rounding (Hobby), for the inputs whose rounded crossings make new ones. Starting
     // again from the input edges: every endpoint and every crossing rounded to the grid is a hot
@@ -345,10 +406,11 @@ globalThis.AtriumPolygonPour=(()=>{
     // of a grid unit of its input edge, and rounded edges meet only at shared vertices; each
     // round is checked, and rounded again if a crossing remains. stats.passes is 12 plus the
     // rounds checked (13..16); unresolved only when 4 rounds leave a crossing.
-    function snapRound(E,stats){
+    function snapRound(E,stats,firstPixels){
       for(let round=0;round<4;round++){
         if(round)stats.passes=12+round;
-        const {X1,Y1,X2,Y2}=E,n=X1.length,hot=snapPixels(E,round);
+        const {X1,Y1,X2,Y2}=E,n=X1.length,hot=round?snapPixels(E):firstPixels;
+        firstPixels=null;
         if(!hot)return E;
         const {HX,HY,hits}=hot;
         const h=HX.length;
@@ -363,7 +425,7 @@ globalThis.AtriumPolygonPour=(()=>{
         for(let c=0;c<cells;c++)start[c+1]+=start[c];
         const items=new Int32Array(h),fill=start.slice(0,cells);
         for(let q=0;q<h;q++)items[fill[rowOf(HY[q])*cols+colOf(HX[q])]++]=q;
-        const mark=new Int32Array(h).fill(-1),writer=edgeWriter(n+hits),pts=[];
+        const mark=new Int32Array(h).fill(-1),writer=edgeWriter(n+hits,E.C instanceof Uint8Array,E.S instanceof Int8Array),pts=[];
         for(let i=0;i<n;i++){
           const ax=X1[i],ay=Y1[i],bx=X2[i],by=Y2[i],vx=bx-ax,vy=by-ay;
           const lx=ax<bx?ax:bx,hx=ax<bx?bx:ax,ly=ay<by?ay:by,hy=ay<by?by:ay;
@@ -407,34 +469,71 @@ globalThis.AtriumPolygonPour=(()=>{
       if(intersections(E,new Uint8Array(E.X1.length).fill(1)))stats.unresolved=true;
       return E;
     }
-    function snapPixels(E,round){
-      const OFF=33554432,SPAN=67108864,{X1,Y1,X2,Y2}=E,n=X1.length;
-      const seen=new Set();let HX,HY,pixels=0;
-      const hot=(x,y)=>{
-        const k=(x+OFF)*SPAN+(y+OFF);
-        if(seen.has(k))return;
-        seen.add(k);
-        if(!HX){HX=new Int32Array(n);HY=new Int32Array(n);}
-        if(pixels===HX.length){
-          const capacity=Math.ceil(pixels*1.5),X=new Int32Array(capacity),Y=new Int32Array(capacity);
-          X.set(HX);Y.set(HY);HX=X;HY=Y;
+    function snapPixels(E,replay){
+      const {X1,Y1,X2,Y2}=E,n=X1.length;
+      let pixels,hits=0;
+      const record=(x,y)=>{
+        if(!hits){
+          pixels=pairIndex(n);
+          for(let i=0;i<n;i++){pixels.id(X1[i],Y1[i]);pixels.id(X2[i],Y2[i]);}
         }
-        HX[pixels]=x;HY[pixels++]=y;
+        hits++;pixels.id(x,y);
       };
-      const endpoints=()=>{for(let i=0;i<n;i++){hot(X1[i],Y1[i]);hot(X2[i],Y2[i]);}};
-      let hits=0;
-      const found=intersections(E,new Uint8Array(n).fill(1),(_edge,x,y)=>{
-        if(!hits)endpoints();
-        hits++;hot(x,y);
-      });
-      if(!found){if(round)return null;endpoints();}
-      return {HX:HX.subarray(0,pixels),HY:HY.subarray(0,pixels),hits};
+      if(replay)replay(record);
+      else intersections(E,new Uint8Array(n).fill(1),(_edge,x,y)=>record(x,y));
+      if(!hits)return null;
+      const [HX,HY]=pixels.finish();
+      return {HX,HY,hits};
+    }
+    // Intern integer pairs in first-seen order. Each hash slot holds just a
+    // one-based row number; the coordinate columns resolve collisions and
+    // become the face graph's vertex arrays directly.
+    function pairIndex(estimate){
+      let capacity=16;
+      while(capacity*0.75<Math.min(estimate,65536))capacity*=2;
+      let slots=new Uint32Array(capacity),mask=capacity-1,size=0;
+      let X=new Int32Array(capacity*0.75),Y=new Int32Array(X.length);
+      function hash(x,y){
+        let h=Math.imul(x,0x9e3779b1)^Math.imul(y,0x85ebca77);
+        h=Math.imul(h^(h>>>16),0x7feb352d);
+        return h^(h>>>15);
+      }
+      function grow(){
+        const xs=new Int32Array(X.length*2),ys=new Int32Array(Y.length*2);
+        xs.set(X);ys.set(Y);X=xs;Y=ys;
+        slots=new Uint32Array(slots.length*2);mask=slots.length-1;
+        for(let i=0;i<size;i++){
+          let p=hash(X[i],Y[i])&mask;
+          while(slots[p])p=(p+1)&mask;
+          slots[p]=i+1;
+        }
+      }
+      function id(x,y){
+        const h=hash(x,y);
+        let p=h&mask;
+        while(slots[p]){
+          const i=slots[p]-1;
+          if(X[i]===x&&Y[i]===y)return i;
+          p=(p+1)&mask;
+        }
+        if(size===X.length){
+          grow();p=h&mask;
+          while(slots[p])p=(p+1)&mask;
+        }
+        X[size]=x;Y[size]=y;slots[p]=size+1;
+        return size++;
+      }
+      function finish(){
+        slots=null;
+        return [X.subarray(0,size),Y.subarray(0,size)];
+      }
+      return {id,finish};
     }
     // Coincident edges become one undirected edge carrying a winding change per
     // class. Its orientation is normalized so the start is the lower x (then y).
     // Vertices get dense ids, so edge keys are numbers (no string building).
     function merge(E,K){
-      const n=E.X1.length,OFF=33554432,SPAN=67108864,vmap=new Map(),VX=[],VY=[];
+      const n=E.X1.length,vertices=pairIndex(n),edges=pairIndex(n);
       // Only use integer accumulators when even all input signs on one edge
       // cannot overflow. Custom overlays may supply larger or fractional signs.
       let compact=Number.isInteger(K)&&K>0&&n*K>=1048576&&Number.isSafeInteger(n*K)&&n<=0x7fffffff;
@@ -446,22 +545,21 @@ globalThis.AtriumPolygonPour=(()=>{
         }
       }
       const rowOf=compact?new Int32Array(n):null;
-      const vid=(x,y)=>{const k=(x+OFF)*SPAN+(y+OFF);let v=vmap.get(k);if(v===undefined){v=VX.length;vmap.set(k,v);VX.push(x);VY.push(y);}return v;};
-      const emap=new Map(),A=[],B=[],T=[];
+      const T=[];
       let D=[];
       for(let i=0;i<n;i++){
         let ax=E.X1[i],ay=E.Y1[i],bx=E.X2[i],by=E.Y2[i],s=E.S[i];
         const reverse=ax>bx||(ax===bx&&ay>by);
         if(reverse){let t=ax;ax=bx;bx=t;t=ay;ay=by;by=t;s=-s;}
-        const a=vid(ax,ay),b=vid(bx,by),key=a*SPAN+b;
-        let k=emap.get(key);
-        if(k===undefined){
-          k=A.length;emap.set(key,k);A.push(a);B.push(b);T.push(E.T[i]);
+        const a=vertices.id(ax,ay),b=vertices.id(bx,by),k=edges.id(a,b);
+        if(k===T.length){
+          T.push(E.T[i]);
           if(!rowOf)for(let c=0;c<K;c++)D.push(0);
         }else if(T[k]!==E.T[i])T[k]=-1;
         if(rowOf)rowOf[i]=reverse?~k:k;
         else D[k*K+E.C[i]]+=s;
       }
+      const [VX,VY]=vertices.finish(),[A,B]=edges.finish();
       // Allocate winding storage for the actual number of distinct edges.
       // The same scratch indexes are then reused to retain the live row order.
       if(rowOf){
@@ -476,7 +574,7 @@ globalThis.AtriumPolygonPour=(()=>{
       for(let k=0;k<A.length;k++){let any=false;for(let c=0;c<K;c++)if(D[k*K+c]){any=true;break;}if(any)keep[m++]=k;}
       const finalD=rowOf&&m===A.length?D:new Int32Array(m*K);
       const out={X1:new Int32Array(m),Y1:new Int32Array(m),X2:new Int32Array(m),Y2:new Int32Array(m),A:new Int32Array(m),B:new Int32Array(m),T:new Int32Array(m),D:finalD,K,
-        VX:Int32Array.from(VX),VY:Int32Array.from(VY)};
+        VX,VY};
       for(let e=0;e<m;e++){
         const k=keep[e],a=A[k],b=B[k];out.A[e]=a;out.B[e]=b;out.X1[e]=VX[a];out.Y1[e]=VY[a];out.X2[e]=VX[b];out.Y2[e]=VY[b];out.T[e]=T[k];
         if(finalD!==D)for(let c=0;c<K;c++)finalD[e*K+c]=D[k*K+c];

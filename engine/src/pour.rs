@@ -205,21 +205,38 @@ mod lanes {
 
 // ---------------------------------------------------------------- edge list
 
+// All stored endpoints are input grid points or rounded crossings. Keep these
+// columns integral and widen before geometry arithmetic. Separate columns need
+// 23 bytes per edge: four coordinates, a class, a winding sign and an arc tag.
 #[derive(Default)]
 struct Edges {
-    x1: Vec<f64>,
-    y1: Vec<f64>,
-    x2: Vec<f64>,
-    y2: Vec<f64>,
-    c: Vec<u32>,
-    s: Vec<f64>,
+    x1: Vec<i32>,
+    y1: Vec<i32>,
+    x2: Vec<i32>,
+    y2: Vec<i32>,
+    c: Vec<u16>,
+    s: Vec<i8>,
     t: Vec<i32>,
 }
 
 impl Edges {
     fn len(&self) -> usize { self.x1.len() }
+
+    fn with_capacity(n: usize) -> Self {
+        Self {
+            x1: Vec::with_capacity(n), y1: Vec::with_capacity(n),
+            x2: Vec::with_capacity(n), y2: Vec::with_capacity(n),
+            c: Vec::with_capacity(n), s: Vec::with_capacity(n), t: Vec::with_capacity(n),
+        }
+    }
+
+    #[inline]
+    fn coords(&self, i: usize) -> (f64, f64, f64, f64) {
+        (self.x1[i] as f64, self.y1[i] as f64, self.x2[i] as f64, self.y2[i] as f64)
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn push(&mut self, ax: f64, ay: f64, bx: f64, by: f64, c: u32, s: f64, t: i32) {
+    fn push(&mut self, ax: i32, ay: i32, bx: i32, by: i32, c: u16, s: i8, t: i32) {
         self.x1.push(ax); self.y1.push(ay); self.x2.push(bx); self.y2.push(by); self.c.push(c); self.s.push(s); self.t.push(t);
     }
 }
@@ -231,9 +248,9 @@ fn edge_list(shapes: &[Shape]) -> Edges {
         if n < 3 { continue; }
         for i in 0..n {
             let j = if i + 1 == n { 0 } else { i + 1 };
-            let (ax, ay, bx, by) = (sh.ring[2 * i] as f64, sh.ring[2 * i + 1] as f64, sh.ring[2 * j] as f64, sh.ring[2 * j + 1] as f64);
+            let (ax, ay, bx, by) = (sh.ring[2 * i], sh.ring[2 * i + 1], sh.ring[2 * j], sh.ring[2 * j + 1]);
             if ax == bx && ay == by { continue; }
-            e.push(ax, ay, bx, by, sh.cls, sh.sign, sh.tags.map_or(-1, |t| t[i]));
+            e.push(ax, ay, bx, by, sh.cls as u16, sh.sign as i8, sh.tags.map_or(-1, |t| t[i]));
         }
     }
     e
@@ -243,8 +260,8 @@ fn edge_list(shapes: &[Shape]) -> Edges {
 
 struct Found {
     edge: Vec<u32>,
-    x: Vec<f64>,
-    y: Vec<f64>,
+    x: Vec<i32>,
+    y: Vec<i32>,
 }
 
 /// The grid cells edge (ex1, ey1)-(ex2, ey2) passes through, in the JS order (`intersections`).
@@ -312,7 +329,7 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
     let n = x1.len();
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for i in 0..n {
-        let (a, b, c, d) = (x1[i], x2[i], y1[i], y2[i]);
+        let (a, c, b, d) = e.coords(i);
         if a < min_x { min_x = a; } if b < min_x { min_x = b; } if a > max_x { max_x = a; } if b > max_x { max_x = b; }
         if c < min_y { min_y = c; } if d < min_y { min_y = d; } if c > max_y { max_y = c; } if d > max_y { max_y = d; }
     }
@@ -334,7 +351,7 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
         let grid = (min_x, min_y, cs, cols as i64);
         for i in 0..n {
             let mut k = 0;
-            supercover(x1[i], y1[i], x2[i], y2[i], grid, &mut |c| { start[c + 1] += 1; k += 1; });
+            supercover(x1[i] as f64, y1[i] as f64, x2[i] as f64, y2[i] as f64, grid, &mut |c| { start[c + 1] += 1; k += 1; });
             edge_start[i + 1] = edge_start[i] + k;
         }
         work = 0.0f64;
@@ -361,13 +378,12 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
     if boxed {
         boxes = [vec![i32::MAX; total], vec![i32::MIN; total], vec![i32::MAX; total], vec![i32::MIN; total]];
         let [lo_x, hi_x, lo_y, hi_y] = &mut boxes;
-        let bound = |v: f64| v as i32; // an integer of at most 2^24 (validate)
         for i in 0..n {
             let mut k = edge_start[i];
             let (lx, hx) = if x1[i] < x2[i] { (x1[i], x2[i]) } else { (x2[i], x1[i]) };
             let (ly, hy) = if y1[i] < y2[i] { (y1[i], y2[i]) } else { (y2[i], y1[i]) };
-            let b = [bound(lx), bound(hx), bound(ly), bound(hy)];
-            supercover(x1[i], y1[i], x2[i], y2[i], grid, &mut |c| {
+            let b = [lx, hx, ly, hy];
+            supercover(x1[i] as f64, y1[i] as f64, x2[i] as f64, y2[i] as f64, grid, &mut |c| {
                 let q = fill[c] as usize;
                 items[q] = i as u32; lo_x[q] = b[0]; hi_x[q] = b[1]; lo_y[q] = b[2]; hi_y[q] = b[3];
                 fill[c] += 1; edge_cells[k] = c as u32; k += 1;
@@ -376,7 +392,7 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
     } else {
         for i in 0..n {
             let mut k = edge_start[i];
-            supercover(x1[i], y1[i], x2[i], y2[i], grid, &mut |c| { items[fill[c] as usize] = i as u32; fill[c] += 1; edge_cells[k] = c as u32; k += 1; });
+            supercover(x1[i] as f64, y1[i] as f64, x2[i] as f64, y2[i] as f64, grid, &mut |c| { items[fill[c] as usize] = i as u32; fill[c] += 1; edge_cells[k] = c as u32; k += 1; });
         }
     }
     // Each cell of m > 256 items gets ceil(sqrt(m/4)) (at most 256) sub-cells a side.
@@ -390,12 +406,12 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
         let kk = (k * k) as usize;
         let mut g = Sub { x0: min_x + (cell % cols) as f64 * cs, y0: min_y + (cell / cols) as f64 * cs, s: cs / k as f64, k, start: Vec::new(), items: Vec::new() };
         let mut st = vec![0u32; kk + 1];
-        for q in a..b { let j = items[q] as usize; visit_sub(x1[j], y1[j], x2[j], y2[j], &g, &mut |c| { st[c + 1] += 1; }); }
+        for q in a..b { let j = items[q] as usize; visit_sub(x1[j] as f64, y1[j] as f64, x2[j] as f64, y2[j] as f64, &g, &mut |c| { st[c + 1] += 1; }); }
         for c in 0..kk { st[c + 1] += st[c]; }
         g.start = st;
         let mut items_s = vec![0u32; g.start[kk] as usize];
         let mut f: Vec<u32> = g.start[..kk].to_vec();
-        for q in a..b { let j = items[q]; let ju = j as usize; visit_sub(x1[ju], y1[ju], x2[ju], y2[ju], &g, &mut |c| { items_s[f[c] as usize] = j; f[c] += 1; }); }
+        for q in a..b { let j = items[q]; let ju = j as usize; visit_sub(x1[ju] as f64, y1[ju] as f64, x2[ju] as f64, y2[ju] as f64, &g, &mut |c| { items_s[f[c] as usize] = j; f[c] += 1; }); }
         g.items = items_s;
         sub_of[cell] = subs.len() as i32;
         subs.push(g);
@@ -406,9 +422,9 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
 /// Edge i against edge j once their boxes overlap: the crossing or touching points.
 #[inline(always)]
 fn pair(e: &Edges, found: &mut Found, i: usize, j: usize) {
-    let mut add = |e: usize, x: f64, y: f64| { found.edge.push(e as u32); found.x.push(x); found.y.push(y); };
-    let (ax, ay, bx, by) = (e.x1[i], e.y1[i], e.x2[i], e.y2[i]);
-    let (cx, cy, dx, dy) = (e.x1[j], e.y1[j], e.x2[j], e.y2[j]);
+    let mut add = |e: usize, x: f64, y: f64| { found.edge.push(e as u32); found.x.push(x as i32); found.y.push(y as i32); };
+    let (ax, ay, bx, by) = e.coords(i);
+    let (cx, cy, dx, dy) = e.coords(j);
     let d1 = orient(ax, ay, bx, by, cx, cy);
     let d2 = orient(ax, ay, bx, by, dx, dy);
     if (d1 > 0.0 && d2 > 0.0) || (d1 < 0.0 && d2 < 0.0) { return; }
@@ -454,7 +470,7 @@ fn candidates(e: &Edges, dirty: &[u8], g: &Grid, found: &mut Found) {
                 for q in g.start[cell] as usize..g.start[cell + 1] as usize { test(g.items[q] as usize); }
             } else {
                 let sg = &g.subs[sb as usize];
-                visit_sub(ax, ay, bx, by, sg, &mut |c| { for q in sg.start[c] as usize..sg.start[c + 1] as usize { test(sg.items[q] as usize); } });
+                visit_sub(ax as f64, ay as f64, bx as f64, by as f64, sg, &mut |c| { for q in sg.start[c] as usize..sg.start[c + 1] as usize { test(sg.items[q] as usize); } });
             }
         }
     }
@@ -472,7 +488,7 @@ fn candidates_boxed<'a>(e: &Edges, dirty: &[u8], g: &'a Grid, found: &mut Found)
         let (ax, ay, bx, by) = (x1[i], y1[i], x2[i], y2[i]);
         let (alx, ahx) = if ax < bx { (ax, bx) } else { (bx, ax) };
         let (aly, ahy) = if ay < by { (ay, by) } else { (by, ay) };
-        let b = [alx as i32, ahx as i32, aly as i32, ahy as i32];
+        let b = [alx, ahx, aly, ahy];
         for k in g.edge_start[i]..g.edge_start[i + 1] {
             let cell = g.edge_cells[k] as usize;
             // Padded: the cell's range is a multiple of four.
@@ -512,48 +528,71 @@ fn intersections(e: &Edges, dirty: &[u8], blocked: bool) -> Result<Found, Error>
 fn planarize<const LIMIT: usize>(mut e: Edges, stats: &mut Stats, blocked: bool) -> Result<Option<Edges>, Error> {
     let mut dirty = vec![1u8; e.len()];
     for pass in 0..2 {
-        let found = intersections(&e, &dirty, blocked)?;
+        let mut found = intersections(&e, &dirty, blocked)?;
         stats.passes = pass + 1;
         if found.edge.is_empty() { return Ok(Some(e)); }
         if pass > 0 { return Ok(None); }
-        // Crossing points per edge, in the order they were found.
+
+        // Reuse the owner column as links. Prepending in reverse discovery
+        // order preserves the stable order of equal projections on each edge.
         let mut first = vec![u32::MAX; e.len()];
-        let mut link = vec![u32::MAX; found.edge.len()];
-        let mut last = vec![u32::MAX; e.len()];
-        for k in 0..found.edge.len() {
-            let i = found.edge[k] as usize;
-            if first[i] == u32::MAX { first[i] = k as u32; } else { link[last[i] as usize] = k as u32; }
-            last[i] = k as u32;
+        let link = &mut found.edge;
+        for (k, owner) in link.iter_mut().enumerate().rev() {
+            let i = *owner as usize;
+            *owner = first[i];
+            first[i] = k as u32;
         }
-        let mut r = Edges::default();
-        let mut nd: Vec<u8> = Vec::new();
-        let mut pts: Vec<(f64, f64, f64)> = Vec::new();
-        // Every original edge contributes its terminal segment, including
-        // edges without crossings. Only accepted splits spend the extra budget.
-        let mut splits_left = LIMIT.checked_sub(e.len()).ok_or(Error::Fallback)?;
+
+        // Order the accepted cuts in place. This gives an exact allocation
+        // size and lets an over-budget job exit before allocating any fragments.
+        let mut count = e.len();
+        if count > LIMIT { return Err(Error::Fallback); }
+        let mut pts: Vec<(f64, u32)> = Vec::new();
         for i in 0..e.len() {
-            let (ax, ay, bx, by, c, s, g) = (e.x1[i], e.y1[i], e.x2[i], e.y2[i], e.c[i], e.s[i], e.t[i]);
-            if first[i] == u32::MAX { r.push(ax, ay, bx, by, c, s, g); nd.push(0); continue; }
+            let mut k = first[i];
+            dirty[i] = u8::from(k != u32::MAX);
+            if k == u32::MAX { continue; }
+            let (ax, ay, bx, by) = e.coords(i);
             let (vx, vy) = (bx - ax, by - ay);
             let len = vx * vx + vy * vy;
             pts.clear();
+            while k != u32::MAX {
+                let j = k as usize;
+                let t = (found.x[j] as f64 - ax) * vx + (found.y[j] as f64 - ay) * vy;
+                if t > 0.0 && t < len { pts.push((t, k)); }
+                k = link[j];
+            }
+            pts.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(Ordering::Equal));
+            let end = (e.x2[i], e.y2[i]);
+            let mut prev = (e.x1[i], e.y1[i]);
+            let mut next = &mut first[i];
+            for &(_, id) in &pts {
+                let j = id as usize;
+                let point = (found.x[j], found.y[j]);
+                if point == prev || point == end { continue; }
+                if count == LIMIT { return Err(Error::Fallback); }
+                count += 1;
+                *next = id;
+                next = &mut link[j];
+                prev = point;
+            }
+            *next = u32::MAX;
+        }
+        let mut r = Edges::with_capacity(count);
+        let mut nd = Vec::with_capacity(count);
+        for i in 0..e.len() {
+            let (c, s, tag) = (e.c[i], e.s[i], e.t[i]);
+            let (mut x, mut y) = (e.x1[i], e.y1[i]);
             let mut k = first[i];
             while k != u32::MAX {
-                let (px, py) = (found.x[k as usize], found.y[k as usize]);
-                let t = (px - ax) * vx + (py - ay) * vy;
-                if t > 0.0 && t < len { pts.push((t, px, py)); }
-                k = link[k as usize];
+                let j = k as usize;
+                r.push(x, y, found.x[j], found.y[j], c, s, tag);
+                nd.push(dirty[i]);
+                (x, y) = (found.x[j], found.y[j]);
+                k = link[j];
             }
-            pts.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(Ordering::Equal)); // stable, as JS
-            let (mut px, mut py) = (ax, ay);
-            for &(_, x, y) in &pts {
-                if (x == px && y == py) || (x == bx && y == by) { continue; }
-                if splits_left == 0 { return Err(Error::Fallback); }
-                splits_left -= 1;
-                r.push(px, py, x, y, c, s, g); nd.push(1);
-                px = x; py = y;
-            }
-            r.push(px, py, bx, by, c, s, g); nd.push(1);
+            r.push(x, y, e.x2[i], e.y2[i], c, s, tag);
+            nd.push(dirty[i]);
         }
         e = r;
         dirty = nd;
@@ -577,8 +616,8 @@ fn snap_round<const LIMIT: usize>(mut e: Edges, stats: &mut Stats, blocked: bool
         let mut hmap: Map<(i64, i64), u32> = Map::default();
         let (mut hx_, mut hy_): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
         let mut hot = |x: f64, y: f64| { hmap.entry(vkey(x, y)).or_insert_with(|| { hx_.push(x); hy_.push(y); (hx_.len() - 1) as u32 }); };
-        for i in 0..n { hot(e.x1[i], e.y1[i]); hot(e.x2[i], e.y2[i]); }
-        for k in 0..found.x.len() { hot(found.x[k], found.y[k]); }
+        for i in 0..n { let (ax, ay, bx, by) = e.coords(i); hot(ax, ay); hot(bx, by); }
+        for k in 0..found.x.len() { hot(found.x[k] as f64, found.y[k] as f64); }
         drop(hmap);
         let h = hx_.len();
         let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -605,7 +644,7 @@ fn snap_round<const LIMIT: usize>(mut e: Edges, stats: &mut Stats, blocked: bool
         let mut r = Edges::default();
         let mut pts: Vec<(f64, f64, f64)> = Vec::new();
         for i in 0..n {
-            let (ax, ay, bx, by) = (e.x1[i], e.y1[i], e.x2[i], e.y2[i]);
+            let (ax, ay, bx, by) = e.coords(i);
             let (vx, vy) = (bx - ax, by - ay);
             let (lx, hx) = if ax < bx { (ax, bx) } else { (bx, ax) };
             let (ly, hy) = if ay < by { (ay, by) } else { (by, ay) };
@@ -654,12 +693,12 @@ fn snap_round<const LIMIT: usize>(mut e: Edges, stats: &mut Stats, blocked: bool
             for &(_, x, y) in &pts {
                 if x == px && y == py { continue; }
                 if r.len() == LIMIT { return Err(Error::Fallback); }
-                r.push(px, py, x, y, cl, sg, tg);
+                r.push(px as i32, py as i32, x as i32, y as i32, cl, sg, tg);
                 px = x; py = y;
             }
             if px != bx || py != by {
                 if r.len() == LIMIT { return Err(Error::Fallback); }
-                r.push(px, py, bx, by, cl, sg, tg);
+                r.push(px as i32, py as i32, bx as i32, by as i32, cl, sg, tg);
             }
         }
         e = r;
@@ -679,17 +718,18 @@ struct Merged {
 }
 
 fn merge(e: &Edges, k: usize) -> Merged {
-    let mut vmap: Map<(i64, i64), u32> = Map::default();
+    let mut vmap: Map<(i32, i32), u32> = Map::default();
     vmap.reserve(e.len() + e.len() / 2);
-    let (mut vxs, mut vys): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
-    let mut vid = |x: f64, y: f64| -> u32 {
-        *vmap.entry(vkey(x, y)).or_insert_with(|| { vxs.push(x); vys.push(y); (vxs.len() - 1) as u32 })
+    let (mut vxs, mut vys): (Vec<i32>, Vec<i32>) = (Vec::new(), Vec::new());
+    let mut vid = |x: i32, y: i32| -> u32 {
+        *vmap.entry((x, y)).or_insert_with(|| { vxs.push(x); vys.push(y); (vxs.len() - 1) as u32 })
     };
     let mut emap: Map<(u32, u32), u32> = Map::default();
     emap.reserve(e.len());
-    let (mut a_, mut b_, mut t_, mut d_): (Vec<u32>, Vec<u32>, Vec<i32>, Vec<f64>) = (vec![], vec![], vec![], vec![]);
+    let (mut a_, mut b_, mut t_, mut d_): (Vec<u32>, Vec<u32>, Vec<i32>, Vec<i32>) = (vec![], vec![], vec![], vec![]);
     for i in 0..e.len() {
-        let (mut ax, mut ay, mut bx, mut by, mut s) = (e.x1[i], e.y1[i], e.x2[i], e.y2[i], e.s[i]);
+        let (mut ax, mut ay, mut bx, mut by) = (e.x1[i], e.y1[i], e.x2[i], e.y2[i]);
+        let mut s = e.s[i] as i32;
         if ax > bx || (ax == bx && ay > by) {
             core::mem::swap(&mut ax, &mut bx); core::mem::swap(&mut ay, &mut by); s = -s;
         }
@@ -700,25 +740,26 @@ fn merge(e: &Edges, k: usize) -> Merged {
             None => {
                 let kk = a_.len() as u32;
                 emap.insert((a, b), kk);
-                a_.push(a); b_.push(b); t_.push(e.t[i]); d_.extend(core::iter::repeat_n(0.0, k));
+                a_.push(a); b_.push(b); t_.push(e.t[i]); d_.extend(core::iter::repeat_n(0, k));
                 kk
             }
         };
         d_[kk as usize * k + e.c[i] as usize] += s;
     }
-    let keep: Vec<usize> = (0..a_.len()).filter(|&kk| (0..k).any(|c| d_[kk * k + c] != 0.0)).collect();
+    drop(emap);
+    drop(vmap);
+    let keep: Vec<usize> = (0..a_.len()).filter(|&kk| (0..k).any(|c| d_[kk * k + c] != 0)).collect();
     let m = keep.len();
     let mut out = Merged {
         x1: vec![0; m], y1: vec![0; m], x2: vec![0; m], y2: vec![0; m], a: vec![0; m], b: vec![0; m], t: vec![0; m], d: vec![0; m * k], k,
-        vx: vxs.iter().map(|&v| to_i32(v)).collect(),
+        vx: vxs,
     };
-    let vy: Vec<i32> = vys.iter().map(|&v| to_i32(v)).collect();
     for (e2, &kk) in keep.iter().enumerate() {
         let (a, b) = (a_[kk] as usize, b_[kk] as usize);
         out.a[e2] = a as u32; out.b[e2] = b as u32;
-        out.x1[e2] = out.vx[a]; out.y1[e2] = vy[a]; out.x2[e2] = out.vx[b]; out.y2[e2] = vy[b];
+        out.x1[e2] = out.vx[a]; out.y1[e2] = vys[a]; out.x2[e2] = out.vx[b]; out.y2[e2] = vys[b];
         out.t[e2] = t_[kk];
-        for c in 0..k { out.d[e2 * k + c] = to_i32(d_[kk * k + c]); }
+        out.d[e2 * k..(e2 + 1) * k].copy_from_slice(&d_[kk * k..(kk + 1) * k]);
     }
     out
 }
@@ -1463,12 +1504,12 @@ mod tests {
     fn split_and_snap_count_distinct_emitted_edges_against_the_cap() {
         fn crossings() -> Edges {
             let mut e = Edges::default();
-            e.push(0.0, 0.0, 10.0, 0.0, 0, 1.0, 10);
+            e.push(0, 0, 10, 0, 0, 1, 10);
             // The horizontal edge sees the same hot point twice.
-            e.push(5.0, -5.0, 5.0, 5.0, 1, 1.0, 11);
-            e.push(5.0, -5.0, 5.0, 5.0, 2, -1.0, 12);
+            e.push(5, -5, 5, 5, 1, 1, 11);
+            e.push(5, -5, 5, 5, 2, -1, 12);
             // This final edge takes the planar no-hit path.
-            e.push(50.0, 50.0, 60.0, 50.0, 3, 1.0, 13);
+            e.push(50, 50, 60, 50, 3, 1, 13);
             e
         }
         let tags = [10, 10, 11, 11, 12, 12, 13];

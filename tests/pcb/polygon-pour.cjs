@@ -260,6 +260,26 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   const x=PP.intersection([rect(0,0,2,2)],[rect(1,1,3,3)]);ok(x.length===1&&Math.abs(Math.abs(ringArea(x[0].outline.flat()))-1)<1e-9,"intersection");
   const s=PP.union([rect(0,0,2,2),rect(0,0,2,2),rect(2,0,4,2)]);ok(s.length===1&&s[0].outline.length===4,"coincident edges merge: "+s[0]?.outline.length);
 }
+// Rounded crossings between these two triangles require a snap round. The
+// points (5,6) and (5,7) are shared by both paths. Each fragment must retain
+// its original class, winding and arc tag, including custom overlay metadata.
+{
+  const core=PP._internal.core;
+  const rings=[[5,8,3,4,7,0],[8,2,10,0,5,7]];
+  const paths=[
+    [[5,8],[5,7],[3,4],[7,0],[5,6],[5,7],[5,8]],
+    [[8,2],[10,0],[8,2],[5,6],[5,7],[5,6],[8,2]]
+  ];
+  for(const [classes,signs] of [[[2,3],[1,-1]],[[258,0],[0.5,-1]]]){
+    const shapes=rings.map((ring,i)=>({ring,cls:classes[i],sign:signs[i],tags:[4097+i,4097+i,4097+i]}));
+    const stats={},edges=core.planarize(core.edgeList(shapes),stats);
+    const expected=paths.flatMap((points,i)=>points.slice(1).map((end,j)=>
+      [...points[j],...end,classes[i],signs[i],4097+i]));
+    const rows=Array.from(edges.X1,(_,i)=>[edges.X1[i],edges.Y1[i],edges.X2[i],edges.Y2[i],edges.C[i],edges.S[i],edges.T[i]]);
+    assert.equal(stats.passes,13);
+    assert.deepEqual(rows,expected);
+  }
+}
 // Merge uses fixed-width winding storage on large integer inputs. Coincidence
 // can cancel one class and leave another while vertex IDs and arc tags stay ordered.
 {
