@@ -881,6 +881,7 @@ globalThis.AtriumLazy = (() => {
   // The list runs them through AtriumKeymap.focusBinding, so they need no module code and are
   // registered whether or not the module has loaded. Library: library-ui.js and library-workspace.js;
   // views and slides: project/views-panel.js.
+  /** @type {[string, string, string, string[], string, {repeatable?: boolean}?][]} */
   const LIST_COMMANDS = [["library-edit-symbol", "Library: edit symbol", "Edit", ["E"], "library"],
     ["library-edit-footprint", "Library: edit footprint", "Edit", ["Shift+E"], "library"],
     ["library-duplicate", "Library: duplicate component", "Edit", ["Mod+D"], "library"],
