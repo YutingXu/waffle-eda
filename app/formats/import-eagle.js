@@ -145,7 +145,7 @@ globalThis.AtriumEagleImport = (() => {
   function textStyle(a, always, defaultSize) {
     const rot = rotOf(a.rot), out = {upright: !rot.spin, mirrored: rot.mirror};
     if (isVector(a, always)) out.width = r4(num(a.size, defaultSize) * num(a.ratio, 8) / 100);
-    if (ALIGN.has(a.align)) out.justify = a.align.replace(/^center-/, "middle-");
+    if (ALIGN.has(a.align) && a.align !== "bottom-left") out.justify = a.align.replace(/^center-/, "middle-");
     if (a.distance != null) out.lineSpacing = r4(1 + num(a.distance, 50) / 100);
     return out;
   }
@@ -166,6 +166,24 @@ globalThis.AtriumEagleImport = (() => {
     const pts = curve ? G().arcByAngle(p1, p2, curve) : [p1, p2];
     F().spend(pts.length);
     return pts.map(mapping);
+  }
+  // A copper wire as a track: a curved one keeps its circular arc (model.js, the Board Shape
+  // convention: degrees counter-clockwise on screen, which are Eagle's own), with the polyline
+  // projection that polygon-only tools read. Eagle's curve turns counter-clockwise from x1, y1.
+  function trackPath(a) {
+    const coords = wireCoordinates(a);
+    if (!coords) throw Error("Invalid Eagle wire coordinates.");
+    const [x1, y1, x2, y2] = coords, curve = num(a.curve), chord = Math.hypot(x2 - x1, y2 - y1);
+    if (!curve || !(chord > 0) || Math.abs(curve) >= 360) return {points: wirePoints(a)};
+    const r = chord / 2 / Math.sin(Math.abs(curve) * Math.PI / 360), h = Math.sqrt(Math.max(0, r * r - chord * chord / 4)) * Math.sign(curve) * (Math.abs(curve) > 180 ? -1 : 1);
+    const c = [(x1 + x2) / 2 - (y2 - y1) / chord * h, (y1 + y2) / 2 + (x2 - x1) / chord * h];
+    if (!(r < 1e8) || c.some(v => !(Math.abs(v) < 1e8))) return {points: wirePoints(a)};
+    const start = Math.atan2(y1 - c[1], x1 - c[0]) * 180 / Math.PI;
+    const arc = {kind: /** @type {"arc"} */ ("arc"), c: [c[0], -c[1]], r, start, end: start + curve, ccw: curve > 0};
+    const points = A.arcProjection(arc);
+    F().spend(points.length);
+    points[0] = [x1, -y1 + 0]; points[points.length - 1] = [x2, -y2 + 0];
+    return {points, arc};
   }
   // A Dimension-layer wire as a board edge: true arcs stay arcs.
   function edgeOf(a, mapping) {
@@ -598,6 +616,8 @@ globalThis.AtriumEagleImport = (() => {
           /** @type {Record<string, any>} */
           const pad = {number: p.name, x: c[0], y: c[1], w, h, drill: 0, layer,
             shape: round >= 100 ? (Math.abs(w - h) < 1e-6 ? "round" : "oval") : round > 0 ? "roundrect" : "rect", angle: padAngle(rotOf(p.rot).angle)};
+          // Eagle's roundness is the corner radius as a percentage of half the shorter side.
+          if (round > 0 && round < 100) pad.roundrectRadiusRatio = r4(round / 200);
           // stop="no": no solder-mask opening (the pad is tented); cream="no": no paste.
           if (p.stop === "no") pad.tent = {[layer === "Bottom" ? "bottom" : "top"]: true};
           if (p.cream === "no") pad.noPaste = true;
@@ -654,7 +674,7 @@ globalThis.AtriumEagleImport = (() => {
         if (evidence) {
           const target = pads[padStart] || shapes[shapeStart];
           if (target) {
-            const reasons = [p.shape === "offset" ? "Offset pad centred on its drill." : e.name === "smd" && num(p.roundness) > 0 && num(p.roundness) < 100 ? "Roundness mapped to a native rounded rectangle." : graphicApprox(e),
+            const reasons = [p.shape === "offset" ? "Offset pad centred on its drill." : graphicApprox(e),
               (e.name === "smd" || e.name === "pad") && p.thermals === "no" ? REASON_BOARD.thermals : undefined, e.name === "text" ? fontApprox(p, vector) : undefined];
             evidence.use(e, target, reasons.filter(Boolean).join(" ") || undefined);
             if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, target);
@@ -718,10 +738,11 @@ globalThis.AtriumEagleImport = (() => {
         const l = layerOf(+w.attrs.layer);
         if (+w.attrs.layer === 19) { evidence?.drop(w, "Unrouted airwire omitted."); return; }
         if (!isCopper(l)) { evidence?.drop(w, "Signal wire is on a non-copper layer."); notes.add("Signal wires on non-copper layers omitted"); return; }
-        doc.items.push({id: A.id(), kind: "track", points: wirePoints(w.attrs), layer: l, width: dimension(w.attrs.width, .254), net});
-        evidence?.use(w, doc.items.at(-1), graphicApprox(w));
+        const track = trackPath(w.attrs);
+        doc.items.push({id: A.id(), kind: "track", ...track, layer: l, width: dimension(w.attrs.width, .254), net});
+        evidence?.use(w, doc.items.at(-1), track.arc ? graphicApprox({...w, attrs: {...w.attrs, curve: undefined}}) : graphicApprox(w));
         evidence?.produced(w, doc, doc.items.length - 1);
-        if (num(w.attrs.curve)) notes.add("Curved tracks were converted to short straight segments");
+        if (num(w.attrs.curve) && !track.arc) notes.add("Curved tracks were converted to short straight segments");
       });
       for (const v of kids(s, "via")) {
         const drill = num(v.attrs.drill, .3), d = num(v.attrs.diameter, 0);
@@ -769,7 +790,7 @@ globalThis.AtriumEagleImport = (() => {
         return;
       }
       if (!l) { if (["wire", "circle", "rectangle", "polygon"].includes(e.name)) notes.add("Board graphics on unsupported Eagle layer " + ln + " omitted"); else if (e.name === "dimension") notes.add("Dimensions omitted"); return; }
-      if (e.name === "wire") doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", points: wirePoints(p), layer: l, width: dimension(p.width, .254), ...(isCopper(l) ? {net: ""} : {})});
+      if (e.name === "wire") doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", ...isCopper(l) ? trackPath(p) : {points: wirePoints(p)}, layer: l, width: dimension(p.width, .254), ...(isCopper(l) ? {net: ""} : {})});
       else if (e.name === "circle") doc.items.push({id: A.id(), kind: "graphic", points: G().circlePoints([num(p.x), -num(p.y)], num(p.radius, 1)), layer: l, width: num(p.width, .254), closed: true, ...num(p.width, .254) === 0 ? {fill: true} : {}});
       else if (e.name === "rectangle") {
         const x1 = num(p.x1), y1 = num(p.y1), x2 = num(p.x2), y2 = num(p.y2);
@@ -787,7 +808,8 @@ globalThis.AtriumEagleImport = (() => {
       if (evidence && doc.items[first]) {
         evidence.produced(e, doc, first);
         const pen = e.name === "polygon" && doc.items[first].kind === "polygon" && num(p.width) > 0 && p.pour !== "hatch" ? REASON_BOARD.pen : undefined;
-        evidence.use(e, doc.items[first], [e.name === "circle" ? "Circle sampled into a path." : graphicApprox(e), pen].filter(Boolean).join(" ") || undefined);
+        const approx = doc.items[first].arc ? graphicApprox({...e, attrs: {...e.attrs, curve: undefined}}) : graphicApprox(e);
+        evidence.use(e, doc.items[first], [e.name === "circle" ? "Circle sampled into a path." : approx, pen].filter(Boolean).join(" ") || undefined);
         if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, doc.items[first]);
       }
     });

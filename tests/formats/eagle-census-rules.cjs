@@ -62,6 +62,8 @@ const CASES = [
   ["eagle-census", "board/signals/signal/via.shape", m => { for (const v of pcb(m).items) if (v.kind === "via") delete v.shape; }],
   ["eagle-census", "board/signals/signal/via.alwaysstop", m => { for (const v of pcb(m).items) if (v.kind === "via") delete v.tent; }],
   ["eagle-census", "board/signals/signal/via.diameter", m => { for (const v of pcb(m).items) if (v.kind === "via" && v.padStack) v.padStack.Mid.diameter = v.padStack.Top.diameter; }],
+  ["eagle-census", "board/signals/signal/wire.curve", m => { for (const i of pcb(m).items) delete i.arc; }],
+  ["eagle-census", "board/libraries/library/packages/package/smd.roundness", m => { for (const p of footprint(m, "U1").pads) delete p.roundrectRadiusRatio; }],
   ["eagle-census", "board/classes/class.name", m => { m.signals.tags = m.signals.tags.filter(t => t.name !== "power"); }],
   ["eagle-census", "schematic/libraries/library/symbols/symbol/pin.visible", m => { for (const p of symbolPin(m, "NC")) delete p.hideNumber; }],
   ["eagle-census", "schematic/libraries/library/symbols/symbol/pin.function", m => { for (const p of symbolPin(m, "OUT")) delete p.inverted; }],

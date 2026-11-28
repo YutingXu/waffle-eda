@@ -27,6 +27,22 @@
    "checks": [
     "slide.altium-source-copy.films"
    ]
+  },
+  {
+   "project": "census-eagle-edit",
+   "bug": "EAGLE has one long-pad elongation per board (psElongationLong). The census board's oblong through pads have two length-to-width ratios: J1.2 is a long pad at the board's 80 % (1.8) and J1.3 an offset pad at 70 %, which the import centres on its drill (reported) and holds as a 1.7 oblong. The writer keeps the source's ratio for J1.2 and writes J1.3 round, 1.6 mm across instead of 2.72 mm long: two pad faces on each side, about 1.8 to 2.6 mm2 of copper on every copper layer and 2 mm2 on each mask film. Holding it needs an offset pad (or a per-pad elongation) in the model",
+   "checks": [
+    "clean.eagle.untouched.pads",
+    "slide.eagle.untouched.pads",
+    "clean.eagle.pads",
+    "slide.eagle.pads",
+    "drag.eagle.pads",
+    "rework.eagle.pads",
+    "clean.eagle.films",
+    "slide.eagle.films",
+    "drag.eagle.films",
+    "rework.eagle.films"
+   ]
   }
  ],
  "limits": {
@@ -107,6 +123,95 @@
     "xorMm2.GBS": 0,
     "xorMm2.GTP": 0,
     "xorMm2.GM1": 0
+   }
+  },
+  "demo-eagle-edit": {},
+  "census-eagle-edit": {
+   "clean.eagle.untouched.pads": {
+    "unattributed": 4
+   },
+   "clean.eagle.pads": {
+    "missing": 2,
+    "extra": 2,
+    "netMismatch": 0
+   },
+   "clean.eagle.films": {
+    "differing": 6,
+    "xorMm2.GTL": 1.796,
+    "xorMm2.G1": 1.796,
+    "xorMm2.G2": 2.56,
+    "xorMm2.GBL": 1.804,
+    "xorMm2.GTO": 0,
+    "xorMm2.GBO": 4.77,
+    "xorMm2.GTS": 2.015,
+    "xorMm2.GBS": 2.026,
+    "xorMm2.GTP": 0,
+    "xorMm2.GBP": 0,
+    "xorMm2.GM1": 0,
+    "xorMm2.GM13": 2.768
+   },
+   "slide.eagle.untouched.pads": {
+    "unattributed": 4
+   },
+   "slide.eagle.pads": {
+    "missing": 2,
+    "extra": 2,
+    "netMismatch": 0
+   },
+   "slide.eagle.films": {
+    "differing": 6,
+    "xorMm2.GTL": 1.796,
+    "xorMm2.G1": 1.796,
+    "xorMm2.G2": 2.56,
+    "xorMm2.GBL": 1.804,
+    "xorMm2.GTO": 0,
+    "xorMm2.GBO": 4.77,
+    "xorMm2.GTS": 2.015,
+    "xorMm2.GBS": 2.026,
+    "xorMm2.GTP": 0,
+    "xorMm2.GBP": 0,
+    "xorMm2.GM1": 0,
+    "xorMm2.GM13": 2.768
+   },
+   "drag.eagle.pads": {
+    "missing": 2,
+    "extra": 2,
+    "netMismatch": 0
+   },
+   "drag.eagle.films": {
+    "differing": 6,
+    "xorMm2.GTL": 1.795,
+    "xorMm2.G1": 1.795,
+    "xorMm2.G2": 2.37,
+    "xorMm2.GBL": 1.83,
+    "xorMm2.GTO": 0,
+    "xorMm2.GBO": 4.781,
+    "xorMm2.GTS": 2.023,
+    "xorMm2.GBS": 2.049,
+    "xorMm2.GTP": 0,
+    "xorMm2.GBP": 0,
+    "xorMm2.GM1": 0,
+    "xorMm2.GM13": 2.768
+   },
+   "rework.eagle.pads": {
+    "missing": 2,
+    "extra": 2,
+    "netMismatch": 0
+   },
+   "rework.eagle.films": {
+    "differing": 6,
+    "xorMm2.GTL": 1.795,
+    "xorMm2.G1": 1.795,
+    "xorMm2.G2": 2.37,
+    "xorMm2.GBL": 1.83,
+    "xorMm2.GTO": 0,
+    "xorMm2.GBO": 4.781,
+    "xorMm2.GTS": 2.023,
+    "xorMm2.GBS": 2.919,
+    "xorMm2.GTP": 0,
+    "xorMm2.GBP": 0,
+    "xorMm2.GM1": 0,
+    "xorMm2.GM13": 3.705
    }
   }
  }

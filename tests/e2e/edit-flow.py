@@ -21,6 +21,7 @@ revision the previous one returned. Each save-back target is one of the register
   altium-source-copy  the binary Altium writer, which patches the original records. It holds a
                       footprint translation and changes to existing tracks, arcs and vias; anything
                       else must be refused by name with nothing written.
+  eagle               the Eagle XML writer, which rebuilds the board from the edited project.
 
 tests/e2e/edit-flow.cjs reads every saved file with the independent oracles and never with the
 importer it is checking. Results use the end-to-end suite's rows and report; edit-known-failures.json
@@ -52,13 +53,24 @@ import run as full  # noqa: E402  (corpus, fixtures and the report of the end-to
 from native_sample import ensure_native_host  # noqa: E402
 
 SERVER = ROOT / "mcp/server.py"
-BOARD = (".pcbdoc", ".kicad_pcb")
+BOARD = (".pcbdoc", ".kicad_pcb", ".brd")
 VENDORED = [
     {"id": "demo-kicad", "translator": "kicad", "files": ["tests/fixtures/import/demo.kicad_pcb"]},
     {"id": "pidp11-io-expander-edit", "translator": "altium",
      "files": ["tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc"]},
 ]
 TARGETS = {"kicad": ("kicad",), "altium": ("altium-source-copy", "kicad")}
+# ---- Eagle: a board saved back as Eagle XML, read by eagle-oracle.cjs (the census's Eagle reader).
+# demo-eagle-edit is the import demo; census-eagle-edit the census board, with a locked element,
+# restring and elongation rules, keep-outs, a cutout, a hatched pour and a smashed element.
+VENDORED += [
+    {"id": "demo-eagle-edit", "translator": "eagle", "files": ["tests/fixtures/import/demo-eagle.brd", "tests/fixtures/import/demo-eagle.sch"]},
+    {"id": "census-eagle-edit", "translator": "eagle", "files": ["tests/fixtures/census/eagle/census.brd", "tests/fixtures/census/eagle/census.sch"]},
+]
+TARGETS["eagle"] = ("eagle",)
+# Saved-file mutations per target, from mutations.json (edit-flow.cjs MUTATIONS and EAGLE_MUTATIONS).
+MUTATION_SETS = {"kicad": "editFlow", "eagle": "editFlowEagle"}
+# ---- end Eagle
 # What the binary Altium writer cannot hold. It must say so in its own words and write nothing
 # ("lossless or ask"); any other error is a failed save. app/formats/source-copy.js, pcb-patch.js.
 LOCKED = "Locked or grouped footprints"
@@ -215,6 +227,8 @@ class Flow:
                 shutil.rmtree(stale)
             if target == "kicad":
                 result, error = self.call(self.manifest, "export_kicad", {"document_id": self.pcb, "output_dir": folder})
+            elif target == "eagle":
+                result, error = self.call(self.manifest, "export_design", {"translator": "eagle", "document_id": self.pcb, "output_dir": folder})
             else:
                 result, error = self.call(self.manifest, "export_design", {"translator": target, "document_id": self.pcb,
                                                                            "source_path": self.board, "output_dir": folder})
@@ -373,9 +387,13 @@ class Flow:
         summary, error = self.call(manifest, "project_summary", flags=("--read-only",))
         metric = {"removed": ignored, **({"error": error} if error else {"sameRevision": summary.get("file_revision") == self.revision})}
         if not error and getattr(self, "rework_saved", None):
-            again, export_error = self.call(manifest, "export_kicad", {"document_id": self.pcb, "output_dir": "bare-kicad"})
-            first = next((f for s in self.rework_saved if s["target"] == "kicad" for f in s["files"] if f["name"].lower().endswith(".kicad_pcb")), None)
-            second = next((f for f in (again or {}).get("files", []) if f["path"].lower().endswith(".kicad_pcb")), None)
+            # The same save again, by the writer a text format is compared with: KiCad, or Eagle for an Eagle project.
+            eagle = self.project["translator"] == "eagle"
+            again, export_error = self.call(manifest, "export_design" if eagle else "export_kicad", {"translator": "eagle", "document_id": self.pcb, "output_dir": "bare-eagle"}
+                                            if eagle else {"document_id": self.pcb, "output_dir": "bare-kicad"})
+            suffix, target = (".brd", "eagle") if eagle else (".kicad_pcb", "kicad")
+            first = next((f for s in self.rework_saved if s["target"] == target for f in s["files"] if f["name"].lower().endswith(suffix)), None)
+            second = next((f for f in (again or {}).get("files", []) if f["path"].lower().endswith(suffix)), None)
             metric["sameSave"] = bool(first and second and Path(first["path"]).read_bytes() == Path(second["path"]).read_bytes())
             if export_error:
                 metric["exportError"] = export_error[:200]
@@ -405,14 +423,15 @@ class Flow:
         return {"id": self.project["id"], "results": self.results, "timings": self.timings, "calls": self.calls}
 
     def mutations(self, clean, known):
-        """Damage the saved KiCad board as a writer bug would: the gate itself must turn red."""
-        saved = [s for s in getattr(self, "rework_saved", []) if s["target"] == "kicad" and not s["error"]]
-        names = json.loads((HERE / "mutations.json").read_text())["editFlow"]
+        """Damage each saved board (KiCad, Eagle) as a writer bug would: the gate itself must turn red."""
+        listed = json.loads((HERE / "mutations.json").read_text())
         green, out = failing(clean, known), []
-        for name in names if saved else []:
-            mutated = self.check("rework", saved, mutation=name)
-            mutated["id"] = self.project["id"]
-            out.append((name, mutated.get("mutationApplied"), sorted(failing(mutated, known) - green)))
+        for target, key in MUTATION_SETS.items():
+            saved = [s for s in getattr(self, "rework_saved", []) if s["target"] == target and not s["error"]]
+            for name in listed.get(key, []) if saved else []:
+                mutated = self.check("rework", saved, mutation=name)
+                mutated["id"] = self.project["id"]
+                out.append((name, mutated.get("mutationApplied"), sorted(failing(mutated, known) - green)))
         return out
 
 

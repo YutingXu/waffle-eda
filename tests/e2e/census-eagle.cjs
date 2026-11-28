@@ -160,6 +160,22 @@ function boardFacts(ctx, e) {
   const root = rootOf(e.node), key = "board\0" + e.file;
   if (ctx.cache.has(key)) return ctx.cache.get(key);
   const brd = kid(kid(kid(root, "eagle"), "drawing"), "board");
+  const packages = new Map();
+  for (const lib of kids(kid(brd, "libraries"), "library")) for (const p of kids(kid(lib, "packages"), "package")) packages.set(lib.attrs.name + "\0" + p.attrs.name, p);
+  const placements = new Map();
+  for (const el of kids(kid(brd, "elements"), "element")) {
+    const k = el.attrs.library + "\0" + el.attrs.package;
+    if (!placements.has(k)) placements.set(k, []);
+    placements.get(k).push(el);
+  }
+  const signals = kids(kid(brd, "signals"), "signal");
+  const facts = {brd, ...boardRules(brd), packages, placements, signals};
+  ctx.cache.set(key, facts);
+  return facts;
+}
+// A board's copper layer names and the design rules Eagle applies to every pad and via (also read by
+// eagle-oracle.cjs, the edit flow's reader of saved boards).
+function boardRules(brd) {
   const dr = {};
   for (const p of kids(kid(brd, "designrules"), "param")) dr[p.attrs.name] = p.attrs.value;
   // Copper stack order: the layer setup when it names the layers, else the copper layers in use.
@@ -177,18 +193,7 @@ function boardFacts(ctx, e) {
   const len = (k, d) => { const v = mm(dr[k]); return Number.isFinite(v) ? v : d; };
   const ring = (drill, k) => Math.min(len("rlMax" + k, .508), Math.max(len("rlMin" + k, .254), drill * ratio("rv" + k, .25)));
   const elongation = {long: ratio("psElongationLong", 100), offset: ratio("psElongationOffset", 100)};
-  const packages = new Map();
-  for (const lib of kids(kid(brd, "libraries"), "library")) for (const p of kids(kid(lib, "packages"), "package")) packages.set(lib.attrs.name + "\0" + p.attrs.name, p);
-  const placements = new Map();
-  for (const el of kids(kid(brd, "elements"), "element")) {
-    const k = el.attrs.library + "\0" + el.attrs.package;
-    if (!placements.has(k)) placements.set(k, []);
-    placements.get(k).push(el);
-  }
-  const signals = kids(kid(brd, "signals"), "signal");
-  const facts = {brd, dr, copper, ring, elongation, packages, placements, signals};
-  ctx.cache.set(key, facts);
-  return facts;
+  return {dr, copper, inner, ring, elongation};
 }
 const rootOf = el => { while (el.parent) el = el.parent; return el; };
 const SWAP = {1: 16, 21: 22, 25: 26, 27: 28, 29: 30, 31: 32, 35: 36, 39: 40, 41: 42, 51: 52};
@@ -1325,4 +1330,4 @@ const FIXTURES = [
   {id: "eagle-census", files: ["tests/fixtures/census/eagle/census.brd", "tests/fixtures/census/eagle/census.sch"]}
 ];
 
-module.exports = {FIXTURES, census, account, parse};
+module.exports = {FIXTURES, census, account, parse, kids, kid, mm, rot, eaglePlace, boardRules, padExpect, padTurn, SWAP, textOf};
