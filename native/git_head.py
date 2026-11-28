@@ -710,8 +710,6 @@ class ProjectHistory:
                             max_output=8*1024*1024)
             commits = self.parse_commits(data)
         else:
-            from concurrent.futures import ThreadPoolExecutor
-
             search = _text(search, 200)
             def matches(option):
                 data = self.git([*base, "--fixed-strings", "--regexp-ignore-case", option + search, "-n", str(skip + limit + 1),
@@ -719,13 +717,34 @@ class ProjectHistory:
                 return self.parse_commits(data)
             prefix = search.lower()
             has_hash = HEX_PREFIX.fullmatch(prefix) is not None
-            # Git combines the author and message filters with AND. Their walks and optional
-            # object lookup can all run independently, then merge in a consistent order.
-            with ThreadPoolExecutor(3 if has_hash else 2) as pool:
-                reads = [pool.submit(matches, option) for option in ("--grep=", "--author=")]
-                if has_hash:
-                    reads.append(pool.submit(self._hash_matches, prefix, revs if selected not in (None, "all") else None))
-                merged = {commit["revision"]: commit for read in reads for commit in read.result()}
+            reads = [(matches, ("--grep=",)), (matches, ("--author=",))]
+            if has_hash:
+                reads.append((self._hash_matches, (prefix, revs if selected not in (None, "all") else None)))
+            groups, errors = [None] * len(reads), [None] * len(reads)
+
+            def read_group(i):
+                fn, params = reads[i]
+                try:
+                    groups[i] = fn(*params)
+                except BaseException as error:
+                    errors[i] = error
+
+            # Git combines author and message filters with AND. Run the separate reads together
+            # with the caller handling the message search. Merge results in a consistent order.
+            workers = []
+            try:
+                for i in range(1, len(reads)):
+                    worker = threading.Thread(target=read_group, args=(i,))
+                    worker.start()
+                    workers.append(worker)
+                read_group(0)
+            finally:
+                for worker in workers:
+                    worker.join()
+            for error in errors:
+                if error is not None:
+                    raise error
+            merged = {commit["revision"]: commit for group in groups for commit in group}
             commits = sorted(merged.values(), key=lambda c: c["date"], reverse=True)[skip:skip + limit + 1]
         more = len(commits) > limit
         commits = commits[:limit]
@@ -2047,6 +2066,35 @@ def merge_driver(base_path, ours_path, theirs_path, name=None):
     return result
 
 
+def read_session(project, source, output):
+    """Serve serial picker reads for one desktop grant. Resolve the live repository on every call."""
+    request_limit = 512 * 1024
+    while True:
+        line = source.readline(request_limit + 1)
+        if not line:
+            return
+        if len(line) > request_limit or not line.endswith(b"\n"):
+            raise BaselineError("Incomplete or oversized Git picker request.")
+        try:
+            request = json.loads(line)
+            if (not isinstance(request, list) or len(request) != 2 or request[0] not in ("refs", "log")
+                    or not isinstance(request[1], dict)):
+                raise BaselineError("Invalid Git picker request.")
+            result = query(project, *request)
+            data = json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+            # Closing the transport lets the host use its ordinary one-shot reader for a larger reply.
+            if len(data) + 2 > MAX_BYTES:
+                return
+            status = b"+"
+        except (ValueError, OSError, RecursionError) as error:
+            data = json.dumps(str(error)[:1600], ensure_ascii=True).encode("ascii")
+            status = b"-"
+        output.write(status)
+        output.write(data)
+        output.write(b"\n")
+        output.flush()
+
+
 def main():
     import argparse
 
@@ -2056,6 +2104,7 @@ def main():
     modes.add_argument("--history", action="store_true")
     modes.add_argument("--revision")
     modes.add_argument("--query", choices=sorted(QUERY_OPS))
+    modes.add_argument("--read-session", action="store_true", help="serve desktop picker reads for the selected project on stdin")
     modes.add_argument("--merge-driver", nargs="+", metavar="FILE", help="git merge driver: %%O %%A %%B [%%P]")
     modes.add_argument("--install-merge-driver", metavar="REPO", help="register Waffle's merge driver in this repository")
     modes.add_argument("--uninstall-merge-driver", metavar="REPO")
@@ -2086,6 +2135,9 @@ def main():
             return 0
         if args.project is None:
             parser.error("--project is required")
+        if args.read_session:
+            read_session(args.project, sys.stdin.buffer, sys.stdout.buffer)
+            return 0
         if args.query:
             try:
                 options = json.loads(args.args)

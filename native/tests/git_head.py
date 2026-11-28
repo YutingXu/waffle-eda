@@ -44,6 +44,41 @@ class GitBaseline(unittest.TestCase):
         self.git("commit", "-qm", message)
         return self.git("rev-parse", "HEAD").decode().strip()
 
+    def test_picker_session_reads_live_history_and_survives_an_invalid_query(self):
+        self.commit()
+        command = [sys.executable, "-I", "-B", str(HELPER), "--project", str(self.file), "--read-session"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            def send(op, args):
+                child.stdin.write((json.dumps([op, args]) + "\n").encode())
+                child.stdin.flush()
+                reply = child.stdout.readline()
+                self.assertTrue(reply.endswith(b"\n"))
+                return reply[:1], json.loads(reply[1:])
+
+            try:
+                self.assertEqual(send("refs", {}), (b"+", helper.query(self.file, "refs")))
+                self.assertEqual(send("log", {"search": "later"})[1]["commits"], [])
+                self.git("commit", "--allow-empty", "-qm", "later change")
+                args = {"search": "later"}
+                self.assertEqual(send("log", args), (b"+", helper.query(self.file, "log", args)))
+                self.assertEqual(send("createBranch", {"confirm": True})[0], b"-")
+                self.assertEqual(send("log", {"unknown": "query"})[0], b"-")
+                self.assertEqual(send("log", args), (b"+", helper.query(self.file, "log", args)))
+            finally:
+                child.stdin.close()
+            self.assertEqual(child.wait(timeout=5), 0)
+
+    def test_picker_session_does_not_read_past_a_bad_frame(self):
+        import io
+        for bad in (b"[]", b"x" * (512 * 1024) + b"\n"):
+            with self.assertRaises(helper.BaselineError):
+                helper.read_session(self.file, io.BytesIO(bad), io.BytesIO())
+        with mock.patch.object(helper, "MAX_BYTES", 8), mock.patch.object(helper, "query", return_value={"large": "reply"}) as read:
+            output = io.BytesIO()
+            helper.read_session(self.file, io.BytesIO(b'["refs",{}]\n["log",{}]\n'), output)
+            read.assert_called_once()
+            self.assertEqual(output.getvalue(), b"")  # The caller can replay the read with the one-shot helper.
+
     def test_explicit_new_branch_preserves_index_worktree_head_and_config(self):
         rev = self.commit()
         original = self.file.read_bytes()
@@ -343,6 +378,19 @@ class GitQueries(unittest.TestCase):
         self.assertTrue(first["more"])
         self.assertFalse(rest["more"])
         self.assertEqual(first["commits"] + rest["commits"], full["commits"])
+
+    def test_log_search_reports_worker_failure(self):
+        self.save("Initial board")
+        git = helper.ProjectHistory.git
+
+        def refuse_author(history, args, *positional, **keywords):
+            if "--author=Initial" in args:
+                raise helper.BaselineError("The author lookup failed.")
+            return git(history, args, *positional, **keywords)
+
+        with mock.patch.object(helper.ProjectHistory, "git", refuse_author):
+            with self.assertRaisesRegex(helper.BaselineError, "The author lookup failed"):
+                self.q("log", {"search": "Initial"})
 
     def test_log_search_matches_sha256_abbreviations(self):
         repo = self.repo.parent / "sha256"

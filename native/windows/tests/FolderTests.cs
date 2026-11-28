@@ -12,6 +12,24 @@ namespace Waffle.Windows.Tests
 
     static partial class Program
     {
+        sealed class FakePickerGit : FakeGit, IGitPickerReads
+        {
+            public readonly List<string> Retired = new List<string>();
+            public int Bound, Executed;
+            public string BoundGrant, BoundProject, BoundOperation, BoundArgs;
+
+            public Func<string, IList<string>, GitResult> Bind(string grant, string project, string op)
+            {
+                Bound++; BoundGrant = grant; BoundProject = project; BoundOperation = op;
+                return (args, _) =>
+                {
+                    Executed++; BoundArgs = args;
+                    return new GitResult { Listing = new Map { ["transport"] = "picker" } };
+                };
+            }
+
+            public void Retire(string grant) => Retired.Add(grant);
+        }
         static string Line(Map m) => Json.Write(m) + "\n";
         static string Head(string kind, string id) => Line(new Map { ["kind"] = kind, ["formatVersion"] = "2.0", ["id"] = id });
         static string SheetId = "sheet1", ManifestName = "Sensor.waffle", SheetName = "Power.wsch";
@@ -89,7 +107,7 @@ namespace Waffle.Windows.Tests
             File.WriteAllText(second, Head("project", "p2"));
             Throws(() => FolderProject.SelectedManifest(fs, root), "Choose the project manifest", "two actual manifests require an explicit selection");
             File.Delete(second); File.Delete(notes);
-            var ui = new FakeUi(); var folderGit = new FakeGit(); var shell = new Host(fs, ui, folderGit, scratch, testTranslators);
+            var ui = new FakeUi(); var folderGit = new FakePickerGit(); var shell = new Host(fs, ui, folderGit, scratch, testTranslators);
             int id = 200;
             object Call(string action, Map fields = null)
             {
@@ -111,6 +129,26 @@ namespace Waffle.Windows.Tests
             Check(boundGit.Take(4).SequenceEqual(new[] { "--project", manifestPath, "--query", "folderRevisions" }), "folder Git uses the adopted manifest without a legacy write target");
             Throws(() => Call("gitQuery", Query("installMergeDriver", new Map { ["confirm"] = true })), "unavailable", "the folder Git grant does not author Git configuration");
             Check(ReferenceEquals(boundGit, folderGit.Arguments), "a refused folder command never reaches the Git process");
+            Check(Call("gitHistory", new Map { ["token"] = grant }) is Map &&
+                  folderGit.Arguments.SequenceEqual(new[] { "--project", manifestPath, "--history" }),
+                  "legacy history uses the same background folder transport");
+            Check(folderGit.Bound == 0, "legacy, non-picker and refused operations bypass the picker session");
+            var queuedGit = new Queue<Action>();
+            ui.ScheduleBackground = queuedGit.Enqueue;
+            var invalidGit = ++id;
+            shell.Receive(Policy.PageUri, Msg("id", invalidGit, "action", "gitQuery", "token", grant, "op", "refs", "args", new Map { ["confirm"] = true }));
+            Check(queuedGit.Count == 1 && folderGit.Bound == 1 && folderGit.Executed == 0 &&
+                  !ui.Posts.Any(p => Equals(FolderFormat.Get(p, "id"), (double)invalidGit)), "picker grants bind before background argument validation");
+            queuedGit.Dequeue()();
+            ui.ScheduleBackground = null;
+            var rejected = ui.Posts.Single(p => Equals(FolderFormat.Get(p, "id"), (double)invalidGit));
+            Check(((string)rejected["error"]).Contains("does not run") && folderGit.Executed == 0, "invalid arguments never execute the bound picker read");
+            Check(((Map)Call("gitQuery", Query("refs")))["transport"] as string == "picker" &&
+                  folderGit.BoundGrant == grant && folderGit.BoundProject == manifestPath && folderGit.BoundOperation == "refs" && folderGit.BoundArgs == "{}",
+                  "picker refs use the validated folder grant and adopted project path");
+            Call("gitQuery", Query("log", new Map { ["search"] = "référence", ["limit"] = 3 }));
+            Check(folderGit.Executed == 2 && folderGit.BoundOperation == "log" &&
+                  folderGit.BoundArgs == "{\"limit\":3,\"search\":\"référence\"}", "picker log receives the canonical query and returns an already decoded listing");
             string lease = (string)((Map)Call("folderReadLease", With()))["lease"];
             Check(!Directory.Exists(Path.Combine(root, ".waffle")), "read-only checkout acquires a lease without creating any workspace files");
             var files = (List<object>)((Map)Call("folderRead", With("lease", lease, "paths", new[] { ManifestName, SheetName })))["files"];
@@ -170,7 +208,17 @@ namespace Waffle.Windows.Tests
             Throws(() => Call("notebookClip", clip), "read lease", "other owners cannot use the private PDF token");
             Call("folderDropAsset", With("assetToken", pickedPdf["assetToken"])); Call("folderDropAsset", With("assetToken", rendered["assetToken"]));
             Throws(() => Call("notebookMedia", new Map { ["op"] = "pdfPage", ["data"] = Convert.ToBase64String(pdf), ["sha256"] = FolderFormat.Sha(png) }), "digest", "pure media decode verifies supplied physical digest");
+            ui.ScheduleBackground = queuedGit.Enqueue;
+            var pendingGit = ++id;
+            shell.Receive(Policy.PageUri, Msg("id", pendingGit, "action", "gitQuery", "token", grant, "op", "log"));
+            Check(queuedGit.Count == 1 && folderGit.Bound == 4 && folderGit.Executed == 2,
+                  "preparing a picker read does not execute Git in the window's message handler");
             shell.Receive(Policy.PageUri, Msg("action","clearGitProject"));
+            while (queuedGit.Count > 0) queuedGit.Dequeue()();
+            ui.ScheduleBackground = null;
+            var stale = ui.Posts.Single(p => Equals(FolderFormat.Get(p, "id"), (double)pendingGit));
+            Check(folderGit.Executed == 2 && folderGit.Retired.SequenceEqual(new[] { grant }) && ((string)stale["error"]).Contains("active project changed"),
+                  "a queued Git read cannot launch or publish after its folder grant closes");
             Check(shell.DesignPath == null, "detaching the editor removes the native saved-folder binding");
             Throws(() => Call("folderReadLease", With()), "Open a folder", "detached grants cannot read or save");
             Throws(() => Call("gitQuery", Query("projectLog")), "Save or open", "closed folder grants cannot query Git");

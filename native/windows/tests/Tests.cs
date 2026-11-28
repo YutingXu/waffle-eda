@@ -46,7 +46,7 @@ namespace Waffle.Windows.Tests
         public Dictionary<string, object> Last => Posts[Posts.Count - 1];
     }
 
-    sealed class FakeGit : IGitRunner, IArchiveRunner
+    class FakeGit : IGitRunner, IArchiveRunner
     {
         public object Archive(string action,Dictionary<string,object> args)=>PortableArchive.Run(new PortableFs(),action,args);
         public IList<string> Arguments;

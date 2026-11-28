@@ -2,6 +2,85 @@ import Foundation
 import Darwin
 import Security
 
+/// One read-only picker channel per active folder. A concurrent request can use its own process.
+final class GitPickerSession {
+    private let lock = NSLock()
+    private var child: Process?, input: FileHandle?, output: FileHandle?
+    private var expiry: DispatchSourceTimer?
+    private var used = DispatchTime.now()
+    private let idleSeconds = 30
+
+    private func close() {
+        expiry?.cancel(); expiry = nil
+        try? input?.close(); input = nil
+        try? output?.close(); output = nil
+        child = nil // EOF ends the helper. There is no snapshot lease between reads.
+    }
+    deinit { close() }
+
+    private func connect(_ command: [String]) throws {
+        let process = Process(), requests = Pipe(), replies = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = command + ["--read-session"]
+        process.standardInput = requests; process.standardOutput = replies
+        process.standardError = FileHandle.nullDevice
+        guard fcntl(requests.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+            throw POSIXError(.EPIPE)
+        }
+        try process.run()
+        child = process; input = requests.fileHandleForWriting; output = replies.fileHandleForReading
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            if DispatchTime.now() >= self.used + .seconds(self.idleSeconds) { self.close() }
+        }
+        expiry = timer
+        timer.resume()
+    }
+
+    /// A nil result requests a one-shot read. A valid error response is returned to the picker once.
+    func read(_ command: [String], op: String, arguments: String) throws -> Any? {
+        let frame = Data(("[\"" + op + "\"," + arguments + "]\n").utf8)
+        guard frame.count <= 512 * 1024, lock.try() else { return nil }
+        defer {
+            used = .now()
+            expiry?.schedule(deadline: used + .seconds(idleSeconds))
+            lock.unlock()
+        }
+        let data: Data
+        do {
+            if child == nil { try connect(command) }
+            guard let input = input, let output = output else { throw POSIXError(.EPIPE) }
+            try input.write(contentsOf: frame)
+            var reply = Data()
+            while true {
+                let bytes = output.availableData
+                guard !bytes.isEmpty, bytes.count <= 64 * 1024 * 1024 - reply.count else { throw POSIXError(.EPIPE) }
+                reply.append(bytes)
+                if let newline = bytes.firstIndex(of: 10) {
+                    guard newline == bytes.index(before: bytes.endIndex) else { throw POSIXError(.EPIPE) }
+                    break
+                }
+            }
+            guard reply.first == 43 || reply.first == 45 else { throw POSIXError(.EPROTO) }
+            data = reply.dropLast()
+        } catch {
+            close()
+            return nil
+        }
+        guard let result = try? JSONSerialization.jsonObject(with: data.dropFirst(), options: [.fragmentsAllowed]) else {
+            close()
+            return nil
+        }
+        if data.first == 43, result is [String: Any] { return result }
+        if data.first == 45, let message = result as? String { throw HostFiles.failure(message) }
+        close()
+        return nil
+    }
+}
+
 enum AICredentials {
     static let maxBytes = 4096
     private static let service = "org.waffle.editor.ai-provider"
