@@ -318,8 +318,11 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual(fill.map(r => [r.layer, r.net, r.polygon === pour.id, r.count, r.bounds]), [["Bottom", "GND", true, 1, [1, 1, 39, 34]]]);
   assert.ok(board.pcbDrawing.sourceFill && /^[0-9a-f]{16}$/.test(board.sourcePourSignature), "fill is stored for explicit source preparation");
   const keepouts = board.items.filter(i => i.kind === "graphic" && (i.layer === "Keepout" || i.keepout === true));
-  assert.equal(keepouts.length, 2, "board and footprint keepouts");
+  // The board's F&B.Cu rule area on this four-layer board keeps out of Top and Bottom only, one keep-out on each.
+  assert.deepEqual(keepouts.map(i => i.layer).sort(), ["Bottom", "Top", "Top"], "board (F&B.Cu) and footprint keepouts");
   assert.ok(keepouts.every(i => i.fill === true && i.closed === true), "rule areas import as filled keep-out areas");
+  // KiCad's restrictions are the keep-out mask: tracks, vias and copper pour not allowed, pads allowed.
+  assert.ok(keepouts.every(i => i.keepoutRestrictions === 7), "keep-out restrictions");
   assert.ok(board.notes.some(n => /Footprint-owned zones/.test(n)));
   // KiCad writes a footprint's zone outline in board coordinates, unlike its pads and drawings:
   // U2 sits at (30, 12) and its keepout stays where the board file puts it, not 30 mm further on.

@@ -13,7 +13,7 @@
   },
   {
    "project": "pidp11-io-expander-edit",
-   "bug": "needs triage: an unedited Altium board saved as KiCad and imported again plots 7.8 mm2 differently on both outer copper layers; the difference grows with every edit (14-43 mm2), which includes the stale zone fill",
+   "bug": "A limit of the KiCad format, not a writer defect. The whole difference, at every stage, is the board's four corner mounting holes: non-plated pads whose 1.5748 mm land equals their 1.5748 mm hole. Altium plots that land, so Waffle's films do (pad.plotLand from the Altium import, fab-outputs.js). A KiCad pad has no field for it: the save writes each as np_thru_hole with size equal to drill, and Waffle's KiCad reader sets no plotLand, so its films plot no copper there (pcb-appearance.js filmLand). Four discs of 1.948 mm2 are 7.779 mm2, on GTL and on GBL alike because the pads are through-hole. The drill removes that copper, so the boards made from either file are the same. It passes only if the film comparison discounts copper inside a non-plated hole",
    "checks": [
     "clean.kicad.films",
     "slide.kicad.films",
@@ -93,8 +93,8 @@
    },
    "slide.kicad.films": {
     "differing": 2,
-    "xorMm2.GTL": 9.139,
-    "xorMm2.GBL": 9.665,
+    "xorMm2.GTL": 7.779,
+    "xorMm2.GBL": 7.779,
     "xorMm2.GTO": 0.001,
     "xorMm2.GBO": 0,
     "xorMm2.GTS": 0,
@@ -104,8 +104,8 @@
    },
    "drag.kicad.films": {
     "differing": 2,
-    "xorMm2.GTL": 9.108,
-    "xorMm2.GBL": 9.609,
+    "xorMm2.GTL": 7.779,
+    "xorMm2.GBL": 7.779,
     "xorMm2.GTO": 0.001,
     "xorMm2.GBO": 0,
     "xorMm2.GTS": 0,
@@ -115,9 +115,9 @@
    },
    "rework.kicad.films": {
     "differing": 2,
-    "xorMm2.GTL": 8.991,
-    "xorMm2.GBL": 9.59,
-    "xorMm2.GTO": 0.693,
+    "xorMm2.GTL": 7.779,
+    "xorMm2.GBL": 7.779,
+    "xorMm2.GTO": 0.001,
     "xorMm2.GBO": 0,
     "xorMm2.GTS": 0,
     "xorMm2.GBS": 0,

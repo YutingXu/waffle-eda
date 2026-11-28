@@ -27,6 +27,28 @@ globalThis.AtriumKiCadImport = (() => {
   const ESCAPES = {dblquote: '"', quote: "'", lt: "<", gt: ">", backslash: "\\", slash: "/", bar: "|", comma: ",", colon: ":", space: " ", dollar: "$", tab: "\t", return: "\n", brace: "{"};
   const unescape = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (m, k) => ESCAPES[k]);
   const plain = s => unescape(String(s ?? "").replace(/~\{([^}]*)\}/g, "$1"));
+  // A source lock, in each way KiCad writes one: a bare word (KiCad 6–7 "locked"), an empty list
+  // "(locked)" or "(locked yes)" (KiCad 8+). from skips a record's name or text, which may be the word.
+  const lockedOf = (n, from = 1) => isL(n) && (n.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(one(n, "locked")));
+  const lockFields = (n, from) => lockedOf(n, from) ? {locked: true} : {};
+  // KiCad 6-7 write a text's lock as a bare word straight after the token, before the text (and an
+  // fp_text's before its type): (gr_text locked "Six" (at ...)). Read once here, so the text stays the
+  // text and every reader below sees (locked yes). A text that reads "locked" has no word after it.
+  const LEADING_LOCK = {gr_text: n => typeof n[2] === "string", gr_text_box: n => typeof n[2] === "string",
+    fp_text: n => ["reference", "value", "user"].includes(n[2])};
+  function leadingLocks(node) {
+    for (const k of node) {
+      if (!isL(k)) continue;
+      if (Object.hasOwn(LEADING_LOCK, k[0]) && k[1] === "locked" && LEADING_LOCK[k[0]](k)) { k.splice(1, 1); k.push(["locked", "yes"]); }
+      if (k[0] === "footprint" || k[0] === "module") leadingLocks(k);
+    }
+  }
+  const CHILD_LOCK = "Locks on objects inside footprints not kept";
+  const childLock = "The source lock state is omitted: an object inside a footprint has no lock of its own.";
+  // A drawing's dash style (dash, dot, dash_dot...): board and footprint graphics draw solid lines.
+  const dashed = n => { const t = val(one(n, "stroke"), "type"); return typeof t === "string" && !["solid", "default"].includes(t); };
+  const solidLine = "The dash style is drawn as a solid line.";
+  const reasons = (...list) => list.filter(Boolean).join(" ") || undefined;
   const nameOf = id => String(id || "").split(":").pop();
   const linkOf = uuid => "kicad-" + uuid;
   // KiCad 6+ UUIDs and earlier board timestamps identify source objects across revisions.
@@ -86,7 +108,7 @@ globalThis.AtriumKiCadImport = (() => {
   const BOARD_META = new Set(["version", "generator", "generator_version", "host", "general", "layers", "setup", "net", "net_class", "footprint", "module"]);
   const SHEET_META = new Set(["version", "generator", "generator_version", "uuid", "lib_symbols", "symbol_instances", "sheet_instances", "embedded_fonts"]);
   const FP_META = new Set(["version", "generator", "generator_version", "layer", "at", "uuid", "tstamp", "tedit", "path", "sheetname", "sheetfile",
-    "property", "fp_text", "tags", "descr", "attr", "placed"]);
+    "property", "fp_text", "tags", "descr", "attr", "placed", "locked"]);
   const SCHEMATIC_KINDS = new Map(Object.entries({symbol: "part", wire: "wire", bus: "bus", junction: "junction", no_connect: "noerc", bus_entry: "busentry",
     label: "netlabel", global_label: "offsheet", hierarchical_label: "port", text: "label", text_box: "textframe", polyline: "graphic", rectangle: "graphic",
     circle: "graphic", arc: "graphic", bezier: "graphic", sheet: "sheetsymbol", image: "image", netclass_flag: "directive", directive_label: "directive",
@@ -190,29 +212,35 @@ globalThis.AtriumKiCadImport = (() => {
     "F.Adhesive": "Mechanical 17", "B.Adhesive": "Mechanical 18", "Margin": "Mechanical 19", "User.Margin": "Mechanical 19"};
   // Footprint field anchors are local to the placement. The saved board text
   // angle is absolute even for a rotated footprint.
-  function boardField(node, field, layers, partAngle) {
-    const at=xy(node,"at"), layer=layers.layer(val(node,"layer"));
-    if (!at || !layer) return null;
+  // A text's effects as PCB text fields (pcb-text.js): height, font width, stroke width, anchor, mirror and font.
+  function textStyle(node) {
     const effects=one(node,"effects"), font=one(effects,"font"), size=one(font,"size"), justify=one(effects,"justify");
     const dimension=(token,fallback)=>{
       const value=num(token);
       return value>0 && value<10000 ? value : fallback;
     };
     const height=dimension(size?.[1],1.27), fontWidth=dimension(size?.[2],height);
-    const width=dimension(val(font,"thickness"),0), sourceAngle=num(one(node,"at")?.[3]);
+    const width=dimension(val(font,"thickness"),0);
     const horizontal=justify?.includes("left")?"left":justify?.includes("right")?"right":"center";
     const vertical=justify?.includes("top")?"top":justify?.includes("bottom")?"bottom":"middle";
     const family=val(font,"face"), spacing=num(val(font,"line_spacing"));
     return {
-      field, at:P(at), angle:norm(-sourceAngle-partAngle), layer, size:height,
-      justify:vertical==="middle"&&horizontal==="center"?"center":vertical+"-"+horizontal,
-      mirrored:!!justify?.includes("mirror"), upright:!flag(node,"unlocked") && !one(node,"at")?.includes("unlocked"),
+      size:height, justify:vertical==="middle"&&horizontal==="center"?"center":vertical+"-"+horizontal, mirrored:!!justify?.includes("mirror"),
       ...(fontWidth!==height?{fontWidth}:{}), ...(width?{width}:{}),
       ...(typeof family==="string" && family && family!=="KiCad Font"?{font:"truetype",family}:{strokeFont:"kicad"}),
       ...(flag(font,"italic")?{italic:true}:{}), ...(flag(font,"bold")?{bold:true}:{}),
       ...(spacing>0&&spacing<100?{lineSpacing:spacing*5/3}:{})
     };
   }
+  const textUnlocked = node => flag(node,"unlocked") || !!one(node,"at")?.includes("unlocked");
+  function boardField(node, field, layers, partAngle) {
+    const at=xy(node,"at"), layer=layers.layer(val(node,"layer"));
+    if (!at || !layer) return null;
+    const {size, justify, mirrored, ...rest} = textStyle(node), sourceAngle=num(one(node,"at")?.[3]);
+    return {field, at:P(at), angle:norm(-sourceAngle-partAngle), layer, size, justify, mirrored, upright:!textUnlocked(node), ...rest};
+  }
+  // Board and footprint text keep the editor's stroke font; a TrueType face is kept by name.
+  const shapeStyle = node => { const {strokeFont, size, ...rest} = /** @type {Record<string, any>} */ (textStyle(node)); return rest; };
   function layerTable(t) {
     const copper = [];
     for (const l of one(t, "layers") || []) if (isL(l) && /\.Cu$/.test(l[1])) copper.push(l);
@@ -327,6 +355,9 @@ globalThis.AtriumKiCadImport = (() => {
     const normalized=restoreRuleOrigins(R.normalize(set),set.list);
     for(const rule of normalized.list)if(R.kit.allScope(rule.scope)&&!rule.id.startsWith("KiCadViaClass-"))
       rule.origin={kind:"default",key:rule.id};
+    // A KiCad class track width is the width new tracks get: the width rule's preferred value. Only a
+    // width the source gave: the board-wide rule keeps the importer's stock default untouched.
+    for(const rule of normalized.list)if(rule.type==="width"&&rule.preferred==null&&rule.min>0&&(!R.kit.allScope(rule.scope)||defaults?.trackWidth>0))rule.preferred=rule.min;
     F().setClassRules(doc,defaults,overrides,audit,normalized);
     applyBoardExpansions(doc,boardExpansions.get(doc));
   }
@@ -334,6 +365,7 @@ globalThis.AtriumKiCadImport = (() => {
   // text: the file, or an already parsed tree (library-import-kicad.js wraps a .kicad_mod footprint).
   function readBoard(name, text, sink, libraryFootprint = false, audit = observations(sink, name)) {
     const t = typeof text === "string" ? AtriumSexpr.parse(text) : text;
+    leadingLocks(t);
     if (t[0] !== "kicad_pcb") throw Error("This is not a KiCad board (kicad_pcb).");
     audit?.children(t);
     const version = num(val(t, "version"), 0), notes = F().notebook(), defs = F().definitions();
@@ -368,6 +400,7 @@ globalThis.AtriumKiCadImport = (() => {
       const [x, y] = position, ka = num(at?.[3]);
       const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -ka || 0;
       const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}};
+      if (lockedOf(fp, 2)) item.locked = true;
       const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version);
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
       const pathV = val(fp, "path");
@@ -397,6 +430,12 @@ globalThis.AtriumKiCadImport = (() => {
       }
       const params = {};
       for (const [k, p] of Object.entries(fields)) if (!["Reference", "Value", "Footprint", "Datasheet", "Description"].includes(k) && typeof p[2] === "string" && p[2]) F().put(params, k, p[2]);
+      // Footprint attributes the model holds: do not populate, out of the BOM, and "Board only" (not in
+      // the schematic) as the KiCad footprint library import keeps it (library-import-kicad.js).
+      const attrs = (one(fp, "attr") || []).slice(1).map(String);
+      if (attrs.includes("dnp")) item.dnp = true;
+      if (attrs.includes("exclude_from_bom")) item.excludeFromBOM = true;
+      if (attrs.includes("board_only") && !Object.hasOwn(params, "Board only")) F().put(params, "Board only", "yes");
       if (Object.keys(params).length) item.parameters = params;
       function readFootprintItem(k, padNotes) {
         const head = k[0];
@@ -424,19 +463,23 @@ globalThis.AtriumKiCadImport = (() => {
           const txt = original === "${REFERENCE}" ? ".Designator" : original === "${VALUE}" ? ".Comment" : original.replace(/\$\{REFERENCE\}/g, item.ref);
           if (!txt || /^\$\{.*\}$/.test(txt)) return;
           shapes.push({kind: "text", x: r4(p[0]), y: r4(p[1]), text: txt, size: textSize(k),
-            angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk"});
+            angle: r4(norm(-num(one(k, "at")?.[3]) - angle)), layer: l, style: "silk", ...shapeStyle(k), ...(textUnlocked(k) ? {upright: false} : {})});
         } else if (head === "fp_text_box" || head === "dimension") notes.add("Footprint text boxes and dimensions omitted");
         else if (head === "model") notes.add("3D model references were not imported");
         else if (head === "zone") { readZone(k, doc, L, netOf, notes, storedFills); notes.add("Footprint-owned zones became board-level pours or keepouts; they do not move with their footprint"); }
       }
       for (const k of fp) {
         if (!isL(k)) continue;
-        const padIndex = audit && pads.length, shapeIndex = audit && shapes.length, first = audit && doc.items.length, beforeEdge = audit && edges.length;
+        const padIndex = pads.length, shapeIndex = shapes.length, first = audit && doc.items.length, beforeEdge = audit && edges.length;
         let padIssues;
         F().guard(notes, () => readFootprintItem(k, audit && k[0] === "pad" ? {add: message => {
           (padIssues ||= []).push(message);
           notes.add(message);
         }} : notes));
+        // A pad, drawing, text or field of the footprint keeps no lock (each record says so); a footprint zone
+        // becomes a board item and keeps its own.
+        const fieldNode = k[0] === "fp_text" || k[0] === "property";
+        if ((pads.length > padIndex || shapes.length > shapeIndex || fieldNode) && lockedOf(k, k[0] === "pad" ? 2 : fieldNode ? 3 : 1)) notes.add(CHILD_LOCK);
         if (audit) {
           if (edges.length > beforeEdge) edgeSources.push(k);
           else if (k[0] === "pad") children.push({k, padIndex: pads.length > padIndex ? padIndex : -1, padIssues});
@@ -456,30 +499,49 @@ globalThis.AtriumKiCadImport = (() => {
                 label.font==="truetype"?"Field placement and font settings are retained. Glyph outlines depend on the available font.":
                 !/^[\t\r\n -}]*$/.test(String(k[2])) || /[_^]\{/.test(String(k[2]))?
                   "Field placement is retained. Characters or formatted text outside the bundled KiCad stroke glyphs use Waffle’s stroke font.":null;
-              audit.record("component-field", reason?"approximated":"kept", k, null, reason);
-            } else if (field && Object.hasOwn(params, field)) audit.record("component-field", "kept", k, null);
+              const why=reasons(reason||"",lockedOf(k,3)?childLock:"");
+              audit.record("component-field", why?"approximated":"kept", k, null, why);
+            } else if (field && Object.hasOwn(params, field)) {
+              const why = reasons(hidden(k) && one(k, "at") ? "The value is kept as a parameter; a hidden field's placement and font are not kept." : "", lockedOf(k, 3) ? childLock : "");
+              audit.record("component-field", why ? "approximated" : "kept", k, null, why);
+            }
             else audit.record("component-field", "dropped", k, null, "This field has no retained footprint parameter or artwork.");
           } else if (Object.hasOwn(fpMargins, MARGIN_KEY[k[0]] || "")) audit.record("footprint-setting", "kept", k, null);
           else if (!FP_META.has(k[0])) audit.record("footprint-setting", "dropped", k, null, unsupported);
         }
       }
+      // The footprint's library identity ("Library:Name"), description and keywords, held as the KiCad
+      // footprint library import holds them (library-import-kicad.js): source.entry, description, Keywords.
+      const fpId = String(fp[1] ?? ""), descr = val(fp, "descr"), tags = val(fp, "tags");
+      const about = libraryFootprint ? {} : {...(typeof descr === "string" && descr ? {description: descr} : {}),
+        ...(typeof tags === "string" && tags.trim() ? {parameters: {Keywords: tags.trim()}} : {}),
+        ...(fpId ? {source: {kind: "kicad-footprint", file: name, entry: fpId}} : {})};
       const def = {id: A.id(), name: fpName, category: "KiCad footprints", prefix: item.ref.match(/^[A-Za-z#]+/)?.[0] || "U",
-        value: fpName, footprint: {name: fpName, pads, shapes}, sourceName: name};
+        value: fpName, footprint: {name: fpName, pads, shapes}, sourceName: name, ...about};
       // Pad nets live on the placement; identical footprints share one definition.
       const geometry = {...def.footprint, pads: pads.map(p => { const c = {...p}; if (c.number) delete c.net; return c; })};
-      const shared = defs.add({...def, footprint: geometry}, JSON.stringify([fpName, geometry]));
+      const shared = defs.add({...def, footprint: geometry}, JSON.stringify([libraryFootprint ? fpName : fpId, about, geometry]));
       item.def = shared.id;
       doc.items.push(item);
       if (audit) {
         if (!libraryFootprint) {
-          audit.record("part", "kept", fp, item);
+          // What a placed footprint says that the model does not hold, named on its own record.
+          const throughHole = pads.some(p => p.layer === "Multi" && p.plated !== false);
+          const exemptions = ["allow_missing_courtyard", "allow_soldermask_bridges"].filter(a => attrs.includes(a));
+          const why = reasons(
+            attrs.includes("smd") && throughHole || attrs.includes("through_hole") && !throughHole ? "The footprint type (" + (throughHole ? "smd" : "through_hole") +
+              ") is not kept: Waffle takes it from the pads." : "",
+            attrs.includes("exclude_from_pos_files") ? "The exclusion from position files is not kept: the footprint is in the pick-and-place file." : "",
+            exemptions.length ? "KiCad DRC exemptions are not kept (" + exemptions.join(", ") + ")." : "",
+            flag(fp, "placed") ? "KiCad's placed mark is not kept." : "");
+          audit.record("part", why ? "approximated" : "kept", fp, item, why);
           audit.produced("pcb", fp, [item], 0);
         }
         for (const child of children) {
           const {k} = child;
           if (k[0] === "pad") {
             const pad = shared.footprint.pads[child.padIndex];
-            const reason = pad ? padReason(k, pad, child.padIssues) : child.padIssues?.join(". ") || malformed;
+            const reason = pad ? [padReason(k, pad, child.padIssues), lockedOf(k, 2) ? childLock : ""].filter(Boolean).join(" ") || undefined : child.padIssues?.join(". ") || malformed;
             audit.record("pad", !pad ? "dropped" : reason ? "approximated" : "kept", k, pad, reason);
             if (pad) {
               const extra = k.filter(n => isL(n) && !PAD_FIELDS.has(n[0]));
@@ -489,7 +551,8 @@ globalThis.AtriumKiCadImport = (() => {
               }
             }
           } else {
-            const target = shared.footprint.shapes[child.shapeIndex], reason = curved(k) ? tessellated : undefined;
+            const target = shared.footprint.shapes[child.shapeIndex];
+            const reason = reasons(curved(k) ? tessellated : "", dashed(k) ? solidLine : "", lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
             audit.record(target.kind === "text" ? "label" : "graphic", reason ? "approximated" : "kept", k, target, reason);
           }
         }
@@ -503,16 +566,17 @@ globalThis.AtriumKiCadImport = (() => {
         const l = L.layer(val(k, "layer")), net = netOf(one(k, "net"));
         if (!isCopper(l)) { notes.add("Tracks on non-copper layers omitted"); return; }
         const a = requiredPoint(one(k, "start")), b = requiredPoint(one(k, "end"));
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", points: [a, b], layer: l, width: num(val(k, "width"), .25), net});
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", points: [a, b], layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)});
         if (net) nets.add(net);
       } else if (head === "arc") {
         const l = L.layer(val(k, "layer")), net = netOf(one(k, "net"));
         if (!isCopper(l)) return;
         const a = requiredPoint(one(k, "start")), m = requiredPoint(one(k, "mid")), b = requiredPoint(one(k, "end"));
-        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", ...trackArc(a, m, b), layer: l, width: num(val(k, "width"), .25), net});
+        doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "track", ...trackArc(a, m, b), layer: l, width: num(val(k, "width"), .25), net, ...lockFields(k)});
       } else if (head === "via") {
         const at = requiredPoint(one(k, "at")), ls = one(k, "layers"), net = netOf(one(k, "net"));
         const v = {id: A.id(), kind: "via", x: at[0], y: at[1], diameter: num(val(k, "size"), .6), drill: num(val(k, "drill"), .3), layer: "Multi", net};
+        if (lockedOf(k)) v.locked = true;
         Object.assign(v, sourceIdentity(k));
         const a = L.layer(ls?.[1]), b = L.layer(ls?.[2]);
         if ((k.includes("blind") || k.includes("micro")) && isCopper(a) && isCopper(b) && !(a === "Top" && b === "Bottom")) { v.fromLayer = a; v.toLayer = b; }
@@ -521,19 +585,21 @@ globalThis.AtriumKiCadImport = (() => {
       } else if (/^gr_(line|rect|circle|arc|poly|curve)$/.test(head)) {
         const ln = val(k, "layer"), prim = primitive(k);
         if (!prim) return;
-        if (ln === "Edge.Cuts") { edge(prim); return; }
+        if (ln === "Edge.Cuts") { edge(prim); if (lockedOf(k)) notes.add("Locks on board outline drawings not kept: the board shape has no lock"); return; }
         const l = L.layer(ln);
         if (!l) { notes.add("Board graphics on unsupported layer " + ln + " omitted"); return; }
         const width = strokeWidth(k), net = netOf(one(k, "net"));
         const points = prim.circle ? G().circlePoints(prim.circle.c, prim.circle.r) : prim.points.map(P);
         const closed = !!prim.closed || !!prim.circle;
-        if (isCopper(l) && !prim.fill && !closed) doc.items.push({id: A.id(), kind: "track", points, layer: l, width: width || .2, net});
+        if (isCopper(l) && !prim.fill && !closed) doc.items.push({id: A.id(), kind: "track", points, layer: l, width: width || .2, net, ...lockFields(k)});
         else doc.items.push({id: A.id(), kind: "graphic", points: closed && !A.same(points[0], points.at(-1)) ? [...points, points[0]] : points,
-          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {})});
+          layer: l, width, closed, fill: !!prim.fill, ...(prim.fill && closed && width > 0 ? {strokeOutline:true} : {}), ...(net ? {net} : {}), ...lockFields(k)});
       } else if (head === "gr_text") {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
-        doc.items.push({id: A.id(), kind: "label", x: p[0], y: p[1], text: String(k[1]), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l});
+        // A knockout text is cut out of a filled box (pcb-text.js inverted).
+        doc.items.push({id: A.id(), kind: "label", x: p[0], y: p[1], text: String(k[1]), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
+          ...shapeStyle(k), ...(one(k, "layer")?.includes("knockout") ? {inverted: true} : {}), ...lockFields(k, 2)});
       } else if (head === "zone") readZone(k, doc, L, netOf, notes, storedFills);
       else if (["dimension", "gr_text_box", "image", "target", "table", "group", "generated"].includes(head)) notes.add("Board " + head.replace(/^gr_/, "") + " objects omitted");
     }
@@ -549,9 +615,9 @@ globalThis.AtriumKiCadImport = (() => {
           const kind = item?.kind || BOARD_KINDS.get(head) || (/^gr_(line|rect|circle|arc|poly|curve)$/.test(head) ? "graphic" : "unknown");
           let reason;
           if (!item) reason = ["track", "via", "graphic", "label"].includes(kind) ? "The record lacks valid geometry or uses an unsupported layer." : unsupported;
-          else if ((curved(k) || head === "gr_circle") && !item.arc) reason = tessellated;
-          else if (head === "via" && k.includes("micro")) reason = "The microvia becomes a blind or through via.";
-          else if (flag(k, "locked")) reason = "The source lock state is omitted.";
+          else reason = reasons((curved(k) || head === "gr_circle") && !item.arc ? tessellated : "",
+            head === "via" && k.includes("micro") ? "The microvia becomes a blind or through via." : "",
+            dashed(k) ? solidLine : "", head === "via" ? viaReason(k) : "");
           audit.record(kind, !item ? "dropped" : reason ? "approximated" : "kept", k, item, reason);
           audit.produced("pcb", k, doc.items, first);
         }
@@ -594,6 +660,14 @@ globalThis.AtriumKiCadImport = (() => {
     if (audit && !libraryFootprint) for (const n of doc.notes) if (!/^Imported \d+ footprints/.test(n)) audit.note(n);
     return {documents: [doc], library: defs.list, notes: doc.notes.slice()};
   }
+  // Via settings without a native via property, named on the via's record.
+  function viaReason(k) {
+    return reasons(
+      flag(k, "remove_unused_layers") ? "Unused-layer pad removal is not kept: the via has a pad on every layer it spans" + (flag(k, "keep_end_layers") ? ", end layers included." : ".") : "",
+      one(k, "zone_layer_connections") ? "Per-layer zone connections are not kept." : "",
+      one(k, "teardrops") ? "The via's teardrop settings are not kept." : "",
+      flag(k, "free") ? "KiCad's free-via mark is not kept." : "");
+  }
   function observeBoardSettings(audit, t, L, doc, marginFields) {
     const nets = new Set();
     for (const item of doc.items) {
@@ -610,7 +684,8 @@ globalThis.AtriumKiCadImport = (() => {
       audit.children(table, "layers");
       for (const l of table.filter(isL)) {
         const mapped = L.layer(l[1]) || l[1] === "Edge.Cuts";
-        audit.record("layer", mapped ? "approximated" : "dropped", l, null, mapped ? "Objects use a native layer. Custom layer names and display settings are omitted." : "This KiCad layer has no native mapping.");
+        audit.record("layer", mapped ? "approximated" : "dropped", l, null, mapped ? "Objects use a native layer. Custom layer names and display settings are omitted." +
+          (l[2] === "mixed" ? " A mixed layer imports as a signal layer." : "") : "This KiCad layer has no native mapping.");
       }
     }
     if (setup) {
@@ -625,7 +700,8 @@ globalThis.AtriumKiCadImport = (() => {
       for (const l of all(stack, "layer")) {
         const type = String(val(l, "type") || "").toLowerCase();
         const kept = !!doc.stackup && (/silk|solder mask/.test(type) || ["core", "prepreg"].includes(type) || type === "copper" && isCopper(L.layer(l[1])));
-        audit.record("stackup-layer", kept ? "kept" : "dropped", l, null, kept ? undefined : "This layer was omitted from the imported stackup.");
+        const colour = kept && one(l, "color") ? "The layer colour is not kept." : undefined;
+        audit.record("stackup-layer", kept ? colour ? "approximated" : "kept" : "dropped", l, null, kept ? colour : "This layer was omitted from the imported stackup.");
       }
       for (const field of stack.filter(isL)) if (field[0] !== "layer") audit.record("stackup-setting", "dropped", field, null, unsupported);
     }
@@ -639,13 +715,22 @@ globalThis.AtriumKiCadImport = (() => {
   function observeZone(audit, k, doc, first, storedFills, footprintOwned, libraryFootprint) {
     const item = doc.items[first], keepout = !!one(k, "keepout");
     const kind = keepout ? "keepout" : "polygon";
+    const fill = one(k, "fill"), smoothing = val(fill, "smoothing"), hatchExtras = ["hatch_smoothing_level", "hatch_smoothing_value", "hatch_border_algorithm", "hatch_min_hole_area"]
+      .filter(f => one(fill, f) && !(f !== "hatch_border_algorithm" && num(val(fill, f)) === 0));
     const reason = libraryFootprint ? "A library footprint cannot retain a board-level pour or keepout." :
-      !item ? "The zone has no usable contour on a supported copper layer." :
-      footprintOwned ? "The zone becomes a board object and no longer moves with the footprint." :
-      keepout ? "Individual KiCad keepout restrictions are combined into a native keepout area." :
-      one(one(k, "fill"), "hatch_orientation") && num(val(one(k, "fill"), "hatch_orientation")) !== item.hatchAngle ? "Hatch orientation is mapped to an available native angle." :
-      all(k, "polygon").length > 1 ? "Only the first source contour becomes the editable polygon." :
-      curved(one(k, "polygon") || []) ? tessellated : undefined;
+      !item ? "The zone has no usable contour on a supported copper layer." : reasons(
+        footprintOwned ? "The zone becomes a board object and no longer moves with the footprint." : "",
+        keepout && val(one(k, "keepout"), "footprints") === "not_allowed" ? "The rule area's footprint restriction is not kept." : "",
+        keepout && val(k, "name") ? "The rule area's name is not kept." : "",
+        !keepout && one(fill, "hatch_orientation") && num(val(fill, "hatch_orientation")) !== item.hatchAngle ? "Hatch orientation is mapped to an available native angle." : "",
+        !keepout && one(k, "connect_pads")?.[1] === "thru_hole_only" ? "Thermal reliefs on through-hole pads only are not kept: SMD pads get reliefs too." : "",
+        !keepout && num(val(fill, "island_removal_mode"), 0) === 2 ? "The island area limit is not kept (island_area_min " + (val(fill, "island_area_min") ?? "unset") +
+          " mm²): KiCad keeps unconnected islands above it, and the pour removes every unconnected island." : "",
+        !keepout && typeof smoothing === "string" && smoothing !== "none" ? "Corner smoothing (" + smoothing + ") is not applied when the pour is refilled." : "",
+        !keepout && hatchExtras.length ? "Hatch fill settings are not kept (" + hatchExtras.join(", ") + ")." : "",
+        !keepout && one(one(k, "attr"), "teardrop") ? "A KiCad teardrop zone imports as an ordinary pour." : "",
+        all(k, "polygon").length > 1 ? "Only the first source contour becomes the editable polygon." : "",
+        curved(one(k, "polygon") || []) ? tessellated : "");
     audit.record(kind, !item || libraryFootprint ? "dropped" : reason ? "approximated" : "kept", k, libraryFootprint ? null : item, reason);
     if (!libraryFootprint) audit.produced("pcb", k, doc.items, first);
     audit.children(k, audit.address(k));
@@ -767,6 +852,8 @@ globalThis.AtriumKiCadImport = (() => {
     if (net) pad.net = net;
     return pad;
   }
+  // KiCad's rule-area restrictions as the editor's keep-out kinds (model.js keepoutBits).
+  const KEEPOUT_KINDS = {vias: ["via"], tracks: ["track"], copperpour: ["copper"], pads: ["smdPad", "throughPad"]};
   function readZone(k, doc, L, netOf, notes, storedFills) {
     const outline = one(k, "polygon"), points = outline ? pts(outline).map(P) : [];
     if (points.length < 3) return;
@@ -777,14 +864,22 @@ globalThis.AtriumKiCadImport = (() => {
     if (keep) {
       // A rule area is an area: a filled keep-out on its one copper layer, or on the Keep-Out layer
       // (every copper layer) when it spans several, so a re-export writes it back as a rule area.
-      const cu = [...new Set(layers.map(L.layer).filter(isCopper))];
-      if (cu.length) doc.items.push({id: A.id(), kind: "graphic", points: [...points, points[0]], ...(cu.length === 1 ? {layer: cu[0], keepout: true} : {layer: "Keepout"}), width: 0, closed: true, fill: true});
+      // Several copper layers but not all of them: one keep-out on each. KiCad's restrictions are the
+      // editor's keep-out mask (model.js keepoutBits); all five blocked is the unmasked keep-out.
+      const cu = [...new Set(layers.map(L.layer).filter(isCopper))], every = L.copperNames.map(L.layer).every(l => cu.includes(l));
+      const mask = Object.entries(KEEPOUT_KINDS).reduce((m, [name, kinds]) => val(keep, name) === "not_allowed" ? kinds.reduce((b, kind) => b | A.keepoutBits[kind], m) : m, 0);
+      const area = {kind: "graphic", points: [...points, points[0]], width: 0, closed: true, fill: true, ...(mask !== Object.values(A.keepoutBits).reduce((a, b) => a | b, 0) ? {keepoutRestrictions: mask} : {}), ...lockFields(k)};
+      if (cu.length > 1 && every) doc.items.push({id: A.id(), ...area, layer: "Keepout"});
+      else for (const l of cu) doc.items.push({id: A.id(), ...area, layer: l, keepout: true});
       notes.add("Rule areas (keepouts) import as keep-out areas");
       return;
     }
     const connect = one(k, "connect_pads"), fill = one(k, "fill"), hatch = val(fill, "mode") === "hatch";
     const style = connect?.[1] === "yes" ? "direct" : connect?.[1] === "no" ? "none" : "relief";
     const clearance = num(val(connect, "clearance"), NaN), priority = num(val(k, "priority"), 0);
+    // Islands below an area limit (mode 2) are not the pour's island area threshold, which removes connected
+    // copper too: the pour removes every unconnected island, and the import reports the limit (observeZone).
+    const islands = num(val(fill, "island_removal_mode") ?? val(k, "island_removal_mode"), 0);
     // Stored fill (filled_polygon, one fractured ring each; a single-layer zone
     // of KiCad 5 omits the layer): kept as the zone's current copper, linked
     // to the copper it touches when the board is first inspected
@@ -796,7 +891,8 @@ globalThis.AtriumKiCadImport = (() => {
       // KiCad fills higher priorities first; Waffle pours lower pour indices first.
       const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, name: String(val(k, "name") || ""),
         pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: style === "none" ? "none" : "direct", pourOverSameNet: true,
-        removeDeadCopper: num(val(fill, "island_removal_mode") ?? val(k, "island_removal_mode"), 0) !== 1, fillMode: hatch ? "hatched" : "solid"};
+        removeDeadCopper: islands !== 1, fillMode: hatch ? "hatched" : "solid"};
+      if (lockedOf(k)) item.locked = true;
       if (clearance >= 0) item.clearance = clearance;
       // KiCad's fill shrinks the copper by half the zone's minimum width and grows it back, so nothing
       // narrower survives and convex corners round to that radius: Remove Necks at that width.
@@ -1583,7 +1679,8 @@ globalThis.AtriumKiCadImport = (() => {
     for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && docs.some(d => d.kind === "pcb"));
     channels(docs, results, tree);
     for (const r of results) { delete r.kicadInstances; delete r.kicadInstanceList; }
-    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; delete i.kicadPath; delete i.kicadUuid; } }
+    // A footprint keeps its KiCad sheet path (provenance), so a save without the schematic still links it to its symbol.
+    for (const d of docs) { delete d.kicadUuid; for (const i of d.items) { delete i.kicadPaths; if (d.kind !== "pcb") delete i.kicadPath; delete i.kicadUuid; } }
   }
   return {read, link, readBoard, readSheet, readProject, sourceClassDefaults:doc=>F().sourceClassDefaults(doc), symbolGeometry, libProps, plain, observations, pendingObservations};
 })();

@@ -820,7 +820,10 @@ globalThis.AtriumPCBText = (() => {
   // or {mode:"poly", regions} (regions in the item's parent frame).
   function kicad(item, o = {}) {
     const p = props(item, o.layer);
-    if (p.font === "stroke" && !p.inverted && !p.frame && !p.sourceBox) {
+    // KiCad justifies its text by the glyph metrics. Text laid out by a recorded source box,
+    // or by the box's ink or frame mode after its text changed (layout()), is drawn as polygons.
+    const recorded = p.sourceBox || p.sourceMode && p.sourceMode !== "baseline";
+    if (p.font === "stroke" && !p.inverted && !p.frame && !recorded) {
       const [vert, horiz] = p.justify === "center" ? ["middle", "center"] : p.justify.split("-");
       const justify = [horiz === "center" ? "" : horiz, vert === "middle" ? "" : vert, p.mirrored ? "mirror" : ""].filter(Boolean).join(" ");
       return {mode: "text", size: p.height, fontWidth: p.fontWidth, thickness: p.width, bold: false, italic: p.italic, justify, mirror: p.mirrored,

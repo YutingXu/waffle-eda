@@ -441,11 +441,11 @@ globalThis.AtriumUIKit = (() => {
     const along = orientation === "vertical" ? "clientX" : "clientY";
     s.addEventListener("pointerdown", event => {
       if (event.button) return;
-      event.preventDefault(); s.setPointerCapture(event.pointerId); s.classList.add("is-dragging");
+      event.preventDefault(); s.classList.add("is-dragging");
       let last = event[along];
-      const move = e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); };
-      const up = () => { s.classList.remove("is-dragging"); s.removeEventListener("pointermove", move); s.removeEventListener("pointerup", up); s.removeEventListener("pointercancel", up); };
-      s.addEventListener("pointermove", move); s.addEventListener("pointerup", up); s.addEventListener("pointercancel", up);
+      // The drag ends with its capture (released, cancelled or taken), never on a later hover.
+      globalThis.AtriumPointerDrag.follow(s, event, {move: e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); },
+        end: () => s.classList.remove("is-dragging")});
     });
     s.addEventListener("keydown", event => {
       const keys = orientation === "vertical" ? {ArrowLeft: -1, ArrowRight: 1} : {ArrowUp: -1, ArrowDown: 1};
@@ -518,13 +518,12 @@ globalThis.AtriumUIKit = (() => {
     if (!from || !to || !from.isConnected || root.matches("[data-theme=hc],[data-theme-id=hc-light]") ||
       !globalThis.AtriumMotionUI?.moves?.(event)) return;
     const box = g.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
-    const place = r => { g.style.setProperty("--ui-thumb-x", (r.left - box.left - g.clientLeft) + "px"); g.style.setProperty("--ui-thumb-s", String(r.width / (a.width || 1))); };
-    g.style.setProperty("--ui-thumb-w", a.width + "px");
+    const place = r => { g.style.setProperty("--ui-thumb-x", (r.left - box.left - g.clientLeft) + "px"); g.style.setProperty("--ui-thumb-w", r.width + "px"); };
     clearTimeout(segmentTimers.get(g));
     place(a); g.dataset.sliding = "";
     void g.offsetWidth; // the thumb starts on the old choice
     place(b); g.dataset.sliding = "go";
-    const done = () => { delete g.dataset.sliding; g.style.removeProperty("--ui-thumb-x"); g.style.removeProperty("--ui-thumb-w"); g.style.removeProperty("--ui-thumb-s"); };
+    const done = () => { delete g.dataset.sliding; g.style.removeProperty("--ui-thumb-x"); g.style.removeProperty("--ui-thumb-w"); };
     const ms = parseFloat(globalThis.getComputedStyle(root).getPropertyValue("--motion-toggle")) || 0;
     segmentTimers.set(g, setTimeout(done, ms + 40));
   }

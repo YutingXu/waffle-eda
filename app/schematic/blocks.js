@@ -101,13 +101,12 @@ globalThis.AtriumBlocks = (() => {
     for(const name of local)nets.set(name,"B"+instance+"/"+name);
     const copies=A.clone({items:block.items,library:block.library});
     remapEntities(netObjects(copies),nets);
-    const newDefs=[],defIds=new Map(),registry=new Map(project.library.map(d=>[P.definitionKey(d),d.id]));
+    // A block's definition reuses the project's when it is the same footprint (placement.js matchingDefinition).
+    const newDefs=[],defIds=new Map(),known=[...project.library];
     for(const def of copies.library){
-      const old=def.id,key=P.definitionKey(def);
-      if(!registry.has(key)){
-        def.id=A.id();registry.set(key,def.id);newDefs.push(def);
-      }
-      defIds.set(old,registry.get(key));
+      const old=def.id,hit=P.matchingDefinition(known,def);
+      if(!hit){def.id=A.id();known.push(def);newDefs.push(def);}
+      defIds.set(old,hit?hit.id:def.id);
     }
     const nextRef=P.refAllocator(project);
     for(const item of copies.items){
