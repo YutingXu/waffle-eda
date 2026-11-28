@@ -285,6 +285,36 @@ const more = (from, n = +(process.env.SEEDS || 0)) => Array.from({length: n}, (_
   if (engine) assert.ok(stats.changes > 0 && stats.lod > 0, "changed copper and LOD were compared " + JSON.stringify({...stats, digests: 0}));
   if (engine) { const g = stats.undoGrowth.sort((a, b) => a - b), med = g[g.length >> 1]; stats.undoGrowth = {n: g.length, median: +med.toFixed(3), max: +g.at(-1).toFixed(3)}; assert.ok(med < .5, "Undo holds about the changed runs of an island, not the island: " + JSON.stringify(stats.undoGrowth)); }
 });
+// (h) The undo journal vouches for a board's items (the pour signatures skip their field check) only
+// for a board of the project it records, as committed: not for a board it does not cover (a detached
+// copy), and not while an edit is in progress (a drag preview moving objects in place). A via moved in
+// each of those ways must give the signatures of a cold copy, so a pour it reaches is stale.
+await test("the journal certifies only committed boards it covers", async () => {
+  const p = board(40), ed = editor(p), doc = p.documents[0], defs = defsOf(p);
+  refill(ed, doc); U.sync(ed.project);
+  const cold = d => PP.polygonSignatures(JSON.parse(JSON.stringify(d)), defs, {project: {...ed.project, documents: [JSON.parse(JSON.stringify(d))]}});
+  const sigs = d => PP.polygonSignatures(d, defs, {project: ed.project});
+  const viaIn = d => d.items.find(i => i.kind === "via" && i.x > 5 && i.x < 20 && i.y > 5 && i.y < 20);
+  // The committed path: an edit the journal records.
+  sigs(doc);
+  const v = viaIn(doc);
+  ed.edit(() => { v.x += .8; }, {doc, items: [v]}); U.sync(ed.project);
+  assert.deepEqual(sigs(doc), cold(doc), "a committed edit: the signatures equal a cold pass");
+  // A detached copy of the board: the journal records nothing of it.
+  const det = JSON.parse(JSON.stringify(doc));
+  sigs(det);
+  viaIn(det).x += .8;
+  assert.deepEqual(sigs(det), cold(det), "a detached board: an in-place move is seen");
+  // A drag preview on the live board: objects move in place before the edit is committed.
+  sigs(doc);
+  const host = globalThis.AtriumNavHost, mark = U.mark(ed.project);
+  globalThis.AtriumNavHost = {doc: () => doc, project: () => ed.project, drag: () => ({before: mark})};
+  try {
+    const w = viaIn(doc); w.x += .8;
+    assert.deepEqual(sigs(doc), cold(doc), "a drag preview: the moved via is seen");
+    assert.ok(PP.inspectCopper(doc, defs, {project: ed.project}).stale.length > 0, "a drag preview: a pour the via reaches is not reported current");
+  } finally { globalThis.AtriumNavHost = host; }
+});
 // (f) One copper per content: a region made again from the same rings, or rebuilt from its runs as the
 // live worker sends it, holds the copper object the first one holds, so what is cached by copper (the
 // copper digest, tables, paths) is found again; other rings give another copper.

@@ -3572,6 +3572,18 @@ globalThis.AtriumPolygonPour=(()=>{
   // print of every geometry field (arrays and objects by content hash), so a hit always equals a
   // fresh hash, also after an in-place change. Undo's new objects simply miss.
   const itemSigs=new WeakMap(),signatureCerts=new WeakMap();
+  // The undo journal certifies a board (what it records changed since a point is all that changed) only
+  // when the board, as it is now, is a committed member of the chain it records: a document of the
+  // project it records, with no edit, sync or pending change in progress (documentVersions answers
+  // that), and no drag preview moving objects in place. A detached copy of a board, a board between an
+  // in-place change and its sync, and a board under a drag are checked in full instead.
+  function journalCovers(doc){
+    const J=journalOf();
+    if(!J?.documentVersions?.(doc))return false;
+    const H=live.host||globalThis.AtriumNavHost;
+    try{if(H?.drag?.()?.before)return false;}catch{return false;}
+    return true;
+  }
   function fpWords(fps,defs,i,projectPrecision){
     const g=defs?.get?.(i.def)?.footprint;
     if (!fps.has(g)) {
@@ -3649,8 +3661,9 @@ globalThis.AtriumPolygonPour=(()=>{
     if(options.keepItemHashes)options.keepItemHashes({source:doc.items,length:(doc.items||[]).length,items,boxes,words,layerOf});
     // An item the undo journal certifies unchanged since this board's last pass keeps its entry
     // without a field check (its footprint words are still compared), so Undo and Redo after a small
-    // edit check only what they changed. Whatever the journal cannot vouch for is checked as before.
-    const J=!mirrored&&!reuse&&Array.isArray(doc.items)?journalOf():null,cert=J&&signatureCerts.get(doc);
+    // edit check only what they changed. Whatever the journal cannot vouch for is checked as before
+    // (journalCovers: the journal vouches only for committed boards of the project it records).
+    const J=!mirrored&&!reuse&&Array.isArray(doc.items)&&journalCovers(doc)?journalOf():null,cert=J&&signatureCerts.get(doc);
     const now=J?.recordedChanges?.(doc)?.seq,since=cert&&cert.items===doc.items&&now!=null?J.recordedChanges(doc,cert.seq,4096):null;
     const certified=since?.ids?i=>!since.ids.has(i.id):null;
     for(let k=reuse?items.length:0;k<items.length;k++){
