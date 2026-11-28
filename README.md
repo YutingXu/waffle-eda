@@ -44,7 +44,7 @@ Download the latest build from [Releases](../../releases).
 
 | Platform | Steps |
 | --- | --- |
-| **macOS 12+** (Apple silicon, Intel) | Open the disk image and drag Waffle to Applications. The build is not notarized yet: on first launch, choose **Open Anyway** in System Settings → Privacy & Security (macOS 15+), or right-click Waffle and choose **Open** (macOS 12–14). |
+| **macOS 13+** (Apple silicon, Intel) | Open the disk image and drag Waffle to Applications. The build is not notarized yet: on first launch, choose **Open Anyway** in System Settings → Privacy & Security (macOS 15+), or right-click Waffle and choose **Open** (macOS 12–14). |
 | **Debian, Ubuntu** | `sudo apt install ./waffle-eda_<version>_all.deb`, then open Waffle EDA from the applications menu or run `waffle`. |
 | **Windows 10 (1903+), 11** — *preview* | Extract the ZIP and run `Waffle.exe`. It is unsigned, so SmartScreen asks once (More info → Run anyway). |
 | **Other Linux, or no install** | Run `./scripts/launch-linux.sh`, or open `app/index.html` from a release archive in a browser. |
