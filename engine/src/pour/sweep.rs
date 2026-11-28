@@ -202,7 +202,7 @@ impl<'a> Frontier<'a> {
         true
     }
     fn finish(self, n: usize, stats: &mut Stats) -> Directed {
-        let Self { exterior, components, merged, vertices, mut boundary, .. } = self;
+        let Self { components, merged, vertices, mut boundary, .. } = self;
         stats.edges = n as u32;
         stats.merged = merged;
         if merged != 0 {
@@ -212,16 +212,7 @@ impl<'a> Frontier<'a> {
             stats.rays = Some(components.count);
         }
         boundary.sort_unstable_by_key(|b| b.0);
-        let mut out = Directed::default();
-        for (rank, a, b, tag) in boundary {
-            if !exterior.is_empty() { out.owners.push((rank >> 32) as u32); }
-            out.x1.push(a.0.into());
-            out.y1.push(a.1.into());
-            out.x2.push(b.0.into());
-            out.y2.push(b.1.into());
-            out.t.push(tag);
-        }
-        out
+        boundary.into_iter().map(|(rank, a, b, tag)| [(rank >> 32) as i32, a.0, a.1, b.0, b.1, tag]).collect()
     }
 }
 
@@ -337,83 +328,72 @@ pub(super) fn split<const LIMIT: usize>(
     Ok(Some(sweep.finish(count, stats)))
 }
 
-// Hot pixels already identify every vertex of a routed path. Attach each
-// fragment once at its left endpoint; its right endpoint is visited when the
-// frontier reaches that pixel. IDs retain the original path emission order.
-const UNUSED: u32 = u32::MAX - 1;
-pub(super) struct Fragment {
-    to: u32,
-    next: u32,
-    source: u32, // original edge index and a low direction bit
-}
-pub(super) struct Routes {
-    pub points: Vec<Point>,
-    head: Vec<u32>,
-    arcs: Vec<Fragment>,
-}
-impl Routes {
-    pub fn new(points: Vec<Point>, capacity: usize) -> Self {
-        Self { head: vec![UNUSED; points.len()], points, arcs: Vec::with_capacity(capacity) }
+// Route edges when the sweep reaches their leftmost x. Fragments attach to
+// hot pixels in the strip that consumes them. A long source can reach ahead,
+// while completed strips release all of their interior edges immediately.
+pub(super) fn snapped<const LIMIT: usize>(
+    pixels: &super::HotPixels, source: &Edges, exterior: &[i32], k: usize,
+    inside: &dyn Fn(&[i32]) -> bool, stats: &mut Stats,
+) -> Result<Option<Directed>, super::Error> {
+    #[derive(Default)]
+    struct Slab { input: Vec<u32>, arcs: Vec<Arc> }
+    struct Arc { to: u32, next: u32, source: u32, ordinal: u32 }
+
+    const UNUSED: u32 = u32::MAX - 1;
+    let points = &pixels.points;
+    let Some(&(xmin, _)) = points.first() else { return Ok(Some(Directed::new())); };
+    let extent = (points.last().unwrap().0 - xmin) as usize + 1;
+    let width = extent.div_ceil((source.len() as f64).sqrt().ceil() as usize).next_power_of_two();
+    let shift = width.ilog2();
+    let slab = |x: i32| ((x - xmin) as usize) >> shift;
+    let mut slabs: Vec<Slab> = (0..extent.div_ceil(width)).map(|_| Slab::default()).collect();
+    for (i, (&x1, &x2)) in source.x1.iter().zip(&source.x2).enumerate() {
+        slabs[slab(x1.min(x2))].input.push(i as u32);
     }
-    pub fn len(&self) -> usize {
-        self.arcs.len()
-    }
-    pub fn push(&mut self, start: u32, end: u32, owner: usize) {
-        let reverse = start > end;
-        let (a, b) = if reverse { (end, start) } else { (start, end) };
-        if self.head[b as usize] == UNUSED {
-            self.head[b as usize] = u32::MAX;
+    let mut head = vec![UNUSED; points.len()];
+    let mut active = Frontier::new(k, exterior, source.len());
+    let (mut path, mut outgoing) = (Vec::new(), Vec::new());
+    let (mut at, mut count, mut pending) = (0, 0, 0);
+    let live_limit = super::SCRATCH_BYTES / std::mem::size_of::<Arc>();
+    for s in 0..slabs.len() {
+        for owner in std::mem::take(&mut slabs[s].input) {
+            let mut ordinal = 0;
+            let added = pixels.route(source, owner as usize, &mut path, |start, end| {
+                if count + ordinal as usize >= LIMIT || pending + ordinal as usize >= live_limit { return; }
+                let reverse = start > end;
+                let (a, b) = if reverse { (end, start) } else { (start, end) };
+                if head[b as usize] == UNUSED { head[b as usize] = u32::MAX; }
+                let arcs = &mut slabs[slab(points[a as usize].0)].arcs;
+                let next = std::mem::replace(&mut head[a as usize], arcs.len() as u32);
+                arcs.push(Arc { to: b, next, source: (owner << 1) | u32::from(reverse), ordinal });
+                ordinal += 1;
+            });
+            if added != ordinal as usize { return Err(super::Error::Fallback); }
+            count += added;
+            pending += added;
         }
-        let next = std::mem::replace(&mut self.head[a as usize], self.arcs.len() as u32);
-        let next = if next == UNUSED { u32::MAX } else { next };
-        self.arcs.push(Fragment { to: b, next, source: (owner as u32) << 1 | reverse as u32 });
-    }
-    pub fn boundary(&self, source: &Edges, exterior: &[i32], k: usize, inside: &dyn Fn(&[i32]) -> bool, stats: &mut Stats) -> Option<Directed> {
-        let mut active = Frontier::new(k, exterior, source.len());
-        let mut outgoing = Vec::new();
-        for id in 0..self.points.len() {
-            if self.head[id] == UNUSED {
-                continue;
+        let arcs = std::mem::take(&mut slabs[s].arcs);
+        pending -= arcs.len();
+        while at < points.len() && slab(points[at].0) == s {
+            let mut j = head[at];
+            if j != UNUSED {
+                outgoing.clear();
+                while j < UNUSED {
+                    let arc = &arcs[j as usize];
+                    let i = (arc.source >> 1) as usize;
+                    outgoing.push(Start {
+                        other: points[arc.to as usize],
+                        id: (i as u64) << 32 | u64::from(arc.ordinal),
+                        tag: source.t[i],
+                        class: source.c[i],
+                        sign: if arc.source & 1 == 0 { source.s[i] } else { -source.s[i] },
+                    });
+                    j = arc.next;
+                }
+                if !active.vertex(points[at], &mut outgoing, inside) { return Ok(None); }
             }
-            outgoing.clear();
-            let mut j = self.head[id];
-            while j != u32::MAX {
-                let edge = &self.arcs[j as usize];
-                let owner = (edge.source >> 1) as usize;
-                let sign = source.s[owner];
-                outgoing.push(Start {
-                    other: self.points[edge.to as usize],
-                    id: (u64::from(edge.source >> 1) << 32) | u64::from(j),
-                    tag: source.t[owner],
-                    class: source.c[owner],
-                    sign: if edge.source & 1 == 0 { sign } else { -sign },
-                });
-                j = edge.next;
-            }
-            if !active.vertex(self.points[id], &mut outgoing, inside) {
-                return None;
-            }
+            at += 1;
         }
-        Some(active.finish(self.len(), stats))
     }
-    pub fn into_edges(self, source: &Edges) -> Edges {
-        // Only a further round (or the unresolved ray fallback) needs directed
-        // source coordinates again. Restore them in discovery order.
-        let mut e = Edges::with_capacity(self.len());
-        for a in &self.arcs {
-            let i = (a.source >> 1) as usize;
-            e.push(0, 0, 0, 0, source.c[i], source.s[i], source.t[i]);
-        }
-        for (id, mut j) in self.head.into_iter().enumerate() {
-            while j < UNUSED {
-                let i = j as usize;
-                let edge = &self.arcs[i];
-                let (a, b) = (self.points[id], self.points[edge.to as usize]);
-                let (a, b) = if edge.source & 1 != 0 { (b, a) } else { (a, b) };
-                (e.x1[i], e.y1[i], e.x2[i], e.y2[i]) = (a.0, a.1, b.0, b.1);
-                j = edge.next;
-            }
-        }
-        e
-    }
+    Ok(Some(active.finish(count, stats)))
 }

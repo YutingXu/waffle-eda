@@ -27,6 +27,14 @@ const via=(x,y,net,d=.6)=>({id:id(),kind:"via",x,y,diameter:d,drill:.3,layer:"Mu
 const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,width,layer,net});
 
 // ---- cases
+{
+  const p=PP.make(rect(0,0,30,20),{id:"ground",layer:"Top",removeDeadCopper:false});
+  const invalid={id:"void",kind:"polygon",layer:"Top",cutout:true,points:[[5,5],[10,5],[10,NaN],[5,10]]};
+  const shapes=(d,options)=>PP._internal.prepare(d,new Map(),p,options).task.shapes.map(s=>Array.from(s.ring));
+  for(const options of [{},{keyed:true,frame:{ox:15,oy:10,S:100000,extent:160}}])
+    assert.deepEqual(shapes(board([p,invalid]),options),shapes(board([p]),options),"a non-finite cutout cannot turn into copper geometry at zero");
+}
+
 // 1. simple full-board pour, one anchor
 {
   const p=PP.make(rect(-5,-5,55,45),{net:"GND",layer:"Top"});

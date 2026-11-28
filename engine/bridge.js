@@ -153,27 +153,44 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
     stats.calls++;
     try {
       const started = typeof performance === "object" && performance.now ? performance.now() : Date.now();
-      const {shapes, anchors} = task;
-      const header = [task.K, task.hasBoard ? 1 : 0, task.removeDead ? 1 : 0, shapes.length, anchors.length];
+      const packed = task.packed === 1, {shapes, anchors} = task;
+      const ns = packed ? task.nShapes : shapes.length, na = packed ? task.nAnchors : anchors.length;
+      const meta = 4 * ns + na;
       let values = 0;
-      for (const s of shapes) {
-        const ring = s.ring, tags = s.tags;
-        if (!(ring instanceof Int32Array) || tags != null && !(tags instanceof Int32Array) || (s.sign !== 1 && s.sign !== -1) || !Number.isInteger(s.cls) || s.cls < 0) return refuse();
-        header.push(s.cls, s.sign === 1 ? 0 : 1, ring.length, tags ? 1 : 0);
-        values += ring.length + (tags ? tags.length : 0);
+      if (packed) {
+        if (!(task.data instanceof Int32Array) || !(task.head instanceof Int32Array) || task.head.length !== meta) return refuse();
+        values = task.data.length;
+      } else {
+        for (const {ring, tags} of shapes) {
+          if (!(ring instanceof Int32Array) || tags != null && !(tags instanceof Int32Array)) return refuse();
+          values += ring.length + (tags ? tags.length : 0);
+        }
+        for (const a of anchors) { if (!(a instanceof Int32Array)) return refuse(); values += a.length; }
       }
-      for (const a of anchors) { if (!(a instanceof Int32Array)) return refuse(); header.push(a.length); values += a.length; }
       if (values > MAX_POUR_VALUES || !Number.isInteger(task.K) || task.K < 0) return refuse();
-      const pHeader = api.in_u32(0, header.length), pData = api.in_i32(0, values), pParams = api.in_f64(0, 2);
+      const pHeader = api.in_u32(0, 5 + meta), pData = api.in_i32(0, values), pParams = api.in_f64(0, 2);
       if (!pHeader || !pData || !pParams) return refuse();
-      u32(pHeader, header.length).set(header);
-      const data = i32(pData, values);
-      let o = 0;
-      for (const s of shapes) {
-        data.set(s.ring, o); o += s.ring.length;
-        if (s.tags) { data.set(s.tags, o); o += s.tags.length; }
+      const header = u32(pHeader, 5 + meta), data = i32(pData, values);
+      header.set([task.K, task.hasBoard ? 1 : 0, task.removeDead ? 1 : 0, ns, na]);
+      let h = 5, o = 0;
+      const shape = (cls, sign, n, tags) => {
+        if (!Number.isInteger(cls) || cls < 0 || sign !== 1 && sign !== -1 || n < 0 || tags !== -1 && tags !== n / 2) return false;
+        header[h++] = cls; header[h++] = sign === -1 ? 1 : 0; header[h++] = n; header[h++] = tags < 0 ? 0 : 1;
+        return true;
+      };
+      if (packed) {
+        for (let i = 0; i < 4 * ns; i += 4)
+          if (!shape(task.head[i], task.head[i + 1], task.head[i + 2], task.head[i + 3])) return refuse();
+        header.set(task.head.subarray(4 * ns), h);
+        data.set(task.data);
+      } else {
+        for (const s of shapes) {
+          if (!shape(s.cls, s.sign, s.ring.length, s.tags ? s.tags.length : -1)) return refuse();
+          data.set(s.ring, o); o += s.ring.length;
+          if (s.tags) { data.set(s.tags, o); o += s.tags.length; }
+        }
+        for (const a of anchors) { header[h++] = a.length; data.set(a, o); o += a.length; }
       }
-      for (const a of anchors) { data.set(a, o); o += a.length; }
       f64(pParams, 2).set([+task.minArea, +task.minSize]);
       // Remove Necks / Outlines Only (task.morph): [mode, |t|, t, |u|, u, keep count, (|ring|, ring)...], or [0].
       const mo = task.morph, on = mo && (mo.mode === 1 || mo.mode === 2);

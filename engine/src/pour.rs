@@ -12,10 +12,10 @@ use std::hash::{BuildHasherDefault, Hasher};
 /// Largest |coordinate| (the JS builds rings within 1.6e7; vertex keys need < 2^25).
 pub const MAX_COORD: f64 = 16_777_216.0;
 pub const MAX_EDGES: usize = 8_000_000;
-// Raw input has a separate admission limit. Bound the routed fragment array
-// by bytes; vertex coordinates and frontier winding vectors live separately.
+// Bound total emitted fragments and live scratch independently. The legacy
+// per-fragment budget was three 32-bit words; source coordinates live separately.
 const SCRATCH_BYTES: usize = 512 << 20;
-const MAX_FRAGMENTS: usize = SCRATCH_BYTES / std::mem::size_of::<sweep::Fragment>();
+const MAX_FRAGMENTS: usize = SCRATCH_BYTES / (3 * std::mem::size_of::<u32>());
 pub const MAX_CLASSES: usize = 4096;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -133,10 +133,6 @@ fn to_i32(v: f64) -> i32 {
     (t.rem_euclid(4_294_967_296.0) as u32) as i32
 }
 
-/// Vertex key, as the JS `(x+OFF)*SPAN+(y+OFF)` for in-range integers (-0 equals 0).
-#[inline]
-fn vkey(x: f64, y: f64) -> (i64, i64) { (x as i64, y as i64) }
-
 // ---------------------------------------------------------------- vector lanes
 //
 // The intersection grid tests four candidate boxes per step using exact i32
@@ -237,21 +233,43 @@ fn edge_list(shapes: &[Shape]) -> Edges {
 
 // ---------------------------------------------------------------- intersections
 
+// Crossing counts are unknown up front. Fixed-size pages avoid retaining
+// both the old and new allocation every time a large intersection list grows.
+#[derive(Default)]
+struct HitPages<T> { pages: Vec<Vec<T>>, len: usize }
+
+impl<T> HitPages<T> {
+    const SHIFT: u32 = 12;
+    const SIZE: usize = 1 << Self::SHIFT;
+    fn push(&mut self, value: T) {
+        if self.len % Self::SIZE == 0 {
+            self.pages.push(if self.len == 0 { Vec::new() } else { Vec::with_capacity(Self::SIZE) });
+        }
+        self.pages.last_mut().unwrap().push(value);
+        self.len += 1;
+    }
+    fn iter(&self) -> impl Iterator<Item=&T> { self.pages.iter().flatten() }
+}
+impl<T> std::ops::Index<usize> for HitPages<T> {
+    type Output = T;
+    fn index(&self, i: usize) -> &T { &self.pages[i >> Self::SHIFT][i % Self::SIZE] }
+}
+
 // Snap rounding needs only the hot pixels. Keep links into the two incident
 // cut lists only while the original split is still a possible solution.
 struct Found {
-    points: Vec<sweep::Point>,
+    points: HitPages<sweep::Point>,
     head: Vec<u32>,
-    links: Vec<[u32; 2]>,
+    links: HitPages<[u32; 2]>,
 }
 impl Found {
     // The second link is never traversed at a T-junction. Mark those hits
     // so a later snap pass can keep just the new crossing pixels in place.
     const ENDPOINT: u32 = u32::MAX - 1;
-    fn new(n: usize) -> Self { Self { points: Vec::new(), head: vec![u32::MAX; n], links: Vec::new() } }
+    fn new(n: usize) -> Self { Self { points: HitPages::default(), head: vec![u32::MAX; n], links: HitPages::default() } }
     fn add(&mut self, i: usize, j: Option<usize>, x: f64, y: f64) {
         if !self.head.is_empty() {
-            let id = 2 * self.points.len() as u32;
+            let id = 2 * self.points.len as u32;
             let a = std::mem::replace(&mut self.head[i], id);
             let b = j.map_or(Self::ENDPOINT, |j| std::mem::replace(&mut self.head[j], id + 1));
             self.links.push([a, b]);
@@ -260,16 +278,64 @@ impl Found {
     }
     fn keep_pixels(&mut self) {
         drop(std::mem::take(&mut self.head));
-        if !self.links.is_empty() {
-            let mut links = std::mem::take(&mut self.links).into_iter();
-            self.points.retain(|_| links.next().unwrap()[1] != Self::ENDPOINT);
+        if self.links.len != 0 {
+            let links = std::mem::take(&mut self.links);
+            let mut kept = 0;
+            const PAGE: usize = HitPages::<sweep::Point>::SIZE;
+            for (i, next) in links.pages.into_iter().flatten().enumerate() {
+                if next[1] == Self::ENDPOINT { continue; }
+                if i != kept { self.points.pages[kept / PAGE][kept % PAGE] = self.points[i]; }
+                kept += 1;
+            }
+            self.points.len = kept;
+            self.points.pages.truncate(kept.div_ceil(PAGE));
+            if kept % PAGE != 0 { self.points.pages.last_mut().unwrap().truncate(kept % PAGE); }
         }
+    }
+}
+
+// Only occupied parent tiles own child-cell counters. Both intersection
+// discovery and snapped-edge routing address the same integer cells as before.
+struct CellPages { parents: Vec<u32>, wide: usize, xbits: u32, ybits: u32, len: usize }
+impl CellPages {
+    fn new(cols: usize, rows: usize) -> Result<Self, Error> {
+        if cols.checked_mul(rows).is_none_or(|n| n > 64 << 20) { return Err(Error::Fallback); }
+        let (w, h) = (cols.min(8).next_power_of_two(), rows.min(8).next_power_of_two());
+        let wide = cols.div_ceil(w);
+        Ok(Self { parents: vec![0; wide * rows.div_ceil(h)], wide, xbits: w.ilog2(), ybits: h.ilog2(), len: 0 })
+    }
+    #[inline]
+    fn address(&self, x: usize, y: usize) -> (usize, usize) {
+        let base = (y >> self.ybits) * self.wide + (x >> self.xbits);
+        let offset = ((y & ((1 << self.ybits) - 1)) << self.xbits) | (x & ((1 << self.xbits) - 1));
+        (base, offset)
+    }
+    fn insert(&mut self, x: usize, y: usize) -> usize {
+        let (p, offset) = self.address(x, y);
+        if self.parents[p] == 0 {
+            self.parents[p] = (self.len + 1) as u32;
+            self.len += 1 << (self.xbits + self.ybits);
+        }
+        self.parents[p] as usize - 1 + offset
+    }
+    fn get(&self, x: usize, y: usize) -> Option<usize> {
+        let (p, offset) = self.address(x, y);
+        let base = self.parents[p];
+        (base != 0).then(|| base as usize - 1 + offset)
+    }
+    fn allocated(&self) -> impl Iterator<Item=(usize, usize, usize)> + '_ {
+        self.parents.iter().enumerate().filter(|(_, base)| **base != 0).flat_map(move |(p, &base)| {
+            let x = (p % self.wide) << self.xbits;
+            let y = (p / self.wide) << self.ybits;
+            (0..1 << (self.xbits + self.ybits)).map(move |offset|
+                (base as usize - 1 + offset, x + (offset & ((1 << self.xbits) - 1)), y + (offset >> self.xbits)))
+        })
     }
 }
 
 /// The grid cells edge (ex1, ey1)-(ex2, ey2) passes through, in the JS order (`intersections`).
 #[inline(always)]
-fn supercover(ex1: f64, ey1: f64, ex2: f64, ey2: f64, (min_x, min_y, cs, cols): (f64, f64, f64, i64), f: &mut impl FnMut(usize)) {
+fn supercover(ex1: f64, ey1: f64, ex2: f64, ey2: f64, (min_x, min_y, cs): (f64, f64, f64), f: &mut impl FnMut(usize, usize)) {
     let (lx, hx) = if ex1 < ex2 { (ex1, ex2) } else { (ex2, ex1) };
     let (ly, hy) = if ey1 < ey2 { (ey1, ey2) } else { (ey2, ey1) };
     let c0 = ((lx - min_x) / cs).floor() as i64;
@@ -277,7 +343,7 @@ fn supercover(ex1: f64, ey1: f64, ex2: f64, ey2: f64, (min_x, min_y, cs, cols): 
     let r0 = ((ly - min_y) / cs).floor() as i64;
     let r1 = ((hy - min_y) / cs).floor() as i64;
     if c0 == c1 || r0 == r1 {
-        for r in r0..=r1 { for c in c0..=c1 { f((r * cols + c) as usize); } }
+        for r in r0..=r1 { for c in c0..=c1 { f(c as usize, r as usize); } }
         return;
     }
     let slope = (ey2 - ey1) / (ex2 - ex1);
@@ -290,7 +356,7 @@ fn supercover(ex1: f64, ey1: f64, ex2: f64, ey2: f64, (min_x, min_y, cs, cols): 
         let hi = if ya < yb { yb } else { ya };
         let ra = r0.max(((lo - 1.0 - min_y) / cs).floor() as i64);
         let rb = r1.min(((hi + 1.0 - min_y) / cs).floor() as i64);
-        for r in ra..=rb { f((r * cols + c) as usize); }
+        for r in ra..=rb { f(c as usize, r as usize); }
     }
 }
 
@@ -344,51 +410,53 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
     // Smaller cells where edges crowd a few (JS `intersections`): the candidate loop costs the
     // sum of the cells' item counts squared.
     let limit = 48.0 * n as f64 + 1048576.0;
-    let (mut cols, mut cells, mut start, mut work);
+    let (mut cells, mut start, mut work);
     let mut edge_start = vec![0usize; n + 1];
     let mut edge_cells = Vec::with_capacity(n);
     loop {
-        cols = (w / cs).floor() as usize + 1;
+        let cols = (w / cs).floor() as usize + 1;
         let rows = (h / cs).floor() as usize + 1;
-        cells = cols.checked_mul(rows).filter(|&c| c <= 64 << 20).ok_or(Error::Fallback)?;
-        start = vec![0u32; cells + 1];
+        cells = CellPages::new(cols, rows)?;
+        start = Vec::<u32>::new();
         edge_cells.clear();
-        let grid = (min_x, min_y, cs, cols as i64);
+        let grid = (min_x, min_y, cs);
         for i in 0..n {
-            supercover(x1[i] as f64, y1[i] as f64, x2[i] as f64, y2[i] as f64, grid, &mut |c| {
-                start[c + 1] += 1;
+            supercover(x1[i] as f64, y1[i] as f64, x2[i] as f64, y2[i] as f64, grid, &mut |x, y| {
+                let c = cells.insert(x, y);
+                if c >= start.len() { start.resize(cells.len, 0); }
+                start[c] += 1;
                 edge_cells.push(c as u32);
             });
             if edge_cells.len() > 256 << 20 { return Err(Error::Fallback); }
             edge_start[i + 1] = edge_cells.len();
         }
         work = 0.0f64;
-        for c in 1..=cells { let v = start[c] as f64; work += v * v; }
+        for &count in &start { let v = f64::from(count); work += v * v; }
         if work <= limit || cs <= lo { break; }
         cs = js_max(lo, cs / 4.0);
     }
     let dense = work > limit;
-    for c in 0..cells { start[c + 1] += start[c]; }
-    let total = start[cells] as usize;
-    // Sub-grids run in the scalar candidate loop only.
-    let boxed = want_boxes && !dense && total + 3 * cells <= 256 << 20;
-    if boxed {
-        for c in (0..cells).rev() { start[c + 1] = (start[c + 1] - start[c]).next_multiple_of(4); }
-        for c in 0..cells { start[c + 1] += start[c]; }
+    // Fill from the end so each cell stays in source order using its own
+    // counter. SIMD cells leave their padding after the real entries.
+    let boxed = want_boxes && !dense && edge_cells.len() + 3 * cells.len <= 256 << 20;
+    let mut total = 0u32;
+    for end in &mut start {
+        let count = *end;
+        *end = total + count;
+        total += if boxed { count.next_multiple_of(4) } else { count };
     }
-    let total = start[cells] as usize;
+    start.push(total);
+    let total = total as usize;
     let mut items = vec![0u32; total];
-    let mut fill: Vec<u32> = start[..cells].to_vec();
     let mut boxes: [Vec<i32>; 4] = Default::default();
     if boxed {
         boxes = [vec![i32::MAX; total], vec![i32::MIN; total], vec![i32::MAX; total], vec![i32::MIN; total]];
     }
-    for i in 0..n {
+    for i in (0..n).rev() {
         for &cell in &edge_cells[edge_start[i]..edge_start[i + 1]] {
-            let slot = &mut fill[cell as usize];
-            let q = *slot as usize;
+            start[cell as usize] -= 1;
+            let q = start[cell as usize] as usize;
             items[q] = i as u32;
-            *slot += 1;
             if boxed {
                 boxes[0][q] = x1[i].min(x2[i]); boxes[1][q] = x1[i].max(x2[i]);
                 boxes[2][q] = y1[i].min(y2[i]); boxes[3][q] = y1[i].max(y2[i]);
@@ -396,15 +464,15 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
         }
     }
     // Each cell of m > 256 items gets ceil(sqrt(m/4)) (at most 256) sub-cells a side.
-    let mut sub_of = vec![-1i32; if dense { cells } else { 0 }];
+    let mut sub_of = vec![-1i32; if dense { cells.len } else { 0 }];
     let mut subs: Vec<Sub> = Vec::new();
-    for cell in 0..sub_of.len() {
+    for (cell, col, row) in cells.allocated().take(sub_of.len()) {
         let (a, b) = (start[cell] as usize, start[cell + 1] as usize);
         let m = b - a;
         if m <= 256 { continue; }
         let k = ((m as f64 / 4.0).sqrt().ceil() as i64).min(256);
         let kk = (k * k) as usize;
-        let mut g = Sub { x0: min_x + (cell % cols) as f64 * cs, y0: min_y + (cell / cols) as f64 * cs, s: cs / k as f64, k, start: Vec::new(), items: Vec::new() };
+        let mut g = Sub { x0: min_x + col as f64 * cs, y0: min_y + row as f64 * cs, s: cs / k as f64, k, start: Vec::new(), items: Vec::new() };
         let mut st = vec![0u32; kk + 1];
         for q in a..b { let j = items[q] as usize; visit_sub(x1[j] as f64, y1[j] as f64, x2[j] as f64, y2[j] as f64, &g, &mut |c| { st[c + 1] += 1; }); }
         for c in 0..kk { st[c + 1] += st[c]; }
@@ -525,12 +593,21 @@ fn intersections(e: &Edges, blocked: bool, cuts: bool) -> Result<Found, Error> {
 
 /// For one snap-rounding pass, route each edge through every half-open hot pixel
 /// it intersects, in projection order. Endpoints and rounded intersections define the pixels.
-fn snap<const LIMIT: usize>(e: &Edges, found: &Found) -> Result<sweep::Routes, Error> {
+struct HotPixels {
+    points: Vec<sweep::Point>,
+    starts: Vec<u32>,
+    ids: Vec<u32>,
+    cells: CellPages,
+    low: sweep::Point,
+    shift: u32,
+}
+
+fn hot_pixels(e: &Edges, found: &Found) -> Result<HotPixels, Error> {
     let n = e.len();
     // Ring edges run consecutively. Their shared endpoint needs one entry in
     // the spatial sort. The same check works on open or reordered fragments.
     let extra_end = |i: usize| i + 1 == n || (e.x2[i], e.y2[i]) != (e.x1[i + 1], e.y1[i + 1]);
-    let mut count = n + found.points.len();
+    let mut count = n + found.points.len;
     let mut low = (i32::MAX, i32::MAX);
     let mut high = (i32::MIN, i32::MIN);
     for i in 0..n {
@@ -540,14 +617,12 @@ fn snap<const LIMIT: usize>(e: &Edges, found: &Found) -> Result<sweep::Routes, E
         high.1 = high.1.max(e.y1[i]).max(e.y2[i]);
         count += usize::from(extra_end(i));
     }
-    if n == 0 {
-        return Ok(sweep::Routes::new(vec![], 0));
-    }
+    if n == 0 { low = (0, 0); high = low; }
     let (width, height) = ((high.0 - low.0 + 1) as usize, (high.1 - low.1 + 1) as usize);
     // Target roughly one hot pixel per bucket. Round the cell size down when
     // the finer index fits in 64 MiB, so short edges examine fewer unrelated
     // pixels in dense clearances. Cell size only affects the search.
-    let side = (width as f64 * height as f64 / count as f64).sqrt().ceil() as usize;
+    let side = (width as f64 * height as f64 / count.max(1) as f64).sqrt().ceil() as usize;
     let mut shift = side.max(1).next_power_of_two().ilog2();
     if shift > 0 {
         let finer = 1 << (shift - 1);
@@ -555,10 +630,6 @@ fn snap<const LIMIT: usize>(e: &Edges, found: &Found) -> Result<sweep::Routes, E
             shift -= 1;
         }
     }
-    let cell_size = 1i32 << shift;
-    let cols = width.div_ceil(cell_size as usize);
-    let rows = height.div_ceil(cell_size as usize);
-    let cell = |x, y| (((y - low.1) >> shift) as usize) * cols + (((x - low.0) >> shift) as usize);
     let points = || {
         (0..n)
             .map(|i| (e.x1[i], e.y1[i]))
@@ -589,10 +660,27 @@ fn snap<const LIMIT: usize>(e: &Edges, found: &Found) -> Result<sweep::Routes, E
     }
     drop(buckets);
     pixels.dedup();
-    let mut starts = vec![0u32; cols.checked_mul(rows).filter(|&x| x <= 64 << 20).ok_or(Error::Fallback)? + 1];
-    for &(x, y) in &pixels {
-        starts[cell(x, y)] += 1;
-    }
+    // Board extents include empty space. Refine an occupied region until its
+    // lookup cells hold a few distinct hot pixels on average, or the grid
+    // reaches one coordinate unit or its existing spatial admission limit.
+    let (cells, mut starts) = loop {
+        let size = 1 << shift;
+        let mut cells = CellPages::new(width.div_ceil(size), height.div_ceil(size))?;
+        let mut starts = Vec::new();
+        let mut occupied = 0;
+        for &(x, y) in &pixels {
+            let c = cells.insert(((x - low.0) >> shift) as usize, ((y - low.1) >> shift) as usize);
+            if c >= starts.len() { starts.resize(cells.len, 0u32); }
+            if starts[c] == 0 { occupied += 1; }
+            starts[c] += 1;
+        }
+        if shift == 0 || pixels.len() <= 4 * occupied ||
+            width.div_ceil(size / 2).saturating_mul(height.div_ceil(size / 2)) > 64 << 20 {
+            starts.push(0);
+            break (cells, starts);
+        }
+        shift -= 1;
+    };
     let mut total = 0;
     for c in &mut starts {
         total += *c;
@@ -600,14 +688,20 @@ fn snap<const LIMIT: usize>(e: &Edges, found: &Found) -> Result<sweep::Routes, E
     }
     let mut ids = vec![0u32; pixels.len()];
     for (id, &(x, y)) in pixels.iter().enumerate().rev() {
-        let at = &mut starts[cell(x, y)];
+        let cell = cells.get(((x - low.0) >> shift) as usize, ((y - low.1) >> shift) as usize).unwrap();
+        let at = &mut starts[cell];
         *at -= 1;
         ids[*at as usize] = id as u32;
     }
-    let capacity = (n + 2 * found.points.len().min(pixels.len())).min(LIMIT);
-    let mut routed = sweep::Routes::new(pixels, capacity);
-    let mut path = Vec::new();
-    for i in 0..n {
+    Ok(HotPixels { points: pixels, starts, ids, cells, low, shift })
+}
+
+impl HotPixels {
+    // Emit consecutive pieces in original path order, even for descending
+    // edges. The caller chooses how long to retain them.
+    fn route(&self, e: &Edges, i: usize, path: &mut Vec<u32>, mut emit: impl FnMut(u32, u32)) -> usize {
+        let Self { ref points, ref starts, ref ids, ref cells, low, shift } = *self;
+        let cell_size = 1i32 << shift;
         let (ax, ay, bx, by) = (e.x1[i], e.y1[i], e.x2[i], e.y2[i]);
         let (vx, vy) = (i64::from(bx - ax), i64::from(by - ay));
         let (lx, hx, ly, hy) = (ax.min(bx), ax.max(bx), ay.min(by), ay.max(by));
@@ -629,10 +723,10 @@ fn snap<const LIMIT: usize>(e: &Edges, found: &Found) -> Result<sweep::Routes, E
             }
             for offset in 0..=r1 - r0 {
                 let row = if downhill { r1 - offset } else { r0 + offset };
-                let cell = row * cols + col as usize;
+                let Some(cell) = cells.get(col as usize, row) else { continue; };
                 let first = path.len();
                 for &id in &ids[starts[cell] as usize..starts[cell + 1] as usize] {
-                    let (x, y) = routed.points[id as usize];
+                    let (x, y) = points[id as usize];
                     if x < lx || x > hx || y < ly || y > hy {
                         continue;
                     }
@@ -656,27 +750,39 @@ fn snap<const LIMIT: usize>(e: &Edges, found: &Found) -> Result<sweep::Routes, E
                 // row, pixels at the same x are traversed in decreasing y.
                 if downhill {
                     for run in
-                        path[first..].chunk_by_mut(|a, b| routed.points[*a as usize].0 == routed.points[*b as usize].0)
+                        path[first..].chunk_by_mut(|a, b| points[*a as usize].0 == points[*b as usize].0)
                     {
                         run.reverse();
                     }
                 }
             }
         }
-        if routed.len() + path.len() + 1 > LIMIT {
-            return Err(Error::Fallback);
-        }
-        if reverse {
-            path.reverse();
-        }
+        if reverse { path.reverse(); }
         let mut prev = a;
-        for &next in &path {
-            routed.push(prev, next, i);
+        for &next in path.iter().chain(std::iter::once(&b)) {
+            emit(prev, next);
             prev = next;
         }
-        routed.push(prev, b, i);
+        path.len() + 1
     }
-    Ok(routed)
+
+    // A further round needs the signed edges again in source order. This is
+    // the only path that materializes every routed fragment at once.
+    fn edges<const LIMIT: usize>(&self, source: &Edges) -> Result<Edges, Error> {
+        let mut e = Edges::with_capacity(source.len().min(LIMIT));
+        let mut path = Vec::new();
+        for i in 0..source.len() {
+            let before = e.len();
+            let added = self.route(source, i, &mut path, |a, b| {
+                if e.len() < LIMIT {
+                    let (a, b) = (self.points[a as usize], self.points[b as usize]);
+                    e.push(a.0, a.1, b.0, b.1, source.c[i], source.s[i], source.t[i]);
+                }
+            });
+            if added > LIMIT - before { return Err(Error::Fallback); }
+        }
+        Ok(e)
+    }
 }
 
 // ---------------------------------------------------------------- merge
@@ -785,14 +891,13 @@ impl RayCaster {
     }
 }
 
-#[derive(Default)]
-struct Directed { owners: Vec<u32>, x1: Vec<f64>, y1: Vec<f64>, x2: Vec<f64>, y2: Vec<f64>, t: Vec<i32> }
+// The worker exchange and the ring walk use the same integer row: source,
+// start x/y, end x/y, arc tag. No coordinate conversion at either boundary.
+type Directed = Vec<[i32; 6]>;
 
 fn emit(out: &mut Directed, m: &Merged, e: usize, forward: bool) {
-    let (x1, y1, x2, y2) = (m.x1[e] as f64, m.y1[e] as f64, m.x2[e] as f64, m.y2[e] as f64);
-    if forward { out.x1.push(x1); out.y1.push(y1); out.x2.push(x2); out.y2.push(y2); }
-    else { out.x1.push(x2); out.y1.push(y2); out.x2.push(x1); out.y2.push(y1); }
-    out.t.push(m.t[e]);
+    let (x1, y1, x2, y2) = (m.x1[e], m.y1[e], m.x2[e], m.y2[e]);
+    out.push(if forward { [0, x1, y1, x2, y2, m.t[e]] } else { [0, x2, y2, x1, y1, m.t[e]] });
 }
 
 fn classify_rays(m: &Merged, inside: &dyn Fn(&[i32]) -> bool) -> Directed {
@@ -834,7 +939,7 @@ fn arrangement(
 ) -> Result<Directed, Error> {
     let mut e = edge_list(shapes);
     let mut hits = intersections(&e, blocked, !snap_only)?;
-    stats.passes = if hits.points.is_empty() { 1 } else { 2 };
+    stats.passes = if hits.points.len == 0 { 1 } else { 2 };
     if !snap_only {
         if let Some(out) = sweep::split::<MAX_FRAGMENTS>(&e, &hits, exterior, k, inside, stats)? {
             return Ok(out);
@@ -844,16 +949,16 @@ fn arrangement(
     // original ordering and can be reused without rediscovering intersections.
     hits.keep_pixels();
     for round in 1..=4 {
-        let routes = snap::<MAX_FRAGMENTS>(&e, &hits)?;
+        let pixels = hot_pixels(&e, &hits)?;
+        drop(hits);
         stats.passes = 12 + round;
-        if let Some(out) = routes.boundary(&e, exterior, k, inside, stats) {
+        if let Some(out) = sweep::snapped::<MAX_FRAGMENTS>(&pixels, &e, exterior, k, inside, stats)? {
             return Ok(out);
         }
         if !exterior.is_empty() { return Err(Error::Fallback); }
-        e = routes.into_edges(&e);
-        if round < 4 {
-            hits = intersections(&e, blocked, false)?;
-        }
+        e = pixels.edges::<MAX_FRAGMENTS>(&e)?;
+        if round == 4 { break; }
+        hits = intersections(&e, blocked, false)?;
     }
     stats.unresolved = true;
     stats.edges = e.len() as u32;
@@ -866,15 +971,15 @@ fn arrangement(
 
 struct Traced { ring: Vec<f64>, tags: Vec<i32> }
 
-fn trace(o: &Directed, stats: &mut Stats) -> Vec<Traced> {
-    let n = o.x1.len();
-    let mut head: Map<(i64, i64), u32> = Map::default();
+fn trace(o: &[[i32; 6]], stats: &mut Stats) -> Vec<Traced> {
+    let n = o.len();
+    let mut head: Map<(i32, i32), u32> = Map::default();
     head.reserve(n);
     let mut next = vec![u32::MAX; n];
     let mut used = vec![false; n];
     let mut rings = Vec::new();
-    for e in 0..n {
-        let key = vkey(o.x1[e], o.y1[e]);
+    for (e, row) in o.iter().enumerate() {
+        let key = (row[1], row[2]);
         if let Some(&h) = head.get(&key) { next[e] = h; }
         head.insert(key, e as u32);
     }
@@ -890,17 +995,17 @@ fn trace(o: &Directed, stats: &mut Stats) -> Vec<Traced> {
         let (mut e, mut ok, mut guard) = (s, true, 0usize);
         loop {
             used[e] = true;
-            ring.push(o.x1[e]); ring.push(o.y1[e]); tags.push(o.t[e]);
-            let (vx, vy) = (o.x2[e], o.y2[e]);
-            let Some(&first) = head.get(&vkey(vx, vy)) else { ok = false; break; };
+            let [_, ax, ay, vx, vy, tag] = o[e];
+            ring.push(f64::from(ax)); ring.push(f64::from(ay)); tags.push(tag);
+            let Some(&first) = head.get(&(vx, vy)) else { ok = false; break; };
             let mut best = first as usize;
             if next[first as usize] != u32::MAX {
-                let (rx, ry) = (o.x1[e] - vx, o.y1[e] - vy);
+                let (rx, ry) = (f64::from(ax - vx), f64::from(ay - vy));
                 let (mut bg, mut bx, mut by) = (9u32, 0.0f64, 0.0f64);
                 let mut f = first;
                 while f != u32::MAX {
                     let fu = f as usize;
-                    let (ox, oy) = (o.x2[fu] - vx, o.y2[fu] - vy);
+                    let (ox, oy) = (f64::from(o[fu][3] - vx), f64::from(o[fu][4] - vy));
                     let g = group(rx, ry, ox, oy);
                     if g < bg || (g == bg && (g == 0 || g == 2) && bx * oy - by * ox > 0.0) { bg = g; bx = ox; by = oy; best = fu; }
                     f = next[fu];
@@ -1375,11 +1480,11 @@ pub fn solve_with(task: &Task, blocked: bool) -> Result<(Vec<Island>, Stats), Er
     let mut stats = Stats::default();
     let inside = pour_inside(task.k, task.has_board);
     let c = boundaries(&task.shapes, task.k, &inside, &mut stats, blocked)?;
-    finish(task, c, stats, blocked)
+    finish(task, &c, stats, blocked)
 }
 
-fn finish(task: &Task, c: Directed, mut stats: Stats, blocked: bool) -> Result<(Vec<Island>, Stats), Error> {
-    let rings = trace(&c, &mut stats);
+fn finish(task: &Task, c: &[[i32; 6]], mut stats: Stats, blocked: bool) -> Result<(Vec<Island>, Stats), Error> {
+    let rings = trace(c, &mut stats);
     let mut found = islands(rings);
     if let Some(m) = &task.morph { found = shape_islands(found, m, blocked)?; }
     let anchors: Vec<(Vec<f64>, [f64; 4])> = task.anchors.iter().map(|a| { let r: Vec<f64> = a.iter().map(|&v| v as f64).collect(); let b = box_of(&r); (r, b) }).collect();
@@ -1415,12 +1520,11 @@ pub fn component(task: &Task, exterior: &[i32], snap_only: bool) -> Result<(Vec<
     }
     let mut stats = Stats::default();
     let inside = pour_inside(task.k, task.has_board);
-    let out = arrangement(&task.shapes, task.k, &inside, &mut stats, BLOCKED, exterior, snap_only)?;
-    let mut words = Vec::with_capacity(out.t.len() * 6);
+    let mut out = arrangement(&task.shapes, task.k, &inside, &mut stats, BLOCKED, exterior, snap_only)?;
     let mut end = 0;
     let mut next_ring = 0;
-    for (i, &owner) in out.owners.iter().enumerate() {
-        while end <= owner as usize {
+    for row in &mut out {
+        while end <= row[0] as usize {
             let ring = task.shapes[next_ring].ring;
             if ring.len() >= 6 {
                 let points = ring.chunks_exact(2);
@@ -1428,22 +1532,17 @@ pub fn component(task: &Task, exterior: &[i32], snap_only: bool) -> Result<(Vec<
             }
             next_ring += 1;
         }
-        words.extend([(next_ring - 1) as i32, out.x1[i] as i32, out.y1[i] as i32,
-            out.x2[i] as i32, out.y2[i] as i32, out.t[i]]);
+        row[0] = (next_ring - 1) as i32;
     }
-    Ok((words, stats))
+    Ok((out.into_flattened(), stats))
 }
 
 pub fn assemble(task: &Task, words: &[i32]) -> Result<(Vec<Island>, Stats), Error> {
     validate(task)?;
-    if words.len() % 6 != 0 || words.len() / 6 > MAX_FRAGMENTS { return Err(Error::Invalid); }
-    let mut out = Directed::default();
-    for row in words.chunks_exact(6) {
-        if row[1..5].iter().any(|v| v.unsigned_abs() > MAX_COORD as u32) { return Err(Error::Invalid); }
-        out.x1.push(row[1] as f64); out.y1.push(row[2] as f64);
-        out.x2.push(row[3] as f64); out.y2.push(row[4] as f64); out.t.push(row[5]);
-    }
-    finish(task, out, Stats::default(), BLOCKED)
+    let (rows, tail) = words.as_chunks::<6>();
+    if !tail.is_empty() || rows.len() > MAX_FRAGMENTS ||
+        rows.iter().any(|row| row[1..5].iter().any(|v| v.unsigned_abs() > MAX_COORD as u32)) { return Err(Error::Invalid); }
+    finish(task, rows, Stats::default(), BLOCKED)
 }
 
 #[cfg(test)]
@@ -1468,15 +1567,28 @@ mod tests {
         for blocked in [false, true] {
             let e = crossings();
             let hits = intersections(&e, blocked, true).unwrap();
-            assert_eq!(snap::<7>(&e, &hits).unwrap().into_edges(&e).t, tags);
-            assert!(matches!(snap::<6>(&e, &hits), Err(Error::Fallback)));
-            assert!(matches!(snap::<1>(&e, &hits), Err(Error::Fallback)));
+            assert_eq!(hot_pixels(&e, &hits).unwrap().edges::<7>(&e).unwrap().t, tags);
+            assert!(matches!(hot_pixels(&e, &hits).unwrap().edges::<6>(&e), Err(Error::Fallback)));
+            assert!(matches!(hot_pixels(&e, &hits).unwrap().edges::<1>(&e), Err(Error::Fallback)));
             let mut stats = Stats::default();
             let _ = sweep::split::<7>(&e, &hits, &[], 4, &|_|false, &mut stats).unwrap();
             assert_eq!(stats.edges,7);
             let hits = intersections(&e, blocked, true).unwrap();
             assert!(matches!(sweep::split::<6>(&e, &hits, &[], 4, &|_|false, &mut stats), Err(Error::Fallback)));
         }
+    }
+
+    #[test]
+    fn endpoint_filter_preserves_crossing_order_across_hit_pages() {
+        let mut hits = Found::new(2);
+        let end = 3 * HitPages::<sweep::Point>::SIZE + 1;
+        for i in 0..end {
+            hits.add(0, (i % 3 == 0).then_some(1), i as f64, 0.0);
+        }
+        hits.keep_pixels();
+        let expected: Vec<_> = (0..end).step_by(3).map(|i| (i as i32, 0)).collect();
+        assert_eq!(hits.points.iter().copied().collect::<Vec<_>>(), expected);
+        assert_eq!(hits.points[HitPages::<sweep::Point>::SIZE], expected[HitPages::<sweep::Point>::SIZE]);
     }
 
     #[test]
@@ -1511,7 +1623,7 @@ mod tests {
                     }
                 }
                 expected.sort_unstable();
-                let path = snap::<1024>(&e, &hits).unwrap().into_edges(&e);
+                let path = hot_pixels(&e, &hits).unwrap().edges::<1024>(&e).unwrap();
                 assert_eq!(path.len(), expected.len() + 1);
                 let mut previous = (0, 0);
                 for (i, next) in expected.into_iter().map(|(_, x, y)| (x, y)).chain(std::iter::once((bx, by))).enumerate() {
@@ -1546,7 +1658,7 @@ mod tests {
             }
             let empty = Found::new(size);
             let planar = sweep::split::<1024>(&e, &empty, &[], 1, &|_| false, &mut Stats::default()).unwrap().is_some();
-            assert_eq!(planar, reference.points.is_empty(), "{:?} {:?}", e.x1, e.y1);
+            assert_eq!(planar, reference.points.len == 0, "{:?} {:?}", e.x1, e.y1);
         }
     }
 

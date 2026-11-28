@@ -873,6 +873,11 @@ globalThis.AtriumPolygonPour=(()=>{
       bounds.forEach((b,i)=>{for(let j=col(b[0]);j<=col(b[2]);j++)bins[j].push(i);});
       const binsOut=Array.from({length:Math.min(groups.size,workers)},()=>({groups:[],shapes:[],weight:0}));
       const ordered=[...groups.values()].sort((a,b)=>b.weight-a.weight);
+      // All components share one rounding decision. Solve a small interacting
+      // component first, bounding that serial work by the square root of the
+      // input. Its result also contributes copper to the final trace.
+      const limitFirst=Math.sqrt(n),firstGroup=ordered.find(g=>g.indices.length>1&&g.weight<=limitFirst);
+      const initial=firstGroup?{groups:[],shapes:[],weight:0}:null;
       const base=new Int32Array(task.K),windings=new Map();
       for(const group of ordered){
         yield;
@@ -888,31 +893,41 @@ globalThis.AtriumPolygonPour=(()=>{
             if(ay<=y&&side>0)base[cls]+=sign;else if(by<=y&&side<0)base[cls]-=sign;
           }
         }
-        const batch=binsOut.reduce((a,b)=>a.weight<=b.weight?a:b);
+        const batch=group===firstGroup?initial:binsOut.reduce((a,b)=>a.weight<=b.weight?a:b);
         const key=base.join(",");let exterior=windings.get(key);
         if(!exterior){exterior=base.slice();windings.set(key,exterior);}
         batch.groups.push({start:batch.shapes.length,indices:Uint32Array.from(group.indices),base:exterior});
         for(const i of group.indices)batch.shapes.push(shapes[i]);
         batch.weight+=group.weight;
       }
-      return binsOut.map(b=>({groups:b.groups,shapes:b.shapes,K:task.K,hasBoard:task.hasBoard,anchors:[],minArea:0,minSize:0}));
+      if(initial)binsOut.unshift(initial);
+      return binsOut.filter(b=>b.groups.length).map(b=>({first:b===initial,groups:b.groups,shapes:b.shapes,K:task.K,hasBoard:task.hasBoard,anchors:[],minArea:0,minSize:0}));
     }
     // A batch first tests the ordinary split. Once any group witnesses a
     // crossing, all groups must use the same snap round, including earlier ones.
     function componentBatch(task){
       const {groups,shapes,K,hasBoard}=task,results=[];
       let snap=!!task.snap;
-      const run=(g,snap)=>globalThis.AtriumEngine?.pourSolve({K,hasBoard,
-        shapes:shapes.slice(g.start,g.start+g.indices.length),anchors:[],minArea:0,minSize:0},snap?2:1,g.base);
-      for(const group of groups){
-        const result=run(group,snap);if(!result)return null;
+      let offset=0;
+      const parts=groups.map(g=>{
+        const n=g.indices.length,base={K,hasBoard,minArea:0,minSize:0};
+        if(!task.packed)return {...base,shapes:shapes.slice(g.start,g.start+n),anchors:[]};
+        // Each group is contiguous in the worker message. Hand its two spans
+        // directly to WebAssembly, including when the group needs a second pass.
+        const head=task.head.subarray(4*g.start,4*(g.start+n)),start=offset;
+        for(let j=0;j<head.length;j+=4)offset+=head[j+2]+Math.max(0,head[j+3]);
+        return {...base,packed:1,nShapes:n,nAnchors:0,head,data:task.data.subarray(start,offset)};
+      });
+      const run=(i,snap)=>globalThis.AtriumEngine?.pourSolve(parts[i],snap?2:1,groups[i].base);
+      for(let i=0;i<groups.length;i++){
+        const result=run(i,snap);if(!result)return null;
         snap ||= result.metrics[0]===13;results.push(result);
       }
       const metrics=new Uint32Array(5);
       let length=0;
       for(let i=0;i<groups.length;i++){
         let r=results[i];const g=groups[i];
-        if(snap&&r.metrics[0]<13){r=run(g,true);if(!r)return null;}
+        if(snap&&r.metrics[0]<13){r=run(i,true);if(!r)return null;}
         metrics[0]=Math.max(metrics[0],r.metrics[0]);for(let k=1;k<5;k++)metrics[k]+=r.metrics[k];
         for(let j=0;j<r.edges.length;j+=6)r.edges[j]=g.indices[r.edges[j]];
         results[i]=r;length+=r.edges.length;
@@ -936,7 +951,10 @@ globalThis.AtriumPolygonPour=(()=>{
       return globalThis.AtriumEngine?.pourSolve?.(task);
     }
     function* componentSteps(task,batches){
-      const start=now(),results=yield batches;
+      const start=now(),first=batches[0].first?yield [batches[0]]:[];
+      if(first.length&&!first[0])return null;
+      const snap=first[0]?.metrics[0]===13,rest=batches.slice(first.length);
+      const results=first.concat(yield snap?rest.map(b=>({...b,snap:true})):rest);
       if(results.some(r=>!r))return null;
       const passes=Math.max(...results.map(r=>r.metrics[0]));
       if(passes===13){
@@ -1182,11 +1200,11 @@ globalThis.AtriumPolygonPour=(()=>{
     // small arrays; unpack() gives readonly views into the transferred data. head: per shape cls, sign,
     // ring length, tags length (-1: none); per anchor its length. The other fields are copied.
     function pack(task){
-      const sh=task.shapes,an=task.anchors||[];let n=0;
-      for(const s of sh)n+=s.ring.length+(s.tags?s.tags.length:0);
+      const sh=task.shapes,an=task.anchors||[],arcs=!task.previewOnly;let n=0;
+      for(const s of sh)n+=s.ring.length+(arcs&&s.tags?s.tags.length:0);
       for(const r of an)n+=r.length;
       const head=new Int32Array(4*sh.length+an.length),data=new Int32Array(n);let o=0,h=0;
-      for(const s of sh){head[h++]=s.cls;head[h++]=s.sign;head[h++]=s.ring.length;head[h++]=s.tags?s.tags.length:-1;data.set(s.ring,o);o+=s.ring.length;if(s.tags){data.set(s.tags,o);o+=s.tags.length;}}
+      for(const s of sh){head[h++]=s.cls;head[h++]=s.sign;head[h++]=s.ring.length;head[h++]=arcs&&s.tags?s.tags.length:-1;data.set(s.ring,o);o+=s.ring.length;if(arcs&&s.tags){data.set(s.tags,o);o+=s.tags.length;}}
       for(const r of an){head[h++]=r.length;data.set(r,o);o+=r.length;}
       const {shapes,anchors,...rest}=task;
       return {task:{...rest,packed:1,nShapes:sh.length,nAnchors:an.length,head,data},transfer:[head.buffer,data.buffer]};
@@ -2121,6 +2139,17 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     return JSON.stringify([P,doc.outline,doc.stackup,rules,options.clearance,options.arcs===false]);
   }
+  // A pour has many short rings. Store their coordinates in pages so each
+  // ring is a view and the backing store grows with the geometry actually used.
+  function ringPages(Type){
+    let page=null,used=0;
+    return length=>{
+      if(!page||length>page.length-used){
+        page=new Type(Math.max(length,Math.min(16384,2*(page?.length||32))));used=0;
+      }
+      const view=page.subarray(used,used+length);used+=length;return view;
+    };
+  }
   function prepare(doc,defs,polygon,options={}){const g=prepareSteps(doc,defs,polygon,options);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* prepareSteps(doc,defs,polygon,options={}){
     const t0=now(),P=settings(polygon),stats=options.stats||{};
@@ -2145,7 +2174,6 @@ globalThis.AtriumPolygonPour=(()=>{
     const deferSpokes=!keyed&&!options.earlySpokes;
     // options.contrib (exact reuse): collects the ids of the items that gave this pour a shape, an anchor or a connect decision.
     const contrib=options.contrib||null;
-    const put=s=>{if(keyed)s.key=cur;if(contrib&&cur!=="*")contrib.add(cur);shapes.push(s);};
     const areaKey=areaPreparationKey(doc,P,options,connect),area=options.area;
     const candidate=options.areaPrevious;
     const sourceRecords=areaKey!=null?new Map():null,sourceDecisions=sourceRecords?new Map():null;
@@ -2184,8 +2212,26 @@ globalThis.AtriumPolygonPour=(()=>{
     // Keeping the previous catalog numbers preserves arc identity between
     // cached shapes. Freshly gathered objects append distinct arcs.
     const arcSink=options.arcs===false?null:previous?.arcs?.slice()||[];
+    let extent=1;
+    const include=b=>{extent=Math.max(extent,Math.abs(b[0]-ox),Math.abs(b[2]-ox),Math.abs(b[1]-oy),Math.abs(b[3]-oy));};
+    const floats=ringPages(Float64Array),arcIds=ringPages(Int32Array),integers=ringPages(Int32Array);
+    // Keep exact doubles until the last obstacle fixes the scale. Discard each
+    // growable coordinate and arc array as soon as its source has been gathered.
+    const put=(s,box=boxOf(s.flat))=>{
+      include(box);
+      if(keyed)s.key=cur;
+      if(contrib&&cur!=="*")contrib.add(cur);
+      if(options.frame){
+        shapes.push({key:s.key,hatch:s.hatch,areaInteger:intShape(s,options.frame.S,ox,oy,integers)});
+      }else{
+        const flat=floats(s.flat.length);flat.set(s.flat);s.flat=flat;
+        if(s.av){const av=arcIds(s.av.length);av.set(s.av);s.av=av;}
+        if(sourceRecords)s.areaBox=box;
+        shapes.push(s);
+      }
+    };
     const near=b=>areaOverlaps(b,work);
-    const add=(cls,flat)=>{if(flat&&flat.length>=6)put({cls,flat,av:flat.av});};
+    const add=(cls,flat,box=undefined)=>{if(flat&&flat.length>=6)put({cls,flat,av:flat.av},box);};
     if(globals){put({cls:CLS.A,flat:poly});if(board)put({cls:CLS.B,flat:board});}
     const reach=options.ruleReach||ruleReach(pourRules(doc,options),options);
     const maxRule=finite(options.clearance)?options.clearance:P.clearance??reach.gap;
@@ -2199,7 +2245,7 @@ globalThis.AtriumPolygonPour=(()=>{
     function obstacle(core,radius,c,cls=CLS.O){
       if(trace)return;
       const flat=rounded(core,radius+c+safe,tol,"outer",arcSink);
-      if(flat&&near(boxOf(flat)))add(cls,flat);
+      if(flat){const b=boxOf(flat);if(near(b))add(cls,flat,b);}
     }
     function anchor(core,radius,link,raw){
       if(trace)return;
@@ -2343,7 +2389,7 @@ globalThis.AtriumPolygonPour=(()=>{
       const footprint=def?.footprint,decision=sourceDecisions?.has(id)?JSON.stringify(sourceDecisions.get(id)):null;
       if(old&&!sourceRecords.has(id)&&old.item===i&&old.def===def&&old.footprint===footprint&&old.decision===decision&&!area.changedItems.has(id)){
         const base=anchors.length;
-        for(const s of old.shapes)shapes.push(s);
+        for(const s of old.shapes){include(s.areaBox);shapes.push(s);}
         for(const a of old.anchors)anchors.push(a);
         for(const k of old.spokes||[])spokes.push({areaInteger:k.areaInteger,anchor:base+k.offset});
         sourceRecords.set(id,old);reusedItems++;
@@ -2454,14 +2500,6 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     // Integer frame: 10 nm resolution unless the geometry is too large
     // for exact 2^24 coordinates.
-    let extent=1;
-    // The frame and the integer shapes: in chunks too (a large pour has tens of thousands of shapes).
-    for(const s of shapes){
-      if(options.slices&&++tick%SLICE_CHUNK===0)yield;
-      const b=s.areaBox||boxOf(s.flat);
-      if(sourceRecords)s.areaBox=b;
-      extent=Math.max(extent,Math.abs(b[0]-ox),Math.abs(b[2]-ox),Math.abs(b[1]-oy),Math.abs(b[3]-oy));
-    }
     // Stage 2 clears earlier copper clipped to the work box plus CLIP_MM (clipBox): the frame holds that
     // box too, so it is fixed before any earlier pour is known.
     if(!keyed)extent=Math.max(extent,(work[2]-work[0])/2+CLIP_MM,(work[3]-work[1])/2+CLIP_MM);
@@ -2471,16 +2509,16 @@ globalThis.AtriumPolygonPour=(()=>{
     if(previous&&S!==previous.S)return yield* prepareSteps(doc,defs,polygon,{...options,areaPrevious:null});
     if(1.5/S>safe*(1+1e-9)){const again=yield* prepareSteps(doc,defs,polygon,{...options,safeMm:1.5/S*1.01});return again;}
     const input=[];
-    for(const s of shapes){
+    for(let i=0;i<shapes.length;i++){
       if(options.slices&&++tick%SLICE_CHUNK===0)yield;
-      const e="areaInteger" in s?s.areaInteger:intShape(s,S,ox,oy);
-      if(sourceRecords)s.areaInteger=e;
+      const s=shapes[i],e="areaInteger" in s?s.areaInteger:intShape(s,S,ox,oy,integers);
+      shapes[i]=sourceRecords?{areaBox:s.areaBox,areaInteger:e}:null;
       if(!e)continue;if(keyed)e.key=s.key;if(s.hatch)e.hatch=true;input.push(e);
     }
     // The spokes set aside (stage 3): integer rings, each with the index of its probe anchor.
     const spokeRings=[];
     for(const k of spokes){
-      const e="areaInteger" in k?k.areaInteger:intShape({cls:CLS.S,flat:k.flat},S,ox,oy);
+      const e="areaInteger" in k?k.areaInteger:intShape({cls:CLS.S,flat:k.flat},S,ox,oy,integers);
       if(sourceRecords)k.areaInteger=e;
       if(e)spokeRings.push({ring:e.ring,sign:e.sign,anchor:k.anchor});
     }
@@ -2511,7 +2549,7 @@ globalThis.AtriumPolygonPour=(()=>{
     if(sourceRecords){
       for(const r of sourceRecords.values()){
         if(r.shapes)continue;
-        r.shapes=shapes.slice(r.shapeStart,r.shapeEnd).map(s=>({areaBox:s.areaBox,areaInteger:s.areaInteger}));
+        r.shapes=shapes.slice(r.shapeStart,r.shapeEnd);
         r.anchors=anchors.slice(r.anchorStart,r.anchorEnd).map(a=>({link:a.link,areaRing:a.areaRing,areaLand:a.areaLand??null}));
         r.spokes=spokes.slice(r.spokeStart,r.spokeEnd).map(k=>({areaInteger:k.areaInteger,offset:k.anchor-r.anchorStart}));
       }
@@ -2560,20 +2598,24 @@ globalThis.AtriumPolygonPour=(()=>{
   }
   // A shape in the integer frame (S units per mm, origin ox, oy): repeated vertices dropped, edge
   // tags from the arc ids of its vertices (s.av), null when it has no area left.
-  function intShape(s,S,ox,oy){
-    const n=s.flat.length>>1,ring=[],av=s.av,tags=av?[]:null;
+  function intShape(s,S,ox,oy,allocate=n=>new Int32Array(n)){
+    const n=s.flat.length>>1,av=s.av;
+    let ring=allocate(2*n),tags=null,k=0;
     for(let i=0;i<n;i++){
-      const x=Math.round((s.flat[2*i]-ox)*S),y=Math.round((s.flat[2*i+1]-oy)*S),k=ring.length;
-      const tag=av?(av[i]>=0&&av[i]===av[i+1===n?0:i+1]?av[i]:-1):-1;
-      if(k&&ring[k-2]===x&&ring[k-1]===y){if(tags)tags[tags.length-1]=tag;continue;}
-      ring.push(x,y);if(tags)tags.push(tag);
+      const x=Math.round((s.flat[2*i]-ox)*S),y=Math.round((s.flat[2*i+1]-oy)*S);
+      // A malformed contour previously had zero usable area. Typed arrays
+      // coerce a non-finite coordinate to zero, which could invent an edge.
+      if(!Number.isFinite(x)||!Number.isFinite(y))return null;
+      if(!k||ring[k-2]!==x||ring[k-1]!==y){ring[k++]=x;ring[k++]=y;}
+      const tag=av&&av[i]>=0&&av[i]===av[i+1===n?0:i+1]?av[i]:-1;
+      if(tag>=0&&!tags){tags=allocate(n);tags.fill(-1);}
+      if(tags)tags[k/2-1]=tag;
     }
-    while(ring.length>=4&&ring[0]===ring[ring.length-2]&&ring[1]===ring[ring.length-1]){ring.length-=2;if(tags)tags.pop();}
-    if(ring.length<6)return null;
+    while(k>=4&&ring[0]===ring[k-2]&&ring[1]===ring[k-1])k-=2;
+    if(k<6)return null;
+    if(k<ring.length){ring=ring.subarray(0,k);if(tags)tags=tags.subarray(0,k/2);}
     const a=area2(ring);if(!a)return null;
-    // Shapes are normalized so their interior winds +1. Offset rings keep
-    // their orientation: holes and reflex loops must keep their winding.
-    return {cls:s.cls,ring:Int32Array.from(ring),sign:s.oriented?1:a>0?1:-1,tags:tags&&tags.some(t=>t>=0)?Int32Array.from(tags):null};
+    return {cls:s.cls,ring,sign:s.oriented?1:a>0?1:-1,tags:tags&&tags.some(t=>t>=0)?tags:null};
   }
   // ------------------------------------------------------- two-stage pours
   // Stage 1 (prepare's task) is the pour less every object; it reads no other pour, so every
@@ -3657,6 +3699,7 @@ globalThis.AtriumPolygonPour=(()=>{
         solved1=area1.solved;
       }else if(!solved1){solved1=yield {task:job.task,hash:hash1,stage:1,j,job};solvedHere=true;}
     }
+    if(job.task)job={...job,task:null,regions:null};
     while(!deps[j].every(i=>regionsOf[i]!==undefined))yield WAIT;
     if(prerequisiteUnavailable(ctx,j))return deferredPour(ctx,j);
     const earlier=depRegions(deps,j,regionsOf),ek=rc?earlierKey(rc,P,earlier):null;
@@ -3703,7 +3746,7 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     if(rc){
       if(solvedHere)REUSE.stats.solved++;
-      reuseStore(rc,p,{key,seq,contrib,hash1,job:job.task?{...job,task:null,regions:null}:job,solved1,earlier:ek,regions,stats:s2.job.stats,solved:solvedHere});
+      reuseStore(rc,p,{key,seq,contrib,hash1,job,solved1,earlier:ek,regions,stats:s2.job.stats,solved:solvedHere});
     }
     return {regions,stats:s2.job.stats};
   }
@@ -3847,7 +3890,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // preview (pour-preview.js, when it was loaded before the workers started) as a progress message.
   const solveSource=()=>'"use strict";'+(globalThis.AtriumEngine?.workerSource?.()||"")+(globalThis.AtriumPourPreview?.source?.()||"")+'const PourCore='+PourCore.toString()+';const C=PourCore();\n'+
     'const bufs=r=>{const tr=[];for(const i of r.islands){tr.push(i.ring.buffer,i.tags.buffer);for(const h of i.holes)tr.push(h.ring.buffer,h.tags.buffer);}return tr;};\n'+
-    'onmessage=e=>{const id=e.data.id;try{const task=e.data.task.packed?C.unpack(e.data.task):e.data.task;'+
+    'onmessage=e=>{const id=e.data.id;try{const raw=e.data.task,task=raw.packed&&!raw.groups&&!raw.componentMode?C.unpack(raw):raw;'+
     'if(task.groups||task.componentMode){const r=C.solvePiece(task);postMessage({id,result:r},!r?[]:r.edges?[r.edges.buffer]:bufs(r));return;}'+
     'if(task.previewOpts&&typeof PourPreview==="function"){try{const p=PourPreview().solve(task,{...task.previewOpts,core:C});postMessage({id,progress:p},bufs(p));}catch{/* no preview */}}'+
     'if(task.previewOnly){postMessage({id,result:null});return;}const r=C.solve(task);postMessage({id,result:r},r?bufs(r):[]);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
@@ -6177,7 +6220,7 @@ globalThis.AtriumPolygonPour=(()=>{
     pt.path=path;
     pt.region={layer:g.layer,net:g.net,polygon:pt.id,bounds:[b[0]-1,b[1]-1,b[2]+1,b[3]+1],count:0,data:"",patch:pt};
   }
-  function applyTileOut(out,doc,reveal,afterEditFrame){
+  function applyTileOut(out,doc,reveal,staged){
     // Patches already on screen that show copper newer than the stored copper (an earlier edit's, not
     // yet committed): holding them back would show older copper.
     let shown=false;for(const pt of tiles.patches.values())if(pt.doc===doc&&pt.shown.size&&!pt.exact)shown=true;
@@ -6190,7 +6233,7 @@ globalThis.AtriumPolygonPour=(()=>{
       patchRegion(pt);
     }
     tiles.version++;tiles.list=null;tiles.settle=null;
-    if(reveal&&Object.keys(out||{}).length)fadePatches(out,doc,shown&&!tiles.hold,afterEditFrame);
+    if(reveal&&Object.keys(out||{}).length)fadePatches(out,doc,shown&&!tiles.hold,staged);
   }
   function retainTileOut(st,out){
     const pending=st.unshown??=new Map();
@@ -6201,10 +6244,10 @@ globalThis.AtriumPolygonPour=(()=>{
       for(const tile of row.tiles)group.tiles.set(tile.t,tile);
     }
   }
-  function showTileOut(st,doc,reveal,afterEditFrame){
+  function showTileOut(st,doc,reveal,staged){
     if(!st.unshown?.size)return;
     const out=Object.fromEntries([...st.unshown].map(([id,r])=>[id,{grid:r.grid,changed:[...r.changed],tiles:[...r.tiles.values()]}]));
-    st.unshown.clear();applyTileOut(out,doc,reveal,afterEditFrame);
+    st.unshown.clear();applyTileOut(out,doc,reveal,staged);
   }
   // A short cross-fade from the old copper to the patch (motion.js; instant when motion is off). Every
   // fade frame repaints the whole board (the tile version is in its key), and a patch costs its clip of
@@ -6217,13 +6260,13 @@ globalThis.AtriumPolygonPour=(()=>{
   // the stored copper is over DRAG_DRAW_MAX vertices (the drag-drawing limit). When patches were
   // already shown (`shown`), they snap in: hiding them for a frame would flash older copper.
   const FADE_MAX_MS=8;
-  function fadePatches(out,doc,shown,afterEditFrame){
+  function fadePatches(out,doc,shown,staged){
     const M=globalThis.AtriumMotion;if(!M?.animate||M.level?.()==="off")return;
     tiles.fade?.cancel?.(true);
     if(M.level?.()!=="full"||(globalThis.AtriumCanvasFast?.lastBoardMs?.()||0)>FADE_MAX_MS||pourVertices(doc)>DRAG_DRAW_MAX){
-      // A staged journal edit has already painted the geometry. Show its tile in the next
-      // scheduled redraw, including a frame that was queued before the worker's reply.
-      if(!shown&&!afterEditFrame)holdPatches();
+      // A journal edit already owns a geometry redraw. Let that frame show its
+      // tile if the worker won the race, or show it on the next redraw.
+      if(!shown&&!staged)holdPatches();
       return;
     }
     const ps=[];for(const id in out){const pt=tiles.patches.get(id);if(pt){pt.alpha=0;ps.push(pt);}}
@@ -6420,7 +6463,7 @@ globalThis.AtriumPolygonPour=(()=>{
       tiles.recorded={st,changes,outer:st.outer,current,mirror:true};
       if(tiles.busy)tiles.again=true;else tileRun();
     };
-    if(H.stageEdit)H.stageEdit("pours","live-pour-tiles",preview,{short:true});
+    if(H.stageEdit)H.stageEdit("pours","live-pour-tiles",preview,{short:true,dispatchWorker:!!(previous?.eligible&&tiles.worker&&!tiles.busy)});
     else preview(()=>true);
   }
   function scheduleTileEdit(H){
@@ -6464,16 +6507,13 @@ globalThis.AtriumPolygonPour=(()=>{
     // Order: the quick pass, then a drag frame's items, then the full pass (idle).
     const quick=!!tiles.quick,record=!quick&&tiles.recorded?.st===st?tiles.recorded:null;
     const only=quick?null:record?.changes.ids||tiles.only,full=!quick&&!only&&tiles.full;
-    const afterEditFrame=!!record&&!!H.stageEdit;
+    const staged=!!record&&!!H.stageEdit;
     if(quick)tiles.quick=false;else if(record)tiles.recorded=null;else if(only)tiles.only=null;else if(full)tiles.full=false;
     if(!quick&&!only&&!full){if(live.deferred){live.deferred=false;schedule();}return;}
     tiles.busy=true;tiles.syncRev=H.revision?.();
-    // A staged edit's later phases (online rules, idle work) wait for this preview's frame, at most 250 ms:
-    // a pours job stays pending (and checks again in the next task) until it is shown.
-    if(afterEditFrame&&!tiles.holding){
-      const until=now()+250,wait=current=>{if(current()&&(tiles.busy||tiles.painting)&&now()<until)H.stageEdit("pours","live-pour-frame",wait);else tiles.holding=false;};
-      tiles.holding=true;H.stageEdit("pours","live-pour-frame",wait);
-    }
+    // Rules and idle work resume when the worker's patch paints. The pipeline
+    // releases the hold itself if the reply or frame takes more than 250 ms.
+    if(staged&&!tiles.releaseRules)tiles.releaseRules=H.holdEditFrom?.("rules",250);
     try{
       // The quick pass starts after the edit frame. Unknown changes are verified in idle slices.
       const t0=now();let d,tScan=0;
@@ -6501,7 +6541,7 @@ globalThis.AtriumPolygonPour=(()=>{
         }
         if(st.unshown?.size){
           if(st.mirror)st.previewRevision=tiles.syncRev;
-          showTileOut(st,doc,true,afterEditFrame);H.redraw?.();
+          showTileOut(st,doc,true,staged);H.redraw?.();
         }
         return;
       }
@@ -6512,8 +6552,8 @@ globalThis.AtriumPolygonPour=(()=>{
         if(H.doc?.()!==doc||H.revision()!==tiles.syncRev||record&&!record.current()||!liveEnabled()){retainTileOut(st,r.out);return false;}
         const t1=now(),reveal=(!only||!!record)&&!shown;
         if(st.mirror)st.previewRevision=tiles.syncRev;
-        if(st.unshown?.size){retainTileOut(st,r.out);showTileOut(st,doc,reveal,afterEditFrame);}
-        else if(Object.keys(r.out).length)applyTileOut(r.out,doc,reveal,afterEditFrame);
+        if(st.unshown?.size){retainTileOut(st,r.out);showTileOut(st,doc,reveal,staged);}
+        else if(Object.keys(r.out).length)applyTileOut(r.out,doc,reveal,staged);
         H.redraw?.();shown=true;
         if(!tiles.painting){tiles.painting=true;afterFrame(()=>{tiles.painting=false;if(!tiles.busy)releaseAfterTiles();});}
         tiles.last={t0,ms:now()-t0,diff:tDiff,reply:r.arrived!=null?r.arrived-t0:null,worker:r.stats?.ms,apply:now()-t1,tiles:r.stats?.tiles,items:d.changed.length+d.removed.length,drag:!!only,at:Date.now()};
@@ -6540,7 +6580,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // Work that waits for the tile pass in flight and the frame that shows its patches (at most 250 ms:
   // a reply that never comes holds nothing back).
   function afterTiles(fn){let done=false;const once=()=>{if(!done){done=true;fn();}};(tiles.after||(tiles.after=[])).push(once);setTimeout(once,250);}
-  function releaseAfterTiles(){const l=tiles.after;tiles.after=null;for(const f of l||[])setTimeout(f,0);}
+  function releaseAfterTiles(){tiles.releaseRules?.();tiles.releaseRules=null;const l=tiles.after;tiles.after=null;for(const f of l||[])setTimeout(f,0);}
   const afterFrame=fn=>globalThis.AtriumIdle?.afterFrame?AtriumIdle.afterFrame(fn):setTimeout(fn,0);
   // The stored copper is exact for this revision: the patches show the same copper, drop them.
   function tileSettled(doc,rev){

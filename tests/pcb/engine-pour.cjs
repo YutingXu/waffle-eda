@@ -177,6 +177,7 @@ for (let trial = 0; trial < 400; trial++) {
   const js = withEngine(false, () => core.solve(task)), rust = engine.pourSolve(task);
   assert.ok(rust, "trial " + trial + " was refused");
   assert.deepEqual(clean(rust), clean(js), "trial " + trial);
+  assert.deepEqual(clean(engine.pourSolve(core.pack(task).task)), clean(rust), "packed worker geometry, trial " + trial);
   compared++; if (js.stats.unresolved) unresolved++; if (js.islands.length) nonEmpty++;
 }
 assert.ok(nonEmpty > 100, "the fuzz produces copper");
