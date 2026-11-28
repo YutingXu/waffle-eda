@@ -27,6 +27,34 @@ const via=(x,y,net,d=.6)=>({id:id(),kind:"via",x,y,diameter:d,drill:.3,layer:"Mu
 const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,width,layer,net});
 
 // ---- cases
+// Covered portions of additive contours can be removed. An overlapping negative
+// winding must still distinguish two obstacles from one, even inside a stroke.
+{
+  const {compactClearances,core}=PP._internal;
+  const shape=(points,cls=2,sign=1)=>({cls,sign,ring:Int32Array.from(points.flat()),
+    tags:Int32Array.from(points,(_,i)=>i+10)});
+  const frame=shape(rect(-100,-100,600,600),0),cover=shape(rect(0,0,400,400));
+  const small=shape(rect(50,90,150,240)),cut=shape(rect(65,105,135,225),2,-1);
+  const crossing=shape([[100,50],[200,50],[300,50],[450,50],[450,200],[300,200],[200,200],[100,200]]);
+  const boundary=shape(rect(2,2,140,160));
+  function compact(shapes,signed=0){
+    const run=compactClearances(shapes.slice(),[[1,shapes.length-signed]]);
+    let r=run.next();while(!r.done)r=run.next();
+    const solve=shapes=>core.solve({shapes,K:6,hasBoard:false,anchors:[],minArea:0,minSize:0,removeDead:false}).islands;
+    ok(JSON.stringify(solve(r.value))===JSON.stringify(solve(shapes)),"covered contours preserve rings and arc tags");
+    return r.value;
+  }
+  const compacted=compact([frame,cover,small,crossing]);
+  ok(!compacted.includes(small)&&compacted.at(-1).ring.length<crossing.ring.length,"drop a buried ring and shorten a buried chain");
+  ok(compact([frame,cover,small,cut],1).includes(small),"overlapping signed artwork needs both positive contributions");
+  const lobes=shape([[430,400],[560,400],[560,560],[430,560],[430,400],[65,105],[65,225],[135,225],[135,105],[65,105]]);
+  const distant=Array.from({length:12},(_,i)=>shape(rect(500+i,10,501+i,12)));
+  ok(compact([frame,cover,small,...distant,lobes],1).includes(small),"a positive-area contour can have a subtractive lobe");
+  ok(compact([frame,cover,boundary]).includes(boundary),"keep contours within snap reach of the boundary");
+  const reverse=shape(rect(0,0,400,400).reverse(),2,-1);
+  ok(!compact([frame,reverse,small]).includes(small),"clockwise contours with a negative multiplier add material");
+}
+
 // 1. simple full-board pour, one anchor
 {
   const p=PP.make(rect(-5,-5,55,45),{net:"GND",layer:"Top"});

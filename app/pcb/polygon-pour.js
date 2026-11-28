@@ -1993,17 +1993,21 @@ globalThis.AtriumPolygonPour=(()=>{
         const close=closed&&pts.length>2,filled=fill&&close,avoid=!same||!P.pourOverSameNet,cls=same?CLS.N:CLS.O;
         const c=filled&&avoid?gap(pts):0;
         if(trace&&filled)continue; // A filled path made its one clearance decision above.
+        const start=shapes.length;
         for(let i=1;i<pts.length+Number(close);i++){
           const s=[pts[i-1],pts[i%pts.length]];
           if(same&&w>0)anchor(s,w/2,link);
           if(avoid&&(w>0||filled))obstacle(s,radius,filled?c:gap(s),cls);
         }
-        if(!filled)continue;
-        let flat=pts.flat();if(same)anchor(null,0,link,flat);
-        if(!avoid)continue;
-        if(signedArea(flat)<0)flat=reversed(flat);
-        const ring=offsetRing(flat,radius+c+safe,tol,arcSink);
-        if(ring&&near(boxOf(ring)))put({cls,flat:ring,av:ring.av,oriented:true});
+        if(filled){
+          let flat=pts.flat();if(same)anchor(null,0,link,flat);
+          if(avoid){
+            if(signedArea(flat)<0)flat=reversed(flat);
+            const ring=offsetRing(flat,radius+c+safe,tol,arcSink);
+            if(ring&&near(boxOf(ring)))put({cls,flat:ring,av:ring.av,oriented:true});
+          }
+        }
+        if(shapes.length-start>1)shapes[start].clearanceCount=shapes.length-start;
       }
     }
     // A relief: the land grown by the air gap is cleared (CLS.R) except for the spokes (CLS.S).
@@ -2245,13 +2249,18 @@ globalThis.AtriumPolygonPour=(()=>{
     const S=options.frame?options.frame.S:Math.min(1e5,LIMIT/extent),toInt=v=>Math.round(v*S);
     if(previous&&S!==previous.S)return yield* prepareSteps(doc,defs,polygon,{...options,areaPrevious:null});
     if(1.5/S>safe*(1+1e-9)){const again=yield* prepareSteps(doc,defs,polygon,{...options,safeMm:1.5/S*1.01});return again;}
-    const input=[];
-    for(const s of shapes){
+    let input=[],groupEnd=0,groupStart=0;
+    const groups=[];
+    for(let index=0;index<shapes.length;index++){
+      const s=shapes[index];
+      if(s.clearanceCount){groupEnd=index+s.clearanceCount;groupStart=input.length;}
       if(options.slices&&++tick%SLICE_CHUNK===0)yield;
       const e="areaInteger" in s?s.areaInteger:intShape(s,S,ox,oy);
       if(sourceRecords)s.areaInteger=e;
-      if(!e)continue;if(keyed)e.key=s.key;if(s.hatch)e.hatch=true;input.push(e);
+      if(e){if(keyed)e.key=s.key;if(s.hatch)e.hatch=true;input.push(e);}
+      if(index+1===groupEnd&&input.length-groupStart>1)groups.push([groupStart,input.length]);
     }
+    input=yield* compactClearances(input,groups,options.slices);
     // The spokes set aside (stage 3): integer rings, each with the index of its probe anchor.
     const spokeRings=[];
     for(const k of spokes){
@@ -2350,6 +2359,117 @@ globalThis.AtriumPolygonPour=(()=>{
     // their orientation: holes and reflex loops must keep their winding.
     return {cls:s.cls,ring:Int32Array.from(ring),sign:s.oriented?1:a>0?1:-1,tags:tags&&tags.some(t=>t>=0)?Int32Array.from(tags):null};
   }
+  // Reduce the positive union of a stroke's clearance contours on the actual
+  // integer grid. Consecutive vertices strictly inside the same convex region
+  // can be joined there. Both the old chain and its replacement lie inside
+  // material already supplied by an earlier contour. Keep original coordinates
+  // and tags on every potentially exposed edge.
+  const COVER_MARGIN=16; // integer units, beyond four half-pixel snap rounds
+  function clearanceKernel(shape){
+    const {ring,sign}=shape,box=boxOf(ring),cx=(box[0]+box[2])/2,cy=(box[1]+box[3])/2;
+    const planes=new Int32Array(ring.length*2);
+    let positive=true;
+    for(let i=0,j=ring.length-2;i<ring.length;j=i,i+=2){
+      const x=ring[j],y=ring[j+1],dx=sign*(ring[i]-x),dy=sign*(ring[i+1]-y);
+      planes[2*i]=x;planes[2*i+1]=y;planes[2*i+2]=dx;planes[2*i+3]=dy;
+      if(dx*(cy-y)<dy*(cx-x))positive=false;
+    }
+    return {box,planes,positive};
+  }
+  function coveredBy(x,y,cover){
+    const b=cover.box,p=cover.planes;
+    if(x<=b[0]||x>=b[2]||y<=b[1]||y>=b[3])return false;
+    for(let i=0;i<p.length;i+=4){
+      const dx=p[i+2],dy=p[i+3];
+      if(dx*(y-p[i+1])-dy*(x-p[i])<=COVER_MARGIN*(Math.abs(dx)+Math.abs(dy)))return false;
+    }
+    return true;
+  }
+  function reduceClearance(shape,covers){
+    const {ring,tags}=shape,n=ring.length/2;
+    let keep=Array.from({length:n},(_,i)=>i);
+    const inside=new Uint8Array(n);
+    for(const cover of covers){
+      const len=keep.length;
+      let count=0;
+      for(let j=0;j<len;j++){
+        const i=2*keep[j];
+        inside[j]=+coveredBy(ring[i],ring[i+1],cover);
+        count+=inside[j];
+      }
+      if(count===len)return null;
+      if(count<3)continue;
+      keep=keep.filter((_,j)=>!(inside[(j+len-1)%len]&&inside[j]&&inside[(j+1)%len]));
+    }
+    if(keep.length===n)return shape;
+    const points=new Int32Array(keep.length*2),arc=tags&&new Int32Array(keep.length);
+    for(let j=0;j<keep.length;j++){
+      const i=keep[j];
+      points[2*j]=ring[2*i];points[2*j+1]=ring[2*i+1];
+      if(arc)arc[j]=(i+1)%n===keep[(j+1)%keep.length]?tags[i]:-1;
+    }
+    const reduced={...shape,ring:points,tags:arc};
+    // A reflex source loop may have signed lobes. Preserve its original
+    // winding whenever the replacement cannot be certified by a positive fan.
+    return clearanceKernel(reduced).positive?reduced:shape;
+  }
+  // Bounding boxes ordered by their left edge, with a prefix maximum of
+  // their right edges. A query needs no grid proportional to the board area.
+  function clearanceIndex(rows){
+    const ordered=rows.slice().sort((a,b)=>a.box[0]-b.box[0]),high=[];
+    let right=-Infinity;
+    for(const row of ordered){right=Math.max(right,row.box[2]);high.push(right);}
+    return (box,visit)=>{
+      let lo=0,hi=high.length;
+      while(lo<hi){const mid=(lo+hi)>>>1;if(high[mid]<box[0])lo=mid+1;else hi=mid;}
+      for(let i=lo;i<ordered.length&&ordered[i].box[0]<=box[2];i++){
+        if(areaOverlaps(ordered[i].box,box)&&visit(ordered[i]))return true;
+      }
+      return false;
+    };
+  }
+  function* compactClearances(input,groups,sliced=false){
+    if(!groups.length)return input;
+    const classes=new Set(groups.map(([a])=>input[a].cls)),signed=new Map(),kernels=new Array(input.length);
+    const kernel=i=>kernels[i]||=clearanceKernel(input[i]);
+    // Bounding the secondary proof by the size of the candidate input avoids
+    // running a second overlay on an arbitrarily complex signed outline.
+    let vertices=0,steps=0;
+    for(const [first,last] of groups)for(let i=first;i<last;i++)vertices+=input[i].ring.length/2;
+    for(let i=0;i<input.length;i++){
+      if(sliced&&++steps%SLICE_CHUNK===0)yield;
+      const s=input[i];if(!classes.has(s.cls)||kernel(i).positive)continue;
+      // A subtractive lobe can distinguish winding one from winding two.
+      // Protect its neighbourhood before removing any positive contribution.
+      let risks=signed.get(s.cls);if(!risks)signed.set(s.cls,risks=[]);
+      const protect=box=>risks.push({box:clipBox(box,COVER_MARGIN)});
+      const n=s.ring.length/2;
+      if(n*(n-1)/2>vertices){protect(kernel(i).box);continue;}
+      const stats={},negative=CORE.overlayRings([{...s,cls:0}],1,w=>w[0]<0,stats);
+      if(stats.unresolved||stats.faceFallback)protect(kernel(i).box);
+      else for(const r of negative)protect(boxOf(r.ring));
+    }
+    const protectedArea=new Map([...signed].filter(([,rows])=>rows.length).map(([cls,rows])=>[cls,clearanceIndex(rows)]));
+    for(const [first,last] of groups){
+      const rows=[];
+      for(let i=first;i<last;i++)rows.push({i,box:kernel(i).box,cover:kernel(i),area:Math.abs(area2(input[i].ring)),rank:0});
+      // Larger contours enter the material union first. The x index avoids
+      // comparing distant segments along a long polyline.
+      rows.sort((a,b)=>b.area-a.area||a.i-b.i);
+      rows.forEach((r,j)=>{r.rank=j;});
+      const nearby=clearanceIndex(rows);
+      for(const r of rows){
+        if(sliced&&++steps%SLICE_CHUNK===0)yield;
+        const s=input[r.i];
+        if(!r.rank||!r.cover.positive||protectedArea.get(s.cls)?.(r.box,()=>true))continue;
+        const near=[];
+        nearby(r.box,q=>{if(q.rank<r.rank)near.push(q);return false;});
+        if(near.length)input[r.i]=reduceClearance(s,near.sort((a,b)=>a.rank-b.rank).map(r=>r.cover));
+      }
+    }
+    return input.filter(Boolean);
+  }
+
   // ------------------------------------------------------- two-stage pours
   // Stage 1 (prepare's task) is the pour less every object; it reads no other pour, so every
   // pour's stage 1 can solve at once. Stage 2 clears the copper of earlier pours (same layer,
@@ -6543,5 +6663,5 @@ globalThis.AtriumPolygonPour=(()=>{
     signature: (doc,defs,project,rules) => AtriumPCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
-    mainSolve,_internal:{forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{compactClearances,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();
