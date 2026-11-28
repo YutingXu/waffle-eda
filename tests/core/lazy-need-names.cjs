@@ -7,10 +7,11 @@
 //   - registered or defined by the calling file itself, or by a file of the calling file's
 //     module or its dependencies (a lazy file runs only after those);
 //   - listed in SAFE below, with the reason it exists whenever that call runs.
-// A call that runs while its file evaluates (at top level, in an immediately invoked function, in
-// a synchronous array callback or in a function called by name there) runs before the files after
-// it, so for it the provider must come earlier: earlier in the same file, in an earlier page
-// script, or before the calling file in the file order of every module that loads it.
+// A call that can run while its file evaluates, or in a microtask before the next injected script
+// (see structure() for which code counts), can run before the files after it. For such a call the
+// provider must already be in place: registered or assigned earlier in the same file by code that
+// has finished at that point, by an earlier page script, or by a file before the calling file in
+// the file order of every module that loads it.
 // The calls: X.need(), X.need?.(), appendOnLoad() and prefetch() (both load through need()),
 // lazy.js's own need(), appendOnLoad() and prefetch(), and local loader bindings: wrappers such as
 // const need = name => G[name] || G.AtriumLazy.need(name), aliases and destructured methods.
@@ -80,22 +81,41 @@ function scan(src) {
   return out;
 }
 
-// Functions, and whether each token runs while the file evaluates.
+// Functions, and when each token can run. The rule is conservative: code counts as running while
+// the file evaluates unless it sits in a function that only a later entry point can start.
+// Microtasks drain before the next injected script runs (lazy.js adds scripts with async=false),
+// so then() callbacks and code after an await count as evaluating too. A function is
+//   - immediate: invoked where it stands: (function () {…})(), (() => …)(), (function f() {…}).call(this);
+//   - a callback: passed to any call or constructor not in LATER (forEach, Array.from, sort, then,
+//     new Promise, an event bus…), which may call it at once;
+//   - later: passed to an event, timer, idle or observer API (LATER);
+//   - named: a declaration, a function assigned to a name or property, an object-literal or class
+//     method, or a class body (its constructor and field initializers, named by the class). It runs
+//     while the file evaluates when evaluating code calls it: a binding by f(), f.call(), new C()
+//     or by passing f to a call not in LATER; a property or method by x.f() (unless x is a
+//     built-in such as Promise);
+//   - anything else (returned or stored without a name): later.
 const BLOCK_HEAD = new Set(["if", "for", "while", "switch", "catch", "with", "await"]);
-// Array methods that call their callback before they return.
-const SYNC_CALLBACK = new Set(["forEach", "map", "flatMap", "filter", "some", "every", "find", "findIndex", "reduce"]);
+const NOT_CALLEE = new Set([...BEFORE_EXPRESSION, ...BLOCK_HEAD, "function"]);
+const LATER = new Set(["addEventListener", "setTimeout", "setInterval", "requestAnimationFrame", "requestIdleCallback", "idle",
+  "MutationObserver", "ResizeObserver", "IntersectionObserver", "PerformanceObserver"]);
+// Built-in objects: Promise.resolve() never calls the file's own resolve().
+const BUILTIN = new Set(["Promise", "Object", "Array", "Math", "JSON", "Reflect", "Number", "String", "Symbol", "Date", "Intl",
+  "BigInt", "Atomics", "Error", "URL", "console", "crypto", "performance"]);
 function structure(tok) {
   const n = tok.length, P = (k, v) => tok[k]?.t === "p" && tok[k].v === v, I = (k, v) => tok[k]?.t === "id" && (v == null || tok[k].v === v);
-  const match = new Int32Array(n).fill(-1), open = [];
+  // match: the other bracket of a pair; up: the innermost open bracket around a token.
+  const match = new Int32Array(n).fill(-1), up = new Int32Array(n).fill(-1), open = [];
   for (let k = 0; k < n; k++) {
+    up[k] = open.length ? open[open.length - 1] : -1;
     if (tok[k].t !== "p") continue;
     const v = tok[k].v;
     if (v === "(" || v === "[" || v === "{") open.push(k);
-    else if (v === ")" || v === "]" || v === "}") { const o = open.pop(); if (o != null) { match[o] = k; match[k] = o; } }
+    else if (v === ")" || v === "]" || v === "}") { const o = open.pop(); if (o != null) { match[o] = k; match[k] = o; up[k] = up[o]; } }
   }
   const ends = t => t.t === "str" || t.t === "num" || t.t === "re" || t.t === "tmpl" || t.t === "id" && !BEFORE_EXPRESSION.has(t.v) || t.t === "p" && (t.v === ")" || t.v === "]" || t.v === "}");
   const continues = t => t.t === "tmpl" || t.t === "id" && (t.v === "in" || t.v === "instanceof") || t.t === "p" && !["{", "!", "~", "++", "--", "@", "#"].includes(t.v);
-  function conciseEnd(j0) { // an arrow's expression body: to the , ; or closing bracket around it
+  function exprEnd(j0) { // the last token of the expression starting at j0: to the , ; or closing bracket around it
     for (let j = j0; j < n; j++) {
       const t = tok[j];
       if (j > j0 && t.line > tok[j - 1].line && ends(tok[j - 1]) && !continues(t)) return j - 1;
@@ -108,51 +128,98 @@ function structure(tok) {
   const fns = [];
   for (let k = 0; k < n; k++) {
     if (P(k, "=>")) {
-      const s = P(k - 1, ")") && match[k - 1] >= 0 ? match[k - 1] : k - 1, async = I(s - 1, "async");
-      fns.push({s: async ? s - 1 : s, e: P(k + 1, "{") && match[k + 1] > 0 ? match[k + 1] : conciseEnd(k + 1), async});
+      const s = P(k - 1, ")") && match[k - 1] >= 0 ? match[k - 1] : k - 1;
+      fns.push({s: I(s - 1, "async") ? s - 1 : s, e: P(k + 1, "{") && match[k + 1] > 0 ? match[k + 1] : exprEnd(k + 1), names: []});
     } else if (P(k, "{") && match[k] > 0) {
       if (P(k - 1, ")") && match[k - 1] >= 0) {
-        let h = match[k - 1] - 1, async = false;
-        if (!I(h) || BLOCK_HEAD.has(tok[h].v)) continue;
+        const h0 = match[k - 1] - 1;
+        if (!I(h0) || BLOCK_HEAD.has(tok[h0].v)) continue;
         // function name(, function* name(, async function (, and methods: async *name(, get name(
-        while (I(h - 1) && ["function", "async", "get", "set", "static"].includes(tok[h - 1].v) || P(h - 1, "*")) { h--; async ||= I(h, "async"); }
-        fns.push({s: h, e: match[k], async});
+        let h = h0;
+        while (I(h - 1) && ["function", "async", "get", "set", "static"].includes(tok[h - 1].v) || P(h - 1, "*")) h--;
+        fns.push({s: h, e: match[k], names: tok[h0].v === "function" ? [] : [(I(h0 - 1, "function") ? "" : ".") + tok[h0].v]});
       } else {
-        // A class body: its methods and field initializers run later.
-        for (let h = k - 1; h >= 0 && h > k - 8 && (I(h) || P(h, ".")); h--) if (I(h, "class")) { fns.push({s: h, e: match[k], cls: true}); break; }
+        // A class body, named by its class: new C() runs its constructor and field initializers.
+        for (let h = k - 1; h >= 0 && h > k - 8 && (I(h) || P(h, ".")); h--) if (I(h, "class")) {
+          fns.push({s: h, e: match[k], names: I(h + 1) && tok[h + 1].v !== "extends" ? [tok[h + 1].v] : [], cls: true});
+          break;
+        }
       }
     }
   }
+  // An argument of a call or constructor (not a parameter list): the call's "(", or -1.
+  const argument = k => {
+    const o = up[k];
+    if (o < 0 || !P(o, "(") || !(P(k - 1, "(") || P(k - 1, ","))) return -1;
+    if (!(I(o - 1) && !NOT_CALLEE.has(tok[o - 1].v) || P(o - 1, ")") || P(o - 1, "]") || P(o - 1, "?."))) return -1;
+    return P(match[o] + 1, "{") || P(match[o] + 1, "=>") ? -1 : o;
+  };
+  const later = o => LATER.has(I(o - 1) ? tok[o - 1].v : P(o - 1, "?.") && I(o - 2) ? tok[o - 2].v : "");
   for (const f of fns) {
     const a = f.e + 1, call = j => P(j, "(") || P(j, ".") && (I(j + 1, "call") || I(j + 1, "apply")) && P(j + 2, "(");
     const expression = f.s > 0 && !P(f.s - 1, ";") && !P(f.s - 1, "{") && !P(f.s - 1, "}");
-    f.transparent = !f.cls && (expression && call(a) || P(a, ")") && match[a] === f.s - 1 && call(a + 1) ||
-      P(f.s - 1, "(") && I(f.s - 2) && SYNC_CALLBACK.has(tok[f.s - 2].v) && (P(f.s - 3, ".") || P(f.s - 3, "?.")));
+    // The names it is called by: its own, and the variable, property or key it is assigned to.
+    const j = I(f.s, "async") ? f.s + 1 : f.s;
+    if (I(j, "function") && I(P(j + 1, "*") ? j + 2 : j + 1)) f.names.push(tok[P(j + 1, "*") ? j + 2 : j + 1].v);
+    if ((P(f.s - 1, "=") || P(f.s - 1, "??=") || P(f.s - 1, "||=")) && I(f.s - 2)) f.names.push((P(f.s - 3, ".") || P(f.s - 3, "?.") ? "." : "") + tok[f.s - 2].v);
+    if (P(f.s - 1, ":") && (I(f.s - 2) || tok[f.s - 2]?.t === "str") && (P(f.s - 3, "{") || P(f.s - 3, ","))) f.names.push("." + tok[f.s - 2].v);
+    const o = argument(f.s);
+    f.kind = f.cls ? "named" : expression && call(a) || P(a, ")") && match[a] === f.s - 1 && call(a + 1) ? "immediate"
+      : o >= 0 ? (later(o) ? "later" : "callback") : f.names.length ? "named" : "later";
+    f.active = false; f.at = Infinity;
   }
   // The innermost function of every token; an inner function starts later or ends sooner.
   fns.sort((a, b) => a.s - b.s || b.e - a.e);
   const owner = new Int32Array(n).fill(-1);
-  fns.forEach((f, x) => { f.parent = owner[f.s]; f.firstAwait = Infinity; for (let k = f.s; k <= f.e; k++) owner[k] = x; });
-  for (let k = 0; k < n; k++) if (I(k, "await") && owner[k] >= 0) fns[owner[k]].firstAwait = Math.min(fns[owner[k]].firstAwait, k);
-  // Runs while the file evaluates: every enclosing function is invoked at once, and an async
-  // one has not reached its first await.
-  const evaluating = (k, x = owner[k]) => { for (; x >= 0; x = fns[x].parent) if (!fns[x].transparent || fns[x].async && fns[x].firstAwait < k) return false; return true; };
-  // A named function is invoked at once too when a call by its name runs while the file
-  // evaluates: function install() {…} install(); or const init = () => {…}; init();
+  fns.forEach((f, x) => { f.parent = owner[f.s]; for (let k = f.s; k <= f.e; k++) owner[k] = x; });
+  // new C() runs C's constructor.
+  for (const f of fns) if (f.names.includes(".constructor") && fns[f.parent]?.cls) f.names.push(...fns[f.parent].names);
+  // Whether token k can run while the file evaluates, and the earliest token of the file's own
+  // flow at which it can (k itself, or where a named function around it is first called).
+  const evaluating = k => { for (let x = owner[k]; x >= 0; x = fns[x].parent) { const f = fns[x]; if (f.kind === "named") return f.active; if (f.kind === "later") return false; } return true; };
+  const when = k => { for (let x = owner[k]; x >= 0; x = fns[x].parent) { const f = fns[x]; if (f.kind === "named") return f.at; if (f.kind === "later") return Infinity; } return k; };
+  // Whether token k runs in the file's own flow, in order: at top level or in immediate functions.
+  const inFlow = k => { for (let x = owner[k]; x >= 0; x = fns[x].parent) if (fns[x].kind !== "immediate") return false; return true; };
+  // The places that call a named function. A binding (f) is called by f(), f?.(), f.call(),
+  // f.apply(), new f() or by passing f to a call not in LATER; a property (".f") by x.f(),
+  // x?.f(), x.f.call() or x.f.apply().
   const named = new Map();
-  for (const f of fns) {
-    const j = I(f.s, "async") ? f.s + 1 : f.s;
-    const name =I(j, "function") ? (P(j + 1, "*") ? tok[j + 2] : tok[j + 1]) : P(f.s - 1, "=") && I(f.s - 2) && (I(f.s - 3, "const") || I(f.s - 3, "let") || I(f.s - 3, "var") || P(f.s - 3, ",")) ? tok[f.s - 2] : null;
-    if (!f.cls && name?.t === "id" && name.v !== "function") named.set(name.v, [...named.get(name.v) || [], f]);
+  for (const f of fns) if (f.kind === "named") for (const v of f.names) named.set(v, [...named.get(v) || [], f]);
+  const sites = [];
+  for (let k = 0; k < n; k++) {
+    if (!I(k)) continue;
+    const member = P(k - 1, ".") || P(k - 1, "?."), list = named.get((member ? "." : "") + tok[k].v);
+    if (!list || member && I(k - 2) && BUILTIN.has(tok[k - 2].v)) continue;
+    const c = P(k + 1, "?.") ? k + 2 : k + 1;
+    const called = P(c, "(") && !I(k - 1, "function") && !(match[c] > c && P(match[c] + 1, "{")) ||
+      (P(k + 1, ".") || P(k + 1, "?.")) && (I(k + 2, "call") || I(k + 2, "apply")) && P(k + 3, "(") || !member && I(k - 1, "new");
+    const o = called || member || !(P(k + 1, ")") || P(k + 1, ",")) ? -1 : argument(k);
+    if (called || o >= 0 && !later(o)) sites.push([k, list]);
   }
-  for (let changed = named.size > 0; changed;) {
+  for (let changed = sites.length > 0; changed;) {
     changed = false;
-    for (let k = 0; k < n; k++) {
-      if (!I(k) || !named.has(tok[k].v) || !P(k + 1, "(") || P(k - 1, ".") || P(k - 1, "?.") || I(k - 1, "function") || !evaluating(k)) continue;
-      for (const f of named.get(tok[k].v)) if (!f.transparent && evaluating(f.s, f.parent)) { f.transparent = changed = true; }
+    for (const [k, list] of sites) {
+      if (!evaluating(k)) continue;
+      const w = when(k);
+      for (const f of list) if (!f.active || w < f.at) { f.active = changed = true; f.at = Math.min(f.at, w); }
     }
   }
-  return {match, fns, owner, evaluating, P, I};
+  // Whether the statement starting at token s always runs once the code around it does, up to the
+  // bracket stop: it starts a statement, and no block around it belongs to if, else, a loop,
+  // switch or catch. if (G.AtriumLazy?.register) {…} does not count: without the loader no
+  // need() call runs either.
+  const loaderTest = (a, b) => /^(?:[A-Za-z_$][\w$]*(?:\?\.|\.))?AtriumLazy(?:(?:\?\.|\.)(?:register|need))?$/.test(tok.slice(a + 1, b).map(t => t.v).join(""));
+  const conditional = o => {
+    if (I(o - 1, "else")) return true;
+    if (!P(o - 1, ")") || match[o - 1] < 0 || !I(match[o - 1] - 1) || !BLOCK_HEAD.has(tok[match[o - 1] - 1].v)) return false;
+    return !(I(match[o - 1] - 1, "if") && loaderTest(match[o - 1], o - 1));
+  };
+  const unconditional = (s, stop) => {
+    if (s > 0 && !P(s - 1, ";") && !P(s - 1, "{") && !P(s - 1, "}")) return false;
+    for (let o = up[s]; o > stop; o = up[o]) if (P(o, "{") && conditional(o)) return false;
+    return true;
+  };
+  return {match, fns, owner, evaluating, when, inFlow, unconditional, exprEnd, P, I};
 }
 
 // ---- The calls -------------------------------------------------------------------------------
@@ -238,9 +305,30 @@ function literalNames(tok, S, o) {
   }
   return out;
 }
-// [{name, line, pos, evaluating}] for one script. line0 places an inline script in its page.
-function calls(source, file, line0 = 0) {
-  const tok = scan(source), S = structure(tok), {P, I} = S, bound = loaderBindings(tok, S, file), found = [];
+// One script's loader calls and providers. line0 places an inline script in its page.
+//   calls: [{name, line, evaluating, before}]: before when the same script has certainly
+//     registered or assigned the name by the time the call can first run;
+//   all: every name the script registers or assigns anywhere;
+//   ready: the names it registers or assigns in its own flow while it evaluates.
+function analyze(source, file, line0 = 0) {
+  const tok = scan(source), S = structure(tok), {P, I, match} = S, bound = loaderBindings(tok, S, file);
+  const at = offset => { let lo = 0, hi = tok.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (tok[m].i < offset) lo = m + 1; else hi = m; } return lo; };
+  // Registrations and assignments that always run: in the file's own flow (top level or immediate
+  // functions), or in one function, ahead of a call later in that function.
+  const providers = [], all = new Set();
+  for (const [re, register] of [[REGISTERS, true], [defineRe(source), false]]) for (const m of source.matchAll(re)) {
+    all.add(m[1]);
+    const k = at(m.index);
+    if (tok[k]?.i !== m.index) continue;
+    // register("X", {…}) is done at its ")"; globalThis.X = … once the right-hand side has run.
+    const o = register ? (P(k + 1, "?.") ? k + 2 : k + 1) : -1;
+    const end = register ? (P(o, "(") ? match[o] : -1) : P(k + 1, ".") && I(k + 2, m[1]) ? S.exprEnd(k + 4) : -1;
+    let s = k; while ((P(s - 1, ".") || P(s - 1, "?.")) && I(s - 2)) s -= 2;
+    const x = S.owner[k], local = x >= 0 && S.unconditional(s, S.fns[x].s);
+    if (end >= 0) providers.push({name: m[1], end, x, flow: S.inFlow(k) && S.unconditional(s, -1), local});
+  }
+  const done = (name, k) => providers.some(p => p.name === name && (p.flow && p.end < S.when(k) || p.local && p.x === S.owner[k] && p.end < k));
+  const calls = [];
   for (let k = 0; k < tok.length; k++) {
     if (!I(k)) continue;
     const dotted = P(k - 1, ".") || P(k - 1, "?.");
@@ -250,10 +338,11 @@ function calls(source, file, line0 = 0) {
     if (!P(p, "(")) continue;
     // prefetch() starts loading only when the page is idle.
     const evaluating = method !== "prefetch" && S.evaluating(k);
-    for (const name of literalNames(tok, S, p)) found.push({name, line: line0 + tok[k].line, pos: tok[k].i, evaluating});
+    for (const name of literalNames(tok, S, p)) calls.push({name, line: line0 + tok[k].line, evaluating, before: done(name, k)});
   }
-  return found;
+  return {calls, all, ready: new Set(providers.filter(p => p.flow).map(p => p.name))};
 }
+const calls = (source, file, line0) => analyze(source, file, line0).calls;
 
 // ---- The providers ---------------------------------------------------------------------------
 const REGISTERS = /\bregister\??\.?\(\s*["'`]([A-Za-z_$][\w$]*)["'`]\s*,\s*\{\s*scripts\s*:/g;
@@ -263,10 +352,10 @@ const defineRe = source => {
   const receiver = ["globalThis", "window", "self", ...aliases].join("|");
   return new RegExp("\\b(?:" + receiver + ")\\.([A-Za-z_$][\\w$]*)\\s*(?:=(?!=)|\\?\\?=|\\|\\|=)", "g");
 };
-// name -> the earliest offset in source where it is registered or defined.
+// The names a file registers or assigns anywhere, by regular expression (enough for later calls).
 function provided(source) {
-  const out = new Map();
-  for (const re of [REGISTERS, defineRe(source)]) for (const m of source.matchAll(re)) if (!out.has(m[1]) || out.get(m[1]) > m.index) out.set(m[1], m.index);
+  const out = new Set();
+  for (const re of [REGISTERS, defineRe(source)]) for (const m of source.matchAll(re)) out.add(m[1]);
   return out;
 }
 // Whether a file before `file` provides name in every load order that contains `file`. Without
@@ -280,6 +369,7 @@ function inOrders(orders, file, name, provides, strict) {
 }
 
 // ---- Self-test -------------------------------------------------------------------------------
+// "A!" marks a call that can run while the file evaluates; "A<" one the file has provided by then.
 {
   const got = (src, file = "x.js") => calls(src, file).map(c => c.name + (c.evaluating ? "!" : ""));
   const cases = [
@@ -289,11 +379,17 @@ function inOrders(orders, file, name, provides, strict) {
     ['AtriumLazy.need(n || "A"); AtriumLazy.need(c ? \'B\' : `C`); AtriumLazy.need(["D", ...(c ? ["E"] : []), (c ? "F" : "G")], {measure: false})', ["A!", "B!", "C!", "D!", "E!", "F!", "G!"]],
     ['// AtriumLazy.need("A")\n/* need("B") */ const s = "AtriumLazy.need(\'C\')", r = /need\\("D"\\)/; AtriumLazy.need("E")', ["E!"]],
     ['(function () { AtriumLazy.need("A"); })(); (() => AtriumLazy.need("B"))(); !function () { AtriumLazy.need("C"); }(); (function () { AtriumLazy.need("D"); }).call(this)', ["A!", "B!", "C!", "D!"]],
-    ['function f() { AtriumLazy.need("A"); }\n(function () {})(); const g = () => AtriumLazy.need("B"); x.on(() => { AtriumLazy.need("C"); })', ["A", "B", "C"]],
-    ['["x"].forEach(n => AtriumLazy.need("A")); setTimeout(() => AtriumLazy.need("B")); class C { m() { AtriumLazy.need("D"); } f = AtriumLazy.need("E") }', ["A!", "B", "D", "E"]],
-    ['(async () => { AtriumLazy.need("A"); await 0; AtriumLazy.need("B"); })()', ["A!", "B"]],
-    ['init(); function init() { AtriumLazy.need("A"); boot(); } const boot = () => AtriumLazy.need("B"), later = () => AtriumLazy.need("C"); x.on(later)', ["A!", "B!", "C"]],
     ['if (x) { AtriumLazy.need("A"); } else AtriumLazy.need("B")\nconst h = x => x\nAtriumLazy.need("C")', ["A!", "B!", "C!"]],
+    // Callbacks of any call may run at once: array methods, Array.from, sort, a Promise executor, an event bus.
+    ['["x"].forEach(n => AtriumLazy.need("A")); new Promise(r => { AtriumLazy.need("B"); r(); }); Array.from(xs, () => AtriumLazy.need("C")); xs.sort(() => AtriumLazy.need("D")); xs.findLast(() => AtriumLazy.need("E")); bus.on("x", () => AtriumLazy.need("F"))', ["A!", "B!", "C!", "D!", "E!", "F!"]],
+    // Microtasks run before the next injected script: code after await, then() and queueMicrotask callbacks.
+    ['(async () => { await AtriumLazy.need("A"); AtriumLazy.need("B"); })(); AtriumLazy.need("C").then(() => AtriumLazy.need("D")); queueMicrotask(() => AtriumLazy.need("E"))', ["A!", "B!", "C!", "D!", "E!"]],
+    // Named functions run when evaluating code calls them: by name, as a method, through call()/apply(), new, or passed on.
+    ['init(); function init() { AtriumLazy.need("A"); boot(); } const boot = () => AtriumLazy.need("B"), cb = () => AtriumLazy.need("C"); list.forEach(cb)', ["A!", "B!", "C!"]],
+    ['const api = {init() { AtriumLazy.need("A"); }, run: () => AtriumLazy.need("B"), stop() { AtriumLazy.need("C"); }}; api.init(); api.run()', ["A!", "B!", "C"]],
+    ['const f = function g() { AtriumLazy.need("A"); }; f.call(this); function k() { AtriumLazy.need("B"); } k.apply(null, []); class W { constructor() { AtriumLazy.need("C"); } m() { AtriumLazy.need("D"); } f = AtriumLazy.need("E") } new W()', ["A!", "B!", "C!", "D", "E!"]],
+    // Later entry points: events, timers, frames, idle, observers, and functions nothing calls at load.
+    ['addEventListener("click", () => AtriumLazy.need("A")); setTimeout(() => AtriumLazy.need("B"), 0); el.addEventListener("x", handler); function handler() { AtriumLazy.need("C"); } requestAnimationFrame(tick); function tick() { AtriumLazy.need("D"); } new MutationObserver(() => AtriumLazy.need("E")); const o = {m() { AtriumLazy.need("F"); }}; globalThis.X = {open: () => AtriumLazy.need("G")}; class C { m() { AtriumLazy.need("H"); } }', ["A", "B", "C", "D", "E", "F", "G", "H"]],
     ['const need = names => { const L = G.AtriumLazy, miss = [].concat(names).filter(n => !G[n]); return L.need(miss); }; need(["A"]); function f() { need(\'B\'); }', ["A!", "B"]],
     ['const {need: load, prefetch} = globalThis.AtriumLazy; load("A"); prefetch(["B"]); const L = AtriumLazy, warm = L.prefetch; warm(["C"])', ["A!", "B", "C"]],
     ['async function need(n) { return AtriumLazy.need(n); }\nneed("A"); const tell = (el, t) => AtriumLazy.need("T").then(x => x.show(el, t)); tell("Hi", 1)', ["A!", "T!"]],
@@ -303,6 +399,20 @@ function inOrders(orders, file, name, provides, strict) {
   for (const [src, want] of cases) assert.deepEqual(got(src), want, src);
   assert.deepEqual(got('need("A"); prefetch(["B"]); appendOnLoad("C", p, b)', LOADER), ["A!", "B", "C!"]);
   assert.deepEqual(calls('x\n\nAtriumLazy.need("A")', "x.js", 10).map(c => c.line), [13]);
+  // A name the file provides counts only once the registration or assignment has finished.
+  const before = src => calls(src, "x.js").map(c => c.name + (c.before ? "<" : ""));
+  const order = [
+    ['globalThis.X = (() => { AtriumLazy.need("X"); return {}; })(); AtriumLazy.need("X")', ["X", "X<"]],
+    ['function setup() { globalThis.X = 1; } AtriumLazy.need("X"); setup()', ["X"]],
+    ['init(); globalThis.X = 1; function init() { AtriumLazy.need("X"); }', ["X"]],
+    ['AtriumLazy.register("X", {scripts: []}); AtriumLazy.need("X"); const G = globalThis; G.Y = 1; (function () { AtriumLazy.need("Y"); })()', ["X<", "Y<"]],
+    ['if (x) globalThis.X = 1; AtriumLazy.need("X"); if (y) { globalThis.Y = 1; } AtriumLazy.need("Y")', ["X", "Y"]],
+    ['if (globalThis.AtriumLazy?.register) { AtriumLazy.register("X", {scripts: []}); } else { globalThis.Y = 1; } G.AtriumLazy?.need?.(["X", "Y"])', ["X<", "Y"]],
+    ['function f() { if (!x) return; L.register("X", {scripts: []}); L.need("X"); } f()', ["X<"]],
+    ['function f() { if (x) { L.register("X", {scripts: []}); } L.need("X"); } function g() { L.register("Y", {scripts: []}); } function h() { L.need("Y"); } f(); g(); h()', ["X", "Y"]],
+  ];
+  for (const [src, want] of order) assert.deepEqual(before(src), want, src);
+  assert.deepEqual([...analyze('function s() { globalThis.A = 1; } globalThis.B = (() => 2)(); x.then(() => { globalThis.C = 3; })', "x.js").ready], ["B"]);
   // Load order: b.js provides X after a.js in module M; c.js precedes a.js in M but not in N.
   const orders = [["c.js", "a.js", "b.js"], ["a.js", "c.js"]], X = (f, n) => n === "X" && f !== "a.js";
   assert.equal(inOrders(orders, "a.js", "X", X, false), true, "a later call finds the module's later files");
@@ -335,11 +445,18 @@ const registered = name => { try { L.files([name]); return true; } catch { retur
 
 const files = [...inventoryFrom().values()].filter(f => /\.js$/.test(f) && !f.startsWith("vendor/")).sort();
 const cache = new Map(), source = f => { if (!cache.has(f)) cache.set(f, read(f)); return cache.get(f); };
-const providers = new Map(), providedBy = f => { if (!providers.has(f)) providers.set(f, provided(source(f))); return providers.get(f); };
+const memo = fn => { const m = new Map(); return f => { if (!m.has(f)) m.set(f, fn(f)); return m.get(f); }; };
+const providedBy = memo(f => provided(source(f))), analysisOf = memo(f => analyze(source(f), f));
 const provides = (f, name) => providedBy(f).has(name);
-// name -> the first eager page script that registers or defines it.
-const pageProvided = new Map();
-page.forEach((e, x) => { if (e.body == null) for (const n of providedBy(e.file).keys()) if (!pageProvided.has(n)) pageProvided.set(n, x); });
+// Provided once the file has evaluated: registered or assigned in its own flow, not in a function.
+const ready = (f, name) => provides(f, name) && analysisOf(f).ready.has(name);
+// name -> the first eager page script that registers or defines it (anywhere, or in its own flow).
+const pageProvided = new Map(), pageReady = new Map();
+page.forEach((e, x) => {
+  if (e.body != null) return;
+  for (const n of providedBy(e.file)) if (!pageProvided.has(n)) pageProvided.set(n, x);
+  for (const n of analysisOf(e.file).ready) if (!pageReady.has(n)) pageReady.set(n, x);
+});
 // A lazy file runs only as part of a module, after the files before it in that module's order.
 const orders = L.modules().map(n => L.files([n]));
 
@@ -362,16 +479,16 @@ const SAFE = {
 // Whether a call's name loads. x is the caller's place on the page, for a page script. A page
 // script before lazy.js finds no loader while it evaluates (theme.js checks for it), so its calls
 // run later.
-function resolves({file, x}, mine, {name, pos, evaluating}) {
+function resolves({file, x}, mine, {name, evaluating, before}) {
   if (!evaluating || x < pageIndex.get(LOADER)) {
-    if (registered(name) || pageProvided.has(name) || mine.has(name)) return true;
+    if (registered(name) || pageProvided.has(name) || mine.all.has(name)) return true;
     return x === undefined && inOrders(orders, file, name, provides, false);
   }
-  if (mine.get(name) < pos) return true;
+  if (before) return true;
   // A lazy file runs once the page has.
-  if (x === undefined) return registered(name) || pageProvided.has(name) || inOrders(orders, file, name, provides, true);
+  if (x === undefined) return registered(name) || pageProvided.has(name) || inOrders(orders, file, name, ready, true);
   // A page script runs after the page scripts before it. lazy.js declares its own modules first.
-  return pageRegistered.get(name) < x || pageProvided.get(name) < x || file === LOADER && BUILT_IN.has(name);
+  return pageRegistered.get(name) < x || pageReady.get(name) < x || file === LOADER && BUILT_IN.has(name);
 }
 
 const problems = [], used = new Set();
@@ -380,8 +497,8 @@ const scripts = [...page.flatMap((e, x) => e.body == null ? [] : [{file: e.file,
 for (const script of scripts) {
   const {file, body, line0} = script, text = body ?? source(file);
   if (!/\b(?:need|appendOnLoad|prefetch|AtriumLazy)\b/.test(text)) continue;
-  const mine = body == null ? providedBy(file) : provided(body);
-  for (const call of calls(text, file, line0)) {
+  const mine = body == null ? analysisOf(file) : analyze(body, file, line0);
+  for (const call of mine.calls) {
     if (resolves(script, mine, call)) continue;
     if (SAFE[file + "|" + call.name]) { used.add(file + "|" + call.name); continue; }
     problems.push(file + ":" + call.line + " needs " + call.name + (call.evaluating
