@@ -71,12 +71,33 @@ globalThis.AtriumEagleExport = (() => {
     if (points.length > 2 && near(points[0],points.at(-1))) points.pop();
     return points.length >= 3 ? el("polygon",attrs,points.map(point=>el("vertex",pt(point)))) : null;
   }
-  function text(item, layer, map = xy, angle = -(item.angle || 0)) {
-    return el("text",{...pt(map([item.x,item.y])),size:n(positive(item.size,1.27)),layer,rot:rotation(angle)},[String(item.text ?? "")]);
+  // Waffle's stroke font is EAGLE's vector font, whose stroke is a ratio of the size.
+  const ALIGN = {"middle-left":"center-left","middle-right":"center-right"};
+  function textStyle(item, size) {
+    const anchor = typeof item.justify === "string" && item.justify !== "bottom-left" ? ALIGN[item.justify] || item.justify : undefined;
+    // A text with no stroke of its own stays in EAGLE's proportional font, as Waffle reads one.
+    const stroke = item.width > 0 && (!item.font || item.font === "stroke");
+    return {font:stroke ? "vector" : undefined,ratio:stroke ? n(Math.min(31,Math.max(0,Math.round(item.width/size*100)))) : undefined,align:anchor,
+      distance:item.lineSpacing > 1 ? n(Math.round((item.lineSpacing-1)*100)) : undefined};
   }
-  function art(item,layer,map = xy,angleFactor = -1) {
+  // A mirrored text turns the other way in Waffle (its glyphs are reflected before it turns); an
+  // EAGLE text that may read upside down carries the spin flag.
+  const textRotation = (item, angle, mirrored) => (item.upright === false ? "S" : "")+rotation(mirrored ? -angle : angle,mirrored);
+  function text(item, layer, map = xy, angle = -(item.angle || 0), mirrored = false, styled = false) {
+    const size = positive(item.size,1.27);
+    return el("text",{...pt(map([item.x,item.y])),size:n(size),layer,...(styled ? textStyle(item,size) : {}),
+      rot:styled ? textRotation(item,angle,mirrored) : rotation(angle)},[String(item.text ?? "")]);
+  }
+  // flip: the map mirrors X (a bottom package written unmirrored), so a text's mirror flag turns over too.
+  // board: a PCB text, which has a stroke and an anchor; schematic text keeps its plain record.
+  const mirroredText = item => typeof item.mirrored === "boolean" ? item.mirrored : /^Bottom/.test(item.layer || "");
+  function art(item,layer,map = xy,angleFactor = -1,flip = false,board = false) {
     if (!layer) return [];
-    if (item.kind === "label" || item.kind === "text") return item.text == null ? [] : [text(item,layer,map,angleFactor*(item.angle || 0))];
+    if (item.kind === "label" || item.kind === "text") {
+      if (item.text == null) return [];
+      if (!board) return [text(item,layer,map,angleFactor*(item.angle || 0))];
+      return [text(item,layer,map,angleFactor*(item.angle || 0),mirroredText(item) !== flip,true)];
+    }
     if (item.kind === "circle" && item.r > 0) {
       const center = pt(map([item.x,item.y]));
       return [el("circle",{...center,radius:n(item.fill ? 0 : item.r),width:n(item.fill ? 2*item.r : item.width ?? .1524),layer})];
@@ -123,7 +144,26 @@ globalThis.AtriumEagleExport = (() => {
     const l = copper(pad.layer) || (bottom ? 16 : 1);
     return bottom ? swaps[l] || l : l;
   };
-  function packageGeometry(def,name,bottom,mirror,doc,sink) {
+  // Keep-outs: tRestrict and bRestrict keep everything off one side (as the import reads them),
+  // vRestrict keeps vias off the board. What the keep-out blocks is the model's (Atrium.keepoutBlocks).
+  // {layers, exact}: exact when the EAGLE layers block what the keep-out blocks; null for a non-keep-out.
+  const COPPER_KINDS = ["track","copper","smdPad","throughPad"];
+  function restrictLayers(item) {
+    if (item.layer !== "Keepout" && item.keepout !== true) return null;
+    const side = item.layer === "Top" ? 41 : item.layer === "Bottom" ? 42 : 0;
+    const blocks = kind => A.keepoutBlocks(item,kind), copper = COPPER_KINDS.filter(blocks).length, via = blocks("via");
+    if (item.layer !== "Keepout") {
+      if (!side) return {layers:[],exact:false};
+      if (copper) return {layers:[side],exact:copper === COPPER_KINDS.length && via};
+      return {layers:via ? [43] : [],exact:false};
+    }
+    // vRestrict alone is exactly a via-only Keep-Out area; copper restrictions reach the outer layers only.
+    return {layers:[...(copper ? [41,42] : []),...(via ? [43] : [])],exact:!copper || copper === COPPER_KINDS.length};
+  }
+  const RESTRICT = "EAGLE's restrict layers keep everything off one side (tRestrict, bRestrict) or vias off every layer (vRestrict): this keep-out's restrictions are written as the nearest of them.";
+  // elongation: the length-to-width ratio EAGLE gives a long pad (the psElongationLong rule, 100 % by default).
+  // lands: landRules for the board (the diameter each through pad is written with, and whether its stack is kept).
+  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = 2,lands = null) {
     const footprint = def.footprint, angleFactor = bottom === mirror ? -1 : 1;
     const padNames = new Map(), reservePad = names();
     const transform = p => [xy(p)[0]*(bottom === mirror ? 1 : -1),xy(p)[1]], children = [];
@@ -142,28 +182,38 @@ globalThis.AtriumEagleExport = (() => {
       const common = {name:padName,...attrs,rot:rotation(angleFactor*(pad.angle || 0))};
       const offset = !!(pad.offset || pad.holeOffset || pad.slot || pad.drillLength > drill || pad.slotLength > drill);
       if (drill) {
-        const ratio = w/h, long = pad.shape === "oval" && Math.abs(ratio-2) < 1e-5;
+        const ratio = w/h, long = pad.shape === "oval" && Math.abs(ratio-elongation) < 1e-4;
         const square = Math.abs(w-h) < 1e-6, shape = long ? "long" : pad.shape === "octagon" ? "octagon" :
           pad.shape === "rect" && square ? "square" : "round";
-        children.push(el("pad",{...common,drill:n(drill),diameter:n(Math.min(w,h)),shape,
-          stop:pad.mask === false ? "no" : undefined,thermals:pad.thermals === false ? "no" : undefined}));
-        const exact = !offset && rawName === padName && (long || square && ["round","rect","octagon"].includes(pad.shape));
-        quality(exact ? "kept" : "approximated",exact ? undefined : "EAGLE through pads use fixed pad profiles and a round drill.");
+        const tented = pad.mask === false || pad.tent?.top === true && pad.tent?.bottom === true;
+        children.push(el("pad",{...common,drill:n(drill),diameter:n(lands?.diameter.get(pad) ?? Math.min(w,h)),shape,
+          stop:tented ? "no" : undefined,thermals:pad.thermals === false ? "no" : undefined}));
+        // landRules keeps a Top-Middle-Bottom stack; a full stack's per-layer rows are not written.
+        const stacked = !!pad.padStack && pad.stackMode && pad.stackMode !== "simple" && (!lands?.pads || pad.stackMode !== "tmb");
+        const exact = !offset && !stacked && rawName === padName && (long || square && ["round","rect","octagon"].includes(pad.shape));
+        quality(exact ? "kept" : "approximated",exact ? undefined : stacked ? "EAGLE writes one land size for every layer of a through pad." :
+          "EAGLE through pads use fixed pad profiles and a round drill.");
       } else {
-        const roundness = ["round","oval"].includes(pad.shape) ? 100 : pad.shape === "roundrect" ? (pad.roundness ?? 25) : 0;
+        // Roundness is the corner radius as a percentage of half the shorter side; the corner is the model's (Atrium.padCornerRatio).
+        const roundness = ["round","oval"].includes(pad.shape) ? 100 : pad.shape === "roundrect" ? Math.round(Math.min(100,Math.max(0,A.padCornerRatio(pad)*200))) : 0;
+        // An SMD's opening is on its own side (the footprint frame; a mirrored part flips both).
+        const tented = pad.mask === false || pad.tent?.[pad.layer === "Bottom" ? "bottom" : "top"] === true;
         children.push(el("smd",{...common,dx:n(w),dy:n(h),layer:padLayer(pad,bottom),
-          roundness:n(roundness),stop:pad.mask === false ? "no" : undefined,cream:pad.paste === false ? "no" : undefined,
+          roundness:n(roundness),stop:tented ? "no" : undefined,cream:pad.paste === false || pad.noPaste === true ? "no" : undefined,
           thermals:pad.thermals === false ? "no" : undefined}));
         const exact = !offset && rawName === padName && ["rect","round","oval","roundrect"].includes(pad.shape) && !!copper(pad.layer);
         quality(exact ? "kept" : "approximated",exact ? undefined : "EAGLE surface pads use a single copper layer and rectangular or rounded profiles.");
       }
     }
     for (const [index,shape] of (footprint.shapes || []).entries()) {
+      const restrict = restrictLayers(shape);
       const layer = layerNumber(shape.layer) || (shape.style === "package" ? (bottom ? 52 : 51) : (bottom ? 22 : 21));
-      const out = shape.layer && !layerNumber(shape.layer) ? [] : art(shape,bottom ? swaps[layer] || layer : layer,transform,angleFactor);
+      const flip = bottom !== mirror;
+      const out = restrict ? restrict.layers.flatMap(l=>art({...shape,fill:shape.fill || shape.closed},bottom ? swaps[l] || l : l,transform,angleFactor,flip,true)) :
+        shape.layer && !layerNumber(shape.layer) ? [] : art(shape,bottom ? swaps[layer] || layer : layer,transform,angleFactor,flip,true);
       children.push(...out);
-      const reason = !out.length ? "The footprint graphic or its layer has no EAGLE counterpart." :
-        out.length > 1 ? "The footprint graphic was split into EAGLE wire segments." : undefined;
+      const reason = !out.length ? "The footprint graphic or its layer has no EAGLE counterpart." : restrict && !restrict.exact ? RESTRICT :
+        out.length > 1 && !restrict ? "The footprint graphic was split into EAGLE wire segments." : undefined;
       say(sink,doc,{id:def.id+"/shape/"+(index+1)},!out.length ? "dropped" : reason ? "approximated" : "kept",reason,"Footprint graphic");
     }
     for (const [index] of (footprint.bodies3d || []).entries())
@@ -173,7 +223,20 @@ globalThis.AtriumEagleExport = (() => {
     children.push(text({x:-1,y:-1,size:1,text:">NAME"},25),text({x:-1,y:1,size:1,text:">VALUE"},27));
     return {name,pads:padNames,node:el("package",{name},children)};
   }
-  function boardLibraries(doc,defs,sink) {
+  // The most common length-to-width ratio of the board's oblong through pads, which EAGLE draws as long
+  // pads (one ratio per board); on a tie, the source's own elongation rule.
+  function longPadRatio(doc,defs,source) {
+    const rule = list(get(get(source?.drawing,"board"),"designrules"),"param").find(row=>row.attrs.name === "psElongationLong");
+    const own = rule ? Math.round((1+parseFloat(rule.attrs.value)/100)*1e4)/1e4 : 2;
+    const count = new Map();
+    for (const item of doc.items) if (item.kind === "part") for (const pad of defs.get(item.def)?.footprint?.pads || [])
+      if (pad.drill > 0 && pad.plated !== false && pad.shape === "oval" && pad.w > pad.h && pad.h > 0) {
+        const ratio = Math.round(pad.w/pad.h*1e4)/1e4;
+        if (ratio > 1 && ratio <= 5) count.set(ratio,(count.get(ratio) || 0)+1);
+      }
+    return [...count].sort((a,b)=>b[1]-a[1] || (b[0] === own)-(a[0] === own) || a[0]-b[0])[0]?.[0] ?? 2;
+  }
+  function boardLibraries(doc,defs,sink,elongation,lands) {
     const reserve = names(), reserveRef = names(), packages = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
@@ -184,12 +247,12 @@ globalThis.AtriumEagleExport = (() => {
       let entry = packages.get(key);
       if (!entry) {
         const name = reserve(footprint.name || def.name,"Package");
-        packages.set(key,entry=packageGeometry(def,name,bottom,mirror,doc,sink));
+        packages.set(key,entry=packageGeometry(def,name,bottom,mirror,doc,sink,elongation,lands));
       }
       const name = reserveRef(item.ref,def.prefix || "U"), attributes = fieldPositions(item,bottom ? [26,28] : [25,27]);
       elements.push(el("element",{name,library:libraryName,package:entry.name,value:item.value ?? def.value ?? "",
         ...pos(item.x,item.y),rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom),
-        locked:item.locked ? "yes" : undefined,smashed:attributes.length ? "yes" : undefined},attributes));
+        locked:item.locked ? "yes" : undefined,populate:item.dnp ? "no" : undefined,smashed:attributes.length ? "yes" : undefined},attributes));
       const record = {name,package:entry,item};
       refs.set(item.id,record);
       if (item.link && !refsByLink.has(item.link)) refsByLink.set(item.link,record);
@@ -201,7 +264,8 @@ globalThis.AtriumEagleExport = (() => {
       const number = String(item.number || "1"), bottom = item.layer === "Bottom";
       const geometry = {...item,x:0,y:0,angle:0,number};
       const name = reserveRef(item.ref,"PAD"), pkgName = reserve("Standalone-Pad","Pad");
-      const pkg = packageGeometry({id:item.id,footprint:{pads:[geometry]}},pkgName,bottom,false,doc,null);
+      const pkg = packageGeometry({id:item.id,footprint:{pads:[geometry]}},pkgName,bottom,false,doc,null,2,
+        lands && {...lands,diameter:new Map([[geometry,lands.diameter.get(item)]])});
       if (!pkg.pads.size) {
         say(sink,doc,item,"dropped","The standalone pad dimensions cannot be exported.");
         continue;
@@ -218,7 +282,17 @@ globalThis.AtriumEagleExport = (() => {
     return {packages:[...packages.values()].map(p=>p.node),elements,refs,refsByLink,byRef};
   }
   function fieldPositions(item,layers) {
-    return [["NAME",item.refAt,item.showRef,layers[0]],["VALUE",item.valueAt,item.showValue,layers[1]]].flatMap(([name,where,show,layer])=>{
+    // A board part's own labels (boardLabels, hiddenBoardLabels): place, layer, size, stroke, anchor, angle and mirror.
+    const labels = [item.boardLabels,item.hiddenBoardLabels].flatMap(rows=>Array.isArray(rows) ? rows : []).filter(l=>Array.isArray(l?.at));
+    return [["NAME","ref",item.refAt,item.showRef,layers[0]],["VALUE","value",item.valueAt,item.showValue,layers[1]]].flatMap(([name,field,where,show,layer])=>{
+      const label = labels.find(l=>l.field === field);
+      if (label) {
+        const size = positive(label.size,1.27), angle = (item.angle || 0)+(label.angle || 0);
+        return [el("attribute",{name,...pt(A.world(label.at,item)),size:n(size),layer:layerNumber(label.layer) || layer,...textStyle(label,size),
+          rot:textRotation(label,-angle,mirroredText(label)),display:show === false ? "off" : "value"})];
+      }
+      // A part drawn by its own labels shows no field it has no label for: not the package's placeholder either.
+      if (labels.length) return [el("attribute",{name,...pt(A.world([0,0],item)),size:"1.27",layer,rot:rotation(0),display:"off"})];
       if (!where && show !== false) return [];
       const at = A.world(where || [0,0],item);
       return [el("attribute",{name,...pt(at),size:1.27,layer,rot:rotation(-(item.angle || 0)),display:show === false ? "off" : "value"})];
@@ -246,7 +320,47 @@ globalThis.AtriumEagleExport = (() => {
     return result;
   }
   const clearanceKeys = ["WireWire","WirePad","WireVia","PadPad","PadVia","ViaVia","SmdPad","SmdVia","SmdSmd"];
-  function rules(doc,project,signalNames,layers,sink) {
+  // EAGLE writes one diameter per pad or via and sizes each land (top, inner, bottom; outer, inner) with
+  // a restring rule: land = max(diameter, drill + 2 * ring). A stacked land (pcb-appearance.js padStack,
+  // viastack.js) is written as its smallest land. Each land then keeps, in this order, the first rule that
+  // gives it on every pad or via of the board: the source's own rule; no rule at all, when the source has
+  // none and EAGLE's default gives the lands; no ring. A land no rule reproduces gets no ring and is reported.
+  // EAGLE's defaults (as import-eagle.js reads them) are not verified against EAGLE itself.
+  const RESTRING_DEFAULT = key => ({rv:"0.25",rlMin:key.startsWith("Via") ? "8mil" : "10mil",rlMax:"20mil"}), NO_RING = {rv:"0",rlMin:"0mm"};
+  const lengthMm = v => { const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(mm|mil|in|mic)?\s*$/i.exec(String(v ?? "")); return m ? +m[1]*({mil:.0254,in:25.4,mic:.001}[(m[2] || "mm").toLowerCase()] || 1) : NaN; };
+  function landRules(doc,defs,source) {
+    const param = {};
+    for (const row of list(get(get(source?.drawing,"board"),"designrules"),"param")) param[row.attrs.name] = row.attrs.value;
+    const named = key => ["rv","rlMin","rlMax"].some(k=>param[k+key] != null);
+    const sourceRule = key => Object.fromEntries(["rv","rlMin","rlMax"].map(k=>[k,param[k+key] ?? RESTRING_DEFAULT(key)[k]]));
+    const valid = r => Number.isFinite(parseFloat(r.rv)) && Number.isFinite(lengthMm(r.rlMin)) && Number.isFinite(lengthMm(r.rlMax));
+    const ring = (drill,r) => r === NO_RING ? 0 : Math.min(lengthMm(r.rlMax),Math.max(lengthMm(r.rlMin),drill*parseFloat(r.rv)));
+    const pads = [], vias = [], size = (pad,row) => row ? Math.min(row.w ?? pad.w,row.h ?? pad.h) : Math.min(pad.w,pad.h);
+    for (const item of doc.items) {
+      if (item.kind === "via" && item.drill > 0) {
+        const stack = item.stackMode === "tmb" && item.padStack, outer = stack?.Top?.diameter ?? item.diameter, mid = stack?.Mid?.diameter ?? outer;
+        vias.push({drill:item.drill,lands:{ViaOuter:outer,ViaInner:mid},item});
+      }
+      for (const pad of item.kind === "part" ? defs.get(item.def)?.footprint?.pads || [] : item.kind === "pad" ? [item] : []) {
+        if (!(pad.drill > 0) || pad.plated === false) continue;
+        const stack = pad.stackMode === "tmb" && pad.padStack;
+        pads.push({drill:pad.drill,lands:{PadTop:size(pad,stack?.Top),PadInner:size(pad,stack?.Mid),PadBottom:size(pad,stack?.Bottom)},pad});
+      }
+    }
+    // out[key]: the rule to write; out.omit: lands left to EAGLE's default.
+    const out = {pads:true,vias:true,diameter:new Map(),omit:new Set()};
+    for (const [rows,keys,what] of [[pads,["PadTop","PadInner","PadBottom"],"pads"],[vias,["ViaOuter","ViaInner"],"vias"]]) {
+      for (const x of rows) out.diameter.set(x.pad || x.item,Math.min(...keys.map(k=>x.lands[k])));
+      for (const key of keys) {
+        const r = sourceRule(key), gives = rule => rows.every(x=>Math.abs(Math.max(out.diameter.get(x.pad || x.item),x.drill+2*ring(x.drill,rule))-x.lands[key]) < 1e-4);
+        out[key] = null;
+        if (source && valid(r) && gives(r)) named(key) ? out[key] = r : out.omit.add(key);
+        else if (!gives(NO_RING)) out[what] = false;
+      }
+    }
+    return out;
+  }
+  function rules(doc,project,signalNames,layers,sink,restring = {}) {
     const R = globalThis.AtriumRules, active = R?.stored(doc,project) || doc.rules;
     const author = active?.list && active.ruleSets?.some(set=>set.enabled === false) && R?.ruleActive ?
       R.normalize({...active,list:active.list.filter(rule=>R.ruleActive(active,rule))}) : active;
@@ -270,10 +384,20 @@ globalThis.AtriumEagleExport = (() => {
     }
     const properties = {layerSetup:"("+layers.join("*")+")",msWidth:n(positive(defaults.trackWidth,.25))+"mm",msDrill:n(positive(defaults.viaDrill,.3))+"mm"};
     for (const key of clearanceKeys) properties["md"+key] = n(positive(defaults.clearance,.2))+"mm";
+    // Every pad and via is written with its smallest land diameter. No ring keeps EAGLE from growing a
+    // land to its default annular ring (rv 25 %, at least 10 mil) when it reads the file; a land the
+    // diameter does not give keeps the rule that sizes it (landRules).
+    for (const land of ["PadTop","PadInner","PadBottom","ViaOuter","ViaInner"]) {
+      if (restring.omit?.has(land)) continue;
+      const kept = restring[land];
+      properties["rv"+land] = kept ? kept.rv : "0"; properties["rlMin"+land] = kept ? kept.rlMin : "0mm";
+      if (kept) properties["rlMax"+land] = kept.rlMax;
+    }
     return {classes:container("classes",classes),assigned,parameters:Object.entries(properties).map(([name,value])=>el("param",{name,value}))};
   }
   function board(doc,project,defs,sink,source) {
-    const catalogue = boardLibraries(doc,defs,sink), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
+    const elongation = longPadRatio(doc,defs,source), innerCopper = doc.items.some(i=>/^Inner \d+$/.test(i.layer || "")), restring = landRules(doc,defs,source);
+    const catalogue = boardLibraries(doc,defs,sink,elongation,restring), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
     const signal = name => {
       if (!signals.has(name)) signals.set(name,{contacts:[],wires:[],vias:[],polygons:[]});
       return signals.get(name);
@@ -305,11 +429,20 @@ globalThis.AtriumEagleExport = (() => {
         const from = Math.min(a,b), to = Math.max(a,b);
         if (from === to) {say(sink,doc,item,"dropped","The via does not span two copper layers."); continue;}
         layers.add(from); layers.add(to);
-        signal(net || freeSignal()).vias.push(el("via",{...pos(item.x,item.y),extent:from+"-"+to,drill:n(drill),diameter:n(Math.max(positive(item.diameter,2*drill),drill+.001)),shape:"round"}));
-        if (item.stack || item.padstack || item.backdrill || item.holeType || item.fromLayer && !copper(item.fromLayer) || item.toLayer && !copper(item.toLayer)) {
+        // alwaysstop: a solder-mask opening on both sides (tent off); square and octagonal lands keep their shape.
+        const open = item.tent?.top === false && item.tent?.bottom === false, shape = item.shape === "rect" ? "square" : item.shape === "octagon" ? "octagon" : "round";
+        const stack = item.stackMode === "tmb" && item.padStack, land = positive(restring.diameter.get(item),positive(item.diameter,2*drill));
+        signal(net || freeSignal()).vias.push(el("via",{...pos(item.x,item.y),extent:from+"-"+to,drill:n(drill),diameter:n(Math.max(land,drill+.001)),shape,
+          alwaysstop:open ? "yes" : undefined}));
+        if (item.stack || item.padstack || item.padStack && item.stackMode && !(stack && restring.vias) || item.backdrill || item.holeType || item.fromLayer && !copper(item.fromLayer) || item.toLayer && !copper(item.toLayer)) {
           status = "approximated"; reason = "EAGLE retains the via span and drill without native via-stack details.";
         }
         if (!net) {status = "approximated"; reason = (reason ? reason+" " : "")+"The unconnected via is written in a signal of its own.";}
+      } else if (item.kind === "polygon" && item.cutout && copper(item.layer)) {
+        // A polygon cutout cuts a hole in the pours on its layer.
+        const p = polygon(item.points,{width:"0",layer,pour:"cutout"});
+        if (!p) {say(sink,doc,item,"dropped","The cutout boundary needs three vertices.");continue;}
+        layers.add(layer); plain.push(p);
       } else if (item.kind === "polygon" && layer) {
         const hatched = item.fillMode === "hatched", p = polygon(item.points,{width:n(positive(item.hatchWidth,.254)),layer,
           pour:hatched ? "hatch" : "solid",spacing:hatched ? n(positive(item.hatchPitch,1.27)) : undefined,
@@ -324,10 +457,14 @@ globalThis.AtriumEagleExport = (() => {
         plain.push(el("hole",{...pos(item.x,item.y),drill:n(item.drill)}));
         if (item.slotLength > item.drill) {status = "approximated"; reason = SLOT;}
       } else if (["graphic","label","circle","text"].includes(item.kind)) {
-        const graphic = art(item,layer);
-        if (!graphic.length) {say(sink,doc,item,"dropped","The geometry or its layer has no EAGLE counterpart.");continue;}
+        const restrict = item.kind === "graphic" ? restrictLayers(item) : null;
+        const graphic = restrict ? restrict.layers.flatMap(l=>art({...item,fill:item.fill || item.closed},l)) : art(item,layer,xy,-1,false,true);
+        if (!graphic.length) {say(sink,doc,item,"dropped",restrict ? "EAGLE restrict layers keep out copper on the outer layers and vias only." : "The geometry or its layer has no EAGLE counterpart.");continue;}
         plain.push(...graphic);
-        if (graphic.length > 1) {status = "approximated"; reason = "The graphic was split into EAGLE wire segments.";}
+        if (graphic.length > 1 && !restrict) {status = "approximated"; reason = "The graphic was split into EAGLE wire segments.";}
+        // A Keep-Out layer area also keeps copper off the inner layers, which EAGLE's restrict layers do not reach.
+        else if (restrict && !restrict.exact) {status = "approximated"; reason = RESTRICT;}
+        else if (restrict && item.layer === "Keepout" && restrict.layers.includes(41) && innerCopper) {status = "approximated"; reason = "EAGLE restrict layers keep copper off the outer layers only.";}
       } else {say(sink,doc,item,"dropped","This PCB object has no EAGLE representation in the exporter.");continue;}
       say(sink,doc,item,status,reason);
     }
@@ -335,8 +472,10 @@ globalThis.AtriumEagleExport = (() => {
       if (pad.name === "smd" && pad.attrs.layer >= 1 && pad.attrs.layer <= 16) layers.add(+pad.attrs.layer);
     }
     const usedLayers = [...layers].sort((a,b)=>a-b);
-    const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink);
-    const supported = new Set(parameters.map(p=>p.attrs.name));
+    const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink,restring);
+    parameters.push(el("param",{name:"psElongationLong",value:n(Math.round((elongation-1)*1e6)/1e4)}));
+    // A zero restring replaces the source's own rule for that land, which is reported.
+    const supported = new Set(parameters.map(p=>p.attrs.name).filter(name=>{const m = /^(?:rv|rlMin)(\w+)$/.exec(name); return !m || !!restring[m[1]];}));
     const retained = sourceNodes(source,doc,sink,"board",supported);
     plain.push(...retained.dimensions);
     const libraries = container("libraries",[el("library",{name:libraryName},[container("packages",catalogue.packages)])]);
@@ -528,6 +667,10 @@ globalThis.AtriumEagleExport = (() => {
     const library = el("library",{name:libraryName},[container("packages",[...packages.values()]),container("symbols",symbols),
       container("devicesets",sets)]);
     const retained = sourceNodes(source,docs[0],sink,"schematic");
+    // The model holds no gate offset (where EAGLE places a gate when its device is added): every gate is written at 0, 0.
+    for (const library of list(body(source?.drawing,"schematic","libraries"),"library")) for (const set of list(get(library,"devicesets"),"deviceset"))
+      for (const gate of list(get(set,"gates"),"gate")) if (parseFloat(gate.attrs.x) || parseFloat(gate.attrs.y))
+        say(sink,docs[0],{id:"source/"+gate.sourceOffset},"approximated","The gate's offset from its device origin (where EAGLE places it when the device is added) is written as 0, 0.","Original EAGLE gate offset");
     const sheetNodes = docs.map(doc=>sheet(doc,defs,sink,placements,source));
     return el("schematic",retained.crossReferences,[
       ...retained.descriptions,container("libraries",[library]),container("parts",parts),container("sheets",sheetNodes)]);
@@ -642,7 +785,7 @@ globalThis.AtriumEagleExport = (() => {
         original(row,"dropped","This retained EAGLE section cannot be regenerated from the selected design.");
     }
     for (const row of list(get(root,"designrules"),"param")) if (!parameters.has(row.attrs.name)) {
-      const automatic = /^(?:rv|rlMin|rlMax)(?:PadTop|ViaOuter)$/.test(row.attrs.name || "");
+      const automatic = /^(?:rv|rlMin|rlMax)(?:PadTop|PadInner|PadBottom|ViaOuter|ViaInner)$/.test(row.attrs.name || "");
       original(row,automatic ? "approximated" : "dropped",automatic ?
         "Existing pad and via dimensions are written explicitly without the original automatic sizing rule." :
         "The original router or manufacturing rule has no editable Waffle equivalent.", "rule parameter");

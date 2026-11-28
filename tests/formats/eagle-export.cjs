@@ -181,4 +181,100 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   const back = importPair(brd.files.map(f=>file(f.name,f.text))).model.documents.find(d=>d.kind === "pcb");
   assert.deepEqual(back.items.filter(i=>i.kind === "via").map(i=>[i.x,i.y,i.net]).sort(),[[12,8,"VCC"],[8,8,"N$2"]]);
 }
-console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes and exact loss rows");
+// Locks: a locked EAGLE element imports as a locked part (the editor's lock), is written back as
+// locked="yes" and reads back locked; an unlocked one has no lock; unlocking in Waffle writes none.
+{
+  const census = fs.readFileSync(path.join(__dirname,"../fixtures/census/eagle/census.brd"),"utf8");
+  assert.equal((census.match(/<element [^>]*locked="yes"/g) || []).length,1,"the census board has one locked element");
+  const parts = model => model.documents.find(d=>d.kind === "pcb").items.filter(i=>i.kind === "part");
+  const locks = model => Object.fromEntries(parts(model).map(i=>[i.ref,Object.hasOwn(i,"locked") ? i.locked : "none"]));
+  const imported = importPair([file("census.brd",census)]);
+  assert.deepEqual(locks(imported.model),{U1:true,U2:"none",J1:"none"});
+  const brd = doc => write(imported.model,imported.provenance,{scope:"document",documentId:doc.id}).files[0].text;
+  const board = imported.model.documents.find(d=>d.kind === "pcb");
+  const text = brd(board), element = ref => text.match(new RegExp('<element name="'+ref+'"[^>]*>'))?.[0] || "";
+  assert.match(element("U1"),/ locked="yes"/);
+  assert.doesNotMatch(element("U2")+element("J1"),/locked=/);
+  assert.deepEqual(locks(importPair([file("census.brd",text)]).model),{U1:true,U2:"none",J1:"none"},"the lock survives the round trip");
+  delete parts(imported.model).find(i=>i.ref === "U1").locked;
+  assert.doesNotMatch(brd(board),/locked=/,"an unlocked part is written without a lock");
+}
+// Pad details the model holds: a roundrect corner with no ratio of its own is the model's default
+// (Atrium.padCornerRatio), an SMD's mask opening is on its own side (a bottom tent on a top pad
+// leaves it open), a through pad is tented only on both sides, and a full stack is reported.
+// Keep-outs go to the EAGLE restrict layer that blocks what they block (Atrium.keepoutBlocks).
+{
+  const free = A.project("Pads"), board = free.documents.find(d=>d.kind === "pcb");
+  free.library.push({id:"fp",name:"FP",footprint:{name:"FP",shapes:[],pads:[
+    {number:"1",x:0,y:0,w:.8,h:.95,shape:"roundrect",layer:"Top",drill:0},
+    {number:"2",x:2,y:0,w:.8,h:.95,shape:"rect",layer:"Top",drill:0,tent:{bottom:true}},
+    {number:"3",x:4,y:0,w:.8,h:.95,shape:"rect",layer:"Top",drill:0,tent:{top:true}},
+    {number:"4",x:6,y:0,w:1.6,h:1.6,shape:"round",layer:"Multi",drill:.8,tent:{top:true}},
+    {number:"5",x:8,y:0,w:1.6,h:1.6,shape:"round",layer:"Multi",drill:.8,stackMode:"full",padStack:{Top:{w:1.6,h:1.6},"Inner 1":{w:1.2,h:1.2},Bottom:{w:1.6,h:1.6}}}]}});
+  const ring = (x,y) => [[x,y],[x+2,y],[x+2,y+2],[x,y+2],[x,y]];
+  board.items.push({id:"u1",kind:"part",def:"fp",ref:"U1",value:"",x:10,y:10,angle:0,layer:"Top",pinNets:{}},
+    {id:"ko-all",kind:"graphic",layer:"Top",keepout:true,points:ring(0,0),closed:true,fill:true,width:0},
+    {id:"ko-via",kind:"graphic",layer:"Top",keepout:true,keepoutRestrictions:1,points:ring(5,0),closed:true,fill:true,width:0},
+    {id:"ko-tracks",kind:"graphic",layer:"Keepout",keepoutRestrictions:2,points:ring(10,0),closed:true,fill:true,width:0});
+  const out = write(free,undefined,{scope:"document",documentId:board.id}), text = out.files[0].text;
+  const smd = name => text.match(new RegExp('<smd name="'+name+'"[^>]*>'))[0], pad = name => text.match(new RegExp('<pad name="'+name+'"[^>]*>'))[0];
+  assert.match(smd("1"),/ roundness="36"/,"0.18 of the shorter side, the model's default corner");
+  assert.doesNotMatch(smd("2"),/stop=/,"a bottom tent does not cover a top pad");
+  assert.match(smd("3"),/ stop="no"/);
+  assert.doesNotMatch(pad("4"),/stop=/,"a through pad tented on one side keeps its openings");
+  const row = id => out.rows.filter(r=>r.source.object === id).map(r=>[r.status,r.reason]);
+  assert.deepEqual(out.rows.filter(r=>r.source.object === "fp/pad/5").map(r=>r.status),["approximated"],"the full stack's inner row is not written");
+  assert.deepEqual(row("ko-all"),[["kept",undefined]]);
+  assert.match(text,/<polygon width="0" layer="41">\s*<vertex x="0" y="0"\/>/);
+  assert.equal(row("ko-via")[0][0],"approximated");
+  assert.match(text,/<polygon width="0" layer="43">\s*<vertex x="5" y="0"\/>/,"a via-only keep-out is a via restrict area");
+  assert.equal(row("ko-tracks")[0][0],"approximated");
+  assert.doesNotMatch(text,/layer="43">\s*<vertex x="10"/,"a track-only keep-out restricts no via");
+}
+
+// A gate offset (where EAGLE places a gate when its device is added) has no field: the writer says so.
+{
+  const pair = ["census.sch","census.brd"].map(n=>file(n,fs.readFileSync(path.join(__dirname,"../fixtures/census/eagle",n),"utf8")));
+  const imported = importPair(pair), out = write(imported.model,imported.provenance,{scope:"project"});
+  assert.deepEqual(out.rows.filter(r=>r.kind === "Original EAGLE gate offset").map(r=>[r.status,r.count]),[["approximated",1]],"gate B at (25.4, 0)");
+  assert.ok(imported.model.documents.some(d=>(d.notes || []).some(t=>/gate offsets/.test(t))),"the import says it too");
+}
+
+// The census board saved as EAGLE reads back with what the import held: keep-outs on their restrict
+// layers (not copper), the pour cutout, pad and via lands with their restring stacks, tenting, paste,
+// corner ratios, via shapes, do-not-populate, part labels and curved copper as arcs. One oblong pad
+// (J1.3, an offset pad the import centres) does not share the board's long-pad ratio and is written round.
+{
+  const census = fs.readFileSync(path.join(__dirname,"../fixtures/census/eagle/census.brd"),"utf8");
+  const first = importPair([file("census.brd",census)]), board = first.model.documents.find(d=>d.kind === "pcb");
+  const out = write(first.model,first.provenance,{scope:"document",documentId:board.id}), text = out.files[0].text;
+  assert.doesNotMatch(text,/<polygon width="0" layer="(1|16)">/,"no keep-out is written as copper");
+  assert.match(text,/<polygon width="0" layer="16" pour="cutout">/);
+  assert.match(text,/<param name="rvPadBottom" value="0.35"\/>/,"the bottom restring that sizes the stacked lands is kept");
+  assert.match(text,/<param name="psElongationLong" value="80"\/>/);
+  const again = importPair([file("census.brd",text)]).model, back = again.documents.find(d=>d.kind === "pcb");
+  const r4 = v => typeof v === "number" ? Math.round(v*1e4)/1e4 : v;
+  const keep = o => JSON.parse(JSON.stringify(o,(k,v)=>["id","def","sourceName","link","pinNets","value"].includes(k) ? undefined : r4(v)));
+  const of = (doc,kind,pick) => doc.items.filter(i=>i.kind === kind).map(pick).map(v=>JSON.stringify(keep(v))).sort();
+  const keepouts = i => ({layer:i.layer,keepout:i.keepout,restrictions:i.keepoutRestrictions,points:i.points});
+  assert.deepEqual(of(back,"graphic",i=>i).filter(t=>/keepout|Restrictions/.test(t)),of(board,"graphic",i=>i).filter(t=>/keepout|Restrictions/.test(t)),"keep-outs");
+  assert.equal(of(back,"graphic",keepouts).filter(t=>/"keepout":true|restrictions/.test(t)).length,3,"tRestrict, bRestrict and vRestrict");
+  assert.deepEqual(of(back,"polygon",i=>({layer:i.layer,cutout:!!i.cutout,net:i.net,points:i.points})),of(board,"polygon",i=>({layer:i.layer,cutout:!!i.cutout,net:i.net,points:i.points})),"pours and the cutout");
+  const via = i => ({x:i.x,y:i.y,diameter:i.diameter,drill:i.drill,stackMode:i.stackMode,padStack:i.padStack,shape:i.shape,tent:i.tent});
+  assert.deepEqual(of(back,"via",via),of(board,"via",via),"via lands, shapes and tenting");
+  const track = i => ({layer:i.layer,net:i.net,width:i.width,arc:i.arc ? {c:i.arc.c,r:i.arc.r,sweep:Atrium.arcSweep(i.arc)} : null,ends:[i.points[0],i.points.at(-1)]});
+  assert.deepEqual(of(back,"track",track),of(board,"track",track),"tracks and arcs");
+  const defsOf = model => new Map(model.library.map(d=>[d.id,d]));
+  const parts = (model,doc) => Object.fromEntries(doc.items.filter(i=>i.kind === "part").map(i=>[i.ref,{dnp:!!i.dnp,locked:!!i.locked,
+    // The labels that are drawn: a field with no label is written hidden, so nothing else appears.
+    labels:keep((i.boardLabels || []).filter(l=>l.field === "ref" ? i.showRef !== false : i.showValue !== false).map(l=>({field:l.field,at:l.at,angle:l.angle,size:l.size,layer:l.layer,width:l.width,justify:l.justify,mirrored:l.mirrored}))),
+    pads:keep(defsOf(model).get(i.def).footprint.pads.map(p=>({n:p.number,w:p.w,h:p.h,shape:p.shape,tent:p.tent,noPaste:p.noPaste,ratio:p.roundrectRadiusRatio,stack:p.padStack})))}]));
+  const want = parts(first.model,board), have = parts(again,back);
+  const offset = pads => pads.filter(p=>p.n !== "3");
+  for (const ref of Object.keys(want)) {
+    assert.deepEqual({...have[ref],pads:offset(have[ref].pads)},{...want[ref],pads:offset(want[ref].pads)},ref);
+  }
+  assert.deepEqual([want.J1.pads.find(p=>p.n === "3").shape,have.J1.pads.find(p=>p.n === "3").shape],["oval","round"]);
+  assert.equal(out.rows.filter(r=>r.kind === "Footprint pad" && r.status === "approximated").length,1,"only the offset pad is reported");
+}
+console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks, lands, keep-outs and exact loss rows");

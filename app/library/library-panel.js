@@ -222,13 +222,7 @@ globalThis.AtriumLibrary = (() => {
       for (const k of ["hidden", "inverted", "clock", "hideName", "hideNumber"]) if (p[k]) pin[k] = true;
       pins.push(pin);
       if (p.hidden) continue;
-      const dot = p.inverted ? .5 : 0;
-      art.push({kind: "path", style: "pin", points: [tip, [r6(base[0] + dir[0] * 2 * dot), r6(base[1] + dir[1] * 2 * dot)]], pinArt: true, ...tag});
-      if (p.inverted) art.push({kind: "circle", style: "body", x: r6(base[0] + dir[0] * dot), y: r6(base[1] + dir[1] * dot), r: dot, pinArt: true, ...tag});
-      if (p.clock) {
-        const n = [-dir[1], dir[0]];
-        art.push({kind: "path", style: "body", pinArt: true, ...tag, points: [[r6(base[0] + n[0] * .7), r6(base[1] + n[1] * .7)], [r6(base[0] - dir[0] * 1.1), r6(base[1] - dir[1] * 1.1)], [r6(base[0] - n[0] * .7), r6(base[1] - n[1] * .7)]]});
-      }
+      art.push(...A.pinArt(p, dir, length, tag));
       text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0});
     }
     const symbol = {...(model.extra && typeof model.extra === "object" ? model.extra : {}), pins, shapes: [...body, ...art]};

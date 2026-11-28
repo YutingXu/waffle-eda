@@ -23,7 +23,7 @@ const C = require("../formats/gerber-compare.cjs");
 const Raster = require("../altium-fidelity/raster.cjs");
 const {TOL, check} = P;
 
-const BOARD = /\.(pcbdoc|kicad_pcb)$/i;
+const BOARD = /\.(pcbdoc|kicad_pcb|brd)$/i;
 const bytesOf = file => new Uint8Array(fs.readFileSync(file));
 const stageOf = (name, fn, results) => {
   try { return fn(); }
@@ -258,6 +258,44 @@ const MUTATIONS = {
     return text.slice(0, at) + '"EDIT_FLOW_MUTATION"' + text.slice(at + pad[1].length + 2);
   },
 };
+// The same for a board saved as Eagle XML (eagle-oracle.cjs reads it).
+const element = (text, from = 0) => { const m = /<element [^>]*>/.exec(text.slice(from)); return m && [from + m.index, from + m.index + m[0].length]; };
+const signalsAt = text => text.indexOf("<signals>");
+const EAGLE_MUTATIONS = {
+  "saved-eagle-element-shift":text => { const e = element(text); return e && text.slice(0, e[0]) + text.slice(e[0], e[1]).replace(/ x="(-?[\d.]+)"/, (m, x) => ' x="' + Math.round((+x + 0.5) * 1e6) / 1e6 + '"') + text.slice(e[1]); },
+  "saved-eagle-wire-width":text => { const at = text.lastIndexOf("<wire ", text.lastIndexOf("</signals>")); return at > signalsAt(text) ? text.slice(0, at) + text.slice(at).replace(/ width="([\d.]+)"/, (m, w) => ' width="' + Math.round((+w + 0.05) * 1e6) / 1e6 + '"') : null; },
+  "saved-eagle-drop-wire":text => { const at = text.lastIndexOf("<wire ", text.lastIndexOf("</signals>")); return at > signalsAt(text) ? text.slice(0, at) + text.slice(text.indexOf("/>", at) + 2) : null; },
+  // A wire's net is the signal it sits in: move the last signal wire into a signal of its own.
+  "saved-eagle-wire-signal":text => {
+    const end = text.lastIndexOf("</signals>"), at = text.lastIndexOf("<wire ", end);
+    if (at < signalsAt(text)) return null;
+    const close = text.indexOf("/>", at) + 2, wire = text.slice(at, close);
+    return text.slice(0, at) + text.slice(close, end) + '<signal name="EDIT_FLOW_MUTATION">' + wire + "</signal>\n" + text.slice(end);
+  },
+  // Exchange the names of the first two pads of one package.
+  "saved-eagle-pad-swap":text => {
+    const pkg = /<package [^>]*>([\s\S]*?)<\/package>/.exec(text);
+    const pads = pkg && [...pkg[1].matchAll(/<(?:smd|pad) name="([^"]*)"/g)];
+    if (!pads || pads.length < 2 || pads[0][1] === pads[1][1]) return null;
+    const body = pkg[1].replace(/(<(?:smd|pad) name=")([^"]*)(")/g, (m, a, name, b) => a + (name === pads[0][1] ? pads[1][1] : name === pads[1][1] ? pads[0][1] : name) + b);
+    return text.slice(0, pkg.index) + pkg[0].replace(pkg[1], body) + text.slice(pkg.index + pkg[0].length);
+  },
+  // Take one pad off a net that joins several pads.
+  "saved-eagle-pad-net":text => {
+    const end = text.lastIndexOf("</signals>"), signal = [...text.matchAll(/<signal [^>]*>([\s\S]*?)<\/signal>/g)].find(m => (m[1].match(/<contactref /g) || []).length > 1);
+    if (!signal) return null;
+    const ref = /<contactref [^>]*\/>/.exec(signal[1]), at = signal.index + signal[0].indexOf(ref[0]);
+    return text.slice(0, at) + text.slice(at + ref[0].length, end) + '<signal name="EDIT_FLOW_MUTATION">' + ref[0] + "</signal>\n" + text.slice(end);
+  },
+  "saved-eagle-unlock":text => /<element [^>]* locked="yes"/.test(text) ? text.replace(/(<element [^>]*) locked="yes"/, "$1") : null
+};
+
+// Locks: the parts the edited project locks are the elements the saved Eagle board locks.
+function eagleLockChecks(prefix, after, model) {
+  const want = new Set(P.boardOf(model).items.filter(i => i.kind === "part" && i.locked === true).map(i => String(i.ref).toUpperCase()));
+  const have = new Set(after.fixed.refs.map(r => r.toUpperCase())), wrong = [...want].filter(r => !have.has(r)).map(r => "unlocked " + r).concat([...have].filter(r => !want.has(r)).map(r => "locked " + r));
+  return [check(prefix + ".locks", !wrong.length, {locked:want.size, saved:have.size, wrong:wrong.length}, wrong)];
+}
 
 // ------------------------------------------------------------------ checkpoint
 function run() {
@@ -284,14 +322,14 @@ function run() {
     if (!file) { results.push(check(prefix + ".saved", false, {error:"the save wrote no board file", files:entry.files.map(f => f.name)})); continue; }
     const saved = {name:file.name, bytes:bytesOf(file.path)};
     if (request.mutation) {
-      const text = /\.kicad_pcb$/i.test(saved.name) && MUTATIONS[request.mutation]?.(new TextDecoder().decode(saved.bytes));
+      const text = (/\.kicad_pcb$/i.test(saved.name) ? MUTATIONS : /\.brd$/i.test(saved.name) ? EAGLE_MUTATIONS : {})[request.mutation]?.(new TextDecoder().decode(saved.bytes));
       mutationApplied = !!text || mutationApplied === true;
       if (text) saved.bytes = new TextEncoder().encode(text);
     }
     results.push(check(prefix + ".saved", true, {file:saved.name, bytes:saved.bytes.length}));
     const after = stageOf(prefix + ".oracle-read", () => P.oracleBoard(saved), results);
     if (!after) continue;
-    const sameFormat = before && before.kicad === after.kicad;
+    const sameFormat = before && before.kicad === after.kicad && !!before.eagle === !!after.eagle;
     if (sameFormat) stageOf(prefix + ".untouched", () => results.push(...untouchedChecks(prefix + ".untouched", before, after, touched)), results);
     if (sameFormat && before.kicad) stageOf(prefix + ".untouched.locks", () => results.push(...lockChecks(prefix, original, saved, touched)), results);
     if (model && /\.kicad_pcb$/i.test(saved.name)) stageOf(prefix + ".locks", () => results.push(...modelLocks(prefix, model, saved)), results);
@@ -315,6 +353,7 @@ function run() {
       finally { for (const r of rows) results.push({...r, id:prefix + r.id.slice("model".length), gating:r.gating && (sameFormat || r.id !== "model.pours")}); }
     }, results);
     if (model) stageOf(prefix + ".identities", () => results.push(...identityChecks(prefix, after, model)), results);
+    if (model && after.eagle) stageOf(prefix + ".locks", () => results.push(...eagleLockChecks(prefix, after, model)), results);
     if (model && request.outputs !== false) stageOf(prefix + ".outputs", () => results.push(...outputChecks(prefix, model, saved, sameFormat)), results);
   }
   return {id:request.fixture.id, stage, results, mutation:request.mutation || null, mutationApplied};
