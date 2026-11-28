@@ -1303,26 +1303,30 @@ globalThis.AtriumPolygonPour=(()=>{
       }
       return out;
     }
-    // The seam intervals of a ring on the tile border: [L, R, B, T] flat [a, b, ...].
-    function sides(ring,b){
-      const out=[[],[],[],[]],n=ring.length>>1;
+    // Measure the outer ring while finding its seam intervals [left, right, bottom, top].
+    function tilePiece(isl,b){
+      const ring=isl.ring,sides=[[],[],[],[]],box=[Infinity,Infinity,-Infinity,-Infinity],n=ring.length>>1;
+      let area=0;
       for(let i=0,j=n-1;i<n;j=i++){
         const x1=ring[2*j],y1=ring[2*j+1],x2=ring[2*i],y2=ring[2*i+1];
-        if(x1===x2&&y1!==y2){const k=x1===b[0]?0:x1===b[2]?1:-1;if(k>=0)out[k].push(Math.min(y1,y2),Math.max(y1,y2));}
-        else if(y1===y2&&x1!==x2){const k=y1===b[1]?2:y1===b[3]?3:-1;if(k>=0)out[k].push(Math.min(x1,x2),Math.max(x1,x2));}
+        area+=x1*y2-x2*y1;
+        if(x2<box[0])box[0]=x2;if(y2<box[1])box[1]=y2;if(x2>box[2])box[2]=x2;if(y2>box[3])box[3]=y2;
+        if(x1===x2&&y1!==y2){const k=x1===b[0]?0:x1===b[2]?1:-1;if(k>=0)sides[k].push(Math.min(y1,y2),Math.max(y1,y2));}
+        else if(y1===y2&&x1!==x2){const k=y1===b[1]?2:y1===b[3]?3:-1;if(k>=0)sides[k].push(Math.min(x1,x2),Math.max(x1,x2));}
       }
-      return out;
+      const holes=isl.holes.map(h=>{area+=area2(h.ring);return h.ring;});
+      return {ring,holes,linked:isl.links.length>0,area:area/2,box,sides,kept:true};
     }
     function solveTile(s,t){
       const b=tileBox(s,t),shapes=[];let bx0=b[0],by0=b[1],bx1=b[2],by1=b[3],outline=false;
       const take=e=>{
-        const q=e.box;if(e.dead||q[2]<b[0]||q[0]>b[2]||q[3]<b[1]||q[1]>b[3])return;
-        shapes.push({cls:e.cls,ring:e.ring,sign:e.sign});if(e.cls===0)outline=true;
+        const q=e.box;if(q[2]<b[0]||q[0]>b[2]||q[3]<b[1]||q[1]>b[3])return;
+        shapes.push(e);if(e.cls===0)outline=true;
         if(q[0]<bx0)bx0=q[0];if(q[1]<by0)by0=q[1];if(q[2]>bx1)bx1=q[2];if(q[3]>by1)by1=q[3];
       };
       for(const e of s.global)take(e);
       const cell=s.cellShapes[t];
-      if(cell){let w=0;for(const e of cell)if(!e.dead)cell[w++]=e;cell.length=w;for(const e of cell)take(e);}
+      if(cell){let w=0;for(const e of cell)if(!e.dead){cell[w++]=e;take(e);}cell.length=w;}
       if(!outline)return {pieces:[]};
       const bmm=[b[0]/s.S+s.ox,b[1]/s.S+s.oy,b[2]/s.S+s.ox,b[3]/s.S+s.oy];
       s.earlier.forEach((e,k)=>{
@@ -1338,18 +1342,35 @@ globalThis.AtriumPolygonPour=(()=>{
       shapes.push({cls:2,ring:Int32Array.of(bx0-2,by0-2,bx1+2,by0-2,bx1+2,by1+2,bx0-2,by1+2),sign:1});
       shapes.push({cls:2,ring:Int32Array.of(b[0],b[1],b[2],b[1],b[2],b[3],b[0],b[3]),sign:-1});
       const anchors=[],ac=s.cellAnchors[t];
-      if(ac){let w=0;for(const e of ac)if(!e.dead)ac[w++]=e;ac.length=w;for(const e of ac)if(meets(e.box,b))anchors.push(e.ring);}
+      if(ac){let w=0;for(const e of ac)if(!e.dead){ac[w++]=e;if(meets(e.box,b))anchors.push(e.ring);}ac.length=w;}
       const r=core.solve({shapes,K:s.K,hasBoard:s.hasBoard,anchors,removeDead:false,minArea:0,minSize:0});
       s.stats.edges=(s.stats.edges||0)+(r.stats.edges||0);s.stats.shapes=(s.stats.shapes||0)+shapes.length;
-      const pieces=r.islands.map(i=>{
-        let a=area2(i.ring);const holes=i.holes.map(h=>{a+=area2(h.ring);return h.ring;});
-        return {ring:i.ring,holes,linked:i.links.length>0,area:a/2,box:boxOf(i.ring),sides:sides(i.ring,b),kept:true};
-      });
-      return {pieces};
+      return {pieces:r.islands.map(i=>tilePiece(i,b))};
     }
     function overlaps(a,b){
       for(let i=0;i<a.length;i+=2)for(let j=0;j<b.length;j+=2)if(Math.min(a[i+1],b[j+1])>Math.max(a[i],b[j]))return true;
       return false;
+    }
+    function sameValues(a,b){
+      if(a.length!==b.length)return false;
+      for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
+      return true;
+    }
+    // An edit inside a tile often leaves its connections to every neighbor intact.
+    // Reuse the previous island labels only when each keep test has the same outcome
+    // for any connected neighbors. A piece wide enough on its own already passes the size test.
+    function reuseIslands(s,before,after){
+      if(!before||!after)return before===after;
+      if(before.pieces.length!==after.pieces.length)return false;
+      const large=b=>b[2]-b[0]>=s.minSize||b[3]-b[1]>=s.minSize;
+      for(let i=0;i<after.pieces.length;i++){
+        const a=before.pieces[i],b=after.pieces[i];
+        if((s.removeDead&&a.linked!==b.linked)||(s.minArea>0&&a.area!==b.area)||
+          (s.minSize>0&&!(large(a.box)&&large(b.box))&&!sameValues(a.box,b.box))||
+          !a.sides.every((side,j)=>sameValues(side,b.sides[j])))return false;
+        b.uid=a.uid;b.tile=a.tile;b.island=a.island;b.kept=a.kept;
+      }
+      return true;
     }
     // Islands: union-find over the pieces, joined across seams; then the full pour's island tests.
     function stitch(s){
@@ -1383,12 +1404,27 @@ globalThis.AtriumPolygonPour=(()=>{
       }
       s.stats.islands=islands;s.stats.kept=keptCount;s.stats.pieces=n;
     }
+    function inWindow(s,t,w,margin=0){
+      const c=t%s.cols,r=(t-c)/s.cols;
+      return c>=w[0]-margin&&c<=w[1]+margin&&r>=w[2]-margin&&r<=w[3]+margin;
+    }
+    const viewRange=(s,b,pad=0)=>range(s,[(b[0]-s.ox)*s.S-pad,(b[1]-s.oy)*s.S-pad,(b[2]-s.ox)*s.S+pad,(b[3]-s.oy)*s.S+pad]);
     // Recompute the dirty tiles of every session, in pour order. A changed tile of an earlier
     // pour dirties the tiles of later pours on its layer within its clearance.
-    function run(){
+    function run(view,ready){
       const t0=now(),stats={tiles:0,pours:{}};
-      for(const id of order){
-        const s=sessions.get(id);if(!s)continue;
+      const windows=new Map(),prerequisites=new Set(),deferred=[];
+      // Resolve prerequisites in full. Independent pours can finish their visible
+      // tiles and display halo first, then resume the remaining dirty tiles.
+      if(view&&ready){
+        for(let i=order.length-1;i>=0;i--){
+          const s=sessions.get(order[i]);if(!s)continue;
+          const w=viewRange(s,view);
+          if(w)windows.set(s.id,w);
+          if(w||prerequisites.has(s.id))for(const e of s.earlier)prerequisites.add(e.id);
+        }
+      }
+      const solve=(s,w)=>{
         for(const e of s.earlier){
           const A=sessions.get(e.id);if(!A||!A.changed.size)continue;
           const reach=e.c+SAFE+2*s.tol+2/s.S;
@@ -1397,14 +1433,45 @@ globalThis.AtriumPolygonPour=(()=>{
             eachTile(s,[Math.floor((m[0]-s.ox)*s.S)-1,Math.floor((m[1]-s.oy)*s.S)-1,Math.ceil((m[2]-s.ox)*s.S)+1,Math.ceil((m[3]-s.oy)*s.S)+1],u=>s.dirty.add(u));
           }
         }
-        const ts=now(),n=s.dirty.size;s.stats.tUnion=0;s.stats.unions=0;s.stats.edges=0;s.stats.shapes=0;
-        for(const t of s.dirty){const r=solveTile(s,t);s.tiles[t]=r.pieces.length?r:null;s.changed.add(t);}
-        s.dirty.clear();
-        const tt=now();stitch(s);
-        if(s.changed.size){s.epoch++;s.offsetCache.clear();}
-        stats.tiles+=n;stats.pours[id]={tiles:n,solve:now()-ts-(now()-tt),stitch:now()-tt,...s.stats};
+        const n=s.dirty.size;s.stats.tUnion=0;s.stats.unions=0;s.stats.edges=0;s.stats.shapes=0;
+        let relabel=s.stats.pieces==null;
+        if(!n&&!relabel){stats.pours[s.id]={tiles:0,solve:0,stitch:0,...s.stats};return;}
+        const tile=t=>{
+          const before=s.tiles[t],r=solveTile(s,t),after=r.pieces.length?r:null;
+          if(!relabel&&!reuseIslands(s,before,after))relabel=true;
+          s.tiles[t]=after;s.changed.add(t);stats.tiles++;
+        };
+        let ts=now(),elapsed=0;
+        const finish=()=>{
+          for(const t of s.dirty)tile(t);
+          s.dirty.clear();
+          const tt=now();if(relabel)stitch(s);
+          if(n){s.epoch++;s.offsetCache.clear();}
+          stats.pours[s.id]={tiles:n,solve:elapsed+tt-ts,stitch:now()-tt,...s.stats};
+        };
+        if(w&&n&&!relabel){
+          for(const t of s.dirty)if(inWindow(s,t,w,1)){tile(t);s.dirty.delete(t);}
+          if(s.dirty.size){
+            elapsed=now()-ts;deferred.push(()=>{ts=now();finish();});return;
+          }
+        }
+        finish();
+      };
+      const background=[];
+      for(const id of order){
+        const s=sessions.get(id);if(!s)continue;
+        const w=windows.get(id);
+        if(!windows.size||prerequisites.has(id))solve(s,null);
+        else if(w)solve(s,w);
+        else background.push(s);
       }
-      stats.ms=now()-t0;
+      let publishMs=0;
+      if(windows.size&&(deferred.length||background.some(s=>s.dirty.size||s.earlier.some(e=>sessions.get(e.id)?.changed.size)))){
+        const t=now();ready(windows,{ms:t-t0,tiles:stats.tiles});publishMs=now()-t;
+      }
+      for(const finish of deferred)finish();
+      for(const s of background)solve(s,null);
+      stats.ms=now()-t0-publishMs;
       return stats;
     }
     // The kept copper of tiles, as integer rings (outline, then holes, per piece).
@@ -1423,7 +1490,7 @@ globalThis.AtriumPolygonPour=(()=>{
       },
       drop(ids){for(const id of ids)sessions.delete(id);order=order.filter(id=>sessions.has(id));},
       clear(){sessions.clear();order=[];},
-      run,takeChanged,tileRings,tileBox,
+      run,takeChanged,tileRings,tileBox,inWindow,viewRange,
       session:id=>sessions.get(id),
       ids:()=>[...sessions.keys()],
       // Every kept piece of a pour (tests).
@@ -5804,22 +5871,66 @@ globalThis.AtriumPolygonPour=(()=>{
   // request in flight), so the copper follows the part.
   const TILE_TARGET=1024,TILE_MIN=2,DIFF_SLICE=6;
   // The tile worker's message handler (also run in-process when workers are unavailable).
-  function tileMessage(T,m){
+  function tileMessage(T,m,progress){
     if(m.op==="init")T.init(m.list,m.order);
     else if(m.op==="update")T.update(m.diffs,m.order);
     else if(m.op==="drop")T.drop(m.ids);
     else if(m.op==="clear")T.clear();
-    const stats=m.run?T.run():null,ch=T.takeChanged(),out={},tr=[];
-    if(!m.quiet)for(const id of Object.keys(ch)){
-      const s=T.session(id);if(!s)continue;
+    const sent=new Map();
+    function patch(s,changed,tr){
       const want=new Set();
-      for(const t of ch[id]){const c=t%s.cols,r=(t-c)/s.cols;for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){const cc=c+dc,rr=r+dr;if(cc>=0&&rr>=0&&cc<s.cols&&rr<s.rows)want.add(rr*s.cols+cc);}}
+      for(const t of changed){
+        const c=t%s.cols,r=(t-c)/s.cols;
+        for(let y=Math.max(0,r-1);y<=Math.min(s.rows-1,r+1);y++)
+          for(let x=Math.max(0,c-1);x<=Math.min(s.cols-1,c+1);x++)want.add(y*s.cols+x);
+      }
       const tiles=[];
       for(const t of want){
         const rings=T.tileRings(s,t).map(r=>{const f=new Float64Array(r.length);for(let i=0;i<r.length;i+=2){f[i]=r[i]/s.S+s.ox;f[i+1]=r[i+1]/s.S+s.oy;}tr.push(f.buffer);return f;});
         tiles.push({t,rings});
       }
-      out[id]={changed:ch[id],tiles,grid:{gx0:s.gx0,gy0:s.gy0,TS:s.TS,cols:s.cols,rows:s.rows,S:s.S,ox:s.ox,oy:s.oy,layer:s.layer,net:s.net}};
+      return {changed,tiles,grid:{gx0:s.gx0,gy0:s.gy0,TS:s.TS,cols:s.cols,rows:s.rows,S:s.S,ox:s.ox,oy:s.oy,layer:s.layer,net:s.net}};
+    }
+    // A distant edit can change whether an untouched visible island survives.
+    // A patch needs settled copper in its own display halo and in every pour
+    // overlapping that patch on the same layer.
+    function settledWindow(s,w){
+      for(let y=Math.max(0,w[2]-1);y<=Math.min(s.rows-1,w[3]+1);y++)
+        for(let x=Math.max(0,w[0]-1);x<=Math.min(s.cols-1,w[1]+1);x++){
+          const t=y*s.cols+x;if(s.dirty.has(t))return false;
+          for(const p of s.tiles[t]?.pieces||[])
+            if(!p.kept||(s.removeDead&&!p.linked)||p.area<s.minArea||
+              (p.box[2]-p.box[0]<s.minSize&&p.box[3]-p.box[1]<s.minSize))return false;
+        }
+      return true;
+    }
+    const visible=(windows,stats)=>{
+      const out={},tr=[],groups=[],held=new Set(),pending=[...windows.keys()].map(T.session).filter(s=>s.dirty.size);
+      for(const [id,w] of windows){
+        const s=T.session(id);if(!s.changed.size||held.has(s.layer))continue;
+        const changed=[];
+        const peers=pending.filter(p=>p.layer===s.layer&&p!==s);
+        for(const t of s.changed){
+          if(!T.inWindow(s,t,w))continue;
+          const c=t%s.cols,r=(t-c)/s.cols;
+          if(s.dirty.size&&!settledWindow(s,[c,c,r,r])){held.add(s.layer);break;}
+          if(peers.length){
+            const b=T.tileBox(s,t),mm=[b[0]/s.S+s.ox,b[1]/s.S+s.oy,b[2]/s.S+s.ox,b[3]/s.S+s.oy];
+            if(peers.some(p=>{const q=T.viewRange(p,mm,1);return q&&!settledWindow(p,q);})){held.add(s.layer);break;}
+          }
+          changed.push(t);
+        }
+        if(changed.length)groups.push({s,changed});
+      }
+      for(const {s,changed} of groups)if(!held.has(s.layer)){
+        changed.sort((a,b)=>a-b);sent.set(s.id,new Set(changed));out[s.id]=patch(s,changed,tr);
+      }
+      if(sent.size)progress({msg:{id:m.id,partial:true,stats,out},transfer:tr});
+    };
+    const stats=m.run?T.run(m.view,progress&&!m.quiet?visible:null):null,ch=T.takeChanged(),out={},tr=[];
+    if(!m.quiet)for(const id of Object.keys(ch)){
+      const s=T.session(id),early=sent.get(id),changed=early?ch[id].filter(t=>!early.has(t)):ch[id];
+      if(s&&changed.length)out[id]=patch(s,changed,tr);
     }
     return {msg:{id:m.id,stats,out},transfer:tr};
   }
@@ -5831,21 +5942,21 @@ globalThis.AtriumPolygonPour=(()=>{
     try{
       const src='"use strict";const TAU=Math.PI*2;const {step:roundStep,envelope:roundEnvelope}='+AtriumGeometryCurves.roundProjectionSource()+';'+(globalThis.AtriumEngine?.workerSource?.()||"")+'const PourCore='+PourCore.toString()+';const offsetRing='+offsetRing.toString()+
         ';const PourTiles='+PourTiles.toString()+';const tileMessage='+tileMessage.toString()+';const T=PourTiles(PourCore(),offsetRing);\n'+
-        'onmessage=e=>{let r;try{r=tileMessage(T,e.data);}catch(err){postMessage({id:e.data.id,error:String(err&&err.stack||err)});return;}postMessage(r.msg,r.transfer);};';
+        'const reply=r=>postMessage(r.msg,r.transfer);onmessage=e=>{try{reply(tileMessage(T,e.data,reply));}catch(err){postMessage({id:e.data.id,error:String(err&&err.stack||err)});}};';
       const url=URL.createObjectURL(new Blob([src],{type:"text/javascript"})),w=new Worker(url);
       setTimeout(()=>URL.revokeObjectURL(url),30000);
-      w.onmessage=e=>{e.data.arrived=now();const f=tiles.waiters.get(e.data.id);tiles.waiters.delete(e.data.id);f?.(e.data);};
+      w.onmessage=e=>{const d=e.data;d.arrived=now();const f=tiles.waiters.get(d.id);if(!d.partial)tiles.waiters.delete(d.id);f?.(d);};
       w.onerror=e=>{e?.preventDefault?.();tiles.broken=true;tiles.worker=null;for(const f of tiles.waiters.values())f({error:"worker"});tiles.waiters.clear();tiles.state=null;};
       return w;
     }catch{tiles.broken=true;return null;}
   }
   // Send one message to the tile engine (worker, else in-process). Resolves with {stats, out}.
-  function tileCall(m,transfer=[]){
+  function tileCall(m,transfer=[],progress=null){
     return new Promise((resolve,reject)=>{
       const id=++tiles.seq;m.id=id;
       if(!tiles.worker&&!tiles.broken&&tiles.useWorker!==false)tiles.worker=makeTileWorker();
       if(!tiles.worker){try{resolve(tileMessage(tileEngineLocal(),m).msg);}catch(e){reject(e);}return;}
-      tiles.waiters.set(id,d=>{if(d.error)reject(Error(d.error));else resolve(d);});
+      tiles.waiters.set(id,d=>{if(d.error)reject(Error(d.error));else if(d.partial)progress?.(d);else resolve(d);});
       try{tiles.worker.postMessage(m,transfer);}catch(e){tiles.waiters.delete(id);reject(e);}
     });
   }
@@ -6395,16 +6506,27 @@ globalThis.AtriumPolygonPour=(()=>{
         return;
       }
       const tDiff=only?now()-t0:tScan,tr=[];for(const x of d.diffs)tr.push(x.pack.data.buffer);
-      const r=await tileCall({op:"update",diffs:d.diffs,order:st.ord,run:true},tr);
+      let shown=false;
+      const publish=r=>{
+        if(tiles.state!==st)return false;
+        if(H.doc?.()!==doc||H.revision()!==tiles.syncRev||record&&!record.current()||!liveEnabled()){retainTileOut(st,r.out);return false;}
+        const t1=now(),reveal=(!only||!!record)&&!shown;
+        if(st.mirror)st.previewRevision=tiles.syncRev;
+        if(st.unshown?.size){retainTileOut(st,r.out);showTileOut(st,doc,reveal,afterEditFrame);}
+        else if(Object.keys(r.out).length)applyTileOut(r.out,doc,reveal,afterEditFrame);
+        H.redraw?.();shown=true;
+        if(!tiles.painting){tiles.painting=true;afterFrame(()=>{tiles.painting=false;if(!tiles.busy)releaseAfterTiles();});}
+        tiles.last={t0,ms:now()-t0,diff:tDiff,reply:r.arrived!=null?r.arrived-t0:null,worker:r.stats?.ms,apply:now()-t1,tiles:r.stats?.tiles,items:d.changed.length+d.removed.length,drag:!!only,at:Date.now()};
+        return true;
+      };
+      // The mirror reveals patches as one revision. Reconcile any outstanding
+      // patches together before exposing them under a newer revision.
+      const pending=st.unshown?.size||st.mirror&&tiles.patches.size;
+      const view=!pending&&(!VIEW.doc||VIEW.doc===doc)?VIEW.box:null;
+      const r=await tileCall({op:"update",diffs:d.diffs,order:st.ord,run:true,view},tr,publish);
       if(tiles.state!==st)return;
       if(record){st.at=record.changes.seq;st.outer=record.outer;}
-      if(H.doc?.()!==doc||H.revision()!==tiles.syncRev||record&&!record.current()||!liveEnabled()){retainTileOut(st,r.out);return;}
-      const t1=now(),reveal=!only||!!record;
-      if(st.mirror)st.previewRevision=tiles.syncRev;
-      if(st.unshown?.size){retainTileOut(st,r.out);showTileOut(st,doc,reveal,afterEditFrame);}else applyTileOut(r.out,doc,reveal,afterEditFrame);
-      H.redraw?.();
-      if(!tiles.painting){tiles.painting=true;afterFrame(()=>{tiles.painting=false;if(!tiles.busy)releaseAfterTiles();});}
-      tiles.last={t0,ms:now()-t0,diff:tDiff,reply:r.arrived!=null?r.arrived-t0:null,worker:r.stats?.ms,apply:now()-t1,tiles:r.stats?.tiles,items:d.changed.length+d.removed.length,drag:!!only,at:Date.now()};
+      if(!publish(r))return;
       (tiles.history||(tiles.history=[])).push(tiles.last);if(tiles.history.length>200)tiles.history.shift();
     }catch(e){tiles.state=null;clearPatches();if(!/worker/.test(String(e?.message)))globalThis.console?.warn?.("tile repour",e);}
     finally{
