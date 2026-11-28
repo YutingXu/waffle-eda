@@ -270,14 +270,12 @@ globalThis.AtriumFolderProjectUI = (() => {
         await H.folderClose?.({grant:folder.grant});
         return false;
       }
+      // The native adopt moves the host to the new folder and cannot be undone, so the leave's last prompt is
+      // above it; only a programmatic stop is checked across its round trip.
       if (await H.folderAdopt({grant:folder.grant,fromSave}) === false) throw Error("The folder could not be opened.");
       if (!leave.current() || current && !current()) {
         outcome = "cancelled";
         throw Error(t("import_save.folder.changed_before_open"));
-      }
-      if (!await leave.ready() || !leave.current()) {
-        outcome = "cancelled";
-        throw Object.assign(Error("The open was cancelled."),{code:"cancelled"});
       }
       off = U.onAuthored((records, dir, project, action, restored) => {
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;

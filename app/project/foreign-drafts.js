@@ -320,19 +320,19 @@ globalThis.AtriumForeignDrafts = (() => {
   }
   // Leaving the project (project/leave-project.js): the review only records its answer. Save saves now and Keep keeps
   // the recovery copy for later; Discard deletes the copy at the commit, so a later Cancel (or an open that fails)
-  // keeps it. An answer holds for the revision it was given about: an edit made since asks again.
-  const LP=G.AtriumLeaveProject, ANSWER="foreign-drafts";
+  // keeps it. An answer holds for the authored revision it was given about: an edit made since asks again (a repour does not).
+  const LP=G.AtriumLeaveProject, ANSWER="foreign-drafts", authored=host=>host.authoredRevision?.() ?? host.revision();
   LP?.register(ANSWER,{order:LP.order.foreign,
     ask(t) {
       const host=t.host,pending=pendingOf(host);
       if (t.sameProject || t.settled || !pending || !needsReview(host)) return true;
       const held=t.answers.get(ANSWER);
-      if (held?.id===pending.id && held.revision===host.revision()) return true;
+      if (held?.id===pending.id && held.revision===authored(host)) return true;
       if (held?.discard) delete held.record.discardRevision;
       return review(host,true).then(ok=>{
         if (!ok) return false;
         const record=sessionRecord(pending);
-        t.answers.set(ANSWER,{id:pending.id,pending,record,revision:host.revision(),discard:record.discardRevision!==undefined});
+        t.answers.set(ANSWER,{id:pending.id,pending,record,revision:authored(host),discard:record.discardRevision!==undefined});
         return true;
       });
     },

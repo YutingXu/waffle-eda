@@ -1129,11 +1129,12 @@
     });};
     return globalThis.AtriumEditorFiles?open(AtriumEditorFiles):fileUI().then(open);
   }
-  function newProject(){return fileDialog("newProject",[{async before(){
+  // load: the new project's own preparation (its fab preset), done before the last check so nothing closes while it runs.
+  function newProject(){return fileDialog("newProject",[{async before(load){
     const t=leave();
     try{
       if(!await t.ask())return false;
-      await Promise.all([prepareWorkbench(project,{starterView:false}),AtriumLazy.need("AtriumConnectivity")]);
+      await Promise.all([prepareWorkbench(project,{starterView:false}),AtriumLazy.need("AtriumConnectivity"),load?.()]);
       if(!await t.ready()||!t.current())return false;
       if(drag)endDrag(true);checkpoint();leaveFolder();setFileSession({});globalThis.AtriumHost?.clearProjectPath?.();importSessionChanged();t.commit();return true;
     }finally{t.cancel();}
@@ -2549,9 +2550,11 @@
     moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);lazyRefresh=lazy;try{refresh(lazy,!lazy||name==="AtriumMultichannel");}finally{lazyRefresh=false;}},
     // o.leave: a transaction the caller began and asked (Close Project); otherwise this replace asks its own.
     // o.force: the caller settled the project's own changes; tabs, notes and notebook editors still ask.
+    // A forced or mirror replace asks nobody about the project, so an edit made while the destination loads stops it.
     async replaceProject(p,o={}){
       const mirror=!!(o.workspaceMirror&&p.id&&project?.id===p.id);
       const t=o.leave||leave({reason:mirror?"mirror":"switch",settled:!!o.force});
+      const old=project, stamp=authoredRevision, unasked=t.settled||t.sameProject;
       try{
         if(!o.leave&&!await t.ask()||o.current&&!o.current())return false;
         const L=globalThis.AtriumLazy, readers=L?.boardRenderers(p) || [];
@@ -2559,6 +2562,7 @@
         if(p.rules!=null&&!globalThis.AtriumDesignQueryRecord)readers.push("AtriumDesignQueryRecord");
         await Promise.all([readers.length && L?.need(readers),prepareWorkbench(p,{starterView:!!o.starter})]);
         if(!t.current() || o.current&&!o.current() || !await t.ready() || o.current&&!o.current())return false;
+        if(project!==old || unasked&&authoredRevision!==stamp)return false;
         switchProject(p,o,mirror);t.commit();return true;
       }finally{t.cancel();}
     },

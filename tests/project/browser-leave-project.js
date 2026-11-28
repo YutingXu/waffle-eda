@@ -168,6 +168,67 @@ module.exports = async function leaveProject(browser) {
     await page.waitForFunction(() => AtriumNavHost.isStarter());
     await page.waitForFunction(async id => !(await AtriumFolderDrafts.storage.list("foreign-import-v1")).some(r => r.writer === id), recovery.id);
     assert.deepEqual(page.errors, []);
+    await page.close();
+
+    // A background repour while the close re-checks is not an edit: the import's review is not asked again.
+    page = await boot(browser);
+    await page.evaluate(text => { globalThis.__opening = AtriumNavHost.openFiles([new File([text], "Repour.kicad_pcb")]); }, kicad);
+    await page.getByRole("button", {name: "Open here", exact: true}).click();
+    await page.evaluate(async () => {
+      const h = AtriumNavHost;
+      if (!await __opening) throw Error("The KiCad fixture did not open");
+      await AtriumLazy.need("AtriumDocViews");
+      let calls = 0;
+      AtriumDocViews.open("probe-repour", {title: "Repour", mount() {},
+        mayDiscard: () => { if (++calls === 2) h.derive(() => {}, {source: "pours"}); return true; }});
+      AtriumDocViews.showCanvas();
+      globalThis.__closing = h.act("close-project");
+    });
+    await page.locator("dialog.foreign-import-close [data-choice=discard]").click();
+    await page.waitForFunction(() => AtriumNavHost.isStarter() || document.querySelector("dialog.foreign-import-close[open]"));
+    assert.equal(await page.evaluate(() => AtriumNavHost.isStarter()), true, "a repour does not ask the import's review again");
+    assert.deepEqual(page.errors, []);
+    await page.close();
+
+    // A forced replace asks nobody about the project, so an edit made while the destination loads stops it.
+    page = await boot(browser);
+    const forced = await page.evaluate(async () => {
+      const h = AtriumNavHost, L = AtriumLazy, need = L.need, renderers = L.boardRenderers;
+      L.boardRenderers = () => ["AtriumKeymap"];
+      L.need = (...a) => new Promise(r => setTimeout(r, 300)).then(() => need.apply(L, a));
+      try {
+        const doc = h.doc(), replacing = h.replaceProject(__other(), {force: true});
+        h.edit(() => { doc.name = "Edited while loading"; }, "Rename");
+        return {replaced: await replacing, project: h.project().name, kept: h.project().documents.some(d => d.name === "Edited while loading")};
+      } finally { L.need = need; L.boardRenderers = renderers; }
+    });
+    assert.deepEqual(forced, {replaced: false, project: "Sensor interface", kept: true}, "a forced replace stops on an edit made while it loads");
+
+    // New Project leaves only once its fab preset has loaded: a tab edited meanwhile is asked again, and its Cancel
+    // keeps the project and the tab.
+    await page.evaluate(async () => {
+      await AtriumLazy.need(["AtriumDocViews", "AtriumStartPage"]);
+      const tab = globalThis.__fabTab = {draft: "first", discarded: null};
+      AtriumDocViews.open("probe-fab", {title: "Fab", mount() {},
+        mayDiscard: () => { if (tab.discarded === tab.draft) return true; if (!confirm(__PROMPTS.tab)) return false; tab.discarded = tab.draft; return true; },
+        keep: () => { tab.discarded = null; }});
+      AtriumDocViews.showCanvas();
+      await AtriumPrefs.set("start.fabPreset", "probe");
+      const S = AtriumStartPage;
+      globalThis.AtriumStartPage = {...S, withFab: () => new Promise(r => setTimeout(() => { __fabTab.draft = "second"; r(null); }, 300))};
+      AtriumNavHost.markUnsaved(); AtriumNavHost.saveProject = () => true;
+      __answers.push(true, false);
+      AtriumNavHost.act("new");
+    });
+    const name = page.getByRole("dialog", {name: "New project", exact: true});
+    await name.getByRole("button", {name: "Apply", exact: true}).click();
+    const save = page.locator("dialog[open]").filter({hasText: "Don’t Save"});
+    await save.getByRole("button", {name: "Don’t Save", exact: true}).click();
+    await page.waitForFunction(() => __asked.length >= 2 || AtriumNavHost.project().name !== "Sensor interface");
+    await page.waitForTimeout(100);
+    const fab = await page.evaluate(() => ({asked: __asked.length, project: AtriumNavHost.project().name, tab: AtriumDocViews.isOpen?.("probe-fab") ?? !!document.querySelector("[data-doc-view=probe-fab]")}));
+    assert.deepEqual(fab, {asked: 2, project: "Sensor interface", tab: true}, "an edit during the fab load is asked again before New Project leaves");
+    assert.deepEqual(page.errors, []);
     console.log("PASS leave project: ordered prompts, cancel at each step, edits during load, force asks the work holders, recovery copy kept on cancel");
   } finally { await page.close(); }
 };

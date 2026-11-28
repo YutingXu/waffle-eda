@@ -93,11 +93,12 @@ globalThis.AtriumEditorFiles = (() => {
   }
   async function newProject({before,units,fab,show,info}) {
     promptValue("New project","Untitled",async name => {
-      if (!await before()) return;
       const project = globalThis.Atrium.project(name,globalThis.AtriumParts.catalogue);
       if (units() === "mil") project.units = "mil";
       for (const doc of project.documents) globalThis.AtriumPrefs?.sheetDefaults?.(doc);
-      const rules = await fab(project);
+      // The fab preset loads inside the leave, so the old project is left only once the new one is ready to show.
+      let rules;
+      if (!await before(async () => { rules = await fab(project); })) return;
       show(project,project.documents[0].id);
       info(rules ? "Project created with " + rules + " rules" : "Project created");
     });
