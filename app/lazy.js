@@ -1039,11 +1039,14 @@ globalThis.AtriumLazy = (() => {
   // objects) is dropped, so it does not act under the question. Typing in a text field is never held.
   // Holding lasts as long as the calculation, three seconds at most.
   const leavingTypes=["pointerdown","pointermove","pointerup","pointercancel","mousedown","mousemove","mouseup",
-    "click","dblclick","auxclick","contextmenu","keydown","keypress","keyup","touchstart","touchmove","touchend","touchcancel"];
+    "click","dblclick","auxclick","contextmenu","keydown","keypress","keyup","touchstart","touchmove","touchend","touchcancel",
+    "wheel","gesturestart","gesturechange","gestureend"];
   const textField="input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=file],[type=image]),textarea,[contenteditable]:not([contenteditable=false])";
-  const leavingReplays=new WeakSet();
+  // A commit still running after the cap is abandoned: it no longer holds input.
+  const leavingReplays=new WeakSet(),abandoned=new WeakSet();
   let leaving=null;
-  const numericBusy=()=>numericCommits.size>0 || !!globalThis.AtriumNumericFields?.settling?.();
+  const runningCommits=()=>[...numericCommits,...globalThis.AtriumNumericFields?.inFlight?.() || []].filter(c=>!abandoned.has(c));
+  const numericBusy=()=>runningCommits().length>0;
   const numericDraft=input=>input?.tagName==="INPUT" && !!(globalThis.AtriumNumericFields?.draft?.(input) || input.waffleNumericWaiting && input.waffleNumericEdited);
   function openModals() {
     try {return new Set(doc().querySelectorAll("dialog:modal"));} catch {return new Set(doc().querySelectorAll("dialog[open]"));}
@@ -1052,11 +1055,12 @@ globalThis.AtriumLazy = (() => {
   async function numericLanded() {
     const deadline=Date.now()+3000;
     while(numericBusy() && Date.now()<deadline)
-      await Promise.race([Promise.allSettled([...numericLoads,globalThis.AtriumNumericFields?.settled?.()]),
+      await Promise.race([Promise.allSettled([...numericLoads,...globalThis.AtriumNumericFields?.inFlight?.() || []]),
         new Promise(resolve=>setTimeout(resolve,Math.max(0,deadline-Date.now())))]);
+    for(const commit of runningCommits())abandoned.add(commit);
   }
-  // A key typed into a text field edits it natively, so it is never held.
-  const typing=e=>e.type.startsWith("key") && !e.ctrlKey && !e.metaKey && !e.altKey && !!e.target?.closest?.(textField);
+  // A key in a text field edits it (typing, its shortcuts, its Undo), so it is never held.
+  const typing=e=>e.type.startsWith("key") && !!e.target?.closest?.(textField);
   function holdInput(e) {
     if(typing(e))return;
     if(leaving.dropping) {
@@ -1073,10 +1077,14 @@ globalThis.AtriumLazy = (() => {
       return;
     }
     e.stopImmediatePropagation();
-    // The app takes these over, so the browser must not act on them while they wait: browser shortcuts,
-    // activation (a click toggles or submits only when delivered), its own context menu, autoscroll, and
-    // text selection on a design canvas.
-    if(e.type.startsWith("key") || /click|contextmenu/.test(e.type) || e.type==="mousedown" && (e.button!==0 || e.target?.tagName==="CANVAS"))e.preventDefault();
+    // A held key keeps its native action (Tab moves focus, Enter or Space presses a button, whose click then
+    // waits here). The browser must not act on what the app takes over: browser shortcuts (as AtriumShell
+    // cancels them), activation (a click toggles or submits only when delivered), its own context menu,
+    // autoscroll, history buttons, and scrolling, zooming or text selection on a design canvas.
+    const canvas=e.target?.tagName==="CANVAS";
+    if(e.type.startsWith("key") ? e.type==="keydown" && globalThis.AtriumShell?.browserShortcut?.(e) :
+      /click|contextmenu/.test(e.type) || e.button===3 || e.button===4 || e.type==="mousedown" && (e.button!==0 || canvas) ||
+      canvas && /^(wheel|gesture)/.test(e.type))e.preventDefault();
     leaving.queue.push({event:e,target:e.target});
   }
   function dropPresses(queue) {
@@ -1122,9 +1130,12 @@ globalThis.AtriumLazy = (() => {
     if(leaving){holdInput(e);return;}
     // A host's touch contacts arrive untrusted, from pointer id 1e6 (editor.js __waffleDirectTouch).
     if(e.type!=="pointerdown" && e.type!=="keydown" || !e.isTrusted && !(e.pointerId>=1e6))return;
-    const before=openModals(),active=doc().activeElement,target=e.target;
-    if(e.type==="pointerdown" && numericDraft(active) && target!==active && !onScrollBar(e) &&
-        target?.closest?.(".numeric-field-chip")?.parentElement!==active.parentElement){
+    const active=doc().activeElement,target=e.target;
+    const leaves=e.type==="pointerdown" && numericDraft(active) && target!==active && !onScrollBar(e) &&
+      target?.closest?.(".numeric-field-chip")?.parentElement!==active.parentElement;
+    if(!leaves && !numericBusy())return;
+    const before=openModals();
+    if(leaves){
       globalThis.AtriumNumericFields?.pressed?.(active,e);
       active.blur(); // as Tab: change commits the value
     }
@@ -1278,6 +1289,6 @@ globalThis.AtriumLazy = (() => {
     };
     if (doc().readyState === "loading") doc().addEventListener("DOMContentLoaded", start, {once: true}); else setTimeout(start, 0);
   }
-  return Object.freeze({need, numericField, numericText, finishNumericEdits, numericPresentation: () => sheet("editor/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.AtriumRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({need, numericField, numericText, finishNumericEdits, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("editor/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.AtriumRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

@@ -185,7 +185,7 @@ globalThis.AtriumSelectionClipboard=(()=>{
       return (mac ? e.metaKey&&!e.ctrlKey : e.ctrlKey&&!e.metaKey)?action:null;
     }
     function nativeShortcut(e,action){
-      return e.isTrusted && !host()?.readSelection && typeof globalThis.ClipboardEvent==="function" && nativeAction(e)===action;
+      return (e.isTrusted || !!globalThis.AtriumLazy?.isReplay?.(e)) && !host()?.readSelection && typeof globalThis.ClipboardEvent==="function" && nativeAction(e)===action;
     }
     function textShortcut(e){return nativeAction(e)&&!validTarget(e.target);}
     function preventUnboundShortcut(e){

@@ -915,8 +915,7 @@ globalThis.AtriumNumericFields = (() => {
     });
   }
   function draft(input) {return controls.get(input)?.dirty === true;}
-  const settling=()=>flight.size>0;
-  const settled=()=>Promise.allSettled([...flight].map(state=>state.applying));
+  const inFlight=()=>[...flight].map(state=>state.applying).filter(Boolean);
   // A press that leaves the field keeps its preview line in place until the click is delivered.
   function pressed(input,event) {controls.get(input)?.holdPreview(event);}
   async function commitField(input) {return (await controls.get(input)?.commit()) !== false;}
@@ -932,7 +931,7 @@ globalThis.AtriumNumericFields = (() => {
       return true;
     })();
   }
-  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,commitField,finishEdits,settling,settled,pressed,capture,remember,stored,key,locate,prepareTarget,readValue,writeAllowed,validateChanges,planGeometryMove,settle,registerTargetResolver,geometryLocals,presentationEnabled,
+  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,commitField,finishEdits,inFlight,pressed,capture,remember,stored,key,locate,prepareTarget,readValue,writeAllowed,validateChanges,planGeometryMove,settle,registerTargetResolver,geometryLocals,presentationEnabled,
     editingBinding:()=>!!committing?.target && (!!committing.result.entry || !!stored(committing.project,committing.target)),
     copyIssues:(from,to)=>{if(diagnostics.has(from))diagnostics.set(to,diagnostics.get(from));},
     issue:(p,t)=>diagnostics.get(p)?.get(key(t)),stats:h=>({evaluations:hosts.get(h)?.evaluations || 0})});

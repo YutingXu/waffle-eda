@@ -589,7 +589,7 @@ globalThis.AtriumCanvasInput = (() => {
         if(dupMice.has(e.pointerId)){if(end)dupMice.delete(e.pointerId);return true;}
         if(type==="pointerdown"){
           if(owned){dupMice.add(e.pointerId);return true;}
-          if(e.isTrusted&&e.button===0&&pane)recentMouse={e,pane,t,selection:ops.host?.()?.selection?.()};
+          if((e.isTrusted||globalThis.AtriumLazy?.isReplay?.(e))&&e.button===0&&pane)recentMouse={e,pane,t,selection:ops.host?.()?.selection?.()};
           return null;
         }
         if(end&&recentMouse?.e.pointerId===e.pointerId)recentMouse=null;

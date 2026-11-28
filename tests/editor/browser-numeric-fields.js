@@ -152,6 +152,36 @@ async function leftByPress(browser) {
     "Delete pressed during the wait deletes the pad the click selected");
   await undo();assert.deepEqual([(await board()).a,(await board()).b],[8,quick.b]);
   await undo();assert.equal((await board()).a,7);
+  // A wheel zoom during the wait waits too, so the press still selects what was under the pointer.
+  await typeIn(["a"],padWidth,"9 mm");
+  await page.mouse.click(...await screenAt(page,quick.b));await page.mouse.move(...await page.evaluate(()=>{const r=AtriumNavHost.canvas().getBoundingClientRect();return [r.left+r.width*.9,r.top+r.height*.9];}));await page.mouse.wheel(0,-400);await settled();
+  assert.deepEqual([(await board()).a,(await board()).selection],[9,"b"],"a wheel zoom during the wait moved the held press");
+  // Keys during the wait keep their native action: Enter presses a focused button once, and a text field's
+  // own shortcuts still edit it.
+  await page.evaluate(()=>{const b=document.createElement("button"),t=document.createElement("input");
+    b.id="probe-button";b.textContent="Probe";window.probeClicks=0;b.onclick=()=>window.probeClicks++;
+    t.id="probe-text";t.value="abc";t.setAttribute("aria-label","Probe text");document.body.append(b,t);});
+  await (await typeIn(["a"],padWidth,"10 mm")).press("Tab");
+  await page.evaluate(()=>document.getElementById("probe-button").focus());await page.keyboard.press("Enter");await settled();
+  assert.deepEqual([(await board()).a,await page.evaluate(()=>window.probeClicks)],[10,1],"Enter on a button during the wait");
+  await (await typeIn(["a"],padWidth,"11 mm")).press("Tab");
+  await page.evaluate(()=>document.getElementById("probe-text").focus());
+  await page.keyboard.press("ControlOrMeta+A");await page.keyboard.type("z");await settled();
+  assert.deepEqual([(await board()).a,await page.evaluate(()=>document.getElementById("probe-text").value)],[11,"z"],"Select All and typing in a text field during the wait");
+  await page.evaluate(()=>{document.getElementById("probe-button").remove();document.getElementById("probe-text").remove();});
+  // A commit that never answers holds a press for three seconds at most, and only once.
+  await page.evaluate(()=>{const slow=globalThis.AtriumCalculations;window.slowCalculations=slow;
+    globalThis.AtriumCalculations=Object.freeze({...slow,fieldExpression:()=>new Promise(()=>{})});});
+  await typeIn(["a"],padWidth,"12 mm");
+  let since=Date.now();
+  await page.mouse.click(...await screenAt(page,quick.b));
+  await page.waitForFunction(()=>AtriumNavHost.selection().join()==="b",null,{timeout:4500});
+  assert.ok(Date.now()-since<4000,"a press held past the cap");
+  await page.evaluate(()=>{globalThis.AtriumCalculations=window.slowCalculations;AtriumNavHost.select(["a"]);});
+  since=Date.now();
+  await page.mouse.click(...await screenAt(page,quick.b));
+  await page.waitForFunction(()=>AtriumNavHost.selection().join()==="b",null,{timeout:4500});
+  assert.ok(Date.now()-since<1500,"an abandoned commit still holds later presses: "+(Date.now()-since)+" ms");
   await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
   await page.close();
@@ -178,7 +208,7 @@ async function leftByPress(browser) {
   await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
   await page.close();
-  console.log("PASS a press that leaves an evaluating length waits for it: canvas click, drag, Tab then click, Projects tree, rejected value, design-rule question, a key during the wait, held numeric-fields.js");
+  console.log("PASS a press that leaves an evaluating length waits for it: canvas click, drag, Tab then click, Projects tree, rejected value, design-rule question, keys and wheel during the wait, a commit that never answers, held numeric-fields.js");
 }
 // The demo project: part X, a wire vertex, a locked rotation and a rule, each left by a press while it evaluates.
 async function demoLeftByPress(browser) {
