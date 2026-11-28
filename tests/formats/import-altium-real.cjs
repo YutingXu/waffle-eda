@@ -127,16 +127,21 @@ const SNAPSHOT = {
     "nets": ["GP0.3:1", "VCC_3V3:1"],
     "links": [2, 3, 32, 1, 46]
   },
-  "warnings": 22,
+  "warnings": 29,
   "notes": [
     "19 free region(s) imported as filled shapes (Bottom 1, Silk 18).",
     "2 polygon pours imported as editable Waffle pours (outline, net, pour order, island removal). Clearance and connect style come from the design rules.",
     "2 pours set Altium's Remove Necks option; a repour removes the necks narrower than its width.",
     "24 paired region record(s) reconciled with their shape-based contours.",
     "5 stored polygon fill region(s) kept as the pours' current copper. They count for connectivity until a repour regenerates them.",
+    "Components with Altium library links (source libraries, library reference, descriptions), which Waffle does not keep (23).",
+    "Components with an Altium designator or comment autoposition, which Waffle does not keep (23).",
     "Imported 3D bodies (0 extruded, 23 STEP references).",
     "Kept 1 net class (signals and tags).",
     "Locks on primitives inside components not kept (13).",
+    "Mechanical layer kinds are not kept: Mechanical 1 BoardShape, Mechanical 2 AssemblyTop, Mechanical 3 AssemblyBottom, Mechanical 4 CourtyardTop, Mechanical 5 CourtyardBottom, Mechanical 6 3DBodyTop, Mechanical 7 3DBodyBottom.",
+    "Mechanical layer pairs are not kept: Mechanical 4 and Mechanical 5, Mechanical 2 and Mechanical 3, Mechanical 6 and Mechanical 7. Flipping a part in Waffle leaves its mechanical shapes on their layer.",
+    "Names of layers that hold only 3D bodies are not kept: Mechanical 6 Top 3D Body.",
     "Omitted 2 × template images, 1 × template text frames, 2 × embedded images.",
     "Omitted advanced placer options6 (1).",
     "Omitted boardregions (1).",
@@ -150,7 +155,9 @@ const SNAPSHOT = {
     "Omitted waivedviolations (15).",
     "Omitted widestrings6 (65).",
     "PCB import includes 3D bodies. Layer-specific pad stacks, pours and manufacturing settings require review in the source design.",
-    "Read 4 component classes. 4 of them follow component placement in Altium; Waffle keeps their members from the import."
+    "Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep (2).",
+    "Read 4 component classes. 4 of them follow component placement in Altium; Waffle keeps their members from the import.",
+    "The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores."
   ]
 };
 assert.deepEqual(report, SNAPSHOT);
@@ -208,6 +215,17 @@ for (const pad of stacked) {
   assert.equal(pcb.sourceLockVersion, 1);
   const earlier = AtriumPCB.read("PiDP11IOExpander.PcbDoc", AtriumIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {locks: false}).documents[0];
   assert.ok(!Object.hasOwn(earlier, "sourceLockVersion") && earlier.items.length === pcb.items.length && earlier.items.every(i => !Object.hasOwn(i, "locked")));
+  // Union membership the same way: the 18 silkscreen regions of Altium's union 8 (UnionNames "Unions") share one unionId, the
+  // editor's union (pcb-edit.js), and the board is stamped. Read as an earlier import was, there is neither.
+  const unions = new Map();
+  for (const i of pcb.items) if (i.unionId) unions.set(i.unionId, [...(unions.get(i.unionId) || []), i]);
+  assert.equal(pcb.sourceUnionVersion, 1);
+  assert.deepEqual([...unions.values()].map(m => [m.length, new Set(m.map(i => i.kind + " " + i.layer + " " + i.sourceRecord.split("#")[0]))].map(x => x instanceof Set ? [...x] : x)),
+    [[18, ["graphic Silk regions6/data"]]]);
+  assert.equal(AtriumPCBEdit.mates(pcb, unions.values().next().value[0]).length, 18, "clicking one member selects the whole union");
+  const before = AtriumPCB.read("PiDP11IOExpander.PcbDoc", AtriumIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {unions: false}).documents[0];
+  assert.ok(!Object.hasOwn(before, "sourceUnionVersion") && before.items.every(i => !Object.hasOwn(i, "unionId")));
+  assert.deepEqual(before.items.map(i => i.sourceRecord), pcb.items.map(i => i.sourceRecord));
   // A footprint and a part's designator and comment strings have no lock of their own: counted in the notes.
   assert.ok(p.library.every(d => !(d.footprint?.pads || []).concat(d.footprint?.shapes || []).some(o => Object.hasOwn(o, "locked"))));
   assert.ok(notes.includes("Locks on primitives inside components not kept (" + inComponents.locked + ")."));

@@ -25,7 +25,7 @@ globalThis.AtriumPCB = (() => {
     return ({TOP:"Top",TOPLAYER:"Top",BOTTOM:"Bottom",BOTTOMLAYER:"Bottom",TOPOVERLAY:"Silk",
       BOTTOMOVERLAY:"Bottom silk",MULTILAYER:"Multi",KEEPOUT:"Keepout",KEEPOUTLAYER:"Keepout",
       TOPSOLDER:"Top mask",BOTTOMSOLDER:"Bottom mask",TOPPASTE:"Top paste",BOTTOMPASTE:"Bottom paste",DRILLDRAWING:"Drill drawing"})[s] ||
-      (/^MID(?:LAYER)?([1-9]|[1-9]\d|1[01]\d|12[0-6])$/.test(s) ? "Inner "+/\d+/.exec(s)[0] : /^MECHANICAL([1-9]|1[0-6])$/.test(s) ? "Mechanical "+/\d+/.exec(s)[0] : n || "Unknown");
+      (/^MID(?:LAYER)?([1-9]|[1-9]\d|1[01]\d|12[0-6])$/.test(s) ? "Inner "+/\d+/.exec(s)[0] : /^MECHANICAL([1-9]|[12]\d|3[0-2])$/.test(s) ? "Mechanical "+/\d+/.exec(s)[0] : n || "Unknown");
   }
   function copper(l) {return l==="Top" || l==="Bottom" || l==="Multi" || /^Inner \d+$/.test(l);}
   function mm(s) {
@@ -742,16 +742,56 @@ globalThis.AtriumPCB = (() => {
       const key="Mechanical "+(id-56),raw=String(p["LAYER"+id+"NAME"]??"").replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
       if(raw&&raw!==key&&raw.toLowerCase()!==key.toLowerCase())out[key]=raw;
     }
+    // Mechanical 17-32 have no V7 slot; the V8 table names them by LAYERID 0x1020000 + k.
+    for(let n=0;p["LAYER_V8_"+n+"NAME"]!=null;n++){
+      const k=Number(p["LAYER_V8_"+n+"LAYERID"])-0x1020000,key="Mechanical "+k;
+      const raw=String(p["LAYER_V8_"+n+"NAME"]).replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
+      if(k>=17&&k<=32&&raw&&raw.toLowerCase()!==key.toLowerCase())out[key]=raw;
+    }
     return out;
+  }
+  // Altium's unions (UNIONINDEX, a track's or an arc's union word) group objects for selection and moving. A free
+  // object, a part or a pour keeps its membership in the editor's unionId (pcb-edit.js), one id per union index.
+  // A footprint primitive has no unionId, so those are counted in the notes. SmartUnions (a union's parametric
+  // settings) are not read.
+  const UNION_NOTE="Objects in Altium unions inside components, which Waffle does not keep as unions";
+  const unionIndex=p=>{const v=String(p?.UNIONINDEX??"").trim();return /^[1-9]\d{0,9}$/.test(v)?Number(v):0;};
+  // Component record fields naming the library a part came from (counted in the notes, not kept).
+  const LIBRARY_LINK=["SOURCEFOOTPRINTLIBRARY","SOURCECOMPONENTLIBRARY","SOURCELIBREFERENCE","SOURCEDESCRIPTION","FOOTPRINTDESCRIPTION",
+    "SOURCECOMPLIBRARYIDENTIFIER"];
+  // Board6 settings Waffle has no place for, named in the import notes. Mechanical layer kinds
+  // (V7 LAYER<57..72>MECHKIND, V8 LAYER_V8_<n>MECHKIND by its LAYERID 0x1020001 + k - 1) and the
+  // MECHPAIR<n>L1/L2 pairs that swap on a flip; the Layer Stack Manager document
+  // (V9_STACKCUSTOMDATA) and the per-layer copper orientation.
+  function unkeptBoardSettings(p,notes){
+    if(!p)return;
+    const kinds=new Map(),pairs=[];
+    for(let id=57;id<=72;id++)if(truth(p["LAYER"+id+"MECHENABLED"])&&p["LAYER"+id+"MECHKIND"])kinds.set(id-56,p["LAYER"+id+"MECHKIND"]);
+    for(let n=0;p["LAYER_V8_"+n+"NAME"]!=null;n++){
+      const k=Number(p["LAYER_V8_"+n+"LAYERID"])-0x1020000;
+      if(k>=1&&k<=32&&truth(p["LAYER_V8_"+n+"MECHENABLED"])&&p["LAYER_V8_"+n+"MECHKIND"]&&!kinds.has(k))kinds.set(k,p["LAYER_V8_"+n+"MECHKIND"]);
+    }
+    const mech=s=>{const m=/^MECHANICAL(\d+)$/i.exec(String(s||"").trim());return m?"Mechanical "+m[1]:null;};
+    for(let n=0;p["MECHPAIR"+n+"L1"]!=null;n++){const a=mech(p["MECHPAIR"+n+"L1"]),b=mech(p["MECHPAIR"+n+"L2"]);if(a&&b)pairs.push(a+" and "+b);}
+    const clean=s=>String(s).replace(/[\x00-\x1f\x7f]/g,"").slice(0,64);
+    if(kinds.size)notes.push("Mechanical layer kinds are not kept: "+[...kinds].sort((a,b)=>a[0]-b[0]).map(([k,v])=>"Mechanical "+k+" "+clean(v)).join(", ")+".");
+    if(pairs.length)notes.push("Mechanical layer pairs are not kept: "+pairs.join(", ")+". Flipping a part in Waffle leaves its mechanical shapes on their layer.");
+    if(p.V9_STACKCUSTOMDATA||Object.keys(p).some(k=>/COPPERORIENTATION$/.test(k)))
+      notes.push("The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores.");
   }
   // Names for the layers this board uses. A name shared by two used layers
   // (Altium allows it) gets its layer number so the layer bar stays unambiguous.
-  function layerNames(doc,library,names){
+  function layerNames(doc,library,names,notes){
     const used=new Set(),take=o=>{if(o?.layer&&Object.hasOwn(names,o.layer))used.add(o.layer);};
     doc.items.forEach(take);for(const def of library){def.footprint?.pads?.forEach(take);def.footprint?.shapes?.forEach(take);}
     const keys=[...used],out={};
     for(const k of keys)out[k]=keys.some(o=>o!==k&&names[o]===names[k])?names[k]+" ("+k+")":names[k];
     if(keys.length)doc.layerNames=out;
+    // A layer that only 3D bodies use is not named here (an Altium copy of an earlier import compares
+    // doc.layerNames), so its name is reported.
+    const bodies=new Set();
+    for(const b of [...doc.items.flatMap(i=>i.bodies3d||[]),...(doc.bodies3d||[])])if(Object.hasOwn(names,b.layer)&&!used.has(b.layer))bodies.add(b.layer);
+    if(bodies.size&&notes)notes.push("Names of layers that hold only 3D bodies are not kept: "+[...bodies].sort().map(k=>k+" "+names[k]).join(", ")+".");
   }
   // The Board6 record keeps the legacy (V7) layer stack as a linked list from
   // the top layer: LAYER<id>NAME/PREV/NEXT/COPTHICK, with the dielectric below
@@ -997,7 +1037,10 @@ globalThis.AtriumPCB = (() => {
     }
     if(geom[2]===2&&Object.hasOwn(keepoutMaskOffset,type))
       obj=keepoutObject(obj,keepoutExtension?binaryKeepoutMask(geom,type,l,report):undefined);
-    return {owner,net,obj,locked:primitiveLocked(geom),mirrored:type===5&&!!geom[35],polygon:type===1||type===4?polygon:noOwner};
+    // Union index (u32) three bytes after the width: at 36 of a track, at 48 of an arc. (At 45 an arc of a
+    // polygon outline keeps its sub-polygon index, u16; a track keeps it at 33.)
+    const union=type===4&&geom.length>=40?v.getUint32(36,true):type===1&&geom.length>=52?v.getUint32(48,true):0;
+    return {owner,net,obj,locked:primitiveLocked(geom),mirrored:type===5&&!!geom[35],polygon:type===1||type===4?polygon:noOwner,union};
   }
   // LettersGeometry is the board's saved tessellation of the characters actually
   // used. A set ends with its Texts6 record indices. Its contours are already
@@ -1196,7 +1239,7 @@ globalThis.AtriumPCB = (() => {
       const mask=/^\d+$/.test(p.KEEPOUTRESTRICTIONS?.trim())?Number(p.KEEPOUTRESTRICTIONS):undefined;
       obj=keepoutObject(obj,mask);
     }
-    return {owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,obj,locked:yes(p.LOCKED),mirrored:type==="text"&&!!obj.mirrored};
+    return {owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,obj,locked:yes(p.LOCKED),mirrored:type==="text"&&!!obj.mirrored,union:unionIndex(p)};
   }
 
   function newPart(params,index) {
@@ -1212,16 +1255,19 @@ globalThis.AtriumPCB = (() => {
   // PrimitiveParameters/Data: a header row per component (ID=Component#<Components6 row>, COUNT=n)
   // followed by its n NAME/VALUE rows; UNICODE__<key> carries the exact text as character codes.
   // Rows without APPURTENANCE are the component's own parameters (datasheet and supplier links
-  // among them). System rows hold vault GUIDs and Footprint rows the library's; neither is kept.
+  // among them). System rows hold vault GUIDs and Footprint rows the library's; neither is kept, and
+  // a component with Footprint rows is counted in the notes.
   // The values go on the placement's own footprint definition, as a schematic symbol keeps its
   // parameters on its definition, so the ECO does not see them as per-placement edits.
-  function componentParameters(rows,placed) {
+  function componentParameters(rows,placed,report) {
     let target=null,left=0;
     const field=(r,key)=>r["UNICODE__"+key]!=null&&/^\d+(,\d+)*$/.test(r["UNICODE__"+key])?String.fromCharCode(...r["UNICODE__"+key].split(",").map(Number)):r[key];
     for(const r of rows){
       if(r.PRIMITIVEID!=null){
         const m=/^Component#(\d+)$/i.exec(r.ID||"");
-        target=m&&r.APPURTENANCE==null?placed[+m[1]]:null;left=Math.max(0,Number(r.COUNT)||0);continue;
+        target=m&&r.APPURTENANCE==null?placed[+m[1]]:null;left=Math.max(0,Number(r.COUNT)||0);
+        if(left&&/^footprint$/i.test(r.APPURTENANCE||""))report("Footprint parameters of components not kept");
+        continue;
       }
       if(!left)continue;left--;
       const name=field(r,"NAME"),value=field(r,"VALUE");
@@ -1320,6 +1366,7 @@ globalThis.AtriumPCB = (() => {
       } else if (body.type === "unsupported") body.modelType = type;
       ((item || doc).bodies3d ||= []).push(body);
       counts[body.type]++;
+      if (unionIndex(p)) counts.union = (counts.union || 0) + 1;
       const mapped = body.type !== "unsupported";
       evidence?.("3D body", sourceRecord, mapped ? "kept" : "approximated", body,
         mapped ? undefined : "Placement and outline retained without an editable model of this type.");
@@ -1411,8 +1458,9 @@ globalThis.AtriumPCB = (() => {
     if (counts.step || counts.extruded) notes.push("Imported 3D bodies (" + counts.extruded + " extruded, " + counts.step + " STEP references).");
     if (counts.missing) notes.push(counts.missing + " STEP body reference(s) need a matching project model.");
     if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
+    if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -1429,6 +1477,8 @@ globalThis.AtriumPCB = (() => {
     const counts=new Map(),notes=[],library=[],parts=new Map(),nets=new Map(),zoneIds=[];
     let ruleRefs,libraryRules;
     const report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
+    // One unionId per source union index, the same on every read of the file (the Altium copy re-reads it).
+    const unionOf=n=>"union:"+(ids?ids.link("union:"+n):"altium-"+n);
     const evidence=fidelity && ((kind,ref,status,target,reason)=>{
       const src={file:name,object:ref};
       if(target)fidelity.track(kind,status,src,target,reason);
@@ -1480,6 +1530,12 @@ globalThis.AtriumPCB = (() => {
       }
       if(sourceRecord)part.item.sourceRecord=sourceRecord;
       if(yes(p.LOCKED))part.item.locked=true;
+      if(!isLib){
+        // Fields of the component record Waffle has no place for, counted in the notes.
+        if(LIBRARY_LINK.some(k=>p[k]))report("Components with Altium library links (source libraries, library reference, descriptions), which Waffle does not keep");
+        if(unionIndex(p))part.item.unionId=unionOf(unionIndex(p));
+        if(p.NAMEAUTOPOSITION!=null||p.COMMENTAUTOPOSITION!=null)report("Components with an Altium designator or comment autoposition, which Waffle does not keep");
+      }
       if(drawing && sourceRecord || preserveText && ascii!=null && !isLib){
         part.showDesignator=!/^(false|0)$/i.test(p.NAMEON||"");
         part.showComment=/^(true|1)$/i.test(p.COMMENTON||"");
@@ -1521,6 +1577,7 @@ globalThis.AtriumPCB = (() => {
       if(part){
         // A footprint's primitives and a part's designator and comment strings have no lock of their own.
         if(row.locked&&!isLib&&locks)report("Locks on primitives inside components not kept");
+        if(row.union&&!isLib&&unions)report(UNION_NOTE);
         if(obj.sourceTextBox && /^\.(?:designator|comment)$/i.test(obj.text))
           obj.sourceTextBox.text=/^\.designator$/i.test(obj.text)?part.item.ref:part.item.value;
         if(obj.role && obj.size>0 && (drawing && part.item.sourceRecord || preserveText && ascii!=null && !isLib)){
@@ -1535,7 +1592,7 @@ globalThis.AtriumPCB = (() => {
         return addToFootprint(part,obj);
       }
       if(!isLib){
-        const item={id:ids?stableId(obj,sourceRecord,row.uid):A.id(),...obj,...(sourceRecord?{sourceRecord}:{}),...(row.locked?{locked:true}:{})};
+        const item={id:ids?stableId(obj,sourceRecord,row.uid):A.id(),...obj,...(sourceRecord?{sourceRecord}:{}),...(row.locked?{locked:true}:{}),...(row.union?{unionId:unionOf(row.union)}:{})};
         doc.items.push(item);produced(item,ref);return item;
       }
     }
@@ -1696,6 +1753,7 @@ globalThis.AtriumPCB = (() => {
       const board=records(get("board"))[0];setBoardGeometry(doc,board,legacyArcPaths);
       if(doc.boardShape&&!legacyArcPaths)doc.sourceArcVersion=1;
       readStack(board);mechNames=mechanicalNames(board);
+      if(!isLib)unkeptBoardSettings(board,notes);
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
@@ -1705,7 +1763,7 @@ globalThis.AtriumPCB = (() => {
       }
       const placed=records(get("components")).map((p,i)=>component(p,i,dataPath("components")+"#"+i));
       if(!isLib&&get("primitiveparameters")?.length){
-        try{componentParameters(records(get("primitiveparameters")),placed);}
+        try{componentParameters(records(get("primitiveparameters")),placed,report);}
         catch(error){notes.push("Component parameters unavailable. "+error.message);}
       }
       // Polygons6: each copper pour becomes a Waffle polygon pour (outline,
@@ -1729,8 +1787,9 @@ globalThis.AtriumPCB = (() => {
         let item=null;
         try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true});}catch{item=null;}
         if(!item){evidence?.("Polygon pour",src,"dropped",null,"Non-copper or invalid polygon.");return;}
-        item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item};zoneIds[i]=item.id;doc.items.push(item);converted++;
+        item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};zoneIds[i]=item.id;doc.items.push(item);converted++;
         produced(item,src);evidence?.("Polygon pour",src,"kept",item);
+        if(truth(p.OPTIMALVOIDROTATION))report("Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep");
         if(item.fillMode==="hatched")hatched++;
         if(/^(true|1)$/i.test(p.REMOVENECKS||""))necks++;
       });
@@ -1842,7 +1901,7 @@ globalThis.AtriumPCB = (() => {
             }
             if(kind==="board cutout"){addBoardCutout(doc,g);boards++;evidence?.("Region",ref,warning?"approximated":"kept",null,warning);continue;}
             const obj=regionItem(kind,r.layer,g,p);
-            const target=put({obj,owner,net,locked:r.locked},null,ref);evidence?.(overlay?"Silkscreen polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
+            const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);evidence?.(overlay?"Silkscreen polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
             if(kind==="polygon cutout")cutouts++;
             else if(kind==="keepout")keepouts++;
             else if(overlay)artwork.regions++;
@@ -1951,7 +2010,7 @@ globalThis.AtriumPCB = (() => {
       renumber(doc,library,keys,new Set(Object.keys(keys).filter(k=>/^PLANE|^Layer /.test(k))));
       if(Object.keys(stack.keys).length)notes.push("Mid layers were renumbered to their stack order: "+Object.entries(stack.keys).map(([a,b])=>a+" → "+b).join(", ")+".");
     }
-    if(!isLib)layerNames(doc,library,mechNames);
+    if(!isLib)layerNames(doc,library,mechNames,notes);
     // An Altium hatch can be stored entirely as source-owned tracks and arcs.
     if(!isLib&&appearance&&globalThis.AtriumPCBPours&&doc.items.some(i=>i.sourcePour!=null)){
       (doc.pcbDrawing||={annotations:{}}).sourceFill=true;
@@ -1979,6 +2038,10 @@ globalThis.AtriumPCB = (() => {
     // source the same way (source-copy.js passes locks: false).
     if(!locks)for(const i of doc.items)delete i.locked;
     else if(!isLib&&doc.items.some(i=>i.locked===true))doc.sourceLockVersion=1;
+    // Unions, the same way: a board with source unions is stamped, so that breaking or changing one later is a
+    // change from the source; an import made before unions were read has neither (source-copy.js passes unions: false).
+    if(!unions){for(const i of doc.items)delete i.unionId;counts.delete(UNION_NOTE);}
+    else if(!isLib&&doc.items.some(i=>i.unionId!=null))doc.sourceUnionVersion=1;
     for(const [label,n] of counts)notes.push(label+" ("+n+").");
     notes.push((doc.bodyModelVersion ? "PCB import includes 3D bodies. " : "PCB import projects 2D geometry. ") + "Layer-specific pad stacks, pours and manufacturing settings require review in the source design.");
     doc.notes=notes.slice();
