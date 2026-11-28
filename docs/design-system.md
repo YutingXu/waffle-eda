@@ -79,10 +79,12 @@ appended to the body at a high z-index: whatever is drawn over its owner then co
 cut to the part of its owner that can be seen. Its own z-index only orders it among its owner's
 neighbours. The layer can outlive the owner (a menu in a body portal closes, a row is replaced), so a
 decoration that must go with its owner says so (`AtriumLayer.watch(node, owner, leave)`, or `attach`
-with `{leave}`): `leave` runs as soon as the owner leaves the document, not on a later pointer event.
-A pointer drag ends when its capture ends (`pointerup`, `pointercancel` or `lostpointercapture`); one
-that keeps state outside its handle also listens on the document, where a removed handle's lost
-capture arrives.
+with `{leave}`): `leave` runs as soon as the owner leaves the document or is hidden (a closed
+`<details>`, dialog or popover, `hidden`, `display: none`), not on a later pointer event.
+A pointer drag ends when its capture ends (`pointerup`, `pointercancel` or `lostpointercapture`), even
+when its handle is removed mid-drag: every handle drags through `AtriumPointerDrag.follow`
+(`ui/pointer-drag.js`), and the few canvas tools that capture the pointer themselves are listed in
+`layer_lint.py` with the code that ends them.
 
 Numbers above 9 are not layers. `tests/maintenance/layer_lint.py` (run by `css-tokens.py`) rejects
 them, keeps `--z-top` and `--z-alert` to the surfaces named above, and requires every resize handle to

@@ -183,6 +183,36 @@ async function compareRelease(browser) {
     await collect();
     assert.deepEqual(await leftOver(edge.x, edge.y), {shown:0, hit:false}, "the closed menu's thumb leaves with it: not shown, not under the resting pointer");
     assert.equal(await page.evaluate(() => globalThis.__releaseMenu.deref() === undefined), true, "the closed menu is not kept by its thumb");
+    // An app bar menu is a <details>: Escape closes it and hides its list, which stays in the document.
+    // Its thumb (in the app bar's layer) goes as the list is hidden, again with no pointer move.
+    const editMenu = await page.evaluate(() => {
+      const s = [...document.querySelectorAll(".appbar .work-menu > summary")].find(s => s.textContent.trim() === "Edit").getBoundingClientRect();
+      return {x:s.left + s.width / 2, y:s.top + s.height / 2};
+    });
+    await page.mouse.click(editMenu.x, editMenu.y);
+    await page.waitForFunction(() => { const m = document.querySelector(".appbar .work-menu[open] > .menu-items"); return !!m && m.scrollHeight > m.clientHeight + 1; });
+    const listEdge = await page.evaluate(() => { const r = document.querySelector(".appbar .work-menu[open] > .menu-items").getBoundingClientRect(); return {x:r.right - 4, y:r.top + r.height / 2}; });
+    await page.mouse.move(listEdge.x - 60, listEdge.y, {steps:3});
+    await page.mouse.move(listEdge.x, listEdge.y, {steps:3});
+    await page.waitForFunction(() => !!document.querySelector(".ui-scroll-thumb[data-hot][data-shown]"));
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".appbar .work-menu[open]"));
+    await settle();
+    assert.deepEqual(await leftOver(listEdge.x, listEdge.y), {shown:0, hit:false}, "a closed app bar menu's thumb goes as its list hides: not shown, not under the resting pointer");
+    // A scroller hidden outright (hidden, display: none) loses its thumb the same way.
+    await page.evaluate(() => {
+      const s = Object.assign(document.createElement("div"), {id:"release-hidden"});
+      s.style.cssText = "position:fixed;left:200px;top:60px;width:300px;height:200px;overflow:auto;z-index:5";
+      s.append(Object.assign(document.createElement("div"), {style:"height:2000px"}));
+      document.body.append(s);
+    });
+    await page.mouse.move(350, 150, {steps:3});
+    await page.mouse.move(497, 150, {steps:3});
+    await page.waitForFunction(() => !!document.querySelector(".ui-scroll-thumb[data-hot][data-shown]"));
+    await page.evaluate(() => { document.getElementById("release-hidden").hidden = true; });
+    await settle();
+    assert.deepEqual(await leftOver(497, 150), {shown:0, hit:false}, "a hidden scroller's thumb goes as it hides");
+    await page.evaluate(() => document.getElementById("release-hidden").remove());
     await page.setViewportSize({width:1280, height:860});
 
     // A thumb held in the Change table when Escape closes it, released only afterwards.

@@ -382,10 +382,9 @@ globalThis.AtriumMessages = (() => {
     tbody.ondblclick = e => {const tr = e.target.closest("tr[data-no]"); if (tr) {choose(Number(tr.dataset.no)); locate(selectedMessage());}};
     panel.addEventListener("keydown", keys);
     grip.onpointerdown = e => {
-      e.preventDefault(); grip.setPointerCapture(e.pointerId);
+      e.preventDefault();
       const start = e.clientY, height = panel.getBoundingClientRect().height;
-      grip.onpointermove = m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px";};
-      grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = () => {grip.onpointermove = grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = null;};
+      globalThis.AtriumPointerDrag.follow(grip, e, {move: m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px";}});
     };
     document.body.append(panel);
   }
@@ -425,7 +424,7 @@ globalThis.AtriumMessages = (() => {
   function columnDrag(e) {
     const g = e.target.closest?.(".msg-col-grip"); if (!g || e.button !== 0) return;
     const t = resizeTarget(g.dataset.col); if (!t) return;
-    e.preventDefault(); e.stopPropagation(); try {g.setPointerCapture(e.pointerId);} catch {}
+    e.preventDefault(); e.stopPropagation();
     const {widths} = columnState(), start = widths[t.key], x0 = e.clientX, room = () => ui.grid.clientWidth - MIN_TEXT;
     let frame = 0, x = x0;
     const apply = () => {
@@ -434,11 +433,10 @@ globalThis.AtriumMessages = (() => {
       widths[t.key] = Math.round(Math.max(MIN_COL, Math.min(start + t.sign * (x - x0), Math.max(MIN_COL, room() - others))));
       ui.cols[t.key].style.width = widths[t.key] + "px";
     };
-    const move = m => {x = m.clientX; if (!frame) frame = requestAnimationFrame(apply);};
+    g.classList.add("is-dragging");
     // It ends with its capture (released, cancelled or taken), never on a later hover.
-    const ends = ["pointerup", "pointercancel", "lostpointercapture"];
-    const up = () => {if (frame) cancelAnimationFrame(frame); apply(); g.classList.remove("is-dragging"); g.removeEventListener("pointermove", move); for (const t of ends) g.removeEventListener(t, up); saveColumns(); fit();};
-    g.classList.add("is-dragging"); g.addEventListener("pointermove", move); for (const t of ends) g.addEventListener(t, up);
+    globalThis.AtriumPointerDrag.follow(g, e, {move: m => {x = m.clientX; if (!frame) frame = requestAnimationFrame(apply);},
+      end: () => {if (frame) cancelAnimationFrame(frame); apply(); g.classList.remove("is-dragging"); saveColumns(); fit();}});
   }
   // Double-click a divider: the column fits its header and the rows in view.
   function autoFit(key) {

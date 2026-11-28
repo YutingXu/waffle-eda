@@ -179,22 +179,13 @@ globalThis.AtriumOverlayScroll = (() => {
     const track = (v ? r.height : r.width) - 2 * INSET, size = v ? t.offsetHeight : t.offsetWidth;
     const range = v ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth;
     drag?.end();
-    const id = e.pointerId, from = v ? e.clientY : e.clientX, start = v ? el.scrollTop : el.scrollLeft, ratio = range / Math.max(1, track - size);
-    const move = ev => { if (ev.pointerId === id) el[v ? "scrollTop" : "scrollLeft"] = start + ((v ? ev.clientY : ev.clientX) - from) * ratio; };
-    // The drag ends however its capture ends: a release, a cancel or the capture lost. A thumb removed
-    // mid-drag (Escape closed its dialog) gets none of them: Chromium sends the loss to the document and
-    // the release to whatever is under the pointer. So the document listens, and drop() ends it at once.
-    const ends = ["pointerup", "pointercancel", "lostpointercapture"];
-    const stop = ev => { if (ev.pointerId === id) end(); };
-    const end = () => {
-      if (drag !== state) return;
-      t.removeEventListener("pointermove", move); for (const type of ends) doc.removeEventListener(type, stop, true);
-      drag = null;
-      if (el.isConnected) schedule(el);
-    };
-    const state = drag = {el, thumb:t, end};
-    t.addEventListener("pointermove", move); for (const type of ends) doc.addEventListener(type, stop, true);
-    t.setPointerCapture?.(id);
+    const from = v ? e.clientY : e.clientX, start = v ? el.scrollTop : el.scrollLeft, ratio = range / Math.max(1, track - size);
+    // The drag ends however its capture ends (ui/pointer-drag.js), and drop() ends it at once when its
+    // scroller leaves or hides: a thumb removed mid-drag (Escape closed its dialog) hears no release.
+    const state = drag = {el, thumb:t, end:null};
+    state.end = globalThis.AtriumPointerDrag.follow(t, e, {
+      move: ev => { el[v ? "scrollTop" : "scrollLeft"] = start + ((v ? ev.clientY : ev.clientX) - from) * ratio; },
+      end: () => { if (drag !== state) return; drag = null; if (el.isConnected) schedule(el); }});
     schedule(el);
   }
   doc.addEventListener("scroll", scrolled, {capture:true, passive:true});

@@ -152,9 +152,9 @@ globalThis.AtriumTableEditor=(()=>{
         const col=state.columns[c],h=el("div",col.title||T.letters(c));h.className="table-col";h.setAttribute("role","columnheader");
         h.style.cssText="left:"+l.x[c]*px+"px;top:"+headerTop+"px;width:"+(l.x[c+1]-l.x[c])*px+"px;height:"+head+"px";
         const grip=el("span");grip.className="table-resize";grip.title="Resize "+col.title;grip.onpointerdown=e=>{
-          e.preventDefault();const start=e.clientX,initial=l.x[c+1]-l.x[c];grip.setPointerCapture(e.pointerId);
-          grip.onpointerup=end=>{const size=Math.round(Math.max(4,Math.min(150,initial+(end.clientX-start)/px))*1e6);
-            apply("Resize table column",{...state,columns:state.columns.map(v=>v.id===col.id?{...v,widthNm:size}:v)});};
+          e.preventDefault();const start=e.clientX,initial=l.x[c+1]-l.x[c];
+          globalThis.AtriumPointerDrag.follow(grip,e,{end:end=>{if(end?.type!=="pointerup"||!grip.isConnected)return;const size=Math.round(Math.max(4,Math.min(150,initial+(end.clientX-start)/px))*1e6);
+            apply("Resize table column",{...state,columns:state.columns.map(v=>v.id===col.id?{...v,widthNm:size}:v)});}});
         };h.append(grip);headings.append(h);
       }
       const touched=new Set();
