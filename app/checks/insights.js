@@ -40,6 +40,7 @@ globalThis.AtriumInsights = (() => {
   const SENSITIVITY = Object.freeze({low: "low", normal: "normal", high: "high"});
   const now = () => G.performance?.now?.() ?? Date.now();
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
+  const order = (a, b) => (a.severity === b.severity ? 0 : a.severity === "advice" ? -1 : 1) || a.at[1] - b.at[1] || a.at[0] - b.at[0];
   // i18n (docs/translating.md): headless (MCP, tests) keeps English through the stub.
   // ")" is ")" after a placeholder: scripts/i18n-extract.py ends a define() table at the first "})".
   const I18N = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
@@ -474,7 +475,7 @@ globalThis.AtriumInsights = (() => {
       for (const v of st.cache.values()) out.push(...v);
       // De-duplicate by key (two checks never share a key; one check may find the same object twice).
       const seen = new Set();
-      return out.filter(x => !seen.has(x.key) && seen.add(x.key)).sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "advice" ? -1 : 1) || a.at[1] - b.at[1] || a.at[0] - b.at[0]);
+      return out.filter(x => !seen.has(x.key) && seen.add(x.key)).sort(order);
     }
     return {update, list, reset(docId) { if (docId == null) docs.clear(); else docs.delete(docId); }, state: docId => docs.get(docId) || null, notes: docId => docs.get(docId)?.notes || []};
   }
@@ -531,7 +532,7 @@ globalThis.AtriumInsights = (() => {
     return rows;
   }
 
-  return Object.freeze({STORE_VERSION, register, checks, check: id => CHECKS.get(id) || null, settingsFor, enabledChecks, keyOf, store, dismiss, mute, restore, isDismissed, dismissedCount,
+  return Object.freeze({STORE_VERSION, register, checks, check: id => CHECKS.get(id) || null, settingsFor, enabledChecks, keyOf, store, dismiss, mute, restore, isDismissed, dismissedCount, order,
     visible, context, engine, analyze, headless, messages, plainInsight, netsOf, itemBox,
     geometry: Object.freeze({dist, segDist, segSeg, inside, union, grow, overlaps, inBox, grid, hash}), nets: Object.freeze({isGround, isPower, fastName, POWER, GROUND})});
 })();

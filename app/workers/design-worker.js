@@ -16,6 +16,7 @@
     documentIndex:id=>documents.get(id)?.index,
     documentVersions(doc,p=project){return p===project ? byDocument.get(doc)?.version : null;},
     itemPositions:doc=>byDocument.get(doc)?.positions,
+    changed:(doc,since,limit)=>store.recordedChanges(doc,since,limit),
     recordedChanges(doc,since,limit=2000){
       const entry=byDocument.get(doc),seq=generation;
       if (!entry || since==null || since<entry.floor || since>seq) return {seq,ids:null,items:null};
@@ -181,6 +182,11 @@
       if (operation==="schematic-navigator") load("editor/navigator-panel.js");
       else if (operation==="schematic-nets") load("editor/nets-panel.js");
       else if (operation==="schematic-connections") load("schematic/sheet-connections.js");
+      else if (operation==="schematic-insights") {
+        load("editor/i18n-core.js","core/geometry.js","pcb/pcb-appearance.js","pcb/land-contours.js","core/signals.js",
+          "checks/net-intent.js","checks/net-intent-index.js","checks/erc.js","library/placeholder-parts.js",
+          "checks/insights.js","checks/insights-sch.js","checks/insights-intent.js");
+      }
       else if (operation==="schematic-live") {
         load("schematic/schematic-wire.js");
         if (args.check) {

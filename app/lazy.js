@@ -425,7 +425,7 @@ globalThis.AtriumLazy = (() => {
   register("AtriumImpedanceChecks", {scripts: ["analysis/impedance-checks.js"], deps: ["AtriumSI"]}); // impedance window, neck-down, reference
   // Design Insights; prefetched when idle (below).
   register("AtriumInsights", {scripts: ["checks/insights.js", "checks/insights-pcb.js", "checks/insights-sch.js", "checks/insights-intent.js"], deps: ["AtriumGeometry", "AtriumLandContours", "AtriumNetIntent"]});
-  register("AtriumInsightsUI", {scripts: ["checks/insights-ui.js"], css: ["checks/insights.css"], deps: ["AtriumInsights", "AtriumChecks"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
+  register("AtriumInsightsUI", {scripts: ["checks/insights-ui.js"], css: ["checks/insights.css"], deps: ["AtriumInsights", "AtriumChecks", "AtriumDesignWorker"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
   register("AtriumRelated", {scripts: ["library/related-parts.js"], css: ["library/related-parts.css"], deps: []}, ["related-components"]);
   register("AtriumFieldSolver", {scripts: ["analysis/field-solver.js"], deps: ["AtriumWorkerPool", "AtriumImpedance"]});
   register("AtriumStress", {scripts: ["analysis/stress.js"], css: ["ui/analysis-panels.css", "analysis/stress.css"], deps: ["AtriumNetIntent", "AtriumVariants", "AtriumUIKit", "AtriumElectricalMaterial"]}, ["component-stress"]);

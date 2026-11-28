@@ -89,7 +89,8 @@ async function workerTopology() {
   H.compileCached = (...args) => { builds++; return compile(...args); };
   N.summary = (...args) => { summaries++; return summary(...args); };
   try {
-    const context = {project, generation:1, progress:row => {wire = row.hierarchy;}};
+    const context = {project, generation:1, progress:row => {wire = row.hierarchy;},
+      store:{documentIndex:id => project.documents.findIndex(doc => doc.id === id)}};
     const reply = await worker.run("schematic-live", {check:true, calculationSnapshot:null}, context);
     assert.ok(wire, "one check sends its hierarchy before finishing checks");
     assert.equal(reply.hierarchy, null);

@@ -2100,6 +2100,7 @@
   "insights.ui.dismiss_all": "Dismiss all of this kind",
   "insights.ui.dismissed": "Insight dismissed for this project. Undo brings it back.",
   "insights.ui.fix_done": "{label}. Undo reverts it in one step.",
+  "insights.ui.fix_stale": "The design changed. Check the insight again.",
   "insights.ui.hidden": "Design Insights markers hidden. Tools › List Design Insights still lists them.",
   "insights.ui.learn": "Learn more",
   "insights.ui.learn_less": "Less",

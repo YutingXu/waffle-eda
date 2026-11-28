@@ -1,6 +1,8 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const path = require("node:path");
 
 // Observe the native Worker transport without substituting either endpoint.
 // Match replies to the Worker instance as well as the request ID.
@@ -25,7 +27,7 @@ function installProbe() {
           job.replies.push({type, error:reply.error ?? null, at:performance.now()});
         });
       }
-      const job = {id, operation, generation:packet.generation,
+      const job = {id, operation, generation:packet.generation, documentId:packet.args?.docId,
         phase, at:performance.now(), replies:[]};
       requests.set(id, job);
       jobs.push(job);
@@ -40,9 +42,25 @@ function installProbe() {
   window.waffleWorkerProbe = {
     begin(name) { phase = name; performance.mark("waffle.start.worker-" + name); },
     end(name) { performance.mark("waffle.end.worker-" + name); phase = null; },
-    hit(name) { if (phase) renderer.push({phase, name}); },
+    hit(name, projectId) {
+      if (projectId ? window.AtriumNavHost?.project()?.id === projectId : phase) renderer.push({phase, name, projectId});
+    },
     jobs, inputs, renderer
   };
+}
+
+// Record private bulk functions throughout a project lifetime, including idle
+// work outside marked input windows. These breakpoints bind when lazy scripts load.
+async function rendererSourceProbes(cdp, file, names, projectId) {
+  const lines = (await fs.readFile(path.resolve(__dirname, "../../../app", file), "utf8")).split("\n");
+  const urlRegex = "/" + file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$";
+  await cdp.send("Debugger.enable");
+  for (const name of names) {
+    const line = lines.findIndex(source => source.trimStart().startsWith("function " + name + "("));
+    assert.ok(line >= 0, "Missing renderer source probe " + name);
+    await cdp.send("Debugger.setBreakpointByUrl", {urlRegex, lineNumber:line + 1,
+      condition:`(globalThis.waffleWorkerProbe.hit(${JSON.stringify(name)}, ${JSON.stringify(projectId)}), false)`});
+  }
 }
 
 // Breakpoints are armed only in Chromium's page target. The same source can
@@ -89,4 +107,4 @@ async function observed(page, name, {operations, input}, action) {
   }
 }
 
-module.exports = {installProbe, rendererProbes, observed};
+module.exports = {installProbe, rendererProbes, rendererSourceProbes, observed};

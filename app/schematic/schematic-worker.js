@@ -8,7 +8,8 @@ globalThis.AtriumSchematicWorker = (() => {
     if (state?.generation !== generation || !state) {
       const library = project.library;
       state = {generation, library, defs:state?.library === library ? state.defs : new Map(library.map(def => [def.id, def])),
-        erc:state?.erc ?? new WeakMap(), topology:new Map(), wire:new WeakMap(), navigator:state?.navigator ?? new Map(), netRows:new Map()};
+        erc:state?.erc ?? new WeakMap(), topology:new Map(), wire:new WeakMap(), navigator:state?.navigator ?? new Map(), netRows:new Map(),
+        insights:state?.insights};
       projectCaches.set(project, state);
     }
     return state;
@@ -16,12 +17,7 @@ globalThis.AtriumSchematicWorker = (() => {
   function checkCancelled(signal) {
     if (signal?.aborted) throw Object.assign(Error("The schematic request was superseded."), {name:"AbortError"});
   }
-  async function check(project, state, topology, args, signal) {
-    const store = G.AtriumUndoStore;
-    const v0 = project.documents[0] && store?.documentVersions?.(project.documents[0], project);
-    const stamp = v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null;
-    const it = G.AtriumERC.steps(project, {cache:state.erc, defs:state.defs, stamp, calculationSnapshot:args.calculationSnapshot,
-      compileHierarchy: options => topology(options.scope)});
+  async function drain(it, signal) {
     let until = performance.now() + 8;
     for (;;) {
       checkCancelled(signal);
@@ -33,6 +29,39 @@ globalThis.AtriumSchematicWorker = (() => {
       }
     }
   }
+  function check(project, state, topology, args, signal) {
+    const store = G.AtriumUndoStore;
+    const v0 = project.documents[0] && store?.documentVersions?.(project.documents[0], project);
+    const stamp = v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null;
+    return drain(G.AtriumERC.steps(project, {cache:state.erc, defs:state.defs, stamp, calculationSnapshot:args.calculationSnapshot,
+      compileHierarchy: options => topology(options.scope)}), signal);
+  }
+  async function insights(args, {project, store, signal}, state) {
+    const doc = project.documents[store.documentIndex(args.docId)];
+    if (doc?.kind !== "schematic") throw Error("The schematic is no longer loaded.");
+    const I = G.AtriumI18n;
+    if (args.locale !== I.locale()) {
+      if (args.catalogue) I.add(args.locale, args.catalogue);
+      await I.setLocale(args.locale);
+      checkCancelled(signal);
+      G.AtriumInsightsSch.install();
+      G.AtriumInsightsIntent.install();
+    }
+    const engine = state.insights ??= G.AtriumInsights.engine(), since = engine.state(doc.id)?.at;
+    const changed = store.recordedChanges(doc, since);
+    const version = store.documentVersions(doc, project);
+    const boards = project.documents.filter(d => d.kind === "pcb").map(d => [d.id, store.documentVersions(d, project)?.items]);
+    const outer = JSON.stringify([version.outer, version.project, version.library, boards, args.locale]);
+    const result = await drain(engine.update(project, doc, state.defs, {...changed, from:since, to:changed.seq}, {
+      ...args.options, prefs:false, outer,
+      sheetChanged: d => {
+        const change = store.recordedChanges(d, since);
+        return !change.ids || change.ids.size > 0;
+      }
+    }), signal);
+    return {...result, insights:result.insights.map(({fix, ...row}) =>
+      fix?.command ? {...row, fix:{label:fix.label, command:fix.command}} : row)};
+  }
   async function run(operation, args, context) {
     const {project, signal} = context;
     const H = G.AtriumHierarchy, W = G.AtriumSchematicWire, state = stateFor(context);
@@ -41,6 +70,7 @@ globalThis.AtriumSchematicWorker = (() => {
       return state.topology.get(scope);
     };
     checkCancelled(signal);
+    if (operation === "schematic-insights") return insights(args, context, state);
     if (operation === "schematic-navigator") {
       const compiled = args.schematicsReady === false ? null : topology();
       return G.AtriumNavigatorPanel.workerView(project, state.defs, compiled, args, state.navigator, state.generation);

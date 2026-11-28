@@ -541,7 +541,8 @@ globalThis.AtriumChecks = (() => {
         if (!task.it) {
           const store = U();
           if (store?.unrecorded?.()) {
-            if (c.unrecorded === "sync" && phase === "idle") { store.sync?.(); queue(c, d, "idle", o); return; }
+            const unrecorded = typeof c.unrecorded === "function" ? c.unrecorded(d) : c.unrecorded;
+            if (unrecorded === "sync" && phase === "idle") { store.sync?.(); queue(c, d, "idle", o); return; }
             if (phase !== "idle") { queue(c, d, "idle", o); return; }
           }
         }

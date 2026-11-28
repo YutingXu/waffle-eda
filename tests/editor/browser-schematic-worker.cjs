@@ -8,7 +8,7 @@ const {parseArgs} = require("node:util");
 const {startTrace, summarizeFile} = require("../../scripts/ci/interaction_trace.cjs");
 const serveApp = require("../support/browser-app-server.cjs");
 const {profile} = require("../fixtures/notebook-labs.cjs");
-const {installProbe, rendererProbes, observed} = require("./support/worker-probe.cjs");
+const {installProbe, rendererProbes, rendererSourceProbes, observed} = require("./support/worker-probe.cjs");
 const {git} = require("./support/result-search.cjs");
 
 const queryEngine = [
@@ -22,13 +22,35 @@ const findEngine = [
 ];
 
 async function search(page, cdp) {
+  const intentProject = "worker-intent-project";
+  await rendererSourceProbes(cdp, "checks/net-intent-index.js", ["sheetFacts", "findRegulators"], intentProject);
   await page.addScriptTag({path:path.resolve(__dirname, "../schematic/sch-bench-project.js")});
-  const {refs, revision, stats} = await page.evaluate(async () => {
+  const {refs, revision, stats, intentDoc, jobsBeforeOpen} = await page.evaluate(async intentProject => {
     const h = AtriumNavHost;
-    await AtriumLazy.need("AtriumSchObjects");
+    await AtriumLazy.need(["AtriumSchObjects", "AtriumInsightsUI"]);
     const {project, stats} = makeAtriumSchBenchProject({sheets:30, cells:80});
+    project.id = intentProject;
     project.documents = project.documents.filter(doc => doc.kind === "schematic");
     project.parameters = {WorkerTolerance:"10 mm"};
+    const sheet = project.documents[0];
+    const originalItems = sheet.items.length;
+    const place = (ref, label, category, x, terms, parameters) => {
+      const id = "worker-intent-" + label, def = {id, name:label, category, prefix:"U", symbol:{
+        pins:terms.map(([name], i) => ({number:String(i + 1), name, x:0, y:i * 5, electrical:4})), shapes:[]
+      }};
+      const part = {id:id + "-part", kind:"part", ref, def:id, x, y:-80, angle:0, parameters};
+      project.library.push(def);
+      sheet.items.push(part);
+      Atrium.pins(part, def, "schematic").forEach((pin, i) => {
+        sheet.items.push({kind:"netlabel", id:id + "-net-" + pin.number,
+          text:terms[i][1], x:pin.at[0], y:pin.at[1]});
+      });
+    };
+    place("U90999", "regulator", "Voltage regulator", 0,
+      [["VIN","INTENT_INPUT"], ["VOUT","INTENT_HEATER"], ["GND","GND"]], {Vout:"48 V"});
+    place("U91000", "load", "IC", 20, [["VDD_1V8","INTENT_HEATER"]], {});
+    stats.items += sheet.items.length - originalItems;
+    const jobsBeforeOpen = waffleWorkerProbe.jobs.length;
     await h.replaceProject(project, {force:true});
     globalThis.AtriumStartPage?.close();
     const refs = project.documents.at(-1).items.filter(item => item.kind === "part").slice(-4)
@@ -37,8 +59,8 @@ async function search(page, cdp) {
     await (await AtriumLazy.need("AtriumQueryUI")).open();
     // Keep the independent headless API loaded as a tripwire for a UI fallback.
     await AtriumLazy.need(["AtriumQueryService", "AtriumFindReplace"]);
-    return {refs, revision:h.revision(), stats};
-  });
+    return {refs, revision:h.revision(), stats, intentDoc:sheet.id, jobsBeforeOpen};
+  }, intentProject);
   const query = page.locator(".intel-query-source");
   await query.waitFor();
   await rendererProbes(cdp, [...queryEngine, ...findEngine]);
@@ -84,7 +106,55 @@ async function search(page, cdp) {
     sameProjection(proof, "find-search");
     assert.equal(await page.evaluate(() => AtriumNavHost.revision()), revision);
   }
+  await find.press("Escape");
+  await verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen});
   console.log("Query and Find fixture:", stats.items, "schematic objects");
+}
+
+async function verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen}) {
+  const prior = /U91000 pin VDD_1V8 .*INTENT_HEATER.*48 V from Vout on U90999/;
+  const fresh = /U90999 pin VOUT supplies 48 V from Vout on U90999, but 1V8 is named for 1\.8 V/;
+  async function hint(part, pattern) {
+    const ready = await page.waitForFunction(({part, source, doc}) => AtriumInsightsUI.current().some(row =>
+      row.check === "railPinMismatch" && row.doc === doc && row.objects.includes(part) && new RegExp(source).test(row.message)),
+      {part, source:pattern.source, doc:intentDoc});
+    await ready.dispose();
+  }
+  const opened = await page.waitForFunction(({from, intentProject, intentDoc}) => {
+    const calls = waffleWorkerProbe.renderer.filter(call => call.projectId === intentProject);
+    if (calls.length || waffleWorkerProbe.jobs.slice(from).some(job =>
+      job.operation === "schematic-insights" && job.documentId === intentDoc &&
+      job.replies.some(reply => reply.type === "result" && !reply.error))) return {calls};
+  }, {from:jobsBeforeOpen, intentProject, intentDoc});
+  try {assert.deepEqual((await opened.jsonValue()).calls, [], "Opening the project ran the bulk intent index in the editor");}
+  finally {await opened.dispose();}
+  await hint("worker-intent-load-part", prior);
+  await page.evaluate(() => AtriumNavHost.act("insights-panel"));
+  const messages = page.locator(".msg-panel");
+  await messages.locator("input[type=search]").fill("48 V from Vout");
+  await messages.locator(".msg-col-text").filter({hasText:prior}).waitFor();
+
+  await page.evaluate(() => AtriumNavHost.act("find-replace"));
+  const dialog = page.locator("dialog.fr-dialog[open]");
+  await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
+  await dialog.locator(".fr-find").fill("INTENT_HEATER");
+  await dialog.locator(".fr-replace").fill("1V8");
+  await dialog.locator(".fr-hit").nth(1).waitFor();
+  await observed(page, "net-intent-rename", {operations:["find-replace", "schematic-insights"], input:"click"}, async () => {
+    await dialog.getByRole("button", {name:"Replace All", exact:true}).click();
+    await hint("worker-intent-regulator-part", fresh);
+    await dialog.locator(".fr-find").press("Escape");
+    await messages.locator(".msg-col-text").filter({hasText:fresh}).waitFor();
+    const names = await page.evaluate(doc => ["worker-intent-regulator-net-2", "worker-intent-load-net-1"]
+      .map(id => AtriumNavHost.docById(doc).items.find(item => item.id === id)?.text), intentDoc);
+    assert.deepEqual(names, ["1V8", "1V8"], "The labels on both real terminals were updated");
+    assert.equal(await messages.locator(".msg-col-text").filter({hasText:prior}).count(), 0,
+      "The previous load warning disappears when the new rail name reveals the regulator fault");
+  });
+  await page.waitForFunction(() => !AtriumInsightsUI.running());
+  const renderer = await page.evaluate(id => waffleWorkerProbe.renderer.filter(call => call.projectId === id), intentProject);
+  assert.deepEqual(renderer, [], "The project-open and net-edit Insights passes never ran the bulk intent index in the editor");
+  console.log("Net intent shows the regulator evidence and replaces the old warning after a net edit");
 }
 
 async function fanoutProject(page) {
