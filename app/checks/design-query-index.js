@@ -364,7 +364,8 @@ globalThis.AtriumDesignQueryIndex = (() => {
       }
       return value;
     }
-    const publicRow=row=>plan.projectRow(row,o.fields);
+    let projector;
+    const publicRow=row=>(projector ??= plan.projector(o.fields))(row);
     function finish(hits,rows,absent,missing) {
       const bad=access();
       if(bad)return bad;
@@ -428,6 +429,8 @@ globalThis.AtriumDesignQueryIndex = (() => {
     }
     const hits=new Set(),misses=new Set(),reasons=new Map(),rows=[];
     let pending=[],published=false,slice=now()+6,scanned=0;
+    const exhausted=()=>access() || ({...issue("budget","The query work budget was reached.",plan.source),
+      count:hits.size,rows,checked,unknown});
     function publish(complete) {
       if(!o.onPage || !pending.length && !complete)return;
       o.onPage({rows:pending,count:hits.size,complete,snapshotId:o.revision});pending=[];published=true;
@@ -443,14 +446,14 @@ globalThis.AtriumDesignQueryIndex = (() => {
     for(const row of source || []) {
       if((++scanned & 63)===0 && (o.signal?.aborted || now()>=slice)) {
         const bad=access();if(bad)return bad;
-        if(now()>budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
+        if(now()>budget.deadline)return exhausted();
         publish(false);await (o.yieldTask || yieldTask)();
         const interrupted=access();if(interrupted)return interrupted;
         slice=now()+6;
       }
       if(!plan.rowAllowed(row))continue;
       const value=assess(row);
-      if(budget.remaining<0)return issue("budget","The query work budget was reached.",plan.source);
+      if(budget.remaining<0)return exhausted();
       if(typeof value!=="boolean") {
         const key=idOf(row);
         unknown++;if(cache)misses.add(key);
@@ -464,12 +467,12 @@ globalThis.AtriumDesignQueryIndex = (() => {
       }
       if(o.onPage && !published && rows.length===firstPage) {
         const bad=access();if(bad)return bad;
-        if(now()>budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
+        if(now()>budget.deadline)return exhausted();
         publish(false);
         const interrupted=access();if(interrupted)return interrupted;
       }
     }
-    if(budget.remaining<0 || now()>budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
+    if(budget.remaining<0 || now()>budget.deadline)return exhausted();
     const result=finish(hits,rows,unknown,firstMissing);
     if(result.complete || result.diagnostic?.code==="measurement")remember(hits,misses,index.owner ? [...hits] : null,reasons);
     if(result.complete)publish(true);
@@ -529,6 +532,6 @@ globalThis.AtriumDesignQueryIndex = (() => {
     }
     return result;
   }
-  return Object.freeze({run,runDocument,documentIndex,localProjectionCurrent,count,countSnapshot,order,idOf,
+  return Object.freeze({run,runDocument,documentIndex,localProjectionCurrent,count,countSnapshot,order,idOf,yieldTask,
     terminalId:G.AtriumDesignQueryContext.terminalId});
 })();

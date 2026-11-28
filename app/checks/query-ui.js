@@ -11,7 +11,7 @@ globalThis.AtriumQueryUI = (() => {
   const COLUMNS = ["designator", "name", "text", "value", "layer", "net.name"];
   const EXAMPLES = ["resistor where value < 1 kΩ", "track where width < 0.2 mm", "capacitor where value >= 100 nF"];
   const KEYWORDS = ["where", "and", "or", "not", "in net", "in class", "in component", "on layer", "near"];
-  let panel, tabs, tab = "search", input, list, completion, scopeControl, editor, results, scope = "project";
+  let panel, tabs, tab = "search", input, list, completion, scopeControl, actions, selectButton, saveButton, editor, results, scope = "project";
   let state = {kind:"empty"}, rows = [], paintedRows = [], cursor = null, active = -1, saved = null, request, scopedInstance, openTicket=0;
   let searchFrame = 0, renderFrame = 0, paintedRequest, hydration, subscriptions = [];
   const need = async () => G.AtriumQueryService ?? L.need("AtriumQueryService");
@@ -38,7 +38,7 @@ globalThis.AtriumQueryUI = (() => {
   async function complete() {
     const version = ++complete.version;
     const next = await suggestions();
-    if (version !== complete.version) return;
+    if (version !== complete.version || !offer && !next) return;
     offer = next; chosen = 0; paintCompletion();
   }
   complete.version = 0;
@@ -70,10 +70,13 @@ globalThis.AtriumQueryUI = (() => {
   // ------------------------------------------------------------------ search
   function documentName(id) { return host().project().documents.find(d => d.id === id)?.name ?? "Missing document"; }
   function clearMatches() { rows = []; cursor = null; active = -1; }
-  function cancelQuery() {
-    if (searchFrame) { cancelAnimationFrame(searchFrame); searchFrame = 0; }
+  function cancelActiveSearch() {
     if (renderFrame) { cancelAnimationFrame(renderFrame); renderFrame = 0; }
     request?.abort(); request = undefined;
+  }
+  function cancelQuery() {
+    if (searchFrame) { cancelAnimationFrame(searchFrame); searchFrame = 0; }
+    cancelActiveSearch();
   }
   function cancelHydration() { hydration?.controller.abort(); hydration = undefined; }
   function stopSearch() { cancelQuery(); cancelHydration(); }
@@ -88,15 +91,15 @@ globalThis.AtriumQueryUI = (() => {
     return job.done;
   }
   function scheduleSearch() {
-    cancelQuery();
-    if (panel?.open && tab === "search") searchFrame = requestAnimationFrame(() => { searchFrame = 0; run(); });
+    cancelActiveSearch();
+    if (!searchFrame && panel?.open && tab === "search") searchFrame = requestAnimationFrame(() => { searchFrame = 0; run(); });
   }
   function scheduleRender() {
     if (!renderFrame) renderFrame = requestAnimationFrame(() => { renderFrame = 0; render(); });
   }
-  function needsSearch() {
-    return state.stale || state.kind === "compiling" || state.kind === "counting" ||
-      state.revision != null && state.revision !== host().revision() || input.value.trim() !== (state.source ?? "");
+  function needsSearch(inFlight = false, source = input.value.trim()) {
+    return state.stale || !inFlight && (state.kind === "compiling" || state.kind === "counting") ||
+      state.revision != null && state.revision !== host().revision() || source !== (state.source ?? "");
   }
   function setScope(value) {
     scope = value;
@@ -112,7 +115,7 @@ globalThis.AtriumQueryUI = (() => {
     const {signal} = request = new AbortController();
     const current = () => !signal.aborted && panel?.open && tab === "search" && source === input.value.trim() && h.project() === project &&
       h.revision() === revision && (!documentId || documentId === h.currentId()) && enabled();
-    if (!more) { state = {kind:"compiling", source}; clearMatches(); scheduleRender(); }
+    if (!more) { state = {kind:"compiling", source, revision}; clearMatches(); scheduleRender(); }
     const S = await need();
     if (!current()) return;
     const folder = !documentId && h.folderProject?.();
@@ -134,11 +137,13 @@ globalThis.AtriumQueryUI = (() => {
           state = {kind:"counting", source, revision, hints, lowerBound:0};
           scheduleRender();
         },
-        onPage:page => {
-          if (!current() || page.status !== "counting") return;
+        onProgress:page => {
+          if (!current()) return;
+          const firstRows = !rows.length && page.rows.length;
           state = {...state, lowerBound:page.lowerBound};
           if (page.rows.length > rows.length) rows = page.rows;
-          scheduleRender();
+          if (firstRows) render();
+          else scheduleRender();
         }
       })});
     if (!current()) return;
@@ -255,10 +260,8 @@ globalThis.AtriumQueryUI = (() => {
     const alternatives = (s.hints ?? []).filter(h => h.code === "case-alternative" && Array.isArray(h.span) && typeof h.replacement === "string");
     if (alternatives.length) out.push(K.toolbar(alternatives.slice(0, 4).map(h => K.button("Use " + h.replacement, {variant:"quiet", size:"sm",
       run:() => { input.setRangeText(h.replacement, h.span[0], h.span[1], "end"); run(); }})), {label:"Suggestions"}));
-    const actions = K.el("div", "intel-query-actions");
-    actions.append(scopeControl);
-    if (s.kind === "complete" && s.count) actions.append(K.button("Select", {size:"sm", variant:"quiet", run:selectAll}));
-    if (input.value.trim() && s.kind !== "diagnostic") actions.append(K.button("Save…", {size:"sm", variant:"quiet", run:() => saveDialog()}));
+    selectButton.hidden = s.kind !== "complete" || !s.count;
+    saveButton.hidden = !input.value.trim() || s.kind === "diagnostic";
     out.push(actions);
     const count = countLine();
     if (count) { count.setAttribute("aria-live", "polite"); out.push(count); }
@@ -408,14 +411,12 @@ globalThis.AtriumQueryUI = (() => {
     // The editor stays in place while results change, so typing never loses focus.
     if (tab !== "search") { panel.body.replaceChildren(...nodes); return; }
     showSearch();
-    const matchList = nodes.indexOf(list);
-    if (matchList < 0 || list.parentNode !== results) results.replaceChildren(...nodes);
-    else {
-      // Keep the list attached while its count and paging controls update.
-      while (list.previousSibling) list.previousSibling.remove();
-      while (list.nextSibling) list.nextSibling.remove();
-      list.before(...nodes.slice(0,matchList));
-      list.after(...nodes.slice(matchList+1));
+    // Keep controls and rows connected while their status and paging controls change.
+    for (const child of [...results.children]) if (!nodes.includes(child)) child.remove();
+    let next = results.firstElementChild;
+    for (const node of nodes) {
+      if (node === next) next = next.nextElementSibling;
+      else results.insertBefore(node,next);
     }
   }
   render.version = 0;
@@ -443,17 +444,27 @@ globalThis.AtriumQueryUI = (() => {
     input = /** @type {HTMLTextAreaElement} */ (K.el("textarea", "ui-field intel-query-source"));
     input.rows = 2; input.spellcheck = false; input.placeholder = "Type a query";
     input.setAttribute("aria-label", "Query"); input.setAttribute("role", "combobox");
-    input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-controls", "intel-query-completions");
+    input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", "intel-query-completions");
     completion = K.el("div", "ui-select-list intel-completion");
     completion.dataset.completion = ""; completion.id = "intel-query-completions";
     completion.setAttribute("role", "listbox"); completion.setAttribute("aria-label", "Suggestions"); completion.hidden = true;
     editor = K.el("div", "intel-query-editor");
     editor.append(input, completion);
     results = K.el("div", "intel-query-results");
-    function searchInput() { scheduleSearch(); complete(); }
+    function searchInput(event) {
+      const source = input.value.trim();
+      if (needsSearch(!!request,source)) {
+        // Committed text can start immediately. Coalesce individual keys for the next frame.
+        const committed = event.type === "compositionend" || event.inputType === "insertFromPaste" || event.data?.length > 1;
+        if (committed) run();
+        else scheduleSearch();
+      } else if (searchFrame) cancelQuery();
+      complete();
+    }
     input.addEventListener("input", event => {
       if (event.isComposing) { dismissCompletion(); cancelQuery(); }
-      else searchInput();
+      else searchInput(event);
     });
     input.addEventListener("compositionend", searchInput);
     input.addEventListener("keydown", event => {
@@ -488,6 +499,10 @@ globalThis.AtriumQueryUI = (() => {
     });
     scopeControl = K.segmented([["project", "Project"], ["document", "Document"]], {value:scope, size:"sm", label:"Scope",
       onChange:value => { scopedInstance=undefined; setScope(value); run(); }});
+    selectButton = K.button("Select", {size:"sm", variant:"quiet", run:selectAll});
+    saveButton = K.button("Save…", {size:"sm", variant:"quiet", run:() => saveDialog()});
+    actions = K.el("div", "intel-query-actions");
+    actions.append(scopeControl,selectButton,saveButton);
     const h = host();
     subscriptions = [
       h.on("change", refreshSearch),

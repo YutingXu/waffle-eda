@@ -38,6 +38,29 @@ async function walk(browser, profile, shots) {
     // Matches; a row cross-probes to the canvas; scope narrows to the document.
     await input.fill("resistor where value < 100 kΩ");
     await panel.locator(".ui-status-line", {hasText:"4 matches"}).waitFor();
+    await input.evaluate(async box => {
+      const service = AtriumQueryService, nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      let started = 0;
+      globalThis.AtriumQueryService = {...service,search(...args) { started++; return service.search(...args); }};
+      try {
+        box.value += " ";
+        box.dispatchEvent(new InputEvent("input",{bubbles:true}));
+        await nextFrame();
+        if (started) throw Error("Whitespace resubmitted the settled query.");
+        box.value = "resistor where value <";
+        box.dispatchEvent(new InputEvent("input",{bubbles:true,isComposing:true}));
+        await nextFrame();
+        if (started) throw Error("Uncommitted composition ran the query.");
+        box.value = "resistor where value < 100000 Ω";
+        box.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));
+        box.dispatchEvent(new InputEvent("input",{bubbles:true}));
+        await nextFrame();
+        if (started !== 1) throw Error("Composition should submit its committed query once.");
+      } finally {
+        globalThis.AtriumQueryService = service;
+      }
+    });
+    await page.waitForFunction(() => AtriumQueryUI.state().source === "resistor where value < 100000 Ω" && AtriumQueryUI.state().kind === "complete");
     await shot(page, "4-matches");
     const probed = await page.evaluate(() => {
       const row = AtriumQueryUI.rows()[2];
@@ -46,8 +69,11 @@ async function walk(browser, profile, shots) {
     });
     await page.waitForFunction(({want,doc}) => AtriumNavHost.currentId() === doc &&
       AtriumNavHost.selection().length === 1 && AtriumNavHost.selection()[0] === want, probed);
-    await panel.getByRole("button", {name:"Document"}).click();
+    const documentScope = panel.getByRole("button", {name:"Document"});
+    await documentScope.press("Enter");
     await panel.locator(".ui-status-line", {hasText:"2 matches"}).waitFor();
+    assert.equal(await documentScope.evaluate(button => document.activeElement === button), true,
+      "Updating results keeps focus on the scope control.");
     await panel.getByRole("button", {name:"Project"}).click();
 
     // A named net is a query result with a synthetic row ID. Activating it uses
