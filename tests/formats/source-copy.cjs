@@ -270,6 +270,30 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     assert.throws(()=>prepare(persisted(older),bytes),error=>error.message===via.sourceRecord+" \u2014 Locking a source object requires editing in Altium.");
   }
 
+  // A quarter turn maps Altium's tick grid onto itself: the component's ROTATION and every record it owns turn
+  // with it (pads, tracks, arcs, texts, and its 3D body's place and MODEL.2D.ROTATION). Turning back restores
+  // every original stream. Any other turn would round coordinates, and a flip needs mirrored records: both refused.
+  {
+    const close=(a,b)=>Math.abs(((a-b)%360+540)%360-180)<1e-9;
+    for(const turn of [90,180,270]){
+      const turned=clone(pristine),part=turned.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
+      const angle=part.angle||0;part.angle=(angle+turn)%360;
+      if(turn===90){part.x+=1.27;part.y-=2.54;}
+      const copy=prepare(persisted(turned),bytes),again=reread(copy,part.sourceRecord);
+      assert.ok(close(again.angle,part.angle)&&Math.abs(again.x-part.x)<1e-6&&Math.abs(again.y-part.y)<1e-6,String(turn));
+      assert.ok(diff(bytes,copy.bytes).includes("pads6/data")&&diff(bytes,copy.bytes).includes("componentbodies6/data"),String(turn));
+      const back=imported(name,copy.bytes),returned=back.documents[0].items.find(i=>i.sourceRecord===part.sourceRecord);
+      returned.angle=angle;if(turn===90){returned.x-=1.27;returned.y+=2.54;}
+      assert.deepEqual(diff(bytes,prepare(persisted(back),Buffer.from(copy.bytes)).bytes),[],String(turn));
+    }
+    const odd=clone(pristine),part=odd.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");part.angle=(part.angle||0)+30;
+    assert.throws(()=>prepare(persisted(odd),bytes),/A turn of 330° puts this footprint's records between Altium's 2\.54 nm coordinates/);
+    const flipped=clone(pristine),target=flipped.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
+    const def=flipped.library.find(d=>d.id===target.def),mirror={...clone(def),id:"mirror-of-u1",mirrorOf:def.id};
+    flipped.library.push(mirror);target.def=mirror.id;target.layer="Bottom";
+    assert.throws(()=>prepare(persisted(flipped),bytes),/flipped to the other board side/);
+  }
+
   // Routing: a new track or via is a copy of a free source record with the same other fields, appended to
   // its stream; a removed one leaves it, and the records after it move down. The stream's count follows.
   {

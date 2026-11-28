@@ -22,7 +22,10 @@ globalThis.AtriumSourceCopy = (() => {
     // projection can use different chord counts or differ by a native coordinate tick.
     const arcs=a.arc?.kind==="arc" && b.arc?.kind==="arc" && Atrium.pathArc(a) && Atrium.pathArc(b);
     const keys=Object.keys(a);
-    return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k) && (arcs && k==="points" || equal(a[k],b[k],tolerance)));
+    // An angle is periodic: a turned record is stored in [0, 360) whatever the editor's own spelling.
+    const periodic=k=>typeof a[k]==="number" && typeof b[k]==="number" && (k==="angle" || a.kind==="arc" && (k==="start" || k==="end"));
+    return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k) && (arcs && k==="points" ||
+      (periodic(k) ? Math.abs(((a[k]-b[k])%360+540)%360-180)<=Math.max(tolerance,1e-9) : equal(a[k],b[k],tolerance))));
   }
   function without(obj, omitted) {return Object.fromEntries(Object.entries(obj).filter(([key])=>!omitted.has(key)));}
   // Compare the editor's current values with the actual native projection of the
@@ -120,6 +123,9 @@ globalThis.AtriumSourceCopy = (() => {
       definitions.set(item.def,after.def);
       return [{...item,id,def:after.def}];
     });
+    const mirrored=[...definitions.values()].find(id=>!libraryIds.has(id) && library.find(d=>d.id===id)?.mirrorOf);
+    // Waffle holds a part flipped to the other side as a mirrored copy of its footprint (pcb-edit.js counterpart).
+    if (mirrored) throw Error("A footprint was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet.");
     if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed.");
     const original = {...base.doc,id:target.id,items};
     const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));

@@ -49,7 +49,7 @@ function check(streams,real=false){
   reject(track,{width:1e-12},/representable/);reject(track,{width:0},/representable/);reject(track,{width:NaN},/representable/);
   reject(track,{points:[[1e10,0],[0,1]]},/range/);reject(track,{layer:'Inner 7'},/source mapping/);reject(via,{drill:via.diameter+.1},/exceed/);
   reject(via,{fromLayer:'Inner 1'},/Unsupported source edit/);reject(track,{sourceRecord:via.sourceRecord},/source identity/);
-  reject(original.items.find(i=>i.kind==='part'),{angle:12},/Only X\/Y translation/);
+  reject(original.items.find(i=>i.kind==='part'),{angle:12},/explicit X and Y in mil/);reject(original.items.find(i=>i.kind==='part'),{layer:'Bottom'},/Only X\/Y translation and quarter turns/);
   assert.throws(()=>AtriumPCBPatch.plan(streams,[{before:{...track,width:track.width*2},after:afterTrack}]),/fields differ/);
   assert.equal(AtriumPCBPatch.plan(streams,[{before:track,after:clone(track)}]).replacements.size,0);
   if(!real){

@@ -33,7 +33,8 @@ function checkSimple(){
     const records=new Map(sample);records.set(record,bytes);assert.throws(()=>plan(records),reason);
   }
   assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after},{before,after}]),/repeated/);
-  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,angle:90}}]),/Only X\/Y translation/);
+  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,angle:90}}]),/source rotation/);
+  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,layer:"Bottom"}}]),/Only X\/Y translation and quarter turns/);
   const overflow=Buffer.from(geometry);overflow.writeInt32LE(2147483640,13);
   const records=new Map(sample);records.set("tracks6/data",framed(4,overflow));assert.throws(()=>plan(records),/coordinate limits/);
 }

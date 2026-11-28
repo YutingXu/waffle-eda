@@ -288,6 +288,36 @@ globalThis.AtriumPCBPatch = (() => {
     if(records.length)replacements.set(path,writeProps(source,rows));
     return {replacements,records,changes};
   }
+  // A footprint's placement change as a map of its board coordinates (ticks): from the old origin to
+  // the new one, turned by q quarter turns counter-clockwise (Altium's Y is up). A quarter turn maps
+  // the integer tick grid onto itself, so no coordinate is rounded. Angles turn by 90q degrees.
+  function placementMove(o,n,q,id){
+    const dx=n[0]-o[0],dy=n[1]-o[1];
+    const point=(x,y)=>{
+      if(!q)return [x+dx,y+dy];
+      let u=x-o[0],v=y-o[1];
+      for(let k=0;k<q;k++)[u,v]=[-v,u];
+      return [n[0]+u,n[1]+v];
+    };
+    const turn=a=>q?((a+90*q)%360+360)%360:a;
+    return {id,q,dx,dy,point,turn};
+  }
+  const inRange=(v,key)=>{if(!Number.isInteger(v)||v< -2147483648||v>2147483647)fail(key,"Moving this footprint would exceed PCB coordinate limits.");return v;};
+  function moveInts(view,at,move,key){
+    const [x,y]=move.point(view.getInt32(at,true),view.getInt32(at+4,true));
+    view.setInt32(at,inRange(x,key),true);view.setInt32(at+4,inRange(y,key),true);
+  }
+  function moveDoubles(view,at,move){
+    const [x,y]=move.point(view.getFloat64(at,true),view.getFloat64(at+8,true));
+    view.setFloat64(at,x,true);view.setFloat64(at+8,y,true);
+  }
+  const turnAt=(view,at,move)=>{if(move.q)view.setFloat64(at,move.turn(view.getFloat64(at,true)),true);};
+  // An arc's start turns; its end keeps its exact sweep from the start (a full circle stays 360 degrees).
+  const turnArc=(view,start,end,move)=>{
+    if(!move.q)return;
+    const a=view.getFloat64(start,true),b=view.getFloat64(end,true),next=move.turn(a);
+    view.setFloat64(start,next,true);view.setFloat64(end,next+(b-a),true);
+  };
   // A region or 3D body: a 22-byte header (hole count at 14, property length at 18), its properties,
   // then its contour. A shape-based stream stores the outer contour as 37-byte edges (integer vertex
   // at 1, integer arc centre at 9 when the edge is an arc); holes, and every contour of a flat stream,
@@ -300,26 +330,37 @@ globalThis.AtriumPCBPatch = (() => {
       if(n<1||c+(n+closure)*stride>end)fail(key,"Invalid contour vertex count.");
       return n;
     };
-    const ints=at=>{for(const [k,d] of [[0,move.dx],[4,move.dy]]){const v=view.getInt32(at+k,true)+d;if(v< -2147483648||v>2147483647)fail(key,"Moving this footprint would exceed PCB coordinate limits.");view.setInt32(at+k,v,true);}};
-    const doubles=at=>{view.setFloat64(at,view.getFloat64(at,true)+move.dx,true);view.setFloat64(at+8,view.getFloat64(at+8,true)+move.dy,true);};
     if(extended){
       const n=count(37,1);
       for(let i=0;i<=n;i++,c+=37){
         const kind=view.getUint8(c);
         if(kind>1)fail(key,"Unknown shape-based contour edge.");
-        ints(c+1);if(kind===1)ints(c+9);
+        // An arc edge: its centre at 9, radius at 17, start and end angles at 21 and 29.
+        moveInts(view,c+1,move,key);if(kind===1){moveInts(view,c+9,move,key);turnArc(view,c+21,c+29,move);}
       }
     }
-    for(let r=extended?1:0;r<=holes;r++){const n=count(16,0);for(let i=0;i<n;i++,c+=16)doubles(c);}
+    for(let r=extended?1:0;r<=holes;r++){const n=count(16,0);for(let i=0;i<n;i++,c+=16)moveDoubles(view,c,move);}
     if(c!==end)fail(key,"Invalid contour length.");
   }
   // A 3D body also places its model in board coordinates (MODEL.2D.X and Y, in mil).
+  // A turn adds to MODEL.2D.ROTATION, the body's turn in the board plane: the reader adds it to the part's own
+  // angle, so the reopened body keeps its pose on the part. (Altium's own rotate adds to MODEL.3D.ROTZ, which the
+  // reader keeps as the model's fixed rotation; about the board normal the two are the same turn.)
   function moveBodyProps(raw,move,key){
     let output=raw;
-    for(const [name,delta] of [["MODEL.2D.X",move.dx],["MODEL.2D.Y",move.dy]]){
+    const field=name=>new RegExp("(^|\\|)("+name.replace(/\./g,"\\.")+"=)[^|\\x00]*","i");
+    const at=["MODEL.2D.X","MODEL.2D.Y"].map(name=>{
       const text=prop(raw,name.replace(/\./g,"\\."),key),n=ticks(text,key);
       if(milText(n)!==text.trim())fail(key,"The 3D body placement uses an unfamiliar number format.");
-      output=output.replace(new RegExp("(^|\\|)("+name.replace(/\./g,"\\.")+"=)[^|\\x00]*","i"),(_,p,k)=>p+k+milText(n+delta));
+      return n;
+    });
+    const [x,y]=move.point(at[0],at[1]);
+    output=output.replace(field("MODEL.2D.X"),(_,p,k)=>p+k+milText(inRange(x,key))).replace(field("MODEL.2D.Y"),(_,p,k)=>p+k+milText(inRange(y,key)));
+    if(move.q){
+      const text=prop(raw,"MODEL\\.2D\\.ROTATION",key);
+      if(!/^-?\d+\.\d{3}$/.test(text||""))fail(key,"The 3D body rotation uses an unfamiliar number format.");
+      if(prop(raw,"TEXTURE",key))fail(key,"A textured 3D body requires turning in Altium.");
+      output=output.replace(field("MODEL.2D.ROTATION"),(_,p,k)=>p+k+move.turn(Number(text)).toFixed(3));
     }
     for(const name of ["TEXTURECENTERX","TEXTURECENTERY"]){
       const text=prop(raw,name,key);
@@ -327,6 +368,14 @@ globalThis.AtriumPCBPatch = (() => {
     }
     return output;
   }
+  // Components6 ROTATION in Delphi's float text, " 1.80000000000000E+0002".
+  function delphiFloat(v){
+    if(v===0)return " 0.00000000000000E+0000";
+    let e=Math.floor(Math.log10(Math.abs(v))),m=(Math.abs(v)/10**e).toFixed(14);
+    if(m.startsWith("10")){e++;m=(Math.abs(v)/10**e).toFixed(14);}
+    return (v<0?"-":" ")+m+"E"+(e<0?"-":"+")+String(Math.abs(e)).padStart(4,"0");
+  }
+  const sameAngle=(a,b)=>Math.abs(((a-b)%360+540)%360-180)<1e-9;
   function placements(streams,edits){
     const path="components6/data",source=streams.get(path);
     if(!source)fail(path,"The supported Components6 placement stream is missing.");
@@ -341,12 +390,12 @@ globalThis.AtriumPCBPatch = (() => {
       if(!m || after.sourceRecord!==id || !components[+m[1]])fail(id,"Source component is missing.");
       const index=Number(m[1]),owner=ownerAt[index],r=components[index];
       const fields=changed(before,after);
-      if(before.kind!=="part" || fields.some(f=>f!=="x"&&f!=="y"&&f!=="locked"))fail(id,"Only X/Y translation of an existing footprint is supported.");
+      if(before.kind!=="part" || fields.some(f=>f!=="x"&&f!=="y"&&f!=="locked"&&f!=="angle"))fail(id,"Only X/Y translation and quarter turns of an existing footprint are supported.");
       if(!fields.length)continue;
       let output=r.raw;
       if(fields.includes("locked"))output=lockProp(output,before,after,id);
       for(const field of fields)changes.push({record:id,field,before:before[field],after:after[field]});
-      if(fields.includes("x")||fields.includes("y")){
+      if(fields.includes("x")||fields.includes("y")||fields.includes("angle")){
         // The lock is the user's to override (the editor asks first); a union moves as one in Altium.
         if(Number(prop(r.raw,"UNIONINDEX",id)||0)!==0 || Number(prop(r.raw,"GROUPNUM",id)||0)!==0)
           fail(id,"Grouped footprints require editing in Altium.");
@@ -358,7 +407,19 @@ globalThis.AtriumPCBPatch = (() => {
           if(coords[key]===(key==="X"?oldX:oldY))continue;
           output=output.replace(new RegExp("(^|\\|)("+key+"=)[^|\\x00]*","i"),(_,p,k)=>p+k+milText(coords[key]));
         }
-        if(oldX!==x||oldY!==y)moves.set(owner,{dx:x-oldX,dy:y-oldY,id});
+        // Waffle's angle is clockwise (its Y is down): ROTATION is its negative.
+        let q=0;
+        if(fields.includes("angle")){
+          const text=prop(r.raw,"ROTATION",id),old=Number(text);
+          if(!Number.isFinite(old)||delphiFloat(old)!==text)fail(id,"The source rotation uses an unfamiliar number format.");
+          if(!sameAngle(-old,before.angle||0))fail(id,"Component rotation differs from the source.");
+          const turn=((-(after.angle||0)-old)%360+360)%360;
+          q=Math.round(turn/90)%4;
+          if(!Number.isFinite(turn)||!sameAngle(turn,90*q))
+            fail(id,"A turn of "+Math.round(turn*1000)/1000+"° puts this footprint's records between Altium's 2.54 nm coordinates; only quarter turns can be written exactly.");
+          output=setProp(output,"ROTATION",delphiFloat((old+90*q)%360),id);
+        }
+        if(oldX!==x||oldY!==y||q)moves.set(owner,placementMove([oldX,oldY],[x,y],q,id));
       }
       if(output!==r.raw){r.output=output;records.push(id);}
     }
@@ -407,13 +468,16 @@ globalThis.AtriumPCBPatch = (() => {
           }
         }else{
           const offsets=type===5 && geom.size>=252 && bytes[geom.start+240] ? [...coordinateOffsets,244] : coordinateOffsets;
-          for(const offset of offsets){
-            for(const [axis,delta] of [[0,move.dx],[4,move.dy]]){
-              const at=geom.start+offset+axis,v=data.getInt32(at,true)+delta;
-              if(v < -2147483648 || v > 2147483647)fail(key,"Moving this footprint would exceed PCB coordinate limits.");
-              output.setInt32(at,v,true);
-            }
-          }
+          if(type===6&&move.q){
+            // A fill is a rectangle between two corners, turned about its centre (at 29): turn the centre and the angle.
+            const g=geom.start,c=[0,4].map(k=>(data.getInt32(g+13+k,true)+data.getInt32(g+21+k,true))/2),h=[0,4].map(k=>(data.getInt32(g+21+k,true)-data.getInt32(g+13+k,true))/2);
+            const [cx,cy]=move.point(c[0],c[1]);
+            for(const [at,v] of [[13,cx-h[0]],[17,cy-h[1]],[21,cx+h[0]],[25,cy+h[1]]])output.setInt32(g+at,inRange(v,key),true);
+            turnAt(output,g+29,move);
+          }else for(const offset of offsets)moveInts(output,geom.start+offset,move,key);
+          // The angles each kind keeps: a pad's at 52, a text's at 27, an arc's start and end at 25 and 33.
+          if(type===1)turnArc(output,geom.start+25,geom.start+33,move);
+          for(const at of {2:[52],5:[27]}[type]||[])turnAt(output,geom.start+at,move);
         }
         records.push(key);
       }
