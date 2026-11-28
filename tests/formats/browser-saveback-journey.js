@@ -8,7 +8,8 @@
 //   Altium: open the edit flow's PcbDoc, a locked footprint refuses to move, slide a via and write
 //           the Altium source copy, then an edit the copy refuses (WRITER_REFUSALS in
 //           tests/e2e/edit-flow.py, read at run time): it must be shown, name its reason, keep the
-//           edit and write nothing. When the copy accepts every candidate the step is skipped.
+//           edit and write nothing. When the copy accepts every candidate the test fails and asks
+//           for a new candidate edit.
 const assert = require("node:assert/strict"), fs = require("node:fs/promises"), path = require("node:path");
 const {createStaticServer} = require("../support/browser-app-server.cjs");
 const kicadOracle = require("../e2e/kicad-oracle.cjs"), altiumOracle = require("../e2e/altium-oracle.cjs");
@@ -18,19 +19,33 @@ const ROOT = path.resolve(__dirname, "../..");
 const KICAD = path.join(ROOT, "tests/fixtures/import/demo.kicad_pcb");
 const ALTIUM = path.join(ROOT, "tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc");
 
-// The binary Altium writer's refusals, as the edit flow lists them.
+const quote = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// The binary Altium writer's refusals, as the edit flow lists them (WRITER_REFUSALS in
+// tests/e2e/edit-flow.py): every string literal in its definition, and every module-level string
+// constant it names. Returns an Error instead of throwing, so only the refusal step depends on it.
+const EDIT_FLOW = path.join(ROOT, "tests/e2e/edit-flow.py");
 async function writerRefusals() {
-  const py = await fs.readFile(path.join(ROOT, "tests/e2e/edit-flow.py"), "utf8"), named = {};
-  for (const [, name, text] of py.matchAll(/^(\w+) = "([^"]+)"/gm)) named[name] = text;
-  const list = /^WRITER_REFUSALS = "\|"\.join\(\(([\s\S]*?)\)\)/m.exec(py);
-  assert.ok(list, "tests/e2e/edit-flow.py still lists WRITER_REFUSALS");
-  const parts = [...list[1].matchAll(/"([^"]+)"|\b([A-Z_]+)\b/g)].map(([, text, name]) => text ?? named[name]);
-  assert.ok(parts.length >= 5 && parts.every(Boolean), "every WRITER_REFUSALS entry resolves to text");
-  return new RegExp(parts.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"));
+  let py;
+  try { py = await fs.readFile(EDIT_FLOW, "utf8"); }
+  catch (error) { return Error("Cannot read the writer refusals: " + EDIT_FLOW + " (" + error.code + "). Point EDIT_FLOW in this test at the file that defines WRITER_REFUSALS."); }
+  const named = {};
+  for (const [, name, , text] of py.matchAll(/^([A-Za-z_]\w*)\s*=\s*(["'])(.*?)\2\s*(?:#.*)?$/gm)) named[name] = text;
+  // The definition runs from "WRITER_REFUSALS =" to the next line that starts a new statement.
+  const at = py.search(/^WRITER_REFUSALS\s*=/m), lines = at < 0 ? [] : py.slice(at).split("\n"), body = lines.slice(0, 1);
+  for (const line of lines.slice(1)) { if (/^\S/.test(line)) break; body.push(line); }
+  const parts = [...body.join("\n").replace(/^WRITER_REFUSALS\s*=/, "").matchAll(/"([^"]*)"|'([^']*)'|\b([A-Za-z_]\w*)\b/g)]
+    .map(([, double, single, name]) => double ?? single ?? named[name]).filter(text => text && text !== "|");
+  if (!parts.length) return Error("Cannot read the writer refusals: no WRITER_REFUSALS strings found in " + EDIT_FLOW + ". Update writerRefusals() in this test to its new form.");
+  return new RegExp(parts.map(quote).join("|"));
 }
+// The copy's own wording for a removed object (source-copy.js), which WRITER_REFUSALS does not list
+// because the edit flow never deletes (report gap 8). Remove it once edit-flow.py lists it.
+const UNLISTED_REFUSALS = ["has no unique retained record"];
+// A review that raced the live repour, not a refusal.
+const RACED = /design changed/i;
 
 module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
-  const refusals = await writerRefusals();
+  const listed = await writerRefusals();
   const app = createStaticServer({
     base: ROOT, roots: [path.join(ROOT, "app"), path.join(ROOT, "extensions")], body: "buffer",
     mime: {".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
@@ -107,6 +122,21 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     const i = AtriumNavHost.doc().items.find(i => i.id === id);
     return i && {x: i.x, y: i.y, angle: i.angle || 0, locked: i.locked === true};
   }, id);
+  // Wait until the board is still: no live repour queued or running, and the revision unchanged for
+  // a quiet window. A drag is followed by the repour's own commit about 150 ms later; a review that
+  // starts before it ends with "The design changed during review".
+  async function settle(page, label) {
+    await page.waitForFunction(() => {
+      const busy = !!globalThis.AtriumPolygonPour?.live.busy, revision = AtriumNavHost.revision(), now = performance.now();
+      const last = window.savebackSettle;
+      if (busy || !last || last.revision !== revision) { window.savebackSettle = {revision, since: now}; return false; }
+      return now - last.since >= 400;
+    }, null, {timeout: 30000, polling: 50}).catch(error => {
+      throw Error("The board never settled after " + label + ": the live repour stayed busy or the revision kept changing. " + error.message);
+    });
+  }
+  // Every file the page has written: browser downloads and save-picker writes.
+  const writes = async (page, downloads) => downloads.length + (await page.evaluate(() => saveback.saves.length));
   const status = page => page.locator("#status").innerText();
   const unsavedShown = page => page.locator("#unsaved").isVisible();
   const near = (a, b, tolerance = 1e-4) => Math.abs(a - b) <= tolerance;
@@ -165,6 +195,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.equal(await unsavedShown(k), true, "the status bar shows Unsaved");
     assert.match(await k.title(), /^• /);
     await shot(k, "kicad-edited");
+    await settle(k, "the KiCad drags");
     const edited = await k.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "part" || i.kind === "via")
       .map(i => i.kind === "part" ? {kind: "part", ref: i.ref, x: i.x, y: i.y} : {kind: "via", x: i.x, y: i.y, net: i.net}));
 
@@ -187,14 +218,15 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     let written = Buffer.from(await k.evaluate(name => saveback.read("saved/" + name), savedName));
     // Gap: Save › Export to KiCad writes a project ZIP ("demo export.zip"), not demo.kicad_pcb,
     // so the person cannot save over or beside the board they opened. Take the board out of it.
-    if (/\.zip$/i.test(savedName)) {
-      const members = AtriumImportFormats.unzip(new Uint8Array(written));
-      const board = [...members.keys()].filter(name => /\.kicad_pcb$/i.test(name));
-      assert.equal(board.length, 1, "the saved ZIP holds one board: " + [...members.keys()]);
-      console.log("NOTE KiCad save-back wrote " + savedName + " holding " + [...members.keys()].join(", "));
-      written = Buffer.from(members.get(board[0]));
-    }
-    assert.deepEqual(await fs.readFile(KICAD), original, "the vendored source is untouched");
+    assert.match(savedName, /\.zip$/i, "Save › Export to KiCad now writes " + JSON.stringify(savedName) +
+      ", not a project ZIP: read that file directly here, and mark gap 2 (the ZIP) fixed in the report");
+    const members = AtriumImportFormats.unzip(new Uint8Array(written));
+    const boards = [...members.keys()].filter(name => /\.kicad_pcb$/i.test(name));
+    assert.equal(boards.length, 1, "the saved ZIP holds one board: " + [...members.keys()]);
+    written = Buffer.from(members.get(boards[0]));
+    // The board the person opened (the picker's file, not the vendored copy) is never written.
+    assert.deepEqual(Buffer.from(await k.evaluate(() => saveback.read("source/demo.kicad_pcb"))), original,
+      "Save › Export to KiCad left the opened board untouched");
     // Independent reader: the file carries both edits.
     const oracle = kicadOracle.readBoard(written.toString("utf8"));
     const r1Out = oracle.footprints.find(f => f.ref === "R1");
@@ -218,7 +250,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     const board = await a.evaluate(() => {
       const d = AtriumNavHost.doc(), part = d.items.find(i => i.kind === "part" && i.ref === "U2");
       const [via, spare] = d.items.filter(i => i.kind === "via" && i.net && i.locked !== true).sort((a, b) => a.x - b.x || a.y - b.y);
-      return {part: {id: part.id, x: part.x, y: part.y, locked: part.locked === true}, via: {id: via.id, x: via.x, y: via.y},
+      return {part: {id: part.id, x: part.x, y: part.y, angle: part.angle || 0, locked: part.locked === true}, via: {id: via.id, x: via.x, y: via.y},
         spare: {id: spare.id, x: spare.x, y: spare.y}};
     });
     assert.equal(board.part.locked, true, "U2 keeps its Altium lock");
@@ -234,7 +266,8 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     await shot(a, "altium-locked");
     await lock.getByRole("button", {name: "Cancel", exact: true}).click();
     await lock.waitFor({state: "hidden"});
-    assert.deepEqual(await item(a, board.part.id), {x: board.part.x, y: board.part.y, angle: (await item(a, board.part.id)).angle, locked: true});
+    assert.deepEqual(await item(a, board.part.id), {x: board.part.x, y: board.part.y, angle: board.part.angle, locked: true},
+      "Cancel leaves U2 where, how and as locked as it was imported");
     assert.equal(await a.evaluate(() => AtriumNavHost.revision()), revision, "the refused drag changes nothing");
 
     // Slide an unlocked via; the Altium source copy holds it.
@@ -242,13 +275,15 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     await drag(a, [board.via.x, board.via.y], [board.via.x + .5, board.via.y]);
     const slid = await item(a, board.via.id);
     assert.ok(near(slid.x, board.via.x + .5, .3) && near(slid.y, board.via.y, .3), "the via follows the pointer: " + JSON.stringify(slid));
+    await settle(a, "the via slide");
     let dialog = await exportDesign(a, "altium");
     const accepted = await reviewCopy(a, dialog);
+    assert.doesNotMatch(accepted.status, RACED, "the review raced the live repour: " + accepted.status);
     assert.equal(accepted.enabled, true, "the copy accepts a slid via: " + accepted.text);
     assert.match(accepted.text, /edited fields? · /);
     assert.match(accepted.text, /vias6\/data#\d+/);
     await shot(a, "altium-copy-review");
-    const before = altium.downloads.length, downloading = a.waitForEvent("download");
+    const before = await writes(a, altium.downloads), downloading = a.waitForEvent("download");
     await dialog.getByRole("button", {name: "Export", exact: true}).click();
     const copy = await downloading;
     assert.equal(await copy.failure(), null);
@@ -264,7 +299,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.ok(copied.vias.some(v => near(v.x, slid.x, 1e-3) && near(-v.y, slid.y, 1e-3)), "the copy holds the slid via");
     assert.ok(!copied.vias.some(v => near(v.x, board.via.x, 1e-3) && near(-v.y, board.via.y, 1e-3)), "the via left its old place");
     assert.deepEqual(copied.components, source.components, "the copy keeps every component as it was");
-    assert.equal(altium.downloads.length, before + 1);
+    assert.equal(await writes(a, altium.downloads), before + 1, "the copy is written once");
 
     // Edits the copy may refuse, tried in order until one is. The first unlocks U2 through the
     // lock prompt and moves it, the way a person would to move a part Altium locked.
@@ -281,7 +316,12 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
         const moved = await item(a, board.part.id);
         assert.ok(near(moved.x, board.part.x + 1, .3), "U2 follows the pointer once unlocked: " + JSON.stringify(moved));
-        return moved;
+      },
+      // Against the imported U2: still unlocked and about 1 mm from where Altium placed it.
+      async kept() {
+        const now = await item(a, board.part.id);
+        assert.ok(now.locked === false && near(now.x, board.part.x + 1, .3), "the unlocked, moved U2 survives the refusal: " + JSON.stringify(now));
+        return now;
       }},
       {name: "rotate U2", async run() {
         const turned = await item(a, board.part.id);
@@ -291,7 +331,11 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         await a.keyboard.press("Space");
         await a.waitForFunction(({id, angle}) => (AtriumNavHost.doc().items.find(i => i.id === id).angle || 0) !== angle,
           {id: board.part.id, angle: turned.angle});
-        return item(a, board.part.id);
+      },
+      async kept() {
+        const now = await item(a, board.part.id);
+        assert.notEqual(now.angle, board.part.angle, "the rotated U2 survives the refusal");
+        return now;
       }},
       // (Not the slid via: its new clearance problem marker takes the click.)
       {name: "delete a via", async run() {
@@ -300,45 +344,53 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         await a.waitForFunction(id => AtriumNavHost.selection().includes(id), board.spare.id);
         await a.keyboard.press("Delete");
         await a.waitForFunction(id => !AtriumNavHost.doc().items.some(i => i.id === id), board.spare.id);
+      },
+      async kept() {
+        assert.equal(await a.evaluate(id => AtriumNavHost.doc().items.some(i => i.id === id), board.spare.id), false, "the deleted via stays deleted");
         return null;
       }},
     ];
+    if (listed instanceof Error) throw listed;
+    const refusals = new RegExp(listed.source + "|" + UNLISTED_REFUSALS.map(quote).join("|"));
     let refused = null;
     for (const candidate of candidates) {
-      const expected = await candidate.run();
+      await candidate.run();
+      await settle(a, candidate.name);
+      const count = await writes(a, altium.downloads);
       dialog = await exportDesign(a, "altium");
-      const result = await reviewCopy(a, dialog), count = altium.downloads.length;
+      const result = await reviewCopy(a, dialog);
+      assert.doesNotMatch(result.status, RACED, "the review of '" + candidate.name + "' raced the live repour: " + result.status);
       if (result.enabled) {
         console.log("NOTE the Altium source copy now accepts: " + candidate.name);
         await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
         await dialog.waitFor({state: "hidden"});
         continue;
       }
-      // A refusal is visible in the dialog, names its reason in a sentence (not raw exception
-      // text) and leaves Export disabled.
-      assert.equal(await dialog.getByRole("status").isVisible(), true);
-      assert.match(result.status, /\w.*\.$/, "the refusal is a sentence: " + result.status);
-      assert.doesNotMatch(result.status, /\b(TypeError|ReferenceError|RangeError|undefined|null|NaN)\b|Cannot read|at \w+ \(/);
-      // Deleting a via says "added, removed, or has no unique retained record" (source-copy.js),
-      // which the edit flow's list does not name: the edit flow never deletes.
-      if (!refusals.test(result.status)) console.log("NOTE refusal outside WRITER_REFUSALS: " + result.status);
+      // A refusal is visible in the dialog and names one of the writer's reasons.
+      assert.equal(await dialog.getByRole("status").isVisible(), true, "the refusal is shown in the dialog");
+      assert.match(result.status, refusals, "'" + candidate.name + "' is refused, but not with a writer refusal from " +
+        "WRITER_REFUSALS: " + JSON.stringify(result.status));
+      if (!listed.test(result.status)) console.log("NOTE refusal outside WRITER_REFUSALS: " + result.status);
       console.log("NOTE refused (" + candidate.name + ") in the Export Design dialog status line: " + result.status);
       await shot(a, "altium-refused");
-      // The edit is intact, its unsaved state is clear and nothing was written.
-      // (The revision may advance meanwhile: the live repour after a move is its own edit.)
-      if (expected) assert.deepEqual(await item(a, board.part.id), expected);
-      else assert.equal(await a.evaluate(id => AtriumNavHost.doc().items.some(i => i.id === id), board.spare.id), false);
+      // Export stays disabled, and trying it anyway writes nothing.
+      const write = dialog.getByRole("button", {name: "Export", exact: true});
+      assert.equal(await write.isDisabled(), true, "Export is disabled after a refusal");
+      await write.click({force: true});
+      await settle(a, "the refused Export");
+      assert.equal(await writes(a, altium.downloads), count, "a refused copy writes nothing");
+      assert.equal(await dialog.isVisible(), true, "the dialog stays open on the refusal");
+      // The edit is intact and its unsaved state is clear.
+      const expected = await candidate.kept();
       assert.equal(await unsavedShown(a), true);
       assert.match(await a.title(), /^• /);
-      assert.equal(altium.downloads.length, count, "a refused copy writes nothing");
       // Gap: the refusal names no way forward. The Format list does offer KiCad, and the edited
       // board writes there; Save as Waffle Project is the other route.
       assert.doesNotMatch(result.status, /KiCad|Waffle/, "the refusal now names a way forward; update this test and the report");
       await dialog.getByLabel("Format", {exact: true}).selectOption("board");
-      await dialog.getByRole("button", {name: "Export", exact: true}).waitFor();
       await a.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Export" && !b.disabled));
       const kicadDownload = a.waitForEvent("download");
-      await dialog.getByRole("button", {name: "Export", exact: true}).click();
+      await write.click();
       const fallback = kicadOracle.readBoard(await fs.readFile(await (await kicadDownload).path(), "utf8"));
       if (expected) {
         const u2 = fallback.footprints.find(f => f.ref === "U2");
@@ -347,23 +399,30 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       refused = candidate.name;
       break;
     }
-    if (!refused) console.log("SKIP Altium refusal: the source copy accepted every candidate edit (" + candidates.map(c => c.name).join(", ") + ")");
+    assert.ok(refused, "The Altium source copy accepted every candidate edit (" + candidates.map(c => c.name).join(", ") +
+      "): the refusal step needs a new candidate edit the copy still refuses (see WRITER_REFUSALS in tests/e2e/edit-flow.py)");
 
     // File › Save on the same import: the first Save sheet offers Altium, which is the ASCII
     // project writer. Gap: the binary source copy is reachable only from Export Design.
     await a.getByRole("button", {name: "Save", exact: true}).click();
     const altiumFirst = a.locator("dialog.import-save-sheet").filter({has: a.locator("h2", {hasText: /as a Waffle project/})});
-    await altiumFirst.getByRole("button", {name: "Export to Altium Designer…", exact: true}).click();
+    await altiumFirst.waitFor();
+    const toAltium = altiumFirst.getByRole("button", {name: "Export to Altium Designer…", exact: true});
+    assert.equal(await toAltium.count(), 1, "The first Save sheet no longer offers 'Export to Altium Designer…' (it offers: " +
+      (await altiumFirst.getByRole("button").allInnerTexts()).join(", ") + "). Update this step to the new route and gap 5 in the report.");
+    await toAltium.click();
     const ascii = a.locator("dialog.import-save-sheet").filter({has: a.locator("h2", {hasText: /^Export/})});
-    assert.match(await ascii.locator("h2").innerText(), /\(ASCII\)/);
+    await ascii.waitFor();
+    const asciiTitle = await ascii.locator("h2").innerText();
+    assert.match(asciiTitle, /\(ASCII\)/, "Save › Export to Altium Designer… no longer opens the ASCII writer (" + JSON.stringify(asciiTitle) +
+      "). If it now reaches the Altium source copy, check that copy here and mark gap 5 fixed in the report.");
     await shot(a, "altium-save-ascii");
     await ascii.getByRole("button", {name: "Cancel", exact: true}).click();
     await ascii.waitFor({state: "hidden"});
     assert.equal(await unsavedShown(a), true);
     assert.deepEqual(altium.errors, []);
-    console.log("PASS Altium save-back: a locked footprint refuses the drag and says why, a slid via writes the source copy" +
-      (refused ? ", and a refused edit (" + refused + ") is shown, kept, unwritten and still exports to KiCad" : "") +
-      "; File › Save offers the ASCII project");
+    console.log("PASS Altium save-back: a locked footprint refuses the drag and says why, a slid via writes the source copy, " +
+      "a refused edit (" + refused + ") is shown, kept, unwritten and still exports to KiCad; File › Save offers the ASCII project");
   } finally {
     for (const context of contexts) await context.close().catch(() => {});
     await new Promise(resolve => app.close(resolve));
