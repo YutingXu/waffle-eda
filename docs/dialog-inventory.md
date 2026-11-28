@@ -146,6 +146,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/formats/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
 | app/project/native-member-ui.js | shell | 1 | Standalone library component details and editing |
 | app/editor/prefs-controls.js | shell | 2 | Confirm Restore Defaults and enable selected settings from imports |
+| app/editor/prefs-storage.js | shell | 1 | Confirm Reset all settings |
 | app/project/project-connections.js | shell | 1 | Project connections |
 | app/formats/release-odb.js | shell | 1 | ODB++ fidelity report (butter.odb) |
 | app/analysis/sim-menu.js | shell | 1 | Simulate |
@@ -153,7 +154,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/editor/update-check.js | shell | 1 | Check for Updates |
 | app/editor/welcome.js | shell | 1 | Customise Waffle |
 | app/editor/whats-new.js | shell | 1 | What’s New |
-| app/editor/welcome.js | shell | 1 | Customise Waffle setup walkthrough |
 
 ## Library dialog workflows
 

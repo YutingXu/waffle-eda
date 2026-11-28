@@ -10,7 +10,7 @@
 .ui-gallery-specimen {display:grid;grid-template-columns:120px minmax(0,1fr);align-items:start;gap:var(--s-8);padding-block:var(--s-6)}
 .ui-gallery-caption {padding-block-start:var(--s-4);color:var(--muted);font-size:var(--fs-11)}
 .ui-gallery-stage {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-8);min-inline-size:0}
-.ui-gallery-stage > :is(.ui-list,.ui-table,.ui-toolbar,.ui-section,.ui-notice,.ui-progress-row,.ui-steps,.ui-transcript,.ui-thumbs,.ui-panel,.ui-prop-row,.ui-gallery-split,.ui-search,.ui-empty,.ui-row) {flex:1 1 100%}
+.ui-gallery-stage > :is(.ui-list,.ui-table,.ui-toolbar,.ui-section,.ui-notice,.ui-progress-row,.ui-steps,.ui-transcript,.ui-thumbs,.ui-panel,.ui-prop-row,.ui-settings-group,.ui-gallery-split,.ui-search,.ui-empty,.ui-row) {flex:1 1 100%}
 .ui-gallery-stage > .ui-notice + .ui-notice {margin:0}
 .ui-gallery-static {position:static!important;inset:auto!important;margin:0;translate:none;transform:none;opacity:1;visibility:visible;animation:none}
 .ui-gallery-static[hidden] {display:block}

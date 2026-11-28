@@ -217,11 +217,22 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-prop-row) > :is(.ui-prop-value) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 :is(.ui-prop-row):not([data-stacked]) > :is(.ui-prop-value) {padding-inline-start:calc(var(--s-8) + 1px)}
 :is(.ui-prop-row)[data-clip] > :is(.ui-prop-value) {white-space:nowrap}
-:is(.ui-prop-row):has(> :is(.ui-switch-row,input[type=checkbox])) {align-items:center}
+/* Field text alignment (docs/design-system.md). The caption is centred when the value is a single-line control: a
+   field, a select, a number with its unit, a segmented control, a switch, or a group of fields and selects. Beside
+   anything else (read-only text, code, badges, a textarea, a list box) it shares the value's first baseline, so it
+   stays on the value's first line. */
+:is(.ui-prop-row):has(> :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure,.ui-segmented,.ui-switch-row,[role=combobox]), > :not(.ui-prop-value,.ui-prop-error) > :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])))) {align-items:center}
+/* In a centred row the caption is trimmed to its cap height and padded back to its line height, so the row centres
+   its capitals exactly in any font (ui/controls.css). */
+@supports (text-box: trim-both cap alphabetic) {
+  :is(.ui-prop-row):not([data-stacked]):has(> :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure,.ui-segmented,.ui-switch-row,[role=combobox]), > :not(.ui-prop-value,.ui-prop-error) > :is(input:not([type=radio],[type=hidden]),select:not([multiple],[size]:not([size="1"])))) > :where(:first-child) {
+    text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2);
+  }
+}
 :is(.ui-prop-row)[data-stacked] {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
 :is(.ui-prop-row) > :is(.ui-prop-error) {grid-column:2;color:var(--error);font-size:var(--fs-11)}
 /* Boxed controls fill the value column, so their end edges line up too. */
-:is(.ui-prop-row) > :is(input.ui-field,select.ui-field,textarea.ui-field) {inline-size:100%;min-inline-size:0}
+:is(.ui-prop-row) > :is(input.ui-field,select.ui-field,textarea.ui-field,.ui-stepper) {inline-size:100%;min-inline-size:0}
 :is(.ui-prop-row) > :is(.ui-segmented) {display:flex}
 :is(.ui-prop-row) > :is(.ui-segmented) > :is(.ui-segment) {flex:1 1 0;min-inline-size:0}
 /* A number keeps its unit inside the field's box, at the trailing edge. Only in property rows: a
@@ -247,6 +258,50 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
   :is(.ui-prop-row) {min-block-size:var(--ctl-h-touch);align-content:center}
   /* The switch's hit area reaches 44 px; the painted switch keeps its size. */
   :is(.ui-prop-row) > :is(.ui-switch-row) {inline-size:var(--ctl-h-touch);min-block-size:var(--ctl-h-touch)}
+}
+
+/* ---- Settings groups and rows (Preferences, Project Options, Symbol Styles, AI Integration) ---- */
+/* Hairline-separated setting rows with caption + help on the start side and a trailing control column,
+   plus an optional --accent modified dot in the start gutter and a hover-revealed quiet Reset button. */
+:is(.ui-settings-group) {display:grid;grid-template-columns:minmax(0,1fr)}
+:is(.ui-settings-group) + :is(.ui-settings-group) {margin-block-start:var(--ui-settings-gap,var(--s-24))}
+:is(.ui-settings-group-head) {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);margin:0 0 var(--s-8)}
+:is(.ui-settings-group-title) {margin:0 0 var(--s-8);padding:0;font:var(--fw-semibold) var(--ui-settings-title-size,var(--fs-13))/1.35 var(--font-ui);color:var(--ink)}
+:is(.ui-settings-group-head) > :is(.ui-settings-group-title) {margin:0}
+:is(.ui-settings-note) {margin:0 0 var(--s-12);color:var(--muted);font:var(--fs-12)/var(--lh-loose) var(--font-ui)}
+:is(.ui-settings-row) {
+  position:relative;display:grid;grid-template-columns:minmax(0,1fr) var(--ui-settings-control-width,240px);
+  align-items:center;align-content:center;min-block-size:44px;padding-block:var(--s-8);
+  gap:var(--s-4) var(--s-12);font:var(--fs-13)/max(18px,calc(18px * var(--fs-scale))) var(--font-ui);
+}
+:is(.ui-settings-row)::before {content:"";position:absolute;inset-block-start:0;inset-inline:0;block-size:1px;background:var(--line);pointer-events:none}
+:is(.ui-settings-row)[data-note] {grid-template-columns:minmax(0,1fr)}
+:is(.ui-settings-row):has(> :is(.ui-settings-reset):not([hidden])) {grid-template-columns:minmax(0,1fr) auto var(--ui-settings-control-width,240px)}
+:is(.ui-settings-label) {grid-area:1 / 1;color:var(--ink)}
+:is(.ui-settings-help) {
+  grid-area:2 / 1;color:var(--muted);font-size:calc((var(--fs-11) + var(--fs-12)) / 2);
+  line-height:max(14px,calc(14px * var(--fs-scale)));min-inline-size:0;overflow-wrap:anywhere;
+}
+:is(.ui-settings-control) {grid-column:-2 / -1;grid-row:1;display:flex;align-items:center;align-self:center;justify-content:flex-end;gap:var(--s-6);min-inline-size:0}
+:is(.ui-settings-row):has(> :is(.ui-settings-help)) > :is(.ui-settings-control) {grid-row:1 / span 2}
+:is(.ui-settings-control) > :is(select.ui-field,input.ui-field) {inline-size:100%;min-inline-size:0;font-size:var(--fs-13)}
+:is(.ui-settings-control) > :is(.ui-segmented) {inline-size:100%;display:flex}
+:is(.ui-settings-control) > :is(.ui-segmented) > :is(.ui-segment) {flex:1 1 0;min-inline-size:0;padding-inline:var(--s-6);white-space:nowrap}
+:is(.ui-settings-control) > :is(.ui-stepper) {font-size:var(--fs-13)}
+:is(.ui-settings-control) > :is(.ui-stepper) input {font-size:var(--fs-13)}
+:is(.ui-settings-row)[data-modified]::after {
+  content:"";position:absolute;inset-inline-start:calc(-1 * var(--s-12));inset-block-start:calc(50% - 3px);
+  inline-size:var(--s-6);block-size:var(--s-6);border-radius:var(--r-pill);background:var(--accent);pointer-events:none;
+}
+:is(.ui-settings-reset) {
+  grid-column:2;grid-row:1;align-self:center;justify-self:end;
+  padding-inline:var(--s-4);color:var(--accent-text);
+}
+:is(.ui-settings-row):has(> :is(.ui-settings-help)) > :is(.ui-settings-reset) {grid-row:1 / span 2}
+:is(.ui-settings-reset)[hidden] {display:none}
+@media (hover:hover) and (pointer:fine) {
+  :is(.ui-settings-reset) {opacity:0;pointer-events:none;transition:opacity var(--motion-instant) var(--ease-decelerate)}
+  :is(.ui-settings-row):is(:hover,:focus-within) :is(.ui-settings-reset) {opacity:1;pointer-events:auto}
 }
 
 /* ---- List row and tree row --------------------------------------------------------------------- */

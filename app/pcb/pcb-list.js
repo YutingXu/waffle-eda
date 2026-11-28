@@ -161,10 +161,9 @@ globalThis.AtriumPCBList = (() => {
     scroller.addEventListener("keydown", keys);
     scroller.addEventListener("paste", pasteColumn);
     grip.onpointerdown = e => {
-      e.preventDefault(); grip.setPointerCapture(e.pointerId);
+      e.preventDefault();
       const start = e.clientY, height = panel.getBoundingClientRect().height;
-      grip.onpointermove = m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px"; grid.refresh();};
-      grip.onpointerup = () => {grip.onpointermove = grip.onpointerup = null;};
+      globalThis.AtriumPointerDrag.follow(grip, e, {move: m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px"; grid.refresh();}});
     };
   }
   function header() {

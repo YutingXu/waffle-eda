@@ -1669,6 +1669,7 @@ globalThis.AtriumExtensions = (() => {
         if (!band) { band = svgEl("rect", {y: T, height: H - T - B, class: "ext-plot-band"}); svg.append(band); }
         const a = sx(start.x), b = sx(toX(ev)); band.setAttribute("x", Math.min(a, b)); band.setAttribute("width", Math.abs(b - a));
       });
+      for (const type of ["pointercancel", "lostpointercapture"]) svg.addEventListener(type, () => { start = null; band?.remove(); band = null; });
       svg.addEventListener("pointerup", ev => {
         if (!start) return;
         const s = start; start = null; band?.remove(); band = null;

@@ -19,7 +19,9 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const area = r => { let s = 0; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
-const ringsOf = region => AtriumPCBPours.contours(region).map(xy => { const r = []; for (let i = 0; i < xy.length; i += 2) r.push([xy[i], xy[i + 1]]); return r; });
+// A region with true arcs (pcb-pours.js contourEdges) is measured along them, as the outputs plot it.
+const ringsOf = region => region.arcs?.length ? AtriumPCBPours.contourEdges(region).map(edges => AtriumGeometryCurves.project(edges, 1e-5).slice(0, -1)) :
+  AtriumPCBPours.contours(region).map(xy => { const r = []; for (let i = 0; i < xy.length; i += 2) r.push([xy[i], xy[i + 1]]); return r; });
 // Copper area of a stored region: outline minus holes (or one fractured ring).
 const regionArea = region => { const rs = ringsOf(region), a = rs.map(r => Math.abs(area(r))), big = Math.max(...a); return rs.length === 1 ? a[0] : 2 * big - a.reduce((s, v) => s + v, 0); };
 function parse(text) {
@@ -224,6 +226,9 @@ const polys = b2.items.filter(i => i.kind === "polygon");
 // The fill stored above is out of date by now: the keep-outs, teardrops, net fill and rules came
 // after it. The file carries the fill the fabrication outputs plot for the board as it stands.
 const fillOf = (regions, id) => regions.filter(r => r.polygon === id).reduce((s, r) => s + regionArea(r), 0);
+// The saved fill_polygon holds each true arc as chords within 0.5 um of it (kicad-export.js FILL_CHORD).
+const chordSlack = (regions, id) => 5e-4 * regions.filter(r => r.polygon === id && r.arcs?.length)
+  .flatMap(r => AtriumPCBPours.contourEdges(r).flat()).filter(e => e.kind === "arc").reduce((s, e) => s + e.radius * Math.abs(e.sweep) * Math.PI / 180, 0);
 const plotted = PP.outputCopper(board, defs, {project, evaluatedOnly: true});
 assert.ok(plotted.filled.includes(gnd.id), "the GND plane is out of date when it is saved");
 assert.ok(Math.abs(fillOf(plotted.regions, gnd.id) - fillOf(fills, gnd.id)) > 1, "the stale and the current GND fill differ");
@@ -239,7 +244,7 @@ for (const src of nonCutPours) {
   // Saved fill: the same copper area as the outputs' (holes included, fractured into one ring per island).
   const before = fillOf(plotted.regions, src.id);
   const after = fillOf(b2.pcbDrawing?.pours || [], got.id);
-  assert.ok(before > 0 && Math.abs(after - before) <= Math.max(1e-3, before * 1e-5), "fill area " + (src.name || src.net) + ": " + before + " -> " + after);
+  assert.ok(before > 0 && Math.abs(after - before) <= Math.max(1e-3, before * 1e-5) + chordSlack(plotted.regions, src.id), "fill area " + (src.name || src.net) + ": " + before + " -> " + after);
   src.back = got;
 }
 // Priority order survives: the VDD pour (lowest pour index) still pours first.
@@ -276,8 +281,39 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.notDeepEqual(zoneFill(moved.content), zoneFill(first.content), "the saved fill follows a moved via");
   const m = reimport(moved), mg = m.board.items.find(i => i.kind === "polygon" && i.name === "GND plane");
   const got = fillOf(m.board.pcbDrawing.pours, mg.id), exact = fillOf(want, gnd.id);
-  assert.ok(exact > 0 && Math.abs(got - exact) <= exact * 1e-5, "saved fill after the move: " + exact + " -> " + got);
-  console.log("PASS KiCad save after an edit carries the outputs' pour fill");
+  assert.ok(exact > 0 && Math.abs(got - exact) <= exact * 1e-5 + chordSlack(want, gnd.id), "saved fill after the move: " + exact + " -> " + got);
+  // The repoured fill keeps its clearances as true arcs over sparse vertices; the Gerber plots the arcs. The saved
+  // filled_polygon follows each arc to 0.5 um, where the sparse vertices alone leave chords up to 12 um inside a clearance.
+  const arcs = want.filter(r => r.polygon === gnd.id).flatMap(r => AtriumPCBPours.contourEdges(r).flat()).filter(e => e.kind === "arc");
+  const savedRings = m.board.pcbDrawing.pours.filter(r => r.polygon === mg.id).flatMap(ringsOf);
+  let worst = 0;
+  for (const e of arcs) for (let k = 1; k < 8; k++) {
+    const t = (e.start + e.sweep * k / 8) * Math.PI / 180, q = [e.center[0] + e.radius * Math.cos(t), e.center[1] - e.radius * Math.sin(t)];
+    let d = Infinity;
+    for (const ring of savedRings) for (let i = 0; i < ring.length; i++) d = Math.min(d, A.nearSegment(q, ring[i], ring[(i + 1) % ring.length]));
+    worst = Math.max(worst, d);
+  }
+  assert.ok(arcs.length > 10 && worst <= 5e-4 + 2e-6, "the saved fill follows the pour's " + arcs.length + " arcs to " + worst + " mm");
+  console.log("PASS KiCad save after an edit carries the outputs' pour fill, arcs included");
+}
+{
+  // A designator laid out by its Altium source box (sourceTextBox, ink mode) after the part is renamed (a
+  // duplicate, or an edited designator): the box no longer names the text, but its ink mode still places it
+  // (pcb-text.js layout). KiCad justifies text by its glyph metrics, so the save writes the strokes Waffle plots.
+  const p4 = A.clone(project), b4 = p4.documents.find(d => d.id === board.id), part = b4.items.find(i => i.kind === "part" && i.ref);
+  const label = {field: "ref", at: [1.5, -2], angle: 0, layer: "Silk", size: .635, width: .1234, justify: "bottom-center", mirrored: false,
+    sourceTextBox: {font: "stroke", strokeFont: "default", strokeWidth: .1234, mode: "ink", size: .635, height: .761794, width: 1.184991,
+      sourceJustify: "bottom-center", text: part.ref + "0", writingOffset: [-.529, -.1234]}};
+  part.boardLabels = [label];
+  const text = AtriumPCBAppearance.annotationText(part, label), put = q => A.world(q, {x: text.x, y: text.y, angle: text.angle});
+  const want = AtriumPCBText.layoutItem(text, "Silk").strokes.flatMap(s => s.points.slice(1).map((q, i) => [put(s.points[i]), put(q)]));
+  const back = reimport({name: "renamed.kicad_pcb", content: K.exportBoard(p4, b4).content});
+  const fp = back.board.items.find(i => i.kind === "part" && i.ref === part.ref), def = back.project.library.find(d => d.id === fp.def);
+  const strokes = def.footprint.shapes.filter(s => s.kind === "path" && near(s.width, .1234, 1e-6));
+  assert.ok(!def.footprint.shapes.some(s => s.kind === "text" && s.text === part.ref), "the designator is not saved as KiCad text");
+  assert.equal(strokes.length, want.length, "one saved stroke per stroke Waffle plots");
+  for (const [a, b] of want) assert.ok(strokes.some(s => nearP(s.points[0], a, 1e-5) && nearP(s.points.at(-1), b, 1e-5)), "stroke " + a + " " + b);
+  console.log("PASS KiCad save of a renamed Altium designator writes the strokes Waffle plots");
 }
 {
   // demo.kicad_pcb (this repository's own fixture): an arc track, an oval through-hole pad, a
@@ -379,6 +415,98 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const linked = sch.items.filter(i => i.kind === "part").filter(s => pcb.items.some(b => b.kind === "part" && b.link === s.link)).length;
   assert.equal(linked, sch.items.filter(i => i.kind === "part").length, "every symbol links to its footprint");
   console.log("PASS KiCad project export: " + names.join(", ") + "; " + linked + " linked parts");
+}
+
+// ------------------------------------------------------------------ 3b. locks
+// A lock set in Waffle (or kept from the source) is written as KiCad 6's bare word and read back on
+// the same object; an unlock made in Waffle leaves no lock in the file. A footprint's pads and
+// drawings have no lock of their own, so none is written there.
+{
+  const lp = AtriumParts.example(), lb = lp.documents.find(d => d.kind === "pcb"), ldefs = defsOf(lp);
+  const pour = PP.make([[2, 2], [12, 2], [12, 10], [2, 10]], {net: "GND", layer: "Bottom", name: "Locked plane"});
+  lb.items.push(pour,
+    {id: "lock-ko", kind: "graphic", layer: "Top", keepout: true, points: [[26, 2], [28, 2], [28, 4], [26, 4], [26, 2]], fill: true, closed: true, width: 0},
+    {id: "lock-silk", kind: "graphic", layer: "Silk", points: [[20, 21], [24, 21]], width: .15},
+    {id: "lock-fill", kind: "graphic", layer: "Top", net: "VIN", points: [[1, 12], [3, 12], [3, 14], [1, 14], [1, 12]], fill: true, closed: true, width: 0},
+    {id: "lock-label", kind: "label", x: 4, y: 21, text: "Locked note", size: 1, layer: "Silk"},
+    {id: "free-label", kind: "label", x: 4, y: 23, text: "Free note", size: 1, layer: "Silk"});
+  PP.apply(lb, ldefs, {project: lp});
+  const part = lb.items.find(i => i.kind === "part"), track = lb.items.find(i => i.kind === "track"), via = lb.items.find(i => i.kind === "via");
+  assert.ok(part && track && via, "the example board has a part, a track and a via");
+  const lockedKinds = [part, track, via, pour, ...lb.items.filter(i => /^lock-/.test(i.id))];
+  for (const i of lockedKinds) i.locked = true;
+  const key = i => i.kind === "part" ? "part " + i.ref : i.kind === "via" ? "via " + i.x + "," + i.y : i.kind === "label" ? "label " + i.text :
+    i.kind === "polygon" ? "polygon " + i.layer + " " + i.net : i.kind + " " + (i.points?.[0] || []).map(v => Math.round(v * 1e4) / 1e4).join(",");
+  const lockedKeys = d => d.items.filter(i => i.locked === true).map(key).sort();
+  const want = lockedKinds.map(i => i.id === "lock-fill" ? "polygon Top VIN" : i.id === "lock-ko" ? "graphic 26,2" : key(i)).sort();
+  const out = K.exportBoard(lp, lb), tree = parse(out.content);
+  const flagged = (head, at = 1) => kids(tree, head).filter(n => n.slice(at).includes("locked"));
+  assert.equal(flagged("footprint", 2).length, 1, "the locked footprint, after its name");
+  assert.ok(kids(tree, "footprint").every(fp => fp.filter(Array.isArray).every(c => !c.includes("locked"))), "no lock inside a footprint");
+  assert.equal(flagged("via").length, 1);
+  assert.ok(flagged("segment").length + flagged("arc").length >= 1, "the locked track");
+  assert.deepEqual(kids(tree, "gr_text").filter(n => n[1] === "locked").map(n => n[2]), ["Locked note"], "the locked label, its word before its text as KiCad reads it");
+  assert.ok(kids(tree, "gr_text").every(n => !n.slice(2).includes("locked")), "no lock word after a text");
+  assert.equal(flagged("gr_line").length, 1, "the locked silk line");
+  assert.equal(flagged("zone").length, 3, "the locked pour, keep-out and net fill");
+  const back = reimport(out);
+  // The net fill comes back as a solid zone, which is a pour; the keep-out as a keep-out graphic.
+  assert.deepEqual(lockedKeys(back.board).map(k => k.replace(/^polygon Top .*$/, "polygon Top VIN")).sort(), want, "each lock comes back on its own object");
+  assert.equal(back.board.items.find(i => i.kind === "label" && i.text === "Free note").locked, undefined, "an unlocked object stays unlocked");
+  // Unlock in Waffle, save again: no lock anywhere in the file, none on reimport.
+  for (const i of lb.items) delete i.locked;
+  const unlocked = K.exportBoard(lp, lb);
+  assert.doesNotMatch(unlocked.content, /\blocked\b/, "an unlock is saved");
+  assert.equal(reimport(unlocked).board.items.filter(i => i.locked).length, 0);
+  // Reimport and save again: the source lock survives a second round.
+  const twice = reimport(K.exportBoard(back.project, back.board));
+  assert.equal(lockedKeys(twice.board).length, want.length, "a lock read from KiCad is written back");
+  console.log("PASS KiCad locks: " + want.length + " locked objects round trip, and an unlock is saved");
+}
+
+// ------------------------------------------------------------------ 3c. what a KiCad board says about its footprints, text and keep-outs
+// Read from KiCad, saved back and read again: the footprint's library identity, description, keywords,
+// sheet path and attributes, a text's style, and a rule area's restrictions on the layers it names.
+{
+  const source = `(kicad_pcb (version 20240108)
+   (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (49 "F.Fab" user))
+   (net 1 "N")
+   (footprint "Lib:Part_A" (layer "F.Cu") (uuid f101) (at 10 10)
+     (descr "A described part") (tags "alpha beta")
+     (property "Reference" "U1" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1) (thickness .15))))
+     (path "/e1000000-0000-4000-8000-000000000001/e0000000-0000-4000-8000-000000000002")
+     (attr smd exclude_from_bom)
+     (fp_text user "NOTE" (at 0 2) (layer "F.SilkS") (effects (font (size .8 .6) (thickness .1) bold italic) (justify left)))
+     (fp_line (start -1 -1) (end 1 -1) (stroke (width .05) (type solid)) (layer "F.CrtYd"))
+     (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 1 "N")))
+   (footprint "Lib:Tie" (layer "F.Cu") (uuid f102) (at 20 10) (attr board_only)
+     (property "Reference" "NT1" (at 0 -2) (layer "F.SilkS") (effects (font (size 1 1) (thickness .15))))
+     (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "N")))
+   (gr_rect (start 40 40) (end 44 44) (stroke (width .1) (type solid)) (fill none) (layer "F.Fab") (locked yes))
+   (gr_text "BOARD" (at 5 20) (layer "F.SilkS") (effects (font (size 1.5 1.2) (thickness .25) italic) (justify right bottom)))
+   (zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (uuid z101) (name "Keep")
+     (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+     (polygon (pts (xy 30 30) (xy 34 30) (xy 34 34) (xy 30 34)))))`;
+  const first = reimport({name: "held.kicad_pcb", content: source}), saved = K.exportBoard(first.project, first.board), again = reimport(saved);
+  for (const [label, {project: p, board: b}] of [["import", first], ["save and reimport", again]]) {
+    const ds = defsOf(p), u1 = b.items.find(i => i.ref === "U1"), nt1 = b.items.find(i => i.ref === "NT1"), d1 = ds.get(u1.def);
+    assert.deepEqual([d1.source?.entry, d1.description, d1.parameters?.Keywords], ["Lib:Part_A", "A described part", "alpha beta"], label + ": library identity, description, keywords");
+    assert.equal(u1.kicadPath, "/e1000000-0000-4000-8000-000000000001/e0000000-0000-4000-8000-000000000002", label + ": the sheet path");
+    assert.equal(u1.excludeFromBOM, true, label + ": out of the BOM");
+    assert.equal(nt1.parameters?.["Board only"], "yes", label + ": not in the schematic");
+    const note = d1.footprint.shapes.find(s => s.kind === "text" && s.text === "NOTE");
+    assert.deepEqual([note.size, note.fontWidth, note.width, note.bold, note.italic, note.justify], [.8, .6, .1, true, true, "middle-left"], label + ": footprint text style");
+    const text = b.items.find(i => i.kind === "label" && i.text === "BOARD");
+    assert.deepEqual([text.size, text.fontWidth, text.width, text.italic, text.justify, text.mirrored], [1.5, 1.2, .25, true, "bottom-right", false], label + ": board text style");
+    // Drawings on KiCad's technical layers (here F.Fab and F.CrtYd) are written back to them.
+    assert.deepEqual(b.items.filter(i => i.kind === "graphic" && i.layer === "Mechanical 13").map(i => i.locked), [true], label + ": a locked F.Fab drawing");
+    assert.ok(d1.footprint.shapes.some(s => s.layer === "Mechanical 15" && s.kind === "path"), label + ": the footprint courtyard");
+    const keep = b.items.filter(i => i.kind === "graphic" && (i.keepout || i.layer === "Keepout"));
+    assert.deepEqual(keep.map(k => [k.layer, k.keepoutRestrictions]).sort(), [["Bottom", 6], ["Top", 6]], label + ": an F.Cu and B.Cu rule area stays off the inner layers, with its own restrictions");
+  }
+  assert.match(saved.content, /\(footprint "Lib:Part_A"/, "the library identity is written");
+  assert.match(saved.content, /\(keepout \(tracks not_allowed\) \(vias allowed\) \(pads allowed\) \(copperpour not_allowed\) \(footprints allowed\)\)/, "restrictions are written");
+  console.log("PASS KiCad footprint identity, attributes, text style, technical-layer drawings and keep-out restrictions round trip");
 }
 
 // ------------------------------------------------------------------ 4. real designs (optional)

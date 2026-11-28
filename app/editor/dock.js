@@ -991,7 +991,7 @@ globalThis.AtriumDock = (() => {
   }
   function sashDown(e) {
     const s = e.target.closest?.(".dock-sash"); if (!s || e.button !== 0) return;
-    e.preventDefault(); try {s.setPointerCapture?.(e.pointerId);} catch {} s.classList.add("is-dragging"); D.body.classList.add("dock-resizing");
+    e.preventDefault(); s.classList.add("is-dragging"); D.body.classList.add("dock-resizing");
     const kind = s.dataset.sash, startX = e.clientX, startY = e.clientY;
     const start = kind === "group" ? (() => {const {a, g} = groupPair(s); const r = g?.getBoundingClientRect(); return a === "bottom" ? r?.width : r?.height;})() : sizeOf(kind);
     // One layout change per frame however fast the pointer reports: the canvases and panels then follow
@@ -1005,8 +1005,10 @@ globalThis.AtriumDock = (() => {
       else setGroup(s, start + (s.dataset.area === "bottom" ? dx : dy));
     };
     const follow = m => {last = {clientX: m.clientX, clientY: m.clientY}; if (!frame) frame = requestAnimationFrame(apply);};
-    const done = () => {if (frame) cancelAnimationFrame(frame); apply(); s.classList.remove("is-dragging"); D.body.classList.remove("dock-resizing"); s.removeEventListener("pointermove", follow); s.removeEventListener("pointerup", done); s.removeEventListener("pointercancel", done); save(); try {globalThis.dispatchEvent(new Event("resize"));} catch {}};
-    s.addEventListener("pointermove", follow); s.addEventListener("pointerup", done); s.addEventListener("pointercancel", done);
+    // The resize ends when its capture does, even when a render removes a group sash mid-drag (Escape
+    // closed the panel beside it): the body must not keep dock-resizing (no cursors, no text selection).
+    const done = () => {if (frame) cancelAnimationFrame(frame); apply(); s.classList.remove("is-dragging"); D.body.classList.remove("dock-resizing"); save(); try {globalThis.dispatchEvent(new Event("resize"));} catch {}};
+    globalThis.AtriumPointerDrag.follow(s, e, {move: follow, end: done});
   }
   function sashReset(s) {
     const kind = s.dataset.sash;
@@ -1037,11 +1039,11 @@ globalThis.AtriumDock = (() => {
   function floatDown(e) {
     const bar = e.target.closest?.(".dock-float-bar"); if (!bar || e.button !== 0 || e.target.closest("button")) return;
     const {w, f} = floatOf(bar) || {}; if (!f) return;
-    e.preventDefault(); try {bar.setPointerCapture?.(e.pointerId);} catch {}
+    e.preventDefault();
     const sx = e.clientX - f.x, sy = e.clientY - f.y;
     const follow = m => {f.x = Math.max(0, Math.min(innerWidth - 60, m.clientX - sx)); f.y = Math.max(captionTop(), Math.min(innerHeight - 30, m.clientY - sy)); w.style.left = f.x + "px"; w.style.top = f.y + "px";};
-    const done = () => {bar.removeEventListener("pointermove", follow); bar.removeEventListener("pointerup", done); bar.removeEventListener("pointercancel", done); L.name = null; save();};
-    bar.addEventListener("pointermove", follow); bar.addEventListener("pointerup", done); bar.addEventListener("pointercancel", done);
+    // Ends with its capture, so a capture taken elsewhere does not leave the window following a hover.
+    globalThis.AtriumPointerDrag.follow(bar, e, {move: follow, end: () => {L.name = null; save();}});
   }
   function floatKey(e) {
     const bar = e.target.closest?.(".dock-float-bar"); if (!bar || e.target !== bar) return;
