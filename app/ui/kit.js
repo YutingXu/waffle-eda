@@ -655,7 +655,6 @@ globalThis.AtriumUIKit = (() => {
       const handle = /** @type {HTMLElement} */ (e.target).closest?.(".ui-drag-handle"), row = handle?.closest(".ui-row");
       if (!row || row.parentElement !== list || e.button !== 0) return;
       e.preventDefault();
-      try { handle.setPointerCapture(e.pointerId); } catch {}
       const all = rows(), from = all.indexOf(row), line = el("div", "ui-drop-line");
       let to = from, ok = true, denied = null;
       row.classList.add("ui-drag-lift");
@@ -668,14 +667,14 @@ globalThis.AtriumUIKit = (() => {
         denied = ok ? null : dropState(all[Math.min(at, all.length - 1)], "denied");
         if (!ok || to === from) line.remove(); else list.insertBefore(line, all[at] || null);
       };
+      // The drag ends however its capture ends (a release, a cancel, the list removed mid-drag); only a release commits.
       const end = ev => {
-        handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end);
         doc.removeEventListener("keydown", escape, true);
         row.classList.remove("ui-drag-lift"); line.remove(); if (denied) dropState(denied, null);
         if (ev?.type === "pointerup" && ok && to !== from) focusAt(onMove(from, to), to);
       };
-      const escape = ev => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); end(null); } };
-      handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
+      const stop = globalThis.AtriumPointerDrag.follow(handle, e, {move, end});
+      const escape = ev => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); stop(); } };
       doc.addEventListener("keydown", escape, true);
     });
     return list;
