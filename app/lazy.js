@@ -1059,8 +1059,10 @@ globalThis.AtriumLazy = (() => {
         new Promise(resolve=>setTimeout(resolve,Math.max(0,deadline-Date.now())))]);
     for(const commit of runningCommits())abandoned.add(commit);
   }
-  // A key in a text field edits it (typing, its shortcuts, its Undo), so it is never held. Any other key waits.
-  const typing=e=>e.type.startsWith("key") && !!e.target?.closest?.(textField);
+  // A key in a form field acts on it natively (typing and its shortcuts and Undo in a text field, arrows on a
+  // radio, range or select), so it is never held; a click it causes still waits. Any other key waits.
+  const formField=textField+",input,select";
+  const typing=e=>e.type.startsWith("key") && !!e.target?.closest?.(formField);
   function holdInput(e) {
     if(typing(e))return;
     if(leaving.dropping) {
@@ -1083,7 +1085,23 @@ globalThis.AtriumLazy = (() => {
     const canvas=e.target?.tagName==="CANVAS";
     if(e.type.startsWith("key") || /click|contextmenu/.test(e.type) || e.button===3 || e.button===4 ||
       e.type==="mousedown" && (e.button!==0 || canvas) || canvas && /^(wheel|gesture)/.test(e.type))e.preventDefault();
-    leaving.queue.push({event:e,target:e.target});
+    leaving.queue.push({event:e,target:e.target,at:pressedAt(e)});
+  }
+  // Where a held pointer event pressed: the point on the design (the camera can move while it waits), or on
+  // the element it pressed (the layout can move).
+  function pressedAt(e) {
+    const t=e.target;
+    if(typeof e.clientX!=="number" || !t?.getBoundingClientRect)return null;
+    const r=t.getBoundingClientRect(),host=globalThis.AtriumNavHost;
+    const world=host?.canvas?.()===t ? host.view?.()?.screenToWorld?.([e.clientX-r.left,e.clientY-r.top]) : null;
+    return {left:r.left,top:r.top,world};
+  }
+  function samePoint(event,original,at) {
+    if(!at || !original.isConnected)return event;
+    const r=original.getBoundingClientRect(),screen=at.world && globalThis.AtriumNavHost?.view?.()?.worldToScreen?.(at.world);
+    const dx=screen ? r.left+screen[0]-event.clientX : r.left-at.left,dy=screen ? r.top+screen[1]-event.clientY : r.top-at.top;
+    if(!dx && !dy)return event;
+    return new Proxy(event,{get:(e,k)=>k==="clientX" || k==="screenX" ? e[k]+dx : k==="clientY" || k==="screenY" ? e[k]+dy : e[k]});
   }
   function dropPresses(queue) {
     const down=new Set();
@@ -1094,26 +1112,46 @@ globalThis.AtriumLazy = (() => {
     const dropping=leaving=down.size ? {dropping:down} : null;
     if(dropping)setTimeout(()=>{if(leaving===dropping)leaving=null;},3000);
   }
-  // A replayed key that nothing took does what the browser would have done with it outside a text field:
-  // Tab moves focus, Enter or Space presses the focused button. Other keys have no action there that the app
-  // leaves to the browser (its clipboard keys, Select All and shortcuts run through the keymap).
-  const pressable="button,summary,input[type=button],input[type=submit],input[type=reset]";
+  // A replayed key that nothing took does what the browser would have done with it outside a form field:
+  // Tab moves focus in the browser's order, Enter or Space presses the focused button, Escape closes the top
+  // modal dialog or popover. Other keys have no action there that the app leaves to the browser (its
+  // clipboard keys, Select All and shortcuts run through the keymap).
+  const pressable="button,summary,a[href]";
+  function topModal() {
+    try {return [...doc().querySelectorAll("dialog:modal")].at(-1) || null;} catch {return null;}
+  }
+  function tabOrder(scope) {
+    const radios=new Map(),order=[];
+    for(const el of scope.querySelectorAll("a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]")){
+      if(el.tabIndex<0 || el.disabled || el.matches(":disabled") || el.closest("[inert]") || !el.getClientRects().length)continue;
+      if(el.type==="radio" && el.name){ // a radio group is one stop: its checked radio, else its first
+        const group=radios.get(el.form?.id+"\u0000"+el.name);
+        if(group){if(el.checked)order[group.at]=el;continue;}
+        radios.set(el.form?.id+"\u0000"+el.name,{at:order.length});
+      }
+      order.push(el);
+    }
+    // Positive tab indexes come first, in index order, then the rest in document order.
+    return order.map((el,i)=>[el,i]).sort(([a,i],[b,j])=>(a.tabIndex||Infinity)-(b.tabIndex||Infinity) || i-j).map(([el])=>el);
+  }
   function keyAction(key,target) {
     if(key.defaultPrevented || key.type!=="keydown" || key.ctrlKey || key.metaKey || key.altKey)return;
+    const d=doc(),focused=d.activeElement && d.activeElement!==d.body ? d.activeElement : target;
     if(key.key==="Tab"){
-      const scope=target.closest?.("dialog[open]") || doc();
-      const order=[...scope.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex]")]
-        .filter(el=>el.tabIndex>=0 && !el.disabled && !el.closest("[inert]") && el.getClientRects().length);
-      const at=order.indexOf(target),next=order[at<0 ? (key.shiftKey ? order.length-1 : 0) : at+(key.shiftKey ? -1 : 1)];
-      next?.focus();
-    } else if(key.key==="Enter" ? target.matches?.(pressable+",a[href]") :
-        key.key===" " && target.matches?.(pressable+",input[type=checkbox],input[type=radio]")) {
-      if(!target.disabled)target.click();
+      const order=tabOrder(topModal() || d),step=key.shiftKey ? -1 : 1;
+      let at=order.indexOf(focused);if(at<0)at=key.shiftKey ? order.length : -1;
+      for(let i=at+step;i>=0 && i<order.length;i+=step){order[i].focus();if(d.activeElement===order[i])break;}
+    } else if(key.key==="Escape"){
+      const dialog=topModal();
+      if(dialog){if(dialog.requestClose)dialog.requestClose();else if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();}
+      else {try {[...d.querySelectorAll(":popover-open")].at(-1)?.hidePopover();} catch {/* no popovers here */}}
+    } else if((key.key==="Enter" || key.key===" ") && focused.matches?.(key.key===" " ? "button,summary" : pressable) && !focused.disabled) {
+      focused.click();
     }
   }
   function replay(queue,before) {
     const d=doc(),capture=new Map();let quietMouse=false;
-    for(const {event,target:original} of queue){
+    for(const {event,target:original,at} of queue){
       if(askedSince(before)){dropPresses(queue.slice(queue.findIndex(q=>q.event===event)));return;}
       const pointer=event.pointerId!=null,point=typeof event.clientX==="number";
       if(quietMouse && /^mouse(down|move|up)$/.test(event.type))continue;
@@ -1121,7 +1159,7 @@ globalThis.AtriumLazy = (() => {
         pointer && capture.get(event.pointerId)?.hasPointerCapture?.(event.pointerId) ? capture.get(event.pointerId) : original;
       if(!target?.isConnected)target=point && d.elementFromPoint(event.clientX,event.clientY) || d.body;
       let copy;
-      try {copy=new event.constructor(event.type,event);} catch {continue;}
+      try {copy=new event.constructor(event.type,samePoint(event,original,at));} catch {continue;}
       leavingReplays.add(copy);target.dispatchEvent(copy);
       keyAction(copy,target);
       if(event.type==="pointerdown"){

@@ -69,8 +69,12 @@ async function leavingPage(browser,{holdNumericFields=false}={}) {
   await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc());
   return {page,pageErrors};
 }
-// Screen point of a world point on the open document's canvas.
-const screenAt=(page,at)=>page.evaluate(at=>{const h=AtriumNavHost,b=h.canvas().getBoundingClientRect(),[x,y]=h.view().worldToScreen(at);return [x+b.left,y+b.top];},at);
+// Screen point of a world point on the open document's canvas, once the camera has stopped moving.
+const screenAt=(page,at)=>page.evaluate(async at=>{
+  const h=AtriumNavHost,point=()=>{const b=h.canvas().getBoundingClientRect(),[x,y]=h.view().worldToScreen(at);return [x+b.left,y+b.top];};
+  for(let last=null,i=0;i<60;i++){const p=point();if(last && p[0]===last[0] && p[1]===last[1])return p;last=p;await new Promise(r=>requestAnimationFrame(()=>r()));}
+  return point();
+},at);
 async function leftByPress(browser) {
   let {page,pageErrors}=await leavingPage(browser);
   await page.evaluate(async()=>{
@@ -156,23 +160,46 @@ async function leftByPress(browser) {
   await typeIn(["a"],padWidth,"9 mm");
   await page.mouse.click(...await screenAt(page,quick.b));await page.mouse.move(...await page.evaluate(()=>{const r=AtriumNavHost.canvas().getBoundingClientRect();return [r.left+r.width*.9,r.top+r.height*.9];}));await page.mouse.wheel(0,-400);await settled();
   assert.deepEqual([(await board()).a,(await board()).selection],[9,"b"],"a wheel zoom during the wait moved the held press");
+  // The view moving while the press waits (an animated pan) does not move the press off the pad it pressed.
+  await typeIn(["a"],padWidth,"9.5 mm");
+  await page.mouse.click(...await screenAt(page,quick.b));
+  await page.evaluate(()=>{AtriumNavHost.view().pan(0,80);AtriumNavHost.redraw?.();});await settled();
+  assert.deepEqual([(await board()).a,(await board()).selection],[9.5,"b"],"a pan during the wait moved the held press");
+  await page.evaluate(()=>{AtriumNavHost.view().pan(0,-80);AtriumNavHost.redraw?.();});
   // Keys during the wait keep their native action: Enter presses a focused button once, and a text field's
   // own shortcuts still edit it.
   await page.evaluate(()=>{const b=document.createElement("button"),t=document.createElement("input");
     b.id="probe-button";b.textContent="Probe";window.probeClicks=0;b.onclick=()=>window.probeClicks++;
-    t.id="probe-text";t.value="abc";t.setAttribute("aria-label","Probe text");document.body.append(b,t);});
+    t.id="probe-text";t.value="abc";t.setAttribute("aria-label","Probe text");
+    const off=document.createElement("fieldset");off.disabled=true;off.append(document.createElement("button"));
+    const radios=["one","two"].map(v=>Object.assign(document.createElement("input"),{type:"radio",name:"probe-radio",value:v,id:"probe-"+v}));
+    radios[0].checked=true;document.body.append(b,off,t,...radios);});
   await (await typeIn(["a"],padWidth,"10 mm")).press("Tab");
   await page.evaluate(()=>document.getElementById("probe-button").focus());await page.keyboard.press("Enter");await settled();
   assert.deepEqual([(await board()).a,await page.evaluate(()=>window.probeClicks)],[10,1],"Enter on a button during the wait");
   await (await typeIn(["a"],padWidth,"10.5 mm")).press("Tab");
   await page.evaluate(()=>document.getElementById("probe-button").focus());await page.keyboard.press(" ");await page.keyboard.press("Tab");await settled();
   assert.deepEqual([(await board()).a,await page.evaluate(()=>[window.probeClicks,document.activeElement.id])],[10.5,[2,"probe-text"]],
-    "Space presses a button and Tab moves focus during the wait");
+    "Space presses a button and Tab moves focus, past a disabled fieldset, during the wait");
+  await (await typeIn(["a"],padWidth,"10.7 mm")).press("Tab");
+  await page.evaluate(()=>document.getElementById("probe-one").focus());await page.keyboard.press("ArrowDown");await settled();
+  assert.deepEqual([(await board()).a,await page.evaluate(()=>document.getElementById("probe-two").checked)],[10.7,true],"an arrow key on a radio during the wait");
+  // Escape during the wait closes the modal dialog it was pressed in.
+  const closed=await page.evaluate(async()=>{
+    const dialog=document.createElement("dialog"),field=document.createElement("input"),done=document.createElement("button");
+    field.inputMode="decimal";field.setAttribute("aria-label","Probe length");done.textContent="Done";
+    AtriumLazy.numericField(field,{unit:"mm",storageUnit:"mm"});dialog.append(field,done);document.body.append(dialog);dialog.showModal();
+    window.probeDialog=dialog;field.focus();await new Promise(r=>setTimeout(r,50));return true;});
+  assert.ok(closed);
+  const probeLength=page.getByRole("textbox",{name:"Probe length"});await probeLength.fill("3 mm");await probeLength.press("Tab");
+  await page.keyboard.press("Escape");await settled();
+  assert.deepEqual(await page.evaluate(()=>[window.probeDialog.open,document.activeElement?.textContent]),[false,""],"Escape during the wait closes its dialog");
+  await page.evaluate(()=>window.probeDialog.remove());
   await (await typeIn(["a"],padWidth,"11 mm")).press("Tab");
   await page.evaluate(()=>document.getElementById("probe-text").focus());
   await page.keyboard.press("ControlOrMeta+A");await page.keyboard.type("z");await settled();
   assert.deepEqual([(await board()).a,await page.evaluate(()=>document.getElementById("probe-text").value)],[11,"z"],"Select All and typing in a text field during the wait");
-  await page.evaluate(()=>{document.getElementById("probe-button").remove();document.getElementById("probe-text").remove();});
+  await page.evaluate(()=>{for(const el of document.querySelectorAll("#probe-button,#probe-text,fieldset,[name=probe-radio]"))el.remove();});
   // Cut during the wait cuts what the click selected, after the length has landed.
   await typeIn(["a"],padWidth,"11.5 mm");
   await page.mouse.click(...await screenAt(page,quick.b));await page.keyboard.press("ControlOrMeta+X");await settled();
@@ -218,7 +245,7 @@ async function leftByPress(browser) {
   await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
   await page.close();
-  console.log("PASS a press that leaves an evaluating length waits for it: canvas click, drag, Tab then click, Projects tree, rejected value, design-rule question, keys and wheel during the wait, a commit that never answers, held numeric-fields.js");
+  console.log("PASS a press that leaves an evaluating length waits for it: canvas click, drag, Tab then click, Projects tree, rejected value, design-rule question, keys, wheel and a pan during the wait, a commit that never answers, held numeric-fields.js");
 }
 // The demo project: part X, a wire vertex, a locked rotation and a rule, each left by a press while it evaluates.
 async function demoLeftByPress(browser) {
