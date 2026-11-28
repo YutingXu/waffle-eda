@@ -103,8 +103,10 @@ globalThis.AtriumInsightsUI = (() => {
       delay: o => { if (nowNext || o?.now) { nowNext = false; return 0; } return efficient() ? 1500 : 400; },
       enabled: () => enabled,
       docs: () => { const d = host.doc(); return d && ["pcb", "schematic"].includes(d.kind) ? [d] : []; },
-      // The delayed heavy pass (o.heavy) is due only for checks an Efficiency-mode pass skipped.
-      due: (d, o) => !!(o?.force || o?.heavy && owes(d) || !engine.state(d.id) || stamps.get(d.id) == null || stamps.get(d.id) !== stampOf(d)),
+      // Heavy checks an Efficiency-mode pass skipped are owed (the engine's state, which a replan keeps):
+      // a pass is due for them when heavy checks may run, the delayed heavy pass (o.heavy) or any pass
+      // outside Efficiency mode (turning it off cancels that delayed pass, and the stamp is unchanged).
+      due: (d, o) => !!(o?.force || (o?.heavy || !efficient()) && owes(d) || !engine.state(d.id) || stamps.get(d.id) == null || stamps.get(d.id) !== stampOf(d)),
       owes,
       onDocument: () => { closeCard(); hover = null; nowNext = true; },
       start: (d, slice, o) => start(d, o || {})});
