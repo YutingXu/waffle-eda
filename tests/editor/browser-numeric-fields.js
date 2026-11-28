@@ -164,11 +164,21 @@ async function leftByPress(browser) {
   await (await typeIn(["a"],padWidth,"10 mm")).press("Tab");
   await page.evaluate(()=>document.getElementById("probe-button").focus());await page.keyboard.press("Enter");await settled();
   assert.deepEqual([(await board()).a,await page.evaluate(()=>window.probeClicks)],[10,1],"Enter on a button during the wait");
+  await (await typeIn(["a"],padWidth,"10.5 mm")).press("Tab");
+  await page.evaluate(()=>document.getElementById("probe-button").focus());await page.keyboard.press(" ");await page.keyboard.press("Tab");await settled();
+  assert.deepEqual([(await board()).a,await page.evaluate(()=>[window.probeClicks,document.activeElement.id])],[10.5,[2,"probe-text"]],
+    "Space presses a button and Tab moves focus during the wait");
   await (await typeIn(["a"],padWidth,"11 mm")).press("Tab");
   await page.evaluate(()=>document.getElementById("probe-text").focus());
   await page.keyboard.press("ControlOrMeta+A");await page.keyboard.type("z");await settled();
   assert.deepEqual([(await board()).a,await page.evaluate(()=>document.getElementById("probe-text").value)],[11,"z"],"Select All and typing in a text field during the wait");
   await page.evaluate(()=>{document.getElementById("probe-button").remove();document.getElementById("probe-text").remove();});
+  // Cut during the wait cuts what the click selected, after the length has landed.
+  await typeIn(["a"],padWidth,"11.5 mm");
+  await page.mouse.click(...await screenAt(page,quick.b));await page.keyboard.press("ControlOrMeta+X");await settled();
+  assert.deepEqual(await page.evaluate(()=>{const d=AtriumNavHost.doc();return [d.items.find(i=>i.id==="a")?.w,d.items.some(i=>i.id==="b")];}),[11.5,false],
+    "Cut pressed during the wait cuts the pad the click selected");
+  await undo();assert.deepEqual([(await board()).a,(await board()).b],[11.5,quick.b]);
   // A commit that never answers holds a press for three seconds at most, and only once.
   await page.evaluate(()=>{const slow=globalThis.AtriumCalculations;window.slowCalculations=slow;
     globalThis.AtriumCalculations=Object.freeze({...slow,fieldExpression:()=>new Promise(()=>{})});});

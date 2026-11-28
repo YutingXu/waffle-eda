@@ -1059,7 +1059,7 @@ globalThis.AtriumLazy = (() => {
         new Promise(resolve=>setTimeout(resolve,Math.max(0,deadline-Date.now())))]);
     for(const commit of runningCommits())abandoned.add(commit);
   }
-  // A key in a text field edits it (typing, its shortcuts, its Undo), so it is never held.
+  // A key in a text field edits it (typing, its shortcuts, its Undo), so it is never held. Any other key waits.
   const typing=e=>e.type.startsWith("key") && !!e.target?.closest?.(textField);
   function holdInput(e) {
     if(typing(e))return;
@@ -1077,14 +1077,12 @@ globalThis.AtriumLazy = (() => {
       return;
     }
     e.stopImmediatePropagation();
-    // A held key keeps its native action (Tab moves focus, Enter or Space presses a button, whose click then
-    // waits here). The browser must not act on what the app takes over: browser shortcuts (as AtriumShell
-    // cancels them), activation (a click toggles or submits only when delivered), its own context menu,
-    // autoscroll, history buttons, and scrolling, zooming or text selection on a design canvas.
+    // The browser must not act on input before it is delivered: a key (its replay does what the browser
+    // would, see keyAction), activation (a click toggles or submits only when delivered), its own context
+    // menu, autoscroll, history buttons, and scrolling, zooming or text selection on a design canvas.
     const canvas=e.target?.tagName==="CANVAS";
-    if(e.type.startsWith("key") ? e.type==="keydown" && globalThis.AtriumShell?.browserShortcut?.(e) :
-      /click|contextmenu/.test(e.type) || e.button===3 || e.button===4 || e.type==="mousedown" && (e.button!==0 || canvas) ||
-      canvas && /^(wheel|gesture)/.test(e.type))e.preventDefault();
+    if(e.type.startsWith("key") || /click|contextmenu/.test(e.type) || e.button===3 || e.button===4 ||
+      e.type==="mousedown" && (e.button!==0 || canvas) || canvas && /^(wheel|gesture)/.test(e.type))e.preventDefault();
     leaving.queue.push({event:e,target:e.target});
   }
   function dropPresses(queue) {
@@ -1095,6 +1093,23 @@ globalThis.AtriumLazy = (() => {
     }
     const dropping=leaving=down.size ? {dropping:down} : null;
     if(dropping)setTimeout(()=>{if(leaving===dropping)leaving=null;},3000);
+  }
+  // A replayed key that nothing took does what the browser would have done with it outside a text field:
+  // Tab moves focus, Enter or Space presses the focused button. Other keys have no action there that the app
+  // leaves to the browser (its clipboard keys, Select All and shortcuts run through the keymap).
+  const pressable="button,summary,input[type=button],input[type=submit],input[type=reset]";
+  function keyAction(key,target) {
+    if(key.defaultPrevented || key.type!=="keydown" || key.ctrlKey || key.metaKey || key.altKey)return;
+    if(key.key==="Tab"){
+      const scope=target.closest?.("dialog[open]") || doc();
+      const order=[...scope.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex]")]
+        .filter(el=>el.tabIndex>=0 && !el.disabled && !el.closest("[inert]") && el.getClientRects().length);
+      const at=order.indexOf(target),next=order[at<0 ? (key.shiftKey ? order.length-1 : 0) : at+(key.shiftKey ? -1 : 1)];
+      next?.focus();
+    } else if(key.key==="Enter" ? target.matches?.(pressable+",a[href]") :
+        key.key===" " && target.matches?.(pressable+",input[type=checkbox],input[type=radio]")) {
+      if(!target.disabled)target.click();
+    }
   }
   function replay(queue,before) {
     const d=doc(),capture=new Map();let quietMouse=false;
@@ -1108,6 +1123,7 @@ globalThis.AtriumLazy = (() => {
       let copy;
       try {copy=new event.constructor(event.type,event);} catch {continue;}
       leavingReplays.add(copy);target.dispatchEvent(copy);
+      keyAction(copy,target);
       if(event.type==="pointerdown"){
         capture.set(event.pointerId,target);
         if(event.pointerType==="mouse")quietMouse=copy.defaultPrevented; // as the browser does after a cancelled pointerdown
