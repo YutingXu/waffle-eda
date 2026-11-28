@@ -196,16 +196,34 @@ async function toolbarsPage(browser) {
       return {count:AtriumPrefs.get("workbench.bars").active.schematic.length, status:document.querySelector(".prf-page [role=status]")?.textContent};
     });
     assert.equal(full.count, 24); assert.match(full.status, /at most 24/);
-    // Reset puts this kind back with its faces; Restore Defaults puts every kind's bar back.
+    // Reset puts this kind back with its faces; Restore Defaults clears every bar and the remembered faces.
     await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Reset").click());
     await settle(page);
     assert.equal(await stored(), null);
-    await page.evaluate(() => { AtriumBars.setList("pcb", ["select", "via"]); localStorage.setItem("atrium.bar-faces", JSON.stringify({schematic:{select:"pan"}})); AtriumBars.render(); });
+    // A sticky face chosen from Select's flyout, with a customised board bar.
+    const chooseFace = () => page.evaluate(async () => {
+      AtriumActiveBar.open(document.querySelector('#tools [data-action="select"]'));
+      for (let i = 0; i < 40 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 50));
+      [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Pan").click();
+      await new Promise(r => setTimeout(r, 100));
+    });
+    await page.evaluate(() => AtriumBars.setList("pcb", ["select", "via"]));
+    await chooseFace();
+    // An edit that brings the last customised kind back to the default removes the preference too; it
+    // keeps the faces, as a kind's Reset keeps the other kinds' faces.
+    await page.evaluate(() => AtriumBars.setList("pcb", AtriumBars.defaultList("pcb")));
+    await settle(page);
+    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, JSON.parse(localStorage.getItem("atrium.bar-faces"))]), [null, {schematic:{select:"pan"}}],
+      "an edit back to the default keeps the remembered faces");
+    await page.evaluate(() => AtriumBars.setList("pcb", ["select", "via"]));
+    assert.equal((await visible(page))[0], "pan");
     await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => /Restore Defaults/.test(b.textContent)).click());
     await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Restore Defaults"));
     await page.evaluate(() => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Restore Defaults").click());
     await settle(page);
-    assert.equal(await page.evaluate(() => AtriumPrefs.get("workbench.bars") ?? null), null);
+    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, localStorage.getItem("atrium.bar-faces")]), [null, null],
+      "Restore Defaults clears the bars and the remembered faces");
+    assert.equal((await visible(page))[0], "select", "the face is the default at once");
     // The list removed mid-drag (its dialog closed under a lifted row): the drag ends without a move and
     // leaves no lifted row, no drop line and no listener on the document or the window.
     const cdp = await page.context().newCDPSession(page);

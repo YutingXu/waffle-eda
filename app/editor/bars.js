@@ -106,10 +106,14 @@ globalThis.AtriumBars = (() => {
   function writeFaces(value) {
     try { if (Object.keys(value).length) G.localStorage.setItem(FACES, JSON.stringify(value)); else G.localStorage.removeItem(FACES); } catch {}
   }
+  // writing: this module's own write is under way (a default bar removes the preference, as Restore
+  // Defaults does; active-bar.js tells the two apart by it).
+  let writing = false;
   function write(value) {
     const P = G.AtriumPrefs;
-    if (!value) { if (P) P.reset([PREF]); else G.AtriumPref?.set(PREF, null); }
-    else (P || G.AtriumPref)?.set(PREF, value);
+    writing = true;
+    try { if (!value) { if (P) P.reset([PREF]); else G.AtriumPref?.set(PREF, null); } else (P || G.AtriumPref)?.set(PREF, value); }
+    finally { writing = false; }
     render();
   }
 
@@ -526,6 +530,6 @@ globalThis.AtriumBars = (() => {
     queueMicrotask(fit);
   }
   return Object.freeze({...model, sync, render, fit, flyout, choose, run, menu, customise, effective, defaultList, listFor, setList, reset, clearFaces,
-    faces:k => k ? faces()[k] || {} : faces(), flyoutOf, info, drawable, name, kinds:() => KINDS.slice(), loadIcons, PREF, FACES});
+    faces:k => k ? faces()[k] || {} : faces(), get writing() { return writing; }, flyoutOf, info, drawable, name, kinds:() => KINDS.slice(), loadIcons, PREF, FACES});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.AtriumBars;
