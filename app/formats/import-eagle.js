@@ -40,7 +40,8 @@ globalThis.AtriumEagleImport = (() => {
         if (el?.sourceOffset == null) return;
         el.represented = true;
         if (item && !el.target) el.target = item;
-        if (reason) el.approximation = reason;
+        // Several properties of one element can each be approximated; the report names every one.
+        if (reason && !el.approximation?.includes(reason)) el.approximation = el.approximation ? el.approximation + " " + reason : reason;
       },
       drop(el, reason) { if (el) el.omission = reason; },
       produced(el, doc, first) {
@@ -60,10 +61,13 @@ globalThis.AtriumEagleImport = (() => {
     };
   }
   function graphicApprox(el) {
-    if (num(el.attrs.curve) || el.name === "polygon" && el.children.some(v => num(v.attrs.curve))) return "Curves were converted to line segments.";
-    if (el.name === "frame") return "Only the rectangular drawing frame was imported.";
-    if (el.name === "rectangle" && rotOf(el.attrs.rot).angle) return "The rectangle rotation was omitted.";
-    return undefined;
+    const reasons = [];
+    if (num(el.attrs.curve) || el.name === "polygon" && el.children.some(v => num(v.attrs.curve))) reasons.push("Curves were converted to line segments.");
+    else if (el.name === "frame") reasons.push("Only the rectangular drawing frame was imported.");
+    else if (el.name === "rectangle" && rotOf(el.attrs.rot).angle) reasons.push("The rectangle rotation was omitted.");
+    if (el.attrs.style && el.attrs.style !== "continuous") reasons.push(REASON.style);
+    if (el.attrs.cap === "flat") reasons.push(REASON.cap);
+    return reasons.join(" ") || undefined;
   }
   function parseXML(text, evidence) {
     const root = {name: "#root", attrs: Object.create(null), children: [], text: ""}, stack = [root], n = text.length;
@@ -115,7 +119,7 @@ globalThis.AtriumEagleImport = (() => {
   // "8mil", "0.2mm", "0.01in" -> mm; bare numbers are millimetres.
   const length = v => { const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mil|in|mic)?\s*$/i.exec(String(v ?? "")); if (!m) return NaN; return +m[1] * ({mil: .0254, in: 25.4, mic: .001}[(m[2] || "mm").toLowerCase()] || 1); };
   const dimension = (v, fallback = 0) => { const mm = length(v); return Number.isFinite(mm) ? mm : fallback; };
-  const rotOf = r => { const s = String(r || "R0"); return {mirror: /M/.test(s), angle: num(s.replace(/[^\d.-]/g, ""), 0)}; };
+  const rotOf = r => { const s = String(r || "R0"); return {mirror: /M/.test(s), spin: /S/.test(s), angle: num(s.replace(/[^\d.-]/g, ""), 0)}; };
   const yesno = v => v === "yes";
   const flip = (x, y) => [r4(+x), r4(-y)];
   // Eagle circle: radius 0 with a width is a dot of that diameter (pin-1 markers); width 0 is filled.
@@ -124,6 +128,31 @@ globalThis.AtriumEagleImport = (() => {
     if (!(r > 0) && width > 0) return {r: r4(width / 2), width: 0, fill: true};
     return {r, width, ...(width === 0 ? {fill: true} : {})};
   }
+
+  // Eagle text: size is the character height, ratio the vector font's stroke as a percentage of
+  // it (8 when absent), align one of nine anchors (bottom-left when absent) and distance the line
+  // gap as a percentage of the size (50 when absent). Only the vector font has a stroke ratio; Waffle
+  // draws every text in its stroke font. Eagle turns a text past 90 degrees to read upright unless
+  // its rotation carries the spin flag, as Waffle's upright text does.
+  const ALIGN = new Set(["bottom-left", "bottom-center", "bottom-right", "center-left", "center", "center-right", "top-left", "top-center", "top-right"]);
+  const REASON = {
+    font: "Proportional and fixed Eagle fonts are drawn in the vector font.",
+    style: "Dashed and dotted Eagle line styles are drawn solid.",
+    cap: "Flat Eagle line ends are drawn round."
+  };
+  const vectorAlways = root => kids(path(root, "eagle", "drawing", "settings"), "setting").some(s => s.attrs.alwaysvectorfont === "yes");
+  const isVector = (a, always) => always || a.font === "vector";
+  function textStyle(a, always, defaultSize) {
+    const rot = rotOf(a.rot), out = {upright: !rot.spin, mirrored: rot.mirror};
+    if (isVector(a, always)) out.width = r4(num(a.size, defaultSize) * num(a.ratio, 8) / 100);
+    if (ALIGN.has(a.align)) out.justify = a.align.replace(/^center-/, "middle-");
+    if (a.distance != null) out.lineSpacing = r4(1 + num(a.distance, 50) / 100);
+    return out;
+  }
+  const fontApprox = (a, always) => isVector(a, always) ? undefined : REASON.font;
+  // A board text's Waffle angle. Eagle turns a text and then mirrors it, as it places an element;
+  // Waffle reflects a mirrored text's glyphs before turning it, so a mirrored text turns the other way.
+  const boardTextAngle = r => r4(norm(r.mirror ? r.angle : -r.angle));
 
   function wireCoordinates(a) {
     const coords = [a.x1, a.y1, a.x2, a.y2].map(value => value?.trim() ? length(value) : NaN);
@@ -207,12 +236,39 @@ globalThis.AtriumEagleImport = (() => {
     return out;
   }
 
+  // Library identity: the managed library a package, symbol or device set came from.
+  function libraryNotes(host, notes) {
+    if (kids(kid(host, "libraries"), "library").length)
+      notes.add("Eagle library names, URNs, versions, local-modification flags and 3D package links are not kept; each definition holds its own copy of the package or symbol");
+  }
+
   // ------------------------------------------------------------ schematics
   const DIRECTION = {in: 0, io: 1, out: 2, oc: 3, pas: 4, hiz: 5, nc: 4, pwr: 7, sup: 7};
   const PIN_LENGTH = {point: 0, short: 2.54, middle: 5.08, long: 7.62};
   const SHEET_LAYERS = new Set([91, 92, 94, 95, 96, 97, 98]);
   const pinLabel = s => String(s || "").replace(/@\d+$/, "");
-  function symbolGeometry(sym, mirror, pinNumber, notes, morePads = () => [], evidence) {
+  const REASON_SCH = {
+    swap: "Pin swap levels are not kept.",
+    field: "The part's name and value text style (size, layer, ratio, alignment, rotation) is not kept.",
+    ratio: "Text stroke ratio is not kept.", align: "Text alignment is not kept.", rot: "Text rotation is not kept.",
+    guide: "Guide-layer text (not printed by Eagle) imports as ordinary sheet text.",
+    xref: "Cross-reference labels import as plain net labels.",
+    netClass: "Schematic net classes are not kept.",
+    addlevel: "Gate add levels (must, can, request, always) are not kept.", gateSwap: "Gate swap levels are not kept.",
+    route: "route=any (any one of the pads may carry the connection) is not kept.",
+    uservalue: "The device set's user-value flag (each part must be given its own value) is not kept."
+  };
+  // Approximations of a schematic text's style: Waffle's schematic text has a size and an angle.
+  function schTextApprox(a, always, angleKept) {
+    const out = [fontApprox(a, always)];
+    if (a.ratio != null && isVector(a, always) && num(a.ratio) !== 8) out.push(REASON_SCH.ratio);
+    if (a.align && a.align !== "bottom-left") out.push(REASON_SCH.align);
+    if (!angleKept && rotOf(a.rot).angle) out.push(REASON_SCH.rot);
+    return out.filter(Boolean).join(" ") || undefined;
+  }
+  // Pin function: dot is an inversion bubble, clk a clock wedge (library-panel.js draws the same art).
+  const PIN_FUNCTION = {dot: {inverted: true}, clk: {clock: true}, dotclk: {inverted: true, clock: true}};
+  function symbolGeometry(sym, mirror, pinNumber, notes, morePads = () => [], evidence, always = false) {
     const mx = mirror ? -1 : 1, map = p => [r4(mx * p[0]), r4(-p[1])], shapes = [], pins = [], fields = {};
     for (const e of sym.children) {
       const a = e.attrs, width = num(a.width, .254), shapeStart = shapes.length, pinStart = pins.length;
@@ -231,11 +287,19 @@ globalThis.AtriumEagleImport = (() => {
       } else if (e.name === "pin") {
         const c = [num(a.x), num(a.y)], r = rotOf(a.rot).angle * Math.PI / 180, len = Object.hasOwn(PIN_LENGTH, a.length || "long") ? PIN_LENGTH[a.length || "long"] : 7.62;
         const body = [c[0] + len * Math.cos(r), c[1] + len * Math.sin(r)], hot = map(c), inner = map(body);
-        const number = pinNumber(a.name), name = pinLabel(a.name), vis = a.visible || "both";
-        pins.push({x: hot[0], y: hot[1], number, name, hidden: false, electrical: Object.hasOwn(DIRECTION, a.direction || "io") ? DIRECTION[a.direction || "io"] : 1});
+        const number = pinNumber(a.name), name = pinLabel(a.name), vis = a.visible || "both", fn = Object.hasOwn(PIN_FUNCTION, a.function) ? PIN_FUNCTION[a.function] : {};
+        // visible: which of the pin name and the pad number Eagle shows; nc is a pin left unconnected on purpose.
+        pins.push({x: hot[0], y: hot[1], number, name, hidden: false, electrical: Object.hasOwn(DIRECTION, a.direction || "io") ? DIRECTION[a.direction || "io"] : 1,
+          ...(vis === "off" || vis === "pad") && {hideName: true}, ...(vis === "off" || vis === "pin") && {hideNumber: true}, ...a.direction === "nc" && {noConnect: true}, ...fn});
         // A pin that connects several pads (connect pad="10 33") gets a stacked pin per extra pad.
         for (const pad of morePads(a.name)) pins.push({...pins.at(-1), number: pad});
-        if (len > 0) shapes.push({kind: "path", style: "body", points: [hot, inner], closed: false, fill: false, width: .1524});
+        const dir = len > 0 ? [(hot[0] - inner[0]) / len, (hot[1] - inner[1]) / len] : null, dot = fn.inverted && len > 1 ? .5 : 0;
+        if (len > 0) shapes.push({kind: "path", style: "body", points: [hot, dot ? [r4(inner[0] + dir[0] * 2 * dot), r4(inner[1] + dir[1] * 2 * dot)] : inner], closed: false, fill: false, width: .1524});
+        if (dot) shapes.push({kind: "circle", style: "body", x: r4(inner[0] + dir[0] * dot), y: r4(inner[1] + dir[1] * dot), r: dot, width: .1524});
+        if (fn.clock && dir) {
+          const nrm = [-dir[1], dir[0]];
+          shapes.push({kind: "path", style: "body", points: [[inner[0] + nrm[0] * .7, inner[1] + nrm[1] * .7], [inner[0] - dir[0] * 1.1, inner[1] - dir[1] * 1.1], [inner[0] - nrm[0] * .7, inner[1] - nrm[1] * .7]].map(q => q.map(r4)), closed: false, fill: false, width: .1524});
+        }
         const dx = Math.sign(r4(inner[0] - hot[0]));
         if ((vis === "both" || vis === "pin") && name && dx) {
           const size = 1.778 * .8, w = name.length * size * .6;
@@ -247,8 +311,9 @@ globalThis.AtriumEagleImport = (() => {
       }
       if (evidence) {
         const target = pins[pinStart] || shapes[shapeStart];
-        if (target) evidence.use(e, target, graphicApprox(e));
-        else if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e);
+        const reasons = [graphicApprox(e), e.name === "pin" && a.swaplevel && a.swaplevel !== "0" ? REASON_SCH.swap : undefined, e.name === "text" && target ? schTextApprox(a, always, false) : undefined];
+        if (target) evidence.use(e, target, reasons.filter(Boolean).join(" ") || undefined);
+        else if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e, null, a.size != null || a.ratio != null || a.align || a.rot || !isVector(a, always) ? REASON_SCH.field : undefined);
         if (e.name === "polygon" && target) for (const v of kids(e, "vertex")) evidence.use(v, target, num(v.attrs.curve) ? "Curve sampled into polygon vertices." : undefined);
       }
     }
@@ -258,8 +323,11 @@ globalThis.AtriumEagleImport = (() => {
   function readSchematic(name, root, evidence) {
     const notes = F().notebook(), defs = F().definitions(), drawing = path(root, "eagle", "drawing"), sch = kid(drawing, "schematic");
     if (!sch) throw Error("This Eagle file contains no schematic.");
-    const lib = libraries(sch), parts = new Map();
+    const lib = libraries(sch), parts = new Map(), always = vectorAlways(root);
     for (const p of kids(kid(sch, "parts"), "part")) parts.set(p.attrs.name, p);
+    libraryNotes(sch, notes);
+    if (sch.attrs.xreflabel != null || sch.attrs.xrefpart != null) notes.add("Eagle cross-reference label and part formats (xreflabel, xrefpart) are not kept");
+    if (kids(kid(sch, "libraries"), "library").some(l => kids(kid(l, "symbols"), "symbol").length)) notes.add("Eagle symbol names are not kept; each definition is named after its device");
     const sheets = kids(kid(sch, "sheets"), "sheet"), documents = [], base = F().stem(name);
     // Supply parts take the name of the net they sit on.
     const supplyNet = new Map();
@@ -321,13 +389,14 @@ globalThis.AtriumEagleImport = (() => {
             if (!gs) return;
             const pinNumber = n => {
               const key = g.attrs.name + "\u001f" + n, number = connects.get(key);
-              if (number && connectSources) evidence.use(connectSources.get(key));
+              if (number && connectSources) evidence.use(connectSources.get(key), null, connectSources.get(key).attrs.route === "any" ? REASON_SCH.route : undefined);
               return number || pinLabel(n);
             };
-            const geo = symbolGeometry(gs, false, pinNumber, notes, n => (padLists.get(g.attrs.name + "\u001f" + n) || []).slice(1), evidence), tag = gates > 1 ? {part: i + 1} : {};
+            const geo = symbolGeometry(gs, false, pinNumber, notes, n => (padLists.get(g.attrs.name + "\u001f" + n) || []).slice(1), evidence, always), tag = gates > 1 ? {part: i + 1} : {};
             for (const sh of geo.shapes) symbol.shapes.push(Object.assign(sh, tag));
             for (const pin of geo.pins) symbol.pins.push(Object.assign(pin, tag));
-            evidence?.use(g); evidence?.use(gs);
+            evidence?.use(g, null, [g.attrs.addlevel && g.attrs.addlevel !== "next" ? REASON_SCH.addlevel : undefined, g.attrs.swaplevel && g.attrs.swaplevel !== "0" ? REASON_SCH.gateSwap : undefined].filter(Boolean).join(" ") || undefined);
+            evidence?.use(gs);
             fields[i + 1] = geo.fields;
           });
           if (gates > 1) symbol.parts = gates;
@@ -356,9 +425,10 @@ globalThis.AtriumEagleImport = (() => {
         doc.items.push(item);
         if (evidence) {
           evidence.produced(inst, doc, doc.items.length - 1);
-          for (const record of [inst, sourcePart, gate, set, device, technology]) if (record) evidence.use(record, item);
+          for (const record of [inst, sourcePart, gate, set, device, technology]) if (record) evidence.use(record, item, record === set && yesno(set.attrs.uservalue) ? REASON_SCH.uservalue : undefined);
           for (const at of [...kids(technology, "attribute"), ...kids(sourcePart, "attribute")]) evidence.use(at, item);
-          for (const at of kids(inst, "attribute")) if (at.attrs.name === "NAME" || at.attrs.name === "VALUE") evidence.use(at, item);
+          const styled = t => ["size", "layer", "ratio", "font", "rot", "align"].some(k => t[k] != null);
+          for (const at of kids(inst, "attribute")) if (at.attrs.name === "NAME" || at.attrs.name === "VALUE") evidence.use(at, item, styled(at.attrs) ? REASON_SCH.field : undefined);
         }
       });
       for (const net of kids(kid(sheet, "nets"), "net")) {
@@ -372,7 +442,7 @@ globalThis.AtriumEagleImport = (() => {
           for (const w of sourceWires) F().guard(notes, () => {
             const points = wirePoints(w.attrs);
             wires.push(points);
-            doc.items.push({id: A.id(), kind: "wire", points, ...(netName ? {net: netName} : {})});
+            doc.items.push({id: A.id(), kind: "wire", points, ...(netName ? {net: netName} : {}), ...num(w.attrs.width) > 0 && {width: num(w.attrs.width)}});
             evidence?.use(w, doc.items.at(-1), graphicApprox(w));
             evidence?.produced(w, doc, doc.items.length - 1);
           });
@@ -396,15 +466,16 @@ globalThis.AtriumEagleImport = (() => {
               if (dd < d) { d = dd; best = q; }
             }
             const rot = rotOf(l.attrs.rot);
-            doc.items.push({id: A.id(), kind: "netlabel", x: r4(best[0]), y: r4(best[1]), text: netName, angle: r4(norm(-rot.angle))});
+            doc.items.push({id: A.id(), kind: "netlabel", x: r4(best[0]), y: r4(best[1]), text: netName, angle: r4(norm(-rot.angle)), size: num(l.attrs.size, 1.778)});
             evidence?.produced(l, doc, doc.items.length - 1);
-            evidence?.use(l, doc.items.at(-1), Number.isFinite(d) && d > 1e-4 ? "Label moved onto the nearest wire." : undefined);
+            evidence?.use(l, doc.items.at(-1), [Number.isFinite(d) && d > 1e-4 ? "Label moved onto the nearest wire." : undefined, yesno(l.attrs.xref) ? REASON_SCH.xref : undefined,
+              schTextApprox(l.attrs, always, true)].filter(Boolean).join(" ") || undefined);
           }
-          if (doc.items.length > first) { evidence?.use(seg); evidence?.use(net); }
+          if (doc.items.length > first) { evidence?.use(seg); evidence?.use(net, null, net.attrs.class && net.attrs.class !== "0" ? REASON_SCH.netClass : undefined); }
         }
       }
       for (const bus of kids(kid(sheet, "busses"), "bus")) for (const seg of kids(bus, "segment")) for (const w of kids(seg, "wire")) F().guard(notes, () => {
-        doc.items.push({id: A.id(), kind: "bus", points: wirePoints(w.attrs)});
+        doc.items.push({id: A.id(), kind: "bus", points: wirePoints(w.attrs), ...num(w.attrs.width) > 0 && {width: num(w.attrs.width)}});
         evidence?.use(w, doc.items.at(-1), graphicApprox(w));
         evidence?.produced(w, doc, doc.items.length - 1);
         evidence?.use(seg); evidence?.use(bus, null, "Bus geometry imported without its Eagle member declaration.");
@@ -421,7 +492,8 @@ globalThis.AtriumEagleImport = (() => {
         else if (e.name === "polygon") { const p = polygonPoints(e); if (p.length >= 3) doc.items.push({id: A.id(), kind: "graphic", points: [...p, p[0]], width: num(a.width, .254), closed: true, fill: true}); }
         if (evidence && doc.items[first]) {
           evidence.produced(e, doc, first);
-          evidence.use(e, doc.items[first], e.name === "circle" ? "Circle sampled into a path." : graphicApprox(e));
+          const reasons = [e.name === "circle" ? "Circle sampled into a path." : graphicApprox(e), e.name === "text" ? schTextApprox(a, always, true) : undefined, e.name === "text" && +a.layer === 98 ? REASON_SCH.guide : undefined];
+          evidence.use(e, doc.items[first], reasons.filter(Boolean).join(" ") || undefined);
           if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, doc.items[first]);
         }
       }
@@ -444,12 +516,30 @@ globalThis.AtriumEagleImport = (() => {
     41: "Keepout", 42: "Keepout", 43: "Keepout", 47: "Mechanical", 48: "Mechanical", 49: "Mechanical", 51: "Mechanical 13", 52: "Mechanical 14"};
   const SWAP = {1: 16, 16: 1, 21: 22, 22: 21, 25: 26, 26: 25, 27: 28, 28: 27, 29: 30, 30: 29, 31: 32, 32: 31, 35: 36, 36: 35, 39: 40, 40: 39, 41: 42, 42: 41, 51: 52, 52: 51};
   const isCopper = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
+  // Restrict layers: tRestrict and bRestrict keep copper off one side, vRestrict keeps vias off
+  // the board. They are keep-out areas, as KiCad and Altium keep-outs import.
+  const KEEPOUT = {41: {layer: "Top", keepout: true}, 42: {layer: "Bottom", keepout: true}, 43: {layer: "Keepout", keepoutRestrictions: 1}};
+  const REASON_BOARD = {
+    thermals: "Solid pour connections (thermals=no) are not kept; pours connect the pad with thermal reliefs.",
+    pen: "The pour's pen width is not applied: the pour ends at the vertex path, where Eagle's copper reaches half the pen width beyond it.",
+    route: "Partial routing (route=any) and route tags are not kept.",
+    shape: "Square and octagonal via lands are written as the via's simple-stack shape.",
+    classClearance: "The class clearance applies between the class's nets and every object, not only between the classes it names."
+  };
+  // Pour settings of an Eagle polygon (polygon-pour.js fields).
+  function pourSettings(a) {
+    const iso = length(a.isolate), out = {pourIndex: num(a.rank, 0), connectStyle: a.thermals === "no" ? "direct" : "relief", viaConnectStyle: "direct", pourOverSameNet: true,
+      removeDeadCopper: a.orphans !== "yes", fillMode: a.pour === "hatch" ? "hatched" : "solid"};
+    if (iso > 0) out.clearance = iso;
+    if (out.fillMode === "hatched") { const w = num(a.width, .254), sp = length(a.spacing); out.hatchWidth = w; out.hatchPitch = Math.max(w * 1.5, sp > 0 ? sp : 1.27); out.hatchAngle = 90; }
+    return out;
+  }
   function readBoard(name, root, evidence) {
     const notes = F().notebook(), defs = F().definitions(), drawing = path(root, "eagle", "drawing"), brd = kid(drawing, "board");
     if (!brd) throw Error("This Eagle file contains no board.");
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name;
-    const lib = libraries(brd), edges = [], outlineRecords = evidence && [];
+    const lib = libraries(brd), edges = [], outlineRecords = evidence && [], vector = vectorAlways(root);
     evidence?.use(brd, doc);
     // Design rules: clearances, widths, drills and annular rings.
     const dr = F().dict(), ruleSources = evidence && new Map();
@@ -488,21 +578,44 @@ globalThis.AtriumEagleImport = (() => {
       const map = p => [r4(mx * p[0]), r4(-p[1])], L = n => layerOf(rot.mirror && Object.hasOwn(SWAP, n) ? SWAP[n] : n);
       const ref = String(a.name || "U?");
       const item = {id: A.id(), kind: "part", def: "", ref, value: a.value || "", x, y, angle, layer: rot.mirror ? "Bottom" : "Top", link: "eagle-" + ref, pinNets: {}};
-      const pads = [], shapes = [];
+      // A locked element is a locked part: the editor's lock (AtriumPCBEdit.isLocked), as Altium imports it.
+      if (yesno(a.locked)) item.locked = true;
+      if (a.populate === "no") item.dnp = true;
+      const pads = [], shapes = [], labels = new Map();
       const padAngle = r => r4(norm(rot.mirror ? r : -r));
+      // A mirrored text turns the other way (Waffle reflects its glyphs before turning it).
+      const textAngle = t => padAngle(t.mirror ? -t.angle : t.angle);
+      // A >NAME or >VALUE text places the part's board label: its anchor, angle, layer and text style.
+      const label = (field, at, t, layer, angle, mirrored) => {
+        if (!layer) return null;
+        const style = textStyle(t, vector, 1.27);
+        return {field, at, angle, size: num(t.size, 1.27), layer, ...style, mirrored, upright: style.upright && !rot.spin};
+      };
       for (const e of pkg.children) {
         const p = e.attrs, padStart = pads.length, shapeStart = shapes.length;
         if (e.name === "smd") {
-          const c = map([num(p.x), num(p.y)]), round = num(p.roundness), w = dimension(p.dx), h = dimension(p.dy);
-          pads.push({number: p.name, x: c[0], y: c[1], w, h, drill: 0, layer: L(+p.layer || 1),
-            shape: round >= 100 ? (Math.abs(w - h) < 1e-6 ? "round" : "oval") : round > 0 ? "roundrect" : "rect", angle: padAngle(rotOf(p.rot).angle)});
+          const c = map([num(p.x), num(p.y)]), round = num(p.roundness), w = dimension(p.dx), h = dimension(p.dy), layer = L(+p.layer || 1);
+          /** @type {Record<string, any>} */
+          const pad = {number: p.name, x: c[0], y: c[1], w, h, drill: 0, layer,
+            shape: round >= 100 ? (Math.abs(w - h) < 1e-6 ? "round" : "oval") : round > 0 ? "roundrect" : "rect", angle: padAngle(rotOf(p.rot).angle)};
+          // stop="no": no solder-mask opening (the pad is tented); cream="no": no paste.
+          if (p.stop === "no") pad.tent = {[layer === "Bottom" ? "bottom" : "top"]: true};
+          if (p.cream === "no") pad.noPaste = true;
+          pads.push(pad);
         } else if (e.name === "pad") {
-          const c = map([num(p.x), num(p.y)]), drill = num(p.drill, .8);
-          let d = num(p.diameter, 0);
-          if (!(d > drill)) d = r4(drill + 2 * ring(drill, "PadTop"));
+          const c = map([num(p.x), num(p.y)]), drill = num(p.drill, .8), d = num(p.diameter, 0);
+          // Eagle's restring sets each land from the drill; a larger library diameter wins.
+          const land = k => r4(Math.max(d, drill + 2 * ring(drill, k))), top = land("PadTop"), mid = land("PadInner"), bottom = land("PadBottom");
           const shape = p.shape || "round", long = shape === "long" || shape === "offset";
-          pads.push({number: p.name, x: c[0], y: c[1], w: long ? d * 2 : d, h: d, drill, layer: "Multi",
-            shape: shape === "square" ? "rect" : shape === "octagon" ? "octagon" : long ? "oval" : "round", angle: padAngle(rotOf(p.rot).angle)});
+          // A long or offset pad is longer than wide by the elongation design rule (100 % by default).
+          const grow = long ? 1 + ratio(shape === "long" ? "psElongationLong" : "psElongationOffset", 100) / 100 : 1;
+          const row = v => ({w: r4(v * grow), h: v});
+          /** @type {Record<string, any>} */
+          const pad = {number: p.name, x: c[0], y: c[1], ...row(top), drill, layer: "Multi",
+            shape: shape === "square" ? "rect" : shape === "octagon" ? "octagon" : long ? "oval" : "round", angle: padAngle(rotOf(p.rot).angle)};
+          if (mid !== top || bottom !== top) { pad.stackMode = "tmb"; pad.padStack = {Top: row(top), Mid: row(mid), Bottom: row(bottom)}; }
+          if (p.stop === "no") pad.tent = {top: true, bottom: true};
+          pads.push(pad);
           if (shape === "offset") notes.add("Offset pads import as centred oblong pads");
         } else if (e.name === "hole") {
           const c = map([num(p.x), num(p.y)]), drill = num(p.drill, 1);
@@ -520,7 +633,8 @@ globalThis.AtriumEagleImport = (() => {
             continue;
           }
           if (!l) { notes.add("Package graphics on unsupported Eagle layer " + ln + " omitted"); continue; }
-          const style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body", layer = style === "package" ? {} : {layer: l};
+          const keep = KEEPOUT[rot.mirror && Object.hasOwn(SWAP, ln) ? SWAP[ln] : ln];
+          const style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body", layer = keep ? {...keep} : style === "package" ? {} : {layer: l};
           if (e.name === "wire") F().guard(notes, () =>
             shapes.push({kind: "path", points: wirePoints(p, map), style, width: dimension(p.width, .127), ...layer, closed: false, fill: false}));
           else if (e.name === "circle") { const c = map([num(p.x), num(p.y)]); shapes.push({kind: "circle", x: c[0], y: c[1], ...circleSize(p, .127), style, ...layer}); }
@@ -529,25 +643,41 @@ globalThis.AtriumEagleImport = (() => {
             shapes.push({kind: "path", points: [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]].map(map), style, width: 0, ...layer, closed: true, fill: true});
           } else { const q = polygonPoints(e, map); if (q.length >= 3) shapes.push({kind: "path", points: [...q, q[0]], style, width: num(p.width, .127), ...layer, closed: true, fill: true}); }
         } else if (e.name === "text") {
-          const t = e.text.trim(), c = map([num(p.x), num(p.y)]);
-          if (/^>NAME$/i.test(t)) item.refAt = c;
-          else if (/^>VALUE$/i.test(t)) item.valueAt = c;
-          else if (t && L(+p.layer)) shapes.push({kind: "text", x: c[0], y: c[1], text: t, size: num(p.size, 1.27), angle: padAngle(rotOf(p.rot).angle), layer: L(+p.layer), style: "silk"});
+          const t = e.text.trim(), c = map([num(p.x), num(p.y)]), turn = rotOf(p.rot), field = /^>NAME$/i.test(t) ? "ref" : /^>VALUE$/i.test(t) ? "value" : null;
+          if (field) {
+            item[field + "At"] = c;
+            const placed = label(field, c, p, L(+p.layer), textAngle(turn), turn.mirror !== rot.mirror);
+            if (placed) labels.set(field, placed);
+          } else if (t && L(+p.layer)) shapes.push({kind: "text", x: c[0], y: c[1], text: t, size: num(p.size, 1.27), angle: textAngle(turn), layer: L(+p.layer), style: "silk",
+            ...textStyle(p, vector, 1.27), mirrored: turn.mirror !== rot.mirror});
         }
         if (evidence) {
           const target = pads[padStart] || shapes[shapeStart];
           if (target) {
-            const reason = p.shape === "offset" ? "Offset pad centred on its drill." : e.name === "smd" && num(p.roundness) > 0 && num(p.roundness) < 100 ? "Roundness mapped to a native rounded rectangle." : graphicApprox(e);
-            evidence.use(e, target, reason);
+            const reasons = [p.shape === "offset" ? "Offset pad centred on its drill." : e.name === "smd" && num(p.roundness) > 0 && num(p.roundness) < 100 ? "Roundness mapped to a native rounded rectangle." : graphicApprox(e),
+              (e.name === "smd" || e.name === "pad") && p.thermals === "no" ? REASON_BOARD.thermals : undefined, e.name === "text" ? fontApprox(p, vector) : undefined];
+            evidence.use(e, target, reasons.filter(Boolean).join(" ") || undefined);
             if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, target);
-          } else if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e, item);
+          } else if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e, item, fontApprox(p, vector));
         }
       }
-      for (const at of kids(el, "attribute")) if (at.attrs.name === "NAME" && at.attrs.x != null) {
-        item.refAt = A.rotate([num(at.attrs.x) - x, -num(at.attrs.y) - y], -angle).map(r4);
-        if (at.attrs.display === "off") item.showRef = false;
-        evidence?.use(at, item);
+      // A smashed element's NAME and VALUE attributes hold the label's own place, layer and style
+      // (absolute, not mirrored with the element).
+      for (const at of kids(el, "attribute")) {
+        const field = at.attrs.name === "NAME" ? "ref" : at.attrs.name === "VALUE" ? "value" : null, t = at.attrs;
+        if (!field || t.x == null) continue;
+        const local = A.rotate([num(t.x) - x, -num(t.y) - y], -angle).map(r4), turn = rotOf(t.rot), base = labels.get(field);
+        item[field + "At"] = local;
+        if (t.display === "off") item[field === "ref" ? "showRef" : "showValue"] = false;
+        const placed = label(field, local, {...base && {size: base.size}, ...t}, t.layer != null ? layerOf(+t.layer) : base?.layer, r4(norm(boardTextAngle(turn) - angle)), turn.mirror);
+        if (placed) labels.set(field, placed);
+        evidence?.use(at, item, [fontApprox(t, vector), t.display === "both" || t.display === "name" ? "Attribute display " + JSON.stringify(t.display) + " shows the value only." : undefined].filter(Boolean).join(" ") || undefined);
       }
+      for (const [field, row] of labels) {
+        const hidden = item[field === "ref" ? "showRef" : "showValue"] === false;
+        (hidden ? item.hiddenBoardLabels ||= [] : item.boardLabels ||= []).push(row);
+      }
+      if (item.hiddenBoardLabels && !item.boardLabels) item.boardLabels = [];
       // A closed jumper's bridge pad (no signal) is tie copper, not a pad.
       const ties = copperTies(pkg, contacts.get(a.name) || new Set());
       for (const n of ties.bridgePads) {
@@ -582,7 +712,7 @@ globalThis.AtriumEagleImport = (() => {
       const first = doc.items.length;
       for (const c of kids(s, "contactref")) {
         const p = parts.get(c.attrs.element);
-        if (p && F().put(p.pinNets, c.attrs.pad, net)) { evidence?.use(c, p); evidence?.use(s); }
+        if (p && F().put(p.pinNets, c.attrs.pad, net)) { evidence?.use(c, p, c.attrs.route === "any" || c.attrs.routetag ? REASON_BOARD.route : undefined); evidence?.use(s); }
       }
       for (const w of kids(s, "wire")) F().guard(notes, () => {
         const l = layerOf(+w.attrs.layer);
@@ -594,11 +724,21 @@ globalThis.AtriumEagleImport = (() => {
         if (num(w.attrs.curve)) notes.add("Curved tracks were converted to short straight segments");
       });
       for (const v of kids(s, "via")) {
-        const drill = num(v.attrs.drill, .3);
-        let d = num(v.attrs.diameter, 0);
-        if (!(d > drill)) d = r4(drill + 2 * ring(drill, "ViaOuter"));
-        const [from, to] = String(v.attrs.extent || "1-16").split("-").map(Number), via = {id: A.id(), kind: "via", x: r4(num(v.attrs.x)), y: r4(-num(v.attrs.y)), diameter: d, drill, layer: "Multi", net};
+        const drill = num(v.attrs.drill, .3), d = num(v.attrs.diameter, 0);
+        // Restring sets the outer and the inner lands from the drill; a larger diameter wins.
+        const outer = r4(Math.max(d, drill + 2 * ring(drill, "ViaOuter"))), mid = r4(Math.max(d, drill + 2 * ring(drill, "ViaInner")));
+        const [from, to] = String(v.attrs.extent || "1-16").split("-").map(Number), via = {id: A.id(), kind: "via", x: r4(num(v.attrs.x)), y: r4(-num(v.attrs.y)), diameter: outer, drill, layer: "Multi", net};
         if (!(from === 1 && to === 16) && layerOf(from) && layerOf(to)) { via.fromLayer = layerOf(from); via.toLayer = layerOf(to); }
+        const shape = v.attrs.shape === "square" ? "rect" : v.attrs.shape === "octagon" ? "octagon" : null;
+        if (mid !== outer) {
+          // A Top-Middle-Bottom via stack (viastack.js); the diameter is the largest land it has.
+          const span = inner.filter(l => l > Math.min(from || 1, to || 16) && l < Math.max(from || 1, to || 16)).length > 0, row = diameter => ({diameter, ...shape && {shape}});
+          via.stackMode = "tmb"; via.padStack = {Top: row(outer), Mid: row(mid), Bottom: row(outer)};
+          if (span) via.diameter = Math.max(outer, mid);
+        }
+        if (shape) via.shape = shape;
+        // alwaysstop: a solder-mask opening on both sides whatever the drill.
+        if (yesno(v.attrs.alwaysstop)) via.tent = {top: false, bottom: false};
         doc.items.push(via);
         evidence?.produced(v, doc, doc.items.length - 1);
         evidence?.use(v, via, !(from === 1 && to === 16) && !via.fromLayer ? "Unmapped via span replaced by a through via." : undefined);
@@ -606,15 +746,11 @@ globalThis.AtriumEagleImport = (() => {
       for (const p of kids(s, "polygon")) {
         const l = layerOf(+p.attrs.layer), points = polygonPoints(p).map(G().P);
         if (!isCopper(l) || points.length < 3) continue;
-        const iso = length(p.attrs.isolate), item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, pourIndex: num(p.attrs.rank, 0),
-          connectStyle: p.attrs.thermals === "no" ? "direct" : "relief", viaConnectStyle: "direct", pourOverSameNet: true,
-          removeDeadCopper: p.attrs.orphans !== "yes", fillMode: p.attrs.pour === "hatch" ? "hatched" : "solid"};
-        if (iso > 0) item.clearance = iso;
-        if (item.fillMode === "hatched") { const w = num(p.attrs.width, .254), sp = length(p.attrs.spacing); item.hatchWidth = w; item.hatchPitch = Math.max(w * 1.5, sp > 0 ? sp : 1.27); item.hatchAngle = 90; }
+        const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, ...pourSettings(p.attrs)};
         doc.items.push(item);
         if (evidence) {
           evidence.produced(p, doc, doc.items.length - 1);
-          evidence.use(p, item, "Pour boundary imported; native fill is regenerated.");
+          evidence.use(p, item, "Pour boundary imported; native fill is regenerated." + (num(p.attrs.width) > 0 && item.fillMode !== "hatched" ? " " + REASON_BOARD.pen : ""));
           for (const v of kids(p, "vertex")) evidence.use(v, item, num(v.attrs.curve) ? "Curved polygon edge was sampled." : undefined);
         }
         notes.add("Signal polygons import as polygon pours. Eagle files store no fill, so Waffle pours them when the board is first opened, as Eagle's Ratsnest does");
@@ -627,22 +763,31 @@ globalThis.AtriumEagleImport = (() => {
       if ((ln === 20 || ln === 46) && e.name === "wire") { edges.push(edgeOf(p)); outlineRecords?.push(e); return; }
       if ((ln === 20 || ln === 46) && e.name === "circle") { edges.push({kind: "circle", c: [num(p.x), -num(p.y)], r: num(p.radius)}); outlineRecords?.push(e); return; }
       if (e.name === "hole") { const d = num(p.drill, 1); doc.items.push({id: A.id(), kind: "pad", number: "", x: r4(num(p.x)), y: r4(-num(p.y)), w: d, h: d, drill: d, shape: "round", layer: "Multi", plated: false}); evidence?.use(e, doc.items.at(-1)); evidence?.produced(e, doc, first); return; }
-      if (e.name === "text") { if (l && e.text.trim()) doc.items.push({id: A.id(), kind: "label", x: r4(num(p.x)), y: r4(-num(p.y)), text: e.text.trim(), angle: r4(norm(-rotOf(p.rot).angle)), size: num(p.size, 1.27), layer: l}); if (doc.items[first]) { evidence?.use(e, doc.items[first]); evidence?.produced(e, doc, first); } return; }
+      if (e.name === "text") {
+        if (l && e.text.trim()) doc.items.push({id: A.id(), kind: "label", x: r4(num(p.x)), y: r4(-num(p.y)), text: e.text.trim(), angle: boardTextAngle(rotOf(p.rot)), size: num(p.size, 1.27), layer: l, ...textStyle(p, vector, 1.27)});
+        if (doc.items[first]) { evidence?.use(e, doc.items[first], fontApprox(p, vector)); evidence?.produced(e, doc, first); }
+        return;
+      }
       if (!l) { if (["wire", "circle", "rectangle", "polygon"].includes(e.name)) notes.add("Board graphics on unsupported Eagle layer " + ln + " omitted"); else if (e.name === "dimension") notes.add("Dimensions omitted"); return; }
       if (e.name === "wire") doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", points: wirePoints(p), layer: l, width: dimension(p.width, .254), ...(isCopper(l) ? {net: ""} : {})});
-      else if (e.name === "circle") doc.items.push({id: A.id(), kind: "graphic", points: G().circlePoints([num(p.x), -num(p.y)], num(p.radius, 1)), layer: l, width: num(p.width, .254), closed: true});
+      else if (e.name === "circle") doc.items.push({id: A.id(), kind: "graphic", points: G().circlePoints([num(p.x), -num(p.y)], num(p.radius, 1)), layer: l, width: num(p.width, .254), closed: true, ...num(p.width, .254) === 0 ? {fill: true} : {}});
       else if (e.name === "rectangle") {
         const x1 = num(p.x1), y1 = num(p.y1), x2 = num(p.x2), y2 = num(p.y2);
         doc.items.push({id: A.id(), kind: "graphic", points: [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]].map(q => flip(...q)), layer: l, width: 0, closed: true, fill: true});
       } else if (e.name === "polygon") {
         const q = polygonPoints(e);
         if (q.length < 3) return;
-        if (isCopper(l)) doc.items.push({id: A.id(), kind: "polygon", points: q, closed: true, layer: l, net: "", pourIndex: num(p.rank, 0)});
+        // pour="cutout" cuts a hole in the pours on its layer (a polygon cutout, as Altium's imports).
+        if (isCopper(l) && p.pour === "cutout") doc.items.push({id: A.id(), kind: "polygon", points: q, closed: true, layer: l, net: "", cutout: true, width: 0});
+        else if (isCopper(l)) doc.items.push({id: A.id(), kind: "polygon", points: q, closed: true, layer: l, net: "", ...pourSettings(p)});
         else doc.items.push({id: A.id(), kind: "graphic", points: [...q, q[0]], layer: l, width: num(p.width, .254), closed: true, fill: true});
       }
+      const keep = KEEPOUT[ln], made = doc.items[first];
+      if (keep && made?.kind === "graphic") { delete made.keepout; Object.assign(made, keep); }
       if (evidence && doc.items[first]) {
         evidence.produced(e, doc, first);
-        evidence.use(e, doc.items[first], e.name === "circle" ? "Circle sampled into a path." : graphicApprox(e));
+        const pen = e.name === "polygon" && doc.items[first].kind === "polygon" && num(p.width) > 0 && p.pour !== "hatch" ? REASON_BOARD.pen : undefined;
+        evidence.use(e, doc.items[first], [e.name === "circle" ? "Circle sampled into a path." : graphicApprox(e), pen].filter(Boolean).join(" ") || undefined);
         if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, doc.items[first]);
       }
     });
@@ -658,6 +803,14 @@ globalThis.AtriumEagleImport = (() => {
     const gaps = ["mdWireWire", "mdWirePad", "mdWireVia", "mdPadPad", "mdPadVia", "mdViaVia", "mdSmdPad", "mdSmdVia", "mdSmdSmd"].map(k => rule(k, NaN)).filter(v => v > 0);
     if (new Set(gaps).size > 1) notes.add("Eagle's per-object clearances import as one board clearance, the smallest (" + r4(Math.min(...gaps)) + " mm)");
     doc.rules = F().rulesFrom({clearance: gaps.length ? Math.min(...gaps) : NaN, trackWidth: def.trackWidth > 0 ? def.trackWidth : rule("msWidth", NaN), viaDrill: def.viaDrill > 0 ? def.viaDrill : rule("msDrill", NaN)}, overrides);
+    // Net classes other than class 0 (Eagle's default class, which the board defaults hold) by name.
+    const classNames = new Map(kids(kid(brd, "classes"), "class").map(c => [c.attrs.number, String(c.attrs.name || "").trim()])), members = {};
+    for (const s of kids(kid(brd, "signals"), "signal")) {
+      const cls = s.attrs.class || "0", className = classNames.get(cls), net = s.attrs.name || "";
+      if (cls === "0" || !className || className === "__proto__" || !net || (members[className] ||= []).includes(net)) continue;
+      members[className].push(net);
+    }
+    if (Object.keys(members).length) Object.assign(doc.rules, {netClasses: members});
     if (evidence) {
       for (const [key, p] of ruleSources) {
         if (/^md(WireWire|WirePad|WireVia|PadPad|PadVia|ViaVia|SmdPad|SmdVia|SmdSmd)$/.test(key) && rule(key, NaN) > 0) evidence.use(p, null, "Pair-specific rules contribute to one native clearance.");
@@ -669,10 +822,13 @@ globalThis.AtriumEagleImport = (() => {
         if (id === "0" && (def.trackWidth > 0 || def.viaDrill > 0) || converted.has(cls)) {
           evidence.use(c, null, "Supported class widths, drill sizes and clearances mapped to native defaults or net overrides.");
           const clearance = kids(c, "clearance").find(v => v.attrs.class === id);
-          if (id !== "0" && clearance && cls.clearance > 0) evidence.use(clearance);
+          if (id !== "0" && clearance && cls.clearance > 0) evidence.use(clearance, null, REASON_BOARD.classClearance);
         }
       }
     }
+    libraryNotes(brd, notes);
+    const ruleSet = kid(brd, "designrules")?.attrs.name;
+    if (ruleSet) notes.add("The Eagle design rule set name " + JSON.stringify(ruleSet.slice(0, 80)) + " is not kept");
     const layers = String(dr.layerSetup || "");
     if (layers) notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers; set the stack thicknesses in Layer Stack Manager");
     // Pour the signal polygons on first inspection (AtriumPolygonPour.adopt), so they count for connectivity.

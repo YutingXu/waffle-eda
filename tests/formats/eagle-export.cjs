@@ -181,4 +181,22 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   const back = importPair(brd.files.map(f=>file(f.name,f.text))).model.documents.find(d=>d.kind === "pcb");
   assert.deepEqual(back.items.filter(i=>i.kind === "via").map(i=>[i.x,i.y,i.net]).sort(),[[12,8,"VCC"],[8,8,"N$2"]]);
 }
-console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes and exact loss rows");
+// Locks: a locked EAGLE element imports as a locked part (the editor's lock), is written back as
+// locked="yes" and reads back locked; an unlocked one has no lock; unlocking in Waffle writes none.
+{
+  const census = fs.readFileSync(path.join(__dirname,"../fixtures/census/eagle/census.brd"),"utf8");
+  assert.equal((census.match(/<element [^>]*locked="yes"/g) || []).length,1,"the census board has one locked element");
+  const parts = model => model.documents.find(d=>d.kind === "pcb").items.filter(i=>i.kind === "part");
+  const locks = model => Object.fromEntries(parts(model).map(i=>[i.ref,Object.hasOwn(i,"locked") ? i.locked : "none"]));
+  const imported = importPair([file("census.brd",census)]);
+  assert.deepEqual(locks(imported.model),{U1:true,U2:"none",J1:"none"});
+  const brd = doc => write(imported.model,imported.provenance,{scope:"document",documentId:doc.id}).files[0].text;
+  const board = imported.model.documents.find(d=>d.kind === "pcb");
+  const text = brd(board), element = ref => text.match(new RegExp('<element name="'+ref+'"[^>]*>'))?.[0] || "";
+  assert.match(element("U1"),/ locked="yes"/);
+  assert.doesNotMatch(element("U2")+element("J1"),/locked=/);
+  assert.deepEqual(locks(importPair([file("census.brd",text)]).model),{U1:true,U2:"none",J1:"none"},"the lock survives the round trip");
+  delete parts(imported.model).find(i=>i.ref === "U1").locked;
+  assert.doesNotMatch(brd(board),/locked=/,"an unlocked part is written without a lock");
+}
+console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks and exact loss rows");

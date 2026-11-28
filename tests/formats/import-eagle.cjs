@@ -38,7 +38,10 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.deepEqual(tracks.map(t => t.layer).sort(), ["Bottom", "Inner 1", "Top"]);
   assert.ok(tracks.every(t => t.net === "SIG" && t.width === .254));
   const vias = board.items.filter(i => i.kind === "via");
-  assert.ok(near(vias.find(v => !v.fromLayer).diameter, .8064));
+  // Restring: the outer lands follow rvViaOuter/rlMinViaOuter (8 mil); the inner ones the defaults (10 mil).
+  const through = vias.find(v => !v.fromLayer);
+  assert.deepEqual([through.stackMode, through.padStack.Top.diameter, through.padStack.Mid.diameter, through.padStack.Bottom.diameter, through.diameter], ["tmb", .8064, .908, .8064, .908]);
+  assert.ok(near(vias.find(v => v.fromLayer).diameter, .7064), "a larger restring wins over the 0.6 mm diameter");
   assert.deepEqual([vias.find(v => v.fromLayer).fromLayer, vias.find(v => v.fromLayer).toLayer], ["Top", "Inner 1"]);
   const pour = board.items.find(i => i.kind === "polygon");
   assert.deepEqual([pour.layer, pour.net, pour.clearance, pour.pourIndex, pour.removeDeadCopper], ["Bottom", "GND", .4, 1, true]);
@@ -157,7 +160,8 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   const board = result.documents[0], {pads, shapes} = result.library[0].footprint;
   assert.deepEqual(pads.map(p => [p.x, p.drill, p.w].map(v => +v.toFixed(4))), [[0, .8128, 1.524], [2.54, 1.016, 1.016]]);
   assert.deepEqual(shapes.map(s => [s.r, s.width].map(v => +v.toFixed(4))), [[1.27, .254]]);
-  assert.deepEqual(board.items.filter(i => i.kind === "via").map(v => [v.drill, v.diameter].map(n => +n.toFixed(4))), [[.3048, .6096]]);
+  // With no design rules Eagle's default restring (10 mil) makes the 24 mil via land 32 mil.
+  assert.deepEqual(board.items.filter(i => i.kind === "via").map(v => [v.drill, v.diameter].map(n => +n.toFixed(4))), [[.3048, .8128]]);
   assert.deepEqual(board.items.filter(i => i.kind === "pad").map(h => +h.drill.toFixed(4)), [3.175]);
   assert.equal(board.boardShape.contour[0].r, 25.4);
   const silk = board.items.find(i => i.kind === "graphic");

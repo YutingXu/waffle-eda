@@ -270,6 +270,11 @@ globalThis.AtriumEagleExport = (() => {
     }
     const properties = {layerSetup:"("+layers.join("*")+")",msWidth:n(positive(defaults.trackWidth,.25))+"mm",msDrill:n(positive(defaults.viaDrill,.3))+"mm"};
     for (const key of clearanceKeys) properties["md"+key] = n(positive(defaults.clearance,.2))+"mm";
+    // Every pad and via is written with its land diameter. Zero restring keeps EAGLE from growing a
+    // land to its default annular ring (rv 25 %, at least 10 mil) when it reads the file.
+    for (const land of ["PadTop","PadInner","PadBottom","ViaOuter","ViaInner"]) {
+      properties["rv"+land] = "0"; properties["rlMin"+land] = "0mm";
+    }
     return {classes:container("classes",classes),assigned,parameters:Object.entries(properties).map(([name,value])=>el("param",{name,value}))};
   }
   function board(doc,project,defs,sink,source) {
@@ -336,7 +341,8 @@ globalThis.AtriumEagleExport = (() => {
     }
     const usedLayers = [...layers].sort((a,b)=>a-b);
     const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink);
-    const supported = new Set(parameters.map(p=>p.attrs.name));
+    // The written restring is zero, so the source's own restring rules are reported as replaced.
+    const supported = new Set(parameters.map(p=>p.attrs.name).filter(name=>!/^(?:rv|rlMin)/.test(name)));
     const retained = sourceNodes(source,doc,sink,"board",supported);
     plain.push(...retained.dimensions);
     const libraries = container("libraries",[el("library",{name:libraryName},[container("packages",catalogue.packages)])]);
@@ -642,7 +648,7 @@ globalThis.AtriumEagleExport = (() => {
         original(row,"dropped","This retained EAGLE section cannot be regenerated from the selected design.");
     }
     for (const row of list(get(root,"designrules"),"param")) if (!parameters.has(row.attrs.name)) {
-      const automatic = /^(?:rv|rlMin|rlMax)(?:PadTop|ViaOuter)$/.test(row.attrs.name || "");
+      const automatic = /^(?:rv|rlMin|rlMax)(?:PadTop|PadInner|PadBottom|ViaOuter|ViaInner)$/.test(row.attrs.name || "");
       original(row,automatic ? "approximated" : "dropped",automatic ?
         "Existing pad and via dimensions are written explicitly without the original automatic sizing rule." :
         "The original router or manufacturing rule has no editable Waffle equivalent.", "rule parameter");
