@@ -72,9 +72,16 @@ globalThis.AtriumReleaseUI = (() => {
     d.addEventListener("cancel", ev => { if (busy) ev.preventDefault(); });
 
     // ------------------------------------------------------------ job set state
+    function firstInGroupOrder(list) {
+      for (const g of J().GROUPS) {
+        const hit = list.find(o => J().groupOf(o.kind) === g.id || (!J().KINDS[o.kind] && g.id === "reports"));
+        if (hit) return hit;
+      }
+      return list[0] || null;
+    }
     function pick(set, preset) {
       current = {set: clone(set), preset: !!preset, original: set.name, dirty: false};
-      selectedId = current.set.outputs[0]?.id || null;
+      selectedId = firstInGroupOrder(current.set.outputs)?.id || null;
       pre = null; released = null; lastRun = null; paint(); refresh();
     }
     function touch(repaint) {
@@ -139,7 +146,7 @@ globalThis.AtriumReleaseUI = (() => {
           const del = button("Delete", deleteSet, null, "Delete this job set", {variant: "quiet", size: "sm"}); del.disabled = busy; left.append(del);
         }
       }
-      const tabs = el("div", null, "rel-tabs ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Release steps"});
+      const tabs = el("div", null, "rel-tabs ui-tabs", {role: "tablist", "aria-label": "Release steps"});
       const enabledCount = current ? current.set.outputs.filter(o => o.enabled).length : 0;
       const nRel = R().list(live()).length, fails = pre ? R().blocking(pre.checks, memory.overrides).length : null;
       for (const [id, label, countText] of [
@@ -225,7 +232,7 @@ globalThis.AtriumReleaseUI = (() => {
       if (!current) { selectedId = null; return null; }
       const list = current.set.outputs;
       let out = list.find(o => o.id === selectedId);
-      if (!out) { out = list[0] || null; selectedId = out?.id || null; }
+      if (!out) { out = firstInGroupOrder(list); selectedId = out?.id || null; }
       return out;
     }
     function syncGroupCounts() {
@@ -295,7 +302,8 @@ globalThis.AtriumReleaseUI = (() => {
             touch(true);
           }
         }));
-        const addBtn = button("+ Add", null, "rel-group-add", "Add an output to " + g.label, {variant: "quiet", size: "sm"});
+        const addBtn = button(null, null, "rel-group-add", "Add an output to " + g.label, {variant: "quiet", size: "sm"});
+        addBtn.append(AtriumNavCommon.icon("plus"), el("span", "Add"));
         if (globalThis.AtriumNavCommon?.actionMenu) AtriumNavCommon.actionMenu(addBtn, addMenu);
         else addBtn.onclick = () => { const items = addMenu(); if (items.length) items[0].run(); };
         addBtn.disabled = !addableKinds().length;
@@ -305,7 +313,7 @@ globalThis.AtriumReleaseUI = (() => {
         sec.append(h);
 
         if (outs.length) {
-          const list = el("div", null, "rel-rows");
+          const list = el("div", null, "ui-list rel-rows", {"data-layout": "flush", role: "listbox", "aria-label": g.label});
           for (const [o] of outs) list.append(outputRow(o));
           sec.append(list);
         } else {
@@ -320,8 +328,8 @@ globalThis.AtriumReleaseUI = (() => {
 
     function outputRow(out) {
       const K = J().KINDS[out.kind], label = out.label || K?.label || out.kind;
-      const item = el("div", null, "rel-row" + (out.enabled ? "" : " is-off"), {
-        "aria-selected": String(out.id === selectedId), tabindex: out.id === selectedId ? "0" : "-1",
+      const item = el("div", null, "ui-row rel-row" + (out.enabled ? "" : " is-off"), {
+        role: "option", "aria-selected": String(out.id === selectedId), tabindex: out.id === selectedId ? "0" : "-1",
         "data-kind": out.kind, "data-id": out.id
       });
       const sw = el("input", null, "ui-switch", {type: "checkbox", role: "switch", "aria-label": "Make " + label});
@@ -415,12 +423,12 @@ globalThis.AtriumReleaseUI = (() => {
 
       const filesSec = el("section", null, "ui-section rel-insp-files");
       const filesHead = el("div", null, "ui-section-head");
-      filesHead.append(el("h4", "Output Files", "ui-section-title"));
+      filesHead.append(el("h4", "Output files", "ui-section-title"));
       const files = el("ul", null, "rel-files", {"aria-label": "Files"});
       filesSec.append(filesHead, files);
 
       const setSec = el("section", null, "ui-section rel-insp-settings");
-      const setHead = el("div", null, "ui-section-head");
+      const setHead = el("div", null, "ui-section-head", {"data-quiet": ""});
       setHead.append(el("h4", "Settings", "ui-section-title"));
       setSec.append(setHead, settings(out, newLabel => {
         const display = newLabel || K?.label || out.kind;
@@ -520,10 +528,10 @@ globalThis.AtriumReleaseUI = (() => {
         return i;
       };
       const check = (value, on, label) => {
-        const wrap = el("label", null, "ui-check-row rel-opt-check");
-        const i = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": label});
+        const wrap = el("label", null, "ui-switch-row");
+        const i = el("input", null, "ui-switch", {type: "checkbox", role: "switch", "aria-label": label});
         i.checked = !!value; i.onchange = () => { on(i.checked); touch(false); };
-        wrap.append(i, el("span", "Enabled"));
+        wrap.append(i);
         return wrap;
       };
       const choose = (values, value, on, label) => {
@@ -772,7 +780,7 @@ globalThis.AtriumReleaseUI = (() => {
       for (const h of ["A", "B", "Release", "Date", "Rev", "Job set", "Checks", "Files"]) hr.append(el("th", h, null, {scope: "col"}));
       th.append(hr);
       for (const r of recs) {
-        const tr = el("tr", null, r.id === pickA || r.id === pickB ? "is-picked" : "");
+        const tr = el("tr", null, null, r.id === pickA || r.id === pickB ? {"aria-selected": "true"} : null);
         const radio = (which) => { const i = el("input", null, "ui-radio", {type: "radio", name: "rel-" + which, "aria-label": "Compare " + (which === "a" ? "from" : "to") + " " + r.name}); i.checked = (which === "a" ? pickA : pickB) === r.id; i.onchange = () => { if (which === "a") pickA = r.id; else pickB = r.id; compareOut = null; paint(); }; const td = el("td"); td.append(i); return td; };
         const overrides = (r.overrides || []).length, fails = (r.gates || []).filter(g => g.status === "fail").length;
         const gates = el("td"); gates.append(badge(fails ? (overrides ? plural(overrides, "override") : plural(fails, "failure")) : "All passed", fails ? overrides ? "warning" : "danger" : "success"));
@@ -878,7 +886,7 @@ globalThis.AtriumReleaseUI = (() => {
     if (options.job) { try { const s = J().resolve(live(), options.job); current = {set: clone(s), preset: !!s.preset, original: s.name, dirty: false}; } catch { /* below */ } }
     if (!current && memory.draft && (memory.draft.preset || J().find(live(), memory.draft.original))) current = memory.draft;
     if (!current) { if (mine.length) current = {set: J().normalise(mine[0]), preset: false, original: mine[0].name, dirty: false}; else { const p = J().presets()[0]; current = {set: clone(p), preset: true, original: p.name, dirty: false}; } }
-    selectedId = current.set.outputs[0]?.id || null;
+    selectedId = firstInGroupOrder(current.set.outputs)?.id || null;
     paint();
     document.body.append(d);
     d.showModal();
