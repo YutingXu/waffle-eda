@@ -250,6 +250,22 @@ let saved;
   near(pad3.slotLength, 5.0, 1e-4, "new slot imported as slot");
   assert.equal(pad3.shape, "oval");
   assert.deepEqual(MC.compare(p, d, I.read(I.baseline(p, d, {date: DATE, record: false}).text)), []);
+
+  // Rect pads (tall rect without slotAngle, and rect with slotAngle) keep copper aligned with slot axis on change.
+  const rp = {id: "rp1", kind: "pad", number: "1", x: 20, y: 20, w: 1.6, h: 4.0, drill: 0.8, shape: "rect", layer: "Multi", net: ""};
+  const sp = {id: "sp1", kind: "pad", number: "2", x: 35, y: 20, w: 4.0, h: 1.6, drill: 0.8, slotLength: 3.0, slotAngle: 0, angle: 0, shape: "rect", layer: "Multi", net: ""};
+  d.items.push(rp, sp);
+  const rpId = MC.identOf(d, "rp1").number, spId = MC.identOf(d, "sp1").number;
+  const rProps = MC.compare(p, d, {
+    source: "idx", kind: "changes", full: false, parts: [], keepouts: [], removed: [], responses: [], notes: [], board: null, header: {},
+    holes: [
+      {ident: {scope: MC.SCOPE, number: rpId}, x: 20, y: 20, d: 0.8, plated: true, slot: [[20, 18.8], [20, 21.2]]},
+      {ident: {scope: MC.SCOPE, number: spId}, x: 35, y: 20, d: 0.8, plated: true, slot: [[35, 18.9], [35, 21.1]]}
+    ]
+  });
+  for (const pr of rProps) MC.apply(p, d, pr);
+  assert.ok(rp.w >= rp.slotLength && rp.angle === 90 && rp.slotAngle == null, "tall rect converted to slot aligns pad.w with pad.angle");
+  assert.ok(sp.w >= sp.slotLength && sp.angle === 90 && sp.slotAngle === 0, "rotated rect with slotAngle rotates copper with slot");
 }
 
 console.log("SHIM-OK");

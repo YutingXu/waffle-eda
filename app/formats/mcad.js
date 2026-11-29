@@ -397,7 +397,7 @@ globalThis.AtriumMCAD = (() => {
           const curSlotAngle = pad.shape === "rect" && pad.slotAngle != null ? norm((pad.angle || 0) + pad.slotAngle) : norm(pad.angle || 0);
           const turn = norm(s.angle - curSlotAngle);
           const rotated = turn !== 0 && turn !== 180;
-          const alongW = pad.w >= pad.h;
+          const alongW = pad.shape === "rect" && pad.slotAngle != null ? pad.w >= pad.h : true;
           const lenMargin = Math.max(0, (alongW ? pad.w : pad.h) - oldLen), widMargin = Math.max(0, (alongW ? pad.h : pad.w) - (pad.drill || a.d));
           pad.drill = a.d;
           pad.slotLength = s.length;
@@ -405,7 +405,7 @@ globalThis.AtriumMCAD = (() => {
             pad.slotAngle = norm(s.angle - (pad.angle || 0));
           } else { pad.angle = rotated && pad.shape === "rect" && pad.slotAngle != null ? norm((pad.angle || 0) + turn) : s.angle; if (!rotated || pad.shape !== "rect" || pad.slotAngle == null) delete pad.slotAngle; }
           const newW = r4(Math.max(s.length, s.length + lenMargin)), newH = r4(Math.max(a.d, a.d + widMargin));
-          if (pad.shape === "rect" && !alongW) { pad.h = newW; pad.w = newH; }
+          if (pad.shape === "rect" && pad.slotAngle != null && !alongW) { pad.h = newW; pad.w = newH; }
           else { pad.w = newW; pad.h = newH; }
           if (!pad.shape || pad.shape === "round") pad.shape = "oval";
         } else {
