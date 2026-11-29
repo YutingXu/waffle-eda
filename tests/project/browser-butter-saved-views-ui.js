@@ -108,6 +108,17 @@ module.exports = async function savedViewsUI(browser) {
         await menu.waitFor({state:"hidden"});
         assert.equal(await rows.nth(1).evaluate(node => node === document.activeElement), true, `${key} menu Escape returns focus to the row`);
       }
+      // After removing the focused row, Shift+F10 on .ui-list falls back to the remaining row instead of dropping the key.
+      const beforeRemove = await rows.count();
+      await page.keyboard.press("Delete");
+      await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n - 1, beforeRemove);
+      await pane.locator(".ui-list").focus();
+      await page.keyboard.press("Shift+F10");
+      await menu.waitFor();
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"hidden"});
+      await page.evaluate(() => AtriumNavHost.act("undo"));
+      await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n, beforeRemove);
     }
 
     // Export: progress while the PDF is prepared, then a receipt.

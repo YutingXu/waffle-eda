@@ -116,6 +116,7 @@ globalThis.AtriumViewsPanel = (() => {
     views.rows = r.views; views.total = r.total;
     const keep = new Set(views.rows.map(v => v.id));
     for (const id of views.selected) if (!keep.has(id)) views.selected.delete(id);
+    if (views.focus && !keep.has(views.focus)) views.focus = null;
     const {list, empty, present, exportPdf} = ui.views;
     const nodes = views.rows.map(viewRow);
     if (views.total > views.rows.length) {
@@ -183,6 +184,7 @@ globalThis.AtriumViewsPanel = (() => {
   }
   async function viewMenu(v, x, y, anchor, pointer = true) {
     const M = await G.AtriumLazy.need("AtriumContextMenu"), many = views.selected.size > 1;
+    if (anchor && !anchor.isConnected) return;
     M.popup({host}, menu([
       {label: "Go to view", run: () => applyView(v.id), enabled: v.status !== "missing-document"},
       {label: "Rename", action: "views-rename", run: () => { views.renaming = v.id; schedule(); }},
@@ -199,7 +201,7 @@ globalThis.AtriumViewsPanel = (() => {
     if (e.target.matches("input")) return;
     const ids = views.rows.map(v => v.id); if (!ids.length) return;
     if (menuKey(e)) {
-      const id = e.target.closest?.(".ui-row[data-id]")?.dataset.id || views.focus || [...views.selected][0] || ids[0];
+      const id = e.target.closest?.(".ui-row[data-id]")?.dataset.id || (ids.includes(views.focus) ? views.focus : null) || [...views.selected].find(x => ids.includes(x)) || ids[0];
       const v = views.rows.find(x => x.id === id);
       const r = [...ui.views.list.querySelectorAll(".ui-row[data-id]")].find(n => n.dataset.id === id);
       if (v && r) {
@@ -241,7 +243,7 @@ globalThis.AtriumViewsPanel = (() => {
     try {
       const name = views.rows.find(v => v.id === id)?.name;
       await write("butter.savedViews.remove", {id});
-      views.selected.delete(id); if (views.current === id) views.current = null;
+      views.selected.delete(id); if (views.current === id) views.current = null; if (views.focus === id) views.focus = null;
       toast("Removed “" + name + "”. Undo brings it back.");
     } catch (error) { showNotice(views, {tone: "danger", text: error.message}); }
   }
@@ -479,6 +481,7 @@ globalThis.AtriumViewsPanel = (() => {
   }
   async function slideMenu(s, x, y, anchor, pointer = true) {
     const M = await G.AtriumLazy.need("AtriumContextMenu"), at = slides.rows.indexOf(s);
+    if (anchor && !anchor.isConnected) return;
     M.popup({host}, menu([
       {label: "Show slide", run: () => showSlide(s.id), enabled: s.status === "ready"},
       {label: "Present from here", action: "slides-present", run: () => presentSlides(s.id)},
