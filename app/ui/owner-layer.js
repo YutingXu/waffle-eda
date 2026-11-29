@@ -35,9 +35,57 @@ globalThis.AtriumLayer = (() => {
     for (let n = owner.parentElement; n && n !== top; n = n.parentElement) if (stacks(n)) return n;
     return top;
   }
+  // A layer can outlive the owner of a decoration in it, or stay shown when the owner is hidden: a
+  // context menu in a body portal closes, an app bar menu (a <details>) closes, a row is replaced, a
+  // dialog closes with its thumb and its drag. Nothing then tells the decoration, and a later pointer or
+  // scroll event is no notice: Escape closes a menu without one. watch(node, owner, leave) calls leave()
+  // as soon as the owner has left the document or stopped being shown (display: none on it or an
+  // ancestor, a closed <details>, dialog or popover), whether or not the node went with it, and forgets
+  // the pair once the node has left on its own. Nothing polls: a MutationObserver hears removals, a
+  // ResizeObserver an owner's box going away (hidden, display: none), and the document the toggle and
+  // close events of <details>, popovers and dialogs (a closed <details> keeps its content's boxes, only
+  // skipped, so no size changes). All of them run only while there are pairs.
+  // attach(node, owner, {leave}) watches as well.
+  const watched = new Map(), owners = new Map(), CLOSES = ["toggle", "close"];
+  let removals = null, boxes = null;
+  const gone = owner => !owner.isConnected || (owner.checkVisibility ? !owner.checkVisibility() : !owner.getClientRects().length);
+  const closed = () => sweep();
+  function forget(node, w) {
+    watched.delete(node);
+    const n = owners.get(w.owner) - 1;
+    if (n > 0) owners.set(w.owner, n); else {owners.delete(w.owner); boxes?.unobserve(w.owner);}
+  }
+  function sweep() {
+    for (const [node, w] of watched) {
+      if (gone(w.owner)) {forget(node, w); try {w.leave();} catch (e) {globalThis.console?.error?.(e);}}
+      else if (!node.isConnected) forget(node, w);
+    }
+    if (!watched.size && removals) {
+      removals.disconnect(); boxes?.disconnect(); removals = boxes = null;
+      for (const type of CLOSES) doc.removeEventListener(type, closed, true);
+    }
+  }
+  function watch(node, owner, leave) {
+    if (typeof MutationObserver !== "function") return;
+    const was = watched.get(node);
+    if (was) forget(node, was);
+    watched.set(node, {owner, leave});
+    owners.set(owner, (owners.get(owner) || 0) + 1);
+    if (!removals) {
+      removals = new MutationObserver(records => {if (records.some(r => r.removedNodes.length)) sweep();});
+      removals.observe(doc.documentElement, {childList:true, subtree:true});
+      for (const type of CLOSES) doc.addEventListener(type, closed, true);
+    }
+    if (typeof ResizeObserver === "function") {
+      // The first report for each owner is its current box; only a box that went away leaves.
+      boxes ??= new ResizeObserver(entries => {if (entries.some(e => gone(e.target))) sweep();});
+      boxes.observe(owner);
+    }
+  }
   function attach(node, owner, options) {
     const host = layer(owner, options);
     if (node.parentElement !== host) host.append(node);
+    if (options?.leave) watch(node, owner, options.leave);
     return host;
   }
   // A fixed-position node is placed in viewport coordinates unless an ancestor (a transform, a filter,
@@ -100,5 +148,5 @@ globalThis.AtriumLayer = (() => {
     node.style.clipPath = i.some(n => n > 0) ? `inset(${i.map(n => n + "px").join(" ")})` : "";
     return true;
   }
-  return Object.freeze({stacks, layer, attach, origin, at, visible, clip});
+  return Object.freeze({stacks, layer, attach, watch, origin, at, visible, clip});
 })();

@@ -62,35 +62,113 @@
 .msg-icon-error .msg-shape {fill:var(--msg-error)}
 .msg-icon-warning .msg-shape {fill:var(--msg-warning);stroke:var(--msg-warning);stroke-linejoin:round}
 .msg-icon-info .msg-shape {fill:var(--msg-info)}
-.msg-foot {display:flex;justify-content:space-between;gap:12px;flex:none;height:20px;align-items:center;padding:0 8px;border-top:1px solid var(--line);color:var(--muted);font-size:var(--fs-11);white-space:nowrap;overflow:hidden}
-.msg-hint {color:var(--faint);overflow:hidden;text-overflow:ellipsis}
-@media(max-width:700px){.msg-hint {display:none}}
 /* Column widths live on <col> elements (messages.js, the user's widths); Message takes the rest. The
    divider on a header cell's end edge resizes the column: a 6 px hit area, an accent rule while used. */
 .msg-grid thead th {position:sticky}
 .msg-col-grip {position:absolute;z-index:1;top:0;bottom:0;right:0;width:6px;cursor:col-resize;touch-action:none}
 .msg-col-grip[hidden] {display:none}
 
-/* Project Options dialog. */
-.work-dialog.erc-options {width:min(720px,calc(100vw - 40px));max-height:min(86vh,780px);flex-direction:column}
+/* Project Options dialog: two-pane sidebar over shared .ui-settings-group / .ui-settings-row. */
+.work-dialog.erc-options {
+  --erc-content:color-mix(in srgb,var(--panel) 70%,var(--app));
+  --ui-settings-gap:32px;
+  --ui-settings-title-size:var(--fs-16);
+  box-sizing:border-box;
+  container-type:inline-size;
+  inline-size:min(880px,var(--dialog-avail-w));
+  block-size:min(620px,var(--dialog-avail-h));
+  max-inline-size:var(--dialog-avail-w);
+  max-block-size:var(--dialog-avail-h);
+  padding:0;
+  overflow:hidden;
+  flex-direction:column;
+}
+:root[data-theme=dark] .work-dialog.erc-options {--erc-content:var(--app)}
 .erc-options[open] {display:flex}
-.erc-tabs {flex:none}
-.erc-tab-body {flex:1;min-height:0;overflow:auto;padding-top:8px}
-.erc-report-table {width:100%;border-collapse:collapse}
-.erc-report-table thead th {position:sticky;top:0;z-index:1;background:var(--panel-head);text-align:left;font-weight:500;color:var(--muted);padding:4px 8px;font-size:var(--fs-11)}
-.erc-report-table td {padding:4px 8px;border-bottom:1px solid var(--soft);vertical-align:middle}
-.erc-report-table td span {display:block}
-.erc-report-table td small {color:var(--faint)}
-.erc-report-table td:last-child {width:130px}
-.erc-report-table tr.erc-group th {text-align:left;padding:8px 8px 4px;font-size:var(--fs-11);font-weight:600;color:var(--ink);border-bottom:1px solid var(--line)}
-.erc-matrix {border-collapse:collapse;margin:6px 0 8px}
-.erc-matrix th {font-weight:500;color:var(--muted);font-size:var(--fs-11);padding:2px 6px;text-align:right;white-space:nowrap}
-.erc-matrix thead th {height:96px;vertical-align:bottom;padding:0 0 4px;width:24px;text-align:center}
-.erc-matrix thead th span {display:inline-block;writing-mode:vertical-rl;transform:rotate(180deg);text-align:left}
-.erc-matrix td {padding:1px;width:24px;height:24px}
-.erc-legend {display:flex;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:var(--fs-11)}
-.erc-legend span {display:inline-flex;align-items:center;gap:4px}
-.work-dialog .work-actions .erc-reset {margin-right:auto}
+.erc-body {display:flex;flex:1;min-block-size:0;overflow:hidden}
+.erc-nav {
+  flex:none;inline-size:220px;box-sizing:border-box;
+  display:flex;flex-direction:column;overflow:hidden;padding:0 10px 12px;
+  background:var(--chrome);border-inline-end:1px solid var(--line);
+}
+.erc-window-head {display:flex;flex-direction:column;justify-content:center;gap:2px;flex:none;min-block-size:52px;padding:8px 8px 6px}
+.work-dialog.erc-options .erc-title {margin:0;font:600 var(--fs-13)/18px var(--font-ui);color:var(--ink)}
+.erc-project-name {font:var(--fs-11)/14px var(--font-ui);color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.erc-search-box {flex:none}
+.erc-page-picker {display:none}
+.erc-page-groups {overflow:auto;min-block-size:0}
+.erc-nav ul {list-style:none;margin:0;padding:0}
+.erc-nav-label {padding:14px 8px 4px;color:var(--muted);font:600 var(--fs-11)/14px var(--font-ui)}
+.work-dialog .erc-nav .erc-nav-item {
+  --ui-control-focus:var(--focus);--ui-button-hover:var(--ui-button-fill);
+  display:flex;gap:8px;inline-size:100%;min-block-size:28px;padding:0 8px;
+  border:0;text-align:start;font-size:var(--fs-13);transition:none;
+}
+.erc-nav-item .icon {flex:none;inline-size:16px;block-size:16px;color:var(--muted)}
+.erc-nav-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.erc-nav-item[aria-selected=true] .icon {color:inherit}
+
+.erc-page {flex:1;min-inline-size:0;overflow:auto;background:var(--erc-content);padding:28px 32px 32px}
+.erc-page-body {max-inline-size:600px;margin-inline:auto;display:grid;grid-template-columns:minmax(0,1fr)}
+.erc-page-body > :not(:first-child) {margin-block-start:var(--ui-settings-gap)}
+.erc-page-body > .erc-content-head + * {margin-block-start:var(--s-24)}
+.erc-content-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12)}
+.erc-options .erc-page-title {margin:0;font:600 calc(var(--fs-20) * 1.1)/28px var(--font-ui);letter-spacing:-.01em;color:var(--ink)}
+.work-dialog .erc-page-reset {color:var(--accent-text);flex:none}
+.erc-calc-host {display:grid;grid-template-columns:minmax(0,1fr)}
+.erc-calc-host > :not(:first-child) {margin-block-start:var(--ui-settings-gap)}
+@media (hover:hover) and (pointer:fine) {
+  .work-dialog .erc-nav .erc-nav-item:not([aria-selected=true]) {--ui-button-hover:var(--hover)}
+}
+
+.erc-matrix {inline-size:auto;justify-self:start;border-collapse:separate;border-spacing:2px;margin:0 0 var(--s-16)}
+.erc-matrix th {font-weight:500;color:var(--muted);font-size:var(--fs-11);padding:2px 8px 2px 0;text-align:right;white-space:nowrap}
+.erc-matrix thead th {height:96px;vertical-align:bottom;padding:0 0 6px;width:var(--ctl-h);text-align:center}
+.erc-matrix thead th span {display:inline-block;writing-mode:vertical-rl;transform:rotate(180deg);text-align:left;line-height:1}
+.erc-matrix td {padding:0;width:var(--ctl-h);height:var(--ctl-h);line-height:0;text-align:center;vertical-align:middle}
+.erc-legend {display:flex;flex-wrap:wrap;gap:var(--s-16);color:var(--muted);font-size:var(--fs-11)}
+.erc-legend span {display:inline-flex;align-items:center;gap:var(--s-6)}
+
+.erc-calc-sheet {margin-block-start:var(--s-12)}
+.erc-calc-sheet:first-of-type {margin-block-start:0}
+.erc-calc-sheet-title {margin:0 0 var(--s-6);font:600 var(--fs-12)/18px var(--font-ui);color:var(--muted)}
+.erc-calc-table {inline-size:100%}
+.erc-calc-table td:first-child {inline-size:48px}
+.erc-calc-table td:nth-child(3) {inline-size:112px}
+.erc-calc-table td:last-child {inline-size:1%;white-space:nowrap}
+.erc-predicate {font:var(--fs-11)/1.4 var(--mono);color:var(--ink)}
+
+.work-dialog.erc-options > .erc-footer {
+  flex:none;display:flex;align-items:center;gap:var(--s-8);
+  margin:0;padding:var(--s-12) var(--s-16);
+  border-top:1px solid var(--line);background:var(--surface);
+  position:static;box-shadow:none;
+}
+.erc-footer-lead {display:flex;align-items:center;margin-inline-end:auto;min-inline-size:0}
+.work-dialog .erc-footer .erc-reset {color:var(--accent-text)}
+
+@container (max-width:680px) {
+  .erc-nav {inline-size:180px}
+  .erc-page {padding-inline:18px}
+}
+@container (max-width:560px) {
+  .erc-body {flex-direction:column}
+  .erc-nav {inline-size:auto;padding:8px 12px;border-inline-end:0;border-block-end:1px solid var(--line)}
+  .erc-window-head {min-block-size:32px;padding:0 0 4px}
+  .erc-nav .erc-page-groups {display:none}
+  .erc-page-picker {display:grid;margin-block-start:6px}
+  .erc-page-select {inline-size:100%}
+  .erc-page {padding:16px 12px}
+  .erc-options .ui-settings-row {grid-template-columns:minmax(0,1fr)}
+  .erc-options .ui-settings-row:has(> .ui-settings-reset:not([hidden])) {grid-template-columns:minmax(0,1fr) auto}
+  .erc-options .ui-settings-row:has(> .ui-settings-help) > .ui-settings-control {grid-row:3}
+  .erc-options .ui-settings-control {grid-column:1 / -1;grid-row:3;justify-content:flex-start}
+  .erc-options .ui-settings-reset {grid-column:2;grid-row:1;align-self:center}
+  .erc-options .ui-settings-row:has(> .ui-settings-help) > .ui-settings-reset {grid-row:1 / span 2}
+}
+@media (any-pointer:coarse) {
+  .work-dialog .erc-nav .erc-nav-item {min-block-size:var(--ctl-h-touch)}
+}
 
 /* Messages › Problems and Log (messages.js): the view tabs and the hint tier (a quiet violet, as Design Insights). */
 /* One face for the whole panel: the view tabs, the counters, the chips and every row use --font-ui (no mono). */

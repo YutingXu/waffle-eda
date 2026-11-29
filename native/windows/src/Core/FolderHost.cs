@@ -122,6 +122,7 @@ namespace Waffle.Windows
 
         void Retire(FolderGrant grant)
         {
+            (git as IGitPickerReads)?.Retire(grant.Project.Grant);
             CancelNotebookDrop(grant); grant.Cancellation.Cancel(); grant.Watch?.Dispose();
             foreach (var s in grant.Selected.Values) s.Dispose(); grant.Selected.Clear();
             grant.Project.BeginClose(); ui.Background(grant.Project.Dispose);
@@ -276,7 +277,11 @@ namespace Waffle.Windows
             if (action == "folderStatus") { Reply(id, g.Project.Status()); return; }
             if (action == "folderAdopt")
             {
-                if (adoptedFolder != key) ReleaseFolderLocks(adoptedFolder);
+                if (adoptedFolder != key)
+                {
+                    if (adoptedFolder != null) (git as IGitPickerReads)?.Retire(adoptedFolder);
+                    ReleaseFolderLocks(adoptedFolder);
+                }
                 if (adoptedFolder != null && folders.TryGetValue(adoptedFolder, out var previous))
                 { CancelNotebookDrop(previous); previous.DropOwner = null; }
                 ResetImportedSave(); pendingImportTokens.Clear();

@@ -222,13 +222,7 @@ globalThis.AtriumLibrary = (() => {
       for (const k of ["hidden", "inverted", "clock", "hideName", "hideNumber"]) if (p[k]) pin[k] = true;
       pins.push(pin);
       if (p.hidden) continue;
-      const dot = p.inverted ? .5 : 0;
-      art.push({kind: "path", style: "pin", points: [tip, [r6(base[0] + dir[0] * 2 * dot), r6(base[1] + dir[1] * 2 * dot)]], pinArt: true, ...tag});
-      if (p.inverted) art.push({kind: "circle", style: "body", x: r6(base[0] + dir[0] * dot), y: r6(base[1] + dir[1] * dot), r: dot, pinArt: true, ...tag});
-      if (p.clock) {
-        const n = [-dir[1], dir[0]];
-        art.push({kind: "path", style: "body", pinArt: true, ...tag, points: [[r6(base[0] + n[0] * .7), r6(base[1] + n[1] * .7)], [r6(base[0] - dir[0] * 1.1), r6(base[1] - dir[1] * 1.1)], [r6(base[0] - n[0] * .7), r6(base[1] - n[1] * .7)]]});
-      }
+      art.push(...A.pinArt(p, dir, length, tag));
       text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0});
     }
     const symbol = {...(model.extra && typeof model.extra === "object" ? model.extra : {}), pins, shapes: [...body, ...art]};
@@ -1294,10 +1288,14 @@ globalThis.AtriumLibrary = (() => {
       const V = globalThis.AtriumDocViews, id = surface._tabId;
       // The editors ask showOpenTab first; an editor built anyway releases its canvas input (on "close").
       if (V.isOpen(id)) { surface.dispatchEvent(new Event("close")); V.show(id); return; }
+      // The modal path adopts the action row in AtriumShell.adoptDialog; the tab adopts it alone.
+      const actions = surface.querySelector(":scope > .lib-actions");
+      if (actions) globalThis.AtriumUI?.adoptActions?.(actions);
       const title = surface.heading?.querySelector("h2")?.textContent || surface.getAttribute("aria-label") || "Editor";
-      // A project switch closes the tab without asking (AtriumDocViews closes every view on "replace"; the modal
-      // editor never asked on a switch either), so a later Save cannot write into the next project. The view's
-      // onClose closes the dialog; its close event then finds the view gone.
+      // A project switch asks first (AtriumDocViews.mayDiscard: the tab is shown, then the editor asks about
+      // unsaved changes; keep() forgets the answer when the switch stops), then closes the tab on "replace", so a
+      // later Save cannot write into the next project. A save that reopens the project keeps the tab.
+      // The view's onClose closes the dialog; its close event then finds the view gone.
       surface.addEventListener("close", () => { surface.remove(); V.close(id); }, {once: true});
       V.open(id, {
         title,
@@ -1305,6 +1303,8 @@ globalThis.AtriumLibrary = (() => {
         mount: box => { box.replaceChildren(surface); },
         // The tab's ×, middle click and Delete ask the editor, which closes itself unless unsaved changes are kept.
         canClose: () => { if (!Object.hasOwn(surface, "requestClose")) return true; surface.requestClose(); return false; },
+        mayDiscard: () => { if (!surface.unsaved?.()) return true; V.show(id); return surface.mayDiscard(); },
+        keep: () => surface.keepDraft?.(),
         onClose: () => { if (surface.open) surface.close(); }
       });
       if (!surface.open) surface.show();
@@ -1388,7 +1388,29 @@ globalThis.AtriumLibrary = (() => {
       if (sch) doc.schDrawing = {width: 406.4, height: 406.4, grid: 2.54, frame: [], border: false};
       const part = {id: "library-stage-part", kind: "part", def: "library-stage-def", ref: "", value: "", x: O[0], y: O[1], angle: 0, pinNets: {}, showRef: false, showValue: false};
       doc.items.push(part);
-      let defs = new Map(), dpr = 1, observer = null, queued = 0;
+      let defs = new Map(), observer = null, queued = 0, painted = null;
+      const bounds = () => {
+        if (!canvas.isConnected) return null;
+        const r = canvas.getBoundingClientRect();
+        return r.width && r.height ? r : null;
+      };
+      function paint(r) {
+        view.render(doc, defs, {grid: o.grid !== false, layer: o.layer?.() || "Top", hidden: o.hidden?.() || new Set(), origin: !sch, ...(o.options?.() || {})}, r);
+        painted = r;
+        if (o.overlay) {
+          const c = canvas.getContext("2d"), dpr = canvas.width / r.width || 1;
+          c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0); o.overlay(c, s); c.restore();
+        }
+      }
+      const owner = canvas.closest("dialog");
+      function dispose() {
+        observer?.disconnect();
+        observer = null;
+        if (queued) (globalThis.cancelAnimationFrame || clearTimeout)(queued);
+        globalThis.AtriumCamera.stopWheel(view);
+        view.dispose();
+      }
+      owner?.addEventListener("close", dispose, {once: true});
       const s = {
         doc, part, view, O,
         toScreen: p => view.worldToScreen([p[0] + O[0], p[1] + O[1]]),
@@ -1405,32 +1427,36 @@ globalThis.AtriumLibrary = (() => {
           if (o.item) Object.assign(part, o.item());
           view.invalidate(doc);
         },
-        render() {
-          if (!canvas.isConnected) return;
+        render(r = bounds()) {
+          if (!r) return;
           s.sync();
-          const r = canvas.getBoundingClientRect(); if (!r.width || !r.height) return;
-          view.render(doc, defs, {grid: o.grid !== false, layer: o.layer?.() || "Top", hidden: o.hidden?.() || new Set(), origin: !sch, ...(o.options?.() || {})});
-          const c = canvas.getContext("2d"); dpr = canvas.width / r.width || 1;
-          c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0); o.overlay?.(c, s); c.restore();
+          paint(r);
         },
         schedule() { if (!queued) queued = (globalThis.requestAnimationFrame ? requestAnimationFrame : setTimeout)(() => { queued = 0; s.render(); }); },
-        fit() {
+        fit(r = bounds()) {
+          if (!r) return;
           globalThis.AtriumCamera.stopWheel(view);
           s.sync();
-          const outline = doc.outline; doc.outline = [];
-          const g = sch ? defs.get(part.def)?.symbol : defs.get(part.def)?.footprint;
-          const extra = o.extent?.();
-          if (extra && (!g || !A.symbolPoints(g).length)) { part.x += 0; }
-          view.fit(doc, defs);
-          doc.outline = outline; view.invalidate(doc);
-          s.render();
+          const outline = doc.outline;
+          doc.outline = [];
+          try { view.fit(doc, defs, undefined, r); }
+          finally { doc.outline = outline; }
+          paint(r);
         },
         zoom(f, at) { globalThis.AtriumCamera.stopWheel(view); view.zoom(f, at); s.render(); },
         pan(dx, dy) { globalThis.AtriumCamera.stopWheel(view); view.pan(dx, dy); s.render(); },
-        observe() {
-          if (observer || !globalThis.ResizeObserver) { setTimeout(() => s.fit(), 0); return; }
-          let first = true;
-          observer = new ResizeObserver(() => { if (first) { first = false; s.fit(); } else s.render(); });
+        observe(refit) {
+          if (observer) return;
+          if (!owner) canvas.closest("dialog")?.addEventListener("close", dispose, {once: true});
+          if (!globalThis.ResizeObserver) { if (!refit || !painted) s.fit(); return; }
+          let first = !refit;
+          observer = new ResizeObserver(() => {
+            const r = bounds();
+            if (!r || (!first && r.width === painted?.width && r.height === painted?.height)) return;
+            if (first || refit?.()) s.fit(r);
+            else s.render(r);
+            first = false;
+          });
           observer.observe(canvas);
         }
       };
@@ -1443,13 +1469,13 @@ globalThis.AtriumLibrary = (() => {
         const r = canvas.getBoundingClientRect(), at = [e.clientX - r.left, e.clientY - r.top];
         globalThis.AtriumCamera.wheel(e, view, at, canvas, s.schedule, stageWheel);
       }, {passive: false});
-      canvas.closest("dialog")?.addEventListener("close", () => globalThis.AtriumCamera.stopWheel(view), {once:true});
       let panFrom = null;
       canvas.addEventListener("pointerdown", e => {
         if (e.button === 1 || e.button === 2 || (e.button === 0 && s.spaceDown)) { panFrom = [e.clientX, e.clientY]; canvas.setPointerCapture?.(e.pointerId); e.preventDefault(); e.stopImmediatePropagation(); }
       });
       canvas.addEventListener("pointermove", e => { if (!panFrom) return; s.pan(e.clientX - panFrom[0], e.clientY - panFrom[1]); panFrom = [e.clientX, e.clientY]; e.stopImmediatePropagation(); });
       canvas.addEventListener("pointerup", e => { if (panFrom) { panFrom = null; e.stopImmediatePropagation(); } });
+      for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, () => { panFrom = null; });
       canvas.addEventListener("contextmenu", e => e.preventDefault());
       return s;
     }

@@ -246,6 +246,12 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
       assert.equal(row.what,"Plane clearance");
       assert.equal(row.required,.6);
     }
+    // The online session gives what the batch gives: the plane's clearance is in its search distance too.
+    d.pcbDrawing = {pours:[region]};
+    const online = P.session().steps(d, new Map(), book, {key:"plane"});
+    let step = online.next();
+    while (!step.done) step = online.next();
+    assert.deepEqual(step.value.violations, result.violations, "the online pour session reports the same plane clearance findings");
   }
   delete plane.powerPlane;
   const book = R.create(), clearance = book.list.find(rule=>rule.type==="clearance");

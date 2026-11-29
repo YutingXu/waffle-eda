@@ -142,6 +142,20 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(other.documents[0],pending),/sta
 const duplicate=clone(pending);duplicate.identities[1].schSource=duplicate.identities[0].schSource;
 assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],duplicate),/during review/);
 
+// Altium mechanical layers above 16 keep their source layer name (MECHANICAL26), as every earlier import did: Waffle's
+// Mechanical 17-19 are KiCad and Eagle technical layers (adhesive, margin, glue). So an unedited board whose 3D bodies lie on
+// MECHANICAL26 writes its own bytes back. (Same-length edit of the PiDP-11 body records: MECHANICAL6 to MECHANICAL26.)
+{
+  const name="PiDP11IOExpander.PcbDoc",original=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name));
+  const bytes=Buffer.from(original.toString("latin1").replaceAll("V7_LAYER=MECHANICAL6|NAME= |","V7_LAYER=MECHANICAL26|NAME=|"),"latin1");
+  assert.equal(bytes.length,original.length);
+  const project=imported(name,bytes),bodies=project.documents[0].items.flatMap(i=>i.bodies3d||[]);
+  assert.equal(bodies.length,23);
+  assert.ok(bodies.every(b=>b.layer==="MECHANICAL26"),"the bodies keep the source layer name");
+  assert.ok(project.documents[0].notes.some(n=>/^Objects on Altium mechanical layers above 16 keep their source layer name: MECHANICAL26 \(23\)\./.test(n)));
+  assertNoop(persisted(project),bytes);
+}
+
 // Older Waffle imports did not keep the PCB datum. A native copy still
 // retains that original Board6 field, including when applying an allowed edit.
 {
@@ -185,6 +199,11 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   assert.equal(saved.sourceLockVersion,1);
   for(const i of saved.items)delete i.locked;
   delete saved.sourceLockVersion;
+  // Nor its unions: the 18 silkscreen regions of union 8 had no unionId and the board no union stamp.
+  assert.equal(saved.items.filter(i=>i.unionId).length,18);
+  assert.equal(saved.sourceUnionVersion,1);
+  for(const i of saved.items)delete i.unionId;
+  delete saved.sourceUnionVersion;
   const pads=proof.library.flatMap(d=>d.footprint?.pads||[]).filter(p=>p.stackMode==="tmb");
   assert.ok(pads.length);
   for(const pad of pads){delete pad.stackMode;delete pad.padStack;}
@@ -220,6 +239,26 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     delete doc.sourceLockVersion;
     const via=doc.items.find(i=>i.kind==="via");via.locked=true;
     assert.throws(()=>prepare(persisted(older),bytes),error=>error.message===via.sourceRecord+" \u2014 Locking a source object requires editing in Altium.");
+  }
+
+  // Union membership is the source's too, and this writer cannot change it either. On a board imported with its
+  // unions, breaking one, adding an object to one and moving a member to another are each refused by name.
+  {
+    assert.equal(persisted(p).documents[0].sourceUnionVersion,1,"the union stamp survives a native save and reopen");
+    const member=d=>d.documents[0].items.find(i=>i.unionId),union=member(p).unionId;
+    assert.ok(p.documents[0].items.filter(i=>i.unionId===union).length===18&&/^union:/.test(union));
+    const broken=clone(p),left=member(broken);delete left.unionId;
+    assert.throws(()=>prepare(persisted(broken),bytes),error=>error.message===left.sourceRecord+" \u2014 Removing a source object from its union requires editing in Altium.");
+    const joined=clone(p),via=joined.documents[0].items.find(i=>i.kind==="via"&&!i.locked);via.unionId=union;
+    assert.throws(()=>prepare(persisted(joined),bytes),error=>error.message===via.sourceRecord+" \u2014 Adding a source object to a union requires editing in Altium.");
+    const moved=clone(p),away=member(moved);away.unionId="union:another";
+    assert.throws(()=>prepare(persisted(moved),bytes),error=>error.message===away.sourceRecord+" \u2014 Moving a source object to another union requires editing in Altium.");
+    // An earlier import (no unionId, no stamp) in which the user made a union: still an edit, still named.
+    const older=clone(p),doc=older.documents[0];
+    for(const i of doc.items)delete i.unionId;
+    delete doc.sourceUnionVersion;
+    const pair=doc.items.filter(i=>i.kind==="via"&&!i.locked).slice(0,2);for(const v of pair)v.unionId="union:made-in-waffle";
+    assert.throws(()=>prepare(persisted(older),bytes),error=>error.message===pair[0].sourceRecord+" \u2014 Adding a source object to a union requires editing in Altium.");
   }
 
   const altered=clone(p);

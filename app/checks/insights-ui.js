@@ -32,6 +32,7 @@ globalThis.AtriumInsightsUI = (() => {
     "insights.ui.tip": "Tip",
     "insights.ui.advice": "Advice",
     "insights.ui.fix_done": "{label}. Undo reverts it in one step.",
+    "insights.ui.fix_stale": "The design changed. Check the insight again.",
     "insights.ui.dismiss": "Dismiss",
     "insights.ui.dismiss_all": "Dismiss all of this kind",
     "insights.ui.learn": "Learn more",
@@ -77,16 +78,28 @@ globalThis.AtriumInsightsUI = (() => {
   let host = null, engine = null, nowNext = false;
   let enabled = pref("insights.enabled", true) !== false, markers = pref("insights.markers", true) !== false;
   const seqs = new Map(), shown = new Map(); // docId → journal seq of the last finished pass; docId → {list, sig}
-  let hover = null, pinned = null, card = null, cardFor = null, cardCanvas = null, cursor = new Map(), lastPass = null;
+  const workerResults = new Map(), workerFixes = new WeakMap();
+  let hover = null, pinned = null, card = null, cardFor = null, cardCanvas = null, cardPane = null, cursor = new Map(), lastPass = null;
   let schematicInk = null;
 
   // ---------------------------------------------------------------- running
   const efficient = () => { try { return !!G.AtriumPower?.efficient?.(); } catch { return false; } };
   const S = () => G.AtriumChecks?.scheduler;
+  const workerSchematic = d => d?.kind === "schematic" && doc && G.AtriumNavHost === host;
+  const stateFor = id => workerResults.get(id) || engine.state(id);
   // o.now: no debounce; o.force: a pass even without an edit; o.heavy: the heavy checks too in Efficiency mode.
   function schedule(o = {}) { if (host && enabled) S()?.plan?.("insights", o); }
   // A document's journal stamp includes the sheets when an enabled check reads schematic evidence.
   function stampOf(d) {
+    if (workerSchematic(d)) {
+      const project = host.project(), versions = G.AtriumUndoStore?.projectDocumentVersions?.(project, true);
+      if (!versions) return null;
+      const v0 = versions[0];
+      return JSON.stringify([v0.floor, v0.project, v0.library, project.documents.flatMap((sheet, index) => {
+        const v = versions[index];
+        return sheet.kind === "schematic" || sheet.kind === "pcb" ? [[sheet.id, v.items, v.outer]] : [];
+      })]);
+    }
     const U = G.AtriumUndoStore, p = host.project(), out = [], docs = [d];
     if (d.kind === "schematic" || E().enabledChecks(d.kind).some(c => c.schematicInputs)) {
       for (const sheet of p?.documents || []) if (sheet !== d && sheet.kind === "schematic") docs.push(sheet);
@@ -96,13 +109,19 @@ globalThis.AtriumInsightsUI = (() => {
     return out.join(",") + "|" + v0.project + "|" + v0.library;
   }
   const stamps = new Map();
+  const owes = d => !!engine?.state(d.id)?.owed?.size;
   function client(h) {
     G.AtriumChecks?.attach?.(h);
-    S()?.client?.({id: "insights", key: d => "insights:" + d.id, phase: () => "idle", unrecorded: "sync", heavy: true, efficiency: true,
+    S()?.client?.({id: "insights", key: d => "insights:" + d.id, phase: () => "idle",
+      unrecorded: d => workerSchematic(d) ? "idle" : "sync", heavy: true, efficiency: true,
       delay: o => { if (nowNext || o?.now) { nowNext = false; return 0; } return efficient() ? 1500 : 400; },
       enabled: () => enabled,
       docs: () => { const d = host.doc(); return d && ["pcb", "schematic"].includes(d.kind) ? [d] : []; },
-      due: (d, o) => !!(o?.force || o?.heavy || !engine.state(d.id) || stamps.get(d.id) == null || stamps.get(d.id) !== stampOf(d)),
+      // Heavy checks an Efficiency-mode pass skipped are owed (the engine's state, which a replan keeps):
+      // a pass is due for them when heavy checks may run, the delayed heavy pass (o.heavy) or any pass
+      // outside Efficiency mode (turning it off cancels that delayed pass, and the stamp is unchanged).
+      due: (d, o) => !!(o?.force || (o?.heavy || !efficient()) && owes(d) || !stateFor(d.id) || stamps.get(d.id) == null || stamps.get(d.id) !== stampOf(d)),
+      owes,
       onDocument: () => { closeCard(); hover = null; nowNext = true; },
       start: (d, slice, o) => start(d, o || {})});
   }
@@ -110,25 +129,74 @@ globalThis.AtriumInsightsUI = (() => {
     const L = G.AtriumLazy, mods = new Set();
     for (const c of E().enabledChecks(d.kind)) for (const m of c.needs || []) if (!G[m]) mods.add(m);
     // The signal-integrity engine only matters where there is reference copper to check.
-    if (!d.items.some(i => i.kind === "polygon") && !(d.pcbDrawing?.pours || []).length) { mods.delete("AtriumSI"); mods.delete("AtriumReturnPath"); }
+    if ((mods.has("AtriumSI") || mods.has("AtriumReturnPath")) &&
+        !d.items.some(i => i.kind === "polygon") && !(d.pcbDrawing?.pours || []).length) { mods.delete("AtriumSI"); mods.delete("AtriumReturnPath"); }
     const want = [...mods].filter(m => L?.modules?.().includes(m) && !L.pending?.(m));
     return want;
   }
-  function start(d, o) {
-    if (!enabled || !d || !["pcb", "schematic"].includes(d.kind)) return null;
-    const want = needed(d);
-    if (want.length) { G.AtriumLazy.need(want).then(() => schedule({now: true}), () => {}); }
-    const U = G.AtriumUndoStore, since = seqs.has(d.id) ? seqs.get(d.id) : undefined, ch = U?.changed?.(d, since);
-    const hint = ch && since != null ? {from: since, to: ch.seq, ids: ch.ids, items: ch.items} : ch ? {from: null, to: ch.seq, ids: null, items: null} : null;
-    const opts = {outer: U?.outer?.(), skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force,
-      sheetChanged: s => { if (!U?.changed) return true; const c = U.changed(s, since); return since == null || c.ids == null || c.ids.size > 0; }};
-    const project = host.project(), defs = host.defs(), initialStamp = stampOf(d), it = engine.update(project, d, defs, hint, opts);
-    return (function* () {
-      const r = yield* it;
-      stamps.set(d.id, initialStamp);
-      finish(d, r, ch?.seq);
-      return r;
-    })();
+  function* start(d, o) {
+    if (!enabled || !d || !["pcb", "schematic"].includes(d.kind)) return;
+    const remote = workerSchematic(d), U = G.AtriumUndoStore;
+    const opts = {outer: U?.outer?.(), skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
+    const project = host.project(), initialStamp = stampOf(d), revision = host.revision?.(), disk = U?.reconciledVersion?.();
+    const isCurrent = () => host.project() === project && host.doc() === d && host.revision?.() === revision &&
+      U?.reconciledVersion?.() === disk;
+    let background;
+    if (remote) {
+      while (host.drag?.()?.before) yield S().WAIT;
+      const active = E().enabledChecks(d.kind), supported = active.filter(c => c.restoreFix);
+      opts.checks = active.filter(c => !c.restoreFix).map(c => c.id);
+      if (supported.length) {
+        const controller = new AbortController(), locale = G.AtriumI18n?.locale?.() || "en";
+        const messages = locale === "en" ? null : G.AtriumI18n?.catalogue?.(locale);
+        const catalogue = messages && Object.fromEntries(Object.entries(messages).filter(([k]) => /^(insights|intent)\./.test(k)));
+        const options = {checks:supported.map(c => c.id), sensitivity:pref("insights.sensitivity", "normal"),
+          settings:Object.fromEntries(supported.map(c => [c.id,E().settingsFor(c)])),
+          force:opts.force, skipHeavy:opts.skipHeavy, allSignals:opts.allSignals};
+        try {
+          background = yield G.AtriumDesignWorker.run(host, "schematic-insights", {docId:d.id, locale, catalogue, options},
+            {signal:controller.signal, isCurrent});
+        } catch (error) {
+          if (error?.name !== "AbortError") throw error;
+          if (isCurrent()) queueMicrotask(() => schedule({now:true}));
+          return;
+        } finally {controller.abort();}
+        while (host.drag?.()?.before) yield S().WAIT;
+        if (!isCurrent()) return;
+      }
+    }
+    let local, seq;
+    if (!remote || opts.checks.length) {
+      const want = needed(d);
+      if (want.length) G.AtriumLazy.need(want).then(() => schedule({now:true}), () => {});
+      const since = seqs.get(d.id);
+      const ch = remote ? U?.recordedChanges?.(d, since) : U?.changed?.(d, since);
+      const hint = ch ? {from:since ?? null, to:ch.seq, ids:ch.ids, items:ch.items} : null;
+      seq = ch?.seq;
+      opts.sheetChanged = sheet => {
+        if (since == null || !U?.changed) return true;
+        const c = remote ? U.recordedChanges(sheet, since) : U.changed(sheet, since);
+        return c.ids == null || c.ids.size > 0;
+      };
+      local = yield* engine.update(project, d, host.defs(), hint, opts);
+    }
+    if (remote) {
+      if (!isCurrent()) return;
+      const insights = background?.insights.map(({fix, ...ins}) => {
+        if (fix) {
+          ins.fix = E().check(ins.check)?.restoreFix(fix);
+          workerFixes.set(ins, {project, d, revision, disk});
+        }
+        return ins;
+      }) || [];
+      workerResults.set(d.id, {insights, notes:background?.notes || []});
+      if (!opts.checks.length && engine.state(d.id)) engine.reset(d.id);
+    }
+    const result = background && local ? {...background, ms:background.ms + local.ms, ran:[...local.ran || [], ...background.ran || []]} :
+      background || local || {mode:"none", ms:0};
+    stamps.set(d.id, initialStamp);
+    finish(d, result, seq);
+    return result;
   }
   function finish(d, r, seq) {
     if (seq != null) seqs.set(d.id, seq);
@@ -138,11 +206,14 @@ globalThis.AtriumInsightsUI = (() => {
     publishTo(d);
     refreshMessages(d);
     // A pass makes new insight objects. The hovered and the open insight follow their key, so the
-    // overlay keeps their highlight and a pending hover still opens; an open card whose insight is gone closes.
+    // overlay keeps their highlight and a pending hover still opens. The open card follows too: its
+    // wording, its Fix and the Fix preview all come from the new insight. A card whose insight is gone
+    // closes, and the focus it held returns to the canvas.
+    if (!hover && !cardFor) return;
     const fresh = new Map(current(d).map(x => [x.key, x]));
     if (hover?.doc === d.id) hover = fresh.get(hover.key) || null;
-    if (cardFor && !fresh.has(cardFor.key)) closeCard();
-    else if (cardFor?.doc === d.id) cardFor = fresh.get(cardFor.key);
+    if (cardFor && !fresh.has(cardFor.key)) closeCard({focus: !!card?.contains(doc.activeElement)});
+    else if (cardFor?.doc === d.id) followCard(fresh.get(cardFor.key));
   }
   // The insights to show for a document: the engine's, without dismissed ones (re-read when the store changes).
   function current(d) {
@@ -151,7 +222,10 @@ globalThis.AtriumInsightsUI = (() => {
     const c = shown.get(d.id);
     if (c && c.sig === sig && c.project === p) return c.list;
     // A hint the rule or the fab already reports for the same object is left out (one check per question).
-    const list = E().visible(p, engine.list(d.id)).filter(x => !K?.shadowed?.(K.fromInsight(x)));
+    let all = engine.list(d.id);
+    const remote = workerResults.get(d.id)?.insights;
+    if (remote?.length) all = all.length ? all.concat(remote).sort(E().order) : remote;
+    const list = E().visible(p, all).filter(x => !K?.shadowed?.(K.fromInsight(x)));
     shown.set(d.id, {sig, list, project: p});
     return list;
   }
@@ -277,9 +351,11 @@ globalThis.AtriumInsightsUI = (() => {
   const paneOf = c => host?.panes?.().find(p => p.canvas === c) || null;
   function groupAt(pane, x, y) {
     const d = host.docById?.(pane.docId) || host.doc();
-    if (!d || !markers || !enabled) return null;
+    if (!d || (d.kind !== "pcb" && d.kind !== "schematic") || !markers || !enabled) return null;
+    const rows = drawn(d, pane.options, pane.canvas);
+    if (!rows.length) return null;
     const b = pane.canvas.getBoundingClientRect(), M = PM();
-    const group = M.pick(markerPlan(d, drawn(d, pane.options, pane.canvas), M.paneFrame(pane, b)), x - b.left, y - b.top);
+    const group = M.pick(markerPlan(d, rows, M.paneFrame(pane, b)), x - b.left, y - b.top);
     return group && {...group, get findings() { return group.members.map(G.AtriumChecks.fromInsight); }};
   }
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.rep || null;
@@ -337,6 +413,8 @@ globalThis.AtriumInsightsUI = (() => {
     card = el("div", "insight-card ui-popover"); card.hidden = true; card.setAttribute("role", "dialog");
     card.addEventListener("pointerenter", () => canvasHover.stay("insight"));
     card.addEventListener("pointerleave", () => leaveHover(true));
+    // A rebuilt card (followCard) can leave a hover preview on with the pointer off its new Fix.
+    card.addEventListener("pointerover", e => { if (card.dataset.preview === "1" && !e.target.closest?.(".insight-fix") && !doc.activeElement?.matches?.(".insight-fix")) { card.dataset.preview = ""; host.invalidate?.(); } });
     card.addEventListener("focusout", e => { if (!card.contains(e.relatedTarget) && !card.matches(":hover")) leaveHover(true); });
     card.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeCard({focus: true}); } });
     doc.body.append(card);
@@ -347,36 +425,59 @@ globalThis.AtriumInsightsUI = (() => {
     if (pin) canvasHover.dismiss();
     ensureCard();
     canvasHover.stay("insight"); canvasHover.cancel("insight");
-    cardFor = ins; pinned = pin; cardCanvas = pane?.canvas || host.canvas?.();
+    cardFor = ins; pinned = pin; cardCanvas = pane?.canvas || host.canvas?.(); cardPane = pane || null;
+    fillCard(ins);
+    card.hidden = false;
+    place(ins, pane);
+    globalThis.AtriumSurfaceMotion?.popover(card, true);
+    if (focus) (card.querySelector(".insight-actions button") || card.querySelector(".insight-close")).focus({preventScroll: true});
+    host.invalidate?.();
+  }
+  // What the card shows of an insight. The buttons act on cardFor, the insight the card shows now.
+  const face = x => JSON.stringify([x.severity, x.title, x.message, x.why, x.learnMore || "", x.fix?.label ?? null]);
+  function fillCard(ins, {learn: learnOpen = false} = {}) {
     const head = el("div", "insight-head"), mark = el("span", "insight-mark"); mark.dataset.severity = ins.severity; mark.setAttribute("aria-hidden", "true");
     const title = el("strong", "insight-title", ins.title); title.id = "insight-card-title";
     const sev = el("span", "insight-sev", t(ins.severity === "advice" ? "insights.ui.advice" : "insights.ui.tip"));
-    const close = el("button", "ui-close insight-close", "×"); close.type = "button"; close.addEventListener("click", ev => { ev.stopPropagation(); closeCard({focus: true}); });
+    const close = el("button", "ui-close insight-close", "×"); close.type = "button"; close.dataset.action = "close"; close.addEventListener("click", ev => { ev.stopPropagation(); closeCard({focus: true}); });
     close.setAttribute("aria-label", t("insights.ui.close")); close.title = t("insights.ui.close");
     head.append(mark, title, sev, close);
     const msg = el("p", "insight-msg", ins.message), why = el("p", "insight-why", ins.why);
-    const learn = el("p", "insight-learn", ins.learnMore); learn.hidden = true; learn.id = "insight-card-learn";
+    const learn = el("p", "insight-learn", ins.learnMore); learn.hidden = !(learnOpen && ins.learnMore); learn.id = "insight-card-learn";
     const actions = el("div", "insight-actions");
+    const act = (name, fn, text, cls, variant) => { const b = button(text, () => { if (cardFor) fn(cardFor); }, cls, variant); b.dataset.action = name; return b; };
     if (ins.fix) {
-      const fix = button(ins.fix.label, () => applyFix(ins), "insight-btn insight-fix", "primary");
+      const fix = act("fix", applyFix, ins.fix.label, "insight-btn insight-fix", "primary");
       const show = on => { card.dataset.preview = on ? "1" : ""; host.invalidate?.(); };
       fix.addEventListener("pointerenter", () => show(true)); fix.addEventListener("pointerleave", () => show(false));
       fix.addEventListener("focus", () => show(true)); fix.addEventListener("blur", () => show(false));
       actions.append(fix);
     }
-    actions.append(button(t("insights.ui.dismiss"), () => dismiss(ins)), button(t("insights.ui.dismiss_all"), () => mute(ins)));
+    actions.append(act("dismiss", dismiss, t("insights.ui.dismiss")), act("mute", mute, t("insights.ui.dismiss_all")));
     if (ins.learnMore) {
-      const more = button(t("insights.ui.learn"), () => { learn.hidden = !learn.hidden; more.textContent = t(learn.hidden ? "insights.ui.learn" : "insights.ui.learn_less"); more.setAttribute("aria-expanded", String(!learn.hidden)); place(ins, pane); }, "insight-btn insight-link", "quiet");
-      more.setAttribute("aria-expanded", "false"); more.setAttribute("aria-controls", learn.id);
+      const more = act("learn", () => { learn.hidden = !learn.hidden; more.textContent = t(learn.hidden ? "insights.ui.learn" : "insights.ui.learn_less"); more.setAttribute("aria-expanded", String(!learn.hidden)); place(cardFor, cardPane); }, t(learn.hidden ? "insights.ui.learn" : "insights.ui.learn_less"), "insight-btn insight-link", "quiet");
+      more.setAttribute("aria-expanded", String(!learn.hidden)); more.setAttribute("aria-controls", learn.id);
       actions.append(more);
     }
     card.replaceChildren(head, msg, why, learn, actions);
     card.setAttribute("aria-labelledby", title.id);
     card.dataset.severity = ins.severity; card.dataset.preview = "";
-    card.hidden = false;
-    place(ins, pane);
-    globalThis.AtriumSurfaceMotion?.popover(card, true);
-    if (focus) (card.querySelector(".insight-actions button") || close).focus({preventScroll: true});
+  }
+  // A pass replaced the open insight with a new object of the same key. A card that says the same
+  // keeps its nodes (focus, hover and the Fix preview stay as they are); one whose wording or Fix
+  // changed is rebuilt in place, with the focus and Learn more kept on the same action.
+  function followCard(ins) {
+    if (!ins || ins === cardFor) return;
+    const changed = face(ins) !== face(cardFor);
+    cardFor = ins;
+    if (changed && card && !card.hidden) {
+      const focused = card.contains(doc.activeElement) ? doc.activeElement.dataset.action || "" : null;
+      const preview = card.dataset.preview === "1" && focused !== "fix";
+      fillCard(ins, {learn: !card.querySelector(".insight-learn")?.hidden});
+      if (preview && ins.fix) card.dataset.preview = "1";
+      place(ins, cardPane);
+      if (focused != null) (card.querySelector(`[data-action="${focused}"]`) || card.querySelector(".insight-actions button") || card.querySelector(".insight-close")).focus({preventScroll: true});
+    }
     host.invalidate?.();
   }
   function place(ins, pane) {
@@ -394,7 +495,7 @@ globalThis.AtriumInsightsUI = (() => {
     canvasHover.cancel("insight"); canvasHover.release("insight");
     const had = !!cardFor;
     const canvas = cardCanvas?.isConnected ? cardCanvas : host?.canvas?.();
-    cardFor = null; pinned = false; cardCanvas = null;
+    cardFor = null; pinned = false; cardCanvas = null; cardPane = null;
     if (card) {
       const surface = globalThis.AtriumSurfaceMotion;
       if (surface) surface.popover(card, false, {instant: !!o.instant});
@@ -405,6 +506,11 @@ globalThis.AtriumInsightsUI = (() => {
     if (o.focus) canvas?.focus?.({preventScroll: true});
   }
   function applyFix(ins) {
+    const pass = workerFixes.get(ins);
+    if (pass && (host.project() !== pass.project || host.doc() !== pass.d || host.revision?.() !== pass.revision ||
+        G.AtriumUndoStore?.reconciledVersion?.() !== pass.disk || host.drag?.()?.before)) {
+      host.info?.(t("insights.ui.fix_stale")); schedule({now:true, force:true}); return;
+    }
     const label = ins.fix.label;
     // A fix that opens a dialog (Resolve… on a placeholder) makes its own undo step, if any.
     if (typeof ins.fix.open === "function" && typeof ins.fix.apply !== "function") { closeCard({focus: false}); try { ins.fix.open(host); } catch (e) { host.info?.(e.message); } return; }
@@ -429,7 +535,7 @@ globalThis.AtriumInsightsUI = (() => {
   function go(dir) {
     if (!enabled) { host.info?.(t("insights.ui.off")); return; }
     const d = host.doc(), list = current(d);
-    if (!list.length) { host.info?.(t("insights.ui.none")); if (!engine.state(d.id)) schedule({now: true}); return; }
+    if (!list.length) { host.info?.(t("insights.ui.none")); if (!stateFor(d.id)) schedule({now: true}); return; }
     const k = cursor.get(d.id), at = cardFor ? list.findIndex(x => x.key === cardFor.key) : list.findIndex(x => x.key === k);
     const i = at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length;
     focusInsight(list[i], {focus: true});
@@ -446,7 +552,6 @@ globalThis.AtriumInsightsUI = (() => {
   }
   let messagesOpen = false;
   function rows(d) {
-    const s = engine.state(d.id);
     return E().messages(current(d), d, {ms: lastPass?.docId === d.id ? lastPass.ms : 0, dismissed: E().dismissedCount(host.project())});
   }
   function showMessages() {
@@ -454,10 +559,10 @@ globalThis.AtriumInsightsUI = (() => {
     if (!M && L?.need) { L.need("AtriumMessages").then(showMessages, e => host.info?.(e.message)); return; }
     const d = host.doc();
     if (!enabled) { host.info?.(t("insights.ui.off")); return; }
-    if (!engine.state(d.id)) schedule({now: true});
+    if (!stateFor(d.id)) schedule({now: true});
     messagesOpen = true;
     M.show({...host.messageContext(), info: host.info}, {title: t("insights.ui.messages_title", {name: d.name}), group: "Insights", messages: rows(d),
-      rerun: () => { engine.reset(d.id); seqs.delete(d.id); shown.delete(d.id); stamps.delete(d.id); schedule({now: true, force: true, heavy: true}); }, rerunLabel: t("insights.ui.refresh"), rerunTitle: t("insights.ui.refresh_title"),
+      rerun: () => { engine.reset(d.id); workerResults.delete(d.id); seqs.delete(d.id); shown.delete(d.id); stamps.delete(d.id); schedule({now: true, force: true, heavy: true}); }, rerunLabel: t("insights.ui.refresh"), rerunTitle: t("insights.ui.refresh_title"),
       options: () => G.AtriumLazy?.need?.("AtriumPrefs").then(P => P.open("insights")), optionsLabel: t("insights.ui.prefs"), optionsTitle: t("insights.ui.prefs_title"),
       onChoose: m => { if (m?.insight) focusInsight(m.insight); }});
   }
@@ -480,9 +585,9 @@ globalThis.AtriumInsightsUI = (() => {
         };
         const check = (key, label, def, help) => {
           const r = api.el("div", "prf-row prf-check"); r.dataset.search = (label + " " + key).toLowerCase();
-          const box = api.el("input", "ui-checkbox"); box.type = "checkbox"; box.id = "prf-" + key.replace(/\W/g, "-"); box.checked = pref(key, def) !== false;
+          const box = api.el("input", "ui-switch"); box.type = "checkbox"; box.setAttribute("role", "switch"); box.id = "prf-" + key.replace(/\W/g, "-"); box.checked = pref(key, def) !== false;
           box.onchange = () => P.set(key, box.checked);
-          const l = api.el("label", "ui-checkbox-row"); l.htmlFor = box.id; l.append(box, api.el("span", null, label)); r.append(l);
+          const l = api.el("label", "ui-switch-row"); l.htmlFor = box.id; l.append(box, api.el("span", null, label)); r.append(l);
           describe(r, box, help);
           return r;
         };
@@ -511,7 +616,7 @@ globalThis.AtriumInsightsUI = (() => {
               const v = pref(key, null); input.value = v == null ? "" : String(v); input.placeholder = t("insights.pref.default", {value: base[s.key]});
               if (Number.isFinite(base[s.key])) input.dataset.defaultValue = String(base[s.key]);
               input.onchange = () => { const n = input.value === "" ? null : Math.min(s.max ?? Infinity, Math.max(s.min ?? -Infinity, +input.value)); if (n == null || !Number.isFinite(n)) P.reset?.([key]) ?? P.set(key, null); else { P.set(key, n); input.value = String(n); } };
-              const ctl = api.el("span", "prf-control"); ctl.append(input); if (s.unit) ctl.append(api.el("span", "prf-unit", s.unit));
+              const ctl = api.el("span", "prf-control"); ctl.append(input); if (s.unit) ctl.append(api.el("span", "ui-field-unit prf-unit", s.unit));
               r.append(l, ctl); f.append(r);
             }
           }
@@ -539,7 +644,7 @@ globalThis.AtriumInsightsUI = (() => {
   function setEnabled(on, o = {}) {
     enabled = !!on;
     if (!o.quiet) try { G.AtriumPref?.set?.("insights.enabled", enabled); } catch { /* storage */ }
-    if (!enabled) { closeCard(); S()?.cancel?.("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); G.AtriumChecks?.clear?.(null, "insights"); } else schedule({now: true});
+    if (!enabled) { closeCard(); S()?.cancel?.("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.AtriumChecks?.clear?.(null, "insights"); } else schedule({now: true});
     host?.invalidate?.();
   }
   function setMarkers(on) {
@@ -569,8 +674,9 @@ globalThis.AtriumInsightsUI = (() => {
     // The scheduler plans the passes (change, document, panes, visibility, Efficiency mode); here only the card.
     h.on("change", () => { if (!pinned) closeCard(); });
     h.on("replace", () => {
-      S()?.cancel?.("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); closeCard();
+      S()?.cancel?.("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); closeCard();
     });
+    h.on("folder-owner", () => {if (workerSchematic(h.doc())) schedule();});
     client(h);
     if (doc) {
       C()?.menuItem?.("tools", "insights-panel", "List Design Insights", {after: "drc-prev"});
@@ -591,5 +697,5 @@ globalThis.AtriumInsightsUI = (() => {
   if (!registerPrefs() && doc) G.AtriumLazy?.need?.("AtriumPrefs").then(registerPrefs, () => {});
   C()?.ready?.(attach);
   return Object.freeze({schedule, current: () => host ? current(host.doc()) : [], open: (ins, o) => openCard(ins, null, {pinned: true, ...o}), close: closeCard, next: () => go(1), prev: () => go(-1),
-    showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => engine, running: () => !!S()?.running?.("insights"), _card: () => card});
+    showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), running: () => !!S()?.running?.("insights"), _card: () => card});
 })();

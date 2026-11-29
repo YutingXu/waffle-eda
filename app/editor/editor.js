@@ -54,11 +54,13 @@
   // pane keeps a copy of its state and re-renders only when its inputs change.
   const panes=[{canvas,stage:$("canvas-stage"),view,docId:null,state:null,version:0,sig:""}];
   // A view asks for an exact frame after a pan or zoom gesture and after deferred airwires (canvas.js).
-  function paneRepaint(p, cameraMoving=false){
+  function paneRepaint(p, cameraMoving=false, inFrame=false){
     if(!p.view)return;
     // A superseded GPU text job must not settle the camera before its queued gesture draws.
     if(cameraMoving&&p===activePane&&activeDirty&&frame&&viewportVisible&&!homeFit&&!p.covered&&!in3D(p))return;
-    p.version++;if(p.covered)return;if(p===activePane)draw();else schedule();
+    p.version++;if(p.covered)return;
+    if(p===activePane){activeDirty=true;prepareDraw();}
+    if(!inFrame)schedule();
   }
   view.onRepaint?.(cameraMoving=>paneRepaint(panes[0],cameraMoving));
   let activePane=panes[0],splitState=null;
@@ -79,8 +81,8 @@
   // draws a retained frame: the view keeps its centre, so the renderers move the pixels they hold, paint
   // what a larger pane uncovers, and draw the exact frame once the size has rested (as after a pan).
   function paneResized(p,rect){
-    const quiet=p.size?.[0]&&p.size[1]&&(p===activePane?!activeDirty:p.sig===otherSig(p));
-    p.size=[rect.width,rect.height];p.view?.resized?.(rect);
+    const quiet=p.size?.width&&p.size.height&&(p===activePane?!activeDirty:p.sig===otherSig(p));
+    p.size={width:rect.width,height:rect.height};p.view?.resized?.(rect);
     if(quiet)p.view?.moving?.();
     p.version++;if(p===activePane)activeDirty=true;
   }
@@ -92,7 +94,7 @@
     for(const e of entries||[]){
       const p=panes.find(q=>q.canvas===e.target);if(!p)continue;
       const w=e.contentRect.width,h=e.contentRect.height;
-      if(p.size&&p.size[0]===w&&p.size[1]===h)continue; // this frame's paint already measured and drew it
+      if(p.size?.width===w&&p.size.height===h)continue; // this frame's paint already measured and drew it
       paneResized(p,e.contentRect);
       if(homeFit&&p===panes[0]&&e.contentRect.width&&e.contentRect.height){
         const target=homeFit;homeFit=null;
@@ -124,8 +126,8 @@
     const opts={hidden:st.hidden,layer:st.layer,layerMode:st.layerMode,grid,selected:same?selected:ids.values().next().value??null,selectedIds:ids,highlight,showUnrouted,
       transientGeometry:same&&!!drag?.before,routing:false,width:routeWidth,netByWire,schematicHighlightIds,...navRender(d,{active:false,same}),editorPane:true};
     const started=trace?performance.now():0;
-    p.view.render(d,defs,opts);
-    if(trace&&p.size?.[0]&&p.size[1])trace.draw(p.canvas,started,performance.now());
+    p.view.render(d,defs,opts,p.size);
+    if(trace&&p.size?.width&&p.size.height)trace.draw(p.canvas,started,performance.now());
   }
   function activatePane(p){
     if(!p?.view||p===activePane)return;
@@ -171,7 +173,7 @@
   function bindSash(sash){
     const host=$("editor-panes"),stacked=()=>getComputedStyle(host).flexDirection==="column";
     sash.addEventListener("pointerdown",e=>{
-      if(e.button!==0)return;e.preventDefault();sash.setPointerCapture?.(e.pointerId);sash.classList.add("is-dragging");
+      if(e.button!==0)return;e.preventDefault();sash.classList.add("is-dragging");
       let last=null,raf=0;
       const apply=()=>{
         raf=0;const ev=last;if(!ev||!splitState)return;last=null;
@@ -181,8 +183,8 @@
       };
       // One layout per frame; the panes then redraw in that frame (paneObserver).
       const follow=ev=>{last={clientX:ev.clientX,clientY:ev.clientY};if(!raf)raf=requestAnimationFrame(apply);};
-      const done=()=>{if(raf)cancelAnimationFrame(raf);apply();sash.classList.remove("is-dragging");sash.removeEventListener("pointermove",follow);sash.removeEventListener("pointerup",done);sash.removeEventListener("pointercancel",done);saveSplit();};
-      sash.addEventListener("pointermove",follow);sash.addEventListener("pointerup",done);sash.addEventListener("pointercancel",done);
+      // It ends with its capture (released, cancelled or taken), never on a later hover.
+      globalThis.AtriumPointerDrag.follow(sash,e,{move:follow,end:()=>{if(raf)cancelAnimationFrame(raf);apply();sash.classList.remove("is-dragging");saveSplit();}});
     });
     sash.addEventListener("dblclick",()=>{splitState.ratio=.5;applySplitLayout();saveSplit();});
     sash.addEventListener("keydown",e=>{
@@ -324,8 +326,10 @@
     return pcb()?null:t?{id:t.item.id,key:t.key,mode:"drag"}:fieldSel?{...fieldSel,mode:"selected"}:fieldHover&&tool==="select"&&!drag?{...fieldHover,mode:"hover"}:null;
   }
   function textAt(p){
+    const d=doc();
+    if(d.kind!=="schematic"&&d.kind!=="pcb")return null;
     if(!SF())globalThis.AtriumLazy?.need?.("AtriumSchFields").catch(()=>{});
-    return tool==="select"?SF()?.pick(view,doc(),defs,p,{...lineOpts(),selectable:i=>selectable(i)&&!notebookLocked(i)}):null;
+    return tool==="select"?SF()?.pick(view,d,defs,p,{...lineOpts(),selectable:i=>selectable(i)&&!notebookLocked(i)}):null;
   }
   const routing=()=>tool==="route"||tool==="route-diffpair";
   const useRouter=()=>pcb()&&routing()&&!!globalThis.AtriumRouter;
@@ -409,7 +413,7 @@
     if(!next.imported)globalThis.AtriumImportSaveView?.clearHint();
   }
   function folderContext(documentId){
-    return {project:()=>project,current:()=>documentId??current,host:()=>navHost,session:folder,derived:()=>folderDerived,mayReplace,info,dirty:dirtyState,
+    return {project:()=>project,current:()=>documentId??current,host:()=>navHost,session:folder,derived:()=>folderDerived,leave,info,dirty:dirtyState,
       flush:()=>UNDO?.sync(project),
       pending:setFolderPending,
       saving:setFolderSaving,
@@ -418,8 +422,9 @@
           AtriumHierarchy.invalidatePublished(project);navEmit("folder-owner",detail);
         }
       },explorer:renderExplorer,
-      adopt(session,close){closeSplit(true,false);leaveFolder();setFileSession({folder:session,close});resetHistory(session.dirty?null:session.project);
-        showProject(session.project,session.activeId,false,true);importSessionChanged();
+      // fromSave: the project just saved, reopened from its folder; its editor tabs stay (doc-views.js).
+      adopt(session,close,{fromSave=false}={}){closeSplit(true,false);leaveFolder();setFileSession({folder:session,close});resetHistory(session.dirty?null:session.project);
+        showProject(session.project,session.activeId,false,true,fromSave);importSessionChanged();
         FUI().restoreView?.(session,documentViews);if(restoreDocumentView(false))draw();}
     };
   }
@@ -519,7 +524,7 @@
     if(routeSession){if(!redo&&!tree)executeKey("route-back");return;}
     if(globalThis.AtriumCollabLock?.guard(current))return;
     if(!tree&&globalThis.AtriumCollabLive?.undo(redo))return;
-    if(tree)navEmit("replace",{sameProject:true});/* a private branch of this project */
+    if(tree)navEmit("replace",{sameProject:true,reason:"branch"});/* a private branch of this project */
     const source=n>0?future:history,target=n>0?history:future;
     if(!tree&&!source.length)return;
     if(notebookOff()){
@@ -585,7 +590,8 @@
     if(p&&globalThis.AtriumPrefs)p.request(needsBoardRenderer);
     else rendererPref??=globalThis.AtriumLazy?.need?.(["AtriumPrefs","AtriumCanvasGPUPref"]).then(requestBoardRenderer,()=>{});
   }
-  function draw(){activeDirty=true;pointerOnly=false;for(const p of panes)p.view?.settle?.();schedule();}
+  function draw(){activeDirty=true;prepareDraw();schedule();}
+  function prepareDraw(){pointerOnly=false;for(const p of panes)p.view?.settle?.();}
   function redraw(all=false){if(all===true)for(const p of panes)p.version++;draw();}
   function redrawPourLOD(){
     const d=viewportVisible&&panes.length===1&&visibleBoardForPaint(activePane);
@@ -603,7 +609,7 @@
     for(const p of panes){
       const c=p.canvas;if(!p.view||!c?.isConnected)continue;
       const r=c.getBoundingClientRect(),w=r.width,h=r.height;
-      if(p.size&&p.size[0]===w&&p.size[1]===h)continue;
+      if(p.size?.width===w&&p.size.height===h)continue;
       paneResized(p,r);
     }
   }
@@ -621,7 +627,7 @@
   globalThis.AtriumPower?.onChange?.(({visible})=>{
     if(visible===viewportVisible)return;
     viewportVisible=visible;
-    if(visible){syncLayerControl();redraw(true);editPipeline?.resume();renderComponents();if(inspectorDirty)inspect();}
+    if(visible){syncLayerControl();redraw(true);editPipeline?.resume();renderComponents();if(inspectorDirty)inspectInBackground();}
     else {cancel3DIntent();editPipeline?.suspend();if(frame){cancelAnimationFrame(frame);frame=0;}}
   });
   function updateTuning(p){
@@ -638,8 +644,8 @@
     const measure=measureStart&&measureTo?{a:measureStart,b:measureTo,text:measureText(measureStart,measureTo)}:null;
     const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=pcbEdit&&ghost?pcbEdit.renderDefs(defs,ghost):defs,opts={...lineOpts(),measure,block:blockOverlay(),marquee:drag?.kind==="box"&&drag.moved?boxOf(drag.origin,pointer||drag.origin):pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:drag?.copy?.plan||paste,pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.AtriumRouteFeel?AtriumRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.(),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
     const started=trace?performance.now():0;
-    const reused=view.render(d,drawDefs,opts);pointerOnly=false;
-    if(renderedPane?.size?.[0]&&renderedPane.size[1])trace.draw(renderedPane.canvas,started,performance.now());
+    const reused=view.render(d,drawDefs,opts,activePane.size);pointerOnly=false;
+    if(renderedPane?.size?.width&&renderedPane.size.height)trace.draw(renderedPane.canvas,started,performance.now());
     if(viewportVisible&&folder())FUI().present(folder(),current);
     const zoom=$("zoom-value");
     if(zoom){const z=view.scale()/(96/25.4)*100,label=(z>=10?Math.round(z):+z.toFixed(1))+"%";if(zoom.textContent!==label)zoom.textContent=label;}
@@ -767,7 +773,7 @@
     for(const {target,contentRect:r} of entries){
       const visible=r.width>0&&r.height>0;
       if(target===partsList.parentElement){if(visible!==componentsVisible){componentsVisible=visible;renderComponents();}}
-      else {inspectorVisible=visible;if(visible&&inspectorDirty)inspect();}
+      else {inspectorVisible=visible;if(visible&&inspectorDirty)inspectInBackground();}
     }
   });
   dockObserver.observe(partsList.parentElement);dockObserver.observe($("inspector"));
@@ -887,23 +893,29 @@
     },undefined,()=>[{doc:d,items:moved,library}]);
   }
   // git-blame: under Properties, who last changed the selected object (blame.js, lazy; desktop with a Git project only).
-  function revealInspector(launch=false){if(inspectorDirty&&$("inspector").getClientRects().length){inspectorVisible=true;inspect(false,launch);}}
-  // A module that arrives in the background (moduleLoaded) does not rebuild Properties under a field being
-  // typed in: that would drop the draft and its selection. The rebuild waits until focus leaves the panel,
-  // unless an edit or a selection change rebuilds it first. A length field commits on blur through the
-  // calculations worker, so the held rebuild waits for that commit: rebuilding under it would drop the value.
-  // Held means dirty too, so a panel hidden before focus leaves still rebuilds when it is shown again.
-  let lazyRefresh=false,inspectorHeld=false,heldPanel=null;
+  function revealInspector(launch=false){if(inspectorDirty&&$("inspector").getClientRects().length){inspectorVisible=true;inspectInBackground(false,launch);}}
+  // A rebuild that Properties did not ask for does not replace a draft there: that would drop the draft and
+  // its selection. Background rebuilds are a module arriving (moduleLoaded), a resize, reveal or wake that
+  // catches up a dirty panel, and an appearance or Labs change. The rebuild waits until focus leaves the
+  // panel, unless an edit or a selection change rebuilds it first. A length field commits on blur through the
+  // calculations worker, once numeric-fields.js has loaded, so the held rebuild waits for that commit:
+  // rebuilding under it would drop the value. A rejected value keeps its field and its message until it is
+  // corrected. Held means dirty too, so a panel hidden before focus leaves still rebuilds when shown again.
+  let backgroundInspect=false,inspectorHeld=false,heldPanel=null;
   function typingInInspector(panel){const a=document.activeElement;return !!a&&panel.contains(a)&&a.matches("textarea,[contenteditable=true],input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=color])");}
+  function draftInInspector(panel){const N=globalThis.AtriumNumericFields;return typingInInspector(panel)||!!N?.draft&&[...panel.querySelectorAll("input")].some(i=>N.draft(i));}
   function holdInspector(panel){
     inspectorHeld=true;inspectorDirty=true;if(heldPanel===panel)return;heldPanel=panel;
-    const rebuild=()=>{if(inspectorHeld&&!typingInInspector(panel))inspect();};
     panel.addEventListener("focusout",e=>{if(!inspectorHeld||panel.contains(e.relatedTarget))return;
-      setTimeout(()=>Promise.resolve(globalThis.AtriumNumericFields?.finishEdits?.(navHost)).catch(()=>{}).then(rebuild),0);});
+      setTimeout(()=>Promise.resolve(globalThis.AtriumLazy?.finishNumericEdits?.(navHost)).catch(()=>true)
+        .then(ok=>{if(ok!==false&&inspectorHeld&&!draftInInspector(panel))inspect();}),0);});
+  }
+  function inspectInBackground(reuseOverview=false,launch=false){
+    const was=backgroundInspect;backgroundInspect=true;try{inspect(reuseOverview,launch);}finally{backgroundInspect=was;}
   }
   function inspect(reuseOverview=false,launch=false){
     inspectorDirty=!inspectorVisible||!viewportVisible&&!launch;if(inspectorDirty)return;
-    if(lazyRefresh&&typingInInspector($("inspector"))){holdInspector($("inspector"));return;}
+    if(backgroundInspect&&draftInInspector($("inspector"))){holdInspector($("inspector"));return;}
     inspectorHeld=false;
     const panel=$("inspector"),d=doc(),overview=pcb()&&tool==="select"&&!selectedIds.size&&!globalThis.AtriumPCBDraw?.session;
     inspectorStamp=overview&&globalThis.AtriumUndoStore?.trackOverview?.(d,project,inspectorStamp,
@@ -1132,21 +1144,38 @@
     });};
     return globalThis.AtriumEditorFiles?open(AtriumEditorFiles):fileUI().then(open);
   }
-  function newProject(){return fileDialog("newProject",[{async before(){
-    if(!await mayReplace())return false;
-    const previous=project, stamp=authoredRevision;
-    await Promise.all([prepareWorkbench(previous,{starterView:false}),AtriumLazy.need("AtriumConnectivity")]);
-    if(previous!==project || stamp!==authoredRevision)return false;
-    if(drag)endDrag(true);checkpoint();leaveFolder();setFileSession({});globalThis.AtriumHost?.clearProjectPath?.();importSessionChanged();return true;
+  // load: the new project's own preparation (its fab preset), done before the last check so nothing closes while it runs.
+  function newProject(){return fileDialog("newProject",[{async before(load){
+    const t=leave();
+    try{
+      if(!await t.ask())return false;
+      await Promise.all([prepareWorkbench(project,{starterView:false}),AtriumLazy.need("AtriumConnectivity"),load?.()]);
+      if(!await t.ready()||!t.current())return false;
+      if(drag)endDrag(true);checkpoint();leaveFolder();setFileSession({});globalThis.AtriumHost?.clearProjectPath?.();importSessionChanged();t.commit();return true;
+    }finally{t.cancel();}
   },units:()=>globalThis.AtriumPref?.get("general.units",project.units)||project.units,fab:newFab,show:showProject,info}]);}
   function outlineDialog(d){
     const show=ui=>{if(d===doc())ui.perimeter(d,{project,apply(points){if(d!==doc())return;edit(()=>{d.outline=points;delete d.boardShape;});fit();}});};
     if(globalThis.AtriumBoardShapeUI)show(AtriumBoardShapeUI);
     else globalThis.AtriumLazy?.need("AtriumBoardShapeUI").then(show,e=>info(e.message));
   }
-  function mayReplace(force=false){
-    if(globalThis.AtriumForeignDrafts?.needsReview(navHost))return globalThis.AtriumForeignDrafts.review(navHost);
-    return dirty||force?fileUI().then(ui=>ui.confirmReplace({name:project.name||"Untitled",dirty,isDirty:()=>dirty,save:()=>save({all:true})})):Promise.resolve(true);
+  // Every switch to another project is one leave-project transaction (project/leave-project.js): editor tabs,
+  // notes, notebook editors, foreign drafts, then this prompt, asked in order and again just before the commit.
+  const projectPrompt=({dirty:d})=>fileUI().then(ui=>ui.confirmReplace({name:project.name||"Untitled",dirty:d,isDirty:()=>dirty,save:()=>save({all:true})}));
+  const leave=(o={})=>globalThis.AtriumLeaveProject.begin(navHost,{prompt:projectPrompt,...o});
+  // The commit of replaceProject, in one task after the transaction's last check. mirror: the same project again.
+  function switchProject(p,o,mirror){
+    if(drag)endDrag(true);if(!starter&&!o.workspaceMirror&&!o.closeProject)checkpoint();
+    const H=globalThis.AtriumHost;
+    leaveFolder();
+    if(o.copy||fileSession.imported||o.importFileSession)H?.clearProjectPath?.();
+    if(o.copy)globalThis.AtriumAutosave?.detach?.(p);
+    if(o.copy||folder()||fileSession.imported||o.importFileSession)setFileSession(o.importFileSession||{});
+    // Close Project: the closed project's Undo journal and layer tabs go with it.
+    if(o.closeProject)resetHistory();
+    starter=false;showProject(p,(o.workspaceMirror&&o.document)||(!o.starter&&A.preferredDocument(p,"pcb")?.id)||p.documents[0].id,false,false,mirror);
+    if(o.starter)starter=true;if(o.dirty===false||o.starter)dirtyState(false);
+    importSessionChanged();
   }
   const boxOf=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
   const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,doc().grid));
@@ -1188,6 +1217,13 @@
     clipboard=copy;if(cut)deleteSelection();syncTools();
     info(copy.items.length+(copy.items.length===1?" object":" objects")+(cut?" cut":" copied"));return copy;
   }
+  function placePlan(plan){
+    if(!plan)return;
+    const at=pointer,refreshProperties=tool!=="select"||selectedIds.size||fieldSel;
+    resetTools();single(null);paste=plan;pointer=at;tool="paste";
+    if(document.activeElement!==canvas)canvas.focus();
+    syncTools();if(refreshProperties)inspect();drawPointer();
+  }
   async function beginPaste(clip){
     if(!clip)return;
     if(notebookOff()){
@@ -1204,9 +1240,9 @@
     try{
       const target=doc(), pending=AtriumEditSelection.demand(clip);
       if(pending){await pending;if(signal?.aborted||doc()!==target)return;}
-      const plan=AtriumEditSelection.prepare(project,target,clip,defs),at=pointer;
-      resetTools();single(null);paste=plan;pointer=at;tool="paste";canvas.focus();
-      syncTools();inspect();draw();info("Click to place "+plan.items.length+(plan.items.length===1?" object.":" objects."));
+      const plan=AtriumEditSelection.prepare(project,target,clip,defs);
+      placePlan(plan);
+      info("Click to place "+plan.items.length+(plan.items.length===1?" object.":" objects."));
     }catch(error){info(error.message);}
   }
   function currentLayers(){return layerCache??=AtriumCanvas.routingLayers(doc(),defs);}
@@ -1217,7 +1253,7 @@
     setLayerMode:m=>{layerMode=m;pruneSelection();inspect();syncTools();draw();},
     redraw:()=>{pruneSelection();syncTools();inspect();draw();}
   };
-  globalThis.addEventListener?.("atrium-pcb-appearance",()=>{const bar=$("layer-tabs");if(bar)bar.dataset.layers="";syncTools();inspect();for(const p of panes)p.version++;draw();});
+  globalThis.addEventListener?.("atrium-pcb-appearance",()=>{const bar=$("layer-tabs");if(bar)bar.dataset.layers="";syncTools();inspectInBackground();for(const p of panes)p.version++;draw();});
   // Theme and appearance changes repaint every pane, not just the active one.
   globalThis.addEventListener?.("atrium-theme",()=>{for(const p of panes)p.version++;draw();});
   let shortcutTitlesPending=false;
@@ -1305,7 +1341,13 @@
       }
       setTool("select");choose(item.id);return;
     }
-    if(tool==="paste"&&paste){const placed=paste;edit(()=>{const ids=placed.commit(p);resetTools();assignSelection(ids);});const again=placed.again?.();if(again){paste=again;pointer=p;tool="paste";syncTools();draw();info("Stamped "+placed.items.length+(placed.items.length===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}info(placed.items.length+" placed");return;}
+    if(tool==="paste"&&paste){
+      const placed=paste;
+      if(!edit(()=>{const ids=placed.commit(p);resetTools();assignSelection(ids);},undefined,[]))return;
+      const again=placed.again?.();
+      if(again){paste=again;pointer=p;tool="paste";syncTools();draw();info("Stamped "+placed.items.length+(placed.items.length===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
+      info(placed.items.length+" placed");return;
+    }
     if(tool==="split-wire"||tool==="junction"){
       const plan=AtriumWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds));
       if(plan.changed)edit(()=>plan.apply());info(plan.message);return;
@@ -1456,7 +1498,7 @@
     openBusy=true;
     // Something is opening: the start page waiting on a chooser closes now (start-page.js).
     try{globalThis.dispatchEvent?.(new CustomEvent("atrium-opening",{detail:{into:!!o.into}}));}catch{}
-    try{return await (await fileUI()).open(selection,o,{host:navHost,info,folderUI,folderContext,context:workflowContext,mayReplace,adopt,fitOpened});}
+    try{return await (await fileUI()).open(selection,o,{host:navHost,info,folderUI,folderContext,context:workflowContext,leave,adopt,fitOpened});}
     finally{openBusy=false;}
     function adopt({after,newDoc,openLib,libraryTarget:target},imported){
       if(drag)endDrag(true);
@@ -1475,7 +1517,8 @@
       }else {showProject(after,newDoc,true);if(!imported)importSessionChanged();}
     }
   }
-  // same: the same project again (a workspace window's mirror refresh); open document views stay (doc-views.js).
+  // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
+  // document views stay (doc-views.js).
   function showProject(p,id,deferFit=false,clean=false,same=false){
     const replacement=p!==project;
     if(replacement){
@@ -1509,7 +1552,7 @@
       const copper=globalThis.AtriumPolygonPour?.live?.pendingSave?.(whole||o.only?undefined:target,o.only);
       return copper?copper.then(()=>fileSession===session&&project===owner&&saveCommitted(o,pending,target.id),fail):saveCommitted(o,pending);
     });
-    const settle=()=>{const edits=globalThis.AtriumNumericFields?.finishEdits?.(navHost);return edits?edits.then(ok=>ok&&write(),fail):write();};
+    const settle=()=>{const edits=globalThis.AtriumLazy?.finishNumericEdits?.(navHost);return edits?edits.then(ok=>ok&&write(),fail):write();};
     return commit?commit.then(ok=>ok&&settle(),fail):settle();
   }
   function saveCommitted(o,pending,documentId){
@@ -1783,7 +1826,10 @@
   function hitList(v,d,p,o,limit=8){return v.hits(d,defs,p,o,limit);}
   function pointerDown(e){
     if(e.button===2){rightDown(e);return;}
-    if(e.button!==0&&e.button!==1)return;e.preventDefault();canvas.focus();if(!globalThis.AtriumCanvasInput?.isReplay(e))canvas.setPointerCapture(e.pointerId);const s=screen(e),p=view.screenToWorld(s);pointer=p;
+    if(e.button!==0&&e.button!==1)return;e.preventDefault();
+    if(document.activeElement!==canvas)canvas.focus();
+    const s=screen(e),p=view.screenToWorld(s);pointer=p;
+    if(!globalThis.AtriumCanvasInput?.isReplay(e))canvas.setPointerCapture(e.pointerId);
     // Move Selection / Drag (M S, M D): the objects follow the pointer and this click places them.
     if(drag?.sticky){const moved=!!drag.before;endDrag(false);info(moved?"Moved.":"Ready");return;}
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||space){beginPan(e,false);return;}
@@ -2007,9 +2053,10 @@
   }
   function cameraFrame(p,inFrame,wheelEnd){
     if(p.covered)return;
-    paneRepaint(p);p.view.moving?.(wheelEnd);
     // The wheel animation already runs inside a frame. Include its camera in that paint.
-    if(inFrame&&frame){cancelAnimationFrame(frame);paintFrame();}
+    const now=inFrame&&viewportVisible;
+    paneRepaint(p,false,now);p.view.moving?.(wheelEnd);
+    if(now){if(frame)cancelAnimationFrame(frame);paintFrame();}
   }
   function cameraEnd(p){
     if(!p.covered)p.view.finishMoving?.(!!frame);
@@ -2314,7 +2361,7 @@
     space=false;
     if(heldShortcuts)heldShortcuts.events.push(new KeyboardEvent(e.type,e));
   });
-  document.addEventListener("keydown",e=>{
+  function handleShortcut(e){
     if(designClipboard.textShortcut(e)){shortcuts.clear();return;}
     const state=keyState(e),ready=AtriumKeymap.pendingPreset();
     if(ready){
@@ -2324,7 +2371,10 @@
     keyEvent=e;try{
       if(!shortcuts.handle(e,state))designClipboard.preventUnboundShortcut(e);
     }finally{keyEvent=null;}
-  });
+  }
+  // A grid that owns design history resolves those bindings before its cell keys.
+  document.addEventListener("keydown",e=>{if(AtriumEditorKeys.ownsHistory(e.target))handleShortcut(e);},true);
+  document.addEventListener("keydown",e=>{if(!AtriumEditorKeys.ownsHistory(e.target))handleShortcut(e);});
   window.addEventListener("atrium-command",e=>{act(e.detail);syncChecks();});
   window.addEventListener("dragover",e=>e.preventDefault());
   window.addEventListener("drop",e=>{
@@ -2370,7 +2420,7 @@
   function installPCBEdit(){
     if(pcbEdit || !globalThis.AtriumPCBEdit)return;
     pcbEdit=AtriumPCBEdit.install(pcbEditContext);
-    inspect();
+    inspectInBackground();
   }
   // Navigation host for palette.js, crossprobe.js, drc-view.js, nets-panel.js and pcb-list.js.
   function paneInfo(p){
@@ -2429,7 +2479,9 @@
     authoredRevision:()=>authoredRevision,afterWorkspaceGesture,
     folderProject:folder,saveAll:o=>save({...o,all:true}),savedWritePending:()=>folderPending,
     requireProjectClosure:o=>folder()?.requireClosure(o)||Promise.resolve(project),
-    selection:()=>[...selectedIds],fieldFocus,tool:()=>tool,units:unit,info,edit,act,executeKey,revealInspector,prepareWorkbench,
+    selection:()=>[...selectedIds],fieldFocus,tool:()=>tool,
+    // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
+    syncTools:()=>{syncToolTitles(true);syncTools();},units:unit,info,edit,act,executeKey,revealInspector,prepareWorkbench,
     // A transparent native window is occluded until its first frame is ready.
     async prepareLaunch(){
       await prepareWorkbench();
@@ -2444,6 +2496,7 @@
     liveTune:()=>lengthSession?{net:lengthSession.net,mode:lengthSession.mode,overlay:lengthSession.overlay?.()||null}:null,
     exportFile:(name,text)=>AtriumIO.exportFile(name,text),
     canvas:()=>canvas,view:()=>view,panes:()=>panes.filter(p=>p.view).map(paneInfo),paneCoverage,
+    cameraPanSize(){const kind=doc().kind;return kind==="schematic"||kind==="drawing"?activePane.size:undefined;},
     viewportDiagnostics(){
       const kind=starter?"home":in3D(activePane)?"3d":doc().kind;
       const node=kind==="3d"?activePane.stage:canvas;
@@ -2540,33 +2593,31 @@
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
     showImportReport(result,ids,names,options){const s=fileSession;return AtriumLazy.need("AtriumImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
     isDirty:()=>dirty,markUnsaved(){dirtyState(true);},openFiles:importFiles,openFilePicker,saveProject:save,
-    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);lazyRefresh=lazy;try{refresh(lazy,!lazy||name==="AtriumMultichannel");}finally{lazyRefresh=false;}},
+    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);backgroundInspect=lazy;try{refresh(lazy,!lazy||name==="AtriumMultichannel");}finally{backgroundInspect=false;}},
+    // o.leave: a transaction the caller began and asked (Close Project); otherwise this replace asks its own.
+    // o.force: the caller settled the project's own changes; tabs, notes and notebook editors still ask.
+    // A forced or mirror replace asks nobody about the project, so an edit made while the destination loads stops it.
     async replaceProject(p,o={}){
-      if(!o.force&&!await mayReplace()||o.current&&!o.current())return false;
-      const old=project, stamp=authoredRevision, L=globalThis.AtriumLazy;
-      const readers=L?.boardRenderers(p) || [];
-      // The first schematic refresh can resolve the project's net scope synchronously.
-      if(p.rules!=null&&!globalThis.AtriumDesignQueryRecord)readers.push("AtriumDesignQueryRecord");
-      await Promise.all([readers.length && L?.need(readers),prepareWorkbench(p,{starterView:!!o.starter})]);
-      if(project!==old || authoredRevision!==stamp || o.current&&!o.current())return false;
-      if(drag)endDrag(true);if(!starter&&!o.workspaceMirror&&!o.closeProject)checkpoint();
-      const H=globalThis.AtriumHost;
-      leaveFolder();
-      if(o.copy||fileSession.imported||o.importFileSession)H?.clearProjectPath?.();
-      if(o.copy)globalThis.AtriumAutosave?.detach?.(p);
-      if(o.copy||folder()||fileSession.imported||o.importFileSession)setFileSession(o.importFileSession||{});
-      if(o.closeProject)resetHistory();
-      starter=false;showProject(p,(o.workspaceMirror&&o.document)||(!o.starter&&A.preferredDocument(p,"pcb")?.id)||p.documents[0].id,false,false,!!(o.workspaceMirror&&old?.id&&old.id===p.id));
-      if(o.starter)starter=true;if(o.dirty===false||o.starter)dirtyState(false);
-      importSessionChanged();
-      return true;
+      const mirror=!!(o.workspaceMirror&&p.id&&project?.id===p.id);
+      const t=o.leave||leave({reason:mirror?"mirror":"switch",settled:!!o.force});
+      const old=project, stamp=authoredRevision, unasked=t.settled||t.sameProject;
+      try{
+        if(!o.leave&&!await t.ask()||o.current&&!o.current())return false;
+        const L=globalThis.AtriumLazy, readers=L?.boardRenderers(p) || [];
+        // The first schematic refresh can resolve the project's net scope synchronously.
+        if(p.rules!=null&&!globalThis.AtriumDesignQueryRecord)readers.push("AtriumDesignQueryRecord");
+        await Promise.all([readers.length && L?.need(readers),prepareWorkbench(p,{starterView:!!o.starter})]);
+        if(!t.current() || o.current&&!o.current() || !await t.ready() || o.current&&!o.current())return false;
+        if(project!==old || unasked&&authoredRevision!==stamp)return false;
+        switchProject(p,o,mirror);t.commit();return true;
+      }finally{t.cancel();}
     },
     // Draw tools (pcb-draw.js): tool state, snapping, active layer, cursor and amend for repours.
     setTool,snapAt,netAt,
     // search: place a library part from the palette's search box (palette.js).
     placeDef:(def,kind)=>placeDefinition(def,kind),
     // Paste Special / rubber stamp (paste-special.js): the clipboard and a ready paste plan on the cursor.
-    clipboard:()=>clipboard,placePlan(plan){if(!plan)return;const at=pointer;resetTools();single(null);paste=plan;pointer=at;tool="paste";canvas.focus();syncTools();inspect();draw();},activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend
+    clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend
   };
   globalThis.AtriumNavHost=navHost;
   globalThis.__waffleCopyNativeDocuments=rows=>fileUI().then(ui=>importFiles(ui.nativeFiles(rows),{into:true})).catch(error=>{info(error.message);return false;});
@@ -2593,7 +2644,7 @@
   globalThis.AtriumLabs?.beforeChange?.(enabled=>{
     if(enabled)return;
     if(globalThis.AtriumReviewNotes?.hasPending?.() || globalThis.AtriumNotebookImageUI?.hasPending?.())return false;
-    if(document.querySelector("dialog.math-editor[open],dialog.notebook-image-dialog[open],dialog.sw-editor[open],dialog.calculation-dialog[open]"))return false;
+    if(globalThis.AtriumLeaveProject.notebookDialogs().length)return false;
     const rich=globalThis.AtriumRichTextEditor;
     if(rich?.current?.() && rich.close(true)===false)return false;
     if(drag?.before)endDrag(false);
@@ -2606,10 +2657,10 @@
       const sheet=pane===activePane?doc():docById(pane.docId);
       if(sheet)pane.view?.invalidate?.(sheet);
     }
-    navVersion++;inspect();draw();
+    navVersion++;inspectInBackground();draw();
   });
   refreshDefs();refresh();if(!homeFit)fit();bindCanvas(canvas);paneObserver.observe(canvas);restoreSplit();
-  if(!homeFit&&!globalThis.__atriumOpeningProject)prepareWorkbench().then(()=>{inspect();syncTools();},e=>info(e.message));
+  if(!homeFit&&!globalThis.__atriumOpeningProject)prepareWorkbench().then(()=>{inspectInBackground();syncTools();},e=>info(e.message));
   extensionHost=({
     project:()=>project,documentId:()=>current,defs:()=>defs,revision:()=>revision,selection:()=>[...selectedIds],
     select:ids=>{const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();},

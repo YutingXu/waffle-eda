@@ -199,6 +199,8 @@ interface AtriumModelAPI {
   };
   footprintPadKeys(definition: string, pad: PadDef, index: number, count: number): {padKey: string; padFallback?: string};
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;
+  /** A symbol pin's line, inversion bubble and clock wedge, each marked pinArt. */
+  pinArt(pin: {x: number; y: number; inverted?: boolean; clock?: boolean}, dir: readonly number[], length: number, tag?: object): Shape[];
   padNumericSpec(field: string): {unit: string; storageUnit?: string; min?: number; max?: number; period?: number; nanometres?: boolean; positiveWrap?: boolean; omitZero?: boolean} | undefined;
   padDimensions<T extends {w: number; h: number; drill?: number; layer?: string}>(pad: T, field: "w" | "h" | "drill", value: number): T;
   /** Point identity at 0.1 µm. */
@@ -244,6 +246,7 @@ interface AtriumModelAPI {
   transformArc(arc: CircularArc, place: (p:Point) => readonly number[], rotation?: number, mirrorX?: boolean): CircularArc;
   pathArc(item: object): CircularArc | null;
   pathLength(item: object): number;
+  readonly keepoutBits: Readonly<{via: number; track: number; copper: number; smdPad: number; throughPad: number}>;
   keepoutBlocks(item: object, kind: "via"|"track"|"copper"|"smdPad"|"throughPad"): boolean;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
   landWithin(round: boolean, w: number, h: number, ring: readonly (readonly number[])[]): boolean;
@@ -297,10 +300,14 @@ interface AtriumModelAPI {
   /** Points along a wire, other than its ends, where objects not in `moving` touch it. */
   wireTaps(items: Item[], defs: Map<string, Definition>, wire: {id: string; points: Point[]}, moving: Set<string>): Point[];
   validOutline(pts: unknown): boolean;
-  /** Throws Error("This file is not a supported Waffle project.") or a module's own message. */
-  validate(p: unknown): Project;
+  /**
+   * Throws Error("This file is not a supported Waffle project.") or a module's own message.
+   * normalize: false checks without normalising p. scoped (document to the items to check, null:
+   * all of them) limits the document, item and library checks to those and the definitions they place.
+   */
+  validate(p: unknown, options?: {normalize?: boolean; scoped?: Map<object, object[] | null> | null}): Project;
   /** The same checks as validate(), yielding every 128 objects so big files validate in slices. */
-  validationSteps(p: unknown): Generator<undefined, Project, unknown>;
+  validationSteps(p: unknown, options?: {normalize?: boolean; scoped?: Map<object, object[] | null> | null}): Generator<undefined, Project, unknown>;
   validInfinitePdfOptions(options: unknown, lenient?: boolean): boolean;
 }
 
@@ -401,6 +408,9 @@ declare var AtriumDatasheetReader: AtriumGen<"AtriumDatasheetReader">; // app/no
 declare var AtriumDatasheetRecord: AtriumGen<"AtriumDatasheetRecord">; // app/datasheet-record.js
 declare var AtriumDatasheets: AtriumGen<"AtriumDatasheets">; // app/datasheets.js
 declare var AtriumDatasheetWorkerSource: AtriumGen<"AtriumDatasheetWorkerSource">; // app/datasheet-worker-source.js
+declare var AtriumDesignQueryWorker: AtriumGen<"AtriumDesignQueryWorker">; // app/checks/design-query-worker.js
+declare var AtriumDesignWorker: AtriumGen<"AtriumDesignWorker">; // app/workers/design-worker-client.js
+declare var AtriumDesignWorkerSource: AtriumGen<"AtriumDesignWorkerSource">; // app/design-worker-source.js
 declare var AtriumDocsFamily: AtriumGen<"AtriumDocsFamily">; // app/project/docs-family.js
 declare var AtriumDrop: AtriumGen<"AtriumDrop">; // app/drop-receiver.js
 declare var AtriumDropData: AtriumGen<"AtriumDropData">; // app/drop-data.js
@@ -408,6 +418,7 @@ declare var AtriumDropEditor: AtriumGen<"AtriumDropEditor">; // app/drop-editor.
 declare var AtriumDropUI: AtriumGen<"AtriumDropUI">; // app/editor/drop-ui.js
 declare var AtriumElectricalMaterial: AtriumGen<"AtriumElectricalMaterial">; // app/analysis/electrical-material.js
 declare var AtriumFindSimilarDialog: AtriumGen<"AtriumFindSimilarDialog">; // app/editor/find-similar-dialog.js
+declare var AtriumFindWorker: AtriumGen<"AtriumFindWorker">; // app/editor/find-worker.js
 declare var AtriumFrameMonitor: AtriumGen<"AtriumFrameMonitor">; // app/canvas/frame-monitor.js
 declare var AtriumGeometryCurves: AtriumGen<"AtriumGeometryCurves">; // app/pcb/resolved-geometry-curves.js
 declare var AtriumGeometryMaterial: AtriumGen<"AtriumGeometryMaterial">; // app/pcb/geometry-material.js
@@ -428,17 +439,21 @@ declare var AtriumLinks: AtriumGen<"AtriumLinks">; // app/links.js
 declare var AtriumLinksDesktop: AtriumGen<"AtriumLinksDesktop">; // app/links-desktop.js
 declare var AtriumLinksUI: AtriumGen<"AtriumLinksUI">; // app/project/links-ui.js
 declare var AtriumLivePourClient: AtriumGen<"AtriumLivePourClient">; // app/workers/live-pour-client.js
+declare var AtriumLiveSchematic: AtriumGen<"AtriumLiveSchematic">; // app/schematic/live-schematic.js
 declare var AtriumMacrosUI: AtriumGen<"AtriumMacrosUI">; // app/automation/macros-ui.js
 declare var AtriumODB: AtriumGen<"AtriumODB">; // app/odb.js
 declare var AtriumODBCard: AtriumGen<"AtriumODBCard">; // app/formats/release-odb.js
 declare var AtriumODBData: AtriumGen<"AtriumODBData">; // app/odb-eda.js
 declare var AtriumOverlayScroll: AtriumGen<"AtriumOverlayScroll">; // app/ui/overlay-scroll.js
 declare var AtriumProjectWindowClient: AtriumGen<"AtriumProjectWindowClient">; // app/project-window-client.js
+declare var AtriumQueryPresentation: AtriumGen<"AtriumQueryPresentation">; // app/checks/query-presentation.js
 declare var AtriumQueryService: AtriumGen<"AtriumQueryService">; // app/butter-query-service.js
 declare var AtriumQueryUI: AtriumGen<"AtriumQueryUI">; // app/checks/query-ui.js
 declare var AtriumResolvedLand: AtriumGen<"AtriumResolvedLand">; // app/pcb/pcb-appearance.js
 declare var AtriumRuleScopeDemand: AtriumGen<"AtriumRuleScopeDemand">; // app/checks/rule-scope-demand.js
 declare var AtriumSavedViews: AtriumGen<"AtriumSavedViews">; // app/saved-views.js
+declare var AtriumSchematicWire: AtriumGen<"AtriumSchematicWire">; // app/schematic/schematic-wire.js
+declare var AtriumSchematicWorker: AtriumGen<"AtriumSchematicWorker">; // app/schematic/schematic-worker.js
 declare var AtriumSlides: AtriumGen<"AtriumSlides">; // app/slides.js
 declare var AtriumTabOverflow: AtriumGen<"AtriumTabOverflow">; // app/ui/tab-overflow.js
 declare var AtriumUIGallery: AtriumGen<"AtriumUIGallery">; // app/ui/gallery.js

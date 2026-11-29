@@ -17,6 +17,7 @@ const C = require("../formats/gerber-compare.cjs");
 const Films = require("../altium-fidelity/films.cjs");
 const AltiumOracle = require("./altium-oracle.cjs");
 const KicadOracle = require("./kicad-oracle.cjs");
+const EagleOracle = require("./eagle-oracle.cjs");
 const {TOL, face, faceRow, segRow, arcRow} = require("./pipeline-rows.cjs");
 const Render = require("./render.cjs");
 
@@ -313,6 +314,12 @@ function polygonChecks(sourceCount, model) {
 // A board file read by its independent oracle, as neutral rows: {kicad, copper:{rows, parts}, nets, outline, pours}.
 // Each part is read when first asked for, so a reader that throws on one loses only that check.
 function oracleBoard(file) {
+  if (/\.brd$/i.test(file.name)) {
+    const src = EagleOracle.readBoard(new TextDecoder().decode(file.bytes)), once = fn => { let value, done = false; return () => done ? value : (done = true, value = fn()); };
+    const copper = once(() => EagleOracle.copper(src)), nets = once(() => EagleOracle.padNetGroups(src)), outline = once(() => EagleOracle.outline(src));
+    return {kicad:false, eagle:true, get copper() { return copper(); }, get nets() { return nets(); }, get outline() { return outline(); },
+      get pours() { return EagleOracle.pours(src); }, fixed:EagleOracle.fixed(src)};
+  }
   const kicad = /\.kicad_pcb$/i.test(file.name);
   const src = kicad ? KicadOracle.readBoard(new TextDecoder().decode(file.bytes)) : AltiumOracle.readBoard(file.bytes);
   const once = fn => { let value, done = false; return () => done ? value : (done = true, value = fn()); };

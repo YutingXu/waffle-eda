@@ -398,7 +398,7 @@ globalThis.AtriumPalette = (() => {
     if (!ui) {
       const lazy = globalThis.AtriumLazy;
       if (lazy?.register && !lazy.modules().includes("AtriumIntelUI"))
-        lazy.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"]});
+        lazy.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"], deps:["AtriumQueryPresentation"]});
       ui = await lazy?.need?.("AtriumIntelUI");
     }
     if (!ui || host.project() !== p || guard && !guard()) return;
@@ -500,8 +500,25 @@ globalThis.AtriumPalette = (() => {
     const selection = Object.freeze([...(raw.selection || [])]);
     const context = {host, surface, enhanced:raw.enhanced, labsSignal:raw.enhanced ? globalThis.AtriumLabs.notebookSignal() : undefined, instanceId:raw.instanceId, docId:raw.docId || host.currentId(), kind:surface?.kind || d.kind,
       point:Object.freeze([...point]), pointerType:raw.pointerType, selection, selectedKind:selection.length ? d.items?.find(i => i.id === selection[0])?.kind : null,
-      tool:raw.tool, mode:dialog.dataset.mode === "command" && !commandScope() ? "search" : dialog.dataset.mode, source:raw.source || raw.entrance};
+      tool:raw.tool, mode:!dialog ? "insert" : dialog.dataset.mode === "command" && !commandScope() ? "search" : dialog.dataset.mode, source:raw.source || raw.entrance};
     return Object.freeze({...context,...A?.context?.(host, context)});
+  }
+  // The insert rows of these groups, for a flyout the notebook provides to the Active Bar
+  // (AtriumWidgetCatalogue.toolGroups): the "/" palette's own rows and runs, with the palette's
+  // request at the point Insert at pointer uses from the keyboard (the canvas centre). A promise: the
+  // providers that list those rows (palette-actions.js) load first.
+  async function toolGroup(groups) {
+    if (!host?.doc?.() || !enhanced()) return [];
+    await globalThis.AtriumLazy.need("AtriumPaletteActions");
+    if (!host?.doc?.() || !enhanced()) return [];
+    const context = snapshot({enhanced:true, pointerType:"keyboard", source:"active-bar"}), out = [];
+    for (const p of providers.values()) {
+      let list = [];
+      try {list = p.entries?.(context) || [];} catch (error) {host?.info?.(error.message);}
+      for (const e of list) if ((e?.kind || "insert") === "insert" && groups.includes(e.group) && typeof e.run === "function")
+        out.push({id:e.key, label:e.label, icon:e.icon, run:() => e.run({context, values:{}, argument:"", signal:context.labsSignal})});
+    }
+    return out;
   }
   function refreshSources() {
     if (!IX || !session) return;
@@ -761,7 +778,7 @@ globalThis.AtriumPalette = (() => {
   function render(instant = false) {
     if (!query || !view) return;
     const {mode,q} = currentSearch();
-    const loading = query.designQuery ? query.designQuery === "loading" : query.catalogue === "loading" || !IX || indexedAt !== indexChanges;
+    const loading = query.designQuery ? query.designQuery === "loading" : query.catalogue === "loading" || !IX || mode !== ">" && indexedAt !== indexChanges;
     view.results(results,{q,mode,entryMode:session.mode,active,instant,recent,loading,
       counting:query.designQuery === "loading",diagnostic:query.diagnostic,total:results.total});
     lastSearch = {q,mode,total:results.total,ms:results.ms ?? null,groups:[...new Set(results.groups.map(g => g.name).filter(Boolean))]};
@@ -799,9 +816,14 @@ globalThis.AtriumPalette = (() => {
     });
   }
   function refreshIndexedResults() {
+    if (!query) return;
+    const {mode,q} = currentSearch();
+    // Project indexing adds documents, objects and components. Command sources
+    // have their own invalidation and do not need to rerank when those arrive.
+    if (mode === ">") return;
     // The stock empty browse uses live sources directly. Indexed additions can
     // affect a typed search or the empty-state message, and edits can change those live rows.
-    if (!session?.enhanced && query?.sourceVersion === indexChanges && results.length && !currentSearch().q) return;
+    if (!session?.enhanced && query.sourceVersion === indexChanges && results.length && !q) return;
     scheduleRefresh();
   }
   function appendFreshLocal(next) {
@@ -1146,9 +1168,10 @@ globalThis.AtriumPalette = (() => {
       const refresh = files => {
         if (!files || !dialog?.open || dialog.paletteRequest !== raw) return;
         const next = fileEntries();
-        if (next.length || IX.source("files").length) {
-          IX.setGroup("files",next); scheduleRefresh();
-        }
+        const old = IX.source("files");
+        if (next.length === old.length && next.every((e,i) => e.key === old[i].key && e.label === old[i].label && e.detail === old[i].detail)) return;
+        IX.setGroup("files",next);
+        if (currentSearch().mode !== ">") scheduleRefresh();
       };
       Promise.resolve(globalThis.AtriumHost?.refreshRecentFiles?.()).then(refresh,() => {});
       Promise.resolve(globalThis.AtriumAutosave?.refreshRecent?.()).then(refresh,() => {});
@@ -1283,7 +1306,7 @@ globalThis.AtriumPalette = (() => {
   }
   C?.ready(attach);
   if (typeof window !== "undefined" && enhanced()) queueMicrotask(() => {if (enhanced()) globalThis.dispatchEvent(new CustomEvent("waffle-palette-ready"));});
-  return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, resetMode, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,
+  return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, resetMode, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,toolGroup,
     actions, scope:setScope, present:(model,callbacks) => dialog?.open && session?.enhanced && view?.present?.(model,callbacks),context:() => session,
     entries:mode => sources(mode || "", ""), recent:() => recent.slice(), remember, attach,
     searchAll(q,mode="") {
@@ -1291,5 +1314,9 @@ globalThis.AtriumPalette = (() => {
       if (!session && legacyDirty) {IX.setGroup("commands",commandEntries()); IX.setGroup("files",fileEntries()); IX.setGroup("settings",settingEntries()); legacyDirty = false;}
       return ranked(mode,q,session);
     },
+    // For Preferences › Toolbars and the Active Bar (bars.js): the command index with its vocabulary,
+    // and the palette's icon per action (palette-view.js), each loaded on first use.
+    loadIndex:() => globalThis.AtriumLazy.need(["AtriumSearchIndex","AtriumPaletteWords"]).then(() => {startIndex(); return IX;}),
+    actionIcons:() => globalThis.AtriumLazy.need("AtriumPaletteView").then(V => V.actionIcons || {}),
     index:() => IX,startIndex,readyIndex,indexStats:() => indexStats && {...indexStats,...IX?.stats()},lastSearch:() => lastSearch,usageBonus};
 })();

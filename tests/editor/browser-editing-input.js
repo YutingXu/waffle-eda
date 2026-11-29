@@ -59,6 +59,16 @@ async function coldTextMenu(page, release) {
 
     await field.click(); await page.keyboard.press("Shift+F10");
     await menu.waitFor();
+    // A keyboard menu hangs flush from the field; only a pointer menu starts 2 px up and left.
+    const box = await field.evaluate(node => { const r = node.getBoundingClientRect(); return [r.left, r.bottom]; });
+    assert.deepEqual(await menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]), box,
+      "a Shift+F10 text menu sits flush with the field");
+    await page.keyboard.press("Escape"); await menu.waitFor({state:"hidden"});
+    const at = await field.evaluate(node => { const r = node.getBoundingClientRect(); return [r.left + 10, r.top + 6]; });
+    await page.mouse.click(...at, {button:"right"});
+    await menu.waitFor();
+    assert.deepEqual(await menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]), [at[0] - 2, at[1] - 2],
+      "a right-click text menu starts 2 px up and left of the pointer");
     await page.keyboard.press("Escape"); await menu.waitFor({state:"hidden"});
     assert.ok(await field.evaluate(node => node === document.activeElement));
   } finally {release();}
@@ -107,6 +117,86 @@ async function findReplaceReopening(page) {
   await page.keyboard.press("Escape");
   await page.locator("dialog.fr-dialog").waitFor({state:"detached"});
   assert.ok(await canvas.evaluate(node => node === document.activeElement), "Escape restores editor focus");
+
+  await clickEdit("find-text");
+  const find = dialog.getByRole("textbox", {name:"Find", exact:true});
+  const scope = dialog.getByLabel("Scope", {exact:true});
+  const rows = dialog.locator(".fr-hit");
+  await find.fill("R1");
+  await rows.first().waitFor();
+  assert.deepEqual(await rows.locator(".fr-doc").allTextContents(), ["Analog front end"], "typing respects document scope");
+  await scope.selectOption("project");
+  await rows.nth(1).waitFor();
+  assert.deepEqual(await rows.locator(".fr-doc").allTextContents(), ["Analog front end", "Sensor board"]);
+  const boardHit = rows.filter({hasText:"Sensor board"});
+  await boardHit.click();
+  assert.equal(await boardHit.getAttribute("aria-current"), "true");
+  assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), ["b-R1"], "the result selects the object on its own document");
+  await scope.selectOption("selection");
+  await rows.first().waitFor();
+  assert.deepEqual(await rows.locator(".fr-doc").allTextContents(), ["Sensor board"]);
+
+  const cdp = await page.context().newCDPSession(page);
+  await find.focus();
+  await find.evaluate(node => node.select());
+  await cdp.send("Input.imeSetComposition", {text:"R2", selectionStart:2, selectionEnd:2});
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await find.inputValue(), "R2");
+  assert.deepEqual(await rows.locator("mark").allTextContents(), ["R1"], "tentative IME input leaves results in place");
+  await cdp.send("Input.insertText", {text:"R2"});
+  await page.waitForFunction(() => document.querySelector(".fr-summary")?.textContent === "0 matches");
+  assert.equal(await dialog.locator(".fr-summary").textContent(), "0 matches", "the committed query applies to the selection");
+  await cdp.detach();
+
+  await scope.selectOption("doc");
+  await find.fill("R1");
+  await rows.locator("mark", {hasText:"R1"}).waitFor();
+  await dialog.getByLabel("Replace with", {exact:true}).fill("R99");
+  await dialog.evaluate(node => {
+    const input = node.querySelector(".fr-find");
+    input.value = "R2";
+    input.dispatchEvent(new InputEvent("input", {bubbles:true}));
+    Array.from(node.querySelectorAll("button")).find(b => b.textContent === "Replace").click();
+  });
+  await page.waitForFunction(() => AtriumNavHost.doc().items.find(item => item.id === "b-R2")?.ref === "R99");
+  assert.deepEqual(await page.evaluate(() => ["b-R1", "b-R2"].map(id => AtriumNavHost.doc().items.find(item => item.id === id).ref)),
+    ["R1", "R99"], "Replace uses the latest input even before the next frame");
+  await closeNative();
+  await page.evaluate(() => AtriumNavHost.act("undo"));
+
+  const owners = await page.evaluate(async () => {
+    const h = AtriumNavHost, p = h.project(), first = p.documents.find(doc => doc.kind === "schematic");
+    const other = Atrium.sheet("schematic", "Find and Replace fixture");
+    await h.selectDocument(first.id);
+    const term = "WORKER_RENAME_SOURCE";
+    h.edit(() => {
+      first.items.push({id:"rename-net-label",kind:"netlabel",text:term,x:25,y:25});
+      other.items.push({id:"rename-sheet-port",kind:"port",text:term,x:25,y:25});
+      p.documents.push(other);
+    }, "Create Find and Replace fixture");
+    return [first.id, other.id];
+  });
+  await clickEdit("find-replace");
+  await scope.selectOption("project");
+  await find.fill("WORKER_RENAME_SOURCE");
+  await rows.nth(1).waitFor();
+  await dialog.getByLabel("Replace with", {exact:true}).fill("WORKER_RENAME_RESULT");
+  await dialog.getByRole("button", {name:"Replace All",exact:true}).click();
+  const termsAre = term => page.waitForFunction(({owners, term}) => {
+    const h = AtriumNavHost;
+    return h.docById(owners[0])?.items.find(i => i.id === "rename-net-label")?.text === term &&
+      h.docById(owners[1])?.items.find(i => i.id === "rename-sheet-port")?.text === term;
+  }, {owners, term});
+  await termsAre("WORKER_RENAME_RESULT");
+  await page.waitForFunction(() => document.querySelector(".fr-summary")?.textContent === "2 fields replaced.");
+  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await termsAre("WORKER_RENAME_SOURCE");
+  await rows.nth(1).waitFor();
+  await page.evaluate(() => AtriumNavHost.act("redo"));
+  await termsAre("WORKER_RENAME_RESULT");
+  await page.waitForFunction(() => document.querySelector(".fr-summary")?.textContent === "0 matches");
+  await closeNative();
+  await page.evaluate(() => {AtriumNavHost.act("undo");AtriumNavHost.act("undo");});
 }
 
 async function contextSelectNet(page) {
@@ -164,7 +254,7 @@ async function canvasContextMenu(page) {
       if (item.kind !== "part") continue;
       const [x, y] = h.view().worldToScreen([item.x, item.y]);
       if (x < 30 || y < 30 || x > r.width - 30 || y > r.height - 30) continue;
-      const at = [r.left + x, r.top + y];
+      const at = [Math.round(r.left + x), Math.round(r.top + y)]; // whole pixels, as a mouse event reports them
       if (h.hit(c, ...at)?.item === item) parts.push({id:item.id, ref:item.ref, at});
       if (parts.length === 2) break;
     }
@@ -213,9 +303,16 @@ async function canvasContextMenu(page) {
     return page.evaluate(() => window.menuFirstFrame);
   }
   const menu = page.locator(".nav-menu-portal > .nav-menu");
+  // Where a menu anchored at [x, y] is placed, kept 4 px inside the window as popup() does.
+  const placed = () => menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]);
+  const fitted = at => menu.evaluate((node, [x, y]) => {
+    const caption = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0;
+    return [Math.max(4, Math.min(x, innerWidth - node.offsetWidth - 4)), Math.max(4 + caption, Math.min(y, innerHeight - node.offsetHeight - 4))];
+  }, at);
   try {
     assert.deepEqual(await show(first.at), {draws:0, selection:[first.id], rebuilt:false, finalDraws:0});
     await menu.filter({hasText:first.ref}).waitFor();
+    assert.deepEqual(await placed(), await fitted([first.at[0] - 2, first.at[1] - 2]), "a right-click canvas menu starts 2 px up and left of the pointer");
     await page.keyboard.press("ArrowDown");
     assert.equal(await menu.locator("[role=menuitem]:focus").count(), 1);
     await page.keyboard.press("Escape");
@@ -229,6 +326,15 @@ async function canvasContextMenu(page) {
     await page.waitForFunction(id => AtriumNavHost.doc().items.find(i => i.id === id)?.locked, second.id);
     await menu.waitFor({state:"hidden"});
     await page.keyboard.press("Shift+F10");
+    await menu.locator("[data-menu-action=unlock]").waitFor();
+    // A keyboard menu opens at the middle of the selection, with no pointer inset.
+    const centre = await page.evaluate(id => {
+      const h = AtriumNavHost, d = h.doc(), b = h.canvas().getBoundingClientRect();
+      const box = AtriumNavCommon.itemBox(d, h.defs(), d.items.find(item => item.id === id));
+      const s = h.view().worldToScreen([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]);
+      return [b.left + s[0], b.top + s[1]];
+    }, second.id);
+    assert.deepEqual(await placed(), await fitted(centre), "a Shift+F10 canvas menu opens at the selection with no pointer inset");
     await menu.locator("[data-menu-action=unlock]").click();
     await page.waitForFunction(id => !AtriumNavHost.doc().items.find(i => i.id === id)?.locked, second.id);
     await menu.waitFor({state:"hidden"});

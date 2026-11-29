@@ -99,8 +99,19 @@ async function main() {
     await move("earth");await card.locator("canvas[data-ready]").last().waitFor();
     assert.match(await card.innerText(),/GND: 12 connections on 1 sheet/);assert.equal(await card.locator("canvas").count(),3);
     await page.mouse.move(2,2);await card.waitFor({state:"detached"});
-    await page.evaluate(()=>{const h=AtriumNavHost;h.selectDocument("board");h.select(["track"]);h.act("cross-probe");});
+    await page.evaluate(()=>{
+      const h=AtriumNavHost;
+      h.selectDocument("board");h.select(["track"]);
+      AtriumPower.setMode("always");
+      h.edit(()=>{h.docById("other").items.find(item=>item.id==="clk-c").io="input";});
+      if (AtriumConnectionPreview.current()) throw Error("Expected a cold connection preview after the edit");
+      window.compilerCalls.length=0;
+      h.act("cross-probe");
+    });
     await doc("control"); await pin.locator("button[data-item=ground0]").waitFor();
+    assert.equal(await page.evaluate(()=>compilerCalls.filter(stack=>stack.includes("/crossprobe.js")).length),0,
+      "a cold board-to-sheet probe does not compile on the UI thread");
+    await page.evaluate(()=>AtriumPower.setMode("off"));
     assert.deepEqual(await page.evaluate(()=>AtriumNavHost.selection()),["earth"]);
     await shot("pcb-cross-probe");
     await page.evaluate(()=>{const h=AtriumNavHost;h.selectDocument("board");h.openSplit("right","control");h.select(["track"]);h.act("cross-probe");});

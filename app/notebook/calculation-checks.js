@@ -133,35 +133,109 @@ globalThis.AtriumCalculationChecks = (() => {
     return sheet?.focusAssertion(host, addr);
   }
 
-  function node(tag, text) { return AtriumNavCommon.el(tag, text); }
+  function node(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
 
-  function render(root, {project, rules, defaults, documentId, onChange, onEdit, showDefaults = true}) {
+  function stepTolerance(input, direction) {
+    if (input.disabled || input.readOnly) return;
+    const cur = input.value === "" ? 0 : Number(input.value);
+    const next = Math.max(0, Number(((Number.isFinite(cur) ? cur : 0) + direction).toPrecision(12)));
+    input.value = String(next);
+    input.dispatchEvent(new Event("change", {bubbles: true}));
+  }
+
+  function makeToleranceStepper(kind, ariaLabel, value, onchange) {
+    const input = node("input", null, "ui-field");
+    input.id = "erc-calc-tol-" + kind;
+    input.type = "number"; input.min = "0"; input.step = "any";
+    input.placeholder = "—";
+    input.setAttribute("aria-label", ariaLabel);
+    input.value = value;
+    input.onchange = () => onchange(input);
+    const box = node("span", null, "ui-stepper"), val = node("span", null, "ui-stepper-value");
+    const unit = node("span", "%", "ui-field-unit");
+    unit.id = input.id + "-unit";
+    input.setAttribute("aria-describedby", unit.id);
+    val.append(input, unit);
+    box.append(val);
+    for (const [dir, iconName, verb] of [[-1, "minus", "Decrease"], [1, "plus", "Increase"]]) {
+      const b = G.AtriumUI?.nativeButton
+        ? AtriumUI.nativeButton(null, () => stepTolerance(input, dir), "ui-stepper-button", null, {variant: "quiet", ariaLabel: verb + " " + ariaLabel})
+        : (() => { const n = node("button", null, "ui-button ui-stepper-button"); n.type = "button"; n.dataset.variant = "quiet"; n.setAttribute("aria-label", verb + " " + ariaLabel); n.onclick = () => stepTolerance(input, dir); return n; })();
+      b.append(AtriumNavCommon.icon(iconName));
+      box.append(b);
+    }
+    input.addEventListener("keydown", event => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      if (event.key === "ArrowUp" || event.key === "+") { event.preventDefault(); stepTolerance(input, 1); }
+      else if (event.key === "ArrowDown" || event.key === "-") { event.preventDefault(); stepTolerance(input, -1); }
+    });
+    return {box, input};
+  }
+
+  function render(root, {project, rules, defaults, documentId, onChange, onEdit, showDefaults = true, layout}) {
     const sources = new Map(sourceItems(project).map(s => [keyOf(s.item.id, s.clause.id), s]));
     const list = rules.filter(r => r.type === TYPE && (!documentId || r.origin.sheet === documentId));
+    const settingsLayout = layout === "settings";
     if (showDefaults) {
-      const section = node("section");
-      section.append(node("h3", t("calculations.rules.defaults")), node("p", t("calculations.rules.defaults_help")));
-      for (const [kind, label] of typeLabels) {
-        const row = node("label"), input = node("input");
-        row.className = "work-row";
-        input.type = "number"; input.min = "0"; input.step = "any";
-        input.value = Number.isFinite(defaults[kind]) ? String(defaults[kind] * 100) : "";
-        input.onchange = () => {
-          if (input.validity?.badInput || input.validity?.rangeUnderflow) return;
-          if (!input.value) delete defaults[kind]; else defaults[kind] = Number(input.value) / 100;
-          onChange?.();
-        };
-        row.append(node("span", t(label)), input);
-        section.append(row);
+      const section = node("section", null, settingsLayout ? "ui-settings-group" : null);
+      if (settingsLayout) {
+        section.append(node("h4", t("calculations.rules.defaults"), "ui-settings-group-title"), node("p", t("calculations.rules.defaults_help"), "ui-settings-note"));
+        for (const [kind, labelKey] of typeLabels) {
+          const fullLabel = t(labelKey), cleanLabel = fullLabel.replace(/\s*\(%\)$/, "");
+          const row = node("div", null, "ui-settings-row");
+          const syncMod = () => {
+            if (Number.isFinite(defaults[kind])) row.dataset.modified = ""; else delete row.dataset.modified;
+            rst.hidden = !Number.isFinite(defaults[kind]);
+          };
+          const {box, input} = makeToleranceStepper(kind, fullLabel, Number.isFinite(defaults[kind]) ? String(defaults[kind] * 100) : "", inp => {
+            if (inp.validity?.badInput || inp.validity?.rangeUnderflow) return;
+            if (!inp.value) delete defaults[kind]; else defaults[kind] = Number(inp.value) / 100;
+            syncMod(); onChange?.();
+          });
+          const caption = node("label", cleanLabel, "ui-settings-label");
+          caption.setAttribute("for", input.id);
+          const ctrl = node("div", null, "ui-settings-control");
+          ctrl.append(box);
+          const rst = G.AtriumUI?.nativeButton
+            ? AtriumUI.nativeButton("Reset", () => { delete defaults[kind]; input.value = ""; syncMod(); onChange?.(); }, "ui-settings-reset", null, {variant: "quiet", size: "sm", ariaLabel: "Reset " + cleanLabel})
+            : (() => { const b = node("button", "Reset", "ui-button ui-settings-reset"); b.type = "button"; b.dataset.variant = "quiet"; b.dataset.size = "sm"; b.onclick = () => { delete defaults[kind]; input.value = ""; syncMod(); onChange?.(); }; return b; })();
+          syncMod();
+          row.append(caption, ctrl, rst);
+          section.append(row);
+        }
+      } else {
+        section.append(node("h3", t("calculations.rules.defaults")), node("p", t("calculations.rules.defaults_help")));
+        for (const [kind, label] of typeLabels) {
+          const row = node("label", null, "work-row"), input = node("input", null, "ui-field");
+          input.type = "number"; input.min = "0"; input.step = "any";
+          input.value = Number.isFinite(defaults[kind]) ? String(defaults[kind] * 100) : "";
+          input.onchange = () => {
+            if (input.validity?.badInput || input.validity?.rangeUnderflow) return;
+            if (!input.value) delete defaults[kind]; else defaults[kind] = Number(input.value) / 100;
+            onChange?.();
+          };
+          row.append(node("span", t(label)), input);
+          section.append(row);
+        }
       }
       root.append(section);
     }
-    if (!list.length) { root.append(node("p", t("calculations.rules.empty"))); return; }
+    const assertHost = settingsLayout ? node("section", null, "ui-settings-group") : root;
+    if (settingsLayout) {
+      assertHost.append(node("h4", "Calculation assertions", "ui-settings-group-title"));
+      root.append(assertHost);
+    }
+    if (!list.length) {
+      const empty = node("div", null, "ui-empty");
+      empty.append(node("p", t("calculations.rules.empty")));
+      assertHost.append(empty);
+      return;
+    }
     for (const doc of project.documents) {
       const entries = list.filter(r => r.origin.sheet === doc.id);
       if (!entries.length) continue;
-      const section = node(documentId ? "section" : "details"), table = node("table"), body = node("tbody");
-      table.className = "rules-table";
+      const section = node(settingsLayout || documentId ? "section" : "details", null, settingsLayout ? "erc-calc-sheet" : null);
+      const table = node("table", null, settingsLayout ? "ui-table erc-calc-table" : "rules-table"), body = node("tbody");
       const header = node("thead"), labels = node("tr");
       for (const key of ["calculations.rules.enabled_header", "calculations.rules.predicate_header", "calculations.rules.severity_header", "calculations.rules.edit_header"]) {
         const label = node("th", t(key));
@@ -171,7 +245,10 @@ globalThis.AtriumCalculationChecks = (() => {
       header.append(labels);
       for (const r of entries) {
         const source = sources.get(keyOf(r.origin.object, r.origin.assertion)), predicate = source?.clause.source || t("calculations.rules.missing");
-        const tr = node("tr"), enabled = node("input"), level = node("select"), edit = node("button", t("calculations.rules.edit"));
+        const tr = node("tr"), enabled = node("input", null, "ui-checkbox"), level = node("select", null, "ui-field");
+        const edit = G.AtriumUI?.nativeButton
+          ? AtriumUI.nativeButton(t("calculations.rules.edit"), () => onEdit?.({documentId: doc.id, blockId: r.origin.object, assertionId: r.origin.assertion, edit: true}), null, null, {variant: "quiet", size: "sm", disabled: !source})
+          : (() => { const b = node("button", t("calculations.rules.edit"), "ui-button"); b.type = "button"; b.dataset.variant = "quiet"; b.dataset.size = "sm"; b.disabled = !source; b.onclick = () => onEdit?.({documentId: doc.id, blockId: r.origin.object, assertionId: r.origin.assertion, edit: true}); return b; })();
         enabled.type = "checkbox"; enabled.checked = r.enabled !== false;
         enabled.setAttribute("aria-label", t("calculations.rules.enabled", {predicate}));
         enabled.onchange = () => { r.enabled = enabled.checked; onChange?.(); };
@@ -183,12 +260,12 @@ globalThis.AtriumCalculationChecks = (() => {
           level.append(option);
         }
         level.onchange = () => { r.severity = level.value; onChange?.(); };
-        edit.type = "button"; edit.disabled = !source;
-        edit.onclick = () => onEdit?.({documentId: doc.id, blockId: r.origin.object, assertionId: r.origin.assertion, edit: true});
-        for (const child of [enabled, node("code", predicate), level, edit]) { const cell = node("td"); cell.append(child); tr.append(cell); }
+        for (const child of [enabled, node("code", predicate, settingsLayout ? "erc-predicate" : null), level, edit]) { const cell = node("td"); cell.append(child); tr.append(cell); }
         body.append(tr);
       }
-      table.append(header, body); section.append(node(documentId ? "h3" : "summary", doc.name), table); root.append(section);
+      table.append(header, body);
+      section.append(node(settingsLayout ? "h5" : documentId ? "h3" : "summary", doc.name, settingsLayout ? "erc-calc-sheet-title" : null), table);
+      assertHost.append(section);
     }
   }
 

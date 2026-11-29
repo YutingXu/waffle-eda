@@ -137,8 +137,9 @@ async function boardLabelDrag(browser) {
     const u = await page.evaluate(() => {const u = AtriumNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1"); return {x: u.x, y: u.y};});
     await page.evaluate(u => AtriumNavHost.zoomTo([u.x - 8, u.y - 8, u.x + 8, u.y + 8], {margin: .02}), u);
     await page.waitForFunction(() => !globalThis.AtriumMotion?.active());
-    // A point on U1's imported Designator glyphs.
-    const at = await page.evaluate(() => {
+    // A point on U1's imported Designator glyphs. U1 imports locked, and a locked component's
+    // labels stay put, so nothing is picked until it is unlocked.
+    const labelAt = () => page.evaluate(() => {
       const H = AtriumNavHost, d = H.doc(), v = H.view(), u = d.items.find(i => i.kind === "part" && i.ref === "U1"), r = H.canvas().getBoundingClientRect();
       for (let x = u.x - 8; x < u.x + 8; x += .1) for (let y = u.y - 8; y < u.y + 8; y += .1) {
         const l = AtriumSchFields.pick(v, d, H.defs(), [x, y], {hidden: H.hiddenLayers(), layer: "Top"});
@@ -146,6 +147,11 @@ async function boardLabelDrag(browser) {
       }
       return null;
     });
+    assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1").locked), true, "U1 imports locked");
+    assert.equal(await labelAt(), null, "a locked component's label is not picked");
+    await page.evaluate(() => {const H = AtriumNavHost; H.select([H.doc().items.find(i => i.kind === "part" && i.ref === "U1").id]); H.act("unlock"); H.select([]);});
+    await page.waitForFunction(() => !AtriumNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1").locked);
+    const at = await labelAt();
     assert.equal(at?.kind, "annotation", "U1's imported Designator is found under the pointer");
     await page.mouse.move(at.x, at.y);
     await page.mouse.down();
