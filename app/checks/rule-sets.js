@@ -265,22 +265,18 @@ globalThis.AtriumRuleSets = (() => {
   // ---------------------------------------------------------------- dialog
   function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function button(text, act, cls, title) { const b = el("button", text, cls); b.classList.add("ui-button"); if (cls === "vs-danger") b.dataset.variant = "danger"; b.type = "button"; b.onclick = act; if (title) b.title = title; return b; }
-  function formatPills(text) {
-    const out = el("div", null, "rset-pills");
+  function formatConstraint(text) {
     const raw = String(text || "").trim();
-    if (!raw || raw === "No attributes") { out.append(el("span", raw === "No attributes" ? "All nets routed" : "—", "rset-type")); return out; }
-    for (const part of raw.split(/\s*[;,]\s*/).filter(Boolean).slice(0, 4)) {
-      const clean = part
-        .replace(/^Minimum\s+\w+\s*=\s*/i, "Min ")
-        .replace(/^Maximum\s+\w+\s*=\s*/i, "Max ")
-        .replace(/^Preferred\s+\w+\s*=\s*/i, "Pref ")
-        .replace(/^Allow short circuit=No$/i, "Disallowed")
-        .replace(/^Allow short circuit=Yes$/i, "Allowed")
-        .replace(/^Topology=/i, "")
-        .replace(/=/g, ": ");
-      out.append(el("span", clean, "ui-badge"));
-    }
-    return out;
+    if (!raw || raw === "No attributes") return el("span", raw === "No attributes" ? "All nets routed" : "—", "rset-type");
+    const clean = raw
+      .replace(/\bMinimum\s+\w+\s*=\s*/gi, "Min ")
+      .replace(/\bMaximum\s+\w+\s*=\s*/gi, "Max ")
+      .replace(/\bPreferred\s+\w+\s*=\s*/gi, "Pref ")
+      .replace(/\bAllow short circuit=No\b/gi, "Disallowed")
+      .replace(/\bAllow short circuit=Yes\b/gi, "Allowed")
+      .replace(/\bTopology=/gi, "")
+      .replace(/=/g, ": ");
+    return el("span", clean, "rset-constraint", {title: clean});
   }
   function open(ctx) {
     const doc = ctx.doc;
@@ -329,8 +325,7 @@ globalThis.AtriumRuleSets = (() => {
       if (!name) return;
       ctx.edit(() => save(project(), fromBoard(project(), board(), name.trim())));
       selected = name.trim(); paint(); say("Saved rule set " + selected + ".");
-    }), "", "Store the board's current rules as a named set in this project");
-    saveBtn.dataset.size = "sm"; saveBtn.style.width = "100%";
+    }), "rset-save-btn", "Store the board's current rules as a named set in this project");
     const libFoot = el("div", null, "rset-side-foot"); libFoot.append(saveBtn);
     libSide.append(libSideHd, items, libFoot);
 
@@ -385,7 +380,9 @@ globalThis.AtriumRuleSets = (() => {
     function switchTab(next) {
       activeTab = next;
       boardTab.setAttribute("aria-selected", String(next === "board"));
+      boardTab.tabIndex = next === "board" ? 0 : -1;
       libTab.setAttribute("aria-selected", String(next === "library"));
+      libTab.tabIndex = next === "library" ? 0 : -1;
       boardPane.hidden = next !== "board";
       libPane.hidden = next !== "library";
       if (addToBoard) addToBoard.hidden = next !== "library";
@@ -393,6 +390,15 @@ globalThis.AtriumRuleSets = (() => {
     }
     boardTab.onclick = () => switchTab("board");
     libTab.onclick = () => switchTab("library");
+    tabs.addEventListener("keydown", e => {
+      if (!hasGroups) return;
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        const next = e.key === "Home" ? "board" : e.key === "End" ? "library" : activeTab === "board" ? "library" : "board";
+        switchTab(next);
+        (next === "board" ? boardTab : libTab).focus();
+      }
+    });
 
     d.append(head, tabs, ...(hasGroups ? [boardPane] : []), libPane, footer);
     d.addEventListener("close", () => d.remove(), {once: true});
@@ -422,7 +428,7 @@ globalThis.AtriumRuleSets = (() => {
         if (g !== group) { items.append(el("div", g, "rset-group")); group = g; }
         const row = el("div", null, "ui-row rset-row", {role: "option", tabindex: s.name === selected ? "0" : "-1", "aria-selected": String(s.name === selected)}), text = el("span", null, "ui-row-text");
         text.append(el("span", s.name, "ui-row-title"));
-        row.append(text, act?.name === s.name ? el("span", act.modified ? "Modified" : "Active", "ui-badge", {"data-tone": "accent"}) : el("span", String(s.rules.list.length), "ui-count"));
+        row.append(text, act?.name === s.name ? el("span", act.modified ? "Modified" : "Active", "ui-badge", {"data-tone": "accent"}) : el("span", String(s.rules.list.length), "ui-row-meta"));
         row.onclick = () => { selected = s.name; paint(); };
         row.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selected = s.name; paint(); } };
         items.append(row);
@@ -454,14 +460,14 @@ globalThis.AtriumRuleSets = (() => {
       for (const h of ["Rule", "Type", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
       const thead = el("thead"); thead.append(hr); table.append(thead, tbody);
       for (const r of s.rules.list) {
-        const tr = el("tr"), cTd = el("td"); cTd.append(formatPills(R().constraintText(r, "mm")));
+        const tr = el("tr"), cTd = el("td"); cTd.append(formatConstraint(R().constraintText(r, "mm")));
         tr.append(el("td", r.name), el("td", R().types[r.type]?.title || r.type, "rset-type"), cTd);
         tbody.append(tr);
       }
       const wrap = el("div", null, "rset-table-wrap"); wrap.append(table); detail.append(wrap);
     }
     switchTab(activeTab);
-    document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: () => d.querySelector('[role="option"][tabindex="0"]') || close, defaultAction: false}); d.showModal();
+    document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d, {actions: footActs, order: "provided", initialFocus: () => d.querySelector('[role="option"][tabindex="0"]') || close, defaultAction: false}); d.showModal();
     (d.querySelector('[role="option"][tabindex="0"]') || close)?.focus();
     return d;
   }

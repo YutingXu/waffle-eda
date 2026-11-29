@@ -199,22 +199,18 @@ globalThis.AtriumRuleGroups = (() => {
 
   // ---------------------------------------------------------------- dialog section
   function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  function formatPills(text) {
-    const out = el("div", null, "rset-pills");
+  function formatConstraint(text) {
     const raw = String(text || "").trim();
-    if (!raw || raw === "No attributes") { out.append(el("span", raw === "No attributes" ? "All nets routed" : "—", "rset-type")); return out; }
-    for (const part of raw.split(/\s*[;,]\s*/).filter(Boolean).slice(0, 4)) {
-      const clean = part
-        .replace(/^Minimum\s+\w+\s*=\s*/i, "Min ")
-        .replace(/^Maximum\s+\w+\s*=\s*/i, "Max ")
-        .replace(/^Preferred\s+\w+\s*=\s*/i, "Pref ")
-        .replace(/^Allow short circuit=No$/i, "Disallowed")
-        .replace(/^Allow short circuit=Yes$/i, "Allowed")
-        .replace(/^Topology=/i, "")
-        .replace(/=/g, ": ");
-      out.append(el("span", clean, "ui-badge"));
-    }
-    return out;
+    if (!raw || raw === "No attributes") return el("span", raw === "No attributes" ? "All nets routed" : "—", "rset-type");
+    const clean = raw
+      .replace(/\bMinimum\s+\w+\s*=\s*/gi, "Min ")
+      .replace(/\bMaximum\s+\w+\s*=\s*/gi, "Max ")
+      .replace(/\bPreferred\s+\w+\s*=\s*/gi, "Pref ")
+      .replace(/\bAllow short circuit=No\b/gi, "Disallowed")
+      .replace(/\bAllow short circuit=Yes\b/gi, "Allowed")
+      .replace(/\bTopology=/gi, "")
+      .replace(/=/g, ": ");
+    return el("span", clean, "rset-constraint", {title: clean});
   }
   // o: {ctx, project(), board(), say(text), onChange(), onCount(n)}; o.ctx.edit wraps each change in one undo step.
   function section(o) {
@@ -229,7 +225,7 @@ globalThis.AtriumRuleGroups = (() => {
     sideHd.append(el("span", "Sets on board"), sideActs);
     const items = el("div", null, "ui-list rset-items", {role: "listbox", "aria-label": "Board rule sets"});
     const nameIn = el("input", null, "ui-field", {type: "text", maxlength: "128", placeholder: "New set name…", "aria-label": "Rule set name"});
-    const newBtn = el("button", "New", "ui-button", {type: "button", "data-variant": "secondary", "data-size": "sm", title: "Create an empty set with the typed name"});
+    const newBtn = el("button", "New", "ui-button", {type: "button", "data-variant": "secondary", title: "Create an empty set with the typed name"});
     const sideFoot = el("div", null, "rset-side-foot");
     sideFoot.append(nameIn, newBtn);
     side.append(sideHd, items, sideFoot);
@@ -295,7 +291,7 @@ globalThis.AtriumRuleGroups = (() => {
         on.onchange = () => run(x => setEnabled(x, s.name, on.checked).name, n => n + (on.checked ? " enabled." : " disabled: its rules are not checked or used for routing."));
         row.dataset.enabled = String(s.enabled);
         const text = el("span", null, "ui-row-text"); text.append(el("span", s.name, "ui-row-title rgrp-label"));
-        row.append(on, text, el("span", String(s.count), "ui-count", {title: s.count + " rule" + (s.count === 1 ? "" : "s")}));
+        row.append(on, text, el("span", String(s.count), "ui-row-meta", {title: s.count + " rule" + (s.count === 1 ? "" : "s")}));
         row.onclick = () => { selected = s.name; paint(); };
         row.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selected = s.name; paint(); } };
         items.append(row);
@@ -314,10 +310,9 @@ globalThis.AtriumRuleGroups = (() => {
       left.append(el("h3", s.name, "rset-detail-title"), el("span", mine.length + " rule" + (mine.length === 1 ? "" : "s"), "ui-badge"), stateBadge);
 
       const right = el("div", null, "rset-detail-right");
-      const searchWrap = el("label", null, "ui-search rset-search", {"data-size": "compact"});
       const searchIn = el("input", null, "ui-field", {type: "search", placeholder: "Filter rules…", "aria-label": "Filter rules"});
       searchIn.value = filterQuery;
-      searchWrap.append(AtriumNavCommon.icon("search"), searchIn);
+      const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(searchIn) : (() => { const w = el("label", null, "ui-search"); w.append(AtriumNavCommon.icon("search"), searchIn); return w; })();
       const move = el("select", null, "ui-field rgrp-move", {"aria-label": "Move selected rules to"});
       move.add(new Option("Move selected…", ""));
       for (const t of sets) if (t.name !== s.name) move.add(new Option(t.name, t.name));
@@ -346,14 +341,14 @@ globalThis.AtriumRuleGroups = (() => {
         const allCb = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Select all rules"});
         const thCb = el("th", null, null, {scope: "col"}); thCb.append(allCb);
         hr.append(thCb);
-        for (const h of ["Rule", "Type", "Priority", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
+        for (const h of ["Rule", "Type", "Priority", "Constraint"]) hr.append(el("th", h, h === "Priority" ? "is-number" : null, {scope: "col"}));
         thead.append(hr); table.append(thead, tbody);
         for (const x of shown) {
           const tr = el("tr", null, x.enabled ? "" : "is-muted"), c = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Select " + x.name});
           picks.push([c, x.id]);
           const td = el("td"); td.append(c);
-          const cTd = el("td"); cTd.append(formatPills(R().constraintText(x, "mm")));
-          tr.append(td, el("td", x.name), el("td", R().types[x.type]?.title || x.type, "rset-type"), el("td", String(x.priority), "rset-num"), cTd);
+          const cTd = el("td"); cTd.append(formatConstraint(R().constraintText(x, "mm")));
+          tr.append(td, el("td", x.name), el("td", R().types[x.type]?.title || x.type, "rset-type"), el("td", String(x.priority), "rset-num is-number"), cTd);
           tbody.append(tr);
         }
         allCb.onchange = () => { for (const [c] of picks) c.checked = allCb.checked; };
