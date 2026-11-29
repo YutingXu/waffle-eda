@@ -433,6 +433,12 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
       opens=0; r3=prepare(s1.project,bytes); assert.equal(opens,1,"third prepare hits baseCache");
       assert.equal(Buffer.compare(Buffer.from(r1.bytes),Buffer.from(r3.bytes)),0,"cached runs produce byte-identical output");
       assert.notEqual(Buffer.compare(Buffer.from(r1.bytes),Buffer.from(r2.bytes)),0);
+      // Explicit undefined own properties (e.g. raw regionShape.sig = undefined stripped by JSON clone in baseCache) do not trigger false diffs.
+      const withUndef=clone(s1.project), shapeDef=withUndef.library.find(d=>d.footprint?.shapes?.length);
+      if(shapeDef)shapeDef.footprint.shapes[0].sig=undefined;
+      withUndef.documents[0].items[0].sig=undefined;
+      const r4=AtriumSourceCopy.prepare(withUndef.documents[0],withUndef.library,bytes,{provenance:s1.retained});
+      assert.equal(Buffer.compare(Buffer.from(r4.bytes),Buffer.from(r1.bytes)),0,"explicit undefined properties match baseCache clone");
     }finally{ AtriumSourceFile.open=origOpen; }
   }
 

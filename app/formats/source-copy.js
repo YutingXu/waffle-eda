@@ -25,10 +25,10 @@ globalThis.AtriumSourceCopy = (() => {
       Array.isArray(a.points) && Array.isArray(b.points) && a.points.length===5 && b.points.length===5 &&
       equal(a.points[0],a.points[4],tolerance) && equal(b.points[0],b.points[4],tolerance);
     const sameRect=()=>[0,1,2,3].some(s=>[0,1,2,3].every(i=>equal(a.points[i],b.points[(i+s)%4],tolerance)));
-    const keys=Object.keys(a);
+    const keys=Object.keys(a).filter(k=>a[k]!==undefined), keysB=Object.keys(b).filter(k=>b[k]!==undefined);
     // An angle is periodic: a turned record is stored in [0, 360) whatever the editor's own spelling.
     const periodic=k=>typeof a[k]==="number" && typeof b[k]==="number" && (k==="angle" || a.kind==="arc" && (k==="start" || k==="end"));
-    return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k) && (arcs && k==="points" || rect && k==="points" && sameRect() ||
+    return keys.length===keysB.length && keys.every(k=>Object.hasOwn(b,k) && b[k]!==undefined && (arcs && k==="points" || rect && k==="points" && sameRect() ||
       (periodic(k) ? Math.abs(((a[k]-b[k])%360+540)%360-180)<=Math.max(tolerance,1e-9) : equal(a[k],b[k],tolerance))));
   }
   function without(obj, omitted) {return Object.fromEntries(Object.entries(obj).filter(([key])=>!omitted.has(key)));}
@@ -37,8 +37,8 @@ globalThis.AtriumSourceCopy = (() => {
   function identical(a,b) {
     if (a === b) return true;
     if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
-    const keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every(key=>Object.hasOwn(b,key) && identical(a[key],b[key]));
+    const keys = Object.keys(a).filter(k => a[k] !== undefined), keysB = Object.keys(b).filter(k => b[k] !== undefined);
+    return keys.length === keysB.length && keys.every(key=>Object.hasOwn(b,key) && b[key]!==undefined && identical(a[key],b[key]));
   }
   function fromNative(original, stored, current) {
     if (stored === current) return original;

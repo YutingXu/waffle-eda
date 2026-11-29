@@ -234,11 +234,11 @@ globalThis.AtriumPCBPatch = (() => {
     ["texts",[5,[],[]]],["regions6",[11,[],[]]],["shapebasedregions6",[11,[],[]]],
     ["boardregions",[11,[],[]]],["componentbodies6",[12,[],[]]],["shapebasedcomponentbodies6",[12,[],[]]]
   ]);
-  const ancillary=new Set(("board6|components6|nets6|rules6|classes6|signalclasses|boardoutline|" +
+  const ancillary=new Set(("board6|components6|nets6|rules6|classes6|signalclasses|differentialpairs6|boardoutline|" +
     "connections6|fileversioninfo|layerkindmapping|models|modelsembedded|widestrings6|" +
     "advanced placer options6|constraintmanager|design rule checker options6|pin swap options6|" +
     "primitiveparameters|primitiveguids|uniqueidprimitiveinformation|extendedprimitiveinformation|" +
-    "padvialibrary|padvialibrarycache|unionnames|simbeorcachesection|drillmanager|" +
+    "padvialibrary|padvialibrarycache|unionnames|unionfeatures|smartunions|simbeorcachesection|drillmanager|" +
     "embeddedfonts6|lettersgeometry|waivedviolations").split("|"));
   function blockAt(bytes,pos,path){
     try{
@@ -458,6 +458,30 @@ globalThis.AtriumPCBPatch = (() => {
         }
         continue;
       }
+      if(section==="dimensions6"){
+        const ownerCache=new Map();
+        const ownerOf=(refSection,index)=>{
+          let map=ownerCache.get(refSection);
+          if(!map){
+            map=new Map();ownerCache.set(refSection,map);
+            const targetStream=streams.get(refSection+"/data"), targetLayout=sections.get(refSection);
+            if(targetStream && targetLayout){
+              const tdv=new DataView(targetStream.buffer,targetStream.byteOffset,targetStream.byteLength);
+              let n=0;for(const {geom} of primitiveFrames(targetStream,targetLayout[0],refSection+"/data")){if(geom.size>=9)map.set(n,tdv.getUint16(geom.start+7,true));n++;}
+            }
+          }
+          return map.get(index);
+        };
+        for(const {raw,refs} of dimensionRecords(bytes,stream)){
+          const comp=prop(raw,"COMPONENT",stream);
+          if(comp!==undefined && moves.has(Number(comp)))fail(moves.get(Number(comp)).label,"A dimension references this footprint. Move this placement in Altium, or export as KiCad / Save as Waffle Project.");
+          for(const ref of refs){
+            const owner=ownerOf(ref.section,ref.index);
+            if(owner!==undefined && moves.has(owner))fail(moves.get(owner).label,"A dimension references a primitive of this footprint. Move this placement in Altium, or export as KiCad / Save as Waffle Project.");
+          }
+        }
+        continue;
+      }
       if(!layout)fail(stream,"This PCB section has no known placement ownership layout.");
       const [type,sizes,coordinateOffsets]=layout,contour=type===11||type===12,extended=section.startsWith("shapebased");
       const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
@@ -639,15 +663,47 @@ globalThis.AtriumPCBPatch = (() => {
   const objectNames={tracks6:"Track",arcs6:"Arc",vias6:"Via",regions6:"Region"},guidCodes={tracks6:0x1004,arcs6:0x0d01,vias6:0x0f03,regions6:0x1359,shapebasedregions6:0x1459};
   // Non-empty streams that name no track, arc or via by index (classes and rules name nets and classes).
   const indexFree=new Set(("board6|nets6|components6|polygons6|rules6|classes6|signalclasses|differentialpairs6|pads6|texts6|texts|fills6|regions6|" +
-    "shapebasedregions6|componentbodies6|shapebasedcomponentbodies6|boardregions|models|modelsnoembed|textures|fileversioninfo|unionnames|" +
+    "shapebasedregions6|componentbodies6|shapebasedcomponentbodies6|boardregions|models|modelsnoembed|textures|fileversioninfo|unionnames|unionfeatures|smartunions|" +
     "advanced placer options6|design rule checker options6|pin swap options6|padvialibrary|padvialibrarycache|padvialibrarylinks|" +
     "primitiveparameters|uniqueidprimitiveinformation|widestrings6|embeddedfonts6|lettersgeometry|layerkindmapping|constraintmanager|tracks6|arcs6|vias6|" +
     "waivedviolations|extendedprimitiveinformation|primitiveguids").split("|"));
+  const dimRefSections={1:"arcs6",2:"pads6",3:"vias6",4:"tracks6",5:"texts6",6:"fills6",11:"regions6",12:"componentbodies6"};
+  function dimensionRecords(bytes,path){
+    const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength), out=[];
+    for(let pos=0;pos<bytes.length;){
+      if(pos+6>bytes.length)fail(path,"Truncated dimension subrecord.");
+      const len=dv.getUint32(pos+2,true);
+      if(pos+6+len>bytes.length)fail(path,"Truncated dimension subrecord.");
+      const raw=rawString(bytes.subarray(pos+6,pos+6+len)), refs=[];
+      const count=Number(prop(raw,"REFERENCES_COUNT",path)||0);
+      for(let i=0;i<count;i++){
+        const objId=Number(prop(raw,"REFERENCE"+i+"OBJECTID",path)??-1);
+        const prim=Number(prop(raw,"REFERENCE"+i+"PRIM",path)??-1);
+        if(objId>=0 && prim>=0){
+          const sec=dimRefSections[objId];
+          if(!sec)fail(path,"Unsupported dimension reference object type ("+objId+").");
+          refs.push({section:sec,index:prim});
+        }
+      }
+      out.push({raw,refs});
+      pos+=6+len;
+    }
+    return out;
+  }
   // The stream a new object belongs in: a via, an arc (copper or not), or a straight copper or drawn track.
   function checkIndexStreams(streams,what){
     const streamKey=k=>k.split("/")[0];
-    for(const [stream,bytes] of streams)if(/\/data$/.test(stream)&&bytes.length&&!indexFree.has(streamKey(stream))&&!ancillary.has(streamKey(stream))&&!/^t.+viola(?:tion)?/.test(streamKey(stream)))
-      fail(stream,"This stream may name primitives by their index, so "+what+" cannot be renumbered here.");
+    const renumbered=what==="regions"?new Set(["regions6","shapebasedregions6"]):new Set(["tracks6","arcs6","vias6"]);
+    for(const [stream,bytes] of streams){
+      if(!/\/data$/.test(stream)||!bytes.length)continue;
+      if(stream==="dimensions6/data"){
+        for(const {refs} of dimensionRecords(bytes,stream))if(refs.some(r=>renumbered.has(r.section)))
+          fail(stream,"This dimension references a primitive by index, so "+what+" cannot be renumbered here.");
+        continue;
+      }
+      if(!indexFree.has(streamKey(stream))&&!ancillary.has(streamKey(stream))&&!/^t.+viola(?:tion)?/.test(streamKey(stream)))
+        fail(stream,"This stream may name primitives by their index, so "+what+" cannot be renumbered here.");
+    }
   }
   const kindOf=item=>item.kind==="via"?"vias6":item.arc?.kind==="arc"&&(item.kind==="track"||item.kind==="graphic")?"arcs6":
     item.kind==="track"||item.kind==="graphic"&&!item.closed&&!item.fill&&item.points?.length===2?"tracks6":null;
