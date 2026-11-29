@@ -463,7 +463,7 @@ globalThis.AtriumXSignals = (() => {
       s("text", {x: 35, y: 43, "text-anchor": "middle", "font-size": 8, fill: "var(--muted)", "font-family": "var(--font-ui)"}, "Source"),
       s("line", {x1: 64, y1: 34, x2: 102, y2: 34, stroke: "var(--accent)", "stroke-width": 1.5}),
       s("rect", {x: 102, y: 25, width: 46, height: 18, rx: 3, fill: "var(--surface)", stroke: "var(--line-strong)", "stroke-width": 1.1}),
-      s("text", {x: 125, y: 37, "text-anchor": "middle", "font-size": 8.5, "font-weight": 600, fill: "var(--ink)", "font-family": "var(--mono)"}, "Series"),
+      s("text", {x: 125, y: 37, "text-anchor": "middle", "font-size": 8.5, "font-weight": 600, fill: "var(--ink)", "font-family": "var(--font-ui)"}, "Series"),
       s("line", {x1: 148, y1: 34, x2: 186, y2: multi ? 22 : 34, stroke: "var(--accent)", "stroke-width": 1.5})
     );
     if (multi) {
@@ -499,22 +499,20 @@ globalThis.AtriumXSignals = (() => {
     dlg = d;
 
     const head = el("header", null, "xs-head");
-    const headCopy = el("div", null, "xs-head-copy");
-    headCopy.append(el("h2", "xSignals Wizard", "ui-dialog-title"), el("p", "Trace source-to-load paths through series passives and generate length-matching rules", "xs-note"));
-    const closeX = el("button", "×", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", "Close"); closeX.onclick = () => d.close();
-    head.append(headCopy, closeX);
+    const closeX = el("button", "×", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", "Close xSignals Wizard"); closeX.onclick = () => d.close();
+    head.append(el("h2", "xSignals Wizard", "ui-dialog-title"), closeX);
 
     const body = el("div", null, "xs-body");
     const side = el("div", null, "xs-side");
 
     // Section 1: Topology
     const secTopo = el("div", null, "xs-sec");
-    const tolBadge = el("span", "", "ui-badge"); tolBadge.dataset.tone = "accent";
+    const tolBadge = el("span", "", "ui-badge");
     const topoHd = el("div", null, "xs-sec-hd"); topoHd.append(el("span", "Topology"), tolBadge);
     const preset = el("select", null, "ui-field"); preset.setAttribute("aria-label", "Interface");
     for (const [k, v] of Object.entries(PRESETS)) preset.add(new Option(v.label, k));
     preset.value = "ddr4";
-    const presetRow = el("div", null, "ui-prop-row"); presetRow.append(el("span", "Interface"), preset);
+    const presetRow = el("label", null, "ui-prop-row"); presetRow.append(el("span", "Interface"), preset);
     const topoBox = el("div", null, "xs-topo");
     secTopo.append(topoHd, presetRow, topoBox);
 
@@ -524,7 +522,7 @@ globalThis.AtriumXSignals = (() => {
     const from = el("select", null, "ui-field"); from.setAttribute("aria-label", "Source");
     for (const p of pool) from.add(new Option(p.ref + (p.value ? " · " + p.value : ""), p.ref));
     from.value = (ics.slice().sort((a, b) => Object.keys(b.pinNets || {}).length - Object.keys(a.pinNets || {}).length)[0] || parts[0])?.ref || "";
-    const fromRow = el("div", null, "ui-prop-row"); fromRow.append(el("span", "Source"), from);
+    const fromRow = el("label", null, "ui-prop-row"); fromRow.append(el("span", "Source"), from);
 
     const loadsCount = el("span", "0", "ui-count");
     const loadsLabel = el("span", null, "xs-loads-label"); loadsLabel.append(el("span", "Loads"), loadsCount);
@@ -557,7 +555,7 @@ globalThis.AtriumXSignals = (() => {
     const secRules = el("div", null, "xs-sec");
     const rulesHd = el("div", null, "xs-sec-hd"); rulesHd.append(el("span", "Rules"));
     const prefix = el("input", null, "ui-field"); prefix.type = "text"; prefix.placeholder = "DDR4_"; prefix.setAttribute("aria-label", "Class prefix");
-    const prefixRow = el("div", null, "ui-prop-row"); prefixRow.append(el("span", "Class prefix"), prefix);
+    const prefixRow = el("label", null, "ui-prop-row"); prefixRow.append(el("span", "Class prefix"), prefix);
     const rulesBox = el("input", null, "ui-switch"); rulesBox.type = "checkbox"; rulesBox.setAttribute("role", "switch"); rulesBox.checked = true;
     const rulesRow = el("label", null, "ui-switch-row"); rulesRow.append(el("span", "Add matching & topology rules"), rulesBox);
     secRules.append(rulesHd, prefixRow, rulesRow);
@@ -567,7 +565,7 @@ globalThis.AtriumXSignals = (() => {
     const main = el("div", null, "xs-main");
     const mainHd = el("div", null, "xs-main-hd");
     const mainTitle = el("div", null, "xs-main-title");
-    const xsBadge = el("span", "0 xSignals", "ui-badge"); xsBadge.dataset.tone = "accent";
+    const xsBadge = el("span", "0 xSignals", "ui-badge");
     const clsBadge = el("span", "0 classes", "ui-badge");
     mainTitle.append(el("span", "Discovered Paths"), xsBadge, clsBadge);
     const statusSr = el("span", "", "xs-status-sr"); statusSr.setAttribute("role", "status");
@@ -614,6 +612,8 @@ globalThis.AtriumXSignals = (() => {
         current = plan(board, defs, {preset: preset.value, from: from.value, to: sel, classPrefix: prefix.value || undefined});
         const clsCount = Object.keys(current.classes).length;
         xsBadge.textContent = current.xSignals.length + " xSignal" + (current.xSignals.length === 1 ? "" : "s");
+        if (current.xSignals.length) xsBadge.dataset.tone = "accent";
+        else delete xsBadge.dataset.tone;
         clsBadge.textContent = clsCount + " class" + (clsCount === 1 ? "" : "es");
         statusSr.textContent = current.summary;
         create.disabled = !current.xSignals.length;
@@ -647,7 +647,7 @@ globalThis.AtriumXSignals = (() => {
         }
       } catch (e) {
         current = null;
-        xsBadge.textContent = "0 xSignals"; clsBadge.textContent = "0 classes";
+        xsBadge.textContent = "0 xSignals"; delete xsBadge.dataset.tone; clsBadge.textContent = "0 classes";
         statusSr.textContent = e.message;
         create.disabled = true; create.textContent = "Create xSignals";
         const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
@@ -661,7 +661,7 @@ globalThis.AtriumXSignals = (() => {
     foot.append(importBtn, footRight);
     d.append(head, body, foot);
     d.addEventListener("close", () => { dlg = null; d.remove(); }, {once: true});
-    document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false}); d.showModal?.();
+    document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false, actions: footRight, order: "provided"}); d.showModal?.();
     preview();
     return d;
   }
