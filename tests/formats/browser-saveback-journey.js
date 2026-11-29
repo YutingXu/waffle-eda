@@ -362,6 +362,27 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         assert.notEqual(now.layer, board.part.layer, "the flipped U2 stays on the other side: " + JSON.stringify(now));
         return now;
       }},
+      {name: "duplicate U2", async run() {
+        const parts = await a.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "part").length);
+        const now = await item(a, board.part.id);
+        await frame(a, [now.x + 1, now.y + 1], 40);
+        if (!await a.evaluate(id => AtriumNavHost.selection().includes(id), board.part.id)) {
+          await a.mouse.click(...await screen(a, [now.x, now.y]));
+          await a.waitForFunction(id => AtriumNavHost.selection().includes(id), board.part.id);
+        }
+        await a.locator('details[data-menu="edit"] > summary').click();
+        await a.locator('[data-action="duplicate"]').click();
+        await a.waitForFunction(() => /Click to place/.test(document.body.innerText));
+        const pt = await screen(a, [now.x + 2, now.y + 2]);
+        await a.mouse.move(...pt);
+        await a.mouse.click(...pt);
+        await a.waitForFunction(n => AtriumNavHost.doc().items.filter(i => i.kind === "part").length > n, parts);
+      },
+      async kept() {
+        const now = await item(a, board.part.id);
+        assert.notEqual(now.layer, board.part.layer, "the flipped U2 stays on the other side: " + JSON.stringify(now));
+        return now;
+      }},
     ];
     if (listed instanceof Error) throw listed;
     const refusals = new RegExp(listed.source + "|" + UNLISTED_REFUSALS.map(quote).join("|"));

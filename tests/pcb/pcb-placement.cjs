@@ -34,7 +34,8 @@ function checkSimple(){
   }
   assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after},{before,after}]),/repeated/);
   assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,angle:90}}]),/source rotation/);
-  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,layer:"Bottom"}}]),/Only X\/Y translation and quarter turns/);
+  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,ref:"R2"}}]),/Only X\/Y translation, quarter turns and board-side flips/);
+  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,layer:"Inner 1"}}]),/Top or Bottom/);
   const overflow=Buffer.from(geometry);overflow.writeInt32LE(2147483640,13);
   const records=new Map(sample);records.set("tracks6/data",framed(4,overflow));assert.throws(()=>plan(records),/coordinate limits/);
 }

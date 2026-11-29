@@ -20,9 +20,10 @@ revision the previous one returned. Each save-back target is one of the register
 
   kicad               the KiCad writer (from a KiCad source: the same format; from Altium: a conversion)
   altium-source-copy  the binary Altium writer, which patches the original records. It holds lock
-                      changes, a footprint's translation and quarter turns, changes to tracks, arcs and
-                      vias, added and removed routing, and the pour engine's fill of the edited board;
-                      anything else must be refused by name with nothing written.
+                      changes, a footprint's translation, quarter turns and board-side flips, footprint
+                      deletions, union member edits (components, polygons, regions, tracks, arcs),
+                      changes to tracks, arcs and vias, added and removed routing, and the pour engine's
+                      fill of the edited board; anything else must be refused by name with nothing written.
   eagle               the Eagle XML writer, which rebuilds the board from the edited project.
 
 tests/e2e/edit-flow.cjs reads every saved file with the independent oracles and never with the
@@ -79,8 +80,8 @@ MUTATION_SETS = {"kicad": "editFlow", "eagle": "editFlowEagle"}
 # ("lossless or ask"); any other error is a failed save. app/formats/source-copy.js, pcb-patch.js.
 LOCKED = "Grouped footprints"  # a union moves as one in Altium
 COPPER_LOCKED = "polygon-generated copper"
-WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation and quarter turns", "between Altium's 2.54 nm coordinates",
-                            "flipped to the other board side", "new or unlinked", "added or removed", "cannot be written to this Altium source format"))
+WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation, quarter turns and board-side flips", "between Altium's 2.54 nm coordinates",
+                            "new or unlinked", "added or removed", "cannot be written to this Altium source format"))
 REFUSALS = {"rework": {"altium-source-copy": WRITER_REFUSALS}}
 BINARY = "altium-source-copy"
 SLIDE = """const vias = await api.items.list({doc: args.doc, kind: "via", fields: ["id", "net", "x", "y"]});
