@@ -922,7 +922,7 @@
       const fenceId=pcb()&&globalThis.AtriumViaFence?AtriumViaFence.fenceOfSelection(d,selectedIds):null;
       const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.AtriumLength?AtriumLength.meanderOfSelection(d,selectedIds):null;
       if(fenceId)AtriumViaFence.inspector(panel,{...fenceCtx(),fenceId});
-      else if(meanderId)AtriumLength.inspector(panel,{doc:d,defs,project,edit,info,meanderId});
+      else if(meanderId)AtriumLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
       else pcbEdit?.inspectMulti(panel,s);
       return;
     }
@@ -975,7 +975,7 @@
       }
       if(pcb())globalThis.AtriumPCBDraw?.inspectItem(s,item);
       pcbEdit?.inspectItem(s,item,group);
-      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.AtriumLength){const meanderId=AtriumLength.meanderOfSelection(d,[item.id]);if(meanderId)AtriumLength.inspector(panel,{doc:d,defs,project,edit,info,meanderId});}
+      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.AtriumLength){const meanderId=AtriumLength.meanderOfSelection(d,[item.id]);if(meanderId)AtriumLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});}
       if(item.kind==="part"){
         const extend=(inspector,target)=>inspector.extend(target,item,def,{pcb:pcb(),unit:unit(),edit:editItem,info,group});
         if(globalThis.AtriumPartInspector)extend(AtriumPartInspector,s);else globalThis.AtriumLazy?.appendOnLoad("AtriumPartInspector",s,extend,info);

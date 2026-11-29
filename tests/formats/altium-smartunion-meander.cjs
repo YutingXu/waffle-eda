@@ -291,4 +291,149 @@ L.applyPlan(workDoc, L.removeMeanderPlan(workDoc, [mSingle.id]));
 assert.equal(L.meanderById(workDoc, mSingle.id), null);
 close(L.netLength(workDoc, defs, "SIG").length, 20, 1e-4);
 
+// 5. Regression (Major 1): autoTune() on Altium SmartUnion meanders (single + pair, grow + shrink-to-baseline)
+const autoDoc = JSON.parse(JSON.stringify(doc));
+autoDoc.lengthTuning.groups = [
+  {id: "SU_GRP", name: "SU_GRP", members: ["SIG"], tolerance: 0.1},
+  {id: "SU_PAIR", name: "SU_PAIR", members: ["DP_P", "DP_N"], tolerance: 0.1}
+];
+autoDoc.lengthTuning.targets["group:SU_GRP"] = 27;
+autoDoc.lengthTuning.targets["group:SU_PAIR"] = 25;
+
+const autoGrow = L.autoTune(autoDoc, defs, {style: "accordion", amplitude: 1.5, maxAmplitude: 2.5, gap: 0.3});
+assert.equal(autoGrow.failed.length, 0, JSON.stringify(autoGrow.failed));
+L.applyPlan(autoDoc, autoGrow.plan);
+const sigMeandersGrow = L.meanders(autoDoc).filter(m => m.net === "SIG");
+assert.equal(sigMeandersGrow.length, 1, "no orphan SIG meander after autoTune grow");
+assert.equal(sigMeandersGrow[0].id, mSingle.id);
+assert.equal(sigMeandersGrow[0].source.origin, "waffle");
+close(L.netLength(autoDoc, defs, "SIG").length, 27, 0.1);
+
+const pairMeandersGrow = L.meanders(autoDoc).filter(m => m.net === "DP_P");
+assert.equal(pairMeandersGrow.length, 1, "no orphan pair meander after autoTune grow");
+assert.equal(pairMeandersGrow[0].id, mPair.id);
+close(L.netLength(autoDoc, defs, "DP_P").length, 25, 0.1);
+close(L.netLength(autoDoc, defs, "DP_N").length, 25, 0.1);
+
+// Subsequent retune() after autoTune() succeeds cleanly
+const postAutoRetune = L.retune(autoDoc, defs, [mSingle.id, mPair.id], {target: 28, amplitude: 1.5});
+assert.equal(postAutoRetune.failed.length, 0, JSON.stringify(postAutoRetune.failed));
+L.applyPlan(autoDoc, postAutoRetune);
+close(L.netLength(autoDoc, defs, "SIG").length, 28, 0.1);
+close(L.netLength(autoDoc, defs, "DP_P").length, 28, 0.1);
+
+// Shrink to baseline via autoTune() removes meanders cleanly with no orphans and preserves 20mm baseline copper
+const autoShrinkDoc = JSON.parse(JSON.stringify(doc));
+autoShrinkDoc.lengthTuning.groups = [
+  {id: "SU_GRP", name: "SU_GRP", members: ["SIG"], tolerance: 0.1},
+  {id: "SU_PAIR", name: "SU_PAIR", members: ["DP_P", "DP_N"], tolerance: 0.1}
+];
+autoShrinkDoc.lengthTuning.targets["group:SU_GRP"] = 20;
+autoShrinkDoc.lengthTuning.targets["group:SU_PAIR"] = 20;
+const autoShrink = L.autoTune(autoShrinkDoc, defs, {style: "accordion", amplitude: 1.5, maxAmplitude: 2.5, gap: 0.3});
+assert.equal(autoShrink.failed.length, 0, JSON.stringify(autoShrink.failed));
+L.applyPlan(autoShrinkDoc, autoShrink.plan);
+assert.equal(L.meanders(autoShrinkDoc).length, 0, "shrink to baseline removes both SmartUnion meanders with no orphans");
+close(L.netLength(autoShrinkDoc, defs, "SIG").length, 20, 1e-4);
+close(L.netLength(autoShrinkDoc, defs, "DP_P").length, 20, 1e-4);
+close(L.netLength(autoShrinkDoc, defs, "DP_N").length, 20, 1e-4);
+
+// 6. Regression (Major 2): failed retune() preserves copper and meander definition; inspector() skips ctx.edit on failed regenerate and passes touched + select on success
+const obsDoc = JSON.parse(JSON.stringify(doc));
+obsDoc.items.push(
+  {id: "obs1", kind: "track", layer: "Top", width: 0.5, net: "OBS", points: [[1, 0.45], [19, 0.45]]},
+  {id: "obs2", kind: "track", layer: "Top", width: 0.5, net: "OBS", points: [[1, -0.45], [19, -0.45]]}
+);
+const sigItemsBefore = obsDoc.items.filter(i => mSingle.source.itemIds.includes(i.id)).map(i => ({id: i.id, points: i.points}));
+const failRetune = L.retune(obsDoc, defs, [mSingle.id], {target: 28, amplitude: 1.5});
+assert.equal(failRetune.failed.length, 1);
+assert.equal(failRetune.add.length, 0);
+assert.equal(failRetune.remove.length, 0);
+assert.equal(failRetune.modify.length, 0);
+assert.equal(failRetune.meanders.set.length, 0);
+assert.equal(failRetune.meanders.remove.length, 0);
+L.applyPlan(obsDoc, failRetune);
+const sigItemsAfter = obsDoc.items.filter(i => mSingle.source.itemIds.includes(i.id)).map(i => ({id: i.id, points: i.points}));
+assert.deepEqual(sigItemsAfter, sigItemsBefore);
+assert.equal(L.meanderById(obsDoc, mSingle.id).source.origin, "altium");
+
+// Mock inspector() test for Regenerate failure guard vs success touched/select callbacks
+function makeMockUi(buttonHandlers, recordedTexts = []) {
+  const mkEl = () => ({style: {}, className: "", textContent: "", children: [], append(...kids) { this.children.push(...kids); return this; }});
+  return {
+    section: (_title, _opts) => { const s = mkEl(); return {body: s, root: s, append(...k) { s.append(...k); }}; },
+    note: () => mkEl(),
+    status: () => mkEl(),
+    row: (_s, k, v) => { recordedTexts.push(`${k}: ${v}`); return mkEl(); },
+    text: v => { recordedTexts.push(v); return mkEl(); },
+    badge: () => mkEl(),
+    chip: () => mkEl(),
+    button: (text, onClick) => {
+      const k = typeof text === "string" ? text : String(text);
+      buttonHandlers[k] = onClick;
+      return mkEl();
+    },
+    num: () => mkEl(),
+    select: () => mkEl(),
+    segmented: () => mkEl(),
+    switch: () => mkEl(),
+    actions: (...btns) => { const d = mkEl(); d.append(...btns); return d; }
+  };
+}
+const prevNavCommon = globalThis.AtriumNavCommon;
+globalThis.AtriumNavCommon = {el: (_t, text, cls) => ({style: {}, className: cls || "", textContent: text || "", append() {}})};
+try {
+  {
+    const handlers = {};
+    const texts = [];
+    let editCalls = 0;
+    let infoMsg = "";
+    const panel = {append() {}};
+    L.inspector(panel, {
+      doc: obsDoc, defs, project: {},
+      meanderId: mSingle.id,
+      units: "mil",
+      len: v => (v / 0.0254).toFixed(1) + " mil",
+      ui: makeMockUi(handlers, texts),
+      edit: () => { editCalls++; },
+      info: m => { infoMsg = m; }
+    });
+    assert.ok(texts.some(t => String(t).includes("mil")), "inspector formats lengths with ctx.len / board units");
+    assert.equal(typeof handlers.Regenerate, "function");
+    handlers.Regenerate();
+    assert.equal(editCalls, 0, "inspector Regenerate must not call ctx.edit when retune fails with empty plan");
+    assert.ok(infoMsg.length > 0);
+  }
+  {
+    const handlers = {};
+    let editCalls = 0;
+    let touchedArg = null;
+    let selectedArg = null;
+    const inspDoc = JSON.parse(JSON.stringify(doc));
+    const panel = {append() {}};
+    L.inspector(panel, {
+      doc: inspDoc, defs, project: {},
+      meanderId: mSingle.id,
+      units: "mm",
+      len: v => v.toFixed(2) + " mm",
+      ui: makeMockUi(handlers),
+      edit: (fn, _label, touched) => { editCalls++; touchedArg = touched; fn(); },
+      select: ids => { selectedArg = ids; },
+      info: () => {}
+    });
+    handlers.Regenerate();
+    assert.equal(editCalls, 1);
+    assert.ok(Array.isArray(touchedArg) && touchedArg.length > 0, "touched items passed to ctx.edit");
+    assert.ok(Array.isArray(selectedArg) && selectedArg.length === 1, "ctx.select updated to new meander item id");
+    assert.ok(inspDoc.items.some(i => i.id === selectedArg[0]));
+    handlers["Remove meander"]();
+    assert.equal(editCalls, 2);
+    assert.equal(L.meanderById(inspDoc, mSingle.id), null);
+    assert.ok(Array.isArray(selectedArg) && inspDoc.items.some(i => i.id === selectedArg[0]));
+  }
+} finally {
+  if (prevNavCommon === undefined) delete globalThis.AtriumNavCommon;
+  else globalThis.AtriumNavCommon = prevNavCommon;
+}
+
 console.log("PASS Altium SmartUnion accordion import, parametric storage, retune, and pcb-patch/source-copy checks");

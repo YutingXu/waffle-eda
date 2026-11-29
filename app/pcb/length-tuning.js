@@ -2471,8 +2471,44 @@ globalThis.AtriumLength = (() => {
     }
     return t.targets;
   }
+  function saveShadow(shadow, byId, trackers, itemsToSave) {
+    const trackPoints = [], seen = new Set();
+    for (const it of itemsToSave || []) {
+      if (!it || seen.has(it.id)) continue;
+      seen.add(it.id);
+      if (it.kind === "track" || it.kind === "graphic") trackPoints.push([it, it.points]);
+    }
+    return {
+      items: shadow.items.slice(),
+      byId: new Map(byId),
+      trackPoints,
+      add: new Map(trackers.add),
+      remove: new Set(trackers.remove),
+      modify: new Map(trackers.modify),
+      meanderSet: new Map(trackers.meanderSet),
+      meanderRemove: new Set(trackers.meanderRemove),
+    };
+  }
+  function restoreShadow(shadow, byId, index, trackers, snap, nets) {
+    for (const id of trackers.add.keys()) {
+      if (!snap.add.has(id)) index?.replace(id, {id, kind: "track", net: "", layer: "Top", points: [[0, 0], [0, 0]]}, [[0, 0], [0, 0]]);
+    }
+    shadow.items = snap.items;
+    byId.clear();
+    for (const [k, v] of snap.byId) byId.set(k, v);
+    for (const [it, pts] of snap.trackPoints) {
+      it.points = pts;
+      if (it.kind === "track") index?.replace(it.id, it, pts);
+    }
+    trackers.add.clear(); for (const [k, v] of snap.add) trackers.add.set(k, v);
+    trackers.remove.clear(); for (const k of snap.remove) trackers.remove.add(k);
+    trackers.modify.clear(); for (const [k, v] of snap.modify) trackers.modify.set(k, v);
+    trackers.meanderSet.clear(); for (const [k, v] of snap.meanderSet) trackers.meanderSet.set(k, v);
+    trackers.meanderRemove.clear(); for (const k of snap.meanderRemove) trackers.meanderRemove.add(k);
+    invalidate(shadow, nets);
+  }
   function retuneOneOnShadow(shadow, defs, index, byId, trackers, def, opts = {}) {
-    const stripped = stripMeanderOnShadow(shadow, def, byId, index, trackers);
+    const stripped = opts.preStripped || stripMeanderOnShadow(shadow, def, byId, index, trackers);
     if (!stripped.ok) return {ok: false, added: 0, reason: stripped.reason};
     const merged = {...(def.params || {}), ...cleanMeanderParams(opts)};
     const tol = merged.tolerance ?? opts.tolerance ?? 0.01;
@@ -2543,6 +2579,7 @@ globalThis.AtriumLength = (() => {
         added: r.added, excursions: r.excursions
       });
       trackers.meanderSet.set(def.id, updated); trackers.meanderRemove.delete(def.id);
+      invalidate(shadow, [def.net]);
       return {ok: r.reached, added: r.added, shortfall: r.shortfall, def: updated};
     }
     const check = index.checker({net: def.net, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer),
@@ -2578,9 +2615,13 @@ globalThis.AtriumLength = (() => {
     const trackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
     const fixed = [], failed = [];
     for (const def of list) {
+      const snap = saveShadow(shadow, byId, trackers, meanderItems(shadow, def));
       const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, def, opts);
       if (r.ok) fixed.push({id: def.id, name: def.name, net: def.net, added: r.added, collapsed: !!r.collapsed});
-      else failed.push({id: def.id, name: def.name, net: def.net, reason: r.reason || "Shortfall " + (r.shortfall ?? 0).toFixed(3) + " mm", shortfall: r.shortfall});
+      else {
+        restoreShadow(shadow, byId, index, trackers, snap, [def.net, def.partner].filter(Boolean));
+        failed.push({id: def.id, name: def.name, net: def.net, reason: r.reason || "Shortfall " + (r.shortfall ?? 0).toFixed(3) + " mm", shortfall: r.shortfall});
+      }
     }
     const set = finalizeMeanderSigs(shadow, defs, [...trackers.meanderSet.values()]);
     return {add: [...trackers.add.values()], remove: [...trackers.remove], modify: [...trackers.modify.values()],
@@ -2639,19 +2680,26 @@ globalThis.AtriumLength = (() => {
         const existingSkew = meanders(board).filter(m => m.kind === "skew" && (m.net === p.positive || m.net === p.negative));
         const pairNeedsRetune = (existingPair.length || existingSkew.length) &&
           (Math.min(vp, vn) < want - groupTol || Math.max(vp, vn) > want + groupTol || Math.abs(vp - vn) > ptol || o.retune);
+        let pairSnap = null;
         if (pairNeedsRetune) {
-          for (const m of [...existingPair, ...existingSkew]) stripMeanderOnShadow(shadow, m, byId, index, trackers);
+          pairSnap = saveShadow(shadow, byId, trackers, [...existingPair, ...existingSkew].flatMap(m => meanderItems(shadow, m)));
+          const strippedPair = new Map();
+          for (const m of [...existingPair, ...existingSkew]) strippedPair.set(m.id, stripMeanderOnShadow(shadow, m, byId, index, trackers));
           invalidate(shadow, [p.positive, p.negative]);
           vp = byDelay ? netLength(shadow, defs, p.positive, o).delay : netLength(shadow, defs, p.positive, o).length;
           vn = byDelay ? netLength(shadow, defs, p.negative, o).delay : netLength(shadow, defs, p.negative, o).length;
           for (const m of existingPair) {
-            const tr0 = byId.get(m.source?.trackId) || shadow.items.find(i => i.kind === "track" && i.net === m.net);
+            const st = strippedPair.get(m.id);
+            if (!st?.ok) { trackers.meanderRemove.add(m.id); trackers.meanderSet.delete(m.id); continue; }
+            const tr0 = st.track;
             const needMm = Math.min((want - vp) / (tr0 ? perMm(tr0) : 1), (want - vn) / (tr0 ? perMm(tr0) : 1));
-            const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, m, {...o, tolerance: tol, needOverride: Math.max(0, needMm)});
-            if (r.addedP != null) {
+            const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, m, {...o, tolerance: tol, needOverride: Math.max(0, needMm), preStripped: st});
+            if (r.addedP != null && (r.addedP > 0 || r.addedN > 0)) {
               const t0m = byId.get(r.def?.source?.trackId), t1m = byId.get(r.def?.source?.partnerTrackId);
               vp += r.addedP * (t0m ? perMm(t0m) : 1); vn += r.addedN * (t1m ? perMm(t1m) : 1);
               added += r.addedP + r.addedN;
+            } else if (!r.ok && !r.collapsed) {
+              trackers.meanderRemove.add(m.id); trackers.meanderSet.delete(m.id);
             }
           }
           for (const m of existingSkew) { trackers.meanderRemove.add(m.id); trackers.meanderSet.delete(m.id); }
@@ -2693,7 +2741,12 @@ globalThis.AtriumLength = (() => {
         }
         const worst = Math.max(Math.abs(vp - want), Math.abs(vn - want));
         if (worst <= groupTol + 1e-6 && (!g.withinPair || Math.abs(vp - vn) <= ptol + 1e-6)) fixed.push({group: g.name, name: p.name, added});
-        else failed.push({group: g.name, name: p.name, reason: "Pair target error " + worst.toFixed(3) + ", skew " + Math.abs(vp - vn).toFixed(3) + (byDelay ? " ps" : " mm") + " after tuning"});
+        else {
+          if (pairSnap && added <= 1e-6 && !existingPair.every(m => trackers.meanderRemove.has(m.id) && Math.min(vp, vn) >= want - groupTol)) {
+            restoreShadow(shadow, byId, index, trackers, pairSnap, [p.positive, p.negative]);
+          }
+          failed.push({group: g.name, name: p.name, reason: "Pair target error " + worst.toFixed(3) + ", skew " + Math.abs(vp - vn).toFixed(3) + (byDelay ? " ps" : " mm") + " after tuning"});
+        }
       }
       const inXs = new Map();
       for (const m of g.members) if (m.kind === "xsignal") for (const n of m.nets) inXs.set(n, m.name);
@@ -2713,30 +2766,34 @@ globalThis.AtriumLength = (() => {
         if (m.kind === "xsignal") for (const n of m.nets) done.add(n);
         const netTarget = m.kind === "xsignal" ? (m.lengthTarget ?? g.target) : clampRule(board, net, m.lengthTarget ?? g.target);
         const tolSingle = Math.min(g.tolerance / 2, o.tolerance ?? 0.02);
-        let retunedAdded = 0;
+        let retunedAdded = 0, netSnap = null;
         if (existingSingle.length) {
-          for (const d of existingSingle) stripMeanderOnShadow(shadow, d, byId, index, trackers);
+          netSnap = saveShadow(shadow, byId, trackers, existingSingle.flatMap(d => meanderItems(shadow, d)));
+          const strippedSingle = new Map();
+          for (const d of existingSingle) strippedSingle.set(d.id, stripMeanderOnShadow(shadow, d, byId, index, trackers));
           invalidate(shadow, [net]);
           const strippedLen = netLength(shadow, defs, net, o);
           const curVal = byDelay ? strippedLen.delay : strippedLen.length + (m.kind === "xsignal" ? m.length - netLength(board, defs, net, o).length : 0);
           const wantVal = byDelay ? g.targetDelay : netTarget;
           const groupTolVal = byDelay ? g.delayTolerance : g.tolerance;
           if (curVal > wantVal + groupTolVal) {
-            for (const d of existingSingle) trackers.meanderRemove.add(d.id);
+            restoreShadow(shadow, byId, index, trackers, netSnap, [net]);
             done.add(net);
             failed.push({group: g.name, name: m.name, reason: "Longer than the target; reroute it or raise the target."});
             continue;
           }
           let remNeed = wantVal - curVal;
           for (const d of existingSingle) {
-            const trD = byId.get(d.source?.trackId);
+            const st = strippedSingle.get(d.id);
+            if (!st?.ok) { trackers.meanderRemove.add(d.id); trackers.meanderSet.delete(d.id); continue; }
+            const trD = st.track;
             const per = byDelay && trD ? perMm(trD) : 1;
             const rr = retuneOneOnShadow(shadow, defs, index, byId, trackers, d, {
               ...o, tolerance: tolSingle / per, needOverride: Math.max(0, remNeed / per),
-              ...(byDelay ? {} : {target: netTarget})
+              preStripped: st, ...(byDelay ? {} : {target: netTarget})
             });
-            remNeed -= rr.added * per;
-            retunedAdded += rr.added;
+            if (rr.added > 0) { remNeed -= rr.added * per; retunedAdded += rr.added; }
+            else if (!rr.ok && !rr.collapsed) { trackers.meanderRemove.add(d.id); trackers.meanderSet.delete(d.id); }
           }
         }
         const curMeasure = netLength(shadow, defs, net, o);
@@ -2757,7 +2814,10 @@ globalThis.AtriumLength = (() => {
           for (const md of r.plan.meanders?.set || []) trackers.meanderSet.set(md.id, md);
         }
         if (r.ok) fixed.push({group: g.name, name: m.name, added: retunedAdded + r.added});
-        else failed.push({group: g.name, name: m.name, reason: r.reason, shortfall: r.shortfall});
+        else {
+          if (netSnap && retunedAdded <= 1e-6 && r.added <= 1e-6) restoreShadow(shadow, byId, index, trackers, netSnap, [net]);
+          failed.push({group: g.name, name: m.name, reason: r.reason, shortfall: r.shortfall});
+        }
       }
     }
     // A single group command promises a complete match. Measure the proposed copper
@@ -3006,23 +3066,38 @@ globalThis.AtriumLength = (() => {
     const doc = ctx.doc, id = ctx.meanderId, def = meanderById(doc, id);
     if (!def) return null;
     const st = meanderStatus(doc, ctx.defs, {project: ctx.project}).find(x => x.id === id);
+    const fmt = v => ctx.len ? ctx.len(v) : globalThis.Atrium?.units?.format ? Atrium.units.format(v, ctx.units || "mm") : (+v).toFixed(3) + " mm";
+    const touchedOf = p => {
+      const ids = new Set([...(p.modify || []).map(m => m.id), ...(p.remove || [])]);
+      return (doc.items || []).filter(i => ids.has(i.id));
+    };
     const s = ui.section(panel, def.name || "Meander"), row = (k, v) => ui.row(s, k, v);
     row("Pattern", STYLE_NAMES[def.params?.style] || def.params?.style || "Accordion");
     row("Net", def.partner ? def.net + " / " + def.partner : def.net || "");
-    if (def.added != null) row("Added length", (+def.added).toFixed(3) + " mm");
-    if (def.params?.amplitude != null) row("Amplitude", (+def.params.amplitude).toFixed(3) + " mm");
-    if (def.params?.gap != null) row("Gap", (+def.params.gap).toFixed(3) + " mm");
+    if (def.added != null) row("Added length", fmt(def.added));
+    if (def.params?.amplitude != null) row("Amplitude", fmt(def.params.amplitude));
+    if (def.params?.gap != null) row("Gap", fmt(def.params.gap));
     row("Source", def.source?.origin === "altium" && def.sig == null ? "Altium SmartUnion" : st?.stale ? "Changed — regenerate" : "Up to date");
     const acts = el("div", null, "inspect-actions");
     acts.append(
       ui.button("Regenerate", () => {
         const p = retune(doc, ctx.defs, [id], {project: ctx.project});
-        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander");
+        if (p.failed.length && !p.add.length && !p.modify.length && !p.remove.length) {
+          ctx.info?.(p.failed[0].reason || "Could not regenerate meander");
+          return;
+        }
+        const touched = touchedOf(p);
+        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander", touched);
+        const next = meanderById(doc, id);
+        if (next) ctx.select?.(meanderItems(doc, next).map(i => i.id));
         ctx.info?.(p.failed.length ? p.failed[0].reason : "Meander regenerated");
       }),
       ui.button("Remove meander", () => {
         const p = removeMeanderPlan(doc, [id]);
-        ctx.edit?.(() => applyPlan(doc, p), "Remove meander");
+        const touched = touchedOf(p);
+        ctx.edit?.(() => applyPlan(doc, p), "Remove meander", touched);
+        const sel = p.add.length ? p.add.map(i => i.id) : p.modify.length ? p.modify.map(m => m.id) : [];
+        ctx.select?.(sel);
         ctx.info?.("Meander removed");
       })
     );

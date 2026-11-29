@@ -662,4 +662,75 @@ test("autoTune stores and retunes group meanders on target raise and shrink", ()
   close(L.netLength(b, defs, "CLK_P").length, 26, .1);
 });
 
+test("retune failure is atomic and autoTune removes stripped waffle pair meander when retune falls back to another segment", () => {
+  // 1. Atomic failed retune preserves copper and meander definition
+  const b1 = board([
+    part("A", "pad1", 0, 0, {"1": "SIG"}), part("B", "pad1", 30, 0, {"1": "SIG"}),
+    track("SIG", "Top", [[0, 0], [30, 0]])
+  ]);
+  const init = L.tuneNet(b1, defs, "SIG", {target: 35, style: "accordion", amplitude: 1.5, gap: .3});
+  assert.equal(init.ok, true);
+  L.applyPlan(b1, init.plan);
+  const mSingle = L.meanders(b1)[0];
+  const pointsBefore = JSON.parse(JSON.stringify(b1.items.find(i => i.id === mSingle.source.trackId).points));
+
+  b1.items.push(
+    track("OBS", "Top", [[2, .5], [28, .5]], .4),
+    track("OBS", "Top", [[2, -.5], [28, -.5]], .4)
+  );
+  L.invalidate(b1);
+  const failedRetune = L.retune(b1, defs, [mSingle.id], {target: 38, amplitude: 1.5});
+  assert.equal(failedRetune.failed.length, 1);
+  assert.equal(failedRetune.add.length, 0);
+  assert.equal(failedRetune.remove.length, 0);
+  assert.equal(failedRetune.modify.length, 0);
+  assert.equal(failedRetune.meanders.set.length, 0);
+  assert.equal(failedRetune.meanders.remove.length, 0);
+  assert.deepEqual(b1.items.find(i => i.id === mSingle.source.trackId).points, pointsBefore);
+  assert.equal(L.meanders(b1).length, 1);
+
+  // 2. Waffle pair meander: first coupled segment becomes obstructed -> autoTune tunes second segment and removes old meander id (no orphan)
+  const d = .35;
+  const b2 = board([
+    part("P1", "pad1", 0, 0, {"1": "CLK_P"}), part("P2", "pad1", 36, 0, {"1": "CLK_P"}),
+    part("N1", "pad1", 0, d, {"1": "CLK_N"}), part("N2", "pad1", 36, d, {"1": "CLK_N"}),
+    // Segment 1 (x=0..18), corner/jog, Segment 2 (x=18..36, y=12)
+    track("CLK_P", "Top", [[0, 0], [18, 0]]),
+    track("CLK_P", "Top", [[18, 0], [18, 12]]),
+    track("CLK_P", "Top", [[18, 12], [36, 12]]),
+    track("CLK_N", "Top", [[0, d], [18 - d, d]]),
+    track("CLK_N", "Top", [[18 - d, d], [18 - d, 12 + d]]),
+    track("CLK_N", "Top", [[18 - d, 12 + d], [36, 12 + d]])
+  ]);
+  b2.items[b2.items.findIndex(i => i.ref === "P2")].y = 12;
+  b2.items[b2.items.findIndex(i => i.ref === "N2")].y = 12 + d;
+  b2.lengthTuning = {version: 1, groups: [{name: "DP", members: ["CLK_P", "CLK_N"], tolerance: .1, pairTolerance: .02}], targets: {"group:DP": 53}};
+
+  const pairInit = L.autoTune(b2, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(pairInit.failed.length, 0, JSON.stringify(pairInit.failed));
+  L.applyPlan(b2, pairInit.plan);
+  const oldPair = L.meanders(b2).find(m => m.kind === "pair");
+  assert.ok(oldPair);
+  const oldAnchorY = oldPair.source.a[1];
+
+  // Block the segment where oldPair sits so retuneOneOnShadow cannot regenerate there, while the other segment remains clear
+  const blockY = oldAnchorY < 6 ? [0, d] : [12, 12 + d];
+  const blockX = oldAnchorY < 6 ? [1, 16] : [20, 34];
+  b2.items.push(
+    track("OBS", "Top", [[blockX[0], blockY[0] - .5], [blockX[1], blockY[0] - .5]], .4),
+    track("OBS", "Top", [[blockX[0], blockY[1] + .5], [blockX[1], blockY[1] + .5]], .4)
+  );
+  b2.lengthTuning.targets["group:DP"] = 55;
+  L.invalidate(b2);
+
+  const pairFallback = L.autoTune(b2, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(pairFallback.failed.length, 0, JSON.stringify(pairFallback.failed));
+  L.applyPlan(b2, pairFallback.plan);
+  const pairAfter = L.meanders(b2).filter(m => m.kind === "pair");
+  assert.equal(pairAfter.length, 1, "no orphaned waffle pair meander remains after fallback retune");
+  assert.notEqual(pairAfter[0].id, oldPair.id);
+  close(L.netLength(b2, defs, "CLK_P").length, 55, .15);
+  close(L.netLength(b2, defs, "CLK_N").length, 55, .15);
+});
+
 console.log("PASS " + passed + " length-tuning tests");
