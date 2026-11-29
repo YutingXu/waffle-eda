@@ -59,7 +59,14 @@ for f in ["tests/fixtures/import/demo.kicad_pcb", "tests/fixtures/altium/pidp11-
     if os.path.exists(p): fx[os.path.basename(p)] = base64.b64encode(open(p, "rb").read()).decode()
 open(tmp + "/fixtures.js", "w").write("globalThis.__gpuFixtures=" + json.dumps(fx) + ";")
 h = open(app + "/index.html").read()
-h = h.replace("<head>", '<head><base href="file://%s/"><script>window.__errs=[];addEventListener("error",e=>__errs.push(e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno));</script>' % app, 1)
+# Every case reads the editor's canvas back, and that canvas is also the overlay of the GPU frame (airwires,
+# selection). Chrome moves a canvas to its software rasteriser after a few getImageData calls and back to the
+# GPU on a resize, so the switch fell between the two draws of whichever case came next: its GPU frame then had
+# its one-pixel lines rasterised differently from the 2D frame's. Ask for the read-back backend from the start
+# (as the test's own canvases do), before the editor makes the context.
+backend = ('(()=>{const get=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,attrs){'
+           'return get.call(this,type,type==="2d"&&this.id==="canvas"?{...attrs,willReadFrequently:true}:attrs);};})();')
+h = h.replace("<head>", '<head><base href="file://%s/"><script>window.__errs=[];addEventListener("error",e=>__errs.push(e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno));%s</script>' % (app, backend), 1)
 h = h.replace("</body>", '<script src="file://%s/tests/pcb/dense-board.js"></script><script src="file://%s/fixtures.js"></script><script src="file://%s/tests/canvas/gpu-pixels.js"></script></body>' % (root, tmp, root))
 open(tmp + "/px.html", "w").write(h)
 s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()

@@ -416,6 +416,29 @@ await test("damage at a display LOD level covers where a changed ring's simplifi
   assert.ok(moved.some(e => !inside(edges, e)), "the simplified outline moved outside the changed edges' boxes (the case is exercised)");
   assert.ok(moved.every(e => inside(lod, e)), "damage at the LOD level covers every moved segment");
 });
+// (f) A view token keeps the region objects, not their contents. A region edited in place after the
+// token was taken (its data reassigned, or its net: a net rename writes region.net) is no longer the
+// copper that frame showed, and the engine cannot say where it changed: viewDamage must answer null
+// (repaint everything), never [] (nothing changed). A replaced region is still compared, and a
+// token taken after the edit compares clean with itself.
+await test("a region edited in place after a view was taken leaves its damage unknown", async () => {
+  if (!engine) return;
+  const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  const region = x => C.region([rect(x, 0, 6, 4), rect(x + 1, 1, 1, 1)], "Top", "GND"), other = C.region([rect(20, 0, 3, 3)], "Bottom", "SIG");
+  const a = region(0), list = [a, other], before = C.view(list);
+  assert.deepEqual([...C.viewDamage(before, C.view(list), 10)], [], "nothing edited: nowhere differs");
+  const replaced = C.viewDamage(before, C.view([region(2), other]), 10);
+  assert.ok(replaced?.length > 0 && replaced.layers.has("Top"), "a replaced region is compared: boxes on its layer");
+  Object.assign(a, region(2));
+  assert.equal(C.viewDamage(before, C.view(list), 10), null, "new data in the same object: unknown, not unchanged");
+  const edited = C.view(list);
+  assert.deepEqual([...C.viewDamage(edited, C.view(list), 10)], [], "a token taken after the edit is current");
+  other.net = "RENAMED";
+  assert.equal(C.viewDamage(edited, C.view(list), 10), null, "a net written in place: unknown");
+  const renamed = C.view(list);
+  assert.equal(C.copperChange([a], [a]).same, true);
+  assert.deepEqual([...C.viewDamage(renamed, C.view(list), 10)], []);
+});
 console.log("  " + JSON.stringify({...stats, digests: stats.digests.length}));
 console.log(passed + " pour copper tests passed" + (engine ? "" : " (no runs on this build: (c) skipped)"));
 })().catch(e => { console.error(e); process.exitCode = 1; });

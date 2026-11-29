@@ -1310,10 +1310,13 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     const board = Atrium.sheet("pcb","Coverage display detail"), defs = new Map();
     const opacity = PCB.opacity.track, enabled = lod.enabled, dpr = Math.min(4,Math.max(1,devicePixelRatio));
     const rect = (x,y,w,h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
-    const shape = offset => P.region([rect(-17,-12,34,24), ...Array.from({length:30},(_,n) =>
+    // shift moves the whole copper: each pass below has copper of its own. The pour engine keeps a
+    // display level with the copper's runs, whichever region holds them (release() drops a region's
+    // own entries), so a level one pass built would be ready at once in the next.
+    const shape = (offset, shift=0) => P.region([rect(-17+shift,-12,34,24), ...Array.from({length:30},(_,n) =>
       Array.from({length:96},(_,i)=>{
         const a = i*Math.PI/48;
-        return [-13+(n%6)*5+offset+.45*Math.cos(a),-9+Math.floor(n/6)*4+.65*Math.sin(a)];
+        return [-13+(n%6)*5+offset+shift+.45*Math.cos(a),-9+Math.floor(n/6)*4+.65*Math.sin(a)];
       }))],"Top","GND");
     board.outline = rect(-21,-16,42,32);
     board.items = [{id:"lod-ordered-track",kind:"track",layer:"Top",width:.4,points:[[-16,0],[16,0]]}];
@@ -1324,7 +1327,8 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       for (const ordered of [false,true]) {
         PCB.setOpacity("track",ordered?.5:1);
         lod.enabled = true;
-        region = shape(0);
+        const shift = ordered ? .03 : 0;
+        region = shape(0,shift);
         board.pcbDrawing = {annotations:{},pours:[region]};
         board.sourcePourSignature = P.signature(board,defs);
         view.invalidate();
@@ -1337,9 +1341,10 @@ globalThis.atriumGpuPixels = async function (o = {}) {
             pixels:image.getContext("2d").getImageData(0,0,image.width,image.height).data};
         };
         const high=paint(26), firstVersion=lod.version;
-        // Let an actual idle result arrive for the same copper at another scale.
-        const waiting=P.lodRingsAt(region,4);
-        if (waiting || !await until(()=>lod.version!==firstVersion && P.lodRingsAt(region,4)))
+        // Let an actual idle result arrive for the same copper at another scale: a coarser level
+        // than the one the low-scale view below fills, which therefore still has to be built.
+        const waiting=P.lodRingsAt(region,2);
+        if (waiting || !await until(()=>lod.version!==firstVersion && P.lodRingsAt(region,2)))
           throw Error("low-scale display detail did not finish");
         const highAgain=paint(26);
         // The low-scale view must use a real new level, even at a fixed pose.
@@ -1352,7 +1357,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
         const disabled=paint(4);
         lod.enabled=true;
         const enabledAgain=paint(4);
-        const raw={...region}, moved=shape(.22);
+        const raw={...region}, moved=shape(.22,shift);
         Object.assign(region,moved); view.invalidate();
         const edited=paint(26);
         Object.assign(region,raw); view.invalidate();
