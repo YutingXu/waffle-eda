@@ -1191,8 +1191,22 @@ globalThis.AtriumECO = (() => {
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return;}
     const H=globalThis.AtriumNavHost;
     const node=(tag,text,cls)=>AtriumNavCommon.el(tag, text, cls);
-    const button=(label,act,title,cls)=>{const b=node("button",label,cls);b.type="button";b.onclick=act;if(title)b.title=title;if(cls==="eco-pick"){b.classList.add("ui-button");b.dataset.size="sm";}return b;};
-    const check=(label,value,title)=>{const l=node("label",null,"eco-opt"),c=node("input");c.type="checkbox";c.checked=value;l.append(c,node("span",label));if(title)l.title=title;return [l,c];};
+    const button=(label,act,title,cls,variant)=>{
+      const b=node("button",label,cls?"ui-button "+cls:"ui-button");
+      b.type="button";b.onclick=act;
+      if(title)b.title=title;
+      if(variant)b.dataset.variant=variant;
+      if(cls==="eco-pick"||cls==="eco-never"){b.dataset.size="sm";}
+      return b;
+    };
+    const check=(label,value,title)=>{const l=node("label",null,"ui-checkbox-row eco-opt"),c=node("input");c.type="checkbox";c.checked=value;l.append(c,node("span",label));if(title)l.title=title;return [l,c];};
+    const dockIcon=()=>{
+      const NS="http://www.w3.org/2000/svg",s=document.createElementNS(NS,"svg");
+      s.setAttribute("width","14");s.setAttribute("height","14");s.setAttribute("viewBox","0 0 14 14");s.setAttribute("fill","none");s.setAttribute("aria-hidden","true");
+      const r=document.createElementNS(NS,"rect");r.setAttribute("x","1.25");r.setAttribute("y","2");r.setAttribute("width","11.5");r.setAttribute("height","10");r.setAttribute("rx","1.5");r.setAttribute("stroke","currentColor");r.setAttribute("stroke-width","1.2");
+      const l=document.createElementNS(NS,"line");l.setAttribute("x1","8.5");l.setAttribute("y1","2");l.setAttribute("x2","8.5");l.setAttribute("y2","12");l.setAttribute("stroke","currentColor");l.setAttribute("stroke-width","1.2");
+      s.append(r,l);return s;
+    };
     const dialog=node("dialog",null,"work-dialog eco-dialog");dialog.setAttribute("aria-label","Engineering change order");
     let direction=o.reverse||o.direction==="sch"?"sch":"pcb";
     // Altium updates from the whole project; a single sheet stays one choice away.
@@ -1201,14 +1215,24 @@ globalThis.AtriumECO = (() => {
     const startDoc=H?.currentId?.(),startSel=H?.selection?.()||[];
     const collapsed=new Set();
     let matchDecisions=[],planToken=0,closed=false,matchPage=0,planScope="";
-    const head=node("div",null,"eco-head"),title=node("h2"),sub=node("span",null,"eco-sub");
-    const gear=button("Sync Settings",()=>{settings=!settings;render();},"Never-sync rules, defaults for new parts and the sync history","eco-gear");
-    head.append(title,sub,gear);
-    // Plain words for the Altium term: an ECO is the list of changes below.
-    const explain=node("p","Engineering Change Order (ECO): the list of differences between the schematic and the board. Tick what to apply; Validate checks it; Execute applies it as one undo step.","eco-explain");
-    const dir=node("select");dir.setAttribute("aria-label","Direction");
+    const head=node("div",null,"eco-head"),headMain=node("div",null,"eco-head-main"),title=node("h2"),sub=node("span",null,"ui-badge eco-sub");
+    sub.dataset.tone="accent";
+    headMain.append(title,sub);
+    const gear=button("Sync Settings",()=>{settings=!settings;render();},"Never-sync rules, defaults for new parts and the sync history","eco-gear","quiet");
+    const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Center ECO dialog");dockBtn.setAttribute("aria-pressed","true");dockBtn.title="Float centered";dockBtn.append(dockIcon());
+    dockBtn.onclick=()=>{
+      const fl=dialog.dataset.floating==="true";
+      dialog.dataset.floating=fl?"false":"true";
+      dockBtn.setAttribute("aria-pressed",fl?"true":"false");
+      dockBtn.title=fl?"Float centered":"Dock to side";
+      dockBtn.setAttribute("aria-label",fl?"Float ECO dialog":"Dock ECO dialog to side");
+    };
+    const closeX=node("button","×","ui-close");closeX.type="button";closeX.setAttribute("aria-label","Close Engineering Change Order");closeX.onclick=()=>dialog.close();
+    const headTools=node("div",null,"eco-head-tools");headTools.append(gear,dockBtn,closeX);
+    head.append(headMain,headTools);
+    const dir=node("select",null,"ui-field");dir.setAttribute("aria-label","Direction");
     dir.add(new Option("Update PCB from schematics","pcb"));dir.add(new Option("Update schematics from PCB","sch"));dir.value=direction;
-    const source=node("select"),target=node("select");source.setAttribute("aria-label","Schematics");target.setAttribute("aria-label","Board");
+    const source=node("select",null,"ui-field"),target=node("select",null,"ui-field");source.setAttribute("aria-label","Schematics");target.setAttribute("aria-label","Board");
     source.add(new Option("All schematics","*"));for(const s of sheets)source.add(new Option(s.name,s.id));
     for(const b of boards)target.add(new Option(b.name,b.id));
     source.value=scope;target.value=boardId;
@@ -1225,25 +1249,31 @@ globalThis.AtriumECO = (() => {
     const opts=node("div",null,"eco-opts");opts.append(removeLabel,roomsLabel,arrangeLabel);
     // Search and filters.
     const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes (R12, GND, footprint…)";search.setAttribute("aria-label","Search changes");
-    const chips=node("div",null,"eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
+    const chips=node("div",null,"ui-chips eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
     tools.append(AtriumUI.searchField(search),chips);
+    const controls=node("div",null,"eco-controls");controls.append(bar,opts,tools);
     const body=node("div",null,"eco-body");
     const wrap=node("div",null,"eco-table-wrap"),table=node("table",null,"ui-table eco-table"),thead=node("thead"),tbody=node("tbody");
     const all=node("input");all.type="checkbox";all.setAttribute("aria-label","Include all changes");
     const hr=node("tr"),th0=node("th",null,"eco-enable");th0.append(all);hr.append(th0);
     for(const [t,c] of [["Change","eco-what"],["Where","eco-doc"],["Check","eco-state"],["Done","eco-state"],["Message","eco-msg"],["",""]])hr.append(node("th",t,c));
-    thead.append(hr);table.append(thead,tbody);wrap.append(table);
-    const matchBox=node("details",null,"eco-matches"),matchSummary=node("summary"),matchBody=node("div");
+    thead.append(hr);table.append(thead,tbody);
+    const emptyWrap=node("div",null,"eco-empty-wrap"),emptyBox=node("div",null,"ui-empty");
+    emptyBox.dataset.centred="";emptyWrap.append(emptyBox);emptyWrap.hidden=true;
+    wrap.append(table,emptyWrap);
+    const matchBox=node("details",null,"eco-matches"),matchSummary=node("summary"),matchLabel=node("span"),matchCount=node("span",null,"ui-count"),matchBody=node("div");
+    matchSummary.append(matchLabel,matchCount);
     matchBox.append(matchSummary,matchBody);
     const detail=node("aside",null,"eco-detail");detail.setAttribute("aria-live","polite");
     const page=node("div",null,"eco-settings");
     body.append(wrap,page);
-    const warnBox=node("div",null,"ui-notice eco-warn"),reportBox=node("div",null,"eco-report"),diffBox=node("details",null,"eco-diff");warnBox.dataset.tone="warning";diffBox.hidden=true;
+    const warnBox=node("div",null,"ui-notice eco-warn"),reportBox=node("div",null,"ui-notice eco-report"),diffBox=node("details",null,"eco-diff");
+    warnBox.dataset.tone="warning";reportBox.dataset.tone="success";diffBox.hidden=true;
     const notes=node("details",null,"eco-notes"),notesSum=node("summary"),notesList=node("ul");notes.append(notesSum,notesList);
-    const status=node("div",null,"eco-status ui-dialog-status");status.setAttribute("role","status");
+    const status=node("span",null,"eco-status");status.setAttribute("role","status");
     const say=t=>{status.textContent=t;};
     const footer=node("div",null,"work-actions eco-actions");
-    const openFile=button("Open ECO…",async()=>{
+    const doOpenFile=async()=>{
       try{
         const f=await ctx.pickFile([".waffle-eco"]);if(!f)return;
         const r=reopen(proj(),JSON.parse(await f.text()));
@@ -1253,14 +1283,20 @@ globalThis.AtriumECO = (() => {
         result=checked=diff=warned=null;executed=false;render();
         say("Opened "+f.name+(r.stale?". "+r.stale+" outdated change"+(r.stale===1?" was":"s were")+" left out.":". Review and validate the changes."));
       }catch(e){say(e.message);}
-    });
-    const exportFile=button("Export ECO…",async()=>{
+    };
+    const doExportFile=async()=>{
       try{const p={...current,changes:current.changes.filter(c=>c.selected).map(({alt,...c})=>c)};
         const ok=await ctx.exportFile(proj().name.replace(/[\\/:*?"<>|]/g,"-")+".waffle-eco",serialize(p));if(ok)say("Selected changes exported.");}catch(e){say(e.message);}
-    });
-    const report=button("Report Changes…",async()=>{
+    };
+    const doReport=async()=>{
       try{const ok=await ctx.exportFile(proj().name.replace(/[\\/:*?"<>|]/g,"-")+"-ECO-report.txt",reportText(current,result||checked));if(ok)say("Report saved.");}catch(e){say(e.message);}
-    });
+    };
+    const ecoFileBtn=button("ECO File…",null,"Open, export, or save a report of this change list",null,"secondary");
+    AtriumNavCommon.actionMenu(ecoFileBtn,()=>[
+      {label:"Open ECO…",run:doOpenFile},
+      {label:"Export ECO…",enabled:!!(current?.changes||[]).some(c=>!c.ignored&&c.selected),run:doExportFile},
+      {label:"Report Changes…",enabled:!!current,run:doReport}
+    ]);
     const board=()=>proj().documents.find(d=>d.id===boardId);
     // ---- the diff engine's preview of the result (AtriumDiff, lazy)
     let diffToken=0;
@@ -1337,7 +1373,7 @@ globalThis.AtriumECO = (() => {
       try{runValidate();render();
         say(checked.error||(warned.length?warned.length+" thing"+(warned.length===1?"":"s")+" to know before Execute (above).":"All "+checked.applied+" ticked changes can be executed."));
       }catch(e){say(e.message);}
-    });
+    },"Check every ticked change without applying anything, and explain what to know first",null,"secondary");
     let confirmArmed=false;
     const run2=button("Execute Changes",()=>{
       try{
@@ -1359,11 +1395,9 @@ globalThis.AtriumECO = (() => {
         // Preferences › Schematic: after Update PCB, show the board fitted to the parts (default) or stay here.
         if(p.direction!=="sch"&&r.applied&&afterUpdate()!=="stay")showBoard(p.board,msg);
       }catch(e){say(e.message);}
-    });
-    footer.append(status,openFile,exportFile,report,button("Close",()=>dialog.close()),validate,run2);
-    validate.title="Check every ticked change without applying anything, and explain what to know first";run2.title="Apply the ticked changes (one undo step)";
-    openFile.title="Open a saved change list (.waffle-eco)";exportFile.title="Save the ticked changes as a change list (.waffle-eco)";
-    dialog.append(head,explain,bar,opts,matchBox,tools,body,detail,warnBox,diffBox,reportBox,notes,footer);
+    },"Apply the ticked changes (one undo step)","is-primary","primary");
+    footer.append(ecoFileBtn,status,button("Close",()=>dialog.close(),null,null,"secondary"),validate,run2);
+    dialog.append(head,controls,matchBox,body,detail,warnBox,diffBox,reportBox,notes,footer);
     const memo=()=>loadMemo(memoKey(boardId,direction)),saveMemoNow=()=>saveMemo(memoKey(boardId,direction),memo());
     async function compare(){
       scope=source.value;boardId=target.value;direction=dir.value;
@@ -1394,9 +1428,10 @@ globalThis.AtriumECO = (() => {
     function syncTotals(){
       const changes=(current?.changes||[]).filter(c=>!c.ignored),on=changes.filter(c=>c.selected).length;
       all.checked=on===changes.length&&on>0;all.indeterminate=on>0&&on<changes.length;all.disabled=executed||!changes.length;
-      run2.disabled=executed||!on||!!current?.review?.pending;validate.disabled=run2.disabled;exportFile.disabled=!on;report.disabled=!current;
+      run2.disabled=executed||!on||!!current?.review?.pending;validate.disabled=run2.disabled;
       run2.textContent=executed?"Executed":confirmArmed?"Execute anyway":on?"Execute "+on+" Change"+(on===1?"":"s"):"Execute Changes";
       run2.classList.toggle("is-armed",confirmArmed);
+      run2.dataset.variant=confirmArmed?"danger":"primary";
     }
     function syncRow(c){const r=ui.rows.get(c.id);if(r){r.box.checked=!!c.selected;r.tr.classList.toggle("is-off",!c.selected);}}
     function setMany(list,on){
@@ -1426,15 +1461,18 @@ globalThis.AtriumECO = (() => {
       const n=counts();chips.replaceChildren();
       for(const [k,label] of [["all","All"],["conflicts","Conflicts"],["board","Changed since last sync"],["off","Excluded"],["ignored","Never sync"],["problems","Problems"]]){
         if(k!=="all"&&!n[k]&&filter!==k)continue;
-        const b=button(label+" "+n[k],()=>{filter=k;render();},null,"ui-chip eco-chip");b.setAttribute("aria-pressed",String(filter===k));chips.append(b);
+        const b=node("button",label+" "+n[k],"ui-chip eco-chip");b.type="button";b.onclick=()=>{filter=k;render();};
+        b.setAttribute("aria-pressed",String(filter===k));chips.append(b);
       }
     }
     function choice(c,td){
-      const box=node("span",null,"eco-choice");box.setAttribute("role","radiogroup");box.setAttribute("aria-label","Keep which value for "+c.object);
+      const box=node("span",null,"ui-segmented eco-choice");box.setAttribute("role","radiogroup");box.setAttribute("aria-label","Keep which value for "+c.object);
       const pcbDir=direction==="pcb";
       const opts=[[pcbDir?"forward":"reverse","Schematic: "+show(c.conflict.schematic)],[pcbDir?"reverse":"forward","Board: "+show(c.conflict.board)]];
       for(const [use,label] of opts){
-        const b=button(label,e=>{e.stopPropagation();c.use=use;c.selected=true;if(!invalidate())render();},"Keep this value on both sides","eco-pick");
+        const b=node("button",label,"ui-segment");b.type="button";b.dataset.size="sm";
+        b.onclick=e=>{e.stopPropagation();c.use=use;c.selected=true;if(!invalidate())render();};
+        b.title="Keep this value on both sides";
         b.setAttribute("role","radio");b.setAttribute("aria-checked",String(c.use===use));
         if(use==="reverse"&&!c.alt){b.disabled=true;b.title="This value cannot be copied to the other side.";}
         box.append(b);
@@ -1462,16 +1500,17 @@ globalThis.AtriumECO = (() => {
       const s1=sec("Never sync","Changes you chose to keep different on the schematic and the board. They are left out of every update until you sync them again.");
       if(!rules.length)s1.append(node("p","No rules. Use “Never sync” on a change to add one.","eco-set-empty"));
       else{const ul=node("ul",null,"eco-rules");for(const r of rules){const li=node("li");li.append(node("span",r.label||(r.object+" · "+(ACTION_LABEL[r.action]||r.action))),
-        button("Sync Again",()=>{ctx.edit(()=>syncAgain(board(),r));compare();say("“"+(r.label||r.object)+"” is synced again.");},"Remove this rule"));ul.append(li);}s1.append(ul);}
+        button("Sync Again",()=>{ctx.edit(()=>syncAgain(board(),r));compare();say("“"+(r.label||r.object)+"” is synced again.");},"Remove this rule",null,"secondary"));ul.append(li);}s1.append(ul);}
       const s2=sec("New parts","How footprints arrive on the board the first time.");
       const [rl,rb]=check("Create a room per sheet",roomsBox.checked);rb.disabled=!roomsAvailable;rb.onchange=()=>{roomsBox.checked=rb.checked;setPref("rooms",rb.checked);compare();};
       const [al,ab]=check("Arrange new parts inside the board",arrangeBox.checked);ab.onchange=()=>{arrangeBox.checked=ab.checked;setPref("arrange",ab.checked);};
-      const hint=button("Show the Grouping Hint Again",()=>{try{localStorage.removeItem("atrium.hint.ecoClusters");}catch{}say("The hint shows after the next update that adds parts.");});
-      s2.append(rl,al,hint);
+      const hintWrap=node("div",null,"eco-set-actions");
+      hintWrap.append(button("Show the Grouping Hint Again",()=>{try{localStorage.removeItem("atrium.hint.ecoClusters");}catch{}say("The hint shows after the next update that adds parts.");},null,null,"secondary"));
+      s2.append(rl,al,hintWrap);
       const base=baseOf(b),n=base?Object.keys(base).length:0;
       const s3=sec("Sync history",n?"Waffle remembers the last values both sides agreed on for "+n+" part"+(n===1?"":"s")+". It uses them to tell schematic edits from board edits and to spot conflicts.":"Nothing yet. After the first Execute, Waffle remembers the values both sides agreed on, to tell schematic edits from board edits.");
-      if(n)s3.append(button("Forget Sync History",()=>{ctx.edit(()=>forgetBase(board()));compare();say("Sync history cleared. Differences now follow the update direction.");},"Differences no longer show which side changed"));
-      page.append(button("Back to Changes",()=>{settings=false;render();},null,"eco-back"));
+      if(n){const sw=node("div",null,"eco-set-actions");sw.append(button("Forget Sync History",()=>{ctx.edit(()=>forgetBase(board()));compare();say("Sync history cleared. Differences now follow the update direction.");},"Differences no longer show which side changed",null,"secondary"));s3.append(sw);}
+      page.append(button("Back to Changes",()=>{settings=false;render();},null,"eco-back","secondary"));
     }
     function chooseMatch(source,target,action){
       try{matchDecisions=decide(current,source,target,action);compare();}catch(e){say(e.message);}
@@ -1479,7 +1518,9 @@ globalThis.AtriumECO = (() => {
     function renderMatches(){
       const r=current?.review,ms=current?.matches||[],required=r?.pending||0;
       matchBox.hidden=settings||!(ms.length||r?.sources.length);
-      matchSummary.textContent=required?"Review component matches · "+required+" decision"+(required===1?"":"s")+" needed":"Component matches ("+ms.length+")";
+      matchLabel.textContent=required?"Review component matches · "+required+" decision"+(required===1?"":"s")+" needed":"Component matches";
+      matchCount.textContent=String(required||ms.length);
+      if(required)matchCount.dataset.tone="warning";else delete matchCount.dataset.tone;
       matchBody.replaceChildren();if(matchBox.hidden||!matchBox.open)return;
       const targets=new Map(r.targets.map(x=>[x.target,x])),reviewed=new Set(r.sources.map(x=>x.source));
       const records=[...r.sources.map(row=>({source:row})),...r.targets.filter(t=>!t.assigned&&!t.waiting).map(row=>({target:row})),
@@ -1504,7 +1545,7 @@ globalThis.AtriumECO = (() => {
         if(entry.source){
           const row=entry.source;
           origin.textContent=row.ref+" · "+row.sheet+coordinates(row,sameSource);
-          const pick=node("select");pick.setAttribute("aria-label","Footprint for "+row.ref);
+          const pick=node("select",null,"ui-field");pick.setAttribute("aria-label","Footprint for "+row.ref);
           pick.add(new Option("New schematic component",""));
           for(const id of row.candidates){const target=targets.get(id),op=new Option(name(target),id);
             op.disabled=target.assigned&&row.choice!==id;pick.add(op);}
@@ -1512,14 +1553,14 @@ globalThis.AtriumECO = (() => {
           const explain=()=>{const e=row.evidence.find(e=>e.target===pick.value);
             if(e)evidenceCell(why,e.confidence,e.reasons);else why.textContent="No board footprint paired";};
           explain();
-          const accept=button(own(row,"choice")?"Confirmed":"Accept",()=>chooseMatch(row.source,pick.value||null),null,"eco-pick");
+          const accept=button(own(row,"choice")?"Confirmed":"Accept",()=>chooseMatch(row.source,pick.value||null),null,"eco-pick","secondary");
           accept.disabled=executed||own(row,"choice");pick.disabled=executed;
           pick.onchange=()=>{explain();accept.disabled=false;accept.textContent=pick.value?"Accept pairing":"Mark new";};
           action.append(accept);
         }else if(entry.target){
           const t=entry.target;origin.textContent="—";destination.textContent=name(t);
           why.textContent=t.locked?"Locked footprint":"No schematic component paired";
-          const pick=node("select");pick.setAttribute("aria-label","Unpaired footprint "+t.ref);
+          const pick=node("select",null,"ui-field");pick.setAttribute("aria-label","Unpaired footprint "+t.ref);
           pick.add(new Option("Choose…",""));pick.add(new Option("Keep on board","keep"));
           if(!t.locked&&direction==="pcb")pick.add(new Option("Remove footprint","remove"));pick.value=t.choice||"";
           pick.disabled=executed||t.locked||direction==="sch";pick.onchange=()=>{if(pick.value)chooseMatch(null,t.target,pick.value);};action.append(pick);
@@ -1530,8 +1571,8 @@ globalThis.AtriumECO = (() => {
       }
       matchBody.append(t);
       if(records.length>size){
-        const nav=node("div",null,"eco-match-pages"),prev=button("Previous",()=>{matchPage--;renderMatches();},null,"eco-pick"),
-          next=button("Next",()=>{matchPage++;renderMatches();},null,"eco-pick");
+        const nav=node("div",null,"eco-match-pages"),prev=button("Previous",()=>{matchPage--;renderMatches();},null,"eco-pick","secondary"),
+          next=button("Next",()=>{matchPage++;renderMatches();},null,"eco-pick","secondary");
         prev.disabled=matchPage===0;next.disabled=(matchPage+1)*size>=records.length;
         nav.append(prev,node("span",(matchPage*size+1)+"–"+Math.min((matchPage+1)*size,records.length)+" of "+records.length),next);matchBody.append(nav);
       }
@@ -1552,8 +1593,9 @@ globalThis.AtriumECO = (() => {
       title.textContent=settings?"Sync Settings":direction==="sch"?"Update Schematics from PCB":"Update PCB from Schematics";
       sub.textContent=direction==="sch"?(b?.name||"")+" → "+(scope==="*"?"all schematics":sheets.find(s=>s.id===scope)?.name):(scope==="*"?"All schematics":sheets.find(s=>s.id===scope)?.name)+" → "+(b?.name||"");
       gear.setAttribute("aria-pressed",String(settings));
+      gear.dataset.variant=settings?"secondary":"quiet";
       removeLabel.hidden=roomsLabel.hidden=arrangeLabel.hidden=direction==="sch";
-      for(const n of [explain,bar,opts,matchBox,tools,wrap,notes,warnBox,diffBox,reportBox,validate,run2,exportFile,openFile,report])n.classList.toggle("is-hidden",settings);
+      for(const n of [controls,matchBox,wrap,notes,warnBox,diffBox,reportBox,validate,run2,ecoFileBtn])n.classList.toggle("is-hidden",settings);
       page.hidden=!settings;
       if(settings){renderSettings();detail.hidden=true;return;}
       renderMatches();renderChips();
@@ -1574,8 +1616,7 @@ globalThis.AtriumECO = (() => {
         const gr=node("tr",null,"eco-group"),gc=node("td",null,"eco-enable"),gb=node("input");gb.type="checkbox";gb.disabled=executed;
         gb.setAttribute("aria-label","Include all: "+kindName(g));gb.onchange=()=>setMany(list.filter(c=>!c.ignored||filter==="ignored"),gb.checked);gc.append(gb);
         const name=node("td",null,"eco-group-name");name.colSpan=6;
-        const tw=node("button",kindName(g),"eco-twisty");tw.type="button";tw.setAttribute("aria-expanded",String(!collapsed.has(g)));
-        tw.onclick=()=>{if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);render();};
+        const tw=button(kindName(g),()=>{if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);render();},null,"eco-twisty","quiet");tw.setAttribute("aria-expanded",String(!collapsed.has(g)));
         const count=node("span","","eco-count");name.append(tw,count);if(HELP[g])name.append(node("span",HELP[g],"eco-group-help"));gr.append(gc,name);tbody.append(gr);
         ui.groups.set(g,{box:gb,count,list});syncGroup(g);
         if(collapsed.has(g))continue;
@@ -1596,7 +1637,7 @@ globalThis.AtriumECO = (() => {
           const never=button(c.ignored?"Sync Again":"Never Sync",e=>{e.stopPropagation();
             const was=!!c.ignored;ctx.edit(()=>{if(was)syncAgain(board(),ruleOf(c));else neverSync(board(),c);});
             compare();say(was?"“"+describe(c)+"” is back in the list.":"“"+describe(c)+"” will not be synced. Sync Settings lists it and can bring it back.");},
-            c.ignored?"Bring this change back into updates":"Leave this difference alone in every future update (listed in Sync Settings)","eco-never");
+            c.ignored?"Bring this change back into updates":"Leave this difference alone in every future update (listed in Sync Settings)","eco-never","quiet");
           never.disabled=executed;
           const tdN=node("td",null,"eco-row-tools");tdN.append(never);
           tr.append(c0,what,node("td",c.use==="reverse"?(direction==="pcb"?(c.sheetName||"Schematic"):current.boardName):(c.document||""),"eco-doc"),
@@ -1607,13 +1648,18 @@ globalThis.AtriumECO = (() => {
         }
         if(list.length>limit){
           const tr=node("tr",null,"eco-more"),td=node("td");td.colSpan=7;
-          const more=button("Show "+Math.min(list.length-limit,PAGE*5)+" more of "+(list.length-limit)+" "+kindName(g).toLowerCase(),()=>{shown.set(g,limit+PAGE*5);render();});
+          const more=button("Show "+Math.min(list.length-limit,PAGE*5)+" more of "+(list.length-limit)+" "+kindName(g).toLowerCase(),()=>{shown.set(g,limit+PAGE*5);render();},null,null,"secondary");
           td.append(more);tr.append(td);tbody.append(tr);
         }
       }
+      table.hidden=!visibleN;
+      emptyWrap.hidden=!!visibleN;
+      wrap.classList.toggle("is-empty",!visibleN);
       if(!visibleN){
-        const tr=node("tr"),td=node("td"),box=node("div",!current?"Comparing…":current.review.pending?"Resolve the component matches above to complete this change list.":!changes.length?"The schematic and the board are in sync. Nothing to change.":query?"No change matches “"+query+"”.":"No changes in this view.","ui-empty eco-empty");
-        box.dataset.centred="";td.colSpan=7;td.append(box);tr.append(td);tbody.append(tr);
+        emptyBox.replaceChildren();
+        const headingText=!current?"Comparing…":current.review.pending?"Component matches need review":!changes.length?"Schematic and board are in sync":query?"No matching changes":"No changes in this view";
+        const detailText=!current?"Checking components, nets, and footprints across the project.":current.review.pending?"Resolve the component matches above to complete this change list.":!changes.length?"No differences to apply.":query?"No change matches “"+query+"”.":"Switch filter chips above to inspect other categories.";
+        emptyBox.append(node("strong",headingText),node("p",detailText));
       }
       // Warnings Validate found, explained; and the report after Execute.
       warnBox.replaceChildren();warnBox.hidden=executed||!warned?.length;
@@ -1627,7 +1673,7 @@ globalThis.AtriumECO = (() => {
         const bad=result.rows.filter(r=>r.state==="failed");
         if(bad.length){const ul=node("ul");for(const r of bad.slice(0,20))ul.append(node("li",r.object+": "+r.message));reportBox.append(ul);}
         const undo=globalThis.AtriumKeymap?.hintFor?.("undo","pcb");
-        reportBox.append(node("p","Undo"+(undo?" ("+undo+")":"")+" reverts the whole update. Report Changes… saves this list.","eco-why"));
+        reportBox.append(node("p","Undo"+(undo?" ("+undo+")":"")+" reverts the whole update. ECO File… › Report Changes… saves this list.","eco-why"));
       }
       notes.hidden=!current?.issues.length;notesSum.textContent=(current?.issues.length||0)+" note"+(current?.issues.length===1?"":"s")+" (not changed)";
       notesList.replaceChildren(...(current?.issues||[]).slice(0,500).map(i=>node("li",i)));
@@ -1647,7 +1693,7 @@ globalThis.AtriumECO = (() => {
       dialog.remove();
     };
     run2.dataset.uiDefault="false";
-    globalThis.AtriumShell?.adoptDialog?.(dialog, {title, body, actions:footer, sheet:true});
+    globalThis.AtriumShell?.adoptDialog?.(dialog, {title, body, actions:footer, sheet:true, order:"provided", defaultAction:false});
     dialog.showModal();compare();
     // Net class and pair directives need the rules module, which the editor loads on demand.
     if(!globalThis.AtriumRules&&globalThis.AtriumLazy?.need)AtriumLazy.need("AtriumRules").then(()=>{if(dialog.open&&!executed&&!checked)compare();},()=>{});
