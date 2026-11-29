@@ -186,7 +186,8 @@ globalThis.AtriumSchPatch = (() => {
       }
       if(appended.has(item.id))throw Error("Two new schematic objects share an identity.");
       const record=records.length;appended.set(item.id,{record,role:item.kind});records.push(r);
-      changes.push({record,field:"Added "+item.kind,before:"—",after:w?item.points:[item.x,item.y]});
+      const label=globalThis.AtriumPCBPatch?.describeItem?.(item)||item.kind;
+      changes.push({record,object:label,field:"Added "+item.kind,before:"—",after:w?item.points:[item.x,item.y]});
     }
     header.set("Weight",String(records.length));
     return appended;
@@ -238,7 +239,9 @@ globalThis.AtriumSchPatch = (() => {
       const point=(role==="junction"&&type===29) || (role==="label"&&type===4) || (role==="netlabel"&&[17,25].includes(type));
       const port=role==="portLabel"&&type===18;
       const allow=part?["ref","value","x","y"]:wire?["points"]:point?(kind==="junction"?["x","y"]:["x","y","text"]):port?["text"]:[];
-      const bad=fields.find(k=>!allow.includes(k));if(bad)throw Error((before.ref||kind)+" · "+bad+" cannot be transferred to this Altium schematic record.");
+      const bad=fields.find(k=>!allow.includes(k));
+      const label=globalThis.AtriumPCBPatch?.describeItem?.(before)||(before.ref||kind);
+      if(bad)throw Error(label+" · "+bad+" cannot be transferred to this Altium schematic record. Undo this edit, or export as KiCad / Save as Waffle Project.");
       if(part&&(fields.includes("x")||fields.includes("y")))moveOwned(index,tickOf(after.x)-tickOf(before.x),tickOf(-after.y)-tickOf(-before.y));
       for(const field of fields){
         let target=index;
@@ -266,7 +269,7 @@ globalThis.AtriumSchPatch = (() => {
         else if(wire&&field==="points"){
           setWirePoints(record,after.points);
         }
-        changes.push({record:target,field,before:before[field],after:after[field]});
+        changes.push({record:target,object:globalThis.AtriumPCBPatch?.describeItem?.(after)||label,field,before:before[field],after:after[field]});
       }
     }
     if(renamed.size){

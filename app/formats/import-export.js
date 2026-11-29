@@ -22,6 +22,8 @@ globalThis.AtriumImportExport = (() => {
     "import_export.exportSuffix": "{name}-export{extension}",
     "import_export.design": "Design",
     "import_export.altiumAscii": "Altium Designer (ASCII)",
+    "import_export.altiumBinary": "Altium binary source copy",
+    "import_export.updatingPours": "Updating copper pours…",
     "import_export.originalEagle": "Original EAGLE {record}",
     "import_export.reportKind": "{kind}",
     "import_export.missingDefinition": "The exported project does not include this Waffle definition.",
@@ -177,18 +179,96 @@ globalThis.AtriumImportExport = (() => {
       if (kind.startsWith(prefix)) return t(key,{record:kind.slice(prefix.length)});
     return t("import_export.reportKind",{kind:G.AtriumI18n?.text?.(kind,"translator") || kind});
   }
+  const sessionOriginals = new WeakMap();
   function descriptor(id) {
     const row = G.AtriumTranslatorRegistry?.get(id);
+    if (id === "altium-source-copy") return row?.export ? row : null;
     return row?.group === "design" && row.import && row.export ? row : null;
   }
   function formatName(id, edition) {
     if (id === "altium") return t("import_export.altiumAscii");
+    if (id === "altium-source-copy") return descriptor(id)?.label || t("import_export.altiumBinary");
     if (id === "easyeda" && edition) return edition === "pro" ? "EasyEDA Pro" : "EasyEDA Standard";
     return descriptor(id)?.label || id;
   }
   function snapshot(project) {
     const documents = project.documents.filter(d => !G.Atrium.pristineImportPlaceholder(d));
     return documents.length === project.documents.length ? project : {...project,documents};
+  }
+  function singleKicadBoard(session, project) {
+    if (session?.translator !== "kicad" || !project) return null;
+    const sources = session.sourceFiles?.length ? session.sourceFiles : (session.sourceFile ? [session.sourceFile] : []);
+    if (!sources.length || sources.some(f => /\.(?:kicad_pro|kicad_sch|zip)$/i.test(f?.name || ""))) return null;
+    const docs = project.documents.filter(d => (d.kind === "schematic" || d.kind === "pcb") && !G.Atrium.pristineImportPlaceholder(d));
+    return docs.length === 1 && docs[0].kind === "pcb" ? docs[0] : null;
+  }
+  function binaryAltiumDocument(session, project, provenance) {
+    if (session?.translator !== "altium" || !project) return null;
+    const sources = session.sourceFiles?.length ? session.sourceFiles : (session.sourceFile ? [session.sourceFile] : []);
+    if (sources.some(f => /\.prjpcb$/i.test(f?.name || ""))) return null;
+    const docs = project.documents.filter(d => (d.kind === "schematic" || d.kind === "pcb") && !G.Atrium.pristineImportPlaceholder(d));
+    if (docs.length !== 1) return null;
+    const doc = docs[0];
+    if (doc.sourceEncoding === "ascii") return null;
+    const groups = Array.isArray(provenance) ? provenance : (provenance ? [provenance] : []);
+    const enc = groups.flatMap(g => g?.fields || []).find(f => f.type === "document" && f.id === doc.id && f.values?.sourceEncoding)?.values?.sourceEncoding;
+    if (enc === "ascii") return null;
+    const name = doc.sourceName || session.sourceFile?.name || "";
+    return (doc.kind === "pcb" ? /\.pcbdoc$/i : /\.schdoc$/i).test(name) ? doc : null;
+  }
+  async function readOriginalBytes(source) {
+    if (!source) return null;
+    if (source.bytes instanceof Uint8Array) return source.bytes;
+    if (ArrayBuffer.isView(source.bytes)) return new Uint8Array(source.bytes.buffer, source.bytes.byteOffset, source.bytes.byteLength);
+    if (typeof source.arrayBuffer === "function") return new Uint8Array(await source.arrayBuffer());
+    if (typeof source.getFile === "function") {
+      try {
+        const file = await source.getFile();
+        return new Uint8Array(await file.arrayBuffer());
+      } catch { return null; }
+    }
+    return null;
+  }
+  async function resolveBinaryOriginal(session, doc, groups, signal) {
+    let cache = sessionOriginals.get(session);
+    if (!cache) sessionOriginals.set(session, cache = new Map());
+    if (cache.has(doc.id)) return cache.get(doc.id);
+    const ext = doc.kind === "pcb" ? ".pcbdoc" : ".schdoc";
+    const provGroups = Array.isArray(groups) ? groups : (groups ? [groups] : []);
+    const shaMatches = fileBytes => {
+      if (!fileBytes) return false;
+      if (!doc.sourceSha256 || !G.AtriumSourceFile?.sha256) return true;
+      return G.AtriumSourceFile.sha256(fileBytes) === doc.sourceSha256;
+    };
+    for (const file of provGroups.flatMap(g => g?.files || [])) {
+      if (!file?.documents?.includes(doc.id) || !String(file.name || "").toLowerCase().endsWith(ext)) continue;
+      const raw = await readOriginalBytes(file);
+      if (raw && shaMatches(raw)) {
+        const entry = {name: doc.sourceName || file.name, bytes: raw};
+        cache.set(doc.id, entry);
+        return entry;
+      }
+    }
+    const sources = session.sourceFiles?.length ? session.sourceFiles : (session.sourceFile ? [session.sourceFile] : []);
+    for (const file of sources) {
+      if (!String(file?.name || "").toLowerCase().endsWith(ext)) continue;
+      const raw = await readOriginalBytes(file);
+      if (raw && shaMatches(raw)) {
+        const entry = {name: doc.sourceName || file.name, bytes: raw};
+        cache.set(doc.id, entry);
+        return entry;
+      }
+    }
+    signal?.throwIfAborted();
+    const picked = await G.AtriumIO?.pickFile?.([doc.kind === "pcb" ? ".PcbDoc" : ".SchDoc"]);
+    if (!picked) return null;
+    const raw = await readOriginalBytes(picked);
+    if (!raw) throw Error("Could not read the selected binary original file.");
+    if (doc.sourceSha256 && G.AtriumSourceFile?.sha256 && G.AtriumSourceFile.sha256(raw) !== doc.sourceSha256)
+      throw Error("The selected file differs from the imported original (SHA-256 mismatch). Select the original revision.");
+    const entry = {name: picked.name || doc.sourceName, bytes: raw};
+    cache.set(doc.id, entry);
+    return entry;
   }
   function reasonText(raw) {
     if (raw === "Disabled rules are omitted from the KiCad design.") return t("import_export.disabledRule");
@@ -226,16 +306,19 @@ globalThis.AtriumImportExport = (() => {
     const stem = String(result.details?.archivePrefix || project.name || t("import_export.design")).replace(/[\\/:*?"<>|\x00-\x1f]/g,"-").trim();
     return t("import_export.filename",{name:stem && stem !== "." && stem !== ".." ? stem : t("import_export.design")});
   }
-  async function prepare({format,project,provenance,edition,signal,translate}) {
+  async function prepare({format,project,provenance,edition,scope,documentId,primaryOnly,original,isolate,signal,translate}) {
     if (!descriptor(format)) throw Error(t("import_export.noWriter"));
     signal?.throwIfAborted();
     const writer = translate || (await load("AtriumTranslatorClient")).export;
-    const options = {scope:"project",usedFeatures:true,provenance,signal,...(edition ? {edition} : {})};
+    const options = {scope:scope || (documentId && !primaryOnly ? "document" : "project"),
+      ...(documentId ? {documentId} : {}),...(primaryOnly ? {primaryOnly:true} : {}),
+      ...(original ? {original} : {}),...(isolate ? {isolate:true} : {}),
+      usedFeatures:true,provenance,signal,...(edition ? {edition} : {})};
     const result = await writer(format,snapshot(project),options);
     signal?.throwIfAborted();
-    if (result?.report?.direction !== "export" || result.report.translator !== format || !Array.isArray(result.report.kinds) || !result.files?.length)
+    if (result?.report?.direction !== "export" || result.report.translator !== format || !Array.isArray(result.report.kinds) || (!result.details?.binding && !result.files?.length))
       throw Error(t("import_export.noOutput"));
-    return {...result,format,formatLabel:formatName(format,result.details?.edition || edition),name:nameOf(project,result),summary:summary(result.report)};
+    return {...result,format,formatLabel:formatName(format,result.details?.edition || edition),name:result.files.length ? nameOf(project,result) : "",summary:summary(result.report)};
   }
   function source(session) {
     const entry = session?.entry, id = entry?.report?.translator;
@@ -279,12 +362,11 @@ globalThis.AtriumImportExport = (() => {
     return !!await service?.forgetImportExport?.(targetRequest(session));
   }
   const bytes = f => f.bytes || new TextEncoder().encode(f.text);
-  async function run({session,project,choice,signal,isCurrent,anchor}) {
+  async function run({session,project,getProject,choice,signal,isCurrent,anchor,onStatus}) {
     const imported = source(session);
     if (!imported) return {status:"unavailable",reason:t("import_export.sourceMissing")};
     if (!descriptor(imported.id)) return {status:"unavailable",reason:t("import_export.noWriter")};
     const current = () => !signal?.aborted && session.current?.() !== false && isCurrent?.() !== false;
-    const revision = session.revision?.(), reviewed = () => current() && revision === session.revision?.();
     const stale = () => signal?.aborted ? {status:"cancelled"} : {status:"stale",reason:t("import_export.designChanged")};
     if (!current()) return stale();
     const service = await targetService();
@@ -292,13 +374,42 @@ globalThis.AtriumImportExport = (() => {
     const request = targetRequest(session), remembered = choice === "export" ? null : await recall(session);
     if (!current()) return stale();
     if (choice !== "export" && !remembered) return {status:"unconfigured"};
-    const groups = G.AtriumImportReports?.provenance?.() ?? session.entry.provenance;
-    const plan = await prepare({project,format:imported.id,edition:sourceEdition(session),provenance:groups,signal});
+    let activeProject = getProject?.() || project;
+    const pourPcb = activeProject?.documents?.find(d => d.kind === "pcb" && !G.Atrium.pristineImportPlaceholder(d));
+    const pendingPour = pourPcb && G.AtriumPolygonPour?.live?.pendingSave?.(pourPcb);
+    if (pendingPour) {
+      onStatus?.(t("import_export.updatingPours"));
+      await pendingPour;
+      if (!current()) return stale();
+      activeProject = getProject?.() || project;
+    }
+    const revision = session.revision?.(), reviewed = () => current() && revision === session.revision?.();
+    let groups = G.AtriumImportReports?.provenance?.() ?? session.entry.provenance;
+    const binaryDoc = binaryAltiumDocument(session, activeProject, groups);
+    const singleBoard = !binaryDoc ? singleKicadBoard(session, activeProject) : null;
+    let plan;
+    if (binaryDoc) {
+      const original = await resolveBinaryOriginal(session, binaryDoc, groups, signal);
+      if (!original) return {status:"cancelled"};
+      if (!reviewed()) return stale();
+      plan = await prepare({project:activeProject,format:"altium-source-copy",scope:"document",documentId:binaryDoc.id,original,provenance:groups,signal});
+      if (plan.details?.binding) {
+        if (!reviewed()) return stale();
+        await G.AtriumImportReports?.bindSource?.(activeProject, binaryDoc, plan.details.binding);
+        groups = G.AtriumImportReports?.provenance?.() ?? session.entry.provenance;
+        activeProject = getProject?.() || activeProject;
+        plan = await prepare({project:activeProject,format:"altium-source-copy",scope:"document",documentId:binaryDoc.id,original,provenance:groups,signal});
+      }
+    } else if (singleBoard) {
+      plan = await prepare({project:activeProject,format:imported.id,edition:sourceEdition(session),scope:"project",documentId:singleBoard.id,primaryOnly:true,provenance:groups,signal});
+    } else {
+      plan = await prepare({project:activeProject,format:imported.id,edition:sourceEdition(session),provenance:groups,signal});
+    }
     if (!reviewed()) return stale();
     let remember = false;
     if (!remembered) {
       const view = await load("AtriumImportSaveView");
-      const answer = await view.report({name:project.name || session.name,formatLabel:plan.formatLabel,...plan.summary,
+      const answer = await view.report({name:activeProject.name || session.name,formatLabel:plan.formatLabel,...plan.summary,
         allowRemember:typeof service.rememberImportExport === "function" && service.canRemember?.(request) !== false,
         rememberScope:service.rememberScope?.(request),signal,anchor});
       if (!answer?.proceed) return {status:"cancelled"};
@@ -311,7 +422,7 @@ globalThis.AtriumImportExport = (() => {
     const input = {...request,name:plan.name,...payload,signal,...(remembered ? {destination:remembered.destination} : {})};
     const receipt = await service.writeImportExport(input,{current:reviewed,signal});
     if (!receipt) return {status:"cancelled"};
-    if (receipt.downloaded) return {status:"downloaded",name:receipt.name,remembered:false,revision};
+    if (receipt.downloaded) return {status:"downloaded",name:receipt.name,remembered:false,revision,binaryCopy:!!binaryDoc};
     if (!receipt.destination || !receipt.name) throw Error(t("import_export.unconfirmed"));
     if (!current()) return {...stale(),committed:true};
     let savedPreference = !!remembered && !receipt.preferenceError;
@@ -323,7 +434,7 @@ globalThis.AtriumImportExport = (() => {
       }
       else if (choice === "export") await service.forgetImportExport?.(request);
     } catch (error) { preferenceError = t("import_export.preferenceReason",{reason:error.message}); }
-    return {status:"exported",revision,destination:receipt.destination,name:receipt.name,remembered:savedPreference,...(preferenceError ? {preferenceError} : {})};
+    return {status:"exported",revision,destination:receipt.destination,name:receipt.name,remembered:savedPreference,binaryCopy:!!binaryDoc,...(preferenceError ? {preferenceError} : {})};
   }
   async function exportImported(input) {
     const session = input?.session;
@@ -333,7 +444,7 @@ globalThis.AtriumImportExport = (() => {
       if (error?.name === "AbortError") return {status:"cancelled"};
       if (error?.name === "NotAllowedError" || error?.code === "stale_destination")
         return {status:"stale",reason:t("import_export.targetIssue",{reason:error.message})};
-      throw Error(t("import_export.failed",{reason:error.message || String(error)}));
+      throw Object.assign(Error(t("import_export.failed",{reason:error.message || String(error)})), ...(error?.code ? [{code:error.code}] : []));
     });
     running.set(session,task);
     try { return await task; } finally { if (running.get(session) === task) running.delete(session); }

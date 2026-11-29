@@ -154,7 +154,6 @@ globalThis.AtriumTranslatorExports = (() => {
           // Native Altium polygons are emitted before their children. The later
           // item pass revisits the same polygon to check whether it was omitted.
           if (!emitted && entries.get(doc)?.has(key)) continue;
-          if (format === "KiCad" && item.kind === "track" && item.arc) notes.push("The native arc is written as straight track segments.");
           if (!emitted && item.kind === "netlabel" && item.text) notes.push("A label with the same name and anchor may already represent this net.");
           const changed = notes.length > 0;
           const status = emitted ? (changed ? "approximated" : "kept") : "dropped";
@@ -219,8 +218,9 @@ globalThis.AtriumTranslatorExports = (() => {
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"kicad");
     const defs = new Map(p.library.map(d => [d.id,d]));
     const observer = designObserver("KiCad",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.AtriumTranslatorPrecision?.forExport(p,options.provenance,"kicad"),p,options.provenance);
-    if (scope !== "project") {
-      const docs = scope === "document" ? [doc] : p.documents.filter(isDesign);
+    const singlePrimary = scope === "project" && options.primaryOnly === true && !!doc;
+    if (scope !== "project" || singlePrimary) {
+      const docs = (scope === "document" || singlePrimary) ? [doc] : p.documents.filter(isDesign);
       observer.primaryOnly = options.primaryOnly === true;
       if (scope === "documents") observer.fileStem = documentStems(docs);
       if (!docs.length) throw Error("This project has no schematic or PCB documents.");
@@ -230,7 +230,7 @@ globalThis.AtriumTranslatorExports = (() => {
         const r = kicadDocument(p,d,fidelity,defs,observer);
         files.push(...r.files); outputs.push(...r.outputs);
         for (const m of r.details.diagnostics) diagnostics.add(m);
-        if (scope === "document") details = r.details;
+        if (scope === "document" || singlePrimary) details = r.details;
       }
       const notes = [...diagnostics];
       exportNotes(fidelity,notes);
@@ -297,7 +297,7 @@ globalThis.AtriumTranslatorExports = (() => {
       if (!linked.some(f => f.sha256 === digest)) throw Error("The selected source differs from this document's recorded import digest.");
     }
     // The pour engine reads the board's rules from the editor project, as the KiCad writer's does.
-    const r = AtriumSourceCopy.prepare(doc,p.library,original.bytes,{provenance:options.provenance,project:p});
+    const r = AtriumSourceCopy.prepare(doc,p.library,original.bytes,{provenance:options.provenance,project:p,isolate:!!options.isolate});
     if (r.binding) {
       fidelity.note("Review the verified original and link the older document before creating a copy.");
       return {files:[],details:{binding:r.binding}};

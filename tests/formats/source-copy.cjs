@@ -286,7 +286,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     for(const i of doc.items)delete i.locked;
     delete doc.sourceLockVersion;
     const via=doc.items.find(i=>i.kind==="via");via.locked=true;
-    assert.throws(()=>prepare(persisted(older),bytes),error=>error.message===via.sourceRecord+" \u2014 Locking a source object requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(older),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Locking a source object requires editing in Altium."));
   }
 
   // Union membership is the source's too, and this writer cannot change it either. On a board imported with its
@@ -296,17 +296,17 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const member=d=>d.documents[0].items.find(i=>i.unionId),union=member(p).unionId;
     assert.ok(p.documents[0].items.filter(i=>i.unionId===union).length===18&&/^union:/.test(union));
     const broken=clone(p),left=member(broken);delete left.unionId;
-    assert.throws(()=>prepare(persisted(broken),bytes),error=>error.message===left.sourceRecord+" \u2014 Removing a source object from its union requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(broken),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Removing a source object from its union requires editing in Altium."));
     const joined=clone(p),via=joined.documents[0].items.find(i=>i.kind==="via"&&!i.locked);via.unionId=union;
-    assert.throws(()=>prepare(persisted(joined),bytes),error=>error.message===via.sourceRecord+" \u2014 Adding a source object to a union requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(joined),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Adding a source object to a union requires editing in Altium."));
     const moved=clone(p),away=member(moved);away.unionId="union:another";
-    assert.throws(()=>prepare(persisted(moved),bytes),error=>error.message===away.sourceRecord+" \u2014 Moving a source object to another union requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(moved),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Moving a source object to another union requires editing in Altium."));
     // An earlier import (no unionId, no stamp) in which the user made a union: still an edit, still named.
     const older=clone(p),doc=older.documents[0];
     for(const i of doc.items)delete i.unionId;
     delete doc.sourceUnionVersion;
     const pair=doc.items.filter(i=>i.kind==="via"&&!i.locked).slice(0,2);for(const v of pair)v.unionId="union:made-in-waffle";
-    assert.throws(()=>prepare(persisted(older),bytes),error=>error.message===pair[0].sourceRecord+" \u2014 Adding a source object to a union requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(older),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Adding a source object to a union requires editing in Altium."));
   }
 
   // A quarter turn maps Altium's tick grid onto itself: the component's ROTATION and every record it owns turn
@@ -454,6 +454,28 @@ if(process.argv.includes("--fixtures")){
     const older=legacy(imported("PDP_V3.PcbDoc",boardBytes));
     older.documents[0].sourceRules.pop();
     assert.throws(()=>prepare(older,boardBytes),/sourceRules field changed/);
+
+    // Repeated prepare() calls hit the bounded OLE base cache without mutating cached records,
+    // and mixed accepted+blocked edits offer partial isolation via {isolate: true}.
+    const mixed=imported("PDP_V3.PcbDoc",boardBytes), mdoc=mixed.documents[0];
+    const mTrack=mdoc.items.find(i=>i.kind==="track" && i.layer==="Top" && i.sourceRecord.startsWith("tracks6/data#"));
+    const mPart=mdoc.items.find(i=>i.kind==="part");
+    mTrack.width+=.0508;
+    const repeatRes=prepare(persisted(mixed),boardBytes);
+    assert.ok(repeatRes.changes.every(c=>typeof c.object==="string" && !/#\d+/.test(c.object)));
+    const mFlipped=AtriumPCBEdit.flip(mPart,mixed.library.find(d=>d.id===mPart.def));
+    mPart.layer="Bottom"; mPart.def=mFlipped.id; mixed.library.push(mFlipped);
+    let isolatedErr;
+    try{ prepare(persisted(mixed),boardBytes); } catch(err){ isolatedErr=err; }
+    assert.equal(isolatedErr?.code,"altium_copy_isolatable");
+    assert.equal(isolatedErr?.canIsolate,true);
+    assert.ok(isolatedErr?.acceptedCount>=1);
+    const partial=AtriumSourceCopy.prepare(persisted(mixed).documents[0],persisted(mixed).library,boardBytes,{isolate:true});
+    assert.equal(partial.isolated,true);
+    assert.ok(partial.skipped.some(msg=>msg.includes(mPart.ref)));
+    const partialReopen=imported(partial.name,partial.bytes).documents[0];
+    assert.ok(Math.abs(partialReopen.items.find(i=>i.sourceRecord===mTrack.sourceRecord).width-mTrack.width)<.00000131);
+    assert.equal(partialReopen.items.find(i=>i.sourceRecord===mPart.sourceRecord).layer,"Top");
   }
 }
 console.log("High-level source copy, persistence, atomic rejection and legacy binding passed. "+external+" external document(s); "+linkedBoards+" verified board binding(s).");

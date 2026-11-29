@@ -968,8 +968,8 @@
       if(!pcb())globalThis.AtriumSchObjects?.directives?.(s,item,schCtx(editItem));
       if("x" in item){
         const p=group("Placement");
-        for(const k of ["x","y"])field(p,unitLabel(k.toUpperCase()),item[k],v=>item.kind==="part"?editTransform(item,{[k]:v}):globalThis.AtriumSchObjects?.isFrame(item)?nudgeSelection(k==="x"?v-item.x:0,k==="y"?v-item.y:0):editItem(()=>{item[k]=v;}),{length:true,key:k});
-        if(item.kind==="part")field(p,"Rotation (°)",item.angle||0,v=>editTransform(item,{angle:v%360}),{number:true,numericUnit:"deg",key:"angle",period:360});
+        for(const k of ["x","y"])field(p,unitLabel(k.toUpperCase()),item[k],v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move")){inspect();return;}item.kind==="part"?editTransform(item,{[k]:v}):globalThis.AtriumSchObjects?.isFrame(item)?nudgeSelection(k==="x"?v-item.x:0,k==="y"?v-item.y:0):editItem(()=>{item[k]=v;});},{length:true,key:k});
+        if(item.kind==="part")field(p,"Rotation (°)",item.angle||0,v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Rotate")){inspect();return;}editTransform(item,{angle:v%360});},{number:true,numericUnit:"deg",key:"angle",period:360});
       }
       if(pcb())globalThis.AtriumPCBDraw?.inspectItem(s,item);
       pcbEdit?.inspectItem(s,item,group);
@@ -1515,7 +1515,8 @@
       if(mirror)return forwardMirror("save",{all:o.all===true});
       const target=current===documentId?doc():docById(documentId)||doc(), whole=o.all||o.as||!folder(), owner=project;
       const copper=globalThis.AtriumPolygonPour?.live?.pendingSave?.(whole||o.only?undefined:target,o.only);
-      return copper?copper.then(()=>fileSession===session&&project===owner&&saveCommitted(o,pending,target.id),fail):saveCommitted(o,pending);
+      if(copper){info("Updating copper pours…");return copper.then(()=>fileSession===session&&project===owner&&saveCommitted(o,pending,target.id),fail);}
+      return saveCommitted(o,pending);
     });
     const settle=()=>{const edits=globalThis.AtriumLazy?.finishNumericEdits?.(navHost);return edits?edits.then(ok=>ok&&write(),fail):write();};
     return commit?commit.then(ok=>ok&&settle(),fail):settle();
@@ -1556,7 +1557,17 @@
     resetTools();syncTools();
     const session=folder(), apply=session&&(action==="eco"||action==="eco-reverse")?(...args)=>FUI().atomicEdit(session,()=>edit(...args)):edit;
     return {project,doc:doc(),defs,edit:apply,info,refresh,revision:()=>revision,folderProject:session,
-      exportBinaryCopy:AtriumIO.exportBinaryCopy,connections:()=>view.boardConnectivity(doc(),defs),
+      exportBinaryCopy:AtriumIO.exportBinaryCopy,
+      onBinaryCopySaved:at=>{
+        if(at!==revision || folder())return;
+        dirtyState(false);
+        if(fileSession?.imported){
+          fileSession.imported.exported=true;
+          fileSession.imported.savedRevision=revision;
+          fileUI().then(ui=>fileSession?.imported?.current?.()&&ui?.retireDraft?.(fileSession.imported,navHost,revision)).catch(()=>{});
+        }
+      },
+      connections:()=>view.boardConnectivity(doc(),defs),
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>{showUnrouted=!showUnrouted;inspect();draw();navEmit("unrouted");},
       locate:(id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();},
       select:locateDocumentItem,selection:()=>[...selectedIds],currentProject:()=>project,
@@ -1915,7 +1926,7 @@
     }
     if(drag?.kind==="move"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
       if(!drag.before){
-        if(!drag.segment&&pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Move")){drag=null;return;}
+        if(pcbEdit&&!pcbEdit.guardLocked(drag.segment?[drag.item.id]:selectedIds,"Move")){drag=null;return;}
         drag.before=snapshot();
         if(drag.segment)drag.originalPoints=drag.item.points;
         else {

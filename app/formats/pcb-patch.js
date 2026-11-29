@@ -14,6 +14,26 @@ globalThis.AtriumPCBPatch = (() => {
     return a===b;
   }
   function fail(record,message){throw Error(record+" — "+message);}
+  const fmtCoord=v=>Number.isFinite(v)?String(Math.round(v*1000)/1000):"?";
+  function describeItem(item){
+    if(!item||typeof item!=="object")return "Object";
+    const net=item.net?" ("+item.net+")":"";
+    if(item.kind==="part")return "Component "+(item.ref||"unnamed")+(Number.isFinite(item.x)&&Number.isFinite(item.y)?" at ("+fmtCoord(item.x)+", "+fmtCoord(item.y)+" mm)":"");
+    if(item.kind==="via")return "Via"+net+(Number.isFinite(item.x)&&Number.isFinite(item.y)?" at ("+fmtCoord(item.x)+", "+fmtCoord(item.y)+" mm)":"");
+    if(item.kind==="track")return (item.arc?"Arc":"Track")+(item.layer?" on "+item.layer:"")+net+(item.points?.[0]?" at ("+fmtCoord(item.points[0][0])+", "+fmtCoord(item.points[0][1])+" mm)":"");
+    if(item.kind==="pad")return "Pad"+(item.number?" "+item.number:"")+(item.layer?" on "+item.layer:"")+net+(Number.isFinite(item.x)&&Number.isFinite(item.y)?" at ("+fmtCoord(item.x)+", "+fmtCoord(item.y)+" mm)":"");
+    if(item.kind==="polygon")return "Copper polygon"+(item.layer?" on "+item.layer:"")+net;
+    if(item.kind==="label"||item.kind==="text")return "Text"+(item.text?" “"+String(item.text).slice(0,24)+"”":"")+(item.layer?" on "+item.layer:"")+(Number.isFinite(item.x)&&Number.isFinite(item.y)?" at ("+fmtCoord(item.x)+", "+fmtCoord(item.y)+" mm)":"");
+    if(item.kind==="graphic")return "Graphic"+(item.layer?" on "+item.layer:"")+(item.points?.[0]?" at ("+fmtCoord(item.points[0][0])+", "+fmtCoord(item.points[0][1])+" mm)":Number.isFinite(item.x)&&Number.isFinite(item.y)?" at ("+fmtCoord(item.x)+", "+fmtCoord(item.y)+" mm)":"");
+    if(item.kind==="wire")return "Wire"+(item.points?.[0]?" at ("+fmtCoord(item.points[0][0])+", "+fmtCoord(item.points[0][1])+" mm)":"");
+    if(item.kind==="junction")return "Junction"+(Number.isFinite(item.x)&&Number.isFinite(item.y)?" at ("+fmtCoord(item.x)+", "+fmtCoord(item.y)+" mm)":"");
+    if(item.kind==="netlabel")return "Net label"+(item.text?" “"+String(item.text).slice(0,24)+"”":"");
+    if(item.kind==="offsheet")return "Off-sheet connector"+(item.text?" “"+String(item.text).slice(0,24)+"”":"");
+    if(item.kind==="port")return "Port"+(item.text?" “"+String(item.text).slice(0,24)+"”":"");
+    if(item.kind==="power")return "Power port"+(item.text?" “"+String(item.text).slice(0,24)+"”":"");
+    if(item.kind==="sheetsymbol")return "Sheet symbol"+(item.name||item.text?" “"+String(item.name||item.text).slice(0,24)+"”":"");
+    return (item.kind?item.kind[0].toUpperCase()+item.kind.slice(1):"Object")+net;
+  }
   function units(value,record,positive=false){
     const n=Math.round(value/UNIT);
     if(!Number.isFinite(value)||n< -2147483648||n>2147483647||(positive&&n<=0))fail(record,"Value is outside the representable PCB range.");
@@ -81,26 +101,26 @@ globalThis.AtriumPCBPatch = (() => {
     }
     const touch=(g,index)=>{const {pos,length}=g.rows[index];if(!g.touched.includes(index)&&g.bytes.subarray(pos,pos+length).some((value,n)=>value!==g.source[pos+n]))g.touched.push(index);};
     for(const {before,after} of edits){
-      const record=before?.sourceRecord;
-      if(!record||after?.sourceRecord!==record||seen.has(record))fail(record||"PCB","Missing, repeated or changed source identity.");
+      const record=before?.sourceRecord,label=describeItem(before);
+      if(!record||after?.sourceRecord!==record||seen.has(record))fail(label,"Missing, repeated or changed source identity.");
       seen.add(record);
       const fields=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>k!=="id"&&k!=="sourceRecord"&&!same(before[k],after[k]));
       if(!fields.length)continue;
       const match=/^((tracks6|vias6|arcs6|pads6|texts6|fills6|regions6|shapebasedregions6)\/data)#(0|[1-9]\d*)$/.exec(record);
-      if(!match)fail(record,"Only existing standalone copper tracks and vias, and standalone arcs, support native changes.");
+      if(!match)fail(label,"Only existing standalone copper tracks and vias, and standalone arcs, support native changes. Undo this edit, or export as KiCad / Save as Waffle Project.");
       const section=match[2],track=section==="tracks6",arc=section==="arcs6",via=section==="vias6",type=types[section];
       // Every free primitive keeps its lock in its header; only tracks, arcs and vias have editable geometry here.
       const shaped=fields.filter(k=>k!=="locked");
       const line=track&&before.kind==="graphic"&&!before.closed&&!before.fill&&before.points?.length===2;
       const supported=arc?["arc","points","width","net"]:track?(line?["width","net","points"]:["width","net","points","layer"]):via?["x","y","net","diameter","drill"]:[];
-      if(shaped.length&&((arc?!["graphic","track"].includes(before.kind):track?(!line&&before.kind!=="track"):before.kind!=="via")||shaped.some(k=>!supported.includes(k))))fail(record,"Unsupported source edit ("+fields.join(", ")+").");
+      if(shaped.length&&((arc?!["graphic","track"].includes(before.kind):track?(!line&&before.kind!=="track"):before.kind!=="via")||shaped.some(k=>!supported.includes(k))))fail(label,"Unsupported source edit ("+fields.join(", ")+"). Undo this edit, or export as KiCad / Save as Waffle Project.");
       const path=match[1],index=Number(match[3]);
       const g=group(path,type,track),frame=g.rows[index];
-      if(!frame)fail(record,"Source record is missing.");
+      if(!frame)fail(label,"Source record is missing.");
       const {pos,length}=frame, d=g.data;
       const byte=k=>d.getUint8(pos+k),short=k=>d.getUint16(pos+k,true),int=k=>d.getInt32(pos+k,true),u32=k=>d.getUint32(pos+k,true);
       const setInt=(offset,n)=>d.setInt32(pos+offset,n,true);
-      const requireSame=(ok)=>{if(!ok)fail(record,"Record fields differ from the source import.");};
+      const requireSame=(ok)=>{if(!ok)fail(label,"Record fields differ from the source import.");};
       if(fields.includes("locked")){
         requireSame(AtriumPCB.primitiveLocked(g.bytes,pos)===(before.locked===true));
         writeLock(g.bytes,pos,after.locked===true);
@@ -108,76 +128,76 @@ globalThis.AtriumPCBPatch = (() => {
         if(type===11){
           twins??=AtriumPCB.regionTwins(streams);
           const flat=section==="regions6",pair=twins?.find(t=>(flat?t.flat:t.shape)===index);
-          if(!pair)fail(record,"The paired region records are ambiguous.");
+          if(!pair)fail(label,"The paired region records are ambiguous.");
           const other=flat?pair.shape:pair.flat;
           if(other!=null){
             const t=group(flat?"shapebasedregions6/data":"regions6/data",11,false),at=t.rows[other]?.pos;
-            if(at==null||AtriumPCB.primitiveLocked(t.bytes,at)!==(before.locked===true))fail(record,"The paired region records differ in their lock.");
+            if(at==null||AtriumPCB.primitiveLocked(t.bytes,at)!==(before.locked===true))fail(label,"The paired region records differ in their lock.");
             writeLock(t.bytes,at,after.locked===true);touch(t,other);
           }
         }
       }
       if(shaped.length){
-      if(short(7)!==NONE||short(5)!==NONE)fail(record,"Owned or polygon-generated copper requires editing in Altium.");
-      if(track&&((byte(1)&2)!==0||(byte(2)&2)!==0||(length>=40&&u32(36)!==0)))fail(record,"Polygon, keepout and union tracks require editing in Altium.");
+      if(short(7)!==NONE||short(5)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo this edit, or export as KiCad / Save as Waffle Project.");
+      if(track&&((byte(1)&2)!==0||(byte(2)&2)!==0||(length>=40&&u32(36)!==0)))fail(label,"Polygon, keepout and union tracks require editing in Altium. Undo this edit, or export as KiCad / Save as Waffle Project.");
       const oldNet=short(3);requireSame(before.net===(oldNet===NONE?"":names[oldNet]||"Net "+oldNet));
       if(arc){
         const s=Atrium.pathArc(before),g=Atrium.pathArc(after);
-        if(!s||!g||!g.ccw)fail(record,"A native Altium arc needs one counter-clockwise circular path.");
+        if(!s||!g||!g.ccw)fail(label,"A native Altium arc needs one counter-clockwise circular path.");
         // At 45 (u16) a polygon outline's arc keeps its sub-polygon index; an arc's union word is the u32 at 48.
-        if(![56,60].includes(length)||(byte(1)&2)||short(45)!==0||u32(48)!==0)fail(record,"This arc has an unsupported layout or belongs to a polygon or union.");
+        if(![56,60].includes(length)||(byte(1)&2)||short(45)!==0||u32(48)!==0)fail(label,"This arc has an unsupported layout or belongs to a polygon or union.");
         const signedRadius=int(21),shift=signedRadius<0?180:0;
         const angle=k=>d.getFloat64(pos+k,true)+shift;
-        requireSame(s.ccw && units(s.c[0],record)===int(13) && units(-s.c[1],record)===int(17) &&
-          units(s.r,record,true)===Math.abs(signedRadius) && units(before.width,record)===int(41) &&
+        requireSame(s.ccw && units(s.c[0],label)===int(13) && units(-s.c[1],label)===int(17) &&
+          units(s.r,label,true)===Math.abs(signedRadius) && units(before.width,label)===int(41) &&
           (s.start===angle(25)||s.start===Atrium.projectNumber(angle(25))) && (s.end===angle(33)||s.end===Atrium.projectNumber(angle(33))));
         if(fields.includes("arc")){
-          setInt(13,units(g.c[0],record));setInt(17,units(-g.c[1],record));
-          setInt(21,(signedRadius<0?-1:1)*units(g.r,record,true));
+          setInt(13,units(g.c[0],label));setInt(17,units(-g.c[1],label));
+          setInt(21,(signedRadius<0?-1:1)*units(g.r,label,true));
           d.setFloat64(pos+25,g.start-shift,true);d.setFloat64(pos+33,g.end-shift,true);
         }
-        if(fields.includes("width"))setInt(41,units(after.width,record,true));
+        if(fields.includes("width"))setInt(41,units(after.width,label,true));
       }else if(track){
-        if(!Array.isArray(after.points)||after.points.length!==2||after.points.some(p=>!Array.isArray(p)||p.length!==2))fail(record,"A native track must have exactly two endpoints.");
-        requireSame(Array.isArray(before.points)&&before.points.length===2&&(line||code(before.layer)===byte(0))&&units(before.width,record,true)===int(29));
+        if(!Array.isArray(after.points)||after.points.length!==2||after.points.some(p=>!Array.isArray(p)||p.length!==2))fail(label,"A native track must have exactly two endpoints.");
+        requireSame(Array.isArray(before.points)&&before.points.length===2&&(line||code(before.layer)===byte(0))&&units(before.width,label,true)===int(29));
         let points=[];
         for(let i=0;i<2;i++){
           const x=13+8*i,y=x+4;
-          requireSame(units(before.points[i][0],record)===int(x)&&units(-before.points[i][1],record)===int(y));
-          if(!after.points[i].every(Number.isFinite))fail(record,"Endpoint coordinates must be finite numbers.");
-          points.push([units(after.points[i][0],record),units(-after.points[i][1],record)]);
+          requireSame(units(before.points[i][0],label)===int(x)&&units(-before.points[i][1],label)===int(y));
+          if(!after.points[i].every(Number.isFinite))fail(label,"Endpoint coordinates must be finite numbers.");
+          points.push([units(after.points[i][0],label),units(-after.points[i][1],label)]);
         }
         if(fields.includes("points")){
-          if(same(points[0],points[1]))fail(record,"A native track needs distinct endpoints.");
+          if(same(points[0],points[1]))fail(label,"A native track needs distinct endpoints.");
           for(let i=0;i<2;i++){setInt(13+8*i,points[i][0]);setInt(17+8*i,points[i][1]);}
         }
-        if(fields.includes("width"))setInt(29,units(after.width,record,true));
+        if(fields.includes("width"))setInt(29,units(after.width,label,true));
         if(fields.includes("layer")){
           const next=code(after.layer),old=byte(0),extended=length>=45&&u32(41);
-          if(!next||(!g.layerIds.has(next)&&![1,32].includes(next)))fail(record,"The target copper layer has no source mapping.");
-          if(length>36&&length<45)fail(record,"This track uses an unfamiliar extended layer record.");
+          if(!next||(!g.layerIds.has(next)&&![1,32].includes(next)))fail(label,"The target copper layer has no source mapping.");
+          if(length>36&&length<45)fail(label,"This track uses an unfamiliar extended layer record.");
           if(extended){
-            if(g.layerIds.get(old)!==extended||!g.layerIds.get(next))fail(record,"The extended copper layer mapping is ambiguous.");
+            if(g.layerIds.get(old)!==extended||!g.layerIds.get(next))fail(label,"The extended copper layer mapping is ambiguous.");
             d.setUint32(pos+41,g.layerIds.get(next),true);
           }
           d.setUint8(pos,next);
         }
       }else{
-        requireSame(units(before.x,record)===int(13)&&units(-before.y,record)===int(17)&&units(before.diameter,record,true)===int(21)&&units(before.drill,record,true)===int(25));
-        const diameter=units(after.diameter,record,true),drill=units(after.drill,record,true);
-        if(diameter<=drill)fail(record,"Via copper diameter must exceed the finished drill diameter.");
-        if(fields.includes("x"))setInt(13,units(after.x,record));
+        requireSame(units(before.x,label)===int(13)&&units(-before.y,label)===int(17)&&units(before.diameter,label,true)===int(21)&&units(before.drill,label,true)===int(25));
+        const diameter=units(after.diameter,label,true),drill=units(after.drill,label,true);
+        if(diameter<=drill)fail(label,"Via copper diameter must exceed the finished drill diameter.");
+        if(fields.includes("x"))setInt(13,units(after.x,label));
         if(fields.includes("y")){
-          if(!Number.isFinite(after.y))fail(record,"Via coordinates must be finite numbers.");
-          setInt(17,units(-after.y,record));
+          if(!Number.isFinite(after.y))fail(label,"Via coordinates must be finite numbers.");
+          setInt(17,units(-after.y,label));
         }
         if(fields.includes("drill")||fields.includes("diameter")){
           const old=int(21);
           if(length>74){
-            if(length<203||byte(74)!==0)fail(record,"This via has an unsupported per-layer pad stack.");
+            if(length<203||byte(74)!==0)fail(label,"This via has an unsupported per-layer pad stack.");
             for(let i=0;i<32;i++){
               const k=75+i*4,value=int(k);
-              if(value!==0&&value!==old)fail(record,"This via has different per-layer copper diameters.");
+              if(value!==0&&value!==old)fail(label,"This via has different per-layer copper diameters.");
               if(value===old&&fields.includes("diameter"))setInt(k,diameter);
             }
           }
@@ -187,12 +207,12 @@ globalThis.AtriumPCBPatch = (() => {
       }
       if(fields.includes("net")){
         const net=after.net===""?NONE:nets.get(after.net);
-        if(!Number.isInteger(net)||(net>=NONE&&after.net!==""))fail(record,"Choose one existing unambiguous net or clear the net.");
+        if(!Number.isInteger(net)||(net>=NONE&&after.net!==""))fail(label,"Choose one existing unambiguous net or clear the net.");
         d.setUint16(pos+3,net,true);
       }
       }
       touch(g,index);
-      for(const field of fields)changes.push({record,field,before:before[field],after:after[field]});
+      for(const field of fields)changes.push({record,object:label,field,before:before[field],after:after[field]});
     }
     const records=[];
     for(const path of [...groups.keys()].sort()){
@@ -279,13 +299,13 @@ globalThis.AtriumPCBPatch = (() => {
     if(!source)fail(path,"The Polygons6 stream is missing.");
     const rows=propBlocks(source,path);
     for(const {before,after} of edits){
-      const id=before.sourceRecord,m=/^polygons6\/data#(0|[1-9]\d*)$/.exec(id);
-      if(!m||after.sourceRecord!==id||!rows[+m[1]])fail(id,"Source polygon is missing.");
+      const id=before.sourceRecord,label=describeItem(before),m=/^polygons6\/data#(0|[1-9]\d*)$/.exec(id);
+      if(!m||after.sourceRecord!==id||!rows[+m[1]])fail(label,"Source polygon is missing.");
       const fields=changed(before,after);
-      if(fields.some(f=>f!=="locked"))fail(id,"Only the lock of a source polygon can be written to this Altium source format.");
+      if(fields.some(f=>f!=="locked"))fail(label,"Only the lock of a source polygon can be written to this Altium source format. Undo this edit, or export as KiCad / Save as Waffle Project.");
       if(!fields.length)continue;
-      const r=rows[+m[1]];r.output=lockProp(r.raw,before,after,id);
-      changes.push({record:id,field:"locked",before:before.locked,after:after.locked});records.push(id);
+      const r=rows[+m[1]];r.output=lockProp(r.raw,before,after,label);
+      changes.push({record:id,object:label,field:"locked",before:before.locked,after:after.locked});records.push(id);
     }
     if(records.length)replacements.set(path,writeProps(source,rows));
     return {replacements,records,changes};
@@ -293,7 +313,7 @@ globalThis.AtriumPCBPatch = (() => {
   // A footprint's placement change as a map of its board coordinates (ticks): from the old origin to
   // the new one, turned by q quarter turns counter-clockwise (Altium's Y is up). A quarter turn maps
   // the integer tick grid onto itself, so no coordinate is rounded. Angles turn by 90q degrees.
-  function placementMove(o,n,q,id){
+  function placementMove(o,n,q,id,label){
     const dx=n[0]-o[0],dy=n[1]-o[1];
     const point=(x,y)=>{
       if(!q)return [x+dx,y+dy];
@@ -302,7 +322,7 @@ globalThis.AtriumPCBPatch = (() => {
       return [n[0]+u,n[1]+v];
     };
     const turn=a=>q?((a+90*q)%360+360)%360:a;
-    return {id,q,dx,dy,point,turn};
+    return {id,label,q,dx,dy,point,turn};
   }
   const inRange=(v,key)=>{if(!Number.isInteger(v)||v< -2147483648||v>2147483647)fail(key,"Moving this footprint would exceed PCB coordinate limits.");return v;};
   function moveInts(view,at,move,key){
@@ -388,22 +408,22 @@ globalThis.AtriumPCBPatch = (() => {
       byOwner.add(owner);return owner;
     });
     for(const {before,after} of edits){
-      const id=before.sourceRecord,m=/^components6\/data#(0|[1-9]\d*)$/.exec(id);
-      if(!m || after.sourceRecord!==id || !components[+m[1]])fail(id,"Source component is missing.");
+      const id=before.sourceRecord,label=describeItem(before),m=/^components6\/data#(0|[1-9]\d*)$/.exec(id);
+      if(!m || after.sourceRecord!==id || !components[+m[1]])fail(label,"Source component is missing.");
       const index=Number(m[1]),owner=ownerAt[index],r=components[index];
       const fields=changed(before,after);
-      if(before.kind!=="part" || fields.some(f=>f!=="x"&&f!=="y"&&f!=="locked"&&f!=="angle"))fail(id,"Only X/Y translation and quarter turns of an existing footprint are supported.");
+      if(before.kind!=="part" || fields.some(f=>f!=="x"&&f!=="y"&&f!=="locked"&&f!=="angle"))fail(label,"Only X/Y translation and quarter turns of an existing footprint are supported. Undo this edit ("+fields.join(", ")+"), or export as KiCad / Save as Waffle Project.");
       if(!fields.length)continue;
       let output=r.raw;
-      if(fields.includes("locked"))output=lockProp(output,before,after,id);
-      for(const field of fields)changes.push({record:id,field,before:before[field],after:after[field]});
+      if(fields.includes("locked"))output=lockProp(output,before,after,label);
+      for(const field of fields)changes.push({record:id,object:label,field,before:before[field],after:after[field]});
       if(fields.includes("x")||fields.includes("y")||fields.includes("angle")){
         // The lock is the user's to override (the editor asks first); a union moves as one in Altium.
-        if(Number(prop(r.raw,"UNIONINDEX",id)||0)!==0 || Number(prop(r.raw,"GROUPNUM",id)||0)!==0)
-          fail(id,"Grouped footprints require editing in Altium.");
-        const oldX=ticks(prop(r.raw,"X",id),id),oldY=ticks(prop(r.raw,"Y",id),id);
-        if(units(before.x,id)!==oldX || units(-before.y,id)!==oldY)fail(id,"Component coordinates differ from the source.");
-        const x=units(after.x,id),y=units(-after.y,id);
+        if(Number(prop(r.raw,"UNIONINDEX",label)||0)!==0 || Number(prop(r.raw,"GROUPNUM",label)||0)!==0)
+          fail(label,"Grouped footprints require editing in Altium. Undo this move, or export as KiCad / Save as Waffle Project.");
+        const oldX=ticks(prop(r.raw,"X",label),label),oldY=ticks(prop(r.raw,"Y",label),label);
+        if(units(before.x,label)!==oldX || units(-before.y,label)!==oldY)fail(label,"Component coordinates differ from the source.");
+        const x=units(after.x,label),y=units(-after.y,label);
         const coords={X:x,Y:y};
         for(const key of ["X","Y"]){
           if(coords[key]===(key==="X"?oldX:oldY))continue;
@@ -412,16 +432,16 @@ globalThis.AtriumPCBPatch = (() => {
         // Waffle's angle is clockwise (its Y is down): ROTATION is its negative.
         let q=0;
         if(fields.includes("angle")){
-          const text=prop(r.raw,"ROTATION",id),old=Number(text);
-          if(!Number.isFinite(old)||delphiFloat(old)!==text)fail(id,"The source rotation uses an unfamiliar number format.");
-          if(!sameAngle(-old,before.angle||0))fail(id,"Component rotation differs from the source.");
+          const text=prop(r.raw,"ROTATION",label),old=Number(text);
+          if(!Number.isFinite(old)||delphiFloat(old)!==text)fail(label,"The source rotation uses an unfamiliar number format.");
+          if(!sameAngle(-old,before.angle||0))fail(label,"Component rotation differs from the source.");
           const turn=((-(after.angle||0)-old)%360+360)%360;
           q=Math.round(turn/90)%4;
           if(!Number.isFinite(turn)||!sameAngle(turn,90*q))
-            fail(id,"A turn of "+Math.round(turn*1000)/1000+"° puts this footprint's records between Altium's 2.54 nm coordinates; only quarter turns can be written exactly.");
-          output=setProp(output,"ROTATION",delphiFloat(((old+90*q)%360+360)%360),id);
+            fail(label,"A turn of "+Math.round(turn*1000)/1000+"° puts this footprint's records between Altium's 2.54 nm coordinates; only quarter turns can be written exactly. Undo this rotation, or export as KiCad / Save as Waffle Project.");
+          output=setProp(output,"ROTATION",delphiFloat(((old+90*q)%360+360)%360),label);
         }
-        if(oldX!==x||oldY!==y||q)moves.set(owner,placementMove([oldX,oldY],[x,y],q,id));
+        if(oldX!==x||oldY!==y||q)moves.set(owner,placementMove([oldX,oldY],[x,y],q,id,label));
       }
       if(output!==r.raw){r.output=output;records.push(id);}
     }
@@ -434,7 +454,7 @@ globalThis.AtriumPCBPatch = (() => {
       if(section==="polygons6" || section==="embeddedboards6"){
         for(const r of propBlocks(bytes,stream)){
           const owned=prop(r.raw,"COMPONENT",stream);
-          if(owned!==undefined && moves.has(Number(owned)))fail(moves.get(Number(owned)).id,"A footprint owns an unsupported "+section+" record.");
+          if(owned!==undefined && moves.has(Number(owned)))fail(moves.get(Number(owned)).label,"A footprint owns an unsupported "+section+" record. Move this placement in Altium, or export as KiCad / Save as Waffle Project.");
         }
         continue;
       }
@@ -447,8 +467,8 @@ globalThis.AtriumPCBPatch = (() => {
         if(geom.size<9)fail(stream,"Missing footprint owner in primitive record.");
         const owner=data.getUint16(geom.start+7,true),move=moves.get(owner);if(!move)continue;
         if(contour?geom.size<22||!["regions6","shapebasedregions6","componentbodies6","shapebasedcomponentbodies6"].includes(section):!coordinateOffsets.length || !sizes.includes(geom.size))
-          fail(move.id,"The footprint owns an unsupported "+key+" record. Move this placement in Altium.");
-        if(data.getUint16(geom.start+5,true)!==NONE)fail(key,"Polygon-owned footprint geometry cannot be translated.");
+          fail(move.label,"The footprint owns an unsupported "+key+" record. Move this placement in Altium, or export as KiCad / Save as Waffle Project.");
+        if(data.getUint16(geom.start+5,true)!==NONE)fail(move.label,"Polygon-owned footprint geometry ("+key+") cannot be translated. Undo moving this footprint, or export as KiCad / Save as Waffle Project.");
         if(!written){written=new Uint8Array(bytes);output=new DataView(written.buffer);}
         if(contour){
           const propEnd=geom.start+22+data.getUint32(geom.start+18,true);
@@ -601,7 +621,10 @@ globalThis.AtriumPCBPatch = (() => {
         renumber(streams,replacements,k===0?"regions6":"shapebasedregions6",map,gone);
       }
     });
-    for(const f of fill)changes.push({record:"polygons6/data#"+f.index,field:"fill",before:"stored",after:f.regions.length+" island(s)"});
+    for(const f of fill){
+      const poly=(context.afterDoc||context.beforeDoc)?.items?.find(i=>i.id===f.polygon||i.sourceRecord==="polygons6/data#"+f.index);
+      changes.push({record:"polygons6/data#"+f.index,object:poly?describeItem(poly):"Copper polygon",field:"fill",before:"stored",after:f.regions.length+" island(s)"});
+    }
     return {replacements,records,changes,renamed};
   }
 
@@ -636,34 +659,38 @@ globalThis.AtriumPCBPatch = (() => {
     for(const item of removals){
       const m=/^((tracks6|vias6|arcs6)\/data)#(0|[1-9]\d*)$/.exec(item.sourceRecord||"");
       if(!m||kindOf(item)!==m[2]||item.sourcePour!=null)
-        fail(item.sourceRecord||"PCB","Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format.");
+        fail(describeItem(item),"Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format. Undo the removal, or export as KiCad / Save as Waffle Project.");
       if(!removed.has(m[2]))removed.set(m[2],new Set());
       removed.get(m[2]).add(Number(m[3]));
     }
     for(const item of additions){
-      const section=kindOf(item);
-      if(!section)fail("PCB","The document contains a new or unlinked "+item.kind+". Added objects require KiCad or Waffle export.");
-      if(item.unionId)fail(section+"/data","Adding a source object to a union requires editing in Altium.");
-      if(!context.afterDoc?.sourceLockVersion&&item.locked===true)fail(section+"/data","Locking a source object requires editing in Altium.");
+      const section=kindOf(item),label=describeItem(item);
+      if(!section)fail(label,"The document contains a new or unlinked "+item.kind+". Added objects require KiCad or Waffle export.");
+      if(item.unionId)fail(label,"Adding a source object to a union requires editing in Altium. Remove it from the union, or export as KiCad / Save as Waffle Project.");
+      if(!context.afterDoc?.sourceLockVersion&&item.locked===true)fail(label,"Locking a source object requires editing in Altium. Unlock it, or export as KiCad / Save as Waffle Project.");
       if(!added.has(section))added.set(section,[]);
       added.get(section).push(item);
     }
     if(additions.length||removals.length)checkIndexStreams(streams,"tracks, arcs and vias");
-    if(context.afterDoc?.sourceDrillDrawing&&(added.has("vias6")||removed.has("vias6")))fail("vias6/data","The board's drill drawing lists its vias by index. Add or remove vias in Altium.");
+    if(context.afterDoc?.sourceDrillDrawing&&(added.has("vias6")||removed.has("vias6"))){
+      const firstVia=added.get("vias6")?.[0]||removals.find(i=>kindOf(i)==="vias6");
+      fail(describeItem(firstVia),"The board's drill drawing lists its vias by index. Add or remove vias in Altium, or export as KiCad / Save as Waffle Project.");
+    }
     const guids=streams.get("primitiveguids/data");
     const before=context.beforeDoc?.items||[];
     for(const section of new Set([...removed.keys(),...added.keys()])){
       const path=section+"/data",type={tracks6:4,arcs6:1,vias6:3}[section],source=streams.get(path)||new Uint8Array(0);
       const rows=primitiveFrames(source,type,path),gone=removed.get(section)||new Set(),fresh=added.get(section)||[];
       if(fresh.length&&guids?.length)for(let p=0;p+24<=guids.length;p+=24)if(new DataView(guids.buffer,guids.byteOffset).getUint32(p,true)===guidCodes[section])
-        fail(path,"This board gives every "+objectNames[section].toLowerCase()+" a primitive GUID. Add it in Altium.");
+        fail(describeItem(fresh[0]),"This board gives every "+objectNames[section].toLowerCase()+" a primitive GUID. Add it in Altium, or export as KiCad / Save as Waffle Project.");
       const unionAt={tracks6:36,arcs6:48}[section];
       for(const index of gone){
-        if(!rows[index])fail(path+"#"+index,"Source record is missing.");
+        const item=removals.find(i=>i.sourceRecord===path+"#"+index),label=item?describeItem(item):path+"#"+index;
+        if(!rows[index])fail(label,"Source record is missing.");
         // A union lists its members (UnionNames, SmartUnions): a track's union word is at 36, an arc's at 48.
         const g=rows[index].geom,v=new DataView(source.buffer,source.byteOffset,source.byteLength);
-        if(v.getUint16(g.start+7,true)!==NONE||v.getUint16(g.start+5,true)!==NONE)fail(path+"#"+index,"Owned or polygon-generated copper requires editing in Altium.");
-        if(unionAt!=null&&g.size>=unionAt+4&&v.getUint32(g.start+unionAt,true)!==0)fail(path+"#"+index,"Removing a member of an Altium union requires editing in Altium.");
+        if(v.getUint16(g.start+7,true)!==NONE||v.getUint16(g.start+5,true)!==NONE)fail(label,"Owned or polygon-generated copper requires editing in Altium. Undo the removal, or export as KiCad / Save as Waffle Project.");
+        if(unionAt!=null&&g.size>=unionAt+4&&v.getUint32(g.start+unionAt,true)!==0)fail(label,"Removing a member of an Altium union requires editing in Altium. Undo the removal, or export as KiCad / Save as Waffle Project.");
       }
       // Old index -> new index for the records that stay.
       const map=new Map();let next=0;
@@ -672,7 +699,7 @@ globalThis.AtriumPCBPatch = (() => {
       const pieces=rows.filter((_,i)=>!gone.has(i)).map(r=>source.subarray(r.at,r.end));
       for(const index of [...gone].sort((a,b)=>a-b)){
         const item=removals.find(i=>i.sourceRecord===path+"#"+index);
-        records.push(path+"#"+index);changes.push({record:path+"#"+index,field:"Removed "+(item?.kind||section),before:item?.points||[item?.x,item?.y],after:"—"});
+        records.push(path+"#"+index);changes.push({record:path+"#"+index,object:item?describeItem(item):objectNames[section],field:"Removed "+(item?.kind||section),before:item?.points||[item?.x,item?.y],after:"—"});
       }
       const origBytes=fresh.length?original.get(path):null;
       const origRows=origBytes?.length?primitiveFrames(origBytes,type,path):[];
@@ -686,21 +713,21 @@ globalThis.AtriumPCBPatch = (() => {
         return row;
       };
       for(const item of fresh){
-        const fields=routeFields[section],skip=new Set(["id","sourceRecord",...fields]);
+        const fields=routeFields[section],skip=new Set(["id","sourceRecord",...fields]),label=describeItem(item);
         const template=before.find(s=>kindOf(s)===section&&s.sourceRecord?.startsWith(path+"#")&&s.sourcePour==null&&freeRecord(s)&&
           same(Object.fromEntries(Object.entries(s).filter(([k])=>!skip.has(k))),Object.fromEntries(Object.entries(item).filter(([k])=>!skip.has(k)))));
         const unknown=Object.keys(item).filter(k=>!skip.has(k)&&!Object.hasOwn(template||{},k));
-        if(!template||unknown.length)fail(path,"No free source "+objectNames[section].toLowerCase()+" matches the new one's "+(unknown.length?unknown.join(", "):"layer and settings")+", so it cannot be written exactly.");
+        if(!template||unknown.length)fail(label,"No free source "+objectNames[section].toLowerCase()+" matches the new one's "+(unknown.length?unknown.join(", "):"layer and settings")+", so it cannot be written exactly. Undo this addition, or export as KiCad / Save as Waffle Project.");
         // The template is read from the original file, before any edit of this save.
         const row=freeRecord(template);
-        if(!row||!origBytes)fail(template.sourceRecord,"The matching source record is missing.");
+        if(!row||!origBytes)fail(label,"The matching source record is missing.");
         // Write the new object's own fields over a lone copy of the template, through the edit code.
         const single=new Map(streams);single.set(path,origBytes.slice(row.at,row.end));
         const key=path+"#0",edit=standalone(single,[{before:{...template,sourceRecord:key},after:{...item,sourceRecord:key}}]);
         const record=edit.replacements.get(path)||single.get(path),index=pieces.length;
         pieces.push(record);
         appended.set(item.id,path+"#"+index);records.push(path+"#"+index);
-        changes.push({record:path+"#"+index,field:"Added "+item.kind,before:"—",after:item.points||[item.x,item?.y]});
+        changes.push({record:path+"#"+index,object:label,field:"Added "+item.kind,before:"—",after:item.points||[item.x,item?.y]});
       }
       const joined=new Uint8Array(pieces.reduce((n,p)=>n+p.length,0));let k=0;for(const p of pieces){joined.set(p,k);k+=p.length;}
       replacements.set(path,joined);
@@ -774,16 +801,16 @@ globalThis.AtriumPCBPatch = (() => {
   function plan(streams,edits,context={}){
     const partEdits=[],polygonEdits=[],copperEdits=[],seen=new Set();
     for(const edit of edits){
-      const key=edit.before?.sourceRecord;
-      if(!key || seen.has(key))fail(key||"PCB","Missing or repeated source identity.");
+      const key=edit.before?.sourceRecord,label=describeItem(edit.before);
+      if(!key || seen.has(key))fail(label,"Missing or repeated source identity.");
       seen.add(key);
       // A board imported before locks were read compares against a lock-free source, so a lock there cannot be verified.
       if(!context.afterDoc?.sourceLockVersion && (edit.before.locked===true)!==(edit.after?.locked===true))
-        fail(key,(edit.after?.locked===true?"Locking":"Unlocking")+" a source object requires editing in Altium.");
+        fail(label,(edit.after?.locked===true?"Locking":"Unlocking")+" a source object requires editing in Altium.");
       // Union membership too (the union words, UNIONINDEX and UnionNames): a union made, broken or changed is refused.
       {
         const was=edit.before.unionId??null,now=edit.after?.unionId??null;
-        if(was!==now)fail(key,(was==null?"Adding a source object to a union":now==null?"Removing a source object from its union":"Moving a source object to another union")+" requires editing in Altium.");
+        if(was!==now)fail(label,(was==null?"Adding a source object to a union":now==null?"Removing a source object from its union":"Moving a source object to another union")+" requires editing in Altium.");
       }
       if(edit.before.kind==="part")partEdits.push(edit);else if(edit.before.kind==="polygon")polygonEdits.push(edit);else copperEdits.push(edit);
     }
@@ -804,5 +831,5 @@ globalThis.AtriumPCBPatch = (() => {
     }
     return result;
   }
-  return {plan};
+  return {plan,describeItem};
 })();

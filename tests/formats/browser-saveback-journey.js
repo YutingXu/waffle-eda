@@ -164,7 +164,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       return line && !/^(Reading original|Checking native records)…$/.test(line) || write && !write.disabled;
     }, null, {timeout: 60000});
     return {status: await dialog.getByRole("status").innerText(), text: await dialog.innerText(),
-      enabled: await dialog.getByRole("button", {name: "Export", exact: true}).isEnabled()};
+      content: await dialog.textContent(), enabled: await dialog.getByRole("button", {name: "Export", exact: true}).isEnabled()};
   }
 
   try {
@@ -214,16 +214,14 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.match(await status(k), new RegExp("Exported " + savedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.equal(await unsavedShown(k), false, "the saved design no longer shows Unsaved");
     assert.doesNotMatch(await k.title(), /^• /);
+    // Clean-history Save guard (Gap 5 / habit Cmd+S): hitting Save when clean immediately shows "No unsaved changes".
+    await k.getByRole("button", {name: "Save", exact: true}).click();
+    assert.equal(await status(k), "No unsaved changes");
+    assert.equal((await k.evaluate(() => saveback.saves.length)), 1, "clean Save writes no duplicate file");
     await shot(k, "kicad-saved");
-    let written = Buffer.from(await k.evaluate(name => saveback.read("saved/" + name), savedName));
-    // Gap: Save › Export to KiCad writes a project ZIP ("demo export.zip"), not demo.kicad_pcb,
-    // so the person cannot save over or beside the board they opened. Take the board out of it.
-    assert.match(savedName, /\.zip$/i, "Save › Export to KiCad now writes " + JSON.stringify(savedName) +
-      ", not a project ZIP: read that file directly here, and mark gap 2 (the ZIP) fixed in the report");
-    const members = AtriumImportFormats.unzip(new Uint8Array(written));
-    const boards = [...members.keys()].filter(name => /\.kicad_pcb$/i.test(name));
-    assert.equal(boards.length, 1, "the saved ZIP holds one board: " + [...members.keys()]);
-    written = Buffer.from(members.get(boards[0]));
+    const written = Buffer.from(await k.evaluate(name => saveback.read("saved/" + name), savedName));
+    // Single-board KiCad import saves directly as .kicad_pcb (Gap 2).
+    assert.match(savedName, /\.kicad_pcb$/i, "Save › Export to KiCad writes .kicad_pcb directly: " + savedName);
     // The board the person opened (the picker's file, not the vendored copy) is never written.
     assert.deepEqual(Buffer.from(await k.evaluate(() => saveback.read("source/demo.kicad_pcb"))), original,
       "Save › Export to KiCad left the opened board untouched");
@@ -255,19 +253,16 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     });
     assert.equal(board.part.locked, true, "U2 keeps its Altium lock");
 
-    // A locked footprint refuses the drag and says why.
+    // A locked footprint silently refuses the drag with an on-canvas padlock cue and status hint (Gap 6).
     await frame(a, [board.part.x, board.part.y], 40);
     const revision = await a.evaluate(() => AtriumNavHost.revision());
     await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
-    const lock = a.getByRole("dialog", {name: "Locked objects"});
-    await lock.waitFor();
-    assert.match(await lock.innerText(), /1 selected object is locked\. Move anyway\?/);
-    for (const name of ["Cancel", "Move anyway", "Unlock all in selection"]) await lock.getByRole("button", {name, exact: true}).waitFor();
+    assert.equal(await a.getByRole("dialog", {name: "Locked objects"}).count(), 0, "no Locked objects modal dialog opens");
+    await a.locator(".pcb-lock-cue").waitFor();
+    assert.match(await status(a), /U2 is locked — unlock in Inspector/);
     await shot(a, "altium-locked");
-    await lock.getByRole("button", {name: "Cancel", exact: true}).click();
-    await lock.waitFor({state: "hidden"});
     assert.deepEqual(await item(a, board.part.id), {x: board.part.x, y: board.part.y, angle: board.part.angle, layer: board.part.layer, locked: true},
-      "Cancel leaves U2 where, how and as locked as it was imported");
+      "Refusal leaves U2 where, how and as locked as it was imported");
     assert.equal(await a.evaluate(() => AtriumNavHost.revision()), revision, "the refused drag changes nothing");
 
     // Slide an unlocked via; the Altium source copy holds it.
@@ -281,7 +276,10 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.doesNotMatch(accepted.status, RACED, "the review raced the live repour: " + accepted.status);
     assert.equal(accepted.enabled, true, "the copy accepts a slid via: " + accepted.text);
     assert.match(accepted.text, /edited fields? · /);
-    assert.match(accepted.text, /vias6\/data#\d+/);
+    // Gap 7: human-readable object names in main summary; raw source record keys inside collapsed <details>.
+    assert.match(accepted.text, /Via/);
+    assert.doesNotMatch(accepted.text, /vias6\/data#\d+/);
+    assert.match(accepted.content, /vias6\/data#\d+/);
     await shot(a, "altium-copy-review");
     const before = await writes(a, altium.downloads), downloading = a.waitForEvent("download");
     await dialog.getByRole("button", {name: "Export", exact: true}).click();
@@ -291,8 +289,8 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.match(copy.suggestedFilename(), /\.PcbDoc$/);
     await dialog.waitFor({state: "hidden"});
     assert.match(await status(a), new RegExp("Exported " + copy.suggestedFilename().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    // An exported copy is not a project save: the design still shows Unsaved.
-    assert.equal(await unsavedShown(a), true);
+    // Gap 9: a clean lossless Altium copy clears Unsaved.
+    assert.equal(await unsavedShown(a), false, "exporting a clean binary Altium copy clears Unsaved");
     await shot(a, "altium-copied");
     const copied = altiumOracle.readBoard(new Uint8Array(await fs.readFile(await copy.path())));
     const source = altiumOracle.readBoard(new Uint8Array(altiumBytes));
@@ -301,18 +299,16 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.deepEqual(copied.components, source.components, "the copy keeps every component as it was");
     assert.equal(await writes(a, altium.downloads), before + 1, "the copy is written once");
 
-    // Edits the copy may refuse, tried in order until one is. The first unlocks U2 through the
-    // lock prompt and moves it, the way a person would to move a part Altium locked.
+    // Unlock U2 explicitly (verifying singular unlock grammar) and move it, then exercise refusals + isolation.
     const candidates = [
       {name: "unlock and move U2", async run() {
         await frame(a, [board.part.x, board.part.y], 40);
-        await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
-        await lock.getByRole("button", {name: "Unlock all in selection", exact: true}).click();
-        await lock.waitFor({state: "hidden"});
+        await a.mouse.click(...await screen(a, [board.part.x, board.part.y]));
+        await a.waitForFunction(id => AtriumNavHost.selection().includes(id), board.part.id);
+        await a.evaluate(() => AtriumNavHost.act("unlock"));
         assert.equal((await item(a, board.part.id)).locked, false, "U2 is unlocked");
-        console.log("NOTE after Unlock all in selection the status reads: " + await status(a));
+        assert.equal(await status(a), "1 object unlocked.");
         await shot(a, "altium-unlocked");
-        // The prompt unlocks but does not continue the drag: the person drags again.
         await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
         const moved = await item(a, board.part.id);
         assert.ok(near(moved.x, board.part.x + 1, .3), "U2 follows the pointer once unlocked: " + JSON.stringify(moved));
@@ -381,11 +377,11 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         await dialog.waitFor({state: "hidden"});
         continue;
       }
-      // A refusal is visible in the dialog and names one of the writer's reasons.
+      // A refusal is visible in the dialog, names a writer reason, and suggests KiCad/Waffle recovery (Gap 4).
       assert.equal(await dialog.getByRole("status").isVisible(), true, "the refusal is shown in the dialog");
       assert.match(result.status, refusals, "'" + candidate.name + "' is refused, but not with a writer refusal from " +
         "WRITER_REFUSALS: " + JSON.stringify(result.status));
-      if (!listed.test(result.status)) console.log("NOTE refusal outside WRITER_REFUSALS: " + result.status);
+      assert.match(result.status, /KiCad|Waffle/, "the refusal names KiCad/Waffle recovery: " + result.status);
       console.log("NOTE refused (" + candidate.name + ") in the Export Design dialog status line: " + result.status);
       await shot(a, "altium-refused");
       // Export stays disabled, and trying it anyway writes nothing.
@@ -399,13 +395,23 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       const expected = await candidate.kept();
       assert.equal(await unsavedShown(a), true);
       assert.match(await a.title(), /^• /);
-      // Gap: the refusal names no way forward. The Format list does offer KiCad, and the edited
-      // board writes there; Save as Waffle Project is the other route.
-      assert.doesNotMatch(result.status, /KiCad|Waffle/, "the refusal now names a way forward; update this test and the report");
+      // Gap 8: partial isolation writes accepted edits only while keeping Unsaved for the skipped edit.
+      const isolateBtn = dialog.getByRole("button", {name: "Export accepted edits only", exact: true});
+      if (await isolateBtn.isVisible()) {
+        await isolateBtn.click();
+        await a.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Export" && !b.disabled));
+        const isoDownload = a.waitForEvent("download");
+        await write.click();
+        const isoCopy = await isoDownload;
+        assert.match(isoCopy.suggestedFilename(), /\.PcbDoc$/);
+        await dialog.waitFor({state: "hidden"});
+        assert.equal(await unsavedShown(a), true, "an isolated export leaves Unsaved set for the skipped edit");
+        dialog = await exportDesign(a, "altium");
+      }
       await dialog.getByLabel("Format", {exact: true}).selectOption("board");
       await a.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Export" && !b.disabled));
       const kicadDownload = a.waitForEvent("download");
-      await write.click();
+      await dialog.getByRole("button", {name: "Export", exact: true}).click();
       const fallback = kicadOracle.readBoard(await fs.readFile(await (await kicadDownload).path(), "utf8"));
       if (expected) {
         const u2 = fallback.footprints.find(f => f.ref === "U2");
@@ -418,27 +424,31 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.ok(refused, "The Altium source copy accepted every candidate edit (" + candidates.map(c => c.name).join(", ") +
       "): the refusal step needs a new candidate edit the copy still refuses (see WRITER_REFUSALS in tests/e2e/edit-flow.py)");
 
-    // File › Save on the same import: the first Save sheet offers Altium, which is the ASCII
-    // project writer. Gap: the binary source copy is reachable only from Export Design.
+    // Undo the blocked edit so remaining edits can save through File › Save via altium-source-copy (Gap 5 + Gap 9).
+    await a.evaluate(() => AtriumNavHost.act("undo"));
+    await settle(a, "undo blocked edit before binary Save");
     await a.getByRole("button", {name: "Save", exact: true}).click();
     const altiumFirst = a.locator("dialog.import-save-sheet").filter({has: a.locator("h2", {hasText: /as a Waffle project/})});
     await altiumFirst.waitFor();
     const toAltium = altiumFirst.getByRole("button", {name: "Export to Altium Designer…", exact: true});
-    assert.equal(await toAltium.count(), 1, "The first Save sheet no longer offers 'Export to Altium Designer…' (it offers: " +
-      (await altiumFirst.getByRole("button").allInnerTexts()).join(", ") + "). Update this step to the new route and gap 5 in the report.");
+    assert.equal(await toAltium.count(), 1);
     await toAltium.click();
-    const ascii = a.locator("dialog.import-save-sheet").filter({has: a.locator("h2", {hasText: /^Export/})});
-    await ascii.waitFor();
-    const asciiTitle = await ascii.locator("h2").innerText();
-    assert.match(asciiTitle, /\(ASCII\)/, "Save › Export to Altium Designer… no longer opens the ASCII writer (" + JSON.stringify(asciiTitle) +
-      "). If it now reaches the Altium source copy, check that copy here and mark gap 5 fixed in the report.");
-    await shot(a, "altium-save-ascii");
-    await ascii.getByRole("button", {name: "Cancel", exact: true}).click();
-    await ascii.waitFor({state: "hidden"});
-    assert.equal(await unsavedShown(a), true);
+    const binaryReview = a.locator("dialog.import-save-sheet").filter({has: a.locator("h2", {hasText: /^Export/})});
+    await binaryReview.waitFor();
+    const binaryTitle = await binaryReview.locator("h2").innerText();
+    assert.match(binaryTitle, /Altium binary source copy/, "Save › Export to Altium Designer… routes through altium-source-copy: " + binaryTitle);
+    await shot(a, "altium-save-binary");
+    await binaryReview.locator("button.is-primary").click();
+    await a.waitForFunction(() => AtriumNavHost.importSession()?.state === "exported" && !AtriumNavHost.isDirty());
+    const [savedAltiumName] = await a.evaluate(() => saveback.saves.slice(-1));
+    assert.match(savedAltiumName, /-edited\.PcbDoc$/i, "Save writes lossless -edited.PcbDoc directly: " + savedAltiumName);
+    assert.equal(await unsavedShown(a), false, "binary Altium Save clears Unsaved");
+    // Clean-history guard on Altium import as well:
+    await a.getByRole("button", {name: "Save", exact: true}).click();
+    assert.equal(await status(a), "No unsaved changes");
     assert.deepEqual(altium.errors, []);
-    console.log("PASS Altium save-back: a locked footprint refuses the drag and says why, a slid via writes the source copy, " +
-      "a refused edit (" + refused + ") is shown, kept, unwritten and still exports to KiCad; File › Save offers the ASCII project");
+    console.log("PASS Altium save-back: silent locked-object padlock cue, binary copy via Save & Export Design clears Unsaved, " +
+      "refusal (" + refused + ") isolates accepted edits, exports to KiCad, and Cmd+S clean guard passes");
   } finally {
     for (const context of contexts) await context.close().catch(() => {});
     await new Promise(resolve => app.close(resolve));
