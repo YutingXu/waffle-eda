@@ -4,13 +4,24 @@
 globalThis.AtriumNumericFields = (() => {
   const G = globalThis, own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
   const unsafe = new Set(["__proto__", "prototype", "constructor"]);
-  const hosts = new WeakMap(), diagnostics = new WeakMap(), observers=new WeakMap(), evaluatedEntries=new WeakSet();
+  const hosts = new WeakMap(), diagnostics = new WeakMap(), rejected = new WeakMap(), observers=new WeakMap(), evaluatedEntries=new WeakSet();
   const editing=new WeakMap();
   let committing, eventId = 0;
   const presentationEnabled = () => G.AtriumLabs?.butterEnabled?.("numericFields") ??
     G.AtriumPrefs?.get?.("butter.numericFields") === true;
   const error = (message, span, code = "field") => ({ok:false, diagnostic:{code, message, span}});
   const key = t => JSON.stringify([t?.scope || "item", t?.documentId || "", t?.itemId || t?.ruleId || "", t?.path || []]);
+  const ownerOf = (project, host = G.AtriumNavHost) => (typeof project === "function" ? project() : project) || host?.project?.();
+  const draftOwner = (spec, host = G.AtriumNavHost) => spec?.rejectedScope || ownerOf(spec?.project, host);
+  const readRejected = (owner, target) => owner && target ? rejected.get(owner)?.get(key(target)) || null : null;
+  function storeRejected(owner, target, text, message, saved, unit = "") {
+    if (!owner || !target) return;
+    let map = rejected.get(owner);
+    if (!map) rejected.set(owner, map = new Map());
+    map.set(key(target), {text, message, saved, unit});
+  }
+  const clearRejected = (owner, target) => { if (owner && target) rejected.get(owner)?.delete(key(target)); };
+  const hasRejected = options => !!readRejected(draftOwner(options, options?.host), options?.target);
   const targetResolvers = new Map();
   const changedColumnUnit="The table column unit changed. Reopen this field to use its new unit.";
   function tableTarget(t) {
@@ -617,7 +628,9 @@ globalThis.AtriumNumericFields = (() => {
     }
   }
 
-  const controls=new WeakMap(),pointerDocuments=new WeakSet();
+  // Commits still running: a commit with its answer at hand finishes before commit() returns, so a press that
+  // leaves the field can tell whether the value has landed (lazy.js holds the press until it has).
+  const controls=new WeakMap(),pointerDocuments=new WeakSet(),flight=new Set();
   function watchPointer(doc){
     if(pointerDocuments.has(doc))return;
     pointerDocuments.add(doc);
@@ -639,13 +652,15 @@ globalThis.AtriumNumericFields = (() => {
       for (const prop of ["min","max"]) if (spec[prop] == null && input.hasAttribute(prop)) spec[prop]=Number(input.getAttribute(prop));
     if (spec.integer==null && input.getAttribute("step")==="1") spec.integer=true;
     const host=spec.host || G.AtriumNavHost;
-    const project=()=>(typeof spec.project==="function" ? spec.project() : spec.project) || host?.project?.();
+    const project=()=>ownerOf(spec.project,host);
+    const scope=()=>draftOwner(spec,host);
+    const keepRejected=()=>!!spec.target && (!spec.stage || !!spec.prior);
     if(tableTarget(spec.target) && G.AtriumTableData)spec.tableUnit ??= locate(project(),spec.target)?.unit;
     const prior=()=>spec.prior ? spec.prior() : stored(project(),spec.target) || state.sessionEntry;
     const state={spec, input, dirty:false, serial:0, saved:input.waffleNumericBefore ?? input.value, originalType,
       sessionEntry:null, echo:false, host, project};
     controls.set(input,state);
-    let status, chip, timer, controller, promise, source, cache, evaluatedRevision, shownIssue;
+    let status, chip, timer, controller, promise, source, cache, evaluatedRevision, shownIssue, lastError="";
     const doc=input.ownerDocument;
     function holdPreview(event){
       if(event.button!==0 || event.target===input || !state.dirty || !status || status.hidden || state.pointerHeld)return;
@@ -661,6 +676,8 @@ globalThis.AtriumNumericFields = (() => {
       doc.defaultView?.addEventListener("blur",release);
     }
     function message(line, bad=false, committed=false) {
+      lastError=bad ? (line || "") : "";
+      if (!bad) delete input.dataset.numericError;
       if (!presentationEnabled()) {
         if (bad) input.setAttribute("aria-invalid","true"); else input.removeAttribute("aria-invalid");
         if (bad && committed) host?.info?.(line);
@@ -677,6 +694,12 @@ globalThis.AtriumNumericFields = (() => {
       }
       if (status) {status.textContent=line || "";status.hidden=!line;status.classList.toggle("is-error",bad);}
       if (bad) input.setAttribute("aria-invalid","true"); else input.removeAttribute("aria-invalid");
+    }
+    function reject(msg) {
+      if (msg) message(msg,true,true);
+      const detail=lastError || input.dataset.numericError || "";
+      if (keepRejected()) storeRejected(scope(),spec.target,input.value,detail,state.saved,spec.unit || "");
+      return false;
     }
     function syncChip() {
       const entry=prior();
@@ -772,66 +795,71 @@ globalThis.AtriumNumericFields = (() => {
       const text=input.value, owner=project(), rev=host?.revision?.();
       clearTimeout(timer);
       state.applying=(async()=>{
-        if(spec.authority && cache?.watches?.length)stop();
-        const r=cache && source===text && evaluatedRevision===rev ? cache : await run();
-        const ready=r?.ok && prepareTarget(spec.target);if(ready)await ready;
-        if (input.value!==text || owner!==project() || host && rev!==host.revision?.() || input.isConnected===false) return false;
-        if (!r?.ok) {
-          if (r?.diagnostic) message(r.diagnostic.message,true,true);
-          return false;
-        }
-        if (spec.readDesign?.()===false && r.watches?.length){message("This form cannot read design fields.",true,true);return false;}
-        let destination;
-        if (spec.target && !spec.stage) {
-          destination=locate(owner,spec.target);
-          if(!destination && !tableTarget(spec.target) && !targetResolver(spec.target))destination=locate(owner,{...spec.target,path:["id"]});
-          if (!destination || !writeAllowed(owner,destination.owner,destination.doc,host)) {message("This field is read-only or its object is unavailable.",true,true);return false;}
-          if(typeof destination.unit==="string" && spec.tableUnit!==undefined && spec.tableUnit!==destination.unit) {
-            message(changedColumnUnit,true,true);return false;
-          }
-        }
-        const saved=committing;
-        const transaction=committing={project:owner,target:spec.target,result:r,spec,captured:false};
-        state.echo=true;
+        flight.add(state);
         try {
-          if (originalType==="number") input.type="number";
-          input.value=materialise(r);
-          if (spec.commit) {
-            if (spec.commit(r,input)===false) {input.value=text;return false;}
-          } else if(destination?.write) {
-            transaction.manual=true;
-            try {
-              host?.edit?.(()=>{
-                if(!destination.write(r.value))return;
-                remember(owner,spec.target,r.entry);transaction.captured=true;
-              },"Edit numeric field",[{doc:destination.doc,items:[destination.owner]}],{documents:[destination.doc.id],items:[destination.owner.id]});
-            } catch(e) {
-              message(e.message,true,true);
-            }
-            if(!transaction.captured) {
-              if(originalType==="number")input.type="text";
-              input.value=text;if(!input.hasAttribute("aria-invalid"))message("The edited field did not accept this value.",true,true);return false;
-            }
-          } else { dispatch("input"); dispatch("change"); }
-          if (input.getAttribute("aria-invalid")==="true") { if(originalType==="number")input.type="text";input.value=text;return false; }
-          if(r.entry && spec.target && !spec.stage && !transaction.captured) {
-            const at=locate(owner,spec.target);
-            if(at && hasValue(readValue(at),r.value,spec) && host?.revision?.()===rev && host?.edit) {
-              host.edit(()=>remember(owner,spec.target,r.entry),"Set live expression");
-            } else {
-              if(originalType==="number")input.type="text";input.value=text;
-              message("The edited field did not accept this value.",true,true);return false;
+          if(spec.authority && cache?.watches?.length)stop();
+          const r=cache && source===text && evaluatedRevision===rev ? cache : await run();
+          const ready=r?.ok && prepareTarget(spec.target);if(ready)await ready;
+          if (input.value!==text || owner!==project() || host && rev!==host.revision?.() || input.isConnected===false) return false;
+          if (!r?.ok) {
+            if (r?.diagnostic) return reject(r.diagnostic.message);
+            if (lastError) return reject();
+            return false;
+          }
+          if (spec.readDesign?.()===false && r.watches?.length) return reject("This form cannot read design fields.");
+          let destination;
+          if (spec.target && !spec.stage) {
+            destination=locate(owner,spec.target);
+            if(!destination && !tableTarget(spec.target) && !targetResolver(spec.target))destination=locate(owner,{...spec.target,path:["id"]});
+            if (!destination || !writeAllowed(owner,destination.owner,destination.doc,host)) return reject("This field is read-only or its object is unavailable.");
+            if(typeof destination.unit==="string" && spec.tableUnit!==undefined && spec.tableUnit!==destination.unit) {
+              return reject(changedColumnUnit);
             }
           }
-          if (spec.stage) spec.stage(r.entry,spec.target);
-          if(!spec.target && !spec.stage) {
-            state.sessionEntry=r.entry;state.sessionRevision=rev;
-            if(r.entry && r.watches?.length || state.transientId)attachHost(host)?.watchControl(state,r.entry?r.watches:[]);
-          }
-          state.usedDesign=!!r.watches?.length;state.saved=input.value; state.dirty=false; stop(); message(""); syncChip();
-          if (r.entry?.target && !spec.stage) attachHost(host);
-          return true;
-        } finally { state.echo=false; committing=saved; }
+          const saved=committing;
+          const transaction=committing={project:owner,target:spec.target,result:r,spec,captured:false};
+          state.echo=true;
+          try {
+            if (originalType==="number") input.type="number";
+            input.value=materialise(r);
+            if (spec.commit) {
+              if (spec.commit(r,input)===false) {if(originalType==="number")input.type="text";input.value=text;return reject();}
+            } else if(destination?.write) {
+              transaction.manual=true;
+              try {
+                host?.edit?.(()=>{
+                  if(!destination.write(r.value))return;
+                  remember(owner,spec.target,r.entry);transaction.captured=true;
+                },"Edit numeric field",[{doc:destination.doc,items:[destination.owner]}],{documents:[destination.doc.id],items:[destination.owner.id]});
+              } catch(e) {
+                message(e.message,true,true);
+              }
+              if(!transaction.captured) {
+                if(originalType==="number")input.type="text";
+                input.value=text;return reject(!input.hasAttribute("aria-invalid") ? "The edited field did not accept this value." : "");
+              }
+            } else { dispatch("input"); dispatch("change"); }
+            if (input.getAttribute("aria-invalid")==="true") { if(originalType==="number")input.type="text";input.value=text;return reject(); }
+            if(r.entry && spec.target && !spec.stage && !transaction.captured) {
+              const at=locate(owner,spec.target);
+              if(at && hasValue(readValue(at),r.value,spec) && host?.revision?.()===rev && host?.edit) {
+                host.edit(()=>remember(owner,spec.target,r.entry),"Set live expression");
+              } else {
+                if(originalType==="number")input.type="text";input.value=text;
+                return reject("The edited field did not accept this value.");
+              }
+            }
+            if (spec.stage) spec.stage(r.entry,spec.target);
+            if(!spec.target && !spec.stage) {
+              state.sessionEntry=r.entry;state.sessionRevision=rev;
+              if(r.entry && r.watches?.length || state.transientId)attachHost(host)?.watchControl(state,r.entry?r.watches:[]);
+            }
+            if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onRestoreError?.(""); }
+            state.usedDesign=!!r.watches?.length;state.saved=input.value; state.dirty=false; stop(); message(""); syncChip();
+            if (r.entry?.target && !spec.stage) attachHost(host);
+            return true;
+          } finally { state.echo=false; committing=saved; }
+        } finally { flight.delete(state); }
       })();
       let active;
       if(host) {
@@ -853,6 +881,7 @@ globalThis.AtriumNumericFields = (() => {
       if(replay.has(e))return;
       if(state.echo){e.stopImmediatePropagation();return;}
       if (plainPreference()) {
+        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; }
         stop();state.dirty=false;state.sessionEntry=null;
         queueMicrotask(()=>{state.saved=input.value;message("");});
         return;
@@ -866,6 +895,7 @@ globalThis.AtriumNumericFields = (() => {
       }
       const text=!input.waffleNumeric && !entry ? input.waffleNativeNumber?.() : null;
       if(typeof text==="string"){
+        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; }
         stop();state.saved=text;state.dirty=false;input.type="number";input.value=text;
         dispatch("input");message("");return;
       }
@@ -878,6 +908,7 @@ globalThis.AtriumNumericFields = (() => {
       if (state.echo || e.isComposing) return;
       if (e.key==="Escape" && (state.dirty || input.value!==state.saved)) {
         e.preventDefault();e.stopImmediatePropagation();stop();state.dirty=false;
+        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onRestoreError?.(""); }
         input.value=state.saved;message("");syncChip();return;
       }
       if (e.key==="Enter" && state.dirty && !plainPreference()) {
@@ -888,7 +919,16 @@ globalThis.AtriumNumericFields = (() => {
     input.addEventListener("blur",()=>{if (!state.dirty && originalType==="number") {input.type="number";input.value=state.saved;}});
     state.commit=commit;state.enter=enter;state.changed=()=>{state.dirty=true;run();};state.message=message;
     state.holdPreview=holdPreview;watchPointer(doc);
-    state.syncChip=syncChip;observe(project(),spec.target,input);syncChip(); if(doc.activeElement===input) enter();
+    state.syncChip=syncChip;observe(project(),spec.target,input);
+    const kept=keepRejected() ? readRejected(scope(),spec.target) : null;
+    if (kept) {
+      if (kept.saved===state.saved && kept.unit===(spec.unit || "")) {
+        if (originalType==="number" && input.type!=="text") G.AtriumLazy.numericText(input,false);
+        input.value=kept.text;state.dirty=true;message(kept.message,true,false);
+        if (kept.message) spec.onRestoreError?.(kept.message);
+      } else clearRejected(scope(),spec.target);
+    }
+    syncChip(); if(doc.activeElement===input) enter();
     return state;
   }
   async function flush(container) {
@@ -910,6 +950,9 @@ globalThis.AtriumNumericFields = (() => {
     });
   }
   function draft(input) {return controls.get(input)?.dirty === true;}
+  const inFlight=()=>[...flight].map(state=>state.applying).filter(Boolean);
+  // A press that leaves the field keeps its preview line in place until the click is delivered.
+  function pressed(input,event) {controls.get(input)?.holdPreview(event);}
   async function commitField(input) {return (await controls.get(input)?.commit()) !== false;}
   function finishEdits(host=G.AtriumNavHost) {
     const active=editing.get(host), busy=()=>{
@@ -923,7 +966,7 @@ globalThis.AtriumNumericFields = (() => {
       return true;
     })();
   }
-  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,commitField,finishEdits,capture,remember,stored,key,locate,prepareTarget,readValue,writeAllowed,validateChanges,planGeometryMove,settle,registerTargetResolver,geometryLocals,presentationEnabled,
+  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,readValue,writeAllowed,validateChanges,planGeometryMove,settle,registerTargetResolver,geometryLocals,presentationEnabled,
     editingBinding:()=>!!committing?.target && (!!committing.result.entry || !!stored(committing.project,committing.target)),
     copyIssues:(from,to)=>{if(diagnostics.has(from))diagnostics.set(to,diagnostics.get(from));},
     issue:(p,t)=>diagnostics.get(p)?.get(key(t)),stats:h=>({evaluations:hosts.get(h)?.evaluations || 0})});

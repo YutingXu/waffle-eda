@@ -965,17 +965,22 @@ globalThis.AtriumLazy = (() => {
   // Keep the evaluator and control implementation cold until a numeric entry is used.
   function numericField(input, options) {
     input.waffleNumeric=options;
+    const ui=globalThis.AtriumNumericFields;
+    if(options.target && ui?.hasRejected?.(options)){
+      queueMicrotask(()=>{if(input.isConnected && !ui.draft?.(input))ui.attach(input,options);});
+      return input;
+    }
     const entries=options.target && globalThis.AtriumNavHost?.project?.()?.numericExpressions;
-    if(Array.isArray(entries) && entries.length)need("AtriumNumericFields").then(ui=>ui.attach(input,options),err=>globalThis.AtriumNavHost?.info?.(err.message));
+    if(Array.isArray(entries) && entries.length)need("AtriumNumericFields").then(ui=>{if(input.isConnected)ui.attach(input,options);},err=>globalThis.AtriumNavHost?.info?.(err.message));
     return input;
   }
-  function numericText(input) {
+  function numericText(input, select = true) {
     input.dataset.numericNative="";
     input.setAttribute("role","spinbutton");
     input.type="text";
     input.inputMode="text";
     // Preserve the Preferences stepper's caret unless the numeric fields experiment is enabled.
-    if (!input.closest?.(".prf-stepper") || globalThis.AtriumLabs?.butterEnabled?.("numericFields")) input.select();
+    if (select && (!input.closest?.(".prf-stepper") || globalThis.AtriumLabs?.butterEnabled?.("numericFields"))) input.select();
   }
   function numericFocus(event) {
     const input=event.target;
@@ -1007,27 +1012,215 @@ globalThis.AtriumLazy = (() => {
         edited=commit=false;input.removeEventListener("input",hold,true);
         input.dispatchEvent(new Event("input",{bubbles:true}));input.addEventListener("input",hold,true);return;
       }
-      edited=true;commit ||= e.type==="change";
+      edited=true;commit ||= e.type==="change";input.waffleNumericEdited=true;
+      if(commit)numericCommits.add(input);
       if(e.type!=="input" || !input.waffleNumeric?.nativeInput?.(input.value))e.stopImmediatePropagation();
     };
     const key=e=>{if(e.key==="Enter" && edited && !e.isComposing &&
       !(input.closest(".prf-stepper") && input.value.trim() && Number.isFinite(Number(input.value)))){e.preventDefault();e.stopImmediatePropagation();commit=true;submit=true;}};
     input.addEventListener("input",hold,true);input.addEventListener("change",hold,true);input.addEventListener("keydown",key,true);
-    const cleanup=()=>{input.removeEventListener("input",hold,true);input.removeEventListener("change",hold,true);input.removeEventListener("keydown",key,true);delete input.waffleNumericWaiting;};
+    const cleanup=()=>{input.removeEventListener("input",hold,true);input.removeEventListener("change",hold,true);input.removeEventListener("keydown",key,true);delete input.waffleNumericWaiting;delete input.waffleNumericEdited;};
     const ready=need("AtriumNumericFields").then(module=>{
       cleanup();const control=module.attach(input);
       if(edited){control.changed();if(commit)return control.commit().then(ok=>{if(ok && submit && input.isConnected)input.form?.requestSubmit?.();return ok;});}
       return true;
     },()=>{cleanup();input.type=input.waffleNumericType;return true;}).catch(()=>false);
-    numericLoads.add(ready);ready.then(()=>numericLoads.delete(ready));
+    numericLoads.add(ready);ready.then(()=>{numericLoads.delete(ready);numericCommits.delete(input);});
   }
   // Waits for every numeric draft to commit, including one typed while numeric-fields.js was still loading.
   // Resolves false when a commit was rejected, so the caller keeps the field and its message for correction.
-  const numericLoads=new Set();
+  // numericCommits: fields left while numeric-fields.js was loading, whose commit waits for it.
+  const numericLoads=new Set(),numericCommits=new Set();
   function finishNumericEdits(host=globalThis.AtriumNavHost) {
     const finish=()=>globalThis.AtriumNumericFields?.finishEdits?.(host);
     if(!numericLoads.size)return finish();
     return Promise.all([...numericLoads]).then(async loaded=>{const ok=await finish();return loaded.every(Boolean) && ok!==false;});
+  }
+  // Leaving a number field by a press elsewhere (another object on the canvas, a document in the Projects
+  // tree, another rule) commits it as Tab does, before the press acts, while its field, document and
+  // selection are still current. A value still evaluating, or waiting for numeric-fields.js, holds the press
+  // and the input after it until the value has landed. Then that input is delivered in order, so the press
+  // selects, drags or opens what it pressed. A press whose value asked a question (a design rule, locked
+  // objects) is dropped, so it does not act under the question. Typing in a text field is never held.
+  // Holding lasts as long as the calculation, three seconds at most.
+  const leavingTypes=["pointerdown","pointermove","pointerup","pointercancel","mousedown","mousemove","mouseup",
+    "click","dblclick","auxclick","contextmenu","keydown","keypress","keyup","touchstart","touchmove","touchend","touchcancel",
+    "wheel","gesturestart","gesturechange","gestureend"];
+  const textField="input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=file],[type=image]),textarea,[contenteditable]:not([contenteditable=false])";
+  // A commit still running after the cap is abandoned: it no longer holds input.
+  const leavingReplays=new WeakSet(),abandoned=new WeakSet();
+  let leaving=null;
+  const runningCommits=()=>[...numericCommits,...globalThis.AtriumNumericFields?.inFlight?.() || []].filter(c=>!abandoned.has(c));
+  const numericBusy=()=>runningCommits().length>0;
+  const numericDraft=input=>input?.tagName==="INPUT" && !!(globalThis.AtriumNumericFields?.draft?.(input) || input.waffleNumericWaiting && input.waffleNumericEdited);
+  function openModals() {
+    try {return new Set(doc().querySelectorAll("dialog:modal"));} catch {return new Set(doc().querySelectorAll("dialog[open]"));}
+  }
+  const askedSince=before=>[...openModals()].find(dialog=>!before.has(dialog));
+  async function numericLanded() {
+    const deadline=Date.now()+3000;
+    while(numericBusy() && Date.now()<deadline)
+      await Promise.race([Promise.allSettled([...numericLoads,...globalThis.AtriumNumericFields?.inFlight?.() || []]),
+        new Promise(resolve=>setTimeout(resolve,Math.max(0,deadline-Date.now())))]);
+    for(const commit of runningCommits())abandoned.add(commit);
+  }
+  // A key in a form field acts on it natively (typing and its shortcuts and Undo in a text field, arrows on a
+  // radio, range or select), so it is never held; a click it causes still waits. Any other key waits.
+  const formField=textField+",input,select";
+  const typing=e=>e.type.startsWith("key") && !!e.target?.closest?.(formField);
+  function holdInput(e) {
+    if(typing(e))return;
+    if(leaving.dropping) {
+      // A press dropped under a question: the rest of it, through its click, goes nowhere.
+      const compat=/^(mouse|touch)/.test(e.type) || /click|contextmenu/.test(e.type);
+      if(!(e.pointerId!=null && leaving.dropping.has(e.pointerId)) && !compat)return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if((e.type==="pointerup" || e.type==="pointercancel") && leaving.dropping.delete(e.pointerId)){
+        // Only document-level watchers hear that the press ended (the preview line under the field is released).
+        const end=new PointerEvent("pointercancel",{pointerId:e.pointerId,pointerType:e.pointerType,bubbles:true});
+        leavingReplays.add(end);doc().dispatchEvent(end);
+        const done=leaving;if(!done.dropping.size)setTimeout(()=>{if(leaving===done)leaving=null;},0);
+      }
+      return;
+    }
+    e.stopImmediatePropagation();
+    // The browser must not act on input before it is delivered: a key (its replay does what the browser
+    // would, see keyAction), activation (a click toggles or submits only when delivered), its own context
+    // menu, autoscroll, history buttons, and scrolling, zooming or text selection on a design canvas.
+    const canvas=e.target?.tagName==="CANVAS";
+    if(e.type.startsWith("key") || /click|contextmenu/.test(e.type) || e.button===3 || e.button===4 ||
+      e.type==="mousedown" && (e.button!==0 || canvas) || canvas && /^(wheel|gesture)/.test(e.type))e.preventDefault();
+    leaving.queue.push({event:e,target:e.target,at:pressedAt(e)});
+  }
+  // Where a held pointer event pressed: the point on the design (the camera can move while it waits), or on
+  // the element it pressed (the layout can move).
+  function pressedAt(e) {
+    const t=e.target;
+    if(typeof e.clientX!=="number" || !t?.getBoundingClientRect)return null;
+    const r=t.getBoundingClientRect(),host=globalThis.AtriumNavHost,view=host?.canvas?.()===t ? host.view?.() : null;
+    return {left:r.left,top:r.top,view,world:view?.screenToWorld?.([e.clientX-r.left,e.clientY-r.top])};
+  }
+  // One shift per pressed element, taken before anything replays (a replayed pan or zoom moves the camera
+  // again): its first held event lands on the same design point, or the same place on the element, and the
+  // rest keep their offsets from it.
+  function shifts(queue) {
+    const out=new Map(),view=globalThis.AtriumNavHost?.view?.();
+    for(const {event,target,at} of queue){
+      if(!at || out.has(target) || !target.isConnected)continue;
+      const r=target.getBoundingClientRect(),screen=at.world && at.view===view && view.worldToScreen?.(at.world);
+      out.set(target,screen ? [r.left+screen[0]-event.clientX,r.top+screen[1]-event.clientY] : [r.left-at.left,r.top-at.top]);
+    }
+    return out;
+  }
+  function shifted(event,[dx,dy]=[0,0]) {
+    if(!dx && !dy)return event;
+    return new Proxy(event,{get:(e,k)=>k==="clientX" || k==="screenX" ? e[k]+dx : k==="clientY" || k==="screenY" ? e[k]+dy : e[k]});
+  }
+  function dropPresses(queue) {
+    const down=new Set();
+    for(const {event} of queue){
+      if(event.type==="pointerdown")down.add(event.pointerId);
+      else if(event.type==="pointerup" || event.type==="pointercancel")down.delete(event.pointerId);
+    }
+    const dropping=leaving=down.size ? {dropping:down} : null;
+    if(dropping)setTimeout(()=>{if(leaving===dropping)leaving=null;},3000);
+  }
+  // A replayed key that nothing took does what the browser would have done with it outside a form field:
+  // Tab moves focus in the browser's order, Enter or Space presses the focused button, Escape closes the top
+  // modal dialog or popover. Other keys have no action there that the app leaves to the browser (its
+  // clipboard keys, Select All and shortcuts run through the keymap).
+  const pressable="button,summary,a[href]";
+  function topModal() {
+    try {return [...doc().querySelectorAll("dialog:modal")].at(-1) || null;} catch {return null;}
+  }
+  function tabOrder(scope) {
+    const radios=new Map(),order=[];
+    for(const el of scope.querySelectorAll("a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]")){
+      if(el.tabIndex<0 || el.disabled || el.matches(":disabled") || el.closest("[inert]") || !el.getClientRects().length)continue;
+      if(el.type==="radio" && el.name){ // a radio group is one stop: its checked radio, else its first
+        const group=radios.get(el.form?.id+"\u0000"+el.name);
+        if(group){if(el.checked)order[group.at]=el;continue;}
+        radios.set(el.form?.id+"\u0000"+el.name,{at:order.length});
+      }
+      order.push(el);
+    }
+    // Positive tab indexes come first, in index order, then the rest in document order.
+    return order.map((el,i)=>[el,i]).sort(([a,i],[b,j])=>(a.tabIndex||Infinity)-(b.tabIndex||Infinity) || i-j).map(([el])=>el);
+  }
+  function keyAction(key,target) {
+    if(key.defaultPrevented || key.type!=="keydown" || key.ctrlKey || key.metaKey || key.altKey)return;
+    const d=doc(),focused=d.activeElement && d.activeElement!==d.body ? d.activeElement : target;
+    if(key.key==="Tab"){
+      const order=tabOrder(topModal() || d),step=key.shiftKey ? -1 : 1;
+      let at=order.indexOf(focused);if(at<0)at=key.shiftKey ? order.length : -1;
+      for(let i=at+step;i>=0 && i<order.length;i+=step){order[i].focus();if(d.activeElement===order[i])break;}
+    } else if(key.key==="Escape"){
+      const dialog=topModal();
+      if(dialog){if(dialog.requestClose)dialog.requestClose();else if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();}
+      else {try {[...d.querySelectorAll(":popover-open")].at(-1)?.hidePopover();} catch {/* no popovers here */}}
+    } else if((key.key==="Enter" || key.key===" ") && focused.matches?.(key.key===" " ? "button,summary" : pressable) && !focused.disabled) {
+      focused.click();
+    }
+  }
+  function replay(queue,before) {
+    const d=doc(),capture=new Map(),moved=shifts(queue);let quietMouse=false;
+    for(const {event,target:original,at} of queue){
+      if(askedSince(before)){dropPresses(queue.slice(queue.findIndex(q=>q.event===event)));return;}
+      const pointer=event.pointerId!=null,point=typeof event.clientX==="number";
+      if(quietMouse && /^mouse(down|move|up)$/.test(event.type))continue;
+      let target=event.type.startsWith("key") ? d.activeElement || d.body :
+        pointer && capture.get(event.pointerId)?.hasPointerCapture?.(event.pointerId) ? capture.get(event.pointerId) : original;
+      if(!target?.isConnected)target=point && d.elementFromPoint(event.clientX,event.clientY) || d.body;
+      let copy;
+      try {copy=new event.constructor(event.type,at ? shifted(event,moved.get(original)) : event);} catch {continue;}
+      leavingReplays.add(copy);target.dispatchEvent(copy);
+      keyAction(copy,target);
+      if(event.type==="pointerdown"){
+        capture.set(event.pointerId,target);
+        if(event.pointerType==="mouse")quietMouse=copy.defaultPrevented; // as the browser does after a cancelled pointerdown
+      } else if(event.type==="pointerup" || event.type==="pointercancel"){
+        if(target.hasPointerCapture?.(event.pointerId))target.releasePointerCapture(event.pointerId);
+        if(event.pointerType==="mouse")quietMouse=false;
+      }
+    }
+  }
+  // A press on a scroll bar scrolls: it does not leave the field.
+  function onScrollBar(e) {
+    const t=e.target;
+    if(t?.closest?.(".ui-scroll-thumb"))return true;
+    if(!t?.getBoundingClientRect || !t.clientWidth && !t.clientHeight)return false;
+    const r=t.getBoundingClientRect(),x=e.clientX-r.left-t.clientLeft,y=e.clientY-r.top-t.clientTop;
+    return x>=t.clientWidth && t.scrollHeight>t.clientHeight || y>=t.clientHeight && t.scrollWidth>t.clientWidth;
+  }
+  function leavingInput(e) {
+    if(leavingReplays.has(e))return;
+    if(leaving){holdInput(e);return;}
+    // A host's touch contacts arrive untrusted, from pointer id 1e6 (editor.js __waffleDirectTouch).
+    if(e.type!=="pointerdown" && e.type!=="keydown" || !e.isTrusted && !(e.pointerId>=1e6))return;
+    const active=doc().activeElement,target=e.target;
+    const leaves=e.type==="pointerdown" && numericDraft(active) && target!==active && !onScrollBar(e) &&
+      target?.closest?.(".numeric-field-chip")?.parentElement!==active.parentElement;
+    if(!leaves && !numericBusy())return;
+    const before=openModals();
+    if(leaves){
+      globalThis.AtriumNumericFields?.pressed?.(active,e);
+      active.blur(); // as Tab: change commits the value
+    }
+    if(numericBusy()){
+      if(typing(e))return;
+      leaving={queue:[],before};holdInput(e);
+      const held=leaving;
+      numericLanded().then(()=>{
+        if(leaving!==held)return;
+        leaving=null;
+        if(askedSince(before))dropPresses(held.queue);else replay(held.queue,before);
+      });
+      return;
+    }
+    if(e.type==="pointerdown" && askedSince(before)){leaving={queue:[],before};holdInput(e);dropPresses(leaving.queue);}
+  }
+  function watchLeavingPresses() {
+    for(const type of leavingTypes)globalThis.addEventListener(type,leavingInput,{capture:true,passive:type.startsWith("touch")});
   }
   function watchNumericInputs() {
     doc().addEventListener("focusin",numericFocus,true);
@@ -1110,6 +1303,8 @@ globalThis.AtriumLazy = (() => {
     start();
     power();
   }
+  // Before the editor's own listeners, so a press that leaves a number field waits for its value first.
+  if (doc()?.addEventListener && globalThis.addEventListener) watchLeavingPresses();
   if (doc()?.addEventListener) {
     const start = () => {
       stubCommands();
@@ -1161,6 +1356,6 @@ globalThis.AtriumLazy = (() => {
     };
     if (doc().readyState === "loading") doc().addEventListener("DOMContentLoaded", start, {once: true}); else setTimeout(start, 0);
   }
-  return Object.freeze({need, numericField, numericText, finishNumericEdits, numericPresentation: () => sheet("editor/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.AtriumRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({need, numericField, numericText, finishNumericEdits, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("editor/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.AtriumRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();
