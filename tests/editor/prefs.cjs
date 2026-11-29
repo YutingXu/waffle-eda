@@ -179,5 +179,6 @@ const size=require("node:fs").readFileSync(require("node:path").join(__dirname,"
 // 50,500 on 2026-11-19: the extend() hook that lets prefs-storage.js add tools' own keys to export and reset.
 // 51,000 on 2026-11-20: Schematic › General › Single "\" negation (a row on an existing page; the redraw lives in sch-appearance.js).
 // The Settings sidebar, responsive page picker and per-setting reset share the same lazy Preferences module.
-assert.ok(size<57000,"prefs.js "+size+" bytes");
+// 57,500 on 2026-11-29: the list of Butter features out of beta (GRADUATED), which get() and startup read before any lazy module loads.
+assert.ok(size<57500,"prefs.js "+size+" bytes");
 console.log("SHIM-OK prefs");
