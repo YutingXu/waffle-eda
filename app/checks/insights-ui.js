@@ -146,7 +146,8 @@ globalThis.AtriumInsightsUI = (() => {
       while (host.drag?.()?.before) yield S().WAIT;
       const active = E().enabledChecks(d.kind), supported = active.filter(c => c.restoreFix);
       opts.checks = active.filter(c => !c.restoreFix).map(c => c.id);
-      if (supported.length) {
+      // Blank sheets have nothing for the worker's checks to find, so a new project starts no design worker.
+      if (supported.length && project.documents.some(s => s.kind === "schematic" && s.items?.length)) {
         const controller = new AbortController(), locale = G.AtriumI18n?.locale?.() || "en";
         const messages = locale === "en" ? null : G.AtriumI18n?.catalogue?.(locale);
         const catalogue = messages && Object.fromEntries(Object.entries(messages).filter(([k]) => /^(insights|intent)\./.test(k)));
