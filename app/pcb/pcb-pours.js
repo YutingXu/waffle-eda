@@ -971,8 +971,11 @@ globalThis.AtriumPCBPours=(()=>{
   // same commit, each with its own copy of the list): it holds while both lists hold the same regions,
   // in the same order, with the same data.
   const changeMemo=[];
-  const listCopy=list=>(list||[]).map(r=>({r,d:dataKey(r),c:r.count}));
-  const sameAs=(copy,list)=>{list=list||[];if(copy.length!==list.length)return false;for(let i=0;i<list.length;i++){const x=copy[i],r=list[i];if(x.r!==r||x.d!==dataKey(r)||x.c!==r.count)return false;}return true;};
+  // A list entry records what its region held when the list was copied (its data, ring count, net and
+  // layer): unedited(x) is false once the region's fields were reassigned in place.
+  const listCopy=list=>(list||[]).map(r=>({r,d:dataKey(r),c:r.count,n:r.net,l:r.layer}));
+  const unedited=x=>x.d===dataKey(x.r)&&x.c===x.r.count&&x.n===x.r.net&&x.l===x.r.layer;
+  const sameAs=(copy,list)=>{list=list||[];if(copy.length!==list.length)return false;for(let i=0;i<list.length;i++)if(copy[i].r!==list[i]||!unedited(copy[i]))return false;return true;};
   function copperChange(before,after){
     for(const m of changeMemo)if(sameAs(m.b,before)&&sameAs(m.a,after))return m.result;
     const result=copperChangeOf(before,after);
@@ -1060,7 +1063,8 @@ globalThis.AtriumPCBPours=(()=>{
   // view(stored) -> a token for the copper a frame shows now: the stored regions and, through
   // displayHook (polygon-pour.js), the live pour tile patches drawn over them. viewDamage(a, b) -> the
   // boxes (model mm) outside which two frames' copper is the same ([]: nowhere differs), or null when
-  // that is unknown (repaint everything). Changed stored copper is copperChange's boxes, a patch its
+  // that is unknown (repaint everything; a region of either token was edited in place: a token keeps
+  // the region objects, not their contents). Changed stored copper is copperChange's boxes, a patch its
   // clip rectangles; both enclose every pixel that changes, edges and their antialiasing included.
   function view(stored){return {list:listCopy(stored),none:!stored,hook:api.displayHook?.version?.()??null};}
   // The boxes carry the copper layers they are on (boxes.layers).
@@ -1075,7 +1079,10 @@ globalThis.AtriumPCBPours=(()=>{
       const d=api.displayHook?.damage?.(a.hook,b.hook);if(!d)return null;
       boxes.push(...d);for(const l of d.layers||[])boxes.layers.add(l);
     }
-    const same=a.list.length===b.list.length&&a.list.every((x,i)=>x.r===b.list[i].r&&x.d===b.list[i].d&&x.c===b.list[i].c);
+    // A region edited in place since a token was taken is no longer the copper that frame showed, and
+    // nothing holds what it was: unknown.
+    if(!a.list.every(unedited)||!b.list.every(unedited))return null;
+    const same=a.list.length===b.list.length&&a.list.every((x,i)=>x.r===b.list[i].r);
     if(!same){
       const c=copperChange(a.list.map(x=>x.r),b.list.map(x=>x.r));
       if(!c)return null;
