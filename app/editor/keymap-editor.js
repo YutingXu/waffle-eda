@@ -48,7 +48,7 @@ globalThis.AtriumKeymapEditor = (() => {
     const presetPick=el("select",null,"ui-field");presetPick.setAttribute("aria-label","Key map preset");
     for(const p of api.presets())presetPick.add(new Option(p.title,p.id));presetPick.value=I.presetName();
     presetPick.onchange=()=>{api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
-    const head=el("header",null,"km-head"),title=el("h2","Keyboard Shortcuts");
+    const head=el("header",null,"km-head"),title=el("h2","Keyboard shortcuts");
     const importBtn=button("Import…",importKeys,"ui-button");importBtn.dataset.size="sm";
     const exportBtn=button("Export…",exportKeys,"ui-button");exportBtn.dataset.size="sm";
     const resetAllBtn=button("Reset all",async()=>{
@@ -75,7 +75,22 @@ globalThis.AtriumKeymapEditor = (() => {
     scope.add(new Option("All editors","all"));scope.add(new Option("Schematic","schematic"));scope.add(new Option("PCB layout","pcb"));
     const tools=el("div",null,"km-tools");tools.append(searchWrap,seg,scope);
 
-    const rail=el("aside",null,"km-rail");rail.setAttribute("aria-label","Command categories");
+    const rail=el("div",null,"ui-list km-rail");rail.setAttribute("role","listbox");rail.setAttribute("aria-label","Command categories");
+    rail.addEventListener("keydown",e=>{
+      const opts=[...rail.querySelectorAll(".km-cat")];
+      const i=opts.indexOf(doc.activeElement);
+      if(i<0)return;
+      let next=-1;
+      if(e.key==="ArrowDown")next=(i+1)%opts.length;
+      else if(e.key==="ArrowUp")next=(i-1+opts.length)%opts.length;
+      else if(e.key==="Home")next=0;
+      else if(e.key==="End")next=opts.length-1;
+      if(next<0)return;
+      e.preventDefault();
+      const id=opts[next].dataset.cat;
+      if(id&&id!==activeCat){activeCat=id;render();}
+      rail.querySelector('.km-cat[aria-selected="true"]')?.focus();
+    });
     const splitter=el("div",null,"ui-splitter km-splitter");
     splitter.setAttribute("role","separator");splitter.setAttribute("aria-orientation","vertical");
     splitter.setAttribute("aria-label","Resize category list");splitter.tabIndex=0;
@@ -135,18 +150,26 @@ globalThis.AtriumKeymapEditor = (() => {
     function buildRail(allCount,conflictTotal,catCounts){
       rail.replaceChildren();
       const addItem=(id,label,n,opts={})=>{
-        const b=button(null,()=>{if(activeCat===id)return;activeCat=id;render();},"ui-row km-cat");
-        b.setAttribute("aria-selected",String(activeCat===id));
-        const nameSpan=el("span",label,"ui-row-title");
+        const selected=activeCat===id;
+        const b=button(null,()=>{if(activeCat===id)return;activeCat=id;render();rail.querySelector('.km-cat[aria-selected="true"]')?.focus({preventScroll:true});},"ui-row km-cat");
+        b.dataset.cat=id;
+        b.setAttribute("role","option");
+        b.setAttribute("aria-selected",String(selected));
+        b.tabIndex=selected?0:-1;
+        const text=el("span",null,"ui-row-text");
+        text.append(el("span",label,"ui-row-title"));
+        const meta=el("span",null,"ui-row-meta");
         const cnt=el("span",String(n),"ui-count");
         if(opts.danger&&n>0){cnt.dataset.tone="danger";cnt.dataset.strong="";}
-        b.append(nameSpan,cnt);
+        meta.append(cnt);
+        b.append(text,meta);
         rail.append(b);
       };
       addItem("__all__","All categories",allCount);
       addItem("__conflicts__","Conflicts",conflictTotal,{danger:true});
       if(catCounts.size){
-        rail.append(el("hr",null,"km-rail-sep"));
+        const sep=el("hr",null,"km-rail-sep");sep.setAttribute("role","none");
+        rail.append(sep);
         for(const [cat,n] of catCounts)addItem(cat,cat,n);
       }
     }
@@ -175,7 +198,6 @@ globalThis.AtriumKeymapEditor = (() => {
       modeBtns.bound.textContent="Bound ("+boundTotal+")";
       modeBtns.all.textContent="All ("+allTotal+")";
       modeBtns.modified.textContent="Modified ("+modTotal+")";
-      hint.textContent="Click any shortcut chip to re-record, or switch to All ("+allTotal+") to bind unassigned commands.";
       resetAllBtn.disabled=!I.userCount();
 
       // Mode filter (searching in Bound mode automatically widens to All so unbound commands are discoverable).
@@ -219,15 +241,22 @@ globalThis.AtriumKeymapEditor = (() => {
       }
       if(!matching.length){
         const tr=el("tr"),td=el("td"),box=el("div",activeCat==="__conflicts__"?"No shortcut conflicts.":"No commands match.","ui-empty km-empty");
+        box.dataset.centred="";
         td.colSpan=4;td.append(box);tr.append(td);body.append(tr);
       }
+      if(q&&mode==="bound")hint.textContent="Showing matches across all "+allTotal+" commands. Click a shortcut chip to re-record, or + to bind.";
+      else if(mode==="all")hint.textContent="Click any shortcut chip to re-record, or + to bind an unassigned command.";
+      else if(mode==="modified")hint.textContent=modTotal?"Showing "+modTotal+" customized command"+(modTotal===1?"":"s")+". Click ↶ to reset a command.":"No customized bindings yet. Switch to Bound or All to re-record a shortcut.";
+      else hint.textContent="Click any shortcut chip to re-record, or switch to All ("+allTotal+") to bind unassigned commands.";
       searchWrap.setCount?.(String(matching.length));
     }
     // One row per command: each binding is a library .ui-shortcut-chip (click to re-record, × to remove);
-    // the Context column uses quiet — for global Always or a compact chip for scoped contexts.
+    // the Context column uses quiet Always for global scope, a .ui-chip for scoped contexts, or muted static text when unbound.
     function row(cmd,recs,title,src,flagged){
       const tr=el("tr");tr.dataset.command=cmd.id;
-      const name=el("td",null,"km-name");name.append(el("span",title),el("small",cmd.id));
+      const name=el("td",null,"km-name"),nameWrap=el("span",null,"km-name-wrap");
+      nameWrap.append(el("span",title),el("small",cmd.id));
+      name.append(nameWrap);
       const keyCell=el("td",null,"km-key"),chips=el("div",null,"km-chips");
       recs.forEach((rec,n)=>{
         const expr=[cmd.when,rec.when].filter(Boolean).join(" && "),words=api.describeWhen(expr);
@@ -239,24 +268,27 @@ globalThis.AtriumKeymapEditor = (() => {
         keys.title=(words||"Always")+(expr?" ("+expr+")":"")+"\nClick to record a new key.";
         keys.onclick=()=>record(tr,keyCell,cmd,rec.index,rec);
         chip.append(keys,button("×",()=>{api.removeBinding(cmd.id,rec.index);status("Removed "+spoken+" from "+title+".");},"ui-chip-remove","Remove "+spoken+" for "+title));
-        if(flagged[n]){const why=flagged[n].map(c=>c.message).join("\n");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.classList.add("km-conflict");}
+        if(flagged[n]){const why=flagged[n].map(c=>c.message).join("\n");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
         chips.append(chip);
       });
-      if(!recs.length)chips.append(el("span","—","km-dash"));
+      if(!recs.length)chips.append(el("span","Not set","ui-shortcut-none"));
       keyCell.append(chips);
-      const whenCell=el("td",null,"km-when"),contexts=new Map();
+      const whenCell=el("td",null,"km-when"),contexts=new Map(),whenWrap=el("div",null,"km-contexts");
       for(const rec of recs)if(!contexts.has(rec.when))contexts.set(rec.when,rec);
       if(!recs.length){
         const base=api.describeWhen(cmd.when);
-        whenCell.append(base?el("span",base,"ui-chip km-ctx-static"):el("span","—","km-dash"));
+        whenWrap.append(base?el("span",base,"km-ctx-static"):el("span","—","km-dash"));
       }
       for(const [w,rec] of contexts){
         const expr=[cmd.when,w].filter(Boolean).join(" && "),words=api.describeWhen(expr);
-        const label=words||"—";
-        const cls=words?"ui-chip km-ctx":"km-ctx km-ctx-global";
-        const b=button(label,()=>editWhen(whenCell,cmd,rec),cls,"Edit the context of "+api.display(rec.key,true)+": "+(expr||"always"));
-        whenCell.append(b);
+        const label=words||"Always";
+        const cls=words?"ui-chip km-ctx":"ui-button km-ctx km-ctx-global";
+        const b=button(null,()=>editWhen(whenCell,cmd,rec),cls,"Edit the context of "+api.display(rec.key,true)+": "+(expr||"always"));
+        if(words)b.append(el("span",label,"ui-chip-label"));
+        else{b.textContent=label;b.dataset.variant="quiet";b.dataset.size="sm";}
+        whenWrap.append(b);
       }
+      whenCell.append(whenWrap);
       const act=el("td",null,"km-actions");
       if(src==="user"){const b=el("span","User","ui-badge km-user-badge");b.dataset.tone="accent";act.append(b);}
       const K=globalThis.AtriumUIKit,add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,-1,null)});
@@ -267,12 +299,13 @@ globalThis.AtriumKeymapEditor = (() => {
     function record(tr,cell,cmd,index,rec){
       stopRecording();
       const chords=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small");
-      const title=cmd.titles?.[scope.value]||cmd.title;
-      help.append("Press keys · ",AtriumShortcut.render("Enter")," to finish · ",AtriumShortcut.render("Escape")," to cancel");
+      const title=cmd.titles?.[scope.value]||cmd.title,prevState=tr.dataset.state||"";
+      help.append("Press keys · ",AtriumShortcut.render("Enter",{variant:"inline"})," · ",AtriumShortcut.render("Escape",{variant:"inline"}));
       help.id="km-recording-help";
       box.setAttribute("role","group");box.setAttribute("aria-label","Recording a shortcut for "+title);box.setAttribute("aria-describedby",help.id);
+      box.title="Press keys, Enter to finish, Escape to cancel";
       keysOut.setAttribute("aria-live","polite");
-      box.append(keysOut,help);box.tabIndex=-1;cell.replaceChildren(box);tr.classList.add("km-active");box.focus();
+      box.append(keysOut,help);box.tabIndex=-1;cell.replaceChildren(box);tr.dataset.state="recording";box.focus();
       let timer=0;
       const finish=()=>{
         stopRecording();
@@ -301,7 +334,7 @@ globalThis.AtriumKeymapEditor = (() => {
         timer=setTimeout(finish,chords.length>=4?0:/^(Mod|Ctrl|Alt|Meta)\+/.test(c)&&chords.length===1?900:1300);
       };
       d.addEventListener("keydown",onKey,true);
-      recording={stop(){clearTimeout(timer);d.removeEventListener("keydown",onKey,true);tr.classList.remove("km-active");}};
+      recording={stop(){clearTimeout(timer);d.removeEventListener("keydown",onKey,true);if(prevState)tr.dataset.state=prevState;else delete tr.dataset.state;}};
     }
     function stopRecording(){if(recording){recording.stop();recording=null;}}
     function editWhen(cell,cmd,rec){
