@@ -30,7 +30,7 @@ globalThis.AtriumSimMenu = (() => {
   // The empty state: resolves true once the extension can run.
   async function offer(X, why) {
     const [head, body, go] = TEXT[why] || TEXT.missing, C = globalThis.AtriumNavCommon;
-    const box = C.el("div", null, "empty-state sim-empty"), h = C.el("p", head, "sim-empty-head");
+    const box = C.el("div", null, "ui-empty sim-empty"), h = C.el("p", head, "sim-empty-head");
     box.append(h, C.el("p", body));
     const d = globalThis.AtriumShell.dialog({title:"Simulate", body:[box], className:"sim-dialog", actions:[{label:"Cancel"}, {label:go, primary:true, run:async () => {
       try {

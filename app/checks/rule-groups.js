@@ -263,7 +263,7 @@ globalThis.AtriumRuleGroups = (() => {
       const mine = r.list.filter(x => lower(setOf(x)) === lower(s.name));
       detail.append(el("p", s.name + " · " + mine.length + " rule" + (mine.length === 1 ? "" : "s") + (s.enabled ? "" : " · disabled"), "rgrp-sub"));
       if (!mine.length) { detail.append(el("p", "No rules yet. Move rules here from another set, or import a file.", "ui-empty rgrp-empty")); return; }
-      const table = el("table", null, "rules-table"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
+      const table = el("table", null, "ui-table rules-table"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
       for (const h of ["", "Rule", "Type", "Priority", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
       thead.append(hr); table.append(thead, tbody);
       const picks = [];

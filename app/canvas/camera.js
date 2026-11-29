@@ -519,7 +519,7 @@ globalThis.AtriumCamera = (() => {
       l.htmlFor = id; l.append(i, el("span", null, label)); w.append(l); helpText(w, i, help); return i;
     }
     function range(g, key, label, help) {
-      const w = wrap(g, label, help, key), id = "cam-" + key.replace(/\W/g, "-"), l = el("label", "prf-label", label), i = el("input"), out = el("output", "ui-field-unit prf-unit"), ctl = el("span", "prf-control");
+      const w = wrap(g, label, help, key), id = "cam-" + key.replace(/\W/g, "-"), l = el("label", "prf-label", label), i = el("input", "ui-slider"), out = el("output", "ui-field-unit prf-unit"), ctl = el("span", "prf-control");
       const [lo, hi] = RANGES[key];
       i.type = "range"; i.id = l.htmlFor = id; i.min = String(lo * 100); i.max = String(hi * 100); i.step = "5"; i.value = String(Math.round(cfg[key] * 100));
       out.textContent = i.value + "%"; i.oninput = () => { out.textContent = i.value + "%"; setPref(key, +i.value / 100); };

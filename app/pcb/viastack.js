@@ -1119,8 +1119,10 @@ globalThis.AtriumViaStack = (() => {
       const r = validate(state, doc, {defs, project:ctx.project, rules:opt.rules});
       pic.innerHTML = section(state, doc, defs, {format:u.fmt});
       msgs.replaceChildren();
-      for (const m of r.messages) msgs.append(el("li", m.text, "vs-msg vs-" + m.level));
-      if (!r.messages.some(m => m.level !== "info")) msgs.prepend(el("li", "No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1).", "vs-msg vs-ok"));
+      const vsTone = {error:"danger", warning:"warning", info:"info"};
+      const vsNotice = (text, level, cls) => { const li = el("li", null, "ui-notice vs-msg " + cls, {"data-tone": vsTone[level] || level}); li.append(el("span", null, "ui-dot", {"aria-hidden":"true"}), el("span", text, "ui-notice-text")); return li; };
+      for (const m of r.messages) msgs.append(vsNotice(m.text, m.level, "vs-" + m.level));
+      if (!r.messages.some(m => m.level !== "info")) msgs.prepend(vsNotice("No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1).", "success", "vs-ok"));
       table();
     }
     // Span and drill.
@@ -1162,7 +1164,7 @@ globalThis.AtriumViaStack = (() => {
     };
     modeRow.append(el("span", "Stack", "vs-k"), ...modeBtns.map(x => x[1]));
     form.append(modeRow);
-    const tableWrap = el("div", null, "vs-table-wrap"), tbl = el("table", null, "vs-table", {"aria-label":"Pad per layer"});
+    const tableWrap = el("div", null, "vs-table-wrap"), tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer"});
     tableWrap.append(tbl); form.append(tableWrap);
     function table() {
       const mode = modeOf(state), span = layersIn(state, keys);
@@ -1402,7 +1404,7 @@ globalThis.AtriumViaStack = (() => {
     const actions = el("div", null, "work-actions ui-dialog-actions");
     const save = button("Save", () => {try {commit(); ctx.info?.("Via templates saved"); d.close();} catch (e) {ctx.info?.(e.message);}});
     save.dataset.variant = "primary";
-    actions.append(button("Close", () => {if (dirty && typeof confirm === "function" && !confirm("Discard template changes?")) return; d.close();}), save);
+    actions.append(button("Close", async () => {if (dirty && globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Discard template changes?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) return; d.close();}), save);
     d.append(head, body, actions);
     d.addEventListener("close", () => d.remove(), {once:true});
     document.body.append(d);

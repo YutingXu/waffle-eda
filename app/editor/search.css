@@ -101,8 +101,7 @@
 .nav-palette-action-menu {
   position:absolute;z-index:1;inset-inline-end:var(--s-8);bottom:calc(var(--palette-foot-height) + var(--s-4));
   display:grid;gap:var(--s-2);width:min(284px,calc(100% - 2 * var(--s-12)));max-height:calc(100% - var(--palette-foot-height) - var(--s-12));
-  overflow:auto;padding:var(--s-4);background:var(--overlay);color:var(--ink);
-  border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--elev-2);
+  overflow:auto;padding:var(--s-4);
 }
 .nav-palette-action-item {width:100%;justify-content:space-between;gap:var(--s-12);text-align:start}
 .nav-palette-action-item .ui-shortcut {flex:none}

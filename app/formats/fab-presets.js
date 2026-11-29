@@ -463,15 +463,15 @@ globalThis.AtriumFabPresets = (() => {
       const p = get(current);
       main.replaceChildren();
       main.append(el("h3", p.name), el("p", p.summary || "", "fps-note"));
-      if (up?.outdated && up.recorded.id === p.id) main.append(el("p", "The " + p.vendor + " data was updated (" + up.recorded.dataVersion + " → " + p.dataVersion + "). The changes below adopt it.", "fps-warn"));
-      const warn = el("div", null, "fps-warn", {role: "note"});
+      if (up?.outdated && up.recorded.id === p.id) main.append(el("p", "The " + p.vendor + " data was updated (" + up.recorded.dataVersion + " → " + p.dataVersion + "). The changes below adopt it.", "ui-notice fps-warn", {"data-tone": "warning"}));
+      const warn = el("div", null, "ui-notice fps-warn", {role: "note", "data-tone": "warning"});
       const uv = unverified(p);
       warn.append(el("strong", "Read from " + p.vendor + "'s pages on " + p.retrieved + ". "), el("span", uv.length + " value" + (uv.length === 1 ? " is" : "s are") + " unverified and use conservative defaults (marked ⚠). Check " + p.vendor + "'s current capabilities before ordering."));
       main.append(warn);
       try { pl = plan(ctx.project, doc, p, {defs: ctx.defs}); } catch (e) { main.append(el("p", e.message, "fps-error")); pl = null; return; }
       // Changes.
       const ch = el("section", null, "fps-section"); ch.append(el("h4", "Changes: " + pl.summary));
-      const rt = el("table", null, "fps-table"), rb = el("tbody");
+      const rt = el("table", null, "ui-table fps-table"), rb = el("tbody");
       rt.append(el("thead")); rt.firstChild.append(row(["Rule", "Change", "Value"], "th"));
       const KIND = {added: "Added", changed: "Changed", removed: "Removed", unchanged: "Unchanged"};
       // Rule fields read as words: diameterMin → "min diameter", holePreferred → "preferred hole".
@@ -491,7 +491,7 @@ globalThis.AtriumFabPresets = (() => {
       main.append(ch);
       // Limits with sources.
       const lim = el("section", null, "fps-section"); lim.append(el("h4", "Limits"));
-      const lt = el("table", null, "fps-table"), lb = el("tbody");
+      const lt = el("table", null, "ui-table fps-table"), lb = el("tbody");
       for (const [k, label] of LIMIT_ROWS) {
         const x = p.limits[k]; if (x == null) continue;
         const s = sourceOf(p, x), v = val(x);

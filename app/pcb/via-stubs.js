@@ -218,7 +218,7 @@ globalThis.AtriumViaStubs = (() => {
       ctx.edit(() => { for (const r of flagged) { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, r.recommend); } });
       paint(); summary.textContent += " · " + flagged.length + " back-drill" + (flagged.length === 1 ? "" : "s") + " added.";
     }, "", "Set a back-drill from the longer stub side to the last used layer on every flagged via"));
-    const wrap = el("div", null, "vstub-table-wrap ui-dialog-body"), table = el("table", null, "vstub-table"), tbody = el("tbody");
+    const wrap = el("div", null, "vstub-table-wrap ui-dialog-body"), table = el("table", null, "ui-table vstub-table"), tbody = el("tbody");
     const hr = el("tr");
     for (const h of ["Via", "Net", "Span", "Used layers", "Top stub", "Bottom stub", "Residual", "Back-drill", "Status", ""]) hr.append(el("th", h, null, {scope: "col"}));
     const thead = el("thead"); thead.append(hr); table.append(thead, tbody); wrap.append(table);
@@ -253,7 +253,7 @@ globalThis.AtriumViaStubs = (() => {
           el("td", STATUS[r.status] + (r.note ? " *" : ""), "vstub-status", r.note ? {title: r.note} : null), act);
         tbody.append(tr);
       });
-      if (!rows.length) { const tr = el("tr"), td = el("td", onlyIssues ? "No via needs attention." : "The board has no vias on a net.", "vstub-empty", {colspan: "10"}); tr.append(td); tbody.append(tr); }
+      if (!rows.length) { const tr = el("tr"), td = el("td", onlyIssues ? "No via needs attention." : "The board has no vias on a net.", "ui-empty vstub-empty", {colspan: "10"}); tr.append(td); tbody.append(tr); }
     }
     document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d); d.showModal();
     return d;

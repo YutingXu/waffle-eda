@@ -371,7 +371,7 @@ globalThis.AtriumRuleSets = (() => {
         detail.append(n);
       }
       if (s.description) detail.append(el("p", s.description));
-      const table = el("table", null, "rules-table"), tbody = el("tbody"), hr = el("tr");
+      const table = el("table", null, "ui-table rules-table"), tbody = el("tbody"), hr = el("tr");
       for (const h of ["Rule", "Type", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
       const thead = el("thead"); thead.append(hr); table.append(thead, tbody);
       for (const r of s.rules.list) {

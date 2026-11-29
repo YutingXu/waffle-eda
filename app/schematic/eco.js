@@ -1208,7 +1208,7 @@ globalThis.AtriumECO = (() => {
     const chips=node("div",null,"eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
     tools.append(AtriumUI.searchField(search),chips);
     const body=node("div",null,"eco-body");
-    const wrap=node("div",null,"eco-table-wrap"),table=node("table",null,"eco-table"),thead=node("thead"),tbody=node("tbody");
+    const wrap=node("div",null,"eco-table-wrap"),table=node("table",null,"ui-table eco-table"),thead=node("thead"),tbody=node("tbody");
     const all=node("input");all.type="checkbox";all.setAttribute("aria-label","Include all changes");
     const hr=node("tr"),th0=node("th",null,"eco-enable");th0.append(all);hr.append(th0);
     for(const [t,c] of [["Change","eco-what"],["Where","eco-doc"],["Check","eco-state"],["Done","eco-state"],["Message","eco-msg"],["",""]])hr.append(node("th",t,c));
@@ -1218,7 +1218,7 @@ globalThis.AtriumECO = (() => {
     const detail=node("aside",null,"eco-detail");detail.setAttribute("aria-live","polite");
     const page=node("div",null,"eco-settings");
     body.append(wrap,page);
-    const warnBox=node("div",null,"eco-warn"),reportBox=node("div",null,"eco-report"),diffBox=node("details",null,"eco-diff");diffBox.hidden=true;
+    const warnBox=node("div",null,"ui-notice eco-warn"),reportBox=node("div",null,"eco-report"),diffBox=node("details",null,"eco-diff");warnBox.dataset.tone="warning";diffBox.hidden=true;
     const notes=node("details",null,"eco-notes"),notesSum=node("summary"),notesList=node("ul");notes.append(notesSum,notesList);
     const status=node("div",null,"eco-status ui-dialog-status");status.setAttribute("role","status");
     const say=t=>{status.textContent=t;};
@@ -1465,7 +1465,7 @@ globalThis.AtriumECO = (() => {
       const records=[...r.sources.map(row=>({source:row})),...r.targets.filter(t=>!t.assigned&&!t.waiting).map(row=>({target:row})),
         ...ms.filter(m=>!reviewed.has(m.source)).map(row=>({pair:row}))];
       const size=50;matchPage=Math.max(0,Math.min(matchPage,Math.ceil(records.length/size)-1));
-      const t=node("table",null,"eco-table"),thead=node("thead"),head=node("tr"),tb=node("tbody");
+      const t=node("table",null,"ui-table eco-table"),thead=node("thead"),head=node("tr"),tb=node("tbody");
       for(const h of ["Schematic component","Board footprint","Match evidence","Decision"])head.append(node("th",h));
       thead.append(head);t.append(thead,tb);
       function duplicates(refs) {
@@ -1592,7 +1592,7 @@ globalThis.AtriumECO = (() => {
         }
       }
       if(!visibleN){
-        const tr=node("tr"),td=node("td",!current?"Comparing…":current.review.pending?"Resolve the component matches above to complete this change list.":!changes.length?"The schematic and the board are in sync. Nothing to change.":query?"No change matches “"+query+"”.":"No changes in this view.","eco-empty");
+        const tr=node("tr"),td=node("td",!current?"Comparing…":current.review.pending?"Resolve the component matches above to complete this change list.":!changes.length?"The schematic and the board are in sync. Nothing to change.":query?"No change matches “"+query+"”.":"No changes in this view.","ui-empty eco-empty");
         td.colSpan=7;tr.append(td);tbody.append(tr);
       }
       // Warnings Validate found, explained; and the report after Execute.

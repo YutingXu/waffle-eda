@@ -37,7 +37,7 @@ globalThis.AtriumDesignReview = (() => {
       if(!found)list.append(el("p",q?"No matching connections.":"All named copper is connected within the checked geometry."));
       if(found>100)list.append(el("p","Showing 100 of "+found+" connections. Search to narrow the list."));
     }
-    body.append(search,list,coverage);actions.append(show,button("Done",()=>d.close(),"primary"));
+    body.append(AtriumUI.searchField(search),list,coverage);actions.append(show,button("Done",()=>d.close(),"primary"));
     search.oninput=paint;showText();paint();
     globalThis.AtriumShell.openDialog(d,{title:heading,body,actions,initialFocus:search});
   }

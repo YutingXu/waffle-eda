@@ -170,7 +170,7 @@ globalThis.AtriumBoardShapeUI = (() => {
     const actions = el("div", null, "work-actions ui-dialog-actions"), primary = button("Apply", () => run(), "bsh-primary");
     primary.dataset.variant = "primary";
     actions.append(button("Close", () => d.close()), primary);
-    const say = (text, kind) => { message.replaceChildren(); message.dataset.kind = kind || ""; if (text) message.append(el("span", text)); };
+    const say = (text, kind) => { message.replaceChildren(); message.dataset.kind = kind || ""; message.className = kind === "error" ? "ui-notice bsh-message" : "ui-status-line bsh-message"; if (kind === "error") message.dataset.tone = "danger"; else delete message.dataset.tone; if (text) message.append(el("span", text)); };
     const refreshHead = () => { status.textContent = (live().name || "Board") + " · " + summaryText(current(live()), u); };
     const T = {}, buttons = {}, panels = {};
     let tab = null, pendingTab = 0;
@@ -225,7 +225,7 @@ globalThis.AtriumBoardShapeUI = (() => {
             if (!ids.length) throw Error("Nothing is selected yet. Select the lines and arcs of the board edge on the canvas; this panel updates as you select.");
             st.result = AtriumBoardShapeSources.fromItems(live(), ids, {tolerance: st.tol, fitArcs: st.fit, closeGaps: st.closeGaps});
           }
-        } catch (e) { result.append(el("p", e.message, "bsh-warn")); preview(view, {empty: "Select objects to preview the board shape."}); syncPrimary(); return; }
+        } catch (e) { result.append(el("p", e.message, "ui-notice bsh-warn", {"data-tone": "danger"})); preview(view, {empty: "Select objects to preview the board shape."}); syncPrimary(); return; }
         const r = st.result, dl = el("dl", null, "bsh-facts");
         const fact = (k, v) => dl.append(el("dt", k), el("dd", v));
         if (r.segments != null) fact("Primitives", String(r.segments));
@@ -233,7 +233,7 @@ globalThis.AtriumBoardShapeUI = (() => {
         fact("Closed loops", String(r.loops));
         if (r.shape) { const s = Shape.describe(r.shape); fact("Size", u.fmt(s.width) + " × " + u.fmt(s.height)); fact("Area", u.area(s.area)); fact("Perimeter", u.fmt(s.perimeter)); fact("Cutouts", String(s.cutouts)); fact("Arcs", String(s.arcs)); }
         result.append(dl);
-        for (const w of r.warnings || []) result.append(el("p", w, "bsh-warn"));
+        for (const w of r.warnings || []) result.append(el("p", w, "ui-notice bsh-warn", {"data-tone": "warning"}));
         const gaps = (r.gaps || []).filter(g => Number.isFinite(g.distance));
         const loose = (r.gaps || []).filter(g => !Number.isFinite(g.distance));
         if (gaps.length || loose.length) {
@@ -393,7 +393,7 @@ globalThis.AtriumBoardShapeUI = (() => {
         } else g.append(lengthField(u, st.tol, "Endpoint tolerance", v => { st.tol = v; draw(); }, {positive: true, error: say}).wrap);
         body.append(g);
         // Layer table.
-        const wrap = el("div", null, "bsh-table-wrap"), table = el("table", null, "bsh-table", {"aria-label": "DXF layers"});
+        const wrap = el("div", null, "bsh-table-wrap"), table = el("table", null, "ui-table bsh-table", {"aria-label": "DXF layers"});
         const hr = el("tr");
         for (const h of ["", "Layer", "Entities", "Types"]) hr.append(el("th", h, null, {scope: "col"}));
         const thead = el("thead"), tbody = el("tbody");
@@ -430,9 +430,9 @@ globalThis.AtriumBoardShapeUI = (() => {
           dl.append(el("dt", "Closed loops"), el("dd", String(res.loops)));
           if (res.shape) { const s = Shape.describe(res.shape); dl.append(el("dt", "Size"), el("dd", u.fmt(s.width) + " × " + u.fmt(s.height)), el("dt", "Cutouts"), el("dd", String(s.cutouts)), el("dt", "Arcs"), el("dd", String(s.arcs))); }
           state.append(dl);
-          for (const w of res.warnings) state.append(el("p", w, "bsh-warn"));
+          for (const w of res.warnings) state.append(el("p", w, "ui-notice bsh-warn", {"data-tone": "warning"}));
           const gaps = res.gaps.filter(g => Number.isFinite(g.distance));
-          if (!res.shape) state.append(el("p", "The chosen layers do not form a closed outline" + (gaps.length ? "; the largest gap is " + u.fmt(Math.max(...gaps.map(g => g.distance))) + ". Raise the endpoint tolerance or fix the drawing." : "."), "bsh-warn"));
+          if (!res.shape) state.append(el("p", "The chosen layers do not form a closed outline" + (gaps.length ? "; the largest gap is " + u.fmt(Math.max(...gaps.map(g => g.distance))) + ". Raise the endpoint tolerance or fix the drawing." : "."), "ui-notice bsh-warn", {"data-tone": "danger"}));
           else if (res.gaps.length) state.append(el("p", res.gaps.length + " open end" + (res.gaps.length === 1 ? " was" : "s were") + " ignored.", "bsh-note"));
           preview(view, {shape: res.shape, gaps: res.shape ? [] : res.gaps, bounds: res.shape ? null : [offset[0] + b[0] * k, offset[1] + b[1] * k, offset[0] + b[2] * k, offset[1] + b[3] * k],
             caption: (pv.truncated ? "Preview truncated. " : "") + (res.shape ? summaryText(res.shape, u) : "")});

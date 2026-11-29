@@ -6168,7 +6168,7 @@ globalThis.AtriumPolygonPour=(()=>{
       const summary=el("summary",{text:"Pad connections · "+counts.direct+" direct · "+counts.relief+" relief"+(counts.none?" · "+counts.none+" no connect":"")+(Object.keys(overrides).length?" · "+Object.keys(overrides).length+" overridden":"")});
       connectView.replaceChildren(summary);
       if(!list.length){connectView.append(el("p",{class:"pp-note",text:S.net||fields.get("net").input.value?"No pads or vias of this net on the polygon layer.":"Choose a net to connect pads."}));return;}
-      const table=el("table",{class:"pp-table"}),head=el("tr");
+      const table=el("table",{class:"ui-table pp-table"}),head=el("tr");
       for(const h of ["Pad","Kind","Why","Spokes","Override"])head.append(el("th",{text:h}));
       const tbody=el("tbody");table.append(el("thead",{},head),tbody);
       let shown=0;
@@ -6192,9 +6192,9 @@ globalThis.AtriumPolygonPour=(()=>{
       if(shown>400)connectView.append(el("p",{class:"pp-note",text:"Showing the first 400 pads."}));
     }
     const section=(title,...rows)=>el("fieldset",{class:"pp-section"},el("legend",{text:title}),...rows);
-    const hatchRadio=el("input",{type:"radio",name:"pp-fill",checked:S.fillMode==="hatched"}),outlineRadio=el("input",{type:"radio",name:"pp-fill",checked:S.fillMode==="outline"});
+    const hatchRadio=el("input",{class:"ui-radio",type:"radio",name:"pp-fill",checked:S.fillMode==="hatched"}),outlineRadio=el("input",{class:"ui-radio",type:"radio",name:"pp-fill",checked:S.fillMode==="outline"});
     const fill=el("div",{class:"pp-fill",role:"radiogroup","aria-label":"Fill mode"},
-      el("label",{class:"pp-check"},el("input",{type:"radio",name:"pp-fill",checked:S.fillMode==="solid"}),el("span",{text:"Solid (Copper Regions)"})),
+      el("label",{class:"ui-radio-row pp-check"},el("input",{class:"ui-radio",type:"radio",name:"pp-fill",checked:S.fillMode==="solid"}),el("span",{text:"Solid (Copper Regions)"})),
       el("label",{class:"pp-check"},hatchRadio,el("span",{text:"Hatched (Tracks/Arcs)"})),
       el("span",{class:"pp-hatch"},length("hatchWidth","Track Width"),length("hatchPitch","Grid Size"),choice("hatchAngle","Hatch Mode",[[45,"45 Degree"],[90,"90 Degree"],[0,"Horizontal"]])),
       el("label",{class:"pp-check"},outlineRadio,el("span",{text:"None (Outlines Only)"})));

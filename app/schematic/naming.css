@@ -12,10 +12,8 @@
 .nm-role {font:var(--fs-10) var(--mono);padding:0 5px;border-radius:var(--r-pill);border:1px solid var(--line-strong);color:var(--muted)}
 .nm-role-rail, .nm-role-ground {border-color:var(--warn-line);color:var(--warn-ink)}
 .nm-role-pairMember {border-color:var(--primary-line);color:var(--ink)}
-.nm-card {margin:6px 0;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel)}
-.nm-card.nm-learned, .nm-card.nm-kept, .nm-card.nm-group {border-left:3px solid var(--ok-mark)}
-.nm-card.nm-seen {border-left:3px solid var(--line-strong)}
-.nm-card.nm-forgotten {opacity:.72;border-left:3px dashed var(--line-strong)}
+.nm-card {margin:0;padding:var(--s-8) 0;border-bottom:1px solid var(--line)}
+.nm-card.nm-forgotten {opacity:.72}
 .nm-card.nm-none .nm-use {margin-bottom:0}
 .nm-card-head {display:flex;align-items:baseline;gap:8px}
 .nm-card-title {font-weight:var(--fw-semibold)}
@@ -31,7 +29,7 @@
 .nm-words > .nm-label {width:84px;padding-top:3px}
 .nm-chips {flex:1;margin:0}
 .nm-add {width:96px;height:var(--ctl-h-sm);font:var(--fs-11) var(--mono)}
-.nm-choice {margin:4px 0 8px;padding:4px 8px 6px;border:1px solid var(--line);border-radius:var(--r-md)}
+.nm-choice {margin:var(--s-6) 0 var(--s-8);padding:var(--s-6) 0 0;border-top:1px solid var(--line)}
 .nm-choice legend {padding:0 4px;color:var(--ink)}
 .nm-radio {display:flex;gap:6px;align-items:center;margin:2px 0}
 .nm-offer, .nm-declined {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0}

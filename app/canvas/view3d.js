@@ -1005,14 +1005,14 @@ void main(){
         label.append(input); sides.append(label);
       }
       pop.append(sides, sec("Board"));
-      const op = el("input"); op.type = "range"; op.min = "0.15"; op.max = "1"; op.step = "0.05"; op.value = String(opt.boardOpacity); op.setAttribute("aria-label", "Board opacity");
+      const op = el("input", "ui-slider"); op.type = "range"; op.min = "0.15"; op.max = "1"; op.step = "0.05"; op.value = String(opt.boardOpacity); op.setAttribute("aria-label", "Board opacity");
       op.addEventListener("input", () => setOpt("boardOpacity", +op.value));
       const opl = el("label", "v3d-row"); opl.append(el("span", null, "Opacity"), op); pop.append(opl);
       const mask = el("select", "ui-field"); mask.dataset.size = "sm"; mask.setAttribute("aria-label", "Solder mask colour");
       for (const [n, c] of MASKS) mask.add(new Option(n, c));
       if (!MASKS.some(m => m[1] === opt.mask)) mask.add(new Option("Custom", opt.mask));
       mask.value = opt.mask;
-      const pick = el("input"); pick.type = "color"; pick.value = opt.mask; pick.setAttribute("aria-label", "Custom solder mask colour");
+      const pick = el("input", "ui-color-well"); pick.type = "color"; pick.value = opt.mask; pick.setAttribute("aria-label", "Custom solder mask colour");
       mask.addEventListener("change", () => { pick.value = mask.value; setOpt("mask", mask.value); });
       pick.addEventListener("input", () => setOpt("mask", pick.value));
       const ml = el("label", "v3d-row"); ml.append(el("span", null, "Solder mask"), mask, pick); pop.append(ml, check("edge", "Edge shading"));
@@ -1025,7 +1025,7 @@ void main(){
       }
       pop.append(seg);
       if (clip && scene) {
-        const k = clip.axis === "x" ? 0 : 1, s = el("input"); s.type = "range"; s.min = String(scene.box[k]); s.max = String(scene.box[k + 3]); s.step = "any"; s.value = String(clip.pos);
+        const k = clip.axis === "x" ? 0 : 1, s = el("input", "ui-slider"); s.type = "range"; s.min = String(scene.box[k]); s.max = String(scene.box[k + 3]); s.step = "any"; s.value = String(clip.pos);
         s.setAttribute("aria-label", "Section position");
         const out = el("output", "v3d-num", clip.pos.toFixed(2) + " mm");
         s.addEventListener("input", () => { clip.pos = +s.value; out.textContent = clip.pos.toFixed(2) + " mm"; invalidate(); });
@@ -1033,7 +1033,7 @@ void main(){
         const l = el("label", "v3d-row"); l.append(s, out, flip); pop.append(l);
       }
       if (!foldBtn.hidden) {
-        const fs = el("input"); fs.type = "range"; fs.min = "0"; fs.max = "1"; fs.step = "0.01"; fs.value = String(fold.t); fs.setAttribute("aria-label", "Fold sequence");
+        const fs = el("input", "ui-slider"); fs.type = "range"; fs.min = "0"; fs.max = "1"; fs.step = "0.01"; fs.value = String(fold.t); fs.setAttribute("aria-label", "Fold sequence");
         const fo = el("output", "v3d-num", Math.round(fold.t * 100) + " %");
         fs.addEventListener("input", () => { setFold(+fs.value, false); fo.textContent = Math.round(fold.t * 100) + " %"; });
         const fl = el("label", "v3d-row"); fl.append(el("span", null, "Fold"), fs, fo); pop.append(sec("Rigid-flex"), fl);

@@ -1980,7 +1980,7 @@ globalThis.AtriumFabOutputs = (() => {
       const temp = settle(options);
       for (const g of groups) {
         let r;
-        try { r = drill(model, g, temp); } catch (e) { p.append(el("p", e.message, "fab-alert")); break; }
+        try { r = drill(model, g, temp); } catch (e) { const n = el("p", e.message, "ui-notice fab-alert"); n.dataset.tone = "danger"; p.append(n); break; }
         const box = el("div", null, "fab-drill");
         box.append(el("strong", (g.plated ? "Plated" : "Non-plated") + " · " + model.stack[g.span[0]] + " to " + model.stack[g.span[1]]),
           el("small", r.tools.map(t => t.code + " " + trim(t.size, 4) + (temp.drillUnits === "mm" ? " mm" : " in") + " × " + t.hits).join(" · ")));
@@ -2010,7 +2010,7 @@ globalThis.AtriumFabOutputs = (() => {
     function renderFiles() {
       const p = panel.files.body; p.replaceChildren();
       let planned;
-      try { planned = plan(model, options); } catch (e) { p.append(el("p", e.message, "fab-alert")); return; }
+      try { planned = plan(model, options); } catch (e) { const n = el("p", e.message, "ui-notice fab-alert"); n.dataset.tone = "danger"; p.append(n); return; }
       const list = el("div", null, "work-list fab-files");
       for (const f of planned.files) {
         const line = el("div", null, "review-line"), names = el("div");

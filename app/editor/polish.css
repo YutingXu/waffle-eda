@@ -49,9 +49,8 @@
 /* ---- Design system: shared components (docs/design-system.md) ---------------------- */
 /* Close buttons are the library's .ui-close (ui/components.css). */
 button.sch-entry-remove {display:inline-flex;align-items:center;justify-content:center;padding:0;font-size:0;line-height:0}
-/* Empty states: muted 12 px text, relaxed leading, wherever a module shows one. */
-:is(.ui-empty,.empty-state,.ann-empty,.ds-empty,.eco-empty,.km-empty,.nav-palette-empty,.pm-empty,.navp-empty,.si-empty,.stress-empty,.sp-empty,.recover-empty) {
-  color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose)}
+/* Empty states: every module now uses .ui-empty directly (ui/components.css). */
+.empty-state {color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose)}
 /* Pills and badges: one shape and one size. */
 
 /* ---- Motion (docs/design-system.md › Motion) --------------------------------------- */

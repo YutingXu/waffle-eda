@@ -187,10 +187,12 @@ globalThis.AtriumReviewNotes=(()=>{
     if(G.AtriumLabs?.notebookEnabled()===false)return;
     if(host.doc().kind!=="schematic")return;
     if(!panel) {
-      panel=el("section");panel.id="review-notes-panel";panel.className="review-notes-panel";panel.setAttribute("aria-label","Review Notes");
-      const header=el("header");header.append(el("h2","Review Notes"));btn(header,"Close",close);
-      contents=el("div");contents.className="rn-controls";
-      const status=el("p");status.setAttribute("role","status");panel.append(header,contents,status);
+      panel=el("section");panel.id="review-notes-panel";panel.className="ui-panel review-notes-panel";panel.setAttribute("aria-label","Review Notes");
+      const header=el("header");header.className="ui-panel-head";const title=el("h2","Review Notes");title.className="ui-panel-title";
+      const x=el("button","×");x.type="button";x.className="ui-close";x.setAttribute("aria-label","Close");x.title="Close";x.onclick=()=>run(close);
+      header.append(title,x);
+      contents=el("div");contents.className="ui-panel-body rn-controls";
+      const status=el("p");status.className="ui-status-line";status.setAttribute("role","status");panel.append(header,contents,status);
       panel.addEventListener("keydown",e=>{if(e.key==="Escape"){e.stopPropagation();close();}});
       host.canvas().parentElement.append(panel);
     }

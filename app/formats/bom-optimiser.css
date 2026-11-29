@@ -10,8 +10,8 @@
 .bomopt-count {color:var(--muted);font-weight:400}
 .bomopt-empty,.bomopt-note {margin:4px 0;color:var(--muted);line-height:1.45}
 .bomopt-list {list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
-.bomopt-prop {padding:6px 8px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel)}
-.bomopt-prop.advisory {border-style:dashed}
+.bomopt-prop {padding:var(--s-8) 0;border-bottom:1px solid var(--line)}
+.bomopt-prop.advisory {opacity:.88}
 .bomopt-prop-head {display:flex;align-items:center;gap:8px;cursor:default}
 .bomopt-title {font-weight:600;flex:1;min-width:0}
 .bomopt-save {font-variant-numeric:tabular-nums;color:var(--ok-ink);white-space:nowrap}
@@ -25,7 +25,7 @@
 .bomopt-flow code,.bomopt-check code,.bomopt-issues code {font:var(--fs-11) var(--mono);color:var(--muted)}
 .bomopt-prop .bomopt-note {margin-left:22px}
 .bomopt-caveat {margin:3px 0 0 22px;padding-left:8px;border-left:2px solid var(--warn-mark);color:var(--warn-ink)}
-.bomopt-check {margin:4px 0;padding:2px 8px;border:1px solid var(--line);border-radius:var(--r-md)}
+.bomopt-check {margin:0;padding:var(--s-4) 0;border-bottom:1px solid var(--line)}
 .bomopt-check summary {display:flex;align-items:center;gap:8px;padding:4px 0;cursor:default}
 .bomopt-check ul {margin:0 0 6px;padding-left:18px;color:var(--muted)}
 .bomopt-check li {margin:2px 0;line-height:1.45}

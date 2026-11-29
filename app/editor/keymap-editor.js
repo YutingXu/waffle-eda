@@ -42,8 +42,8 @@ globalThis.AtriumKeymapEditor = (() => {
     presetPick.onchange=()=>{api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
     const head=el("header",null,"km-head"),title=el("h2","Keyboard shortcuts");
     const done=button("Done",()=>d.close(),"km-done ui-button");done.dataset.variant="primary";
-    head.append(title,presetPick,button("Import…",importKeys,"ui-button"),button("Export…",exportKeys,"ui-button"),button("Reset all",()=>{
-      if(!I.userCount())return;if(globalThis.confirm&&!globalThis.confirm("Remove all of your key bindings and return to the preset?"))return;api.resetAll();status("All bindings reset to the preset.");},"ui-button"),
+    head.append(title,presetPick,button("Import…",importKeys,"ui-button"),button("Export…",exportKeys,"ui-button"),button("Reset all",async()=>{
+      if(!I.userCount())return;if(globalThis.AtriumShell?.confirm&&!await globalThis.AtriumShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Reset key bindings",confirmLabel:"Reset all",danger:true}))return;api.resetAll();status("All bindings reset to the preset.");},"ui-button"),
       done);
     const search=el("input",null,"ui-field");search.type="search";search.placeholder="Search by command, key or context";search.setAttribute("aria-label","Search shortcuts");
     const scope=el("select",null,"ui-field");scope.setAttribute("aria-label","Context");
@@ -53,7 +53,7 @@ globalThis.AtriumKeymapEditor = (() => {
     conflictLabel.append(conflictsOnly," Conflicts ",conflictCount);modifiedLabel.append(modifiedOnly," Modified");
     const tools=el("div",null,"km-tools");tools.append(AtriumUI.searchField(search,{cls:"km-find",type:true}),scope,conflictLabel,modifiedLabel);
     const note=el("p",null,"km-status");note.setAttribute("role","status");
-    const grid=el("table",null,"km-table"),thead=el("thead"),body=el("tbody");
+    const grid=el("table",null,"ui-table km-table"),thead=el("thead"),body=el("tbody");
     const hr=el("tr");
     for(const h of ["Command","Keybinding","When","Source","Actions"]){
       const th=el("th");th.scope="col";th.append(el("span",h,h==="Actions"?"visually-hidden":""));hr.append(th);
@@ -90,7 +90,7 @@ globalThis.AtriumKeymapEditor = (() => {
         if(cmd.category!==category){category=cmd.category;const g=el("tr",null,"km-group"),th=el("th",category);th.colSpan=5;g.append(th);body.append(g);}
         body.append(row(cmd,recs,title,src,flagged));shown++;
       }
-      if(!shown){const tr=el("tr"),td=el("td","No commands match.","km-empty");td.colSpan=5;tr.append(td);body.append(tr);}
+      if(!shown){const tr=el("tr"),td=el("td","No commands match.","ui-empty km-empty");td.colSpan=5;tr.append(td);body.append(tr);}
     }
     // One row per command: each binding is a chip (click to re-record, × to remove); the
     // When column names each distinct context in words, with the expression in its tooltip.

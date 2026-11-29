@@ -1026,7 +1026,7 @@ globalThis.AtriumSI = (() => {
         for (const v of row.cells) tr.append(typeof v === "object" && v ? v : el("td", v == null ? "—" : String(v)));
         tr.onclick = () => onRow(row); tr.onkeydown = e => { if (e.key === "Enter") onRow(row); };
         return tr;
-      }, {wrapClass: "si-table-wrap", tableClass: "analysis-table si-table", empty: "Nothing to report.", emptyClass: "si-empty"});
+      }, {wrapClass: "si-table-wrap", tableClass: "analysis-table si-table", empty: "Nothing to report.", emptyClass: "ui-empty si-empty"});
     }
     const pct = v => v == null ? "—" : (v > 0 ? "+" : "") + v + " %", st = s => ({ok: "OK", warn: "Check", fail: "Fail"})[s] || s;
     function paint() {

@@ -270,6 +270,26 @@ globalThis.AtriumUIKit = (() => {
     row.append(input, el("span", null, label));
     return row;
   }
+  /** A range slider: input.ui-slider[type=range] with a 4 px track and 14 px primary thumb. */
+  function slider({value = 0, min = 0, max = 100, step = 1, label, disabled, onInput, onChange} = {}) {
+    const input = /** @type {HTMLInputElement} */ (el("input", "ui-slider"));
+    input.type = "range"; input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(value);
+    if (label) input.setAttribute("aria-label", label);
+    if (disabled) input.disabled = true;
+    if (onInput) input.addEventListener("input", () => onInput(Number(input.value), input));
+    if (onChange) input.addEventListener("change", () => onChange(Number(input.value), input));
+    return input;
+  }
+  /** A compact color picker well matching field height and control radius. */
+  function colorWell({value = "#2563eb", label, disabled, onInput, onChange} = {}) {
+    const input = /** @type {HTMLInputElement} */ (el("input", "ui-color-well"));
+    input.type = "color"; input.value = String(value);
+    if (label) input.setAttribute("aria-label", label);
+    if (disabled) input.disabled = true;
+    if (onInput) input.addEventListener("input", () => onInput(input.value, input));
+    if (onChange) input.addEventListener("change", () => onChange(input.value, input));
+    return input;
+  }
   let groups = 0;
   /** A radio group: fieldset.ui-radio-group of label.ui-radio-row > input.ui-radio. */
   function radioGroup(options, {value, label, onChange, name = "ui-radio-" + ++groups} = {}) {
@@ -691,7 +711,7 @@ globalThis.AtriumUIKit = (() => {
   doc?.addEventListener?.("change", segmentSlide);
   globalThis.AtriumLazy?.need?.("AtriumMotionUI")?.catch?.(() => {});
 
-  return {el, icon, button, iconButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, radioGroup,
+  return {el, icon, button, iconButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
     segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,
     avatar, overlayLabel,
     splitter, dragHandle, dropState, turn, cite, recording, panel};

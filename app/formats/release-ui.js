@@ -81,9 +81,9 @@ globalThis.AtriumReleaseUI = (() => {
         paint();
       } catch (e) { say(e.message, true); }
     }
-    function deleteSet() {
+    async function deleteSet() {
       const name = current.original;
-      if (globalThis.confirm && !confirm("Delete the job set " + name + "? Releases made with it stay in the history.")) return;
+      if (globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Delete the job set " + name + "? Releases made with it stay in the history.", {title: "Delete job set", confirmLabel: "Delete", danger: true})) return;
       const write = () => J().remove(live(), name);
       if (typeof ctx.edit === "function") ctx.edit(write); else write();
       say("Deleted " + name + ".");
@@ -104,7 +104,7 @@ globalThis.AtriumReleaseUI = (() => {
         b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(tab === id)); b.id = "rel-tab-" + id;
         b.tabIndex = tab === id ? 0 : -1;
         if (tab === id) b.setAttribute("aria-controls", "rel-pane-" + id);
-        if (badge) b.append(el("span", badge, "rel-count" + (badge === "✓" ? " is-ok" : id === "preflight" ? " is-bad" : "")));
+        if (badge) { const c = el("span", badge, "ui-count rel-count"); c.dataset.tone = badge === "✓" ? "success" : id === "preflight" ? "danger" : "accent"; b.append(c); }
         tabs.append(b);
       }
       head.append(title, tabs);
@@ -125,8 +125,8 @@ globalThis.AtriumReleaseUI = (() => {
       jobs.append(og1); if (mine.length) jobs.append(og2);
       const pi = J().presets().findIndex(x => x.name === current.original), ji = mine.findIndex(x => x.name === current.original);
       jobs.value = current.preset ? "p:" + pi : "j:" + ji;
-      jobs.onchange = () => {
-        if (current.dirty && globalThis.confirm && !confirm("Discard the changes to " + current.set.name + "?")) { jobs.value = current.preset ? "p:" + pi : "j:" + ji; return; }
+      jobs.onchange = async () => {
+        if (current.dirty && globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Discard the changes to " + current.set.name + "?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) { jobs.value = current.preset ? "p:" + pi : "j:" + ji; return; }
         const [k, i] = jobs.value.split(":");
         if (k === "p") pick(J().presets()[+i], true); else pick(J().normalise(mine[+i]), false);
       };
@@ -380,7 +380,7 @@ globalThis.AtriumReleaseUI = (() => {
     const ICON = {pass: "✓", warn: "!", fail: "✕", skip: "–"};
     function paintPreflight() {
       const wrap = el("div", null, "rel-pre", {role: "tabpanel", "aria-labelledby": "rel-tab-preflight"});
-      if (!pre) { wrap.append(el("p", "Checks have not run yet.", "rel-empty"), button("Run checks", check, "is-primary")); return wrap; }
+      if (!pre) { wrap.append(el("p", "Checks have not run yet.", "ui-empty rel-empty"), button("Run checks", check, "is-primary")); return wrap; }
       const ul = el("ul", null, "rel-checks");
       for (const c of pre.checks) {
         const ov = memory.overrides.find(o => o.check === c.id), li = el("li", null, "rel-check is-" + (ov && c.status === "fail" ? "override" : c.status));
@@ -500,13 +500,13 @@ globalThis.AtriumReleaseUI = (() => {
     // ------------------------------------------------------------ releases tab
     function paintReleases() {
       const wrap = el("div", null, "rel-history", {role: "tabpanel", "aria-labelledby": "rel-tab-releases"}), recs = R().list(live()).slice().reverse();
-      if (!recs.length) { wrap.append(el("p", "No releases yet. Releases you make are listed here with their files, checks and overrides, and you can compare any two.", "rel-empty")); return wrap; }
-      const t = el("table", null, "rel-table"), th = el("thead"), tb = el("tbody"), hr = el("tr");
+      if (!recs.length) { wrap.append(el("p", "No releases yet. Releases you make are listed here with their files, checks and overrides, and you can compare any two.", "ui-empty rel-empty")); return wrap; }
+      const t = el("table", null, "ui-table rel-table"), th = el("thead"), tb = el("tbody"), hr = el("tr");
       for (const h of ["A", "B", "Release", "Date", "Rev", "Job set", "Checks", "Files"]) hr.append(el("th", h, null, {scope: "col"}));
       th.append(hr);
       for (const r of recs) {
         const tr = el("tr", null, r.id === pickA || r.id === pickB ? "is-picked" : "");
-        const radio = (which) => { const i = el("input", null, null, {type: "radio", name: "rel-" + which, "aria-label": "Compare " + (which === "a" ? "from" : "to") + " " + r.name}); i.checked = (which === "a" ? pickA : pickB) === r.id; i.onchange = () => { if (which === "a") pickA = r.id; else pickB = r.id; compareOut = null; paint(); }; const td = el("td"); td.append(i); return td; };
+        const radio = (which) => { const i = el("input", null, "ui-radio", {type: "radio", name: "rel-" + which, "aria-label": "Compare " + (which === "a" ? "from" : "to") + " " + r.name}); i.checked = (which === "a" ? pickA : pickB) === r.id; i.onchange = () => { if (which === "a") pickA = r.id; else pickB = r.id; compareOut = null; paint(); }; const td = el("td"); td.append(i); return td; };
         const overrides = (r.overrides || []).length, fails = (r.gates || []).filter(g => g.status === "fail").length;
         const gates = el("td"); gates.append(badge(fails ? (overrides ? plural(overrides, "override") : plural(fails, "failure")) : "All passed", fails ? overrides ? "warning" : "danger" : "success"));
         if (overrides) gates.title = r.overrides.map(o => o.check + ": " + o.reason).join("\n");
@@ -517,9 +517,9 @@ globalThis.AtriumReleaseUI = (() => {
       t.append(th, tb);
       const acts = el("div", null, "rel-history-acts");
       const cmp = button("Compare A → B", compareNow, "is-primary"); cmp.disabled = !pickA || !pickB || pickA === pickB;
-      const del = button("Remove record", () => {
+      const del = button("Remove record", async () => {
         const id = pickB || pickA; if (!id) return;
-        if (globalThis.confirm && !confirm("Remove this release from the history? Its files are not touched.")) return;
+        if (globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Remove this release from the history? Its files are not touched.", {title: "Remove release record", confirmLabel: "Remove", danger: true})) return;
         const write = () => R().remove(live(), id);
         if (typeof ctx.edit === "function") ctx.edit(write); else write();
         if (pickA === id) pickA = null; if (pickB === id) pickB = null; compareOut = null; paint();

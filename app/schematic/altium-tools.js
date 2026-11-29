@@ -241,7 +241,7 @@ globalThis.AtriumAltiumTools = (() => {
     const group = (title, name, rows, gapKey) => {
       const f = el("fieldset", null, "align-group"), g = el("input"); f.append(el("legend", title));
       for (const [v, label] of rows) {
-        const l = el("label", null, "align-option"), r = el("input"); r.type = "radio"; r.name = name; r.value = v; r.checked = alignPrefs[name] === v;
+        const l = el("label", null, "ui-radio-row align-option"), r = el("input", null, "ui-radio"); r.type = "radio"; r.name = name; r.value = v; r.checked = alignPrefs[name] === v;
         l.append(r, el("span", label)); f.append(l);
         if (v === "gap") {g.type = "text"; g.inputMode = "decimal"; g.className = "align-gap";g.dataset.unit=unit; g.setAttribute("aria-label", title + " spacing (" + unit + ")");
           g.value = U.format(alignPrefs[gapKey] ?? d.grid, unit); g.oninput = () => {r.checked = true;}; l.append(g);}

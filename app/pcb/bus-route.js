@@ -1476,7 +1476,7 @@ globalThis.AtriumBusRoute = (() => {
     hintShown = true;
     try { if (globalThis.localStorage?.getItem(HINT_KEY)) return; globalThis.localStorage?.setItem(HINT_KEY, "shown"); } catch { /* private mode */ }
     const anchor = document.getElementById("status"); if (!anchor) return;
-    const box = document.createElement("span"); box.className = "bus-route-hint"; box.setAttribute("role", "status");
+    const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
     const hint = binding => AtriumShortcut.render(binding, {variant:"inline"});
     box.append("Bus routing: the ribbon follows the cursor. Click anchors · ", hint("Backspace"), " undoes · ", hint("+"), " / ", hint("-"), " change layer with a via array");
     for (const [action, label] of [["neck", " necks down"], ["via-pattern", " changes the via pattern"], ["reverse", " reverses the order"]]) {
@@ -1730,7 +1730,7 @@ globalThis.AtriumBusRoute = (() => {
       if (sig === rec.sig || offered === sig) continue;
       offered = sig;
       const anchor = document.getElementById("status"); if (!anchor) return;
-      const box = document.createElement("span"); box.className = "bus-route-hint"; box.setAttribute("role", "status");
+      const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
       const b = (t, fn, cls) => { const x = document.createElement("button"); x.type = "button"; x.textContent = t; x.className = "ui-button"; x.dataset.size = "sm"; if (cls) { x.classList.add(cls); x.dataset.variant = "primary"; } x.onclick = e => { e.stopPropagation(); box.remove(); fn(); }; return x; };
       box.append(document.createTextNode("Parts of bus " + rec.name + " moved. "), b("Re-route bus", () => reroute(rec.ids[0]), "is-primary"), b("Keep", () => { rec.sig = sig; }));
       anchor.after(box); setTimeout(() => box.remove(), 30000);
@@ -1849,7 +1849,7 @@ globalThis.AtriumBusRoute = (() => {
     const accept = () => { tunePreview = null; host.edit(() => RT().apply(d, r.plan)); RT().invalidate?.(d); host.info(summary + ". Accepted."); };
     const discard = () => { tunePreview = null; host.redraw?.(); host.info("Tuning discarded."); };
     if (typeof document === "undefined" || !document.getElementById("status")) { accept(); return; }
-    const box = document.createElement("span"); box.className = "bus-route-hint"; box.setAttribute("role", "status");
+    const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
     const b = (t, fn, cls) => { const x = document.createElement("button"); x.type = "button"; x.textContent = t; x.className = "ui-button"; x.dataset.size = "sm"; if (cls) { x.classList.add(cls); x.dataset.variant = "primary"; } x.onclick = e => { e.stopPropagation(); box.remove(); fn(); }; return x; };
     box.append(document.createTextNode(summary + ". "), b("Accept", accept, "is-primary"), b("Discard", discard));
     document.getElementById("status").after(box);

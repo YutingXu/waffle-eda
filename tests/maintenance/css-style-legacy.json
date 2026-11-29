@@ -8,10 +8,6 @@
     ["JS stylesheet / .autoplace-view svg", "border", "1px solid var(--border,rgba(128,128,128,.3))"],
     ["JS stylesheet / .autoplace-view svg", "border-radius", "6px"]
   ],
-  "app/pcb/board-shape.css": [
-    [".bsh-message[data-kind=\"error\"]", "box-shadow", "inset 3px 0 0 var(--danger)"],
-    [".bsh-warn", "box-shadow", "inset 3px 0 0 var(--danger)"]
-  ],
   "app/formats/bom-optimiser.css": [
     [".bomopt-flash", "box-shadow", "0 0 0 2px var(--focus)"]
   ],
@@ -130,19 +126,12 @@
   "app/formats/output-jobs.js": [
     ["<style> / th,td", "border-bottom", "1px solid #8884"]
   ],
-  "app/history/review.css": [
-    [".rc-thread.is-selected", "box-shadow", "inset 2px 0 0 var(--accent)"]
-  ],
   "app/project/revisions.css": [
     [":root[data-focus-nav=keys] .revisions-pick-list:focus-visible", "box-shadow", "0 0 0 2px var(--focus)"],
     [":root[data-focus-nav=keys] .revisions-table tbody tr:focus-visible", "box-shadow", "inset 2px 0 0 var(--focus)"]
   ],
   "app/notebook/rich-text-editor.css": [
-    [".rn-editor", "border-radius", "2px"],
-    [".rn-more", "border-radius", "7px"]
-  ],
-  "app/checks/rules-editor.css": [
-
+    [".rn-editor", "border-radius", "2px"]
   ],
   "app/notebook/sheet-widgets.css": [
     [".sw-body fieldset", "border-radius", "5px"]
@@ -161,7 +150,6 @@
     [".pane-caption i", "border-radius", "50%"]
   ],
   "app/pcb/stackup.css": [
-    [".stk-message[data-kind=\"error\"]", "box-shadow", "inset 3px 0 0 var(--accent)"],
     [".stk-plane td:first-child", "box-shadow", "inset 4px 0 0 var(--accent),inset 8px 0 0 var(--panel)"],
     [".stk-row td:first-child", "box-shadow", "inset 4px 0 0 var(--stk-swatch,transparent)"],
     [".stk-x-air", "fill", "#3f6b4a"],
@@ -169,8 +157,7 @@
     [".stk-x-mask", "fill", "#2f5f8a"],
     [".stk-x-plane", "fill", "#c8873a"],
     [".stk-x-trace", "fill", "#e0a050"],
-    [".stk-x-trace", "stroke", "#7a4b16"],
-    [".work-dialog .stk-danger:hover:not(:disabled)", "box-shadow", "inset 0 0 0 1px var(--accent)"]
+    [".stk-x-trace", "stroke", "#7a4b16"]
   ],
   "app/editor/start-page.js": [
     ["JS declaration list", "fill", "#d9a521"],
@@ -181,8 +168,7 @@
     [".layer-dot", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],
   "app/library/symbol-wizard.css": [
-    [".sw-grid tr.sw-error td:first-child", "box-shadow", "inset 3px 0 0 var(--error)"],
-    [".sw-grid tr.sw-warning td:first-child", "box-shadow", "inset 3px 0 0 var(--warning)"]
+    [".sw-grid tr.sw-error td:first-child", "box-shadow", "inset 3px 0 0 var(--error)"]
   ],
   "app/editor/theme-ui.css": [
     [".the-pairs i", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
@@ -217,10 +203,7 @@
     [":root[data-focus-nav=keys] .variants-grid-wrap:focus-visible", "box-shadow", "inset 0 0 0 1px var(--focus)"]
   ],
   "app/pcb/viastack.css": [
-    [".vs-error", "box-shadow", "inset 3px 0 0 var(--err-mark)"],
-    [".vs-info", "box-shadow", "inset 3px 0 0 var(--accent)"],
     [".vs-ok", "box-shadow", "inset 3px 0 0 var(--ok-mark)"],
-    [".vs-warning", "box-shadow", "inset 3px 0 0 var(--warn-mark)"],
     [".work-dialog .vs-danger:hover:not(:disabled)", "box-shadow", "inset 0 0 0 1px var(--err-mark)"]
   ],
   "app/canvas/view3d.css": [

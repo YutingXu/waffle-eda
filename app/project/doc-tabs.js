@@ -98,7 +98,7 @@ globalThis.AtriumDocTabs = (() => {
     if (!one) {
       const ul = el("ul", null, "doc-tabs-list");
       for (const d of docs) {
-        const li = el("li"), label = el("label"), box = el("input"); box.type = "checkbox"; box.checked = true; box.dataset.doc = d.id;
+        const li = el("li"), label = el("label", null, "ui-checkbox-row"), box = el("input", null, "ui-checkbox"); box.type = "checkbox"; box.checked = true; box.dataset.doc = d.id;
         label.append(box, el("span", d.name || "Untitled"), el("small", " " + kindName(d.kind))); li.append(label); ul.append(li); boxes.push(box);
       }
       body.push(ul);

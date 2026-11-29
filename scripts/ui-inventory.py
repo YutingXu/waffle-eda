@@ -38,6 +38,8 @@ FAMILIES = [
     ("switch", "Switches", "`label.ui-switch-row > input.ui-switch[role=switch]`", r"ui-switch", r"[a-z0-9]+-(?:switch|toggle)"),
     ("checkbox", "Checkboxes", "`.ui-checkbox`, `.ui-checkbox-row`", r"ui-checkbox", r"[a-z0-9]+-(?:check|checkbox)"),
     ("radio", "Radio buttons", "`.ui-radio`, `.ui-radio-row`, `.ui-radio-group`", r"ui-radio", r"[a-z0-9]+-radio"),
+    ("slider", "Sliders", "`.ui-slider`, `AtriumUIKit.slider`", r"ui-slider|\.slider\(", r"[a-z0-9]+-(?:slider|range)"),
+    ("color-well", "Color wells", "`.ui-color-well`, `AtriumUIKit.colorWell`", r"ui-color-well|\.colorWell\(", r"[a-z0-9]+-color-well"),
     ("segmented", "Segmented controls", "`.ui-segmented > .ui-segment`", r"ui-segment", r"[a-z0-9]+-(?:segment|seg|mode-switch)"),
     ("tabs", "Tabs", "`.ui-tabs > .ui-tab`", r"ui-tab\b", r"[a-z0-9]+-tabs?"),
     ("chip", "Chips and tags", "`.ui-chip`, `.ui-chips`, `AtriumUIKit.chip`", r"ui-chip", r"[a-z0-9]+-(?:chip|tag|pill)s?"),

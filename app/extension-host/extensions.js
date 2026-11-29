@@ -1513,7 +1513,7 @@ globalThis.AtriumExtensions = (() => {
           frag.append(ul); break;
         }
         case "table": {
-          const wrap = mk("div", null, "ext-table-wrap"), t = mk("table", null, "ext-table"), head = mk("tr"), cols = (Array.isArray(v.columns) ? v.columns : []).slice(0, VIEW_LIMITS.columns);
+          const wrap = mk("div", null, "ext-table-wrap"), t = mk("table", null, "ui-table ext-table"), head = mk("tr"), cols = (Array.isArray(v.columns) ? v.columns : []).slice(0, VIEW_LIMITS.columns);
           for (const c of cols) { const th = mk("th", String(c.title ?? c.key)); if (c.align) th.style.textAlign = c.align === "right" ? "right" : "left"; head.append(th); }
           if (v.layout === "details") t.classList.add("ext-detail-table");
           t.append(mk("thead"), mk("tbody")); t.tHead.append(head);

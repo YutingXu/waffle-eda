@@ -227,7 +227,7 @@ globalThis.AtriumConnectionPreview = (() => {
     close();
     function present() {
       chooser=explicit;
-      const root=C.el("section",null,"sheet-connection-card"), title=C.el("h3",describe(t),"sheet-connection-title");
+      const root=C.el("section",null,"ui-tooltip is-card sheet-connection-card"), title=C.el("h3",describe(t),"sheet-connection-title");
       root.setAttribute("role","region"); root.setAttribute("aria-label","Connections for "+describe(t));
       const body=C.el("div",null,"sheet-connection-list"); root.append(title,body); document.body.append(root);
       root.addEventListener("pointerenter",()=>hover.stay("connection")); root.addEventListener("pointerleave",settleLeave);

@@ -696,7 +696,7 @@ globalThis.AtriumSymbolWizard = (() => {
     function setText(text, name) { st.text = ta.value = text; if (name) st.name = name; st.roles = null; st.edits = {}; st.header = undefined; st.mode = "auto"; modeSel.value = "auto"; error = ""; syncMeta(); recompute(true); }
 
     // ---- pin grid
-    const gridWrap = el("div", null, "sw-grid-wrap"), grid = el("table", null, "sw-grid ui-sheet-fields"); gridWrap.append(grid);
+    const gridWrap = el("div", null, "sw-grid-wrap"), grid = el("table", null, "ui-table sw-grid ui-sheet-fields"); gridWrap.append(grid);
     const issueBox = el("div", null, "sw-issues"); issueBox.setAttribute("aria-live", "polite");
     const left = el("div", null, "sw-left"); left.append(src, gridWrap, issueBox);
 

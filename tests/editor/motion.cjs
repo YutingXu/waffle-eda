@@ -126,7 +126,7 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
     [], "section disclosure is the one structural layout transition");
   // The library's checkbox tick and radio dot may grow with background-size (an input has no pseudo-element
   // to scale); nothing else may, and the segmented thumb and the switch knob move with clip-path and transform.
-  const glyphRule = ":where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input),.ui-radio)";
+  const glyphRule = ":where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio)";
   assert.deepEqual(motionProblems(new Map([["ui/controls.css", tokensForFixtures +
     `${glyphRule} {--ui-check-time:calc(140ms * var(--motion-move));transition:background-color var(--ui-check-time),background-size var(--ui-check-time)}`]])),
     [], "the library's input glyphs grow with background-size");

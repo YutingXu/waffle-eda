@@ -413,7 +413,7 @@ globalThis.AtriumNavigatorPanel = (() => {
     const scroller = el("div", null, "navp-scroll pane-scroll"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "tree"); scroller.setAttribute("aria-label", "Compiled design");
     const inner = el("div", null, "navp-inner"); inner.setAttribute("role", "presentation");
-    const empty = el("p", "Nothing matches.", "navp-empty"); empty.hidden = true;
+    const empty = el("p", "Nothing matches.", "ui-empty navp-empty"); empty.hidden = true;
     scroller.append(inner, empty);
     panel.append(head, tools, scroller);
     nav.append(panel);

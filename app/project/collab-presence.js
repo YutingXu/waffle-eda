@@ -160,7 +160,8 @@ globalThis.AtriumCollabPresence = (() => {
   function fillRoster(list, people) {
     if (!people.length) { list.replaceChildren(el("li", "No one else is here.", "collab-note")); return; }
     list.replaceChildren(...people.map(p => {
-      const item = el("li"), face = el("span", null, "collab-face collab-c" + colourIndex(p.id)), info = el("span");
+      const item = el("li"), face = el("span", null, "ui-avatar collab-face collab-c" + colourIndex(p.id)), info = el("span");
+      face.dataset.hue = String(colourIndex(p.id) % 5);
       setBadgeText(face, initials(p.name));
       face.setAttribute("aria-hidden", "true");
       info.append(el("strong", p.name), el("span", p.detail));
@@ -177,8 +178,9 @@ globalThis.AtriumCollabPresence = (() => {
     d.addEventListener("close", () => { roster = null; }, {once: true});
   }
   function personFace(id) {
-    const wrap = el("span", null, "collab-person"), face = btn("", openRoster, "collab-face collab-c" + colourIndex(id));
-    const tip = el("span", null, "collab-person-tip");
+    const wrap = el("span", null, "collab-person"), face = btn("", openRoster, "ui-avatar collab-face collab-c" + colourIndex(id));
+    face.dataset.hue = String(colourIndex(id) % 5);
+    const tip = el("span", null, "ui-tooltip is-card collab-person-tip");
     wrap.dataset.person = id;
     tip.id = "collab-person-tip-" + ++nextTip;
     tip.setAttribute("role", "tooltip");
@@ -393,7 +395,7 @@ globalThis.AtriumCollabPresence = (() => {
       else if (savedFolder().readOnly) d.append(el("p", "This Waffle folder is read-only.", "collab-note"));
       else if (!M) d.append(el("p", "Document locking is off (Preferences › Collaboration).", "collab-note"));
       else {
-        const table = el("table", null, "collab-table"), head = el("tr");
+        const table = el("table", null, "ui-table collab-table"), head = el("tr");
         for (const h of ["Document", "Edited by", "Also open for"]) head.append(el("th", h));
         table.append(head);
         for (const doc of host.documentRefs()) {

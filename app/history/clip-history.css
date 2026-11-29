@@ -15,7 +15,7 @@
 .clip-time {flex:none;font-variant-numeric:tabular-nums}
 .clip-source + .clip-time::before {content:"· "}
 /* The kind (Schematic or Layout) is a chip on the thumbnail's top-left corner. */
-.clip-kind {position:absolute;left:var(--s-2);top:var(--s-2);padding:0 var(--s-4);border-radius:var(--r-sm);background:var(--overlay);font-size:var(--fs-10);line-height:14px;font-weight:var(--fw-medium);text-transform:uppercase;letter-spacing:.04em;pointer-events:none}
+.clip-kind {inset-inline-start:var(--s-2);inset-inline-end:auto;inset-block-start:var(--s-2);inset-block-end:auto;text-transform:uppercase;letter-spacing:.04em}
 .clip-kind-schematic {color:var(--info)}
 .clip-kind-pcb {color:var(--warning)}
 /* The actionable row keeps its controls beside the artwork at every pointer size. */
@@ -24,12 +24,12 @@
 .clip-item:focus-within .clip-actions,.clip-item:hover .clip-actions,.clip-item[aria-selected="true"] .clip-actions,.clip-item.is-pinned .clip-actions {opacity:1}
 .clip-item.is-pinned:not(:hover):not([aria-selected="true"]) .clip-actions > :not(.clip-pin) {display:none}
 .clip-pin[aria-pressed="true"] .icon {fill:currentColor}
-.clip-rename-input {min-width:0;width:100%;height:var(--ctl-h-sm);padding:0 var(--s-4);border:1px solid var(--focus);border-radius:var(--r-sm);background:var(--field);color:var(--ink);font:inherit;font-size:var(--fs-12)}
+.clip-rename-input {min-width:0;min-block-size:0;block-size:var(--ctl-h-sm);padding-inline:var(--s-4)}
 .ui-dock-empty[hidden],.clip-note[hidden] {display:none}
 .clip-note {margin:var(--s-4) var(--s-8);color:var(--warning);font-size:var(--fs-11);line-height:var(--lh)}
 
 /* Mod+Alt+V picker: a small list at the cursor. */
-.clip-picker {position:fixed;margin:0;inset:auto;width:min(340px,calc(100vw - 16px));max-height:min(440px,calc(100vh - 16px));padding:0;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--overlay);color:var(--ink);box-shadow:var(--elev-2);font-size:var(--fs-12)}
+.clip-picker {position:fixed;margin:0;inset:auto;width:min(340px,calc(100vw - 16px));max-height:min(440px,calc(100vh - 16px));padding:0;display:flex;flex-direction:column;font-size:var(--fs-12)}
 .clip-picker:not([open]) {display:none}
 .clip-picker::backdrop {background:transparent}
 .clip-picker-head {display:flex;align-items:center;gap:var(--s-8);padding:var(--s-6) var(--s-8);border-bottom:1px solid var(--line)}

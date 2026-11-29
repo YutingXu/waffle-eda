@@ -895,7 +895,7 @@ globalThis.AtriumStackup = (() => {
     });
     const message = el("div", null, "stk-message", {role:"status", "aria-live":"polite"});
     const summary = el("div", null, "stk-summary");
-    function say(text, kind) {message.replaceChildren(); message.dataset.kind = kind || ""; if (text) message.append(el("span", text));}
+    function say(text, kind) {message.replaceChildren(); message.dataset.kind = kind || ""; message.className = kind === "error" ? "ui-notice stk-message" : "ui-status-line stk-message"; if (kind === "error") message.dataset.tone = "danger"; else delete message.dataset.tone; if (text) message.append(el("span", text));}
     function changed() {dirty = true; paintSummary();}
 
     // Stackup tab: substack bar, layer commands and the layer table.
@@ -953,7 +953,7 @@ globalThis.AtriumStackup = (() => {
       button("Below", () => insert(1), "", "Add the layer below the selected layer"), el("span", null, "stk-sep"), upBtn, downBtn, delBtn,
       el("span", null, "stk-sep"), presetSelect);
     const wrap = el("div", null, "stk-table-wrap");
-    const table = el("table", null, "stk-table", {"aria-label":"Layer stack, top to bottom"});
+    const table = el("table", null, "ui-table stk-table", {"aria-label":"Layer stack, top to bottom"});
     const thickHead = "Thickness (" + unit + ")";
     const thead = el("thead"), hr = el("tr");
     for (const h of ["#", "Name", "Material", "Type", "Weight", thickHead, "Dk", "Df"]) hr.append(el("th", h, null, {scope:"col"}));
@@ -1177,7 +1177,7 @@ globalThis.AtriumStackup = (() => {
       say("Applied the " + PRESETS.find(v => v.id === id).label + " preset. Click OK to keep it.", "");
     }
     // Via Types tab
-    const viaTable = el("table", null, "stk-table stk-vias", {"aria-label":"Drill pairs"});
+    const viaTable = el("table", null, "ui-table stk-table stk-vias", {"aria-label":"Drill pairs"});
     const viaBody = el("tbody"), vh = el("tr");
     for (const h of ["Drill pair", "First layer", "Last layer", "Type", "Vias", "Pads", "Status", ""]) vh.append(el("th", h, null, {scope:"col"}));
     const vhead = el("thead"); vhead.append(vh); viaTable.append(vhead, viaBody);
@@ -1339,7 +1339,7 @@ globalThis.AtriumStackup = (() => {
       const cleaned = (st.impedanceProfiles || []).find(x => x.id === p.id), sub = substacks(st).find(s => s.id === (p.stack || "main")) || substacks(st)[0];
       const subKeys = sub.layers.filter(isCopper).map(l => l.key), subRows = subKeys.map(k => copperRows()[copperRows().findIndex(r => keyOfRow(r) === k)]).filter(Boolean);
       const diff = p.type.includes("diff"), cop = p.type.startsWith("cpw");
-      const tw = el("div", null, "stk-table-wrap stk-imp-table"), t = el("table", null, "stk-table", {"aria-label":"Profile values per layer"}), th = el("tr"), tb = el("tbody");
+      const tw = el("div", null, "stk-table-wrap stk-imp-table"), t = el("table", null, "ui-table stk-table", {"aria-label":"Profile values per layer"}), th = el("tr"), tb = el("tbody");
       for (const h of ["On", "Layer", "Reference above", "Reference below", "Width (" + unit + ")", diff ? "Gap" : null, cop ? "Ground gap" : null, "Etch E", diff ? "Zdiff" : "Z0", diff ? "Zodd / Zeven" : null, "εeff", "Delay", "Loss @1 GHz", "Model"].filter(Boolean)) th.append(el("th", h, null, {scope:"col"}));
       const thd = el("thead"); thd.append(th); t.append(thd, tb); tw.append(t);
       let shown = null;
@@ -1450,7 +1450,7 @@ globalThis.AtriumStackup = (() => {
       }
       splitBar.append(el("span", null, "stk-sep"), button("Merge all", () => {regionsState = []; changed(); paintRegions();}, "stk-danger", "Return to one region on the main stack"));
       regionsBody.append(splitBar);
-      const t = el("table", null, "stk-table", {"aria-label":"Board regions"}), th = el("tr"), tb = el("tbody");
+      const t = el("table", null, "ui-table stk-table", {"aria-label":"Board regions"}), th = el("tr"), tb = el("tbody");
       for (const h of ["Region", "Substack", "Area (mm²)", "Copper layers", "Thickness", "Notes"]) th.append(el("th", h, null, {scope:"col"}));
       const thd = el("thead"); thd.append(th); t.append(thd, tb);
       for (const g of res.regions) {
@@ -1468,7 +1468,7 @@ globalThis.AtriumStackup = (() => {
       if (!res.coverage.ok) regionsBody.append(el("p", "Regions cover " + res.coverage.regionArea.toFixed(1) + " of " + res.coverage.outlineArea.toFixed(1) + " mm². Redo the splits so every area has exactly one region.", "stk-warn"));
       // Bends
       regionsBody.append(el("h3", "Bend lines", "stk-h3"));
-      const bt = el("table", null, "stk-table", {"aria-label":"Bend lines"}), bh = el("tr"), bb = el("tbody");
+      const bt = el("table", null, "ui-table stk-table", {"aria-label":"Bend lines"}), bh = el("tr"), bb = el("tbody");
       for (const h of ["Name", "Region", "From", "To", "Angle (°)", "Radius (" + unit + ")", "Zone width", "Fold order", "Dynamic", "IPC-2223 minimum", ""]) bh.append(el("th", h, null, {scope:"col"}));
       const bhd = el("thead"); bhd.append(bh); bt.append(bhd, bb);
       const r = ratios();

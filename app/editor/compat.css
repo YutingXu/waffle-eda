@@ -1,5 +1,6 @@
 /* Help › Check for Updates… (update-check.js). */
 .update-dialog {width:min(560px,calc(100vw - 32px))}
+.update-dialog .ui-checkbox-row {display:inline-flex;margin-inline-end:var(--s-8)}
 .update-here p {margin:4px 0}
 .update-status {margin:8px 0;min-height:1.4em}
 .update-result button {margin:4px 8px 4px 0}

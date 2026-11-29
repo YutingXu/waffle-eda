@@ -284,7 +284,7 @@ globalThis.AtriumSyncStatus = (() => {
     const bar = document.querySelector(".statusbar");
     if (bar && !bar.querySelector(".status-sync")) {
       btn = el("button", null, "status-sync status-action"); btn.type = "button"; btn.hidden = true;
-      btn.append(el("span", null, "sync-dot"), el("span", "", "sync-text"));
+      btn.append(el("span", null, "ui-dot sync-dot", {"data-tone": "info"}), el("span", "", "sync-text"));
       btn.onclick = () => { const only = state.reverse && !state.forward && !state.conflicts; if (state.board && H.currentId() !== state.board && H.doc()?.kind === "pcb") H.selectDocument(state.board); H.act(only ? "eco-reverse" : "eco"); };
       bar.insertBefore(btn, bar.querySelector(".status-right"));
     }
@@ -463,7 +463,7 @@ globalThis.AtriumSyncStatus = (() => {
     if (!hasDOM() || hintOff() || !H) return false;
     closeHint();
     const host = document.querySelector("#editor-panes") || document.body;
-    card = el("section", null, "sync-hint"); card.setAttribute("role", "status"); card.setAttribute("aria-label", "Placement hint");
+    card = el("section", null, "ui-notice sync-hint"); card.dataset.floating = ""; card.dataset.tone = "accent"; card.setAttribute("role", "status"); card.setAttribute("aria-label", "Placement hint");
     const head = el("div", null, "sync-hint-head");
     head.append(el("h2", "New parts are grouped by sheet", "sync-hint-title"));
     const x = el("button", "×", "ui-close sync-hint-close"); x.type = "button"; x.title = "Close"; x.setAttribute("aria-label", "Close hint"); x.onclick = closeHint;

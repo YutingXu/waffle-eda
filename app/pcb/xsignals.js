@@ -470,7 +470,7 @@ globalThis.AtriumXSignals = (() => {
         current = plan(board, defs, {preset: preset.value, from: from.value, to: sel, classPrefix: prefix.value || undefined});
         status.textContent = current.summary; status.classList.remove("bad");
         out.replaceChildren();
-        const table = el("table", null, "xs-table"), thead = el("thead"), tr = el("tr");
+        const table = el("table", null, "ui-table xs-table"), thead = el("thead"), tr = el("tr");
         for (const h of ["Class", "xSignal", "From", "To", "Through"]) tr.append(el("th", h));
         thead.append(tr); table.append(thead);
         const body = el("tbody");

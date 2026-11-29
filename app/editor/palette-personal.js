@@ -351,13 +351,13 @@ globalThis.AtriumPalettePersonal = (() => {
     const announce = text => {feedback.textContent = text;};
     const fail = fn => () => {try {fn();} catch (error) {announce(error.message);}};
     const field = (label,input,help) => {
-      const row = el("div","prf-row palette-personal-field"), name = el("label","prf-label",label), control = el("span","prf-control");
+      const row = el("div","ui-settings-row prf-row palette-personal-field"), name = el("label","ui-settings-label prf-label",label), control = el("span","ui-settings-control prf-control");
       name.htmlFor = input.id = "prf-personal-" + ++preferenceFieldId;
       input.classList.add("ui-field");
       control.append(input);
       row.append(name,control);
       if (help) {
-        const hint = el("small","prf-help",help);
+        const hint = el("small","ui-settings-help prf-help",help);
         hint.id = "prf-quicklink-template-help";
         input.setAttribute("aria-describedby",hint.id);
         row.append(hint);

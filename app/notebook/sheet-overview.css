@@ -49,10 +49,7 @@
 .sheet-overview-wire-label small {flex:none;color:var(--muted);font-size:var(--fs-10)}
 .sheet-overview-aside {display:flex;min-width:0;min-height:0;flex-direction:column;border-inline-start:1px solid var(--line);background:var(--panel)}
 .sheet-overview-aside h2 {font-size:var(--fs-13);font-weight:var(--fw-semibold);padding:var(--s-12) var(--s-12) var(--s-8)}
-.sheet-overview-search {
-  min-height:var(--ctl-h-lg); min-width:0; margin:0 var(--s-12) var(--s-8); padding:0 var(--s-6);
-  background:var(--field); border:1px solid var(--input-line); border-radius:var(--r-md);
-}
+.sheet-overview-search {margin:0 var(--s-12) var(--s-8)}
 .sheet-overview-list {flex:1;min-height:0;overflow:auto;list-style:none;margin:0;padding:0 var(--s-6);overscroll-behavior:contain}
 .sheet-overview-list:not(:empty) {border-top:1px solid var(--line)}
 .sheet-overview-connection {width:100%;min-height:44px;display:grid;align-content:center;gap:var(--s-4);text-align:start;padding:var(--s-6);border-bottom:1px solid var(--line)}

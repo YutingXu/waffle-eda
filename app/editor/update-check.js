@@ -310,8 +310,8 @@ globalThis.AtriumUpdate = (() => {
   function open(host) {
     const S = G.AtriumShell;
     if (!S?.dialog) { host?.info?.(t("update.version_notes", {version: APP_VERSION, notes: notes().join(" ")})); return null; }
-    const toggle = el("input"); toggle.type = "checkbox"; toggle.checked = enabled(); toggle.id = "update-check-auto";
-    const label = el("label", " Check for updates once a day (contacts github.com)"); label.prepend(toggle);
+    const toggle = el("input", null, "ui-checkbox"); toggle.type = "checkbox"; toggle.checked = enabled(); toggle.id = "update-check-auto";
+    const label = el("label", "Check for updates once a day (contacts github.com)", "ui-checkbox-row"); label.prepend(toggle);
     const status = el("div", null, "update-status"); status.setAttribute("role", "status");
     const result = el("div", null, "update-result");
     const now = el("button", "Check Now"); now.type = "button"; now.disabled = !toggle.checked;

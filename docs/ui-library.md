@@ -176,6 +176,24 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 - **Canvas choices** use `.ui-choice.ui-choice-tinted` on a native button. Markers add `.ui-choice-marker` and use `role=radio` and `aria-checked`. Touch modifiers use `data-size=touch` and `aria-pressed`. Their caller owns selection and grouping.
 
+<a id="slider"></a>
+### Sliders
+
+![Sliders](ui-library/slider.png)
+
+- **Use** for a continuous bounded setting such as opacity, zoom speed, section plane position, or fold sequence.
+- **Markup** `<input class="ui-slider" type="range">`, or `K.slider({value, min, max, step, label, disabled, onInput, onChange})`. Bare `input[type=range]` inside adopted dialogs, popovers and `#inspector` shares the same face.
+- **Face** 4 px hairline track (`--line-strong`, `--r-pill`), 14 px circular thumb (`--primary` with a 2 px `--surface` rim and `--elev-1`). 24 px desktop hit height, 44 px on touch (`--ctl-h-touch`), keyboard focus ring and `forced-colors` fallback.
+
+<a id="color-well"></a>
+### Color wells
+
+![Color wells](ui-library/color-well.png)
+
+- **Use** to pick a custom colour directly beside a field or swatch list (such as solder mask colour, board colour, or theme tokens).
+- **Markup** `<input class="ui-color-well" type="color">`, or `K.colorWell({value, label, disabled, onInput, onChange})`. Visible `input[type=color]` inside adopted dialogs, popovers and `#inspector` shares the same face; hidden anchor pickers (`aria-hidden=true` or `tabindex=-1`) are unaffected.
+- **Face** 28 × 28 px (`--field-height`, 44 × 44 px on touch), `--field` well, `--input-line` border, `--chrome-control-radius`, 2 px inset padding, and an inner swatch framed by `--swatch-edge`.
+
 <a id="segmented"></a>
 ### Segmented controls
 
@@ -327,7 +345,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 - **Use** `.ui-table` for a read-only list with columns. The editable grids, such as Bill of Materials and Constraint Manager, share [`ui/spreadsheet.css`](../app/ui/spreadsheet.css) (`.ui-sheet-body`, `.ui-sheet-toolbar`, `.ui-sheet-wrap`, `.ui-sheet-grid`, `.ui-sheet-sort`, `.ui-sheet-resize`, `.ui-sheet-filter`) under `.ui-dialog[data-grid]`. Tables with inline pin editors use `.ui-sheet-fields`. Add `data-checkbox-cells` when checkboxes occupy the full cell. Large tables use `AtriumWindowedTable`.
 - **Cell editor** an active `.ui-field[data-grid-editing]` fills its cell and draws the focus border. The grid owns the editing and commit policy.
-- **Severity editing** Put `data-severity="none|warning|error|fatal"` on a matrix button with `.ui-severity-cell`, a select with `.ui-severity-field`, or a legend swatch with `.ui-severity-swatch`. Use the severity name in the control's accessible label.
+- **Severity editing** Put `data-severity="none|warning|error|fatal"` on a matrix button with `.ui-severity-cell` or a legend swatch with `.ui-severity-swatch`. Use status-toned [segmented controls](#segmented) for rule severity choices, and name the severity in each control's accessible label.
 - **Analysis results** Use `K.analysisTable(columns, rows, renderRow, {wrapClass, tableClass, empty, emptyClass})` for scoped headers and a full-width empty state. Keep result limits and row actions in the caller.
 - **Markup** `<table class="ui-table">`. The sticky `thead th` uses `--panel-head`, muted `--fs-11` and `--fw-medium`. Use `td.is-number` for numbers, `tr[aria-selected=true]` for a selected row, `td[data-state=error]` (an error bar at the start of the cell) and `td[data-state=stale]`.
 - **Do** attach an error to the affected cell and keep the authored value visible.

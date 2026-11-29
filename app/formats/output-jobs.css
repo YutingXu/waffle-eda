@@ -12,9 +12,7 @@
 .rel-sub {margin:2px 0 8px;color:var(--muted);font-size:var(--fs-12)}
 .rel-tabs {display:flex;gap:2px}
 .rel-dialog .rel-tab {gap:var(--s-6);white-space:pre}
-.rel-count {min-width:18px;padding:0 6px;border-radius:var(--r-pill);font-size:var(--fs-11);background:var(--tint-accent);color:var(--ink);text-align:center}
-.rel-count.is-ok {background:var(--tint-success);color:var(--success)}
-.rel-count.is-bad {background:var(--tint-danger);color:var(--error)}
+.rel-count {flex:none}
 
 /* The job-set bar: job set, package, variant, revision, release name */
 .rel-bar {display:grid;grid-template-columns:minmax(260px,1.4fr) auto minmax(150px,.7fr) minmax(90px,.35fr) minmax(200px,1fr);gap:8px 16px;padding:8px 16px;border-bottom:1px solid var(--line);flex:none;align-items:start}
@@ -96,12 +94,8 @@
 
 /* Pre-flight */
 .rel-pre {display:flex;flex-direction:column;gap:12px;max-width:960px}
-.rel-checks {list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
-.rel-check {border:1px solid var(--line);border-left:3px solid var(--line);border-radius:var(--r-md);background:var(--panel);padding:8px 12px}
-.rel-check.is-pass {border-left-color:var(--success)}
-.rel-check.is-warn {border-left-color:var(--warning)}
-.rel-check.is-fail {border-left-color:var(--error)}
-.rel-check.is-override {border-left-color:var(--info)}
+.rel-checks {list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.rel-check {border-bottom:1px solid var(--line);padding:var(--s-8) 0}
 .rel-check-row {display:flex;align-items:center;gap:12px}
 .rel-icon {width:22px;height:22px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--r-pill);font-weight:var(--fw-semibold);background:var(--raised);color:var(--muted)}
 .is-pass .rel-icon {background:var(--tint-success);color:var(--success)}

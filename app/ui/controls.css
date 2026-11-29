@@ -71,7 +71,7 @@
 :root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--ui-switch-w:34px}
 
 /* One text Field also covers the ordinary form controls of adopted dialogs. */
-:where(.ui-field:not([data-field-face=paper]),#inspector :is(input,select),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover) :is(input,textarea,select)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea,select) {
+:where(.ui-field:not([data-field-face=paper]),#inspector :is(input,textarea,select),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover) :is(input,textarea,select)):is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),textarea,select) {
   box-sizing:border-box;
   min-block-size:var(--field-height);
   max-inline-size:100%;
@@ -123,15 +123,14 @@
 :where(.ui-field,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-popover) :is(input,textarea,select)):is(input,textarea,select):is([aria-invalid=true],:user-invalid) {border-color:var(--error)}
 :is(input,select):is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected] {border-color:var(--ui-field-error,var(--err-mark))}
 input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] {--ui-field-error:var(--error-ink);color:var(--ui-field-error)}
-:is(.ui-severity-cell,.ui-severity-field,.ui-severity-swatch)[data-severity=none] {--ui-severity-color:var(--erc-none,var(--tint-success))}
-:is(.ui-severity-cell,.ui-severity-field,.ui-severity-swatch)[data-severity=warning] {--ui-severity-color:var(--erc-warning,var(--tint-warning))}
-:is(.ui-severity-cell,.ui-severity-field,.ui-severity-swatch)[data-severity=error] {--ui-severity-color:var(--erc-error,var(--tint-danger))}
-:is(.ui-severity-cell,.ui-severity-field,.ui-severity-swatch)[data-severity=fatal] {--ui-severity-color:var(--erc-fatal,var(--tint-danger))}
+:is(.ui-severity-cell,.ui-severity-swatch)[data-severity=none] {--ui-severity-color:var(--erc-none,var(--tint-success))}
+:is(.ui-severity-cell,.ui-severity-swatch)[data-severity=warning] {--ui-severity-color:var(--erc-warning,var(--tint-warning))}
+:is(.ui-severity-cell,.ui-severity-swatch)[data-severity=error] {--ui-severity-color:var(--erc-error,var(--tint-danger))}
+:is(.ui-severity-cell,.ui-severity-swatch)[data-severity=fatal] {--ui-severity-color:var(--erc-fatal,var(--tint-danger))}
 :is(.ui-severity-cell,.ui-severity-swatch)[data-severity] {background:var(--ui-severity-color,transparent);border:1px solid var(--line)}
 .ui-severity-cell[data-severity] {box-sizing:border-box;display:inline-grid;place-items:center;inline-size:var(--ctl-h);block-size:var(--ctl-h);min-height:0;padding:0;border-radius:var(--r-sm);font:600 var(--fs-10)/1 var(--mono);color:var(--ink)}
 .ui-severity-cell:hover {outline:1px solid var(--focus)}
 .ui-severity-swatch {width:12px;height:12px}
-.ui-severity-field[data-severity] {width:120px}
 .ui-compact-field {height:var(--ctl-h-sm);padding-inline-start:var(--s-6);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field);color:var(--ink);font-size:var(--fs-11)}
 .ui-field[data-grid-editing] {width:100%;border-color:var(--focus)}
 #inspector input:not([type="checkbox"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
@@ -302,7 +301,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
    --motion-fast and appear at once with Reduced motion. Growing them with background-size is the motion
    contract's one input-glyph exception (docs/motion.md; tests/support/motion-css.cjs names this selector).
    Full-cell grid checkboxes keep their own face. */
-:where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input),.ui-radio) {
+:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio) {
   --ui-check-time:calc(var(--motion-fast) * var(--motion-move));
   appearance:none;-webkit-appearance:none;flex:none;box-sizing:border-box;display:inline-block;vertical-align:middle;
   inline-size:14px;block-size:14px;margin:0;border:1px solid var(--input-line);
@@ -310,24 +309,74 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   transition:background-color var(--ui-check-time) var(--ease-decelerate),border-color var(--ui-check-time) var(--ease-decelerate),
     background-size var(--ui-check-time) var(--ease-decelerate);
 }
-:where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input)) {border-radius:var(--r-md);background-image:var(--glyph-check)}
-:where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input)):checked {background-size:10px 10px}
-:where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input)):indeterminate {
+:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input)) {border-radius:var(--r-md);background-image:var(--glyph-check)}
+:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input)):checked {background-size:10px 10px}
+:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input)):indeterminate {
   background-image:linear-gradient(var(--on-primary),var(--on-primary));background-size:8px 2px}
-:where(.ui-radio) {border-radius:var(--r-pill);background-image:radial-gradient(circle,var(--on-primary) 0 2.5px,transparent 3px)}
-:where(.ui-radio):checked {background-size:12px 12px}
-:where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input),.ui-radio):is(:checked,:indeterminate) {
+:where(.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)) {border-radius:var(--r-pill);background-image:radial-gradient(circle,var(--on-primary) 0 2.5px,transparent 3px)}
+:where(.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):checked {background-size:12px 12px}
+:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):is(:checked,:indeterminate) {
   border-color:var(--primary);background-color:var(--primary)}
-:where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input),.ui-radio):disabled {
+:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):disabled {
   border-color:var(--line);background-color:color-mix(in srgb,var(--field) 55%,var(--soft))}
-:where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input),.ui-radio):disabled:is(:checked,:indeterminate) {
+:where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),.ui-radio,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input)):disabled:is(:checked,:indeterminate) {
   border-color:transparent;background-color:color-mix(in srgb,var(--primary) 45%,var(--field))}
 :where(.ui-checkbox-row,.ui-radio-row):has(> :disabled) {color:var(--muted)}
 @media (forced-colors:active) {
-  :where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input),.ui-radio) {appearance:auto;-webkit-appearance:auto;background:none}
+  :where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio) {appearance:auto;-webkit-appearance:auto;background:none}
 }
 :where(.ui-checkbox-row) {display:flex;align-items:center;gap:var(--s-6);min-height:var(--ctl-h)}
 :where(.ui-checkbox-row) > :where(.ui-checkbox) {margin:0}
+
+/* Range slider: a 4 px hairline track with a 14 px primary thumb, whole pixels everywhere. */
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]) {
+  appearance:none;-webkit-appearance:none;box-sizing:border-box;
+  inline-size:100%;min-inline-size:64px;block-size:var(--ctl-h);margin:0;padding:0;
+  background:transparent;cursor:default;vertical-align:middle;
+}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range])::-webkit-slider-runnable-track {
+  block-size:var(--s-4);border-radius:var(--r-pill);background:var(--line-strong);
+}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range])::-webkit-slider-thumb {
+  appearance:none;-webkit-appearance:none;box-sizing:border-box;
+  inline-size:14px;block-size:14px;margin-top:-5px;
+  border:2px solid var(--surface);border-radius:var(--r-pill);
+  background:var(--primary);box-shadow:var(--elev-1);
+}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range])::-moz-range-track {
+  block-size:var(--s-4);border:0;border-radius:var(--r-pill);background:var(--line-strong);
+}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range])::-moz-range-thumb {
+  box-sizing:border-box;inline-size:14px;block-size:14px;
+  border:2px solid var(--surface);border-radius:var(--r-pill);
+  background:var(--primary);box-shadow:var(--elev-1);
+}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]):disabled {opacity:.45}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]):focus-visible {
+  outline:var(--focus-w) solid var(--focus);outline-offset:2px;border-radius:var(--chrome-control-radius);
+}
+@media (forced-colors:active) {
+  :where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]) {appearance:auto;-webkit-appearance:auto}
+}
+
+/* Color well: compact swatch trigger matching field height and control radius. */
+:where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"])) {
+  appearance:none;-webkit-appearance:none;box-sizing:border-box;flex:none;
+  inline-size:var(--field-height);block-size:var(--field-height);margin:0;padding:var(--s-2);
+  border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);
+  background:var(--field);cursor:default;vertical-align:middle;
+}
+:where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"]))::-webkit-color-swatch-wrapper {padding:0}
+:where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"]))::-webkit-color-swatch {
+  border:1px solid var(--swatch-edge);border-radius:var(--r-sm);
+}
+:where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"]))::-moz-color-swatch {
+  border:1px solid var(--swatch-edge);border-radius:var(--r-sm);
+}
+:where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"])):disabled {opacity:.45}
+:where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"])):focus-visible {
+  outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w));
+}
 /* Switch: input.ui-switch[role=switch] at the inline end of its label.ui-switch-row (at the value column's
    start in a property row, components.css), centred on the
    nearest positioned ancestor (the row by default). The row paints the knob because WebKit paints no
@@ -576,7 +625,9 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
     align-self:start;box-sizing:border-box;min-block-size:var(--field-height);padding-block:0;align-content:center;
   }
   #inspector label.field-row:has(> select:not([multiple],[size]:not([size="1"]))) {min-block-size:var(--ctl-h-touch)}
-  :where(.ui-checkbox-row) {min-height:var(--ctl-h-touch)}
+  :where(.ui-checkbox-row,.ui-radio-row) {min-height:var(--ctl-h-touch)}
+  :where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]) {block-size:var(--ctl-h-touch)}
+  :where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"])) {inline-size:var(--ctl-h-touch);block-size:var(--ctl-h-touch)}
 }
 
 :where(.ui-popover) {
@@ -616,8 +667,6 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   & .bom-chip {font-weight:var(--fw-medium)}
   /* Every text field and select has the control radius, whichever panel styled it. */
   & :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image]),select,textarea) {border-radius:var(--chrome-control-radius)}
-  /* Colour wells: rounded like every other control. */
-  & input[type=color] {border:1px solid var(--line);border-radius:var(--chrome-control-radius);background:none}
 }
 /* The option list of a single-line select (ui/select-popup.js): a menu below the field, left edges
    aligned, option text on the field's own text inset (1 px border + 4 px padding + 4 px option inset). */

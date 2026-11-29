@@ -624,7 +624,7 @@ globalThis.AtriumRouteFeel = (() => {
     if (hintShown) return; hintShown = true;
     try { if (globalThis.localStorage?.getItem(SPACE_HINT_KEY)) return; globalThis.localStorage?.setItem(SPACE_HINT_KEY, "shown"); } catch {}
     const D = doc(); const anchor = D?.getElementById?.("status"); if (!anchor) return;
-    const box = D.createElement("span"); box.className = "route-feel-hint"; box.setAttribute("role", "status");
+    const box = D.createElement("span"); box.className = "ui-notice route-feel-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
     const close = () => { box.remove(); };
     const b = (text, fn, variant) => {
       const x = D.createElement("button");

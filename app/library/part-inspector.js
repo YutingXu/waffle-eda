@@ -50,7 +50,7 @@ globalThis.AtriumPartInspector = (() => {
       table.append(el("span", "Show", "sch-param-head"), el("span", "Name", "sch-param-head"), el("span", "Value", "sch-param-head"), el("span", ""));
       for (const k of names) {
         const show = el("input"), value = el("input");
-        show.type = "checkbox"; show.checked = part.paramShow?.[k] === true; show.disabled = true; show.setAttribute("aria-label", "Show " + k + " on the sheet");
+        show.className = "ui-checkbox"; show.type = "checkbox"; show.checked = part.paramShow?.[k] === true; show.disabled = true; show.setAttribute("aria-label", "Show " + k + " on the sheet");
         value.value = String(Object.hasOwn(own, k) ? own[k] : lib[k] ?? ""); value.readOnly = true; value.setAttribute("aria-label", k + " value");
         if (!Object.hasOwn(own, k)) value.classList.add("sch-param-inherited");
         table.append(show, el("span", k, "sch-param-name"), value, el("span", ""));

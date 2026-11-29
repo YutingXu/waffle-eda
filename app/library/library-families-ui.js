@@ -40,7 +40,7 @@ globalThis.AtriumLibraryFamiliesUI = (() => {
       onSelect(selected());
     }
     search.oninput = () => refresh(); select.onchange = () => onSelect(selected());
-    container.append(search, label(chooseLabel, select));
+    container.append(AtriumUI.searchField(search), label(chooseLabel, select));
     return {container, search, selected, refresh, optionLabel};
   }
 

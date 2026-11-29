@@ -14,7 +14,7 @@
 .km-scroll {flex:1 1 auto;min-height:0;overflow:auto;border-top:1px solid var(--line)}
 .km-table {width:100%;border-collapse:collapse;font-size:var(--fs-12)}
 .km-table thead th {position:sticky;top:0;z-index:1;background:var(--panel-head);color:var(--muted);font-weight:500;text-align:left;padding:4px 8px}
-.km-table td {padding:4px 8px;border-bottom:1px solid var(--soft);vertical-align:middle}
+.km-table td {padding:4px 8px;border-bottom:1px solid var(--soft);vertical-align:middle;white-space:normal;overflow:visible}
 .km-group th {text-align:left;padding:8px 8px 4px;color:var(--accent-text);font-weight:600;font-size:var(--fs-11);letter-spacing:.04em;text-transform:uppercase}
 .km-name span {display:block}
 .km-name small {color:var(--faint);font:var(--fs-10) var(--mono)}

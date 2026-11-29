@@ -227,7 +227,7 @@ globalThis.AtriumSchObjectInspector = (() => {
     const table = el("div", null, "sch-param-grid");
     table.append(el("span", "Show", "sch-param-head"), el("span", "Name", "sch-param-head"), el("span", "Value", "sch-param-head"), el("span", ""));
     for (const k of names) {
-      const show = el("input"); show.type = "checkbox"; show.checked = part.paramShow?.[k] === true; show.setAttribute("aria-label", "Show " + k + " on the sheet");
+      const show = el("input"); show.className = "ui-checkbox"; show.type = "checkbox"; show.checked = part.paramShow?.[k] === true; show.setAttribute("aria-label", "Show " + k + " on the sheet");
       show.onchange = () => c.edit(() => {
         part.paramShow = {...part.paramShow}; if (show.checked) part.paramShow[k] = true; else delete part.paramShow[k];
         if (show.checked && !ownRows.has(k)) setValue(k,String(raw(libRows.get(k))));

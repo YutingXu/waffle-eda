@@ -220,7 +220,8 @@ globalThis.AtriumVSKeys = (() => {
       const {exportFile, pickFile} = globalThis.AtriumIO || {};
       K.open({kind: scope.value, exportFile, pickFile});
     }});
-    head.append(h, el("span", "kcs-preset", preset), scope, AtriumUI.searchField(filter), edit,
+    const presetBadge = el("span", "ui-badge kcs-preset", preset); presetBadge.dataset.tone = "accent";
+    head.append(h, presetBadge, scope, AtriumUI.searchField(filter), edit,
       AtriumUIKit.closeButton(() => closeSheet(), t("Close keyboard shortcuts")));
     const body = el("div", "kcs-body"), foot = el("p", "kcs-foot");
     function filterRows() {

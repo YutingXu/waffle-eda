@@ -100,7 +100,7 @@ globalThis.AtriumHistoryView = (() => {
     toolbar.classList.add("hv-toolbar");
     const noticeSlot = el("div", "hv-notice");
     const listPane = el("div", "hv-list-pane"), canvas = el("canvas", "hv-graph"), scroller = el("div", "hv-scroll");
-    const list = el("div", "ui-list hv-list"), empty = el("div", "hv-empty"), foot = el("div", "hv-foot");
+    const list = el("div", "ui-list hv-list"), empty = el("div", "ui-empty hv-empty"), foot = el("div", "hv-foot");
     canvas.setAttribute("aria-hidden", "true");
     list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "History, newest first");
     scroller.tabIndex = 0; scroller.setAttribute("role", "presentation");

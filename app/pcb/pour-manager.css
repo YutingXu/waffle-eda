@@ -12,8 +12,8 @@
 .pm-order {min-width:1.6em;color:var(--muted);font-variant-numeric:tabular-nums;font-weight:var(--fw-semibold)}
 .pm-name {flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--fw-medium)}
 .pm-meta {padding-left:calc(1.6em + 6px);color:var(--muted);font-size:var(--fs-11);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.pm-row.is-selected .pm-meta, .pm-row.is-selected .pm-order {color:inherit}
-.pm-row.is-selected .pm-why {color:var(--selection-ink);background:transparent}
+.pm-row[aria-selected=true] .pm-meta, .pm-row[aria-selected=true] .pm-order {color:inherit}
+.pm-row[aria-selected=true] .pm-why {color:var(--selection-ink);background:transparent}
 .pm-why {margin:4px 0 0 calc(1.6em + 6px);padding:4px 6px;border-radius:var(--r-sm);background:var(--tint-danger);color:var(--ink);font-size:var(--fs-11)}
 .pm-detail {border-top:1px solid var(--line);padding:6px 8px 8px;max-height:52%;overflow:auto;font-size:var(--fs-12)}
 .pm-detail-head h3 {margin:0 0 6px;font-size:var(--fs-12);font-weight:var(--fw-semibold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -34,4 +34,4 @@
 .pm-copper {fill:var(--primary);opacity:.75}
 .pm-outline {stroke:var(--muted)}
 /* On the selection fill a tinted badge loses contrast: badges in a selected row take the selection ink. */
-.pm-row.is-selected .ui-badge {--ui-tone:var(--selection-ink);--ui-tone-fill:transparent;outline:1px solid var(--sel-sub-ink);outline-offset:-1px}
+.pm-row[aria-selected=true] .ui-badge {--ui-tone:var(--selection-ink);--ui-tone-fill:transparent;outline:1px solid var(--sel-sub-ink);outline-offset:-1px}

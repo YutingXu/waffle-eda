@@ -380,7 +380,7 @@ globalThis.AtriumSymbolEditor = (() => {
     // ---------------- pin table
     function pinTable() {
       const s = el("div", null, "se-table-wrap");
-      const table = el("table", null, "se-table ui-sheet-fields"), head = el("tr");
+      const table = el("table", null, "ui-table se-table ui-sheet-fields"), head = el("tr");
       table.dataset.checkboxCells = "";
       const cols = [["number", "#"], ["name", "Name"], ["electrical", "Type"], ["orientation", "Side"], ["length", "Len"], ...(model.parts > 1 ? [["part", "Gate"]] : []), ["swapGroup", "Swap"], ["hidden", "Hid"], ["", ""]];
       for (const [, t] of cols) head.append(el("th", t));

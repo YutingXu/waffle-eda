@@ -634,7 +634,7 @@ globalThis.AtriumStartPage = (() => {
     const items = query ? recentItems.filter(r => [r.name, r.path, r.badge].some(v => (v || "").toLocaleLowerCase().includes(query))) : recentItems;
     list.replaceChildren();
     if (!items.length) {
-      list.append(el("li", "sp-empty", recentItems.length ? "No matching projects" : "No recent projects yet"));
+      list.append(el("li", "ui-empty sp-empty", recentItems.length ? "No matching projects" : "No recent projects yet"));
       return;
     }
     for (const r of items) {

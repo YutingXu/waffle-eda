@@ -115,7 +115,7 @@ globalThis.AtriumViewConfig=(()=>{
   // Layer opacity, multiplied by the object-kind transparency (View Options). Stored with the colours.
   function layerAlpha(k){
     const v=Math.round((PCB.layerAlpha?PCB.layerAlpha(k):1)*100),label=PCB.name(k)+" opacity";
-    const input=el("input","vc-alpha"+(v<100?" custom":""));input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(v);
+    const input=el("input","ui-slider vc-alpha"+(v<100?" custom":""));input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(v);
     input.setAttribute("aria-label",label);input.title=label+": "+v+"%";
     input.oninput=()=>{if(PCB.setLayerOpacity?.(k,+input.value/100)){input.title=label+": "+input.value+"%";input.classList.toggle("custom",+input.value<100);notify("opacity");}};
     input.ondblclick=()=>{input.value="100";input.oninput();};
@@ -153,7 +153,7 @@ globalThis.AtriumViewConfig=(()=>{
       const row=el("div","vc-field vc-slider");
       if(layer && doc?.pcbDrawing?.pours?.length)row.append(eye([layer],label.toLowerCase()));else row.append(el("span","vc-eye-space"));
       const caption=el("span","vc-name",label);caption.id="vc-opacity-"+key;row.append(caption);
-      const input=el("input");input.type="range";input.min="0";input.max="100";input.step="5";
+      const input=el("input","ui-slider");input.type="range";input.min="0";input.max="100";input.step="5";
       input.value=String(Math.round(PCB.opacity[key]*100));input.setAttribute("aria-label",label+" opacity");
       const out=el("output","vc-value",input.value+"%");out.setAttribute("aria-labelledby",caption.id);
       input.oninput=()=>{PCB.setOpacity(key,+input.value/100);out.textContent=input.value+"%";notify("opacity");};

@@ -9,12 +9,12 @@
 .sig-list {flex:1 1 0;overflow:auto;outline-offset:-2px}
 .sig-list:focus-visible {outline:1px solid var(--focus)}
 .sig-row {padding:2px 6px;border-bottom:1px solid var(--soft);cursor:default;font-size:var(--fs-12)}
-.sig-row.is-selected {background:var(--selection);color:var(--selection-ink)}
+.sig-row[aria-selected=true] {background:var(--selection);color:var(--selection-ink)}
 .sig-line {display:flex;flex-wrap:wrap;gap:4px;align-items:baseline}
 .sig-twisty {border:0;background:none;padding:0 2px;color:inherit}
 .sig-name {font-weight:600}
 .sig-span, .sig-nets {color:var(--muted);overflow-wrap:anywhere}
-.sig-row.is-selected .sig-span, .sig-row.is-selected .sig-nets {color:inherit}
+.sig-row[aria-selected=true] .sig-span, .sig-row[aria-selected=true] .sig-nets {color:inherit}
 .sig-leg {display:flex;flex-wrap:wrap;gap:4px;align-items:baseline;padding-left:18px}
 .sig-pol {font-weight:600;width:1em;text-align:center}
 .sig-paths, .sig-more {padding-left:18px;display:flex;flex-wrap:wrap;gap:4px;color:var(--muted)}

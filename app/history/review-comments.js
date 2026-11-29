@@ -569,7 +569,7 @@ globalThis.AtriumReviewComments = (() => {
   }
   function card(t) {
     const c = el("article", null, "rc-thread"); c.setAttribute("role", "listitem"); c.dataset.status = t.status;
-    if (t.id === selected) c.classList.add("is-selected");
+    if (t.id === selected) c.setAttribute("aria-selected", "true");
     const top = el("button", null, "rc-head"); top.type = "button";
     top.setAttribute("aria-label", "Comment " + t.number + " on " + (t.anchor.label || t.anchor.kind) + " by " + t.author + (t.status === "resolved" ? ", resolved" : ""));
     top.append(el("span", t.status === "resolved" ? "✓" : String(t.number), "rc-pin"), el("span", t.anchor.label || t.anchor.kind, "rc-anchor"));
@@ -625,7 +625,7 @@ globalThis.AtriumReviewComments = (() => {
     }
     if (filter.status !== "all" && t.status !== filter.status) { filter.status = "all"; ui.status.value = "all"; }
     paint(); host.invalidate?.();
-    panel.querySelector(".rc-thread.is-selected")?.scrollIntoView?.({block: "nearest"});
+    panel.querySelector('.rc-thread[aria-selected="true"]')?.scrollIntoView?.({block: "nearest"});
   }
   function toggle(show, focusList = true) {
     if (!panel && !build()) return;

@@ -2378,7 +2378,7 @@ globalThis.AtriumLength = (() => {
     const phase = el("label", null, "length-check"); const phaseBox = el("input", null, "ui-checkbox"); phaseBox.type = "checkbox"; phase.append(phaseBox, el("span", "Phase match pairs"));
     phase.title = "Static phase matching: compensate each pair's skew near the bend that creates it";
     tools.append(labelled("Pattern", style), labelled("Sides", sided), labelled("Amplitude (mm)", amp), labelled("Gap (mm)", gap), labelled("Miter (%)", miter), labelled("Rounding", rounding));
-    const filters = el("div", null, "length-options"); filters.append(search, vias, phase);
+    const filters = el("div", null, "length-options"); filters.append(AtriumUI.searchField(search), vias, phase);
     const list = el("div", null, "length-list ui-dialog-body");
     const report = el("div", null, "length-report"); report.setAttribute("aria-live", "polite");
     const foot = el("div", null, "work-actions ui-dialog-actions");
@@ -2408,7 +2408,7 @@ globalThis.AtriumLength = (() => {
         fromMax.dataset.groupAction = "target"; tuneGroup.dataset.groupAction = "tune";
         acts.append(fromMax, tuneGroup);
         gh.append(title, acts); box.append(gh);
-        const table = el("table", null, "length-table"), thead = el("thead"), tr = el("tr");
+        const table = el("table", null, "ui-table length-table"), thead = el("thead"), tr = el("tr");
         for (const h of ["Member", "Length (mm)", "Δ target (" + unit.trim() + ")", "Delay (ps)", "Vias", "Status"]) tr.append(el("th", h));
         const locateHead = el("th"); locateHead.append(el("span", "Locate", "visually-hidden")); tr.append(locateHead);
         thead.append(tr); table.append(thead);
@@ -2421,7 +2421,8 @@ globalThis.AtriumLength = (() => {
           const deltaValue = timed ? m.deltaDelay : m.delta;
           const delta = el("td", m.unrouted ? "—" : (deltaValue >= 0 ? "+" : "") + deltaValue.toFixed(prec));
           const delay = el("td", m.unrouted ? "—" : m.delay.toFixed(2));
-          const st = el("td"); const badge = el("span", STATUS[m.status] || m.status, "length-status"); badge.dataset.status = m.status; if (m.note) badge.title = m.note; st.append(badge);
+          const st = el("td"); const badge = el("span", STATUS[m.status] || m.status, "ui-badge length-status"); badge.dataset.status = m.status;
+        if (m.status === "pass") badge.dataset.tone = "success"; else if (m.status === "short" || m.status === "skew") badge.dataset.tone = "warning"; else if (m.status === "long" || m.status === "length" || m.status === "unrouted") badge.dataset.tone = "danger"; if (m.note) badge.title = m.note; st.append(badge);
           const loc = el("td"); loc.append(button("Locate", () => locate(m), "Show " + m.name + " on the board"));
           row.append(name, len, delta, delay, el("td", String(m.vias)), st, loc); body.append(row);
         }

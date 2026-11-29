@@ -168,7 +168,7 @@ globalThis.AtriumReleasePreview = (() => {
   function table(rows, label) {
     const width = Math.max(...rows.map(r => r.length)), body = rows.filter(r => r.length === width && r.some(Boolean));
     if (body.length < 2) return note("No rows.");
-    const t = el("table", null, "rp-table", {"aria-label": label}), head = el("thead"), tb = el("tbody"), cols = Math.min(width, 4);
+    const t = el("table", null, "ui-table rp-table", {"aria-label": label}), head = el("thead"), tb = el("tbody"), cols = Math.min(width, 4);
     const tr = el("tr"); body[0].slice(0, cols).forEach(c => tr.append(el("th", c))); head.append(tr);
     for (const r of body.slice(1, 6)) { const x = el("tr"); r.slice(0, cols).forEach(c => x.append(el("td", c))); tb.append(x); }
     t.append(head, tb);

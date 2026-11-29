@@ -325,7 +325,7 @@ globalThis.AtriumAnnotate=(()=>{
 
     // Sheets to annotate.
     const sheetBox=node("div",null,"ann-group");sheetBox.append(node("h3","Schematic Sheets To Annotate"));
-    const sheetWrap=node("div",null,"ann-table-wrap ann-sheet-wrap"),sheetTable=node("table",null,"ann-table ann-sheets");
+    const sheetWrap=node("div",null,"ann-table-wrap ann-sheet-wrap"),sheetTable=node("table",null,"ui-table ann-table ann-sheets");
     const sh=node("thead"),shr=node("tr");
     for(const [t,title] of [["",""],["Schematic Sheet",""],["Annotation Scope",""],["Start Index","Number this sheet from a fixed index"],["Suffix","Text appended to each new designator"]]){const th=node("th",t);if(title)th.title=title;shr.append(th);}
     sh.append(shr);const sb=node("tbody");sheetTable.append(sh,sb);sheetWrap.append(sheetTable);
@@ -358,7 +358,7 @@ globalThis.AtriumAnnotate=(()=>{
 
     // Proposed change list.
     changes.append(node("h3","Proposed Change List"));
-    const listWrap=node("div",null,"ann-table-wrap ann-list"),table=node("table",null,"ann-table ann-changes-table");
+    const listWrap=node("div",null,"ann-table-wrap ann-list"),table=node("table",null,"ui-table ann-table ann-changes-table");
     const th=node("thead"),thr=node("tr");
     for(const [t,cls,title] of [["Lock","ann-lock","Locked designators are never changed"],["Current",""],["","ann-arrow"],["Proposed",""],["Location of Part",""]]){const c=node("th",t,cls);if(title)c.title=title;thr.append(c);}
     th.append(thr);const body=node("tbody");table.append(th,body);listWrap.append(table);
@@ -430,7 +430,7 @@ globalThis.AtriumAnnotate=(()=>{
         tr.append(...cells);frag.append(tr);
       }
       body.append(frag);
-      if(!result.rows.length){const tr=node("tr"),td=node("td","No parts in the selected sheets and scope.","ann-empty");td.colSpan=5;tr.append(td);body.append(tr);}
+      if(!result.rows.length){const tr=node("tr"),td=node("td","No parts in the selected sheets and scope.","ui-empty ann-empty");td.colSpan=5;tr.append(td);body.append(tr);}
       const pendingCount=result.rows.filter(r=>!r.locked&&pending(r.proposed)).length;
       const lockCount=result.rows.filter(r=>r.locked).length;
       summary.textContent=result.rows.length+" parts · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+

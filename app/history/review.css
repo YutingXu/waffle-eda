@@ -7,7 +7,7 @@
 .rc-show {display:flex;align-items:center;gap:var(--s-6);color:var(--muted);font-size:var(--fs-11)}
 .rc-group h3 {margin:var(--s-6) var(--s-8) var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .rc-thread {margin:0 var(--s-6) var(--s-6);padding:var(--s-6) var(--s-8);border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
-.rc-thread.is-selected {border-color:var(--accent);box-shadow:inset 2px 0 0 var(--accent)}
+.rc-thread[aria-selected=true] {border-color:var(--accent);box-shadow:var(--sel-bar)}
 .rc-thread[data-status=resolved] {opacity:.8}
 .rc-head {display:flex;align-items:center;gap:var(--s-6);width:100%;min-width:0;padding:0;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:default}
 .rc-head:focus-visible {outline:1px solid var(--focus);outline-offset:2px}

@@ -214,7 +214,7 @@ globalThis.AtriumPaletteView = (() => {
           group.append(el);
           if (b.style === "check") {
             group.classList.add("is-checklist");
-            const box = C.el("input"); box.type = "checkbox"; box.disabled = true; box.checked = b.checked;
+            const box = C.el("input"); box.className = "ui-checkbox"; box.type = "checkbox"; box.disabled = true; box.checked = b.checked;
             const label = C.el("label"); label.append(box); el.append(label);
           }
         } else fragment.append(el);
@@ -252,7 +252,7 @@ globalThis.AtriumPaletteView = (() => {
     grip.setAttribute("aria-hidden", "true"); dialog.prepend(grip);
     query.prepend(back); query.append(title);
 
-    const empty = C.el("p", null, "nav-palette-empty"); empty.hidden = true;
+    const empty = C.el("p", null, "ui-empty nav-palette-empty"); empty.hidden = true;
     empty.setAttribute("aria-hidden", "true"); resultsRegion.prepend(empty);
     const heading = C.el("h2", null, "nav-palette-preview-title"), detail = C.el("p", null, "nav-palette-preview-detail");
     const head = C.el("div", null, "nav-palette-preview-head"); head.hidden = true; head.append(heading, detail);
@@ -286,7 +286,7 @@ globalThis.AtriumPaletteView = (() => {
     dismiss.setAttribute("aria-keyshortcuts", "Escape");
     for (const control of [primary, secondary, dismiss]) {control.dataset.variant = "quiet"; control.dataset.size = "sm";}
     commands.append(primary, secondary, dismiss);
-    const menu = C.el("div", null, "nav-palette-action-menu");
+    const menu = C.el("div", null, "ui-popover nav-palette-action-menu");
     menu.id = "nav-palette-action-menu"; menu.hidden = true;
     menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", t("palette.actions"));
     secondary.setAttribute("aria-controls", menu.id);

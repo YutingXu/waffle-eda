@@ -133,7 +133,7 @@ globalThis.AtriumLibraryEditor = (() => {
       region.replaceChildren();symbolTab.setAttribute("aria-selected",String(tab==="schematic"));boardTab.setAttribute("aria-selected",String(tab==="pcb"));symbolTab.setAttribute("aria-pressed",String(tab==="schematic"));boardTab.setAttribute("aria-pressed",String(tab==="pcb"));
       preview.setAttribute("aria-label",tab==="pcb"?"Footprint preview":"Symbol preview");
       if(!d.custom){region.append(el("p","This copy keeps the existing pin, pad and drawing geometry."));return;}
-      const sym=tab==="schematic",table=el("table"),head=el("thead"),headRow=el("tr"),body=el("tbody");
+      const sym=tab==="schematic",table=el("table",null,"ui-table"),head=el("thead"),headRow=el("tr"),body=el("tbody");
       if(sym)region.append(label("Body width (mm)",entry(d.width,v=>d.width=v,"number")));
       const columns=sym?["Pin / pad","Signal","Side","Y",""]:["Pad","X","Y","Width","Height","Drill","Shape",""];
       for(const c of columns){const th=el("th",c);th.scope="col";if(c==="Drill")th.title="Use zero for a surface-mount pad";headRow.append(th);}
