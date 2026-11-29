@@ -39,10 +39,13 @@ function nativeBodySignature(content) {
 }
 
 async function checkBodyWorker() {
-  const globals = ["Worker","Blob","URL","DecompressionStream"], saved = globals.map(k => globalThis[k]);
+  const globals = ["Worker","Blob","URL","DecompressionStream","AtriumWorkerPool"], saved = globals.map(k => globalThis[k]);
   const counts = {start:0, stop:0, sent:[]};
   globalThis.Blob = class {constructor(parts) {this.source = parts.join("");}};
   globalThis.URL = {createObjectURL:blob => blob.source, revokeObjectURL() {}};
+  // The asset reader starts its worker through AtriumWorkerPool.blobWorker. This stand-in launches
+  // the same Blob worker without the pool's 30 s URL timer, which would outlive the stubbed URL.
+  globalThis.AtriumWorkerPool = {blobWorker: source => new Worker(URL.createObjectURL(new Blob([source])))};
   globalThis.DecompressionStream ||= class {};
   globalThis.Worker = class {
     constructor(source) {

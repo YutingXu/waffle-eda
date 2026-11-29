@@ -214,7 +214,9 @@ const filled = (art,[x,y]) => !!rasterize(art.shapes,{x0:x-.0005,y0:-y-.0005,w:1
     const part=flippedPad(pad);
     const path={kind:"track",id:"probe-track",layer:"Top",net:"PROBE",points:[target,cursor],width:.004};
     doc.items=[part,path];
-    assert.equal(paint({scale:250,center:target}).hit(target),inside?part:path,label+" selectable copper");
+    // Probed from the flipped part's own side with every layer shown. From the other side the layer on
+    // top wins, and with one layer shown active-layer copper wins over a footprint pad (hit-kinds.cjs).
+    assert.equal(paint({layer:"Bottom",mode:"all",scale:250,center:target}).hit(target),inside?part:path,label+" selectable copper");
     doc.items=[part];
     const router=AtriumRouter.begin(doc,defs,{net:"PROBE",layer:"Top",mode:"stop",corner:"any",start:cursor,
       width:.004,rules:{clearance:.005,trackWidth:.004},moveBudgetMs:25});
@@ -223,7 +225,7 @@ const filled = (art,[x,y]) => !!rasterize(art.shapes,{x0:x-.0005,y0:-y-.0005,w:1
     assert.equal(Math.hypot(end[0]-target[0],end[1]-target[1])<1e-8,!inside,label+" route reaches cursor");
     if(label==="roundedrectangle") {
       doc.items=[part,path];
-      assert.equal(paint({scale:140,center:target}).hit(target),part,"five screen pixels can reach the rounded corner from outside copper");
+      assert.equal(paint({layer:"Bottom",mode:"all",scale:140,center:target}).hit(target),part,"five screen pixels can reach the rounded corner from outside copper");
     }
   }
   for(const {shape,poly,point,inside} of landContacts)
