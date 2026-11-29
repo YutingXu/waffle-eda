@@ -11,13 +11,7 @@ globalThis.AtriumCalculatorPanel = (() => {
     if (prefs.values && typeof prefs.values === "object") manual = prefs.values;
   } catch { /* Optional workspace preferences. */ }
   function save() { try { localStorage.setItem("atrium-calculators",JSON.stringify({current,values:manual})); } catch {} }
-  function el(tag, text, cls, attrs = {}) {
-    const node = document.createElement(tag);
-    if (text != null) node.textContent = text;
-    if (cls) node.className = cls;
-    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
-    return node;
-  }
+  function el(tag, text, cls, attrs = {}) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function build() {
     root = el("section",null,"panel panel-calc",{"aria-labelledby":"calc-heading",tabindex:"-1"});
     const head = el("header",null,"pane-heading calc-head"), heading = el("h2","Calculators",null,{id:"calc-heading"});

@@ -33,7 +33,7 @@ globalThis.AtriumLazy = (() => {
     AtriumPastePlan: {scripts:["editor/paste-plan.js"],deps:["AtriumPlacement"]},
     AtriumNotebookCompat: {scripts:["notebook/notebook-compat.js"],deps:["AtriumLinkRecord"]},
     AtriumNotebook: {scripts:["notebook/notebook.js"],deps:["AtriumNoteFields","AtriumLinkRecord"]},
-    AtriumNotebookFonts: {scripts:["vendor/notebook-fonts/faces.js","notebook/notebook-fonts.js"]},
+    AtriumNotebookFonts: {scripts:["vendor/notebook-fonts/faces.js","notebook/notebook-fonts.js"],deps:["AtriumBase64"]},
     AtriumRichTextView: {scripts:["notebook/rich-text-view.js"],deps:["AtriumNotebookFonts","AtriumNoteFields"]},
     AtriumRichText: {scripts:["notebook/rich-text.js"],deps:["AtriumNotebook","AtriumRichTextView"]},
     AtriumRichTextEditor: {scripts:["notebook/rich-text-editor.js"],css:["notebook/rich-text-editor.css"],deps:["AtriumLayer","AtriumRichText"]},
@@ -83,7 +83,7 @@ globalThis.AtriumLazy = (() => {
     AtriumNetsTable: {scripts: ["editor/nets-table.js"], deps: ["AtriumCrossProbe", "AtriumWindowedTable", "AtriumDesignQueryRecord", "AtriumLiveSchematic"]},
     AtriumPartInspector: {scripts: ["library/part-inspector.js"]},
     AtriumFrameConversion: {scripts: ["formats/frame-conversion.js"], deps: ["AtriumERC"]},
-    AtriumMath: {scripts: ["vendor/stix-two-math.js", "notebook/math-font.js", "notebook/math-tex.js", "notebook/math.js", "notebook/math-pdf.js"]},
+    AtriumMath: {scripts: ["vendor/stix-two-math.js", "notebook/math-font.js", "notebook/math-tex.js", "notebook/math.js", "notebook/math-pdf.js"], deps: ["AtriumBase64"]},
     AtriumMathEditor: {scripts: ["notebook/math-editor.js"], css: ["notebook/math-editor.css"], deps: ["AtriumMath"]},
     AtriumSchObjectForms: {scripts: ["schematic/sch-object-forms.js"]},
     AtriumTableData: {scripts:["notebook/table-data.js"],deps:["AtriumSourceFile"]},
@@ -181,7 +181,7 @@ globalThis.AtriumLazy = (() => {
     // Pressing a part's Designator, Comment or visible parameter on a sheet takes that text (editor.js).
     AtriumSchFields: {scripts: ["schematic/sch-fields.js"]},
     AtriumTabDrop: {scripts: ["project/tab-drop.js"]},
-    AtriumDesignatorPlan: {scripts: ["pcb/designator-plan.js"], deps: ["AtriumDesignators"]},
+    AtriumDesignatorPlan: {scripts: ["pcb/designator-plan.js"], deps: ["AtriumGeometry", "AtriumDesignators"]},
     AtriumPalette: {scripts: ["editor/palette.js"], deps: ["AtriumCrossProbe"]},
     AtriumPalettePersonal: {scripts: ["editor/palette-personal.js"], css: ["editor/palette-personal.css"]},
     // i18n: plurals, Intl formatting and other locales (the eager i18n.js shim is English only).
@@ -231,7 +231,7 @@ globalThis.AtriumLazy = (() => {
     // Embedded Unicode font for PDF output (vendored DejaVu Sans subset) and drawing documents
     // (Project › Add New Drawing…: fabrication and assembly drawings, drawing-views.js + drawing.js).
     AtriumPDFFonts: {scripts: ["vendor/dejavu-sans.js", "formats/pdf-fonts.js"], deps: ["AtriumPDF"]},
-    AtriumDrawing: {scripts: ["formats/drawing-views.js", "formats/drawing.js"], css: ["formats/drawing.css"], deps: ["AtriumPrint", "AtriumStackup"]},
+    AtriumDrawing: {scripts: ["formats/drawing-views.js", "formats/drawing.js"], css: ["formats/drawing.css"], deps: ["AtriumGeometry", "AtriumPrint", "AtriumStackup"]},
     // Component classes (Design › Classes…, InComponentClass rule scopes) and dynamic connectors.
     AtriumComponentClasses: {scripts: ["pcb/component-classes.js"]},
     AtriumDynamicSymbol: {scripts: ["schematic/dynamic-symbol.js"], deps: ["AtriumLibrary"]},
@@ -243,7 +243,7 @@ globalThis.AtriumLazy = (() => {
     AtriumQueryService: {scripts:["checks/query-service.js"],deps:["AtriumDesignQuery","AtriumFormat2Closure","AtriumMultichannel"]},
     AtriumQueryFieldUI: {scripts:["checks/query-field-ui.js"],css:["checks/query-field-ui.css"],deps:["AtriumQueryFields"]},
     AtriumQueryExchange: {scripts:["checks/query-exchange.js"], deps:["AtriumDesignQueryRecord"]},
-    AtriumQuery: {scripts: ["checks/query.js"], css: ["checks/query.css"], deps: ["AtriumDesignQuery","AtriumQueryExchange"]},
+    AtriumQuery: {scripts: ["checks/query.js"], css: ["checks/query.css"], deps: ["AtriumGeometry", "AtriumDesignQuery", "AtriumQueryExchange"]},
     AtriumNavigatorPanel: {scripts: ["editor/navigator-panel.js"], css: ["checks/query.css"], deps: ["AtriumQuery", "AtriumCrossProbe", "AtriumLiveSchematic"]},
     AtriumPCBLayerBar: {scripts: ["pcb/pcb-layer-bar.js"]},
     AtriumLayerSets: {scripts: ["pcb/layer-sets.js"], css: ["checks/query.css"], deps: ["AtriumStackup"]},
@@ -267,7 +267,7 @@ globalThis.AtriumLazy = (() => {
     AtriumECO: {scripts: ["schematic/eco.js"], css: ["schematic/eco.css"], deps: ["AtriumNetIntent", "AtriumMultichannel", "AtriumComponentMatch"]},
     AtriumSyncStatus: {scripts: ["project/sync-status.js"], css: ["project/sync.css"]},
     AtriumSupportPlace: {scripts: ["editor/support-placement.js"], css: ["editor/support-placement.css"], deps: ["AtriumNetIntent"]},
-    AtriumArrange: {scripts: ["pcb/arrange.js"]},
+    AtriumArrange: {scripts: ["pcb/arrange.js"], deps: ["AtriumGeometry"]},
     AtriumAnnotate: {scripts: ["notebook/annotate.js"], css: ["notebook/annotate.css"], deps: ["AtriumECO"]},
     AtriumAutorouter: {scripts: ["pcb/autorouter.js", "pcb/fanout.js"], css: ["pcb/autorouter.css"], deps: ["AtriumRules", "AtriumConnectivity"]},
     AtriumFabProfiles: {scripts: ["formats/fab-profiles.js"], deps: ["AtriumRules", "AtriumFabPresetsJLCPCB"]},
@@ -329,7 +329,7 @@ globalThis.AtriumLazy = (() => {
     AtriumSwap: {scripts: ["library/component-swap.js"]},
     AtriumExtensionPaletteDeclarations: {scripts:["extension-host/extension-palette-declarations.js"]},
     AtriumExtensionPalette: {scripts:["extension-host/extension-palette.js"],deps:["AtriumExtensionPaletteDeclarations"]},
-    AtriumExtensions: {scripts: ["core/atrium-api.js", "extensions/manifests.js", "history/diff-props.js", "native-bridge/external-tools.js", "extension-host/extensions.js", "automation/scripting.js"], css: ["history/diff-props.css", "extension-host/extensions.css"], deps: ["AtriumProposal", "AtriumMultichannel"]},
+    AtriumExtensions: {scripts: ["core/atrium-api.js", "extensions/manifests.js", "history/diff-props.js", "native-bridge/external-tools.js", "extension-host/extensions.js", "automation/scripting.js"], css: ["history/diff-props.css", "extension-host/extensions.css"], deps: ["AtriumProposal", "AtriumMultichannel", "AtriumSHA256", "AtriumBase64"]},
     AtriumTeardrops: {scripts: ["pcb/teardrops.js"], deps: ["AtriumRouter"]},
     AtriumAbout: {scripts: ["editor/about.js"], deps: ["AtriumCanvasGPUPref"]},
     AtriumInputDiagnostics: {scripts:["canvas/input-diagnostics.js"]},
@@ -454,9 +454,9 @@ globalThis.AtriumLazy = (() => {
   register("AtriumReviewNotes", {scripts:["history/review-notes.js"], css:["history/review-notes.css"], deps:["AtriumMarkup","AtriumCanvasInput","AtriumSheetWidgetRuntime"]}, ["review-notes"]);
   register("AtriumReviewComments", {scripts: ["history/review-comments.js"], css: ["ui/history-panels.css", "history/review.css"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
   // Annotate mode (review-annotate.js): click or drag to comment; C M, right-click › Add Comment.
-  register("AtriumReviewAnnotate", {scripts: ["history/review-annotate.js"], css: ["history/review.css"], deps: ["AtriumReviewComments", "AtriumCrossProbe"]}, ["comment-mode"]);
+  register("AtriumReviewAnnotate", {scripts: ["history/review-annotate.js"], css: ["history/review.css"], deps: ["AtriumGeometry", "AtriumReviewComments", "AtriumCrossProbe"]}, ["comment-mode"]);
   // The design-diff engine (diff.js; diff-worker.js runs it off the UI thread).
-  register("AtriumDiff", {scripts: ["history/diff.js"], deps: ["AtriumWorkerPool", "AtriumWaivers", "AtriumSignals", "AtriumComponentMatch", "AtriumPourMarker"]}); // worker-pool.js starts diff-worker.js
+  register("AtriumDiff", {scripts: ["history/diff.js"], deps: ["AtriumWorkerPool", "AtriumBase64", "AtriumWaivers", "AtriumSignals", "AtriumComponentMatch", "AtriumPourMarker"]}); // worker-pool.js starts diff-worker.js
   /* diff-ui */// Visual diff: diff-model.js reads AtriumDiff (diff.js); diff-view.js is the UI,
   // diff-props.js its property tables; diff-export.js the PDF/HTML report.
   register("AtriumDiffModel", {scripts: ["history/diff-model.js"], deps: ["AtriumDiff"]});

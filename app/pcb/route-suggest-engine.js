@@ -556,7 +556,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     for (let i = 0; i < pa.length; i++) { let m = Infinity; for (let j = 1; j < pb.length; j++) m = Math.min(m, Math.sqrt(segD2(pa[i], pb[j - 1], pb[j]))); s += m; n++; }
     return n ? s / n < 0.25 : true;
   }
-  const pointSegmentDistanceSquared = globalThis.AtriumGeometry.pointSegmentDistanceSquared;
+  const {pointSegmentDistanceSquared, segmentDistanceSquared} = globalThis.AtriumGeometry;
   const segD2 = (p, a, b) => pointSegmentDistanceSquared(p[0], p[1], a[0], a[1], b[0], b[1]);
   // Why the suggestion looks the way it does: rules first, then the learned habits that applied.
   function explain(a, q, bias, rules, net, cornerRule, widths, layers) {
@@ -641,12 +641,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     }
     return {alt: {kind: "pair", label: "Coupled pair", legs: [{layer: layers[l], width: p.width, points: pathA}, {layer: layers[l], width: p.width, points: pathB, net: p.partner}], vias: [], modify: [], corner}};
   }
-  function segSeg2(a, b, c, d) {
-    const cr = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-    const d1 = cr(c, d, a), d2 = cr(c, d, b), d3 = cr(a, b, c), d4 = cr(a, b, d);
-    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
-    return Math.min(segD2(a, c, d), segD2(b, c, d), segD2(c, a, b), segD2(d, a, b));
-  }
+  const segSeg2 = (a, b, c, d) => segmentDistanceSquared(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]);
 
   // ------------------------------------------------------------------ plans and partial accept
   // Accept points along the suggestion: every bend and via, in route order.

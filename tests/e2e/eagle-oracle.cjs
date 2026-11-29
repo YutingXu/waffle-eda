@@ -11,6 +11,7 @@
 // frame (Y down, angles clockwise-positive), so a point (x, y) is (x, -y).
 const E = require("./census-eagle.cjs");
 const P = require("./pipeline-rows.cjs");
+const {chainOutline} = require("./kicad-oracle.cjs");
 const {kids, kid, rot} = E, n = (v, d = 0) => { const x = E.mm(v); return Number.isFinite(x) ? x : d; };
 const W = p => [p[0], -p[1]];
 const rad = a => a * Math.PI / 180;
@@ -117,23 +118,7 @@ function outline(src) {
   };
   for (const c of src.plain) add(c, W);
   for (const el of src.elements) for (const c of el.pkg?.kids || []) add(c, p => W(E.eaglePlace(el.at, el.r, p)));
-  const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3, rings = [];
-  while (pieces.length) {
-    const ring = pieces.shift().slice();
-    for (let grown = true; grown && !near(ring[0], ring.at(-1));) {
-      grown = false;
-      for (let i = 0; i < pieces.length; i++) {
-        const p = pieces[i];
-        if (near(ring.at(-1), p[0])) ring.push(...p.slice(1));
-        else if (near(ring.at(-1), p.at(-1))) ring.push(...p.slice(0, -1).reverse());
-        else continue;
-        pieces.splice(i, 1); grown = true; break;
-      }
-    }
-    if (near(ring[0], ring.at(-1)) && ring.length > 3) rings.push(ring.slice(0, -1));
-  }
-  const area = r => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
-  return rings.sort((x, y) => area(y) - area(x))[0] || [];
+  return chainOutline(pieces);
 }
 
 // Pours: every signal polygon on a copper layer, and every unnamed copper polygon that is not a cutout.

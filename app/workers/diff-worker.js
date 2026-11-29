@@ -6,7 +6,7 @@
 globalThis.AtriumDiffWorker = (() => {
   let loaded = false;
   function load(drc) {
-    if (!loaded) { importScripts("../core/uuid-v7.js", "../core/model.js", "../schematic/sch-objects.js", "../project/hierarchy.js", "../schematic/multichannel.js", "../library/component-match.js", "../pcb/resolved-geometry-curves.js", "../pcb/board-shape-core.js", "../checks/waivers.js", "../checks/net-intent.js", "../core/signals.js", "../history/diff.js"); loaded = true; }
+    if (!loaded) { importScripts("../core/base64.js", "../core/uuid-v7.js", "../core/model.js", "../schematic/sch-objects.js", "../project/hierarchy.js", "../schematic/multichannel.js", "../library/component-match.js", "../pcb/resolved-geometry-curves.js", "../pcb/board-shape-core.js", "../checks/waivers.js", "../checks/net-intent.js", "../core/signals.js", "../history/diff.js"); loaded = true; }
     if (drc && !globalThis.AtriumRules) {
       try {
         importScripts("../workers/design-query-worker-modules.js");

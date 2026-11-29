@@ -52,11 +52,7 @@ globalThis.AtriumStartPage = (() => {
     try { globalThis.localStorage?.setItem(WELCOME, JSON.stringify({...state, v:1, seen:true})); } catch {}
   }
   function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
-  function button(text, fn, cls, variant = "secondary", size) {
-    const b = AtriumUI.button(el("button", cls, text), variant, size);
-    b.onclick = fn;
-    return b;
-  }
+  function button(text, fn, cls, variant = "secondary", size) { return AtriumUI.nativeButton(text, fn, cls, null, {variant, size}); }
   const svgNS = "http://www.w3.org/2000/svg";
   function svg(tag, attrs) { const n = doc.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; }
   function icon(name) {

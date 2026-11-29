@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // AtriumDrawingViews: geometry and painting for drawing documents (drawing.js). DOM-free:
 // the same code paints a sheet on the editor canvas (sheet millimetres in world space) and
 // into AtriumPDF's recording context for vector PDF, so the screen and the PDF agree.
@@ -585,14 +586,7 @@ globalThis.AtriumDrawingViews = (() => {
     c.save(); c.strokeStyle = env.ink; c.lineWidth = lw(env, LW.medium); c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.stroke(); c.restore();
     caption(c, env, view, b, view.title || "DETAIL " + (view.label || "?") + "  " + ratio(s));
   }
-  function inside(poly2, p) {
-    let hit = false;
-    for (let i = 0, j = poly2.length - 1; i < poly2.length; j = i++) {
-      const a = poly2[i], b = poly2[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) hit = !hit;
-    }
-    return hit;
-  }
+  const inside = (poly2, p) => globalThis.AtriumGeometry.inRing(p, poly2);
   const COPPER = new Set(["Signal", "Plane"]), HATCHED = new Set(["Dielectric", "Coverlay", "Adhesive", "Core", "Prepreg"]);
   // The profile along a section's cutting line: solid board intervals (outline minus cutouts and
   // drilled holes), plated barrels, the components the line crosses with their heights, and the

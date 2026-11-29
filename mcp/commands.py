@@ -36,7 +36,7 @@ for _name, _spec in {
     "teardrops": _mod("pcb/teardrops", "model", "rules", "router"),
     "via-fence": _mod("pcb/via-fence", "geometry", "model", "rules", "router", "stackup", "board-shape", "polygon-pour"),
     "designator-place": _mod("pcb/designator-place", "model", "rules"),
-    "designator-plan": _mod("pcb/designator-plan", "designator-place"),
+    "designator-plan": _mod("pcb/designator-plan", "geometry", "designator-place"),
     "component-swap": _mod("library/component-swap", "model"),
     "diffpair": _mod("pcb/diffpair", "router", "rules"),
     "impedance": _mod("analysis/impedance"),
@@ -45,7 +45,7 @@ for _name, _spec in {
     "route-planner": _mod("pcb/route-planner", "autoplace", "autorouter", "fanout"),
     "plane-planner": _mod("pcb/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
     "dynamic-symbol": _mod("schematic/dynamic-symbol", "model", "library", "footprint-wizard"),
-    "query": _mod("checks/query", "model", "hierarchy", "component-classes"),
+    "query": _mod("checks/query", "geometry", "model", "hierarchy", "component-classes"),
     "legacy-command-contract": _mod("automation/legacy-command-contract", optional=False),
     "commands-headless": _mod("automation/commands-headless", "model", "legacy-command-contract", optional=False),
     "checks": _mod("checks/checks", "model", "waivers"),  # unified checks: check, waive, waivers
@@ -57,7 +57,7 @@ for _name, _spec in {
     "hdi": _mod("pcb/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("editor/support-placement", "model", "connectivity", "pcb-edit"),  # sync-placement
     "revisions": _mod("project/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
-    "diff": _mod("history/diff", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
+    "diff": _mod("history/diff", "base64", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
     "rule-groups": _mod("checks/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("library/related-parts", "model"),  # parity-coming-soon: related components
 }.items():
