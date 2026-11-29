@@ -116,7 +116,7 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
   for(const edit of [d=>d.pcbDrawing.pours[0].polygon=b.id,d=>d.pcbDrawing.pours[0].data=d.pcbDrawing.pours[1].data,
     d=>d.items[0].points[0][0]+=.01]){
     const changed=Atrium.clone(saved);edit(changed);
-    assert.throws(()=>copy(changed),/pcbDrawing|standalone copper/);
+    assert.throws(()=>copy(changed),/pcbDrawing|standalone copper|lock of a source polygon/);
   }
   console.log("PASS byte-identical native copies of saved and older pours; changed artwork, ownership and polygon geometry rejected.");
 }

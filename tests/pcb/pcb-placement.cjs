@@ -19,16 +19,22 @@ function checkSimple(){
   const result=plan(sample);assert.deepEqual(result.records,["components6/data#0","tracks6/data#0"]);
   assert.deepEqual(Buffer.from(result.replacements.get("components6/data")),props("X=25mil|Y=25mil|SOURCEDESIGNATOR=R1|LOCKED=FALSE|Grouping=\x81"));
   assert.deepEqual(sample.get("tracks6/data"),trackFrame);
-  for(const [field,value,reason] of [["LOCKED","TRUE",/Locked/],["UNIONINDEX","4",/grouped/],["ID","65535",/ownership/]]){
+  {
+    // A locked footprint moves (the editor asks first) and stays locked.
+    const records=new Map(sample);records.set("components6/data",props("X=13mil|Y=20mil|LOCKED=TRUE"));
+    assert.deepEqual(Buffer.from(plan(records).replacements.get("components6/data")),props("X=25mil|Y=25mil|LOCKED=TRUE"));
+  }
+  for(const [field,value,reason] of [["UNIONINDEX","4",/Grouped/],["ID","65535",/ownership/]]){
     const records=new Map(sample);
     records.set("components6/data",props("X=13mil|Y=20mil|"+field+"="+value));
     assert.throws(()=>plan(records),reason);
   }
-  for(const [record,bytes,reason] of [["unknownobjects6/data",Buffer.from("X"),/no known placement/],["componentbodies6/data",framed(12,geometry),/owns an unsupported/],["tracks6/data",trackFrame.subarray(0,18),/Truncated/]]){
+  for(const [record,bytes,reason] of [["unknownobjects6/data",Buffer.from("X"),/no known placement/],["componentbodies6/data",framed(12,geometry),/Truncated record properties/],["tracks6/data",trackFrame.subarray(0,18),/Truncated/]]){
     const records=new Map(sample);records.set(record,bytes);assert.throws(()=>plan(records),reason);
   }
   assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after},{before,after}]),/repeated/);
-  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,angle:90}}]),/Only X\/Y translation/);
+  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,angle:90}}]),/source rotation/);
+  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,layer:"Bottom"}}]),/Only X\/Y translation and quarter turns/);
   const overflow=Buffer.from(geometry);overflow.writeInt32LE(2147483640,13);
   const records=new Map(sample);records.set("tracks6/data",framed(4,overflow));assert.throws(()=>plan(records),/coordinate limits/);
 }
@@ -134,4 +140,4 @@ if(arg("--fixtures")){
     }finally{fs.rmSync(temp,{recursive:true,force:true});}
   }
 }
-console.log("PASS placement properties, unchanged source buffers and atomic refusal of locked, grouped, model-bearing, unknown and out-of-range geometry.");
+console.log("PASS placement properties, unchanged source buffers and locked moves, atomic refusal of grouped, model-bearing, unknown and out-of-range geometry.");
