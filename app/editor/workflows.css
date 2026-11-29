@@ -71,13 +71,20 @@
 
 /* Label + control rows: labels share one column so every control starts at the same x
    (checkbox rows, where the input comes first, keep the flex layout). */
-.work-row:has(> span:first-child + :is(select,input:not([type=checkbox]):not([type=radio]),textarea)) {display:grid;grid-template-columns:minmax(96px,max-content) minmax(0,1fr);align-items:baseline;}
+.work-row:has(> span:first-child + :is(select,input:not([type=checkbox]):not([type=radio]),textarea)) {display:grid;grid-template-columns:minmax(96px,max-content) minmax(0,1fr);align-items:center;}
+/* The caption is centred on its field (docs/design-system.md › Field text alignment); beside a textarea or a list box it keeps to the first line. */
+.work-row:has(> span:first-child + :is(textarea,select[multiple],select[size]:not([size="1"]))) {align-items:baseline;}
 .work-dialog .work-list:has(> .work-row > span:first-child + select) {--work-label:8em;}
 .work-row:has(> span:first-child + :is(select,input:not([type=checkbox]):not([type=radio]),textarea)) > span:first-child {min-width:var(--work-label,96px);}
 /* Label/control forms with labels of any length: one grid, so every control in the form
    starts at the same x and has the same width. Labels are display:contents rows. */
-.work-form {display:grid;grid-template-columns:minmax(0,1fr) minmax(11em,14em);align-items:baseline;gap:6px 12px;margin:8px 0}
+.work-form {display:grid;grid-template-columns:minmax(0,1fr) minmax(11em,14em);align-items:center;gap:6px 12px;margin:8px 0}
 .work-form > label {display:contents}
+/* A caption label that precedes its control (label for=…) is a grid item of its own, so it can be aligned. */
+.work-form > label:not(:has(input,select,textarea,button)) {display:block}
+/* Beside a textarea or a list box the caption keeps to the first text line. */
+.work-form :is(textarea,select[multiple],select[size]:not([size="1"])),
+.work-form :has(+ :is(textarea,select[multiple],select[size]:not([size="1"]))) {align-self:baseline}
 .work-form > label > span {color:var(--ink);overflow-wrap:anywhere}
 .work-form > label > :is(select,input) {width:100%}
 .work-form > p {grid-column:1/-1;margin:4px 0}
@@ -89,7 +96,18 @@
 .work-dialog .work-item {display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .work-dialog .work-item > div {flex:1;min-width:90px;overflow-wrap:anywhere}
 .work-dialog .work-item small {margin-top:2px}
-.symbol-previews {display:flex;gap:18px;margin:14px 0 18px}
-.symbol-search {width:100%;margin:2px 0 6px}
+.symbol-styles-dialog {--ui-settings-control-width:200px}
+.symbol-previews {display:flex;gap:var(--s-12);margin:var(--s-12) 0 0}
+.symbol-search {flex:none;inline-size:200px}
+.symbol-mappings {max-block-size:26vh;overflow:auto}
 .work-dialog .work-error {color:var(--error-ink)}
-.symbol-previews canvas {background:var(--sheet);border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--preview-edge)}
+.symbol-previews canvas {inline-size:100px;block-size:44px;background:var(--sheet);border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--preview-edge)}
+.ai-integration-dialog {--ui-dialog-width:min(620px,calc(100vw - 40px))}
+.ai-settings-body {display:grid;grid-template-columns:minmax(0,1fr)}
+.ai-settings-body > .ui-settings-note:first-child {margin-block-end:var(--s-16)}
+.ai-raw-config,.ai-setup {margin-block-start:var(--s-8)}
+.ai-steps {margin:var(--s-6) 0 var(--s-8);padding-inline-start:18px;color:var(--muted);font-size:var(--fs-11);line-height:var(--lh-loose)}
+.ai-code-block {margin:var(--s-6) 0;padding:var(--s-8) var(--s-12);border:1px solid var(--line);border-radius:var(--chrome-control-radius);background:var(--app);color:var(--ink);font:var(--fs-11)/1.45 var(--mono);overflow:auto;max-block-size:160px}
+.ai-code-actions {display:flex;align-items:center;justify-content:flex-end;gap:var(--s-8);margin-block-start:var(--s-6)}
+.ai-code-actions > .ui-status-line {margin-inline-end:auto}
+.ai-assistant-note {margin-block:var(--s-16) 0 0}

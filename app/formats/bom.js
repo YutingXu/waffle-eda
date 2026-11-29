@@ -1011,11 +1011,9 @@ globalThis.AtriumBOM = (() => {
       if (e.button) return;
       e.preventDefault();
       const x0 = e.clientX, w0 = state.panelWidth;
-      panelEdge.setPointerCapture?.(e.pointerId); panelEdge.classList.add("is-dragging");
-      const move = ev => { state.panelWidth = Math.max(PANEL_MIN, Math.min(PANEL_MAX, Math.round(w0 - (ev.clientX - x0)))); panel.style.width = state.panelWidth + "px"; };
-      const up = () => { panelEdge.removeEventListener("pointermove", move); panelEdge.removeEventListener("pointerup", up); panelEdge.removeEventListener("pointercancel", up);
-        panelEdge.classList.remove("is-dragging"); setPanel(true); };
-      panelEdge.addEventListener("pointermove", move); panelEdge.addEventListener("pointerup", up); panelEdge.addEventListener("pointercancel", up);
+      panelEdge.classList.add("is-dragging");
+      globalThis.AtriumPointerDrag.follow(panelEdge, e, {move: ev => { state.panelWidth = Math.max(PANEL_MIN, Math.min(PANEL_MAX, Math.round(w0 - (ev.clientX - x0)))); panel.style.width = state.panelWidth + "px"; },
+        end: () => { panelEdge.classList.remove("is-dragging"); setPanel(true); }});
     };
     panelEdge.onkeydown = e => {
       const d = {ArrowLeft: 16, ArrowRight: -16}[e.key];
@@ -1323,11 +1321,8 @@ globalThis.AtriumBOM = (() => {
       e.preventDefault(); e.stopPropagation();
       const key = grip.dataset.key, c = cols.find(x => x.key === key), x0 = e.clientX, w0 = widthOf(c);
       const col = colgroup.children[cols.indexOf(c) + 1];
-      grip.setPointerCapture?.(e.pointerId);
-      const move = ev => { state.widths[key] = Math.max(36, Math.min(900, Math.round(w0 + ev.clientX - x0))); col.style.width = state.widths[key] + "px";
-        table.style.width = cols.reduce((n, x) => n + widthOf(x), leadW()) + "px"; };
-      const up = () => { grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); paintHead(); paintRows(); remember(); };
-      grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up);
+      globalThis.AtriumPointerDrag.follow(grip, e, {move: ev => { state.widths[key] = Math.max(36, Math.min(900, Math.round(w0 + ev.clientX - x0))); col.style.width = state.widths[key] + "px";
+        table.style.width = cols.reduce((n, x) => n + widthOf(x), leadW()) + "px"; }, end: () => { paintHead(); paintRows(); remember(); }});
     };
     // Reordering: drag a header onto another one (also works in the Columns panel).
     let dragKey = null;

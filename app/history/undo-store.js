@@ -54,18 +54,63 @@ globalThis.AtriumUndoStore = (() => {
   // encoded copper: the shadow keeps their fields by reference ({sh: [key, value, ...]}), which
   // shares the strings with the live region instead of copying them into JSON. A record that keeps
   // an old region counts its data (data) against the budget.
+  // A region the pour engine holds as runs shares its copper (AtriumPCBPours.copperOf: runs shared by
+  // every version of the island) in place of its data text, which is never joined here. The budget
+  // counts the distinct runs every retained record holds (Undo, Redo, alternate branches), each once,
+  // whether or not the live board still holds them (copperHeld; the engine names the runs and their
+  // sizes, copperRunSizes); a record itself counts only its fields.
+  const P = () => G.AtriumPCBPours;
+  // The fields the engine says e's copper holds (heldFields, asked once per object; null for any
+  // other object) read as that copper; every other field as it is.
+  const heldOf = e => P()?.heldFields?.(e) || null;
   function shallowOf(e) {
     const sh = []; let data = 0;
-    for (const k of Object.keys(e)) { const x = e[k]; if (skip(x)) continue; sh.push(k, x); if (typeof x === "string") data += x.length; }
+    const h = heldOf(e), c = h && P().copperOf(e);
+    for (const k of Object.keys(e)) { const x = h?.[k] ? c : e[k]; if (skip(x)) continue; sh.push(k, x); if (typeof x === "string") data += x.length; }
     return {sh, bytes: 16 + sh.length * 8, data};
   }
   function sameShallow(e, v) {
     const sh = v.sh; let i = 0;
-    for (const k of Object.keys(e)) { const x = e[k]; if (skip(x)) continue; if (sh[i] !== k || sh[i + 1] !== x) return false; i += 2; }
+    const h = heldOf(e), c = h && P().copperOf(e);
+    for (const k of Object.keys(e)) { const x = h?.[k] ? c : e[k]; if (skip(x)) continue; if (sh[i] !== k || sh[i + 1] !== x) return false; i += 2; }
     return i === sh.length;
   }
-  const fromShallow = v => { const o = {}; for (let i = 0; i < v.sh.length; i += 2) o[v.sh[i]] = v.sh[i + 1]; return o; };
+  const copperIn = v => { if (!v?.sh) return null; for (let i = 1; i < v.sh.length; i += 2) if (P()?.isCopper?.(v.sh[i])) return v.sh[i]; return null; };
+  // A field back on an object: a shared copper through the pour engine (the region holds it again).
+  const setField = (o, k, x) => { if (P()?.isCopper?.(x)) P().withCopper(o, x, k); else o[k] = x; };
+  const fromShallow = v => { const o = {}; for (let i = 0; i < v.sh.length; i += 2) setField(o, v.sh[i], v.sh[i + 1]); return o; };
   const held = v => v && v.sh ? 64 + v.data : size(v);
+  // The coppers a record holds (its before and after values, or the elements it removes and inserts).
+  const recordCoppers = new WeakMap();
+  function coppersOf(r) {
+    let l = recordCoppers.get(r);
+    if (l) return l;
+    l = [];
+    if (r.t === "e") { const {before, after} = valuesOf(r); for (const v of [before, after]) { const c = copperIn(v); if (c) l.push(c); } }
+    else if (r.t === "s") for (const ops of [r.removed, r.inserted]) for (const op of ops) { const c = copperIn(op[2]); if (c) l.push(c); }
+    recordCoppers.set(r, l);
+    return l;
+  }
+  // The copper the retained records hold: {bytes, drop(recs)}, bytes the size of the distinct runs of
+  // every record of the log, the Redo states and the alternate branches; drop(recs) takes records that
+  // are no longer retained out (each run counted while any record left holds it).
+  function copperHeld() {
+    const E = P(), refs = new Map();
+    let bytes = 0;
+    const each = (recs, d) => {
+      if (!E?.copperRunSizes) return;
+      for (const r of recs || []) for (const c of coppersOf(r)) E.copperRunSizes(c, (run, n) => {
+        const k = (refs.get(run) || 0) + d;
+        if (k > 0) refs.set(run, k); else refs.delete(run);
+        if (d > 0 && k === 1) bytes += n; else if (d < 0 && k === 0) bytes -= n;
+      });
+    };
+    each(log, 1);
+    if (F) for (const f of F) each(f.recs, 1);
+    for (const br of branches) each(branchRecs(br), 1);
+    return {get bytes() { return bytes; }, drop: recs => each(recs, -1)};
+  }
+  const branchRecs = br => [...(br.ancestry || []), ...br.trees.flatMap(t => t.recs || [])];
   const budget = () => Math.max(4, +(G.AtriumPref?.get?.("history.undoBudgetMB", 64)) || 64) * 1048576;
   const listeners = new Set(), libraryListeners = new Set(), authoredListeners = new Set();
   const emit = () => { for (const f of listeners) try { f(); } catch (e) { G.console?.error?.(e); } };
@@ -723,15 +768,18 @@ globalThis.AtriumUndoStore = (() => {
     let w = 48;
     if (r.t === "e"){
       const {before,after}=valuesOf(r);
-      w+= r.cellOffset!==undefined ? 160+144*cellHeight(after.cells)+8*CELL_CHUNK : held(before)+held(after);
+      const cb = copperIn(before), ca = copperIn(after);
+      w+= r.cellOffset!==undefined ? 160+144*cellHeight(after.cells)+8*CELL_CHUNK :
+        cb || ca ? 128 + before.data + after.data : held(before)+held(after);
       w+=r.tableEdit?size(r.tableEdit.before)+size(r.tableEdit.after):0;
       const stretch = wireEdits.get(r);
       if (stretch) w += stretchSize(stretch[0]) + stretchSize(stretch[1]);
     }
     else if (r.t === "k") w += size(r.before) + size(r.after);
     else if (r.t === "s") {
-      for (const op of r.removed) w += 24 + held(op[2]) + stretchSize(wireSplices.get(op));
-      for (const op of r.inserted) w += 24 + held(op[2]) + stretchSize(wireSplices.get(op));
+      // A refill splices the new version of an island in for the old: its fields count here, its copper
+      // with every other record's (copperHeld).
+      for (const op of [...r.removed, ...r.inserted]) w += 24 + held(op[2]) + stretchSize(wireSplices.get(op));
     }
     else w += r.before.bytes;
     return r.w = w;
@@ -765,14 +813,15 @@ globalThis.AtriumUndoStore = (() => {
   function patch(o, text) {
     const v = typeof text === "string" ? JSON.parse(text) : text.table ? tableObject(text) : fromShallow(text);
     if (Array.isArray(o)) { o.length = v.length; for (let i = 0; i < v.length; i++) o[i] = v[i]; return; }
-    const keys = Object.keys(v);
+    const h = text.sh ? heldOf(v) : null, c = h && P().copperOf(v);
+    const keys = Object.keys(v), put = k => text.sh ? setField(o, k, h?.[k] ? c : v[k]) : o[k] = v[k];
     for (const k of Object.keys(o)) if (!(k in v)) delete o[k];
-    for (const k of keys) o[k] = v[k];
+    for (const k of keys) put(k);
     if(text.table)liveTables.set(o,{state:o.widget.state,value:text});else liveTables.delete(o);
     const now = Object.keys(o);
     if (now.length === keys.length && now.every((k, i) => k === keys[i])) return;
     for (const k of now) delete o[k];
-    for (const k of keys) o[k] = v[k];
+    for (const k of keys) put(k);
   }
   // Restores a container's key order (and the shadow's, which mirrors it).
   function orderKeys(n, ks) {
@@ -1003,15 +1052,47 @@ globalThis.AtriumUndoStore = (() => {
     if (dirty || scope || !root || root.ref !== project) return null;
     const cursor = cursorAt(end());
     if (!since || cursorAt(since.pos) !== since) return {cursor, updates: null};
-    const records = new Map();
+    const records = new Map(), moves = new Map();
     for (let at = since.pos - base; at < log.length; at++) {
       const r = log[at];
-      // Order, membership, project metadata, library geometry and derived pours
-      // all need the full collaboration comparison. Nothing outside items is skipped.
-      if (r.t !== "e" || r.node.path !== "items" || !r.node.doc) return {cursor, updates: null};
+      // Project metadata, the document list, library geometry and derived pours need the full
+      // collaboration comparison. Items changed in place and items added to, removed from or
+      // moved within a document's list (the identity splices `s`) are reported as they are.
+      if (r.t !== "e" && r.t !== "s" || r.node.path !== "items" || !r.node.doc) return {cursor, updates: null};
+      if (r.t === "s") {
+        const doc = r.node.doc.ref;
+        let m = moves.get(doc);
+        if (!m) moves.set(doc, m = new Map());
+        // Per item: present at the cursor, present now, and its value when it first left.
+        for (const [, ref, val] of r.removed) {
+          const s = m.get(ref);
+          if (s) s.now = false; else m.set(ref, {was: true, now: false, val});
+        }
+        for (const [, ref] of r.inserted) {
+          const s = m.get(ref);
+          if (s) s.now = true; else m.set(ref, {was: false, now: true});
+        }
+        continue;
+      }
       const previous = records.get(r.ref), {before,after}=valuesOf(r);
       if (previous) { previous.after = after; previous.record = null; }
       else records.set(r.ref, {doc:r.node.doc.ref.id,before,after,record:r});
+    }
+    const structure = [];
+    for (const [doc, m] of moves) {
+      const added = [], removed = [];
+      for (const [ref, s] of m) {
+        records.delete(ref);   // its value is read from the live item
+        if (!isObj(ref) || typeof ref.id !== "string") return {cursor, updates: null};
+        if (s.was) {
+          // The id it had at the cursor: an item whose id changed is compared as a whole project.
+          const id = typeof s.val === "string" ? s.val.includes('"id":' + JSON.stringify(ref.id)) && ref.id : s.val?.table ? s.val.id : null;
+          if (id !== ref.id) return {cursor, updates: null};
+          if (!s.now) removed.push(id);
+        }
+        if (s.now) added.push(ref);
+      }
+      if (added.length || removed.length) structure.push({doc: doc.id, items: doc.items, added, removed});
     }
     const updates = [];
     for (const r of records.values()) {
@@ -1027,7 +1108,7 @@ globalThis.AtriumUndoStore = (() => {
       if (before.id !== after.id) return {cursor, updates: null};
       updates.push({doc: r.doc, before, after});
     }
-    return {cursor, updates};
+    return {cursor, updates, structure};
   }
   // Qualify journaled edits without recording the project. A comparator sees the
   // saved value before each update and the current item. Any splice is uncertain.
@@ -1244,25 +1325,29 @@ globalThis.AtriumUndoStore = (() => {
     return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? nodeHash(root) : null};
   }
   const recsBytes = recs => recs.reduce((a, r) => a + weigh(r), 0);
-  function bytes() {
+  // Records' own bytes (copper apart).
+  function recordBytes() {
     let b = shadowBytes + logBytes;
     if (F) for (const f of F) if (f.recs) b += f.bytes ??= recsBytes(f.recs);
     for (const br of branches) b += br.bytes;
     return b;
   }
+  const bytes = () => recordBytes() + copperHeld().bytes;
   function trim(history) {
     while (history.length > MAX_STEPS) history.shift();
-    const max = budget();
-    while (bytes() > max && branches.length) branches.shift();
-    while (bytes() > max && history.length > 1) { history.shift(); dropBefore(history[0].pos); }
-    dropBefore(history.length ? history[0].pos : end());
+    const max = budget(), copper = copperHeld(), over = () => recordBytes() + copper.bytes > max;
+    while (over() && branches.length) copper.drop(branchRecs(branches.shift()));
+    while (over() && history.length > 1) { history.shift(); dropBefore(history[0].pos, copper); }
+    dropBefore(history.length ? history[0].pos : end(), copper);
   }
-  function dropBefore(pos) {
+  // copper (optional): a copperHeld() account the dropped records leave.
+  function dropBefore(pos, copper) {
     if (!(pos > base)) return;
     const k = Math.min(log.length, pos - base);
     for (let i = 0; i < k; i++) logBytes -= weigh(log[i]);
+    copper?.drop(log.slice(0, k));
     log.splice(0, k); base += k;
-    for (let i = branches.length - 1; i >= 0; i--) if (branches[i].anchor < base) branches.splice(i, 1);
+    for (let i = branches.length - 1; i >= 0; i--) if (branches[i].anchor < base) copper?.drop(branchRecs(branches.splice(i, 1)[0]));
   }
   // Redo states an edit is about to discard become an alternate branch (oldest first, tip last).
   function fork(future, keep) {

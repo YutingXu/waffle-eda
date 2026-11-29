@@ -775,15 +775,13 @@ globalThis.AtriumPaletteView = (() => {
     grip.addEventListener("pointerdown", e => {
       if (e.pointerType !== "touch") return;
       swipe = {id: e.pointerId, x: e.clientX, y: e.clientY};
-      try {grip.setPointerCapture(e.pointerId);} catch {}
+      globalThis.AtriumPointerDrag.follow(grip, e, {end: ev => {
+        const s = swipe; swipe = null;
+        if (ev?.type !== "pointerup" || ev.pointerId !== s?.id) return;
+        const dx = Math.abs(ev.clientX - s.x), dy = ev.clientY - s.y;
+        if (dy >= 64 && dy > dx * 1.5) callbacks.close();
+      }});
     });
-    grip.addEventListener("pointerup", e => {
-      if (e.pointerId !== swipe?.id) return;
-      const dx = Math.abs(e.clientX - swipe.x), dy = e.clientY - swipe.y;
-      swipe = null;
-      if (dy >= 64 && dy > dx * 1.5) callbacks.close();
-    });
-    for (const type of ["pointercancel", "lostpointercapture"]) grip.addEventListener(type, () => {swipe = null;});
     function refreshEquationInk() {
       for (const canvas of screen.querySelectorAll(".nav-palette-detail-equation canvas")) {
         const ctx = canvas.getContext("2d");
@@ -816,5 +814,6 @@ globalThis.AtriumPaletteView = (() => {
     }
     return {open, close, results, select, options, actions, actionsKey, present, back: leave};
   }
-  return Object.freeze({create, resultTitle});
+  // actionIcons: the palette's icon per action, which the Active Bar reuses for command faces (bars.js).
+  return Object.freeze({create, resultTitle, actionIcons:Object.freeze({...ACTION_ICONS})});
 })();

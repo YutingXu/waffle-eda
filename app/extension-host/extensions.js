@@ -1669,6 +1669,7 @@ globalThis.AtriumExtensions = (() => {
         if (!band) { band = svgEl("rect", {y: T, height: H - T - B, class: "ext-plot-band"}); svg.append(band); }
         const a = sx(start.x), b = sx(toX(ev)); band.setAttribute("x", Math.min(a, b)); band.setAttribute("width", Math.abs(b - a));
       });
+      for (const type of ["pointercancel", "lostpointercapture"]) svg.addEventListener(type, () => { start = null; band?.remove(); band = null; });
       svg.addEventListener("pointerup", ev => {
         if (!start) return;
         const s = start; start = null; band?.remove(); band = null;
@@ -1873,8 +1874,8 @@ globalThis.AtriumExtensions = (() => {
         let b;
         if (menu === "activeBar") {
           b = button(null, () => run(item.command), "tool ext-tool");
-          if (item.icon && /^[a-z-]+$/.test(item.icon)) b.append(iconNode(item.icon)); else b.append(el("span", title.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase(), "ext-tool-label"));
-          b.title = title; b.setAttribute("aria-label", title);
+          if (item.icon && /^[a-z-]+$/.test(item.icon)) b.append(iconNode(item.icon)); else b.append(el("span", title, "tool-text")); // the Active Bar's text face (nav.css)
+          b.title = title; b.setAttribute("aria-label", title); b.dataset.command = item.command; // an Active Bar item (bars.js)
         } else {
           b = button(title, () => { closeMenus(); run(item.command); }, "ext-menuitem");
           b.setAttribute("role", "menuitem");

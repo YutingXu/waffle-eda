@@ -21,7 +21,7 @@ globalThis.AtriumLazy = (() => {
   const MODULES = {
     AtriumTouchPrecision: {scripts: ["editor/touch-precision.js"], css: ["editor/touch-precision.css"]},
     // The option list every single-line <select> opens (ui/dialog.js routes presses and keys here).
-    AtriumSelectPopup: {scripts: ["ui/select-popup.js"]},
+    AtriumSelectPopup: {scripts: ["ui/select-popup.js"], deps: ["AtriumLayer"]},
     AtriumWholePixels: {scripts: ["ui/whole-pixels.js"]},
     // The UI library builders (docs/ui-library.md) and its living gallery (index.html#ui-gallery).
     AtriumUIKit: {scripts:["ui/kit.js"]},
@@ -39,7 +39,8 @@ globalThis.AtriumLazy = (() => {
     AtriumRichTextEditor: {scripts:["notebook/rich-text-editor.js"],css:["notebook/rich-text-editor.css"],deps:["AtriumLayer","AtriumRichText"]},
     AtriumWireEdit: {scripts: ["schematic/wire-edit.js"]}, AtriumSchCurves: {scripts: ["schematic/sch-curves.js"]},
     AtriumCanvasInput: {scripts: ["canvas/canvas-input.js"], deps:["AtriumWireEdit"]},
-    AtriumActiveBarMenu: {scripts: ["editor/active-bar-menu.js"]},
+    AtriumActiveBarMenu: {scripts: ["editor/active-bar-menu.js", "editor/bars.js"]},
+    AtriumToolbarsPage: {scripts: ["editor/toolbars-page.js"], deps: ["AtriumUIKit", "AtriumActiveBarMenu"]},
     AtriumNavigator: {scripts: ["editor/navigator.js"]},
     AtriumProjectTree: {scripts: ["project/project-tree.js"], deps:["AtriumSpatialMotion"]},
     AtriumProjectConnections: {scripts: ["project/project-connections.js"], css: ["project/project-connections.css"]},
@@ -372,6 +373,7 @@ globalThis.AtriumLazy = (() => {
   let registeringBuiltins = true;
   const on = (names, ...actions) => { builtinEntries.add(names); for (const a of actions) ACTIONS[a] = names; };
   on(["AtriumAbout"], "about", "licenses");
+  on(["AtriumActiveBarMenu"], "customise-active-bar");
   on(["AtriumCrossProbe"], "cross-probe", "cross-select", "context-menu");
   on(["AtriumNetsPanel"], "net-colours", "nets-panel");
   on({schematic:["AtriumWireEdit"]}, "junction", "split-wire");
@@ -882,6 +884,22 @@ globalThis.AtriumLazy = (() => {
     AtriumRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"], ["rooms-lock", "Lock or unlock rooms", null],
       ["rooms-show", "Show rooms", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"])
   };
+  // Keys of focused lists in lazy modules (registerCommand `focus`): [id, title, category, keys, focus, extra].
+  // The list runs them through AtriumKeymap.focusBinding, so they need no module code and are
+  // registered whether or not the module has loaded. Library: library-ui.js and library-workspace.js;
+  // views and slides: project/views-panel.js.
+  /** @type {[string, string, string, string[], string, {repeatable?: boolean}?][]} */
+  const LIST_COMMANDS = [["library-edit-symbol", "Library: edit symbol", "Edit", ["E"], "library"],
+    ["library-edit-footprint", "Library: edit footprint", "Edit", ["Shift+E"], "library"],
+    ["library-duplicate", "Library: duplicate component", "Edit", ["Mod+D"], "library"],
+    ["library-delete", "Library: delete component", "Edit", ["Backspace", "Delete"], "library"],
+    ["views-rename", "Saved views: rename view", "View", ["F2"], "views"],
+    ["views-copy-link", "Saved views: copy link", "View", ["Mod+C"], "views"],
+    ["views-remove", "Saved views: remove views", "View", ["Backspace", "Delete"], "views"],
+    ["slides-move-earlier", "Slides: move slide earlier", "View", ["Alt+Left"], "slides", {repeatable: true}],
+    ["slides-move-later", "Slides: move slide later", "View", ["Alt+Right"], "slides", {repeatable: true}],
+    ["slides-remove", "Slides: remove slide", "View", ["Backspace", "Delete"], "slides"],
+    ["slides-present", "Slides: present from this slide", "View", ["F5", "Mod+Enter"], "slides"]];
   // Menu items a lazy module adds when it loads (rooms.js install): [menu, action, label, options].
   const MENUS = {
     AtriumCollabPresence: [["project", "collab-status", "Collaboration…", {after: "review-changes", separator: true}],
@@ -911,6 +929,9 @@ globalThis.AtriumLazy = (() => {
       for (const [id, action, title, category, key, when] of list) {
         try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
       }
+    }
+    for (const [id, title, category, keys, focus, extra] of LIST_COMMANDS) {
+      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action: id, focus, ...extra, defaultKeys: keys}); } catch { /* built in */ }
     }
     const N = globalThis.AtriumNavCommon;
     for (const [name, list] of Object.entries(MENUS)) if (globalThis[name] == null) for (const [menu, action, label, o] of list) N?.menuItem?.(menu, action, label, o);
@@ -994,10 +1015,20 @@ globalThis.AtriumLazy = (() => {
       !(input.closest(".prf-stepper") && input.value.trim() && Number.isFinite(Number(input.value)))){e.preventDefault();e.stopImmediatePropagation();commit=true;submit=true;}};
     input.addEventListener("input",hold,true);input.addEventListener("change",hold,true);input.addEventListener("keydown",key,true);
     const cleanup=()=>{input.removeEventListener("input",hold,true);input.removeEventListener("change",hold,true);input.removeEventListener("keydown",key,true);delete input.waffleNumericWaiting;};
-    need("AtriumNumericFields").then(module=>{
+    const ready=need("AtriumNumericFields").then(module=>{
       cleanup();const control=module.attach(input);
-      if(edited){control.changed();if(commit)control.commit().then(ok=>{if(ok && submit && input.isConnected)input.form?.requestSubmit?.();});}
-    },()=>{cleanup();input.type=input.waffleNumericType;});
+      if(edited){control.changed();if(commit)return control.commit().then(ok=>{if(ok && submit && input.isConnected)input.form?.requestSubmit?.();return ok;});}
+      return true;
+    },()=>{cleanup();input.type=input.waffleNumericType;return true;}).catch(()=>false);
+    numericLoads.add(ready);ready.then(()=>numericLoads.delete(ready));
+  }
+  // Waits for every numeric draft to commit, including one typed while numeric-fields.js was still loading.
+  // Resolves false when a commit was rejected, so the caller keeps the field and its message for correction.
+  const numericLoads=new Set();
+  function finishNumericEdits(host=globalThis.AtriumNavHost) {
+    const finish=()=>globalThis.AtriumNumericFields?.finishEdits?.(host);
+    if(!numericLoads.size)return finish();
+    return Promise.all([...numericLoads]).then(async loaded=>{const ok=await finish();return loaded.every(Boolean) && ok!==false;});
   }
   function watchNumericInputs() {
     doc().addEventListener("focusin",numericFocus,true);
@@ -1131,6 +1162,6 @@ globalThis.AtriumLazy = (() => {
     };
     if (doc().readyState === "loading") doc().addEventListener("DOMContentLoaded", start, {once: true}); else setTimeout(start, 0);
   }
-  return Object.freeze({need, numericField, numericText, numericPresentation: () => sheet("editor/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.AtriumRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({need, numericField, numericText, finishNumericEdits, numericPresentation: () => sheet("editor/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.AtriumRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

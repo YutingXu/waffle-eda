@@ -36,10 +36,10 @@ globalThis.AtriumTableEditor=(()=>{
       });parent.append(b);return b;
     }
     const select=(parent,label,values,fn)=>{
-      const l=el("label",label+" "),field=el("select");field.setAttribute("aria-label",label);field.className="ui-field";l.className="table-field";
+      const l=el("label"),field=el("select");l.append(el("span",label));field.setAttribute("aria-label",label);field.className="ui-field";l.className="table-field";
       for(const [val,name] of values)field.add(new Option(name,val));field.onchange=()=>{try{fn(field.value);}catch(e){feedback(e.message);}};l.append(field);parent.append(l);return field;
     };
-    const input=(parent,label,value,type,fn)=>{const l=el("label",label+" "),f=el("input");f.type=type;l.className="table-field";if(type!=="color")f.className="ui-field";f.value=value;f.setAttribute("aria-label",label);f.onchange=()=>{try{fn(f.value);}catch(e){feedback(e.message);}};l.append(f);parent.append(l);return f;};
+    const input=(parent,label,value,type,fn)=>{const l=el("label"),f=el("input");l.append(el("span",label));f.type=type;l.className="table-field";if(type!=="color")f.className="ui-field";f.value=value;f.setAttribute("aria-label",label);f.onchange=()=>{try{fn(f.value);}catch(e){feedback(e.message);}};l.append(f);parent.append(l);return f;};
     function apply(label,next,{materialize=false}={}) {
       if(!live())throw Error("This table is unavailable for editing.");
       const item=get(),previous=item.widget.state;
@@ -151,9 +151,9 @@ globalThis.AtriumTableEditor=(()=>{
         const col=state.columns[c],h=el("div",col.title||T.letters(c));h.className="table-col";h.setAttribute("role","columnheader");
         h.style.cssText="left:"+l.x[c]*px+"px;top:"+headerTop+"px;width:"+(l.x[c+1]-l.x[c])*px+"px;height:"+head+"px";
         const grip=el("span");grip.className="table-resize";grip.title="Resize "+col.title;grip.onpointerdown=e=>{
-          e.preventDefault();const start=e.clientX,initial=l.x[c+1]-l.x[c];grip.setPointerCapture(e.pointerId);
-          grip.onpointerup=end=>{const size=Math.round(Math.max(4,Math.min(150,initial+(end.clientX-start)/px))*1e6);
-            apply("Resize table column",{...state,columns:state.columns.map(v=>v.id===col.id?{...v,widthNm:size}:v)});};
+          e.preventDefault();const start=e.clientX,initial=l.x[c+1]-l.x[c];
+          globalThis.AtriumPointerDrag.follow(grip,e,{end:end=>{if(end?.type!=="pointerup"||!grip.isConnected)return;const size=Math.round(Math.max(4,Math.min(150,initial+(end.clientX-start)/px))*1e6);
+            apply("Resize table column",{...state,columns:state.columns.map(v=>v.id===col.id?{...v,widthNm:size}:v)});}});
         };h.append(grip);headings.append(h);
       }
       const touched=new Set();
@@ -288,7 +288,7 @@ globalThis.AtriumTableEditor=(()=>{
       try{e.preventDefault();commitValue();viewport.focus();move(e.key==="Enter"?(e.shiftKey?-1:1):0,e.key==="Tab"?(e.shiftKey?-1:1):0);}catch(error){feedback(error.message);}
     };
     button(header,"Done",()=>dialog.close());const kind=select(toolbar,"Cell type",["Value","Formula","Rich text","Design field","Math","Link"].map(x=>[x,x]),()=>{formula.focus();});
-    toolbar.className="table-tools ui-toolbar";toolbar.setAttribute("role","toolbar");toolbar.setAttribute("aria-label","Table cell");
+    toolbar.className="table-tools ui-toolbar";toolbar.dataset.wrap="";toolbar.setAttribute("role","toolbar");toolbar.setAttribute("aria-label","Table cell");
     const sep=()=>{const s=el("span");s.className="ui-toolbar-sep";toolbar.append(s);};
     sep();button(toolbar,"Edit cell",()=>editValue());button(toolbar,"Apply",commitValue);sep();button(toolbar,"Bold",()=>style({bold:!T.get(state,selected.rowId,selected.columnId)?.style?.bold}));
     select(toolbar,"Align",[["left","Left"],["center","Centre"],["right","Right"]],align=>style({align}));button(toolbar,"Merge",()=>{
@@ -447,9 +447,18 @@ globalThis.AtriumTableEditor=(()=>{
     const offPower=G.AtriumPower?.onChange(s=>{if(s.visible)queueQuery();});
     const offQueries=G.AtriumPrefs.on("butter.query",()=>{latestQuery=undefined;queueQuery();});
     dialog.addEventListener("close",()=>{disposed=true;queryEpoch++;gesture.abort();queryJob?.cancel();cancelAnimationFrame(frame);offChange?.();offDoc?.();offProj?.();offFlag();offPower?.();offQueries();if(active===dialog)active=null;dialog.remove();},{once:true});
+    // A typed entry not yet applied to its cell (the project switch asks about it: leave-project.js).
+    dialog.unapplied=()=>{
+      if(disposed||!dialog.open||!editing||!visibleRows.length)return null;
+      try{const prior=T.get(state,editing.rowId,editing.columnId)?.content;
+        return kind.value!==cellType(prior)||formula.value!==entryText(prior)?editing.rowId+"\u0000"+editing.columnId+"\u0000"+kind.value+"\u0000"+formula.value:null;}
+      catch{return null;}
+    };
     G.AtriumUI.adoptDialog(dialog,{title:header.querySelector("h2"),defaultAction:false});
     active=dialog;dialog.showModal();refresh();viewport.focus();return true;
   }
+  const LP=G.AtriumLeaveProject;
+  LP?.draft("table-editor",LP.order.notebook,{state:()=>active?.unapplied?.()??null,message:"Discard the table entry you have not applied?",discard:()=>active?.close()});
   return Object.freeze({open});
 })();
 if(typeof module!=="undefined")module.exports=globalThis.AtriumTableEditor;

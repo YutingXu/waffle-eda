@@ -4,11 +4,11 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const {pathToFileURL} = require("node:url");
-const {fields, textBaselines} = require("../support/dialog-geometry.cjs");
+const {fields, measureFieldText, fieldTextResults, failures} = require("../support/dialog-geometry.cjs");
 
 const providers = ["AtriumCanvasGPUPref", "AtriumExtensionDev", "AtriumCollabPresence", "AtriumCamera", "AtriumChecks",
   "AtriumExternalTools", "AtriumInsightsUI", "AtriumRouteSuggest", "AtriumClipHistory", "AtriumHistoryPanel", "AtriumThemePicker"];
-const routes = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard",
+const routes = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard", "toolbars",
   "extensions", "library", "collaboration", "labs"];
 const legacySections = {search:"keyboard", "route-suggestions":"routing", clipboard:"general", history:"general",
   energy:"display", "external-tools":"extensions", "extension-dev":"extensions"};
@@ -66,16 +66,17 @@ async function measureUnits(pane) {
 }
 
 function checkUnits(rows, profile) {
+  const coarse = profile.startsWith("touch") || profile === "narrow translated unit";
   for (const row of rows) {
     assert.ok(row.visible && row.valueFits && row.linksUnit, `${profile} ${JSON.stringify(row)}`);
-    closeEnough(row.width,132,row.id + " stepper");
+    closeEnough(row.width,coarse ? 172 : 132,row.id + " stepper");
     assert.equal(row.fontSize,13,row.id + " readable system text size");
     closeEnough(row.inset,8,row.id + " value inset");
     if (row.lines === 1) {
       closeEnough(row.numberToUnit,6,row.id + " number to unit");
       closeEnough(row.unitToDecrement,8,row.id + " unit to decrement");
     }
-    for (const width of row.buttons) closeEnough(width,24,row.id + " step target");
+    for (const width of row.buttons) closeEnough(width,coarse ? 44 : 24,row.id + " step target");
   }
 }
 
@@ -121,7 +122,7 @@ async function checkGeneralRows(page, pane) {
   }
   const session = await page.context().newCDPSession(page);
   try {
-    const samples = await textBaselines(page,session,pane);
+    const samples = await measureFieldText(page,session,pane);
     // Controls centre on their row (beta feedback), so only the stepper's own value and unit share a baseline.
     const row = samples.find(sample => sample.control === "prf-general-autosaveMinutes");
     assert.equal(row?.mode,"centred");
@@ -171,6 +172,19 @@ async function checkPageLayout(pane, title, narrow) {
     return out;
   }, narrow);
   assert.deepEqual(problems, [], title + " layout");
+}
+
+// A caption with no help line shares the row with its control and is centred on it by its cap height
+// (docs/design-system.md › Field text alignment); a unit shares its value's baseline. Rows with help centre
+// the control on the whole row instead.
+async function checkCaptions(page, pane, title) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const rows = await measureFieldText(page, session, pane);
+    const problems = failures(fieldTextResults(rows)).filter(metric => /^caption |^field unit|^field centred/.test(metric.kind));
+    assert.deepEqual(problems.map(({kind,label,actual}) => `${kind} ${label} ${actual}`), [], title + " captions");
+    return rows.filter(row => row.mode === "inline" || row.mode === "compound").length;
+  } finally { await session.detach(); }
 }
 
 async function checkExternalToolsFirstOpen(browser) {
@@ -307,6 +321,7 @@ module.exports = async function preferencesLayout(browser) {
       const touch = name === "touch";
       const show = title => touch ? picker.selectOption({label:title}) : nav.getByRole("button", {name:title,exact:true}).click();
       const pane = dialog.locator(".prf-page"), units = new Map();
+      let captionRows = 0;
       for (const {id,title} of catalog) {
         await show(title);
         await dialog.locator(`.prf-page[data-shown="${id}"]`).waitFor();
@@ -316,6 +331,7 @@ module.exports = async function preferencesLayout(browser) {
         assert.doesNotMatch(await pane.innerText(), /This page failed to load/, title);
         assert.ok(await pane.evaluate(el => el.clientWidth >= el.scrollWidth - 1), `${title} fits ${name}`);
         await checkPageLayout(pane, `${name} ${title}`, touch);
+        captionRows += await checkCaptions(page, pane, `${name} ${title}`);
         if (evidence) {
           if (id === "appearance") await page.waitForFunction(() => {
             const thumbnails = [...document.querySelectorAll(".prf-page .thg-grid img")];
@@ -402,7 +418,7 @@ module.exports = async function preferencesLayout(browser) {
       if (!touch) {
         for (const [key,value] of Object.entries({width:960,height:640,sidebar:220,body:600,select:240,rightEdge:0,switchEdge:0})) closeEnough(geometry[key],value,key);
       }
-      for (const [key,value] of Object.entries({afterTitle:24,titleSize:22,afterSection:32,beforeRow:8,rowGap:0,stepper:132,
+      for (const [key,value] of Object.entries({afterTitle:24,titleSize:22,afterSection:32,beforeRow:8,rowGap:0,stepper:touch ? 172 : 132,
         fieldHeight:28,fieldInset:8,helpX:0,helpLine:14,switchWidth:34,switchHeight:20})) closeEnough(geometry[key],value,key);
       if (!touch) {
         await checkGeneralRows(page,pane);
@@ -503,10 +519,22 @@ module.exports = async function preferencesLayout(browser) {
       await search.fill("learn my routing habits");
       await dialog.locator("#prf-routing-habits").waitFor();
       assert.equal(await pane.getAttribute("data-shown"), "routing");
+      assert.equal(await dialog.locator(".prf-search-box .ui-search-count").textContent(), "1");
       await search.fill("open sheet to-do");
       await dialog.getByRole("switch", {name:"Open sheet to-do",exact:true}).waitFor();
       assert.equal(await pane.getAttribute("data-shown"), "insights");
+      await search.fill("zzz-no-such-pref");
+      assert.equal(await dialog.locator(".prf-search-box .ui-search-count").textContent(), "0");
+      await pane.locator(".ui-empty").waitFor();
       await search.fill("");
+      assert.equal(await dialog.locator(".prf-search-box .ui-search-count").textContent(), "");
+      assert.equal(await dialog.locator("input.ui-switch.ui-checkbox").count(), 0, "switches do not keep legacy checkbox class");
+      await show("General");
+      await dialog.getByRole("button", {name:"Reset all settings…",exact:true}).click();
+      const resetAllDialog = page.getByRole("dialog", {name:"Reset all settings?",exact:true});
+      await resetAllDialog.waitFor();
+      await resetAllDialog.getByRole("button", {name:"Cancel",exact:true}).click();
+      await resetAllDialog.waitFor({state:"hidden"});
       const close = dialog.getByRole("button", {name:"Close Preferences",exact:true});
       if (touch) await close.tap(); else await close.click();
       await dialog.waitFor({state:"hidden"});
@@ -563,7 +591,8 @@ module.exports = async function preferencesLayout(browser) {
         assert.equal(await page.locator("dialog[open]").count(), 0);
       }
       assert.deepEqual(errors, [], name);
-      console.log(`PASS ${name} modeless Preferences: all ${routes.length} pages, aligned fields, real steppers and focused close`);
+      assert.ok(name === "touch" || captionRows > 0, "Preferences has same-row captions to measure (the narrow touch form stacks them)");
+      console.log(`PASS ${name} modeless Preferences: all ${routes.length} pages, aligned fields, ${captionRows} centred same-row captions, real steppers and focused close`);
     } finally { await page.close(); }
   }
 };

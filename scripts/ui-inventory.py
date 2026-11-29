@@ -33,6 +33,7 @@ FAMILIES = [
      r"(?:icon-button|tool|[a-z0-9]+-(?:icon-btn|tool|icon-button))"),
     ("close", "Close buttons", "`.ui-close`, `AtriumUIKit.closeButton`", r"ui-close|closeButton\(", r"[a-z0-9-]+-close"),
     ("field", "Text and number fields with units", "`.ui-field`, `.ui-field-measure`, `.ui-field-unit`", r"ui-field", r"[a-z0-9]+-(?:input|field|unit)"),
+    ("stepper", "Steppers", "`.ui-stepper`, `.ui-stepper-value`, `.ui-stepper-button`, `AtriumUIKit.stepper`", r"ui-stepper|\.stepper\(|\.adoptStepper\(", r"[a-z0-9]+-stepper"),
     ("select", "Selects", "every native single-line `<select>`; `ui/dialog.js` routes it to `AtriumSelectPopup`", r"AtriumSelectPopup|ui-select-list|[\"']select[\"']|<select", r"[a-z0-9]+-select"),
     ("switch", "Switches", "`label.ui-switch-row > input.ui-switch[role=switch]`", r"ui-switch", r"[a-z0-9]+-(?:switch|toggle)"),
     ("checkbox", "Checkboxes", "`.ui-checkbox`, `.ui-checkbox-row`", r"ui-checkbox", r"[a-z0-9]+-(?:check|checkbox)"),
@@ -55,6 +56,7 @@ FAMILIES = [
     ("keycap", "Keycaps", "`AtriumShortcut.render`", r"AtriumShortcut\.render|ui-shortcut", r"[a-z0-9]+-(?:kbd|keycap|keys)"),
     ("section", "Section headers", "`.ui-section-head`, `AtriumUIKit.section`", r"ui-section", r"[a-z0-9]+-(?:head|heading|section-title|group-title)"),
     ("prop-row", "Property rows", "`.ui-prop-row` (Properties included); `.ui-field-row`", r"ui-prop-row|field-row", r"[a-z0-9]+-(?:prop|kv|field-row|form-row)"),
+    ("settings-row", "Settings rows", "`.ui-settings-group`, `.ui-settings-row`, `AtriumUIKit.settingRow`", r"ui-settings-(?:group|row)|\.settingRow\(|\.settingGroup\(", r"[a-z0-9]+-settings?-row"),
     ("panel", "Splitters and panels", "`.ui-panel`, `.ui-splitter`; dock sashes `dock.css`", r"ui-(?:panel|splitter)|pane-heading", r"[a-z0-9]+-(?:sash|splitter|resizer|gutter|panel-head)"),
     ("drag", "Drag handles and drop targets", "`.ui-drag-handle`, `.ui-drop-target[data-drop]`, `ui/spatial-motion` lift", r"ui-(?:drag|drop)", r"[a-z0-9]+-(?:grip|handle|drop|dropzone)"),
 ]

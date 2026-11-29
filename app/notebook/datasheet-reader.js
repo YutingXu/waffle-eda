@@ -15,7 +15,8 @@ globalThis.AtriumDatasheetReader = (() => {
     K = await G.AtriumLazy.need("AtriumUIKit");
     host = G.AtriumNavHost;
     if (!panel) build();
-    panel.hidden = false;
+    // Opening a reader that sits behind another dock tab brings it to the front.
+    if (panel.hidden) panel.hidden = false; else G.AtriumDock?.reveal?.("datasheet");
     return true;
   }
   async function toggle() { if (panel && !panel.hidden) close(); else { await ensure(); paint(); } }
@@ -65,7 +66,7 @@ globalThis.AtriumDatasheetReader = (() => {
     pages.addEventListener("scroll", () => schedule(), {passive: true});
     pages.addEventListener("keydown", pageKeys);
     panel.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); toggleFind(true); } });
-    new ResizeObserver(() => { if (open_) { relayout(); schedule(); } }).observe(pages);
+    new ResizeObserver(() => { if (open_) { relayout(); if (open_.pending && sized()) goTo(open_.pending); else schedule(); } }).observe(pages);
     host.on?.("change", () => { if (!panel.hidden && !open_) paint(); });
   }
 
@@ -262,15 +263,19 @@ globalThis.AtriumDatasheetReader = (() => {
       if (r.top > box.bottom + r.height) break;
       const a = Math.max(0, Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top));
       if (seen.length < 6 && r.bottom >= box.top - r.height) seen.push(n);
-      if (a > bestArea) { bestArea = a; best = n; }
+      // Pages that show within a pixel of each other tie, and the upper one wins: a page scrolled to
+      // the top keeps its number when the pages below it fit in view too.
+      if (a > bestArea + 1) { bestArea = a; best = n; }
     }
     // At either end of the scroll the end page is current, even when a neighbour shows more of itself.
     if (el.scrollTop <= 0) best = 1;
     else if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) best = nodes.length;
     return {seen, best};
   }
+  // A reader with no size (a hidden tab, a collapsed side) has no page in view.
+  const sized = () => ui.pages.clientHeight > 0;
   async function renderVisible() {
-    const o = open_; if (!o || !o.pages) return;
+    const o = open_; if (!o || !o.pages || !sized()) return;
     const {seen, best} = inView();
     const scrollTop = ui.pages.scrollTop;
     if (scrollTop !== o.scrollTop && best && best !== o.page) selectPage(o, best);
@@ -339,6 +344,9 @@ globalThis.AtriumDatasheetReader = (() => {
     const o = open_; if (!o || !o.pages) return;
     n = Math.max(1, Math.min(o.pages, n));
     selectPage(o, n);
+    // Without a size there is nowhere to scroll: the resize observer goes to the page once there is.
+    o.pending = sized() ? 0 : n;
+    if (o.pending) return;
     const behavior = manual && G.AtriumMotionUI?.moves() ? "smooth" : "instant";
     pageNode(n)?.scrollIntoView({block: "start", behavior});
     o.scrollTop = ui.pages.scrollTop;
