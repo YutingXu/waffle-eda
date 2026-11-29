@@ -603,7 +603,7 @@ globalThis.AtriumSourceCopy = (() => {
     if(!fileName || !fileName.toLowerCase().endsWith("."+ext.toLowerCase()))throw Error("Select a document imported from an Altium binary source.");
     const digest=AtriumSourceFile.sha256(originalBytes);
     if(doc.sourceSha256 && digest!==doc.sourceSha256)throw Error("The selected file differs from the imported original (SHA-256 mismatch). Select the original revision.");
-    const base=readSource(fileName,doc,originalBytes);
+    const base=readSource(fileName,doc,originalBytes,{cache:true,digest});
     const normalizedLib = library.map(Atrium.definitionGeometry);
     const storedRepours=doc.sourceSha256===digest ? verifiedNativeRepours(project,doc.id) : new Set();
     if(!doc.sourceSha256){
@@ -702,7 +702,7 @@ globalThis.AtriumSourceCopy = (() => {
               adapter.plan(base.streams, [edit], {beforeDoc:base.doc, afterDoc:singleDoc, beforeDefs:base.defs, afterDefs:currentDefs, additions:[], removals:[], fill:[]});
             } catch (err) {
               foundIndividual = true;
-              blockers.push({kind:"revert-item",original:beforeItemsMap.get(sourceKey(edit.after)),after:edit.after,message:err.message});
+              blockers.push({kind:"revert-item",original:beforeItemsMap.get(sourceKey(edit.after)),after:edit.after,...(edit.after?.kind==="part"?{restoreDefId:edit.after.def}:{}),message:err.message});
             }
           }
           for (const add of additions) {

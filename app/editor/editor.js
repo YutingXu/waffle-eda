@@ -1558,12 +1558,19 @@
     const session=folder(), apply=session&&(action==="eco"||action==="eco-reverse")?(...args)=>FUI().atomicEdit(session,()=>edit(...args)):edit;
     return {project,doc:doc(),defs,edit:apply,info,refresh,revision:()=>revision,folderProject:session,
       exportBinaryCopy:AtriumIO.exportBinaryCopy,
-      onBinaryCopySaved:at=>{
-        if(at!==revision || folder())return;
+      onBinaryCopySaved:saved=>{
+        const at=typeof saved==="number"?saved:saved?.revision;
+        const docId=typeof saved==="object"?saved?.documentId:doc()?.id;
+        const durable=typeof saved==="object"?saved?.durable===true:!!globalThis.AtriumHost;
+        if(at!==revision || folder() || !durable)return;
+        const designDocs=project.documents.filter(d=>(d.kind==="schematic"||d.kind==="pcb")&&!A.pristineImportPlaceholder(d));
+        if(designDocs.length!==1 || (docId && designDocs[0].id!==docId))return;
         dirtyState(false);
         if(fileSession?.imported){
+          fileSession.imported.state="exported";
           fileSession.imported.exported=true;
           fileSession.imported.savedRevision=revision;
+          importSessionChanged();
           fileUI().then(ui=>fileSession?.imported?.current?.()&&ui?.retireDraft?.(fileSession.imported,navHost,revision)).catch(()=>{});
         }
       },

@@ -289,8 +289,10 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.match(copy.suggestedFilename(), /\.PcbDoc$/);
     await dialog.waitFor({state: "hidden"});
     assert.match(await status(a), new RegExp("Exported " + copy.suggestedFilename().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    // Gap 9: a clean lossless Altium copy clears Unsaved.
-    assert.equal(await unsavedShown(a), false, "exporting a clean binary Altium copy clears Unsaved");
+    // Browser <a download> is a one-way download, not a durable save: Unsaved and import-save-hint stay visible.
+    assert.equal(await unsavedShown(a), true, "browser download keeps Unsaved");
+    assert.equal(await a.evaluate(() => AtriumNavHost.importSession()?.state), "unsaved");
+    assert.equal(await a.locator(".import-save-hint").isVisible(), true);
     await shot(a, "altium-copied");
     const copied = altiumOracle.readBoard(new Uint8Array(await fs.readFile(await copy.path())));
     const source = altiumOracle.readBoard(new Uint8Array(altiumBytes));
@@ -372,6 +374,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       const result = await reviewCopy(a, dialog);
       assert.doesNotMatch(result.status, RACED, "the review of '" + candidate.name + "' raced the live repour: " + result.status);
       if (result.enabled) {
+        if (candidate.name === "unlock and move U2") assert.match(result.text, /true → false/, "boolean locked field renders clearly: " + result.text);
         console.log("NOTE the Altium source copy now accepts: " + candidate.name);
         await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
         await dialog.waitFor({state: "hidden"});
@@ -446,9 +449,52 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     // Clean-history guard on Altium import as well:
     await a.getByRole("button", {name: "Save", exact: true}).click();
     assert.equal(await status(a), "No unsaved changes");
+
+    // Durable AtriumHost write gating (Finding 1): multi-doc keeps Unsaved; single-doc clears Unsaved, updates state & hides hint.
+    await a.evaluate(id => {
+      const imp = AtriumNavHost.fileSession().imported;
+      if (imp) { imp.state = "unsaved"; imp.exported = false; AtriumNavHost.importSessionChanged(); }
+      AtriumNavHost.select([id]);
+      AtriumNavHost.canvas().focus();
+    }, board.part.id);
+    await a.keyboard.press("Space");
+    await a.waitForFunction(() => AtriumNavHost.isDirty());
+    await settle(a, "rotate U2 before durable host copy checks");
+    const extraSheetId = await a.evaluate(() => {
+      const p = AtriumNavHost.project();
+      const s = Atrium.sheet("schematic", "Companion Sheet");
+      s.items.push({id: "extra-wire", kind: "wire", points: [[0, 0], [5, 0]]});
+      p.documents.push(s);
+      window.AtriumHost = {exportBinaryCopy: async () => true};
+      return s.id;
+    });
+    let hostDlg = await exportDesign(a, "altium");
+    await reviewCopy(a, hostDlg);
+    await hostDlg.getByRole("button", {name: "Export", exact: true}).click();
+    await hostDlg.waitFor({state: "hidden"});
+    assert.equal(await unsavedShown(a), true, "multi-doc project keeps Unsaved when only one board was exported");
+    assert.equal(await a.evaluate(() => AtriumNavHost.importSession()?.state), "unsaved");
+    assert.equal(await a.locator(".import-save-hint").isVisible(), true, "multi-doc keeps import-save-hint visible");
+
+    await a.evaluate(id => {
+      const p = AtriumNavHost.project();
+      p.documents = p.documents.filter(d => d.id !== id);
+    }, extraSheetId);
+    hostDlg = await exportDesign(a, "altium");
+    await reviewCopy(a, hostDlg);
+    await hostDlg.getByRole("button", {name: "Export", exact: true}).click();
+    await hostDlg.waitFor({state: "hidden"});
+    await a.waitForFunction(() => !AtriumNavHost.isDirty());
+    await a.evaluate(() => { delete window.AtriumHost; });
+    assert.equal(await unsavedShown(a), false, "single-doc durable binary copy clears Unsaved");
+    assert.equal(await a.evaluate(() => AtriumNavHost.importSession()?.state), "exported");
+    assert.equal(await a.locator(".import-save-hint").isVisible(), false, "single-doc durable copy hides import-save-hint");
+    await a.getByRole("button", {name: "Save", exact: true}).click();
+    assert.equal(await status(a), "No unsaved changes");
+
     assert.deepEqual(altium.errors, []);
-    console.log("PASS Altium save-back: silent locked-object padlock cue, binary copy via Save & Export Design clears Unsaved, " +
-      "refusal (" + refused + ") isolates accepted edits, exports to KiCad, and Cmd+S clean guard passes");
+    console.log("PASS Altium save-back: silent locked-object padlock cue, binary copy via Save & durable Export Design clears Unsaved, " +
+      "browser download & multi-doc keep Unsaved, refusal (" + refused + ") isolates accepted edits, exports to KiCad, and Cmd+S clean guard passes");
   } finally {
     for (const context of contexts) await context.close().catch(() => {});
     await new Promise(resolve => app.close(resolve));

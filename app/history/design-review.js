@@ -244,7 +244,7 @@ globalThis.AtriumDesignReview = (() => {
       emptyNotes.hidden=total>0;
     }
     const roundVal=n=>Number.isFinite(n)?String(Number(n.toFixed(4))):String(n);
-    function field(value,name){
+    function field(value, name){
       if(typeof value==="string")return value;
       if(typeof value==="boolean")return String(value);
       if(value==null && name==="locked")return "false";

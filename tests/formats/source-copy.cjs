@@ -411,6 +411,52 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   const alteredLand=clone(p);
   alteredLand.library.flatMap(d=>d.footprint?.pads||[]).find(p=>p.stackMode==="tmb").padStack.Bottom.w+=.0254;
   assert.throws(()=>prepare(persisted(alteredLand),bytes),/library definition/);
+
+  // Repeated prepare() calls hit the bounded OLE baseCache without mutating cached records or skipping read-back verifyResult.
+  {
+    const fresh=imported("FreshCacheTest-"+Date.now()+".PcbDoc",bytes);
+    const firstDoc=clone(fresh), firstVia=firstDoc.documents[0].items.find(i=>i.kind==="via"&&!i.locked);
+    firstVia.x+=.254;
+    const secondDoc=clone(fresh), secondVia=secondDoc.documents[0].items.find(i=>i.kind==="via"&&!i.locked);
+    secondVia.x+=.508;
+    const s1=reopenAltium(firstDoc,{name:firstDoc.documents[0].sourceName,bytes},entries.get(fresh.documents[0].id));
+    retained.set(s1.project,s1.retained);
+    const s2=reopenAltium(secondDoc,{name:secondDoc.documents[0].sourceName,bytes},entries.get(fresh.documents[0].id));
+    retained.set(s2.project,s2.retained);
+    const origOpen=AtriumSourceFile.open;
+    let opens=0;
+    AtriumSourceFile.open=(...args)=>{opens++;return origOpen(...args);};
+    let r1, r2, r3;
+    try{
+      opens=0; r1=prepare(s1.project,bytes); assert.equal(opens,2,"first prepare parses base + reopened verification");
+      opens=0; r2=prepare(s2.project,bytes); assert.equal(opens,1,"second prepare hits baseCache and still parses reopened verification");
+      opens=0; r3=prepare(s1.project,bytes); assert.equal(opens,1,"third prepare hits baseCache");
+      assert.equal(Buffer.compare(Buffer.from(r1.bytes),Buffer.from(r3.bytes)),0,"cached runs produce byte-identical output");
+      assert.notEqual(Buffer.compare(Buffer.from(r1.bytes),Buffer.from(r2.bytes)),0);
+    }finally{ AtriumSourceFile.open=origOpen; }
+  }
+
+  // Non-quarter part turn + via edit under provenance: adapter.plan fallback preserves restoreDefId (only 1 blocker, no bogus library binding error).
+  {
+    const mixed=clone(p), part=mixed.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
+    const via=mixed.documents[0].items.find(i=>i.kind==="via"&&!i.locked);
+    const origAngle=part.angle||0, origViaX=via.x;
+    part.angle=(origAngle+330)%360;
+    via.x+=.254;
+    const savedMixed=persisted(mixed);
+    let err;
+    try{ prepare(savedMixed,bytes); }catch(e){ err=e; }
+    assert.equal(err?.code,"altium_copy_isolatable");
+    assert.equal(err?.blockers?.length,1,"expected exactly 1 blocker, got: "+JSON.stringify(err?.blockers));
+    assert.match(err.blockers[0],/only quarter turns can be written exactly/);
+    assert.doesNotMatch(err.message,/library binding/);
+    const iso=AtriumSourceCopy.prepare(savedMixed.documents[0],savedMixed.library,bytes,{provenance:retained.get(savedMixed),isolate:true});
+    assert.equal(iso.isolated,true);
+    assert.equal(iso.skipped.length,1);
+    const reopenedIso=imported(iso.name,iso.bytes).documents[0];
+    assert.ok(Math.abs(reopenedIso.items.find(i=>i.sourceRecord===via.sourceRecord).x-(origViaX+.254))<.00000131);
+    assert.equal(reopenedIso.items.find(i=>i.sourceRecord===part.sourceRecord).angle||0,origAngle);
+  }
 }
 
 let external=0,linkedBoards=0;
