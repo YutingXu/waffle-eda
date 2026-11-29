@@ -2,7 +2,7 @@
 // One short-lived worker per active scan. The page can terminate it without waiting for a large
 // file to parse. The editor page owns the index transaction.
 (() => {
-  importScripts("../core/uuid-v7.js", "../core/model.js", "../library/parts.js", "../library/component-families.js", "../library/library-pairing.js", "../core/sha256.js", "../library/library-store.js", "../library/library-panel.js", "../pcb/resolved-geometry-curves.js", "../pcb/board-shape-core.js", "../pcb/board-shape.js",
+  importScripts("../core/base64.js", "../core/uuid-v7.js", "../core/model.js", "../library/parts.js", "../library/component-families.js", "../library/library-pairing.js", "../core/sha256.js", "../library/library-store.js", "../library/library-panel.js", "../pcb/resolved-geometry-curves.js", "../pcb/board-shape-core.js", "../pcb/board-shape.js",
     "../formats/sexpr.js", "../formats/import-kicad.js", "../library/library-import-kicad.js", "../library/catalogue.js", "../library/library-sources.js");
   const pending = new Map();
   let next = 0;

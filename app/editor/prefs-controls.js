@@ -104,7 +104,6 @@ globalThis.AtriumPrefsControls = (() => {
         input.placeholder = input.dataset.defaultValue;
       }
       const abbreviate = unit?.textContent === "connections";
-      if (unit && input.id && !abbreviate && !unit.id) unit.id = input.id + "-unit";
       const box = AtriumUIKit.adoptStepper(input, {
         unit: abbreviate ? null : unit,
         label,

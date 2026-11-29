@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 // Shared infrastructure for the KiCad, Eagle and EasyEDA importers.
 //
 // AtriumSexpr parses S-expression text (KiCad 6–9 .kicad_sch/.kicad_pcb) into
@@ -98,18 +99,7 @@ globalThis.AtriumImportFormats = (() => {
   const stem = name => baseName(name).replace(/\.[^.]+$/, "");
 
   // ------------------------------------------------------------ bytes
-  function base64(text) {
-    const s = String(text).replace(/[^A-Za-z0-9+/]/g, ""), out = new Uint8Array(Math.floor(s.length * 3 / 4));
-    const v = c => c >= 65 && c <= 90 ? c - 65 : c >= 97 && c <= 122 ? c - 71 : c >= 48 && c <= 57 ? c + 4 : c === 43 ? 62 : 63;
-    let n = 0;
-    for (let i = 0; i + 1 < s.length; i += 4) {
-      const a = v(s.charCodeAt(i)), b = v(s.charCodeAt(i + 1)), c = i + 2 < s.length ? v(s.charCodeAt(i + 2)) : -1, d = i + 3 < s.length ? v(s.charCodeAt(i + 3)) : -1;
-      out[n++] = a << 2 | b >> 4;
-      if (c >= 0) out[n++] = (b & 15) << 4 | c >> 2;
-      if (d >= 0) out[n++] = (c & 3) << 6 | d;
-    }
-    return out.subarray(0, n);
-  }
+  const base64 = text => globalThis.AtriumBase64.decode(String(text || ""));
   // Raw DEFLATE (RFC 1951): stored, fixed and dynamic Huffman blocks.
   const LBASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
   const LEXT = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];

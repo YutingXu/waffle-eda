@@ -1,6 +1,7 @@
 "use strict";
 // @ts-ignore CommonJS entry point; native and browser hosts declare this dependency in their loaders.
 if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // @ts-ignore CommonJS entry point; native and browser hosts declare this dependency in their loaders.
 if (!globalThis.AtriumComponentMatch && typeof require === "function") require("../library/component-match.js");
 // @ts-ignore CommonJS consumers use the same perimeter validator as the browser and worker.
@@ -860,14 +861,7 @@ globalThis.AtriumDiff = (() => {
     }
     return {cell, grid, pours};
   }
-  function inRing(p, ring) {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const a = ring[i], b = ring[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1] || 1e-12) + a[0]) inside = !inside;
-    }
-    return inside;
-  }
+  const inRing = (p, ring) => globalThis.AtriumGeometry.inRing(p, ring);
   function attachment(index, info, o) {
     const pad = info.pad, at = info.at, own = info.net || "", out = {own: false, foreign: new Set(), ids: new Set()};
     if (!pad || !at) return out;

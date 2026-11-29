@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 // Start page: new project (blank or from a template), open, recent projects, the example design
 // and an offline Getting Started guide. Shown at launch when no project is open (Preferences › General)
 // and from File › Start Page; File › New project opens it on the templates.
@@ -52,7 +53,7 @@ globalThis.AtriumStartPage = (() => {
     try { globalThis.localStorage?.setItem(WELCOME, JSON.stringify({...state, v:1, seen:true})); } catch {}
   }
   function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
-  function button(text, fn, cls, variant = "secondary", size) { return AtriumUI.nativeButton(text, fn, cls, null, {variant, size}); }
+  const button = (text, fn, cls, variant = "secondary", size) => AtriumUI.nativeButton(text, fn, cls, null, {variant, size});
   const svgNS = "http://www.w3.org/2000/svg";
   function svg(tag, attrs) { const n = doc.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; }
   function icon(name) {
@@ -113,19 +114,7 @@ globalThis.AtriumStartPage = (() => {
   };
   function savedRecentPng(value) {
     const uri = typeof value === "string" ? value : value?.kind === "png" && value.data;
-    const prefix = "data:image/png;base64,";
-    if (typeof uri !== "string" || !uri.startsWith(prefix) || uri.length > 24576) return null;
-    const encoded = uri.slice(prefix.length);
-    if (encoded.length < 44 || encoded.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
-    try {
-      const header = globalThis.atob(encoded.slice(0,32));
-      if (!header.startsWith("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")) return null;
-      // Check the PNG header's dimensions before the browser can decode it for a row.
-      const side = at => header.charCodeAt(at)*16777216 + header.charCodeAt(at+1)*65536 + header.charCodeAt(at+2)*256 + header.charCodeAt(at+3);
-      const w = side(16), h = side(20);
-      if (w < 1 || w > 256 || h < 1 || h > 256) return null;
-      return uri;
-    } catch { return null; }
+    return globalThis.AtriumBase64.pngDataUri(uri, {maxLength: 24576, maxSide: 256, minEncodedLength: 44});
   }
   function normRecent(e, source, open) {
     if (typeof e === "string") e = {path:e};

@@ -57,7 +57,7 @@ for _name, _spec in {
     "hdi": _mod("pcb/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("editor/support-placement", "model", "connectivity", "pcb-edit"),  # sync-placement
     "revisions": _mod("project/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
-    "diff": _mod("history/diff", "base64", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
+    "diff": _mod("history/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
     "rule-groups": _mod("checks/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("library/related-parts", "model"),  # parity-coming-soon: related components
 }.items():

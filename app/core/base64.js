@@ -1,5 +1,5 @@
 "use strict";
-// Standard Base64 for byte payloads. Wire framing, limits, and authorization belong to callers.
+// Standard Base64 for byte payloads and bounded PNG data-URI header checks.
 globalThis.AtriumBase64 = (() => {
   // Encode complete triples at each boundary so only the last piece can have padding.
   const CHUNK = 24 * 1024;
@@ -39,13 +39,14 @@ globalThis.AtriumBase64 = (() => {
 
   /** @param {string} text */
   function decode(text) {
+    if (typeof text !== "string") throw new TypeError("Invalid Base64.");
     if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
     if (typeof atob === "function") {
       const raw = atob(text), bytes = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
       return bytes;
     }
-    const clean = String(text).replace(/[\t\n\f\r ]+/g, ""), len = clean.length;
+    const clean = text.replace(/[\t\n\f\r ]+/g, ""), len = clean.length;
     if (len % 4 === 1) throw Error("Invalid Base64.");
     let pad = 0;
     if (len >= 2 && clean[len - 1] === "=") { pad++; if (clean[len - 2] === "=") pad++; }
@@ -61,6 +62,22 @@ globalThis.AtriumBase64 = (() => {
     return out;
   }
 
-  return Object.freeze({encode, decode});
+  function pngDataUri(uri, {maxLength = 1000000, maxSide = 512, minEncodedLength = 32} = {}) {
+    const prefix = "data:image/png;base64,";
+    if (typeof uri !== "string" || uri.length > maxLength || !uri.startsWith(prefix)) return null;
+    const data = uri.slice(prefix.length);
+    if (data.length < minEncodedLength || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
+    try {
+      const bytes = decode(data.slice(0, 32));
+      if (bytes.length < 24) return null;
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      if (view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a ||
+          view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452) return null;
+      const w = view.getUint32(16), h = view.getUint32(20);
+      return w > 0 && w <= maxSide && h > 0 && h <= maxSide ? uri : null;
+    } catch { return null; }
+  }
+
+  return Object.freeze({encode, decode, pngDataUri});
 })();
 if (typeof module === "object" && module.exports) module.exports = globalThis.AtriumBase64;

@@ -10,7 +10,7 @@ globalThis.AtriumBoardShapeUI = (() => {
   const SVGNS = "http://www.w3.org/2000/svg";
   function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {booleanAttrs: true}); }
   function sv(tag, attrs) { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; }
-  function button(text, act, cls, title) { return AtriumUI.nativeButton(text, act, cls, title); }
+  const button = (text, act, cls, title) => AtriumUI.nativeButton(text, act, cls, title);
   function unitsOf(ctx) {
     const U = globalThis.Atrium?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     return {unit, show: mm => U ? String(U.value(mm, unit)) : String(+(+mm).toFixed(4)), parse: t => U ? U.parse(t, unit) : parseFloat(t),

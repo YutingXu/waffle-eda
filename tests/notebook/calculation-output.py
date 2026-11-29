@@ -19,7 +19,7 @@ class CalculationOutput(unittest.TestCase):
         bindings = [{"id": "r", "name": "R5", "span": [0, 2],
                      "target": {"scope": "item", "itemId": "r5", "docId": "sheet", "field": "value"}}]
         def note(key, expression, inputs, y, order):
-            return {"kind": "textframe", "id": key, "at": [10_000_000, y * 1_000_000],
+            return {"kind": "calculation", "id": key, "at": [10_000_000, y * 1_000_000],
                     "w": 50_000_000, "h": 18_000_000, "order": order, "text": expression,
                     "calculation": {"languageVersion": 1, "bindings": inputs, "assertions": []}}
         def jsonl(rows):
@@ -46,7 +46,7 @@ class CalculationOutput(unittest.TestCase):
             ]), encoding="utf-8")
             original = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
             def call(name, **args):
-                p = subprocess.run(["python3", str(ROOT / "mcp/server.py"), "--project", str(project), "--cli", name,
+                p = subprocess.run([sys.executable, "-B", str(ROOT / "mcp/server.py"), "--project", str(project), "--cli", name,
                                     "--args", json.dumps(args)], capture_output=True, text=True)
                 self.assertEqual(p.returncode, 0, p.stderr or p.stdout)
                 return json.loads(p.stdout)
@@ -80,7 +80,7 @@ class CalculationOutput(unittest.TestCase):
             altium = call("export_altium")
             self.assertEqual({f["blockId"] for f in kicad["files"][0]["fidelity"]}, {"live", "missing"})
             self.assertEqual({f["blockId"]:f["status"] for f in altium["fidelity"]}, {"live":"static", "missing":"incomplete"})
-            k = next(Path(temp).rglob("*.kicad_sch")).read_text()
+            k = next(Path(temp).rglob("*.kicad_sch")).read_text(encoding="utf-8")
             self.assertIn("20 kΩ", k)
             a = next(Path(temp).rglob("*.SchDoc")).read_bytes()
             self.assertIn("20 kΩ".encode("utf-8"), a)

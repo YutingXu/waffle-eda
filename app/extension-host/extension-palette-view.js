@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 // Bound extension responses and present them in the palette only after the user opens it.
 globalThis.AtriumExtensionPaletteView = Object.freeze({
   create({records,host,palette,evaluateMath,id,plain,bounded}) {
@@ -14,17 +15,9 @@ globalThis.AtriumExtensionPaletteView = Object.freeze({
     const action = a => id(a?.id) && bounded(a.label, 100) ? {id: a.id, label: a.label} : null;
     const list = (v, n, map) => Array.isArray(v) ? v.slice(0, n).map(map).filter(Boolean) : [];
     function image(value) {
-      if (value?.kind !== "png" || typeof value.data !== "string" || value.data.length > 88000 || !/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(value.data)) return null;
-      // Inspect the actual PNG IHDR dimensions before giving its data to a browser decoder.
-      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-      const b64 = value.data.slice(22), bytes = [];
-      for (let i = 0; i < 32; i += 4) {
-        const bits = (alphabet.indexOf(b64[i]) << 18) | (alphabet.indexOf(b64[i + 1]) << 12) | (alphabet.indexOf(b64[i + 2]) << 6) | alphabet.indexOf(b64[i + 3]);
-        bytes.push(bits >>> 16 & 255, bits >>> 8 & 255, bits & 255);
-      }
-      const data = new DataView(Uint8Array.from(bytes).buffer), w = data.getUint32(16), h = data.getUint32(20);
-      if (data.getUint32(8) !== 13 || data.getUint32(12) !== 0x49484452 || !w || !h || w > 512 || h > 512) return null;
-      return {kind: "png", data: value.data, alt: text(value.alt)};
+      if (value?.kind !== "png") return null;
+      const data = globalThis.AtriumBase64.pngDataUri(value.data, {maxLength: 88000, maxSide: 512});
+      return data ? {kind: "png", data, alt: text(value.alt)} : null;
     }
     function itemModel(v) {
       if (!id(v?.id) || !bounded(v.label, 160)) return null;

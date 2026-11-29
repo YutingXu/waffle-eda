@@ -85,19 +85,14 @@ globalThis.AtriumDRCPours = (() => {
         }
       }
     }
-    function inside(x, y) {
+    const localInside = (x, y) => {
       let odd = false;
       for (let r = 0; r < rings.length; r++) {
-        if (!(boxes[4 * r + 1] <= y && boxes[4 * r + 3] > y && boxes[4 * r + 2] >= x)) continue;
-        const ring = rings[r];
-        for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
-          const ax = ring[i], ay = ring[i + 1], bx = ring[j], by = ring[j + 1];
-          if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) odd = !odd;
-        }
+        if (boxes[4 * r + 1] <= y && boxes[4 * r + 3] > y && boxes[4 * r + 2] >= x && G.AtriumGeometry.inFlatRing(x, y, rings[r])) odd = !odd;
       }
       return odd;
-    }
-    return {inside, prepare() {}, query: gridQuery(m, cell, key)};
+    };
+    return {inside: localInside, prepare() {}, query: gridQuery(m, cell, key)};
   }
   // The gap between a DRC feature (convex pieces grown by a radius) and the poured region.
   function gapTo(f, rings, grid, need) {

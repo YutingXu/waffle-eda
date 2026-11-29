@@ -51,4 +51,4 @@ scripts/test-jsc.sh autorouter-bench          # quick check: sample + eco-e2e, b
 jsc tests/jsc-shim.js -- $PWD/tests/autorouter-bench.cjs --run [--engines v1,v2] [--boards a,b] [--repeat N] [--real DIR] [--svg]
 ```
 
-See the [benchmark runner](../tests/pcb/autorouter-bench.cjs), [generated boards](../tests/pcb/autorouter-bench-boards.js) and [fixture files](../tests/autorouter-bench-fixtures).
+See the [benchmark runner](../tests/pcb/autorouter-bench.cjs) and [generated boards](../tests/pcb/autorouter-bench-boards.js).

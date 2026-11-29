@@ -41,7 +41,7 @@ MODULES = {
     "link-record": _app("project/link-record", "uuid-v7"),
     "datasheet-record": _app("notebook/datasheet-record"),
     "links": _app("project/links", "link-record", "model", "datasheet-record", "design-query-record", "calculation-records"),
-    "format-2-model": _app("formats/format-2-model", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
+    "format-2-model": _app("formats/format-2-model", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("formats/format-2-git", "format-2-model"),
     "saved-views": _app("project/saved-views", "format-2-model"),
     "slides": _app("notebook/slides", "saved-views", "sch-objects"),
@@ -116,7 +116,7 @@ MODULES = {
     "zip": _app("core/zip"),
     "zipjs-deflate": _app("vendor/zipjs-deflate"),
     "format-2-models": _app("formats/format-2-models", "zipjs-deflate", "source-file", "sexpr", "zip"),
-    "pcb-pours": _app("pcb/pcb-pours"),
+    "pcb-pours": _app("pcb/pcb-pours", "base64"),
     "pcb-net-labels": _app("canvas/pcb-net-labels", "pcb-pours"),
     "stackup": _app("pcb/stackup", "model"),
     "mask-openings": _app("pcb/mask-openings", "pcb-appearance", "rules", "viastack"),
@@ -191,11 +191,11 @@ MODULES = {
     "print": _app("formats/print", "notebook-output", "pdf", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("vendor/dejavu-sans"),
-    "pdf-fonts": _app("formats/pdf-fonts", "pdf", "dejavu"),
+    "pdf-fonts": _app("formats/pdf-fonts", "base64", "pdf", "dejavu"),
     "drawing-views": _app("formats/drawing-views", "geometry", "print", "bom", "stackup", "board-shape", "step-export", optional=True),
     "drawing": _app("formats/drawing", "drawing-views", optional=True),
     "messages": _app("editor/messages"),
-    "sexpr": _app("formats/sexpr", "model", "geometry-curves"),
+    "sexpr": _app("formats/sexpr", "base64", "model", "geometry-curves"),
     "import-kicad": _app("formats/import-kicad", "sexpr"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("library/library-import-kicad", "import-kicad", "library-store"),
@@ -216,7 +216,7 @@ MODULES = {
     "altium-ids": _app("formats/altium-ids"),  # stable ids of imported Altium objects
     "sch-import": _app("formats/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
     "altium-typefaces": _app("formats/altium-typefaces", "sexpr", "typeface-reader"),
-    "typeface-reader": _app("formats/pdf-fonts"),
+    "typeface-reader": _app("formats/pdf-fonts", "base64"),
     "pcb-import": _app("formats/pcb-import", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
     "altium-io": _app("formats/io", "model", "cfb", "source-file", "sch-import", "pcb-import", "library-import-altium"),
     "library-import-altium": _app("library/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
@@ -257,7 +257,7 @@ MODULES = {
     "dfa": _app("checks/dfa", "rules", optional=True),
     "constraints": _app("checks/constraints", "rules", "stackup", "impedance", "dfa", "length", optional=True),
     # Optional modules: skipped when this build does not include them.
-    "z-clearance": _app("checks/z-clearance", "rules", "stackup", optional=True),
+    "z-clearance": _app("checks/z-clearance", "geometry", "rules", "stackup", optional=True),
     "flex-drc": _app("checks/flex-drc", "rigid-flex", "rules", optional=True),
     "flex-fold": _app("canvas/flex-fold", "rigid-flex", optional=True),
     "collision-3d": _app("canvas/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 
 // Regions6 stores the already tessellated result of the last Altium pour.
 // Its holes and disconnected islands are actual artwork; polygon boundaries
@@ -6,16 +7,8 @@
 globalThis.AtriumPCBPours=(()=>{
   const unit=.00000254,none=0xffff,decoder=new TextDecoder("windows-1252");
   const yes=s=>/^(true|1)$/i.test(s||"");
-  function encode(bytes){
-    if(typeof bytes.toBase64==="function")return bytes.toBase64();
-    let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-    return btoa(binary);
-  }
-  function decode(text){
-    if(typeof Uint8Array.fromBase64==="function")return Uint8Array.fromBase64(text);
-    const raw=atob(text),bytes=new Uint8Array(raw.length);
-    for(let i=0;i<bytes.length;i++)bytes[i]=raw.charCodeAt(i);return bytes;
-  }
+  const encode=bytes=>globalThis.AtriumBase64.encode(bytes);
+  const decode=text=>globalThis.AtriumBase64.decode(text);
   function walk(bytes,count,visit){
     const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     if(!Number.isInteger(count)||count<1||count>bytes.length/52)throw Error("Invalid pour hole count.");

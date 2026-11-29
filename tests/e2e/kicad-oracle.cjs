@@ -166,6 +166,7 @@ function outline(board) {
 }
 
 function chainOutline(pieces) {
+  pieces = pieces.slice();
   const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3, rings = [];
   while (pieces.length) {
     const ring = pieces.shift().slice();

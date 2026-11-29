@@ -39,10 +39,7 @@ globalThis.AtriumRigidFlex = (() => {
     return t >= -EPS && t <= 1 + EPS && u >= -EPS && u <= 1 + EPS ? {t, u} : null;
   }
   const segDist = (p, a, b) => globalThis.Atrium.nearSegment(p, a, b);
-  function segSegDist(a, b, c, d) {
-    if (cross(a, b, c, d)) return 0;
-    return Math.min(segDist(a, c, d), segDist(b, c, d), segDist(c, a, b), segDist(d, a, b));
-  }
+  const segSegDist = globalThis.AtriumGeometry.segmentDistance;
   // Convex polygons overlap (separating axis theorem).
   function convexOverlap(P, Q) {
     for (const poly of [P, Q]) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
