@@ -69,7 +69,7 @@ case $step in
     run "Rust kernels: cargo test + reproducible engine-core.js" python3 scripts/build-engine.py --check ;;
   node)
     node --version
-    SKIP="integration-browser palette-actions.browser collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
+    SKIP="integration-browser palette-actions.browser collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
     run "node suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/node.log ;;
   mcp)
     run "tests/automation/mcp.py" python3 tests/automation/mcp.py
@@ -172,8 +172,12 @@ case $step in
     run "perf-pour" zsh scripts/perf-pour.sh
     run "perf-ui" zsh scripts/perf-ui.sh --skip-if-no-browser
     run "perf-sch" zsh scripts/perf-sch.sh --skip-if-no-browser
+    run "perf-sch board idle" zsh scripts/perf-sch.sh --board --skip-if-no-browser
+    run "perf-sch board edits with pours" zsh scripts/perf-sch.sh --board pours --skip-if-no-browser
     run "gpu-pixels (GPU vs 2D)" zsh scripts/gpu-pixels.sh --skip-if-no-webgl
     run "Geometry through zoom in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-zoom-geometry.js
+    run "Poured copper repaints equal a full paint in Chromium (Efficiency off)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency off
+    run "Poured copper repaints equal a full paint in Chromium (Efficiency always)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency always
     scripts/ci/node-suites.sh integration-browser palette-actions.browser > /work/browser.log; cat /work/browser.log
     run "browser suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/browser.log
     run "Dialog geometry in Chromium (light, dark and touch)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-geometry.cjs
