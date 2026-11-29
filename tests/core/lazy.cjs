@@ -195,7 +195,7 @@ async function main() {
   }
   const motionProviders = new Set(["ui/surface-motion.js", "editor/editor-motion.js", "automation/command-broker.js",
     "automation/command-catalog.js", "editor/motion-service.js"]);
-  const defines = {"core/zip.js": "AtriumZip", "formats/bom.js": "AtriumBOM", "formats/bom-optimiser.js": "AtriumBOMOptimiser", "pcb/router.js": "AtriumRouter", "core/geometry.js": "AtriumGeometry", "pcb/land-contours.js": "AtriumLandContours", [curves]: "AtriumGeometryCurves",
+  const defines = {"core/zip.js": "AtriumZip", "core/base64.js": "AtriumBase64", "formats/bom.js": "AtriumBOM", "formats/bom-optimiser.js": "AtriumBOMOptimiser", "pcb/router.js": "AtriumRouter", "core/geometry.js": "AtriumGeometry", "pcb/land-contours.js": "AtriumLandContours", [curves]: "AtriumGeometryCurves",
     "checks/connectivity.js": "AtriumConnectivity",
     "formats/altium-records.js": "AtriumAltiumRecords", "checks/altium-rules.js": "AtriumAltiumRules", "checks/design-query-record.js":"AtriumDesignQueryRecord", "pcb/designator-place.js": "AtriumDesignators",
     "pcb/diffpair.js": "AtriumDiffPair", "pcb/route-feel.js": "AtriumRouteFeel", "pcb/teardrops.js": "AtriumTeardrops", "analysis/impedance.js": "AtriumImpedance", "checks/drc.js": "AtriumDRC",
@@ -285,7 +285,7 @@ async function main() {
   globalThis.AtriumRouter = {eager: true};
   const [t, dp] = await L.need(["AtriumTeardrops", "AtriumDiffPair"]);
   assert.equal(t.from, "pcb/teardrops.js"); assert.equal(dp.from, "pcb/diffpair.js");
-  assert.deepEqual(appended, [curves, "pcb/land-contours.js", "core/geometry.js", "ui/motion.js", "ui/spatial-motion.js", "ui/spatial-motion.css", "project/doc-views.js", "project/doc-views.css", "checks/net-intent.js", "checks/net-intent-index.js", "core/signals.js", "formats/altium-records.js", "checks/altium-rules.js", "checks/design-query-record.js", "analysis/impedance.js", "pcb/stackup.js", "pcb/stackup.css", "pcb/viastack.js", "pcb/viastack.css", "pcb/pcb-pours.js", "pcb/pour-marker.js", "pcb/polygon-pour.js", "pcb/polygon-pour.css", "pcb/rooms.js", "pcb/component-classes.js", "checks/rules.js", "checks/project-rules.js", "checks/drc-pours.js", "checks/creepage.js", "checks/rules-editor.css", "pcb/diffpair.js", "pcb/route-feel.js", "pcb/drag-reroute.js", "pcb/route-feel.css", "pcb/teardrops.js"],
+  assert.deepEqual(appended, [curves, "pcb/land-contours.js", "core/geometry.js", "ui/motion.js", "ui/spatial-motion.js", "ui/spatial-motion.css", "project/doc-views.js", "project/doc-views.css", "checks/net-intent.js", "checks/net-intent-index.js", "core/signals.js", "formats/altium-records.js", "checks/altium-rules.js", "checks/design-query-record.js", "analysis/impedance.js", "pcb/stackup.js", "pcb/stackup.css", "pcb/viastack.js", "pcb/viastack.css", "core/base64.js", "pcb/pcb-pours.js", "pcb/pour-marker.js", "pcb/polygon-pour.js", "pcb/polygon-pour.css", "pcb/rooms.js", "pcb/component-classes.js", "checks/rules.js", "checks/project-rules.js", "checks/drc-pours.js", "checks/creepage.js", "checks/rules-editor.css", "pcb/diffpair.js", "pcb/route-feel.js", "pcb/drag-reroute.js", "pcb/route-feel.css", "pcb/teardrops.js"],
     "the board core loads first; router.js was present, so only diffpair.js and route-feel.js load");
   assert.equal(globalThis.AtriumPourMarker.from, "pcb/pour-marker.js");
   assert.equal(globalThis.AtriumRouter.eager, true);

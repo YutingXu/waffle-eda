@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "mcp"))
 from board_runner import resolve
 
 
-MODULES = ("core", "parts", "obsolete-project", "import-formats", "import-rules", "erc", "connectivity", "stackup", "pcb-appearance",
+MODULES = ("core", "parts", "import-formats", "import-rules", "erc", "connectivity", "stackup", "pcb-appearance",
            "board-shape", "viastack", "via-stubs", "rule-sets", "dfa", "drc", "polygon-pour", "si", "fab-outputs")
 TRANSLATORS = ("dxf", "translator-table", "translator-registry", "translator-provenance", "translator-adapters",
                "translator-exports", "translators")
@@ -31,8 +31,7 @@ def main():
     corpus = manifest()
     assert len(corpus) == 6
     assert not options.project or set(options.project) <= {row["id"] for row in corpus}
-    modules = [(name, str(file)) for name, file in resolve(MODULES)]
-    modules.extend((name, str(ROOT / "app" / (name + ".js"))) for name in TRANSLATORS)
+    modules = [(name, str(file)) for name, file in resolve(MODULES + TRANSLATORS)]
     failed = []
     for fixture in corpus:
         if options.project and fixture["id"] not in options.project:

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Designator placement optimiser (AtriumDesignatorPlan), loaded on first use: the engine
 // behind AtriumDesignators.plan() and relayout() in designator-place.js, which keeps the
 // model, label geometry and drawing.
@@ -67,14 +68,7 @@ globalThis.AtriumDesignatorPlan = (() => {
     };
     return clip(-dx, ax - b[0]) && clip(dx, b[2] - ax) && clip(-dy, ay - b[1]) && clip(dy, b[3] - ay) && t0 <= t1;
   }
-  function insidePolygon(x, y, poly) {
-    let r = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) r = !r;
-    }
-    return r;
-  }
+  const insidePolygon = globalThis.AtriumGeometry.inRingAt;
 
   // ------------------------------------------------------------ uniform grid
   function grid(bounds, cell, capacity) {

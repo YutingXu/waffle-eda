@@ -106,7 +106,7 @@ function main() {
   const parser = checkParser(all);
   let layout;
   if (!values["parser-only"]) {
-    for (const file of ["vendor/stix-two-math.js", "notebook/math-font.js", values["layout-file"]]) load(file);
+    for (const file of ["core/base64.js", "vendor/stix-two-math.js", "notebook/math-font.js", values["layout-file"]]) load(file);
     const hash = createHash("sha256").update(Buffer.from(AtriumMathFont.bytes())).digest("hex");
     assert.equal(hash, receipt.fontSHA256, "Candidate and reference fonts differ.");
     layout = checkLayout(all, boxes);

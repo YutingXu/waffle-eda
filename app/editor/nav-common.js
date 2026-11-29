@@ -14,10 +14,12 @@ globalThis.AtriumNavCommon = (() => {
   }
   const el = (tag, text, cls) => elementIn(document, tag, text, cls);
   const classedElement = (doc, tag, cls, text) => elementIn(doc, tag, text, cls, true);
-  function elWithAttributes(tag, text, cls, attrs, {omitNull = false} = {}) {
+  function elWithAttributes(tag, text, cls, attrs, {omitNull = false, booleanAttrs = false} = {}) {
     const node = el(tag, text, cls);
-    for (const [name, value] of Object.entries(attrs || {}))
-      if (!omitNull || value != null) node.setAttribute(name, value);
+    for (const [name, value] of Object.entries(attrs || {})) {
+      if (booleanAttrs) { if (value != null && value !== false) node.setAttribute(name, value === true ? "" : value); }
+      else if (!omitNull || value != null) node.setAttribute(name, value);
+    }
     return node;
   }
   // Property rows (ui-library.md): read-only text, a switch, a unit inside a field.

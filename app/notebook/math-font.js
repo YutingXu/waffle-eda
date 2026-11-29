@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 
 // Reads the pinned STIX Two Math TrueType font. GIDs stay identical for canvas, SVG and PDF.
 // Positions returned by glyph(), constants(), variants() and kern() use em units. SVG paths
@@ -28,29 +29,9 @@ globalThis.AtriumMathFont = (() => {
     "RadicalExtraAscender RadicalKernBeforeDegree RadicalKernAfterDegree"
   ).split(" ");
   let constants, info, variantTable, scriptAlternates;
-  function decode(base64) {
-    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(base64);
-    if (typeof atob === "function") return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
-    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
-      result = new Uint8Array((base64.length * 3) / 4);
-    let acc = 0,
-      n = 0,
-      o = 0;
-    for (let i = 0; i < base64.length; i++) {
-      const digit = alphabet.indexOf(base64[i]);
-      if (digit < 0) continue;
-      acc = (acc << 6) | digit;
-      n += 6;
-      if (n >= 8) {
-        n -= 8;
-        result[o++] = (acc >> n) & 255;
-      }
-    }
-    return result.subarray(0, o);
-  }
   function load() {
     if (data) return;
-    bytes = decode(globalThis.AtriumMathFontFile);
+    bytes = globalThis.AtriumBase64.decode(globalThis.AtriumMathFontFile);
     data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     offsets = {};
     for (let i = 0; i < u16(4); i++) {

@@ -189,7 +189,7 @@ async function main() {
       await page.evaluate(async()=>{const pick=await AtriumHost.open();AtriumHost.acceptHistorySource(pick);});
       const before=queries.filter(x=>x==="sourceRevision").length;
       await page.evaluate(async c=>{
-        await AtriumLazy.need("AtriumProjectHistory");
+        await AtriumLazy.need("AtriumProjectHistoryData");
         const data=AtriumProjectHistoryData.source(AtriumGit);
         try { await data.summary(c,new AbortController().signal); } finally { data.close(); }
       },changed[0]);

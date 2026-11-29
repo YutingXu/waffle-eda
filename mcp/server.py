@@ -15,7 +15,6 @@ sys.dont_write_bytecode = True  # Keep signed app resources untouched.
 from board_runner import BoardRunner, WorkerStopped, translator_table
 from folder_files import FolderFiles, is_folder_selection
 from folder_design import FolderProject
-from obsolete_project import ObsoleteProject, reject_path
 from automation import Automation, ToolError, publish_proposal
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native"))
 from git_head import ProjectHistory, query as git_query
@@ -108,9 +107,6 @@ class Server:
         self.read_only = read_only
         self.butter_enabled = frozenset(butter_enabled) | GRADUATED_BUTTER
         self.path = path.resolve()
-        if self.path.suffix.lower() == ".atrium" and self.path.is_file():
-            raise ObsoleteProject()
-        reject_path(self.path)
         self.folder_files = FolderFiles(self.path) if is_folder_selection(self.path) else None
         self.path = self.folder_files.path if self.folder_files else self.path.resolve(strict=True)
         self.foreign_source = not self.folder_files and self.path.is_file() and any(
@@ -433,21 +429,6 @@ class Server:
         out = publish_proposal(self.path.parent, self.path.stem + "-", encoded, token=proposal_v1_token, attempts=TMP_MAX)
         return {"proposal_file":str(out),"changes":len(rows),"review":"In Waffle, open Project → AI integration → Review proposal."}
 
-class RejectedSelection:
-    """Keep stdio available to report the selection error through the usual MCP tool result."""
-    initialized = False
-
-    def tool_list(self):
-        return [{"name": "project_summary", "description": "Inspect the selected project.",
-                 "inputSchema": {"type": "object", "properties": {}}}]
-
-    def call(self, name, args):
-        raise ObsoleteProject()
-
-    def close(self):
-        pass
-
-
 def incoming_requests(stream):
     """Keep the design engine serial while receiving cancellation during an import."""
     from queue import Queue
@@ -560,7 +541,7 @@ def cli(server, tool, raw):
             args = json.loads(raw)
         result = server.call(tool, args)
     except (ValueError, TypeError, KeyError, OSError) as error:
-        sys.stderr.write(("" if isinstance(error, ObsoleteProject) else "waffle: ") + str(error) + "\n")
+        sys.stderr.write("waffle: " + str(error) + "\n")
         return 1
     sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     return 0
@@ -597,13 +578,8 @@ if __name__=="__main__":
         server = Server(options.project, options.allow_write, options.output_root, read_only=options.read_only,
                         source_files=options.source_file, butter_enabled=options.enable_butter,
                         datasheet_inputs=options.datasheet_input)
-    except ObsoleteProject as error:
-        if options.cli:
-            sys.stderr.write(str(error) + "\n")
-            sys.exit(2)
-        server = RejectedSelection()
     except (ValueError, OSError) as error:
-        sys.stderr.write(("" if isinstance(error, ObsoleteProject) else "waffle: ") + str(error) + "\n")
+        sys.stderr.write("waffle: " + str(error) + "\n")
         sys.exit(2)
     try:
         if options.cli:

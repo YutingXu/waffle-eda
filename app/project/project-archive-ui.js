@@ -251,8 +251,6 @@ globalThis.AtriumProjectArchiveUI = (() => {
   async function readProjectZIP(file,{signal,install=false,reference=false}={}) {
     check(file.size<=Z.bounds.totalBytes,"The selected ZIP exceeds the project archive size limit.");
     stop(signal);
-    const detector=G.AtriumObsoleteProject;
-    detector.reject(new Uint8Array(await file.slice(0,detector.limit).arrayBuffer()),file.name);
     const zip=Z.zipDirectory(new Uint8Array(await file.arrayBuffer())),projects=await zip.projects({signal});
     check(projects.length,"This ZIP contains no Waffle format 2 project.");
     if(reference && projects.length===1)return Z.extract(zip,projects[0],Z.verifyClosure,{signal});
@@ -310,9 +308,7 @@ globalThis.AtriumProjectArchiveUI = (() => {
 
   async function openManifest(manifest,files,{openFolder,signal}) {
     const name=Z.portable(manifest.name);
-    const obsolete=G.AtriumObsoleteProject;
     check(manifest.size<=Z.bounds.entryBytes,"The selected project file exceeds its size limit.");
-    if(manifest.slice)obsolete.reject(new Uint8Array(await manifest.slice(0,obsolete.limit).arrayBuffer()),name);
     if(files.length===1)files=await chooseBrowserFolder(name);
     if(!files?.length)return false;
     stop(signal);

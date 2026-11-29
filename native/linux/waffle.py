@@ -59,7 +59,6 @@ def ai_secret_tool(operation, provider, secret=None):
         raise ValueError("The system Secret Service could not change this credential.")
     return {"available": True, "configured": operation == "configure", "maxBytes": AI_CREDENTIAL_MAX_BYTES}
 import external_tools
-from obsolete_project import NOTE as PRE_RELEASE_MESSAGE, ObsoleteProject, reject_path
 import folder_project
 import import_export
 import notebook_media
@@ -102,7 +101,7 @@ def regular_document(path):
         return False
 
 def native_project_name(path):
-    return Path(path).suffix.lower() in {".waffle", ".atrium"}
+    return Path(path).suffix.lower() in {".waffle"}
 
 
 def check_open_selection(paths):
@@ -118,10 +117,7 @@ def check_open_selection(paths):
         for path in candidates:
             if not native_project_name(path):
                 continue
-            if path.suffix.lower() == ".atrium":
-                raise ObsoleteProject()
             if path.is_file():
-                reject_path(path)
                 if not folder_project.is_manifest(path):
                     raise HostError("Choose a Waffle folder-format project manifest.")
 
@@ -328,7 +324,6 @@ def read_regular(path, cap, *, cancelled=None):
     return payload, info.st_mtime
 
 
-# ---- format upgrade backup (app/compat.js, docs/format-versioning.md) --------------------------
 def private_atomic_write(destination, payload):
     """Write a fresh 0600 temporary file beside destination, fsync it, then rename it into place.
     rename(2) replaces a symlink rather than following it, so nothing is written elsewhere."""
@@ -2157,8 +2152,6 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             paths = panel.get_filenames() if panel.run() == Gtk.ResponseType.ACCEPT else []
         finally:
             panel.destroy()
-        if any(Path(p).suffix.lower() == ".atrium" for p in paths):
-            raise HostError(PRE_RELEASE_MESSAGE)
         if any(Path(p).suffix.lower() not in extensions for p in paths):
             raise HostError("Choose one of the requested document types.")
         if detached or picking:

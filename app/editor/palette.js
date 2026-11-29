@@ -116,7 +116,7 @@ globalThis.AtriumPalette = (() => {
     L?.register?.("AtriumPaletteWords", {scripts:["editor/palette-words.js"]});
     L?.register?.("AtriumSearchData", {scripts:["search-data.js"]});
     L?.register?.("AtriumSearchIndex", {scripts:["editor/search-index.js"]});
-    L?.register?.("AtriumPaletteView", {scripts:["editor/palette-view.js"], css:["editor/search.css"]});
+    L?.register?.("AtriumPaletteView", {scripts:["editor/palette-view.js"], css:["editor/search.css"], deps:["AtriumBase64"]});
     L?.register?.("AtriumPaletteActions", {scripts:["library/generic-parts.js","editor/palette-actions.js"]});
   } catch {}
   // ------------------------------------------------------------------ search

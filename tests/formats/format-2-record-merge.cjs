@@ -2,7 +2,6 @@
 
 const assert = require("node:assert/strict");
 require("../../app/project/source-file.js");
-require("../../app/project/obsolete-project.js");
 require("../../app/formats/format-2-codec.js");
 require("../../app/formats/format-2-units.js");
 require("../../app/formats/format-2-values.js");

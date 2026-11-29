@@ -1,6 +1,5 @@
 "use strict";
 const assert=require("node:assert/strict");
-const installImportWorker=require("../support/import-worker.cjs");
 const {nativeRoundTrip}=require("../support/native-cad.cjs");
 for(const m of ["model","parts","library-editor"])require(require("../support/app-source-paths.cjs").appFile(m));
 async function model(){
@@ -25,15 +24,7 @@ async function model(){
   assert.deepEqual(nativeRoundTrip(reopened).library,reopened.library);
   assert.deepEqual(reopened.documents,p.documents);
   assert.equal(Atrium.connectivity(reopened.documents[0],new Map(reopened.library.map(d=>[d.id,d]))).byPin.get(symbol.id+"/2"),"SENSE");
-  const restoreWorker=installImportWorker({client:true});
-  try {
-    const bytes=new TextEncoder().encode(JSON.stringify(p));
-    const refused=await AtriumTranslatorClient.import([{name:"Parts.waffle",bytes}]).then(()=>null,error=>error);
-    assert.equal(AtriumTranslatorClient.mode,"worker");
-    assert.equal(refused?.code,"pre-release-format");
-    assert.equal(refused.message,"This file is from a pre-release Waffle build; re-import the design from its source EDA");
-  } finally {restoreWorker();}
-  console.log("PASS pin-mapped authoring, native folder round-trip, unchanged pin/pad geometry, and exact pre-release file refusal");
+  console.log("PASS pin-mapped authoring, native folder round-trip, and unchanged pin/pad geometry");
 }
 async function ui(){
   if(!process.argv.includes("--dom"))return;

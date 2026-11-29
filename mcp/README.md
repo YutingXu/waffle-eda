@@ -17,10 +17,7 @@ A full-project result carries `file_revision`, the digest of the saved native pr
 Altium, KiCad, Eagle and EasyEDA source sessions accept explicit preview, native Save As and foreign export through `import_design`. Save As retains source provenance. Exports report the features kept, converted or lost in the selected writer. Grant companion inputs with repeatable `--source-file`. Use `--output-root` to select another destination parent. See [import and export choices](../docs/mcp-and-cli.md).
 
 Open a native project folder or its manifest. A working CLI example is stored in
-`mcp/examples/sensor-interface/Board.waffle`. Pre-release designs, their journals and
-unbound file proposals report `pre-release-format` with this message.
-
-> This file is from a pre-release Waffle build; re-import the design from its source EDA
+`mcp/examples/sensor-interface/Board.waffle`.
 
 ## How it runs
 

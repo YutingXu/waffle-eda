@@ -238,13 +238,7 @@ globalThis.AtriumPourManager = (() => {
   let host = null, panel = null, ui = null, timer = 0, busy = false, lastClick = null;
   const selected = new Set();
   let rowsNow = [];
-  function el(tag, text, cls, attrs) {
-    const n = document.createElement(tag);
-    if (text != null) n.textContent = text;
-    if (cls) n.className = cls;
-    for (const [k, v] of Object.entries(attrs || {})) if (v != null && v !== false) n.setAttribute(k, v === true ? "" : v);
-    return n;
-  }
+  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {booleanAttrs: true}); }
   const btn = (text, fn, cls) => { const b = el("button", text, cls || "pm-btn ui-button", {type: "button"}); b.onclick = fn; return b; };
   const boardDoc = () => { const d = host?.doc?.(); return d?.kind === "pcb" ? d : null; };
   const U = () => G.Atrium?.units, unit = () => host?.units?.() === "mil" ? "mil" : "mm";

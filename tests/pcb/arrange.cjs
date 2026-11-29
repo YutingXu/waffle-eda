@@ -91,7 +91,7 @@ function checkInside(d, ids, region, margin) {
 // Wiring: lazy module, menu items, editor command, ECO option, preference.
 const {appFile} = require("../support/app-source-paths.cjs");
 const fs = require("fs"), read = f => fs.readFileSync(appFile(f), "utf8");
-assert.ok(/AtriumArrange: \{scripts: \["pcb\/arrange\.js"\]\}/.test(read("lazy.js")));
+assert.ok(/AtriumArrange: \{scripts: \["pcb\/arrange\.js"\], deps: \["AtriumGeometry"\]\}/.test(read("lazy.js")));
 assert.ok(/on\(\["AtriumArrange"\], "arrange-board", "arrange-rect"\)/.test(read("lazy.js")));
 assert.ok(read("index.html").includes('data-action="arrange-board"') && read("index.html").includes('data-action="arrange-rect"'));
 assert.match(read("editor.js"), /case "arrange-board":case "arrange-rect":\s*boardCommand\(a,"AtriumArrange",\(arrange,ctx\)=>arrange\.command\(a,ctx\)/);

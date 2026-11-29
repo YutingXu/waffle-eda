@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 
 // Commands are data-only. Byte capabilities enter through admitted editor inputs
 // or the bound MCP workspace adapter, outside public command arguments.
@@ -96,18 +97,8 @@
     return {rows,fields,partial:partial || wizard.partial,page,wizardInput:{table:wizard.table,delimiter:"csv"}};
   }
   const decode = value => {
-    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(value);
-    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    const bytes = new Uint8Array(Math.floor(value.replace(/=+$/,"").length*6/8));
-    let bits=0, current=0, n=0;
-    for (const char of value) {
-      if (char==="=") break;
-      const digit=alphabet.indexOf(char);
-      if (digit<0) fail("invalid_pdf","The PDF raster surface returned invalid bytes.");
-      current=(current<<6)|digit; bits+=6;
-      if (bits>=8) {bits-=8;bytes[n++]=(current>>bits)&255;}
-    }
-    return bytes;
+    try { return G.AtriumBase64.decode(value); }
+    catch { fail("invalid_pdf", "The PDF raster surface returned invalid bytes."); }
   };
   async function snip(args, context) {
     const link = fragment(context.project,args.id,args.page);

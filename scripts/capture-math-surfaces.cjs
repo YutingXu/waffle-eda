@@ -10,7 +10,7 @@ const {parseArgs} = require("node:util");
 const {chromium} = require("playwright-core");
 const {corpus} = require("./check-math-reference.cjs");
 
-const mathFiles = ["vendor/stix-two-math.js", "notebook/math-font.js", "notebook/math-tex.js", "notebook/math.js"];
+const mathFiles = ["core/base64.js", "vendor/stix-two-math.js", "notebook/math-font.js", "notebook/math-tex.js", "notebook/math.js"];
 const printFiles = ["core/path-record.js", "formats/pdf.js", "formats/pdf-fonts.js", "formats/print.js", "notebook/math-pdf.js"];
 const surfaces = ["canvas", "svg", "standalone-svg"];
 

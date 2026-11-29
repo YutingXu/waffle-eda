@@ -18,7 +18,6 @@ const memberText = ref => String(fs.readFileSync(folder + ref, "utf8"));
 const board = () => F.snapshot(index, memberText);
 const pcbRef = index.members.find(r => r.kind === "pcb"), sheetRef = index.members.find(r => r.kind === "schematic");
 const boardText = memberText(pcbRef.path), sheetText = memberText(sheetRef.path);
-const obsoleteText = '{"format":"atrium","version":1,"documents":[]}';
 
 assert.equal(F.core().codec.sha256(Uint8Array.of(97,98,99)), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
@@ -67,10 +66,6 @@ assert.equal(F.core().codec.sha256(Uint8Array.of(97,98,99)), "ba7816bf8f01cfea41
   assert.deepEqual(V.checkSchema(header, schema), []);
   assert.ok(V.checkSchema({kind:"part"},schema).length > 0);
   assert.equal(F.manifest(manifestText,"Project.waffle").project.name,index.project.name);
-  for (const name of ["early.waffle", "early.atrium"]) {
-    assert.throws(() => F.manifest(obsoleteText,name), /This file is from a pre-release Waffle build; re-import the design from its source EDA/);
-  }
-  assert.throws(() => F.parse('ATRIUM-JOURNAL 1\n{}', "Old.waffle"), /pre-release Waffle/);
   assert.throws(() => F.manifest(manifestText + manifestText.split("\n")[1]+"\n", "duplicate.waffle"));
   assert.throws(() => F.snapshot(index, name=>name === pcbRef.path ? boardText.replace(pcbRef.id,"other") : memberText(name)));
   assert.deepEqual(board().documents.map(d=>d.id),[sheetRef.id,pcbRef.id]);
@@ -111,11 +106,6 @@ if (process.versions.node) {
     assert.throws(()=>F.fromDisk(copy),/Choose the \.waffle manifest/);
     fs.unlinkSync(second);
     fs.unlinkSync(note);
-    const retired = path.join(copy,"Retired.waffle");
-    fs.writeFileSync(retired,obsoleteText);
-    assert.throws(()=>F.fromDisk(retired),/pre-release Waffle/);
-    assert.equal(F.fromDisk(copy).project.documents.length,2);
-    fs.unlinkSync(retired);
     const outside = path.join(scratch,"outside.wpcb");
     fs.renameSync(original,outside);
     fs.symlinkSync(outside,original);
@@ -262,21 +252,20 @@ const doc = (text, name) => {
   return {uri: {path: folder + name, fsPath: folder + name, scheme: "file", toString: () => "file:///w/" + name}, isClosed: false, isDirty: false, getText: () => text,
     positionAt: o => { let l = 0; while (l + 1 < starts.length && starts[l + 1] <= o) l++; return {line: l, character: o - starts[l]}; }};
 };
-const docs = [doc(manifestText, "Project.waffle"), doc(obsoleteText, "Early.waffle"), doc('{"kind": ', "Broken.waffle"), doc("{}", "other.json"),
+const docs = [doc(manifestText, "Project.waffle"), doc('{"kind": ', "Broken.waffle"), doc("{}", "other.json"),
   doc(manifestText + manifestText.split("\n")[1]+"\n", "Duplicate.waffle")];
 vscodeStub.workspace.textDocuments = docs;
 const ext = require("../../integrations/vscode/extension.js");
 ext.activate({extensionPath: extDir, extensionUri: {path: extDir, fsPath: extDir}, subscriptions: []});
 globalThis.__testDone = (async () => {
   assert.deepEqual(Object.keys(commands).sort(), ["waffle.clearProblems", "waffle.compareWithHead", "waffle.generateOutputs", "waffle.openPreview", "waffle.runDrc", "waffle.runErc"]);
-  for (let i = 0; i < 100 && collections.waffle.size < 4; i++) await new Promise(r => setTimeout(r, 20));
+  for (let i = 0; i < 100 && collections.waffle.size < 3; i++) await new Promise(r => setTimeout(r, 20));
   const diag = d => collections.waffle.get(String(d.uri));
   assert.deepEqual(diag(docs[0]), [], "the sample board validates clean");
-  assert.match(diag(docs[1])[0].message, /pre-release Waffle/);
-  assert.equal(diag(docs[2]).length, 1, "invalid JSON is one problem");
-  assert.equal(diag(docs[3]), undefined, "other JSON files are left alone");
-  assert.match(diag(docs[4])[0].message,/unique and sorted/);
-  assert.equal(diag(docs[4])[0].range.start.line, manifestText.split("\n").length-1);
+  assert.equal(diag(docs[1]).length, 1, "invalid JSON is one problem");
+  assert.equal(diag(docs[2]), undefined, "other JSON files are left alone");
+  assert.match(diag(docs[3])[0].message,/unique and sorted/);
+  assert.equal(diag(docs[3])[0].range.start.line, manifestText.split("\n").length-1);
   // Untrusted workspace: nothing that starts a process runs.
   for (const c of ["waffle.runDrc", "waffle.runErc", "waffle.generateOutputs", "waffle.compareWithHead"]) await commands[c]();
   assert.equal(shown.filter(m => /Trust this workspace/.test(m)).length, 4);

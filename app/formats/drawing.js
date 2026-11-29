@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Drawings (Project › Add New Drawing…): fabrication and assembly drawings kept live against
 // the board, in the manner of a draftsman document. A drawing is a project document of kind
 // "drawing" that holds sheets with placed views. Views store only references and placement;
@@ -894,10 +895,7 @@ globalThis.AtriumDrawing = (() => {
   }
 
   // ---------------------------------------------------------------- hit testing
-  function segDist(p, a, b) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-    return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
-  }
+  const segDist = globalThis.AtriumGeometry.pointSegmentDistance;
   function hitTest(ctx, sheet, p, tol) {
     const D = ctx.drawing;
     for (const t of [...D.texts].reverse()) { if (t.sheet !== sheet.id) continue; const b = V().textBox(t); if (p[0] >= b[0] - tol && p[0] <= b[2] + tol && p[1] >= b[1] - tol && p[1] <= b[3] + tol) return {kind: "text", id: t.id}; }

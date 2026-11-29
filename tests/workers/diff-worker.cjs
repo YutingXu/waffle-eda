@@ -163,8 +163,7 @@ moved.x += 2;
   await release.onmessage({data: {type: "init", globals: [...core, ...names]}});
   assert.deepEqual([...releaseReply.globals], [...core, ...names], "Release loads the same query modules in dependency order");
 
-  // The native Git worker reads one verified folder per revision. A file from a pre-release build
-  // must fail on either side, including when an earlier request populated its revision cache.
+  // The native Git worker reads one verified folder per revision.
   const fixtures = path.join(__dirname, "../fixtures"), manifest = "Sensor Board.waffle";
   const files = {}, objects = {};
   for (const name of [manifest, "Power.wsch"]) {
@@ -184,17 +183,7 @@ moved.x += 2;
   const missing = {revision:"absent", blob:null};
   assert.equal((await history([missing], {project:missing.revision})).result.value.project, null);
 
-  const retired = fs.readFileSync(path.join(fixtures, "compat", "projects", "v1.4-sample.atrium"));
-  const refused = {error:"This file is from a pre-release Waffle build; re-import the design from its source EDA"};
-  const digest = AtriumFormat2.sha256(retired);
-  const old = {revision:"historical", blob:native.blob, path:"Board.atrium", text:retired.toString("utf8")};
-  const wrongManifest = {revision:"historical", blob:native.blob, manifest, files:{[manifest]:digest}};
-  for (const side of [old, wrongManifest]) {
-    for (const request of [{project:side.revision}, {before:side.revision,after:native.revision}, {before:native.revision,after:side.revision}]) {
-      assert.deepEqual(await history([native, side], request, {[digest]:retired.toString("base64")}), refused);
-    }
-  }
   assert.equal((await history([native], {project:native.revision})).result.value.version, loaded.result.value.version);
   delete globalThis.self; delete globalThis.importScripts;
-  console.log("diff-worker: ok (watchdog, sliced fallback, full change parity, verified native and refused historical revisions)");
+  console.log("diff-worker: ok (watchdog, sliced fallback, full change parity, verified native revisions)");
 })().catch(e => { console.error(e); process.exitCode = 1; });

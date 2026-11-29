@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 // AtriumPDFFonts: embedded Unicode fonts for AtriumPDF. Loads after pdf.js (lazy module
 // AtriumPDFFonts) and registers the vendored DejaVu Sans subset (vendor/dejavu-sans.js) with
 // AtriumPDF.useFont, so every PDF the app writes keeps its text as real, selectable, searchable
@@ -18,20 +19,7 @@ globalThis.AtriumPDFFonts = (() => {
   const fail = m => { throw Error(m); };
 
   // ------------------------------------------------------------ base64 (no atob in every runner)
-  const B64 = new Int16Array(256).fill(-1);
-  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".split("").forEach((c, i) => { B64[c.charCodeAt(0)] = i; });
-  function decode(s) {
-    s = String(s || "");
-    const out = new Uint8Array(Math.floor(s.length * 3 / 4) + 3);
-    let o = 0, acc = 0, n = 0;
-    for (let i = 0; i < s.length; i++) {
-      const v = B64[s.charCodeAt(i) & 255];
-      if (v < 0) continue;
-      acc = acc << 6 | v; n += 6;
-      if (n >= 8) { n -= 8; out[o++] = acc >> n & 255; }
-    }
-    return out.slice(0, o);
-  }
+  const decode = s => globalThis.AtriumBase64.decode(String(s || ""));
 
   // ------------------------------------------------------------ reading
   const u16 = (b, p) => b[p] << 8 | b[p + 1];
@@ -282,13 +270,7 @@ globalThis.AtriumPDFFonts = (() => {
   }
   function svgTypeface(face, gids, alias) {
     const bytes=face.font().subset([...gids].sort((a,b)=>a-b));
-    const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    const data=[];
-    for (let i=0;i<bytes.length;i+=3) {
-      const a=bytes[i], b=bytes[i+1], c=bytes[i+2];
-      data.push(alphabet[a>>2]+alphabet[(a&3)<<4 | b>>4]+(b==null ? "=" : alphabet[(b&15)<<2 | c>>6])+(c==null ? "=" : alphabet[c&63]));
-    }
-    return '@font-face{font-family:'+alias+';src:url(data:font/ttf;base64,'+data.join("")+') format("truetype")}';
+    return '@font-face{font-family:'+alias+';src:url(data:font/ttf;base64,'+globalThis.AtriumBase64.encode(bytes)+') format("truetype")}';
   }
 
   function install() {

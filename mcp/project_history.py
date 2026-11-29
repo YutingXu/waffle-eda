@@ -3,13 +3,12 @@ import json
 import time
 
 from board_runner import APP, MODULES
-from obsolete_project import ObsoleteProject
 from git_head import BaselineError, OutsideWorktree, ProjectHistory, SOURCE_EXTENSIONS, TIMEOUT, query
 
 MODULES.setdefault("project-history-summary", (APP / "history/project-history-summary.js", ("diff",), False))
 MODULES.setdefault("history-catalogue", (APP / "library/parts.js", ("model",), False))
 MODULES.setdefault("history-assemble", (APP / "workers/import-worker-client.js", ("import-formats", "history-catalogue"), False))
-MODULES.setdefault("history-source", (APP / "history/project-history-source.js", ("history-assemble", "project-history-summary", "obsolete-project"), False))
+MODULES.setdefault("history-source", (APP / "history/project-history-source.js", ("history-assemble", "project-history-summary"), False))
 LIMIT = 20
 
 
@@ -137,8 +136,6 @@ def history_page(server, history, args, offset, limit):
         except (ValueError, RuntimeError) as e:
             # A bad historical file cannot hide the surrounding, valid revisions.
             text["summary_error"] = str(e)
-            if isinstance(e, ObsoleteProject):
-                row["error_code"] = e.code
         rows.append(row)
     return {"repository": True, "head": page["head"], "snapshot": page["snapshot"],
             "commits": rows, "next_offset": offset + len(rows) if page["more"] else None,

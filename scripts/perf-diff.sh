@@ -27,7 +27,7 @@ import sys, os
 app, out = sys.argv[1:3]
 h = open(app + "/index.html").read()
 h = h.replace("<head>", '<head><base href="file://%s/"><script>window.__errs=[];addEventListener("error",e=>__errs.push(e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno));</script>' % app, 1)
-extra = "".join('<script src="%s"></script>' % s for s in ["schematic/sch-objects.js", "project/hierarchy.js", "library/component-match.js", "history/diff.js", "history/diff-model.js", "history/diff-props.js", "history/diff-view.js"] if os.path.exists(os.path.join(app, s)))
+extra = "".join('<script src="%s"></script>' % s for s in ["core/base64.js", "core/geometry.js", "schematic/sch-objects.js", "project/hierarchy.js", "library/component-match.js", "history/diff.js", "history/diff-model.js", "history/diff-props.js", "history/diff-view.js"] if os.path.exists(os.path.join(app, s)))
 extra += ''.join('<link rel="stylesheet" href="%s">' % s for s in ["history/diff-props.css", "history/diff-view.css"] if os.path.exists(os.path.join(app, s)))
 probe = "const STRIDE=%d;" % int(os.environ.get("EDIT_STRIDE", "97")) + r'''
 function probe(){

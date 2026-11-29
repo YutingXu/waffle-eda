@@ -115,8 +115,6 @@ interface AtriumHostAPI {
   externalRun(run: object): Promise<any>;
   externalCancel(runId: string): boolean;
   openURL?(url: string): unknown;
-  /** Keep a copy of the original project file before a format upgrade (compat.js). */
-  backupProject?(version: unknown): Promise<unknown>;
   /** Git queries for revision review (revision-panel.js): op names the query. */
   gitQuery?(op: string, args?: Record<string, unknown>, options?: {advisory?: boolean}): Promise<unknown>;
   historyQuery?(op: "sourceLog" | "projectLog" | "projectBlobs" | "sourceRevision", args?: Record<string, unknown>): Promise<unknown>;
@@ -563,7 +561,6 @@ declare var AtriumDFA: AtriumGen<"AtriumDFA">; // app/dfa.js
 declare var AtriumDFM: AtriumGen<"AtriumDFM">; // app/dfm.js
 declare var AtriumDiagnostics: AtriumGen<"AtriumDiagnostics">; // app/diagnostics.js
 declare var AtriumDiff: AtriumGen<"AtriumDiff">; // app/diff.js
-declare var AtriumDiffCore: AtriumGen<"AtriumDiffCore">; // app/diff-core.js
 declare var AtriumDiffExport: AtriumGen<"AtriumDiffExport">; // app/diff-export.js
 declare var AtriumDiffModel: AtriumGen<"AtriumDiffModel">; // app/diff-model.js
 declare var AtriumDiffPair: AtriumGen<"AtriumDiffPair">; // app/diffpair.js
@@ -776,7 +773,6 @@ declare var AtriumNotebookNativeInput: AtriumGen<"AtriumNotebookNativeInput">; /
 declare var AtriumNotebookOutput: AtriumGen<"AtriumNotebookOutput">; // app/notebook-output.js
 declare var AtriumNumericFields: AtriumGen<"AtriumNumericFields">; // app/numeric-fields.js
 declare var AtriumNoteFields: AtriumGen<"AtriumNoteFields">; // app/note-fields.js
-declare var AtriumObsoleteProject: AtriumGen<"AtriumObsoleteProject">; // app/obsolete-project.js
 declare var AtriumOutputJobs: AtriumGen<"AtriumOutputJobs">; // app/output-jobs.js
 declare var AtriumPalette: AtriumGen<"AtriumPalette">; // app/palette.js
 declare var AtriumPaletteActions: AtriumGen<"AtriumPaletteActions">; // app/palette-actions.js
@@ -832,7 +828,6 @@ declare var AtriumProblemMarks: AtriumGen<"AtriumProblemMarks">; // app/problem-
 declare var AtriumProjectArchive: AtriumGen<"AtriumProjectArchive">; // app/project-archive.js
 declare var AtriumProjectArchiveUI: AtriumGen<"AtriumProjectArchiveUI">; // app/project-archive-ui.js
 declare var AtriumProjectConnections: AtriumGen<"AtriumProjectConnections">; // app/project-connections.js
-declare var AtriumProjectHistory: AtriumGen<"AtriumProjectHistory">; // app/project-history.js
 declare var AtriumProjectHistoryData: AtriumGen<"AtriumProjectHistoryData">; // app/project-history-data.js
 declare var AtriumProjectHistoryReport: AtriumGen<"AtriumProjectHistoryReport">; // app/project-history-summary.js
 declare var AtriumProjectRules: AtriumGen<"AtriumProjectRules">; // app/project-rules.js
@@ -853,7 +848,6 @@ declare var AtriumReleaseWorkerModules: readonly (readonly [name: string, file: 
 declare var AtriumReturnPath: AtriumGen<"AtriumReturnPath">; // app/return-path.js
 declare var AtriumReviewAnnotate: AtriumGen<"AtriumReviewAnnotate">; // app/review-annotate.js
 declare var AtriumReviewComments: AtriumGen<"AtriumReviewComments">; // app/review-comments.js
-declare var AtriumReviewDiff: AtriumGen<"AtriumReviewDiff">; // app/review-diff.js
 declare var AtriumReviewNotes: AtriumGen<"AtriumReviewNotes">; // app/review-notes.js
 declare var AtriumRevisionGeometry: AtriumGen<"AtriumRevisionGeometry">; // app/revision-geometry.js
 declare var AtriumRevisionPanel: AtriumGen<"AtriumRevisionPanel">; // app/revision-panel.js

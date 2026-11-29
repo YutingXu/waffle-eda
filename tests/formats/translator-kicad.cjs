@@ -9,7 +9,7 @@ if (!globalThis.AtriumTranslators && fs.existsSync(path.join(app, "translator-wo
     if (name === "vendor/cfb.min.js") globalThis.CFB = require(require("../support/app-source-paths.cjs").appFileFrom(app, name));
     else require(require("../support/app-source-paths.cjs").appFileFrom(app, name));
   }
-  for (const name of ["obsolete-project", "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators"])
+  for (const name of ["translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators"])
     require(require("../support/app-source-paths.cjs").appFileFrom(app, name + ".js"));
 }
 if (!globalThis.AtriumKiCadImport) for (const name of ["model", "rules", "board-shape","board-shape-sources", "sch-objects", "source-file", "pcb-pours", "sexpr", "import-kicad", "library-import-kicad"])

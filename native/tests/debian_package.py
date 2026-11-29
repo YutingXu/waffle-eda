@@ -95,15 +95,6 @@ def verify(package, stage=None):
         sample = root / "Analog front end.waffle"
         sample.write_text('{"kind":"project","formatVersion":"2.0","id":"package","name":"Package check"}\n')
         app.check_open_selection([app.project_path(str(sample))])
-        old = root / "old"
-        old.mkdir()
-        for ext in ("waffle","atrium"):
-            held = old / ("Legacy." + ext)
-            held.write_bytes(b'{"format":"atrium","version":1,"documents":[],"library":[]}')
-            before = held.read_bytes()
-            proc = subprocess.run([launcher,"--browser",str(held)],capture_output=True,text=True)
-            assert proc.returncode == 1 and proc.stderr.strip() == app.PRE_RELEASE_MESSAGE and not proc.stdout
-            assert held.read_bytes() == before and not (old / ".waffle").exists()
         with patch.dict(os.environ, {"XDG_DATA_HOME": str(root)}):
             assert app.data_dir() == root / "waffle"
         bad = subprocess.run([launcher, str(root / "missing.waffle")], capture_output=True)

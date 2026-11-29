@@ -8,7 +8,7 @@
 // Fixtures: synthetic ASCII PcbDoc and SchDoc built below.
 const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
-for (const name of ["obsolete-project","model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
+for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
   "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators","parts","import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const T = AtriumTranslators, R = AtriumTranslatorRegistry, CC = AtriumComponentClasses;

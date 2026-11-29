@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Arrange Within Board / Arrange Within Rectangle (Tools › Component Placement), as in Altium.
 // A simple, fast packer: it puts the chosen footprints inside the board outline (or a picked
 // rectangle) without overlapping each other or the footprints already there. It is not the
@@ -37,14 +38,7 @@ globalThis.AtriumArrange = (() => {
     for (const p of pts || []) { if (!Array.isArray(p)) continue; x0 = Math.min(x0, +p[0]); y0 = Math.min(y0, +p[1]); x1 = Math.max(x1, +p[0]); y1 = Math.max(y1, +p[1]); }
     return x0 <= x1 && y0 <= y1 ? [x0, y0, x1, y1] : null;
   }
-  function insidePoly(x, y, poly) {
-    let c = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const [xi, yi] = poly[i], [xj, yj] = poly[j];
-      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
-    }
-    return c;
-  }
+  const insidePoly = globalThis.AtriumGeometry.inRingAt;
   function edgeDist(p, poly) { let d = Infinity; for (let i = 0; i < poly.length; i++) d = Math.min(d, A().nearSegment(p, poly[i], poly[(i + 1) % poly.length])); return d; }
   const defsOf = (defs, project) => defs instanceof Map ? defs : new Map((project?.library || []).map(d => [d.id, d]));
 

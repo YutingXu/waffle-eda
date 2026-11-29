@@ -20,7 +20,7 @@ ROOT = EXT.parents[1]
 sys.path.insert(0, str(ROOT / "mcp"))
 from board_runner import APP, resolve
 
-FORMAT_ROOTS = ("obsolete-project", "format-2-model", "table-format")
+FORMAT_ROOTS = ("format-2-model", "table-format")
 VIEWER_ROOTS = ("board-shape", "sch-objects", "pcb-net-labels", "canvas")
 HISTORY_FILES = ("checks/waivers.js", "checks/net-intent.js", "core/signals.js", "library/component-match.js", "pcb/pour-marker.js", "history/diff.js")
 REQUIRE = re.compile(r"\brequire\s*\(\s*(['\"])(\.{1,2}/[\w./-]+)\1\s*\)")

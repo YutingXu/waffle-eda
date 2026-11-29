@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Auto placement proposals (Allegro X AI style generative placement, but deterministic).
 //
 // propose(project, doc, defs, options) places footprints inside the board outline and
@@ -81,14 +82,7 @@ globalThis.AtriumAutoplace = (() => {
     return [x0, y0, x1, y1];
   }
   const sep = (a, b) => Math.max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]);
-  function insidePoly(x, y, poly) {
-    let r = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
-      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) r = !r;
-    }
-    return r;
-  }
+  const insidePoly = globalThis.AtriumGeometry.inRingAt;
   const bbox = pts => { let x0 = INF, y0 = INF, x1 = -INF, y1 = -INF; for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return x0 === INF ? null : [x0, y0, x1, y1]; };
   const isRect = (pts, b) => pts.length === 4 && pts.every(([x, y]) => (Math.abs(x - b[0]) < EPS || Math.abs(x - b[2]) < EPS) && (Math.abs(y - b[1]) < EPS || Math.abs(y - b[3]) < EPS));
 

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Pour clearance verification: poured copper against the
 // Clearance rules. The pour engine offsets every obstacle by the polygon's own clearance, and DRC's
 // Clearance check does not read poured copper, so a polygon whose `clearance` is below the rule, or a
@@ -23,23 +24,6 @@ globalThis.AtriumDRCPours = (() => {
   const TYPE = "pourClearance", TITLE = "Pour Clearance";
 
   // ---------------------------------------------------------------- geometry
-  function segDist(p, q, r, s) {
-    // Exact distance between segments pq and rs (0 when they cross).
-    const d1x = q[0] - p[0], d1y = q[1] - p[1], d2x = s[0] - r[0], d2y = s[1] - r[1];
-    const den = d1x * d2y - d1y * d2x;
-    if (Math.abs(den) > 1e-18) {
-      const t = ((r[0] - p[0]) * d2y - (r[1] - p[1]) * d2x) / den, u = ((r[0] - p[0]) * d1y - (r[1] - p[1]) * d1x) / den;
-      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) { const at = [p[0] + t * d1x, p[1] + t * d1y]; return {d: 0, a: at, b: at}; }
-    }
-    let best = null;
-    const pt = (x, a, b) => {
-      const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, u = l ? Math.max(0, Math.min(1, ((x[0] - a[0]) * dx + (x[1] - a[1]) * dy) / l)) : 0;
-      const c = [a[0] + u * dx, a[1] + u * dy], d = Math.hypot(x[0] - c[0], x[1] - c[1]);
-      return {d, a: x, b: c};
-    };
-    for (const c of [pt(p, r, s), pt(q, r, s), pt(r, p, q), pt(s, p, q)]) if (!best || c.d < best.d) best = c;
-    return best;
-  }
   const inside=(x,y,rings)=>rings.reduce((odd,ring)=>odd!==G.AtriumGeometry.inFlatRing(x,y,ring),false);
   const bandsOf=(rings,h)=>P().edgeBands(rings,h).inside;
   // The region's edges in a uniform grid, for neighbour queries.
@@ -101,19 +85,14 @@ globalThis.AtriumDRCPours = (() => {
         }
       }
     }
-    function inside(x, y) {
+    const localInside = (x, y) => {
       let odd = false;
       for (let r = 0; r < rings.length; r++) {
-        if (!(boxes[4 * r + 1] <= y && boxes[4 * r + 3] > y && boxes[4 * r + 2] >= x)) continue;
-        const ring = rings[r];
-        for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
-          const ax = ring[i], ay = ring[i + 1], bx = ring[j], by = ring[j + 1];
-          if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) odd = !odd;
-        }
+        if (boxes[4 * r + 1] <= y && boxes[4 * r + 3] > y && boxes[4 * r + 2] >= x && G.AtriumGeometry.inFlatRing(x, y, rings[r])) odd = !odd;
       }
       return odd;
-    }
-    return {inside, prepare() {}, query: gridQuery(m, cell, key)};
+    };
+    return {inside: localInside, prepare() {}, query: gridQuery(m, cell, key)};
   }
   // The gap between a DRC feature (convex pieces grown by a radius) and the poured region.
   function gapTo(f, rings, grid, need) {
@@ -128,8 +107,8 @@ globalThis.AtriumDRCPours = (() => {
       grid.query([p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], (r, i) => {
         const ring = rings[r], n = ring.length >> 1, j = (i + 1) % n, a = [ring[2 * i], ring[2 * i + 1]], b = [ring[2 * j], ring[2 * j + 1]];
         for (const [u, v] of p.edges) {
-          const c = segDist(u, v, a, b), d = Math.max(0, c.d - p.radius);
-          if (d < best.d) best = {d, at: [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2]};
+          const c = G.AtriumGeometry.closestSegments(u, v, a, b), d = Math.max(0, c.d - p.radius);
+          if (d < best.d) best = {d, at: [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]};
         }
       });
       void reach;

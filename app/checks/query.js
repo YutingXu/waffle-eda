@@ -1,6 +1,7 @@
 "use strict";
 // @ts-ignore CommonJS entry point. Browser and worker loaders declare these files.
 if (typeof module!=="undefined" && typeof require==="function") {
+  if (!globalThis.AtriumGeometry) require("../core/geometry.js");
   if (!globalThis.AtriumQueryExchange) require("./query-exchange.js");
   if (!globalThis.AtriumDesignQuery) require("./design-query.js");
 }
@@ -128,14 +129,7 @@ globalThis.AtriumQuery = (() => {
   }
   const same = (a, b) => a != null && b != null && lower(a) === lower(b);
   const ALL_NETS = "all nets", ALL_COMPONENTS = "all components";
-  function insidePoly(p, poly) {
-    let inside = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
-    }
-    return inside;
-  }
+  const insidePoly = globalThis.AtriumGeometry.inRing;
   const roomNamed = (rooms, name) => (Array.isArray(rooms) ? rooms : []).find(r => same(r.name, name) && Array.isArray(r.points) && r.points.length > 2) || null;
   // Altium layer groups: signal (any copper), mid (inner copper), outside (top or bottom), multi-layer.
   function layerGroup(group, layer, span) {
