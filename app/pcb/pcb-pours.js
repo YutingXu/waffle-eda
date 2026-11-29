@@ -1069,6 +1069,7 @@ globalThis.AtriumPCBPours=(()=>{
   // changed ring (copperChange's rings); otherwise the boxes of its changed edges. Without k, the rings'.
   function viewDamage(a,b,k){
     if(!a||!b||a.none!==b.none)return null;
+    /** @type {any[] & {layers?: Set<string>}} */
     const boxes=[];boxes.layers=new Set();
     if(a.hook!==b.hook){
       const d=api.displayHook?.damage?.(a.hook,b.hook);if(!d)return null;

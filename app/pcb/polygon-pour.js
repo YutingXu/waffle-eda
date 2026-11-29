@@ -2847,6 +2847,7 @@ globalThis.AtriumPolygonPour=(()=>{
   }
   function areaLayout(islands,frame){
     let n=0;for(const isl of islands)n+=1+isl.holes.length;
+    /** @type {ReturnType<typeof areaCells> & {big: any[], islands: Map<any, any>, own: Set<any> | null, cells?: any[][]}} */
     const L={...areaCells(frame[0],frame[1],frame[2],frame[3],n),big:[],islands:new Map(),own:null};
     L.cells=Array.from({length:L.cols*L.rows},()=>[]);
     for(const isl of islands){const o=areaEntry(isl,true);areaPlace(L,o,false);L.islands.set(o,isl);for(const h of isl.holes)areaPlace(L,areaEntry(h,false),false);}
@@ -3028,7 +3029,7 @@ globalThis.AtriumPolygonPour=(()=>{
       checked.add(h);
       const before=areaParent(L0,h),was=replacedBy.get(before)||before,next=areaParent(E,h);
       if(next===was)return;
-      if(carried.get(was)?.delete(h));else if(was)note(lost,was,h);
+      if(!carried.get(was)?.delete(h)&&was)note(lost,was,h);
       if(next)note(gained,next,h);else areaPlace(E,h,true);
     });
     for(const h of pending){const p=areaParent(E,h);if(p)note(gained,p,h);else areaPlace(E,h,true);}
@@ -6516,6 +6517,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function tileDamage(from,to){
     if(from===to)return [];
     if(!(to>from)||!tiles.marks.length||tiles.marks[0].v>from+1)return null;
+    /** @type {any[] & {layers?: Set<string>}} */
     const out=[];out.layers=new Set();
     for(const m of tiles.marks){
       if(m.v<=from||m.v>to)continue;
