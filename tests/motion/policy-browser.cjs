@@ -39,6 +39,7 @@ async function checkColdFlags(browser) {
       const motion = await AtriumLazy.need("AtriumMotion");
       return {flags:earlyButterFlags, motion:motion.butterEnabled(), broker:!!globalThis.AtriumButter};
     }), "loading AtriumMotion while the command broker is held");
+    // Before Preferences loads, only a stored boolean true counts ("true" and 1 do not).
     assert.deepEqual(cold, {flags:[true,false,false,false], motion:true, broker:false});
     assert.equal(prefsWaited, false, "editor/prefs.js waited 10 s for AtriumMotion's script to be requested: if AtriumMotion now loads after prefs.js, this test must hold the broker another way");
     release();
@@ -46,7 +47,9 @@ async function checkColdFlags(browser) {
     await page.waitForFunction(() => AtriumNavHost.project().name === "Sensor interface" &&
       !!AtriumKeymap.command("butter.motion.policy"));
     const enabled = await page.evaluate(() => ["motion", "links", "numericFields", "macros"].map(feature => AtriumButter.state(feature).enabled));
-    assert.deepEqual(enabled, cold.flags);
+    // Once Preferences has bound AtriumLabs, the graduated links feature takes its default (on),
+    // since its stored value is not a boolean. The beta features keep their cold answers.
+    assert.deepEqual(enabled, [true, true, false, false]);
     await page.locator("#canvas").focus();
     await page.keyboard.press("F1");
     const palette = page.locator("#palette[open]");
@@ -86,6 +89,8 @@ async function checkColdFlags(browser) {
     });
     await page.goto(pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    // The demo opens in a leave-project transaction: a command dispatched before it lands is refused as stale.
+    await page.waitForFunction(() => AtriumNavHost.project().name === "Sensor interface");
     const feature = await page.evaluate(async()=>{
       await AtriumLazy.need("AtriumButter");
       const id = suffix => `butter.motion.${suffix}`;
