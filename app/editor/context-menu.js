@@ -621,7 +621,7 @@ globalThis.AtriumContextMenu = (() => {
     try {
       if (!await t.ask()) return false;
       const empty = globalThis.Atrium.project("Untitled", globalThis.AtriumParts?.catalogue || []);
-      if (!t.current() || !await host.replaceProject(empty, {copy:true, starter:true, leave:t, current:t.current})) return false;
+      if (!t.current() || !await host.replaceProject(empty, {copy:true, starter:true, leave:t, current:t.current, closeProject:true})) return false;
       globalThis.AtriumAutosave?.closed?.();
       host.info?.("Closed " + name);
       host.act("start-page");

@@ -196,7 +196,7 @@ globalThis.AtriumKeymap = (() => {
     ["lock","Lock selection","Edit",{when:"pcb"}],["unlock","Unlock selection","Edit",{when:"pcb"}],
     ["union-create","Create union from selection","Edit",{when:"pcb"}],["union-add","Add selection to union","Edit",{when:"pcb"}],["union-break","Break union","Edit",{when:"pcb"}],
     ["flip-board","Flip board view","View",{when:"pcb",short:"Flip board"}],["hud","Toggle heads-up display","View",{when:"pcb"}],
-    ["snap-object","Toggle object snap","View",{when:"pcb"}],["snap-options","Snap options…","View",{when:"pcb"}],
+    ["snap-object","Toggle object snap","View",{when:"pcb"}],["snap-options","Snap options…","View",{when:"pcb"}],["customise-active-bar","Customise Active Bar…","View"],
     ["symbol-wizard","Symbol wizard (from a pin table)…","Tools",{short:"Symbol wizard"}],["teardrops","Teardrops…","Tools",{when:"pcb",short:"Teardrops"}],["autoplace-proposal","Auto place (proposal)…","Tools",{when:"pcb",short:"Auto place"}],["plan-power-planes","Plan power planes…","Tools",{when:"pcb",short:"Power planes"}],["pdn-analysis","PDN analyzer (DC voltage drop, current density)…","Tools",{when:"pcb",short:"PDN analyzer"}],["calculators","Calculators (track width, via, impedance, E-series …)","Tools",{short:"Calculators"}],["pour-manager","Polygon pour manager (Pours panel)","Design",{when:"pcb",short:"Pours"}],
     ["smart-guides","Toggle smart guides","View"],
     ["designators-place","Auto-place designators","Tools",{when:"pcb"}],["designators-follow","Designators follow moved parts","Tools",{when:"pcb"}],["split-wire","Split wire","Edit",{when:"schematic"}],["escape","Cancel / end current stage","Edit"],
@@ -366,7 +366,7 @@ globalThis.AtriumKeymap = (() => {
     const when=[focus&&"focus == "+focus,spec.when&&(focus&&/\|\|/.test(spec.when)?"("+spec.when+")":spec.when)].filter(Boolean).join(" && ");
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,inForms:!!spec.inForms,short:spec.short,
-      titles:spec.titles||null,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,notebook:!!spec.notebook,palette:builtin?spec.palette:undefined,builtin,order:commandOrder++};
+      titles:spec.titles||null,icon:spec.icon,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,notebook:!!spec.notebook,palette:builtin?spec.palette:undefined,builtin,order:commandOrder++};
     cmd.whenTest=compileWhen(cmd.when);
     commands.set(cmd.id,cmd);return cmd;
   }
@@ -647,21 +647,21 @@ globalThis.AtriumKeymap = (() => {
   function table(){return compiled||(compiled=build());}
 
   // ---------------------------------------------------------------- runtime helpers (no allocation)
-  function anyPass(list,s,c){for(let i=0;i<list.length;i++)if(list[i].test(s,c))return true;return false;}
-  function firstPass(list,s,c){for(let i=0;i<list.length;i++)if(list[i].test(s,c))return list[i];return null;}
-  const live=(n,s,c)=>anyPass(n.any,s,c);
-  const isPrefix=(n,s,c)=>n.children!==null&&anyPass(n.desc,s,c);
+  function firstPass(list,s,c,accept){for(let i=0;i<list.length;i++)if((!accept||accept(list[i]))&&list[i].test(s,c))return list[i];return null;}
+  const anyPass=(list,s,c,accept)=>firstPass(list,s,c,accept)!==null;
+  const live=(n,s,c,accept)=>anyPass(n.any,s,c,accept);
+  const isPrefix=(n,s,c,accept)=>n.children!==null&&anyPass(n.desc,s,c,accept);
   function chordName(chord,spellComma){return joinKeys(chordKeys({key:chord>>4,mods:chord&15,mod:false},false,spellComma),false);}
   function prefixName(n){
     const plain=n.path.map(ch=>(ch&15)?chordName(ch):names[ch>>4]).join(" ");
     return PREFIX_NAMES[plain]||n.path.map(chord=>chordName(chord,n.path.length>1)).join(", ");
   }
   function labelOf(rec,kind){return rec.label||rec.command.short||rec.command.titles?.[kind]||rec.command.title;}
-  function hintText(n,s,c){
+  function hintText(n,s,c,accept){
     const parts=[];
     for(const k of n.kids){
-      if(isPrefix(k,s,c))parts.push(chordName(k.chord)+" "+prefixName(k)+"…");
-      else{const rec=firstPass(k.bindings,s,c);if(rec)parts.push(chordName(k.chord)+" "+labelOf(rec,s.kind));}
+      if(isPrefix(k,s,c,accept))parts.push(chordName(k.chord)+" "+prefixName(k)+"…");
+      else{const rec=firstPass(k.bindings,s,c,accept);if(rec)parts.push(chordName(k.chord)+" "+labelOf(rec,s.kind));}
     }
     return prefixName(n)+" · "+parts.join("   ");
   }
@@ -806,7 +806,7 @@ globalThis.AtriumKeymap = (() => {
     return focusPass(table().root.get(k*16+eventMask(e,k)),state);
   }
   // A lead binding shares its key with a prefix (Modern: ⌘K opens the palette); editor-keys.js runs it.
-  function leadOf(n,s,c){for(const r of n?.bindings||[])if(r.lead&&r.test(s,c))return r;return null;}
+  function leadOf(n,s,c,accept){for(const r of n?.bindings||[])if(r.lead&&(!accept||accept(r))&&r.test(s,c))return r;return null;}
   function cheatSheet(kind,raw=false){
     const t=table(),groups=new Map();
     for(const cmd of [...commands.values()].sort(byCategory)){

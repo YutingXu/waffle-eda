@@ -62,9 +62,6 @@
 .msg-icon-error .msg-shape {fill:var(--msg-error)}
 .msg-icon-warning .msg-shape {fill:var(--msg-warning);stroke:var(--msg-warning);stroke-linejoin:round}
 .msg-icon-info .msg-shape {fill:var(--msg-info)}
-.msg-foot {display:flex;justify-content:space-between;gap:12px;flex:none;height:20px;align-items:center;padding:0 8px;border-top:1px solid var(--line);color:var(--muted);font-size:var(--fs-11);white-space:nowrap;overflow:hidden}
-.msg-hint {color:var(--faint);overflow:hidden;text-overflow:ellipsis}
-@media(max-width:700px){.msg-hint {display:none}}
 /* Column widths live on <col> elements (messages.js, the user's widths); Message takes the rest. The
    divider on a header cell's end edge resizes the column: a 6 px hit area, an accent rule while used. */
 .msg-grid thead th {position:sticky}

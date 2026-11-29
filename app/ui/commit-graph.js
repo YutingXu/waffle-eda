@@ -13,14 +13,15 @@
 //                            current}} where top is the y of row `first` in canvas pixels. kind "commit",
 //                            "merge", "working" (ring), "step" (small dot) or "none".
 //   palette(node)            lane colours read from the theme tokens, once per theme change.
+//   revisionPage(o)          SVG geometry for a revision picker page. Carry `tail` into the next page.
 //
 // Colours: lane 0 (the current line of work) is --accent; other lanes cycle through the identity hues the
 // avatars use (success, insight, info) and --muted. A lane is a branch identity, not a status, so the
 // warning and danger tones are never used for lanes.
 globalThis.AtriumCommitGraph = (() => {
   const LANE = 12;
-  function lanes(commits) {
-    let open = [], dash = [];
+  function lanes(commits, tail = {open: [], dash: []}) {
+    const {open, dash} = tail;
     const rows = [];
     const take = () => { let k = open.indexOf(null); if (k < 0) { k = open.length; open.push(null); dash.push(false); } return k; };
     for (const c of commits) {
@@ -45,6 +46,30 @@ globalThis.AtriumCommitGraph = (() => {
     let n = 1;
     for (const r of rows) n = Math.max(n, r.before.length, r.after.length, r.lane + 1);
     return Math.min(n, max) * LANE + LANE / 2;
+  }
+  function revisionPage({commits, tail = {open: [], dash: []}, max, height}) {
+    const rows = lanes(commits, tail), mid = height / 2;
+    const x = i => Math.min(i, max - 1) * LANE + LANE / 2;
+    const patterns = new Map();
+    const cells = rows.map(row => {
+      const edges = [];
+      const line = (x1, y1, x2, y2, lane) => {
+        const d = x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`;
+        edges.push([lane % 6, d]);
+      };
+      row.before.forEach((rev, j) => {
+        if (rev == null) return;
+        if (j === row.lane || row.joins.includes(j)) line(x(j), 0, x(row.lane), mid, j);
+        else if (row.after[j] != null) line(x(j), 0, x(j), height, j);
+      });
+      for (const k of row.to) line(x(row.lane), mid, x(k), height, k);
+      // A wide history repeats the same ordered strokes on many rows. Share their
+      // exact geometry, including overlapping strokes and their antialiased edges.
+      const key = edges.length > max ? JSON.stringify(edges) : null;
+      if (key && !patterns.has(key)) patterns.set(key, edges);
+      return {edges: patterns.get(key) || edges, key, x: x(row.lane), lane: row.lane % 6, merge: row.to.length > 1};
+    });
+    return {cells, tail, width: width(rows, max) - LANE / 2};
   }
   const TOKENS = ["--accent", "--success", "--insight", "--info", "--muted"];
   let cache = null;
@@ -106,5 +131,5 @@ globalThis.AtriumCommitGraph = (() => {
       if (n.current) { ctx.beginPath(); ctx.arc(cx, cy, radius + 2.5, 0, Math.PI * 2); ctx.strokeStyle = tint; ctx.lineWidth = 1; ctx.stroke(); }
     }
   }
-  return Object.freeze({LANE, lanes, width, paint, palette, reset});
+  return Object.freeze({LANE, lanes, width, revisionPage, paint, palette, reset});
 })();

@@ -1,8 +1,6 @@
 """Recognize a retired project header without opening a design or its companions."""
 import json
 from pathlib import Path, PurePosixPath
-import struct
-import zipfile
 import re
 
 NOTE = "This file is from a pre-release Waffle build; re-import the design from its source EDA"
@@ -54,6 +52,8 @@ def reject(data, name=""):
 
 def reject_archive(stream):
     """Inspect only project prefixes in an ordinary ZIP. Never extract an entry."""
+    import struct
+
     stream.seek(0, 2)
     end = stream.tell()
     stream.seek(max(0, end - 65557))
@@ -65,6 +65,8 @@ def reject_archive(stream):
     if (disk or directory_disk or disk_count != count or count > 10000 or size > 8 << 20 or
             len(tail) - offset != 22 + comment or start + size > end):
         return
+    import zipfile
+
     old = False
     try:
         with zipfile.ZipFile(stream) as archive:

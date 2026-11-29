@@ -65,15 +65,13 @@ globalThis.AtriumDesignQuery = (() => {
   }
   function compile(input, supplied = {}) {
     const record = typeof input === "string" ? {languageVersion:1,source:input} : input;
-    const hints = [], deps = new Set(), terms = [], comparisons = [], measurements=[], ranges=new Map();
     if (!R.valid(record,{allowUnknown:!!supplied.allowUnknown})) {
-      return {ok:false,hints,diagnostics:[{code:record?.languageVersion === 1 ? "record" : "language-version",
+      return {ok:false,hints:[],diagnostics:[{code:record?.languageVersion === 1 ? "record" : "language-version",
         message:"Invalid or unsupported native query scope.",span:[0,typeof record?.source === "string" ? record.source.length : 0]}]};
     }
     const parsed = parse(record.source);
-    if (!parsed.ok) return {...parsed,hints};
+    if (!parsed.ok) return {...parsed,hints:[]};
     const ctx = supplied.__nativeContext ? supplied : scopeContext(supplied);
-    const kind = parsed.kind, references = [];
     const seq=ctx.store?.documentVersions?.(ctx.doc,ctx.project)?.seq;
     const revision=typeof ctx.getRevision==="function" ? ctx.getRevision() : ctx.revision;
     const reusable=!ctx.customProviders && (revision!=null || seq!=null) && (!ctx.authority || ctx.authority.version!=null);
@@ -84,6 +82,7 @@ globalThis.AtriumDesignQuery = (() => {
       cacheKey=JSON.stringify([record,revision,seq,ctx.schemaRevision,ctx.authority?.version]);
       const hit=plans.get(cacheKey);if(hit?.plan.authorized())return hit;
     }
+    const kind = parsed.kind, hints = [], references = [], deps = new Set(), terms = [], comparisons = [], measurements=[], ranges=new Map();
     const boundOccurrences=new Map();
     const safeTarget=target=>{
       const ref={};
@@ -352,13 +351,16 @@ globalThis.AtriumDesignQuery = (() => {
         }
         return alternatives.get(key)?.matches(row)===true;
       };
-      plan.projectRow=(row,fields)=> {
+      function projectRow(row,fields,declarations,presentation) {
         const out={id:row.id,docId:row.docId || ctx.doc?.id,kind:ctx.kindOf(row)};
         for(const key of ["instanceId","ownerId","pin","padIndex","padId"])if(row[key]!=null)out[key]=row[key];
         if(fields?.length) {
           const values=Object.create(null);
-          for(const key of fields)if(ctx.canReadField(key)) {
-            const d=ctx.describeField(kind,key),projected=ctx.fieldValue(row,key,d),raw=valueOf(projected);
+          for(let i=0;i<fields.length;i++) {
+            const key=fields[i];
+            if(!ctx.canReadField(key))continue;
+            const d=declarations ? declarations[i] : ctx.describeField(kind,key);
+            const projected=ctx.fieldValue(row,key,d),raw=valueOf(projected);
             const v=d?.type === "quantity" || d?.type === "polymorphic" ? typed(raw,d) : raw;
             if(v?.dimensions) {
               const value={value:v.value,dimensions:v.dimensions.slice(),tag:v.tag || ""};
@@ -373,7 +375,13 @@ globalThis.AtriumDesignQuery = (() => {
           }
           out.fields=values;
         }
+        if (presentation) out.presentation=G.AtriumQueryPresentation.describe(out,ctx.doc,row.part ?? row.item);
         return out;
+      }
+      plan.projectRow=(row,fields)=>projectRow(row,fields);
+      plan.projector=(fields,presentation)=>{
+        const declarations=!ctx.authority && !ctx.customFieldProjection && fields?.map(key=>ctx.describeField(kind,key));
+        return row=>projectRow(row,fields,declarations,presentation);
       };
       plan.run = (index,options={}) => G.AtriumDesignQueryIndex.run(plan,index,{project:ctx.project,doc:ctx.doc,
         revision:ctx.revision,authority:ctx.authority,signal:ctx.signal,...options});

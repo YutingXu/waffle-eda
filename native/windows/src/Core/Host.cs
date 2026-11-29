@@ -49,12 +49,20 @@ namespace Waffle.Windows
         public int ExitCode;
         public byte[] Output;
         public string Errors;
+        internal Dictionary<string, object> Listing;
     }
 
     public interface IGitRunner
     {
         /// Runs native/git_head.py with these arguments; throws HostError when Python is missing.
         GitResult Run(IList<string> arguments);
+    }
+
+    internal interface IGitPickerReads
+    {
+        // Bind on the window thread. Pass validated arguments after taking the folder lease.
+        Func<string, IList<string>, GitResult> Bind(string grant, string project, string op);
+        void Retire(string grant);
     }
 
     public interface IAICredentialUi
@@ -76,6 +84,10 @@ namespace Waffle.Windows
         readonly LibraryReads libraryReads;
         // run:external (ExternalTools.cs): the window's dialogs; null means programs cannot be run here.
         public IExternalUi ExternalUi;
+        // Same-network sessions (LanRelay.cs). The window gives it this computer's adapters and DNS-SD;
+        // without them it finds no local network. It listens only while the page shares a session.
+        public LanRelay Lan = new LanRelay();
+        readonly LanSockets lanSockets = new LanSockets();
         readonly ExternalTools external;
         int pageGeneration;
         KeyValuePair<string, string>? pickedHistory, gitSource;
@@ -142,6 +154,10 @@ namespace Waffle.Windows
         {
             ready = false; pageGeneration++; ButterDropEnabled=false; typedDrop=null; ResetImportedSave(); pendingImportTokens.Clear(); ClearFolders(); ClearNativeDocuments(); pickedHistory = gitSource = null;
             closeAfterSave = null; foreignCloseRequested = foreignImportId = null;
+            // A reloaded or failed page has no session to share: after any lanStart still queued.
+            var lan = Lan;
+            collab.Post(() => lan.Stop());
+            lanSockets.CloseAll();
         }
 
         List<Dictionary<string, object>> CrashHistory()
@@ -248,12 +264,14 @@ namespace Waffle.Windows
 
         // ------------------------------------------------------------------ replies
 
-        void Reply(int id, object value = null, string error = null)
+        static string ReplyPacket(int id, object value = null, string error = null)
         {
             var message = new Dictionary<string, object> { { "id", id }, { "result", value }, { "error", error } };
             if (error == Policy.PreReleaseMessage) message["code"] = "pre-release-format";
-            ui.Post(Json.Write(message));
+            return Json.Write(message);
         }
+
+        void Reply(int id, object value = null, string error = null) => ui.Post(ReplyPacket(id, value, error));
 
         void ReplyLater(int id, object value = null, string error = null) => ui.Main(() => Reply(id, value, error));
 
@@ -396,6 +414,12 @@ namespace Waffle.Windows
                 case "externalCancel":
                     external.Cancel(Str(request, "runId"));
                     return;
+                // A socket lanConnect opened (LanSockets.cs): no reply, its events say what happens.
+                case "lanSend": case "lanClose":
+                    if (!request.TryGetValue("socket", out var socket) || !(socket is double number) || number < 1 || number > int.MaxValue) return;
+                    if (action == "lanSend") lanSockets.Send((int)number, Str(request, "data"));
+                    else lanSockets.Close((int)number, false);
+                    return;
             }
             object rawId;
             if (!request.TryGetValue("id", out rawId) || !(rawId is double)) return;
@@ -528,6 +552,48 @@ namespace Waffle.Windows
                         }
                         catch (Exception e) { ui.Main(() => { if (generation == pageGeneration) Reply(id, null, Message(e)); }); }
                     });
+                    return;
+                }
+                case "lanStart": case "lanHost": case "lanStop": case "lanBrowse":
+                {
+                    // On the collab queue, in order (a stop after a reload follows any start); looking
+                    // for sessions takes seconds and runs on its own.
+                    var relay = Lan;
+                    var generation = pageGeneration;
+                    string room = Str(request, "room"), salt = Str(request, "salt"), name = Str(request, "name"), peer = Str(request, "host");
+                    Action job = () =>
+                    {
+                        object result = null;
+                        string error = null;
+                        try
+                        {
+                            result = action == "lanStart" ? relay.Start(room, salt, name)
+                                : action == "lanHost" ? relay.SetHost(peer)
+                                : action == "lanStop" ? relay.Stop()
+                                : relay.Browse();
+                        }
+                        catch (Exception e) { error = e is HostError ? e.Message : "Sharing on this network failed: " + e.Message; }
+                        ui.Main(() => { if (generation == pageGeneration) Reply(id, result, error); });
+                    };
+                    if (action == "lanBrowse") ui.Background(job); else collab.Post(job);
+                    return;
+                }
+                case "lanConnect":
+                {
+                    var generation = pageGeneration;
+                    Action<Dictionary<string, object>> events = e => ui.Main(() => { if (generation == pageGeneration) ui.Post(Json.Write(e)); });
+                    lanSockets.Connect(Str(request, "url"), events).ContinueWith(task => ui.Main(() =>
+                    {
+                        if (task.IsFaulted)
+                        {
+                            var failure = task.Exception.InnerException;
+                            if (generation == pageGeneration) Reply(id, null, failure is HostError ? failure.Message : "No Waffle session answered.");
+                            return;
+                        }
+                        if (generation != pageGeneration) { lanSockets.Close(task.Result, false); return; }
+                        Reply(id, new Dictionary<string, object> { { "socket", task.Result } });
+                        lanSockets.Run(task.Result);
+                    }));
                     return;
                 }
                 case "recoverySession": Reply(id, null); return;
@@ -892,60 +958,61 @@ namespace Waffle.Windows
                 op != null && Policy.HistoryQueries.Contains(op) && token == gitSource?.Key ? gitSource : null;
             if (active == null || token != active.Value.Key)
             { Reply(id, null, "Save or open a Waffle project to compare its Git revision."); return; }
-            var command = GitQuery.CommandLine(op, args, active.Value.Value);
-            if (command == null) { Reply(id, null, "Waffle does not run that Git query."); return; }
+            string project = active.Value.Value;
+            var read = folder != null && (op == "refs" || op == "log") && git is IGitPickerReads picker
+                ? picker.Bind(token, project, op) : null;
+            RunGit(id, token, folder, () =>
+            {
+                var command = GitQuery.CommandLine(op, args, project, out var cleanArgs);
+                if (command == null) throw new HostError("Waffle does not run that Git query.");
+                return (command, cleanArgs);
+            }, listing: op != "read", read: read);
+        }
+
+        void RunGit(int id, string token, FolderProject folder,
+            Func<(IList<string> Command, string Args)> prepareCommand, bool listing, Func<string, IList<string>, GitResult> read = null)
+        {
+            int generation = pageGeneration;
             ui.Background(() =>
             {
-                string lease = null;
+                string packet;
                 try
                 {
-                    if (folder != null) lease = (string)((Dictionary<string, object>)folder.AcquireLease())["lease"];
-                    var run = git.Run(command);
+                    var (command, args) = prepareCommand();
+                    string lease = folder == null ? null : (string)((Dictionary<string, object>)folder.AcquireLease())["lease"];
+                    GitResult run;
+                    try { run = read == null ? git.Run(command) : read(args, command); }
+                    finally { if (lease != null) folder.Release(lease); }
                     if (run.ExitCode != 0)
                     {
                         var message = (run.Errors ?? "").Trim();
                         if (message.Length > 1600) message = message.Substring(0, 1600);
                         throw new HostError(message.Length == 0 ? "Could not read the Git repository." : message);
                     }
-                    object result = op == "read" ? ParseGitStream(run.Output) : Json.Parse(new UTF8Encoding(false, true).GetString(run.Output));
-                    ui.Main(() =>
-                    {
-                        if (gitSource?.Key == active.Value.Key || adoptedFolder == active.Value.Key) Reply(id, result);
-                        else Reply(id, null, "The active project changed. Open revision review again.");
-                    });
+                    object result = run.Listing ?? (listing ? Json.Parse(new UTF8Encoding(false, true).GetString(run.Output)) : ParseGitStream(run.Output));
+                    packet = ReplyPacket(id, result);
                 }
-                catch (Exception e) { ReplyLater(id, null, Message(e)); }
-                finally { if (lease != null) folder.Release(lease); }
+                catch (Exception e) { packet = ReplyPacket(id, error: Message(e)); }
+                ui.Main(() =>
+                {
+                    if (generation != pageGeneration) return;
+                    if (folder == null ? gitSource?.Key == token : adoptedFolder == token) ui.Post(packet);
+                    else Reply(id, error: "The active project changed. Open revision review again.");
+                });
             });
         }
 
         void ReadGit(int id, string action, string token, string revision)
         {
-            KeyValuePair<string,string>? active = adoptedFolder == null ? (KeyValuePair<string,string>?)null : new KeyValuePair<string,string>(adoptedFolder, AdoptedPath);
-            if (active == null || token != active.Value.Key)
+            if (token == null || token != adoptedFolder)
             { Reply(id, null, "Save or open a Waffle project to compare its Git revision."); return; }
-            var args = GitArguments(action, active.Value.Value, revision);
-            if (args == null) { Reply(id, null, "Choose a full commit identifier from the project history."); return; }
-            ui.Background(() =>
+            var folder = FolderService(token);
+            RunGit(id, token, folder, () =>
             {
-                try
-                {
-                    var run = git.Run(args);
-                    if (run.ExitCode != 0)
-                    {
-                        var message = (run.Errors ?? "").Trim();
-                        if (message.Length > 1600) message = message.Substring(0, 1600);
-                        throw new HostError(message.Length == 0 ? "Could not read the Git revision." : message);
-                    }
-                    object result = action == "gitHistory" ? Json.Parse(Encoding.UTF8.GetString(run.Output)) : ParseGitStream(run.Output);
-                    ui.Main(() =>
-                    {
-                        if (adoptedFolder == active.Value.Key) Reply(id, result);
-                        else Reply(id, null, "The active project changed. Open revision review again.");
-                    });
-                }
-                catch (Exception e) { ReplyLater(id, null, Message(e)); }
-            });
+                var command = GitArguments(action, System.IO.Path.Combine(folder.Root, folder.Manifest), revision);
+                if (command == null) throw new HostError("Choose a full commit identifier from the project history.");
+                return (command, null);
+            }, listing: action == "gitHistory");
         }
     }
 }
