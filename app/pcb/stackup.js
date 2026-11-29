@@ -1004,24 +1004,24 @@ globalThis.AtriumStackup = (() => {
     const addMenuItems = () => [
       {label:"Signal layer", run:() => insert(1, "Signal")},
       {label:"Plane layer", run:() => insert(1, "Plane")},
-      {sep:true},
+      "-",
       {label:"Dielectric · Prepreg", run:() => insert(1, "Prepreg")},
       {label:"Dielectric · Core", run:() => insert(1, "Core")},
       {label:"Dielectric · Polyimide", run:() => insert(1, "Polyimide")},
-      {sep:true},
+      "-",
       {label:"Solder Mask", run:() => insert(1, "Solder Mask")},
       {label:"Overlay", run:() => insert(1, "Overlay")},
       {label:"Surface Finish", run:() => insert(1, "Surface Finish")},
-      {sep:true},
+      "-",
       {label:"Coverlay", run:() => insert(1, "Coverlay")},
       {label:"Adhesive", run:() => insert(1, "Adhesive")},
       {label:"Stiffener", run:() => insert(1, "Stiffener")},
-      {sep:true},
+      "-",
       {label:"Insert Signal above", run:() => insert(0, "Signal")},
       {label:"Insert Dielectric above", run:() => insert(0, "Prepreg")}
     ];
     const addLayerBtn = button("+ Add layer ▾", null, "", "Add a layer to the stack", {size:"sm"});
-    if (globalThis.AtriumContextMenu?.dropdown) globalThis.AtriumContextMenu.dropdown(addLayerBtn, addMenuItems, {ariaLabel:"Add layer"});
+    if (globalThis.AtriumNavCommon?.actionMenu) AtriumNavCommon.actionMenu(addLayerBtn, addMenuItems);
     else addLayerBtn.onclick = () => insert(1, "Signal");
     const upBtn = button("Move up", () => shift(-1), "", "Move the selected layer up", {size:"sm"});
     const downBtn = button("Move down", () => shift(1), "", "Move the selected layer down", {size:"sm"});
