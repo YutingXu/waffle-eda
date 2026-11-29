@@ -115,7 +115,7 @@ gpu_pour_lod() {
 }
 rust_equivalence() { local m; for m in wasm js; do ATRIUM_ENGINE=$m scripts/test-jsc.sh engine engine-pour pour-fuzz pour-fuzz-board drc-equivalence connectivity || return 1; done; }
 swift_typecheck() {
-  xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-macos12.0 -module-cache-path $scratch/swift-cache \
+  xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path $scratch/swift-cache \
     native/macos/main.swift native/macos/FolderTransactions.swift native/macos/FolderWatch.swift native/macos/ProjectWrites.swift native/macos/HostState.swift native/macos/ExternalTools.swift native/macos/LanRelay.swift native/macos/NotebookMedia.swift native/macos/NotebookFolderMedia.swift
 }
 folder_transactions() {

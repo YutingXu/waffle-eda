@@ -11,4 +11,4 @@ Apricot Preview introduced native format 2.0 and its compatibility policy. Desig
 
 [Butter release notes](release-notes.md) · [Downloads](../../../releases)
 
-The planned names after Butter are Caramel, Dark Chocolate, Espresso, Fig, Ginger and Hazelnut.
+The planned names after Butter are Coconut, Dark Chocolate, Espresso, Fig, Ginger and Hazelnut.

@@ -86,7 +86,7 @@ def native_host(*, probe_file=None, input_driver=None, product_root=ROOT, epheme
         companions = [str(path) for path in sorted(source.glob("*.swift"))
                       if path.name != "main.swift" and path.name not in overrides]
         exe = mac / "Waffle"
-        subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", "-target", platform.machine() + "-apple-macos12.0",
+        subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", "-target", platform.machine() + "-apple-macos13.0",
                         str(workspace / "Desktop.swift"), *companions, *extra, *instrumented_sources,
                         str(HERE / "main.swift"), "-o", str(exe)], check=True)
         subprocess.run(["codesign", "--force", "--sign", "-", str(bundle)], check=True, capture_output=True)

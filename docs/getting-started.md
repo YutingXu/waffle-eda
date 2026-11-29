@@ -14,7 +14,7 @@ This guide takes you from an empty project to fabrication files. Menu paths are 
 
 ## 1. Install and open
 
-- **macOS 12 or later:** open the Waffle disk image and drag the app from the Waffle EDA Installer window into Applications. It currently has an ad-hoc signature, so macOS refuses the first double-click: on macOS 15 and later choose **System Settings → Privacy & Security → Open Anyway**; on macOS 12–14 right-click Waffle and choose **Open**. After that it opens normally. To build it yourself, run `./scripts/build-mac.sh` and `./scripts/build-dmg.sh` (needs Xcode).
+- **macOS 13 or later:** open the Waffle disk image and drag the app from the Waffle EDA Installer window into Applications. It currently has an ad-hoc signature, so macOS refuses the first double-click: on macOS 15 and later choose **System Settings → Privacy & Security → Open Anyway**; on macOS 12–14 right-click Waffle and choose **Open**. After that it opens normally. To build it yourself, run `./scripts/build-mac.sh` and `./scripts/build-dmg.sh` (needs Xcode).
 - **Windows 10 (1903+) or 11:** extract the Waffle portable ZIP and run `Waffle.exe`. It uses the WebView2 runtime that ships with Windows. The build is unsigned for now, so SmartScreen asks you to confirm the first launch (More info → Run anyway). See [windows.md](windows.md).
 - **Debian/Ubuntu:** install the downloaded `waffle-eda_<version>_all.deb` using `sudo apt install` with its path, then select Waffle EDA from the applications menu or run `waffle Design.waffle`.
 - **Other Linux:** run `./scripts/launch-linux.sh`. It uses GTK and WebKitGTK when they are present and your browser otherwise.

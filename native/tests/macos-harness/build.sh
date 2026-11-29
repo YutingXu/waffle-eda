@@ -51,7 +51,7 @@ file.write_text(text)
 PYTHON
 perl -0pi -e 's/(guard let frame = action.targetFrame, let url = action.request.url else \{ decisionHandler\(.cancel\); return \})/$1\n        if ProcessInfo.processInfo.environment["HARNESS_TRACE"] != nil { print("POLICY", frame.isMainFrame, url.absoluteString, page.absoluteString) }/' $OUT/desktop.swift
 cp $H/harness.swift $OUT/main.swift
-xcrun swiftc -swift-version 5 -target arm64-apple-macos12.0 -module-cache-path $OUT/cache \
+xcrun swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path $OUT/cache \
   $OUT/desktop.swift $ROOT/native/macos/FolderTransactions.swift $ROOT/native/macos/FolderWatch.swift $ROOT/native/macos/ProjectWrites.swift $ROOT/native/macos/HostState.swift $ROOT/native/macos/ExternalTools.swift $ROOT/native/macos/LanRelay.swift $ROOT/native/macos/NotebookMedia.swift $ROOT/native/macos/NotebookFolderMedia.swift $H/ui-probes.swift $H/notebook-fixture-clipboard.swift $H/energy-probes.swift $H/folder-probes.swift $H/legacy-folder-probes.swift $H/startup-probes.swift $H/native-feel.swift \
   $H/memory-probes.swift $H/gpu-restart.swift $OUT/main.swift -o $OUT/WaffleHarness
 APP=$OUT/WaffleHarness.app/Contents
