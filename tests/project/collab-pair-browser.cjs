@@ -163,7 +163,7 @@ async function reviewedEditLocks(browser, port) {
     await A.locator('details[data-menu=tools] [data-action="calculators"]').click();
     await A.evaluate(() => AtriumNavHost.select(["clock"]));
     const apply = A.locator(".panel-calc:visible").getByRole("button", {name: "Apply", exact: true});
-    await A.waitForFunction(() => document.querySelector(".calc-proposal:not([hidden]) span")?.textContent.startsWith("Track width"));
+    await A.waitForFunction(() => document.querySelector(".calc-proposal:not([hidden]) .ui-notice-text")?.textContent.startsWith("Track width"));
     const base = await state(A), remote = await state(B);
     assert.deepEqual(remote.design, base.design);
     assert.deepEqual(base.personal, {undo: false, redo: false});
