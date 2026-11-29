@@ -430,7 +430,7 @@ globalThis.AtriumAnnotate=(()=>{
         tr.append(...cells);frag.append(tr);
       }
       body.append(frag);
-      if(!result.rows.length){const tr=node("tr"),td=node("td","No parts in the selected sheets and scope.","ui-empty ann-empty");td.colSpan=5;tr.append(td);body.append(tr);}
+      if(!result.rows.length){const tr=node("tr"),td=node("td"),box=node("div","No parts in the selected sheets and scope.","ui-empty ann-empty");box.dataset.centred="";td.colSpan=5;td.append(box);tr.append(td);body.append(tr);}
       const pendingCount=result.rows.filter(r=>!r.locked&&pending(r.proposed)).length;
       const lockCount=result.rows.filter(r=>r.locked).length;
       summary.textContent=result.rows.length+" parts · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+

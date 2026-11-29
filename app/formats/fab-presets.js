@@ -466,7 +466,9 @@ globalThis.AtriumFabPresets = (() => {
       if (up?.outdated && up.recorded.id === p.id) main.append(el("p", "The " + p.vendor + " data was updated (" + up.recorded.dataVersion + " → " + p.dataVersion + "). The changes below adopt it.", "ui-notice fps-warn", {"data-tone": "warning"}));
       const warn = el("div", null, "ui-notice fps-warn", {role: "note", "data-tone": "warning"});
       const uv = unverified(p);
-      warn.append(el("strong", "Read from " + p.vendor + "'s pages on " + p.retrieved + ". "), el("span", uv.length + " value" + (uv.length === 1 ? " is" : "s are") + " unverified and use conservative defaults (marked ⚠). Check " + p.vendor + "'s current capabilities before ordering."));
+      const warnText = el("span", null, "ui-notice-text");
+      warnText.append(el("strong", "Read from " + p.vendor + "'s pages on " + p.retrieved + ". "), el("span", uv.length + " value" + (uv.length === 1 ? " is" : "s are") + " unverified and use conservative defaults (marked ⚠). Check " + p.vendor + "'s current capabilities before ordering."));
+      warn.append(warnText);
       main.append(warn);
       try { pl = plan(ctx.project, doc, p, {defs: ctx.defs}); } catch (e) { main.append(el("p", e.message, "fps-error")); pl = null; return; }
       // Changes.

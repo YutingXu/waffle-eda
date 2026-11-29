@@ -26,8 +26,8 @@
 .vs-table td:first-child {white-space:normal;min-width:70px}
 .vs-table tbody tr {background:var(--panel)}
 .vs-bad {color:var(--err-mark)}
-.vs-group {border:0;border-top:1px solid var(--line);padding:var(--s-8) 0 0;margin:0;display:flex;flex-direction:column;gap:var(--s-6)}
-.vs-group legend {color:var(--head-ink);font-size:var(--fs-12);font-weight:var(--fw-semibold);padding:0;margin-bottom:var(--s-4)}
+.vs-group {border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:var(--s-6);min-inline-size:0}
+.vs-group legend {width:100%;color:var(--head-ink);font-size:var(--fs-12);font-weight:var(--fw-semibold);padding:0 0 var(--s-4);margin-bottom:var(--s-4);border-bottom:1px solid var(--line)}
 .vs-section {padding:var(--s-4) 0}
 .vs-svg {display:block;width:100%;height:auto}
 .vs-svg .vs-lbl {fill:var(--muted);font:var(--fs-10) var(--mono)}
@@ -39,7 +39,6 @@
 .vs-svg .vs-legend {fill:var(--muted);font:var(--fs-11) system-ui,sans-serif}
 .vs-msgs {list-style:none;margin:var(--s-8) 0 0;padding:0;display:flex;flex-direction:column;gap:var(--s-4)}
 .vs-msg {margin:0}
-.vs-ok {box-shadow:inset 3px 0 0 var(--ok-mark)}.vs-ok::before {content:"✓";color:var(--ok-mark);left:6px}
 .vs-readonly .vs-form {pointer-events:none;opacity:.7}
 .vs-lib .vs-editor {grid-template-columns:minmax(300px,1fr) minmax(0,1.15fr)}
 .fp-detail .vs-table-wrap {max-height:none}

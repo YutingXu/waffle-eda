@@ -443,7 +443,9 @@ globalThis.AtriumFabProfiles = (() => {
     const title = el("h2", "Fab Profiles");
     head.append(title, el("span", (doc.name || "Board") + (doc.fabProfile ? " · current: " + doc.fabProfile.name : ""), "vs-sub"));
     const warn = el("div", null, "ui-notice fp-warning", {role:"note", "data-tone":"warning"});
-    warn.append(el("strong", "Values are approximate."), el("span", " Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."));
+    const warnText = el("span", null, "ui-notice-text");
+    warnText.append(el("strong", "Values are approximate."), el("span", " Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."));
+    warn.append(warnText);
     const left = el("div", null, "fp-list"), items = el("div", null, "ui-list vs-items", {role:"listbox", "aria-label":"Fab profiles", "data-layout":"stacked"}), right = el("div", null, "fp-detail");
     const status = el("p", null, "fp-status", {role:"status", "aria-live":"polite"});
     const lt = el("div", null, "vs-row vs-tools");

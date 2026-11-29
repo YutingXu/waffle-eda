@@ -289,9 +289,10 @@ globalThis.AtriumUI = (() => {
 
   // Static .ui-search shell. AtriumUIKit.adoptSearch remains the enhancement
   // (clear button, match count, Escape). Pass type to set type="search" while cold.
-  function searchField(input, {cls, type, accessory} = {}) {
+  function searchField(input, {cls, type, accessory, size} = {}) {
     const box = doc.createElement("div");
     box.className = "ui-search" + (cls ? " " + cls : "");
+    if (size) box.dataset.size = size;
     input.classList.add("ui-field");
     if (type) input.type = "search";
     box.append(AtriumNavCommon.icon("search"), input);

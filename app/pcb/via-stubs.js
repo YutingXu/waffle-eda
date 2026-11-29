@@ -253,7 +253,7 @@ globalThis.AtriumViaStubs = (() => {
           el("td", STATUS[r.status] + (r.note ? " *" : ""), "vstub-status", r.note ? {title: r.note} : null), act);
         tbody.append(tr);
       });
-      if (!rows.length) { const tr = el("tr"), td = el("td", onlyIssues ? "No via needs attention." : "The board has no vias on a net.", "ui-empty vstub-empty", {colspan: "10"}); tr.append(td); tbody.append(tr); }
+      if (!rows.length) { const tr = el("tr"), td = el("td", null, null, {colspan: "10"}), box = el("div", onlyIssues ? "No via needs attention." : "The board has no vias on a net.", "ui-empty vstub-empty", {"data-centred": ""}); td.append(box); tr.append(td); tbody.append(tr); }
     }
     document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d); d.showModal();
     return d;

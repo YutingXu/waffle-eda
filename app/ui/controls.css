@@ -133,7 +133,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 .ui-severity-swatch {width:12px;height:12px}
 .ui-compact-field {height:var(--ctl-h-sm);padding-inline-start:var(--s-6);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field);color:var(--ink);font-size:var(--fs-11)}
 .ui-field[data-grid-editing] {width:100%;border-color:var(--focus)}
-#inspector input:not([type="checkbox"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
+#inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
 :where(.ui-field)::placeholder {color:var(--muted)}
 /* Disabled fields read as unavailable: a hairline instead of the field line, a muted well and muted text.
@@ -351,7 +351,15 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   border:2px solid var(--surface);border-radius:var(--r-pill);
   background:var(--primary);box-shadow:var(--elev-1);
 }
-:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]):disabled {opacity:.45}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]):disabled {opacity:1}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]):disabled::-webkit-slider-runnable-track {background:var(--line)}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]):disabled::-webkit-slider-thumb {
+  background:color-mix(in srgb,var(--primary) 45%,var(--surface));box-shadow:none;
+}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]):disabled::-moz-range-track {background:var(--line)}
+:where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]):disabled::-moz-range-thumb {
+  background:color-mix(in srgb,var(--primary) 45%,var(--surface));box-shadow:none;
+}
 :where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]):focus-visible {
   outline:var(--focus-w) solid var(--focus);outline-offset:2px;border-radius:var(--chrome-control-radius);
 }
@@ -495,7 +503,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   outline-offset:calc(-1 * var(--focus-w));
 }
 
-#inspector input:not([type="checkbox"]):focus-visible,#inspector select:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-1px}
+#inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus-visible,#inspector select:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-1px}
 /* A unit inside the field (property rows): the box takes the field's focus, so the input inside draws none. */
 #inspector .ui-prop-row > .ui-field-measure > input:focus-visible {outline:0}
 #inspector .ui-prop-row > .ui-field-measure:has(> input:focus) {border-color:var(--focus)}
@@ -627,7 +635,6 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   #inspector label.field-row:has(> select:not([multiple],[size]:not([size="1"]))) {min-block-size:var(--ctl-h-touch)}
   :where(.ui-checkbox-row,.ui-radio-row) {min-height:var(--ctl-h-touch)}
   :where(.ui-slider,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=range]) {block-size:var(--ctl-h-touch)}
-  :where(.ui-color-well,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=color]:not([aria-hidden=true],[tabindex="-1"])) {inline-size:var(--ctl-h-touch);block-size:var(--ctl-h-touch)}
 }
 
 :where(.ui-popover) {

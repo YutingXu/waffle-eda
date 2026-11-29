@@ -10,8 +10,8 @@
 .polygon-pour-dialog .pp-board {fill:var(--soft);stroke:var(--muted);stroke-width:.6px;vector-effect:non-scaling-stroke;}
 .polygon-pour-dialog .pp-copper {fill:currentColor;fill-opacity:.62;fill-rule:evenodd;stroke:none;}
 .polygon-pour-dialog .pp-outline {fill:none;stroke:var(--accent);stroke-width:1px;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;}
-.polygon-pour-dialog .pp-section {margin:0;padding:var(--s-8) 0 0;border:0;border-top:1px solid var(--line);min-width:0;}
-.polygon-pour-dialog .pp-section legend {padding:0;margin-bottom:var(--s-6);font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--head-ink);}
+.polygon-pour-dialog .pp-section {margin:0;padding:0;border:0;min-width:0;}
+.polygon-pour-dialog .pp-section legend {width:100%;padding:0 0 var(--s-4);margin-bottom:var(--s-6);border-bottom:1px solid var(--line);font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--head-ink);}
 .polygon-pour-dialog .pp-field {display:grid;grid-template-columns:minmax(118px,.9fr) minmax(0,1fr);align-items:center;gap:8px;min-height:28px;font-size:var(--fs-12);}
 .polygon-pour-dialog .pp-field > span:first-child {color:var(--ink);}
 .polygon-pour-dialog .pp-field > :is(select,input) {width:100%;}

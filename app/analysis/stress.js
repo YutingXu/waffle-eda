@@ -409,7 +409,7 @@ globalThis.AtriumStress = (() => {
         tr.onkeydown = e => { if (e.key === "Enter") locate(r); };
         tbody.append(tr);
       }
-      if (!rows.length) { const tr = el("tr"); tr.append(el("td", onlyIssues ? "No component needs attention." : "No capacitors, resistors or diodes to check.", "ui-empty stress-empty", {colspan: "11"})); tbody.append(tr); }
+      if (!rows.length) { const tr = el("tr"), td = el("td", null, null, {colspan: "11"}), box = el("div", onlyIssues ? "No component needs attention." : "No capacitors, resistors or diodes to check.", "ui-empty stress-empty", {"data-centred": ""}); td.append(box); tr.append(td); tbody.append(tr); }
       // Net voltages with overrides.
       netsBody.replaceChildren();
       const list = el("div", null, "stress-net-grid");

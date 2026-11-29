@@ -90,7 +90,7 @@ globalThis.AtriumKeymapEditor = (() => {
         if(cmd.category!==category){category=cmd.category;const g=el("tr",null,"km-group"),th=el("th",category);th.colSpan=5;g.append(th);body.append(g);}
         body.append(row(cmd,recs,title,src,flagged));shown++;
       }
-      if(!shown){const tr=el("tr"),td=el("td","No commands match.","ui-empty km-empty");td.colSpan=5;tr.append(td);body.append(tr);}
+      if(!shown){const tr=el("tr"),td=el("td"),box=el("div","No commands match.","ui-empty km-empty");td.colSpan=5;td.append(box);tr.append(td);body.append(tr);}
     }
     // One row per command: each binding is a chip (click to re-record, × to remove); the
     // When column names each distinct context in words, with the expression in its tooltip.

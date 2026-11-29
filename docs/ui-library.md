@@ -192,7 +192,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 - **Use** to pick a custom colour directly beside a field or swatch list (such as solder mask colour, board colour, or theme tokens).
 - **Markup** `<input class="ui-color-well" type="color">`, or `K.colorWell({value, label, disabled, onInput, onChange})`. Visible `input[type=color]` inside adopted dialogs, popovers and `#inspector` shares the same face; hidden anchor pickers (`aria-hidden=true` or `tabindex=-1`) are unaffected.
-- **Face** 28 × 28 px (`--field-height`, 44 × 44 px on touch), `--field` well, `--input-line` border, `--chrome-control-radius`, 2 px inset padding, and an inner swatch framed by `--swatch-edge`.
+- **Face** 28 × 28 px (`--field-height`, stays 28 px on touch inside 44 px rows), `--field` well, `--input-line` border, `--chrome-control-radius`, 2 px inset padding, and an inner swatch framed by `--swatch-edge`.
 
 <a id="segmented"></a>
 ### Segmented controls

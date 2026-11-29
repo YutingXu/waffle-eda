@@ -203,7 +203,6 @@
     [":root[data-focus-nav=keys] .variants-grid-wrap:focus-visible", "box-shadow", "inset 0 0 0 1px var(--focus)"]
   ],
   "app/pcb/viastack.css": [
-    [".vs-ok", "box-shadow", "inset 3px 0 0 var(--ok-mark)"],
     [".work-dialog .vs-danger:hover:not(:disabled)", "box-shadow", "inset 0 0 0 1px var(--err-mark)"]
   ],
   "app/canvas/view3d.css": [

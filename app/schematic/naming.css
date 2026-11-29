@@ -29,8 +29,8 @@
 .nm-words > .nm-label {width:84px;padding-top:3px}
 .nm-chips {flex:1;margin:0}
 .nm-add {width:96px;height:var(--ctl-h-sm);font:var(--fs-11) var(--mono)}
-.nm-choice {margin:var(--s-6) 0 var(--s-8);padding:var(--s-6) 0 0;border-top:1px solid var(--line)}
-.nm-choice legend {padding:0 4px;color:var(--ink)}
+.nm-choice {border:0;margin:var(--s-6) 0 var(--s-8);padding:0;min-inline-size:0}
+.nm-choice legend {width:100%;padding:0 0 var(--s-4);margin-bottom:var(--s-6);border-bottom:1px solid var(--line);color:var(--ink)}
 .nm-radio {display:flex;gap:6px;align-items:center;margin:2px 0}
 .nm-offer, .nm-declined {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0}
 .nm-offer {padding:4px 6px;border-radius:var(--r-sm);background:var(--tint-info)}

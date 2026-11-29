@@ -713,7 +713,8 @@ globalThis.AtriumMessages = (() => {
     const focusedRow = !focusedPair && ui.tbody.contains(active) && active.matches?.("tr[data-no]");
     if (!list.length) {
       const none = displayedStatus() || (state.view === "problems" ? "No problems." : "No messages.");
-      const tr = el("tr", null, "ui-empty msg-empty"), td = el("td", displayedStatus() || (viewList().length ? "No messages match the filter." : none)); td.colSpan = shownColumns().length; tr.append(td);
+      const tr = el("tr", null, "msg-empty"), td = el("td"), box = el("div", displayedStatus() || (viewList().length ? "No messages match the filter." : none), "ui-empty");
+      td.colSpan = shownColumns().length; td.append(box); tr.append(td);
       ui.tbody.replaceChildren(tr); ui.win = null; if (focusedPair) focusPair(focusedPair); else if (focusedRow) ui.grid.focus({preventScroll:true}); return;
     }
     const h = rowHeight(), top = ui.grid.scrollTop, view = ui.grid.clientHeight || 600;

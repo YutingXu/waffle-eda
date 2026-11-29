@@ -1592,8 +1592,8 @@ globalThis.AtriumECO = (() => {
         }
       }
       if(!visibleN){
-        const tr=node("tr"),td=node("td",!current?"Comparing…":current.review.pending?"Resolve the component matches above to complete this change list.":!changes.length?"The schematic and the board are in sync. Nothing to change.":query?"No change matches “"+query+"”.":"No changes in this view.","ui-empty eco-empty");
-        td.colSpan=7;tr.append(td);tbody.append(tr);
+        const tr=node("tr"),td=node("td"),box=node("div",!current?"Comparing…":current.review.pending?"Resolve the component matches above to complete this change list.":!changes.length?"The schematic and the board are in sync. Nothing to change.":query?"No change matches “"+query+"”.":"No changes in this view.","ui-empty eco-empty");
+        box.dataset.centred="";td.colSpan=7;td.append(box);tr.append(td);tbody.append(tr);
       }
       // Warnings Validate found, explained; and the report after Execute.
       warnBox.replaceChildren();warnBox.hidden=executed||!warned?.length;

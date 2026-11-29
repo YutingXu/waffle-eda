@@ -381,7 +381,7 @@ body > .statusbar {order:2}
 @media (max-width:380px) {
   .statusbar :is(.status-grid,.status-snap,#status-problems) {padding-inline:0}
   .statusbar #grid-value {max-inline-size:6ch;overflow:hidden;text-overflow:ellipsis}
-  .statusbar #zoom-value {inline-size:var(--s-32)}
+  .statusbar #zoom-value {inline-size:calc(2 * var(--s-16))}
 }
 
 /* Properties panel */

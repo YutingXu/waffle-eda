@@ -9,8 +9,8 @@
 .via-fence-panel .vf-head small {color:var(--muted);font-size:var(--fs-11);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .via-fence-panel .vf-body {display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 .via-fence-panel .vf-col {display:flex;flex-direction:column;gap:8px;min-width:0}
-.via-fence-panel .vf-section {margin:0;padding:var(--s-8) 0 0;border:0;border-top:1px solid var(--line);min-width:0}
-.via-fence-panel .vf-section legend {padding:0;margin-bottom:var(--s-6);font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--head-ink)}
+.via-fence-panel .vf-section {margin:0;padding:0;border:0;min-width:0}
+.via-fence-panel .vf-section legend {width:100%;padding:0 0 var(--s-4);margin-bottom:var(--s-6);border-bottom:1px solid var(--line);font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--head-ink)}
 .via-fence-panel .vf-section:focus-within legend {color:var(--accent-text)}
 .via-fence-panel .vf-field {display:grid;grid-template-columns:minmax(92px,.85fr) minmax(0,1fr);align-items:center;gap:6px;min-height:26px;font-size:var(--fs-12)}
 .via-fence-panel .vf-field > :is(select,input),.via-fence-panel .vf-pick select {width:100%;min-width:0}

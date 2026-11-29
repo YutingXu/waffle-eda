@@ -1245,8 +1245,8 @@ globalThis.AtriumBOM = (() => {
       const span = cols.length + 1;
       if (!flat.length) {
         rendered = {first: 0, last: 0};
-        const tr = el("tr", null, "ui-empty bom-empty"), td = el("td", rows.length ? "No lines match the search or filters." : "No components to list.");
-        td.colSpan = span; tr.append(td); tbody.replaceChildren(tr); return;
+        const tr = el("tr", null, "bom-empty"), td = el("td"), box = el("div", rows.length ? "No lines match the search or filters." : "No components to list.", "ui-empty");
+        box.dataset.centred = ""; td.colSpan = span; td.append(box); tr.append(td); tbody.replaceChildren(tr); return;
       }
       const view = gridWrap.clientHeight || 600, top = gridWrap.scrollTop, slack = Math.ceil(view / rowH);
       const first = flat.length <= RENDER_ALL ? 0 : Math.max(0, rowAt(top) - slack);
