@@ -31,7 +31,7 @@ globalThis.AtriumActiveBar = (() => {
     const bar = D.getElementById("tools");
     if (G.AtriumBars || !bar) return;
     let hold = false;
-    try { hold = !!(G.AtriumPref.get("workbench.bars")?.active?.[kind()] || JSON.parse(localStorage.getItem("atrium.bar-faces") || "{}")[kind()]); } catch {}
+    try { hold = !!(G.AtriumPref.get("workbench.bars")?.active?.[kind()] || G.AtriumPref.get("workbench.barFaces")?.[kind()]); } catch {}
     if (!hold && !overflow) return;
     if (hold) bar.dataset.pending = "";
     load().then(() => G.AtriumBars.sync(), () => {}).finally(() => delete bar.dataset.pending);
@@ -46,12 +46,8 @@ globalThis.AtriumActiveBar = (() => {
     const t = G.AtriumI18n?.define?.({"bars.toolbars": "Toolbars"}) || (() => "Toolbars");
     G.AtriumLazy.need("AtriumPrefs").then(P => {
       P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, keywords:"toolbars active bar customise customize buttons tools flyout overflow macros",
-        resetKeys:["workbench.bars"], render(c, api) { G.AtriumLazy.appendOnLoad("AtriumToolbarsPage", c, (ui, into) => ui.render(into, api), m => c.append(api.el("p", "prf-note", m))); }});
-      // Restore Defaults on the page (and Reset all) removes the stored bars: the value is gone (no
-      // default exists), and the remembered faces go with them. The bar code's own write of a default bar
-      // also removes it (a kind's Reset clears that kind's faces itself; an edit back to the default keeps them).
-      P.on?.("workbench.bars", e => { if (e.value === undefined && !G.AtriumBars?.writing) try { localStorage.removeItem("atrium.bar-faces"); } catch {} });
-      for (const key of ["workbench.bars", "atrium.bar-faces"]) P.on?.(key, () => queueMicrotask(() => bars()));
+        resetKeys:["workbench.bars", "workbench.barFaces"], render(c, api) { G.AtriumLazy.appendOnLoad("AtriumToolbarsPage", c, (ui, into) => ui.render(into, api), m => c.append(api.el("p", "prf-note", m))); }});
+      for (const key of ["workbench.bars", "workbench.barFaces"]) P.on?.(key, () => queueMicrotask(() => bars()));
     }, () => {});
     new MutationObserver(() => { titles(); bars(); }).observe(D.body, {attributes:true, attributeFilter:["data-kind"]});
     new ResizeObserver(() => { if (bar.scrollWidth > bar.clientWidth + 1) bars(true); }).observe(bar);

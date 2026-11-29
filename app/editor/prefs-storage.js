@@ -29,7 +29,7 @@ globalThis.AtriumPrefsStorage = (() => {
     "atrium.navigator.modes.v1", "atrium.query.modes.v1", "atrium.selectionFilter.v2", "atrium.snap.v1", "waffle.si.options", "atrium.stress.options",
     "atrium-sch-place", "atrium-3d-v1", "atrium-cross-select", "atrium-drc-markers", "atrium-online-drc", "atrium.eco.", "atrium-net-colours",
     "atrium.print.v1", "atrium.rules.units", "atrium-timing-vision", "atrium-annotate-v1", "atrium.script.timeout",
-    "atrium.print.report.v1", "atrium.footprintWizard.roundOff", "waffle.notes.brush", "atrium.bar-faces"]);
+    "atrium.print.report.v1", "atrium.footprintWizard.roundOff", "waffle.notes.brush"]);
   add("state", ["atrium.busRoute.hint", "atrium.routing.spaceHint", "atrium.hint.ecoClusters", "atrium-split-follow-hint-v1", "atrium.diff.recent.v1",
     "atrium-palette-recent", "atrium.query.history.v1", "atrium.query.favourites.v1", "atrium.vscode-themes", "atrium.git.seen.v2", "atrium.genericParts.v1",
     "atrium.comments.v1", "atrium.routing.habits", "atrium.tutorial.v1", "atrium.welcome.v1", "atrium.script.draft", "atrium.script.height", "atrium.script.history",
@@ -67,28 +67,19 @@ globalThis.AtriumPrefsStorage = (() => {
   }
   // Writes the settings of an exported object back; anything else is listed in `skipped`.
   function restore(data, skipped = []) {
-    const s = ls(), written = [];
+    const s = ls();
+    let n = 0;
     if (!data || typeof data !== "object" || Array.isArray(data)) return [];
     for (const [k, v] of Object.entries(data)) {
       if (typeof v !== "string" || kind(k) !== "setting") { skipped.push(k); continue; }
-      try { s.setItem(k, v); written.push(k); } catch { skipped.push(k); }
+      try { s.setItem(k, v); n++; } catch { skipped.push(k); }
     }
-    announce(written);
-    const n = written.length;
     return n ? ["tool settings (each tool picks them up when it next opens)"] : [];
   }
   function clear() {
     const s = ls(), gone = keys();
     for (const k of gone) try { s.removeItem(k); } catch {}
-    announce(gone);
     return gone;
-  }
-  // The listed keys an import or Reset all changed go out through the preferences' own change
-  // notification (AtriumPrefs.on: {key, value: the stored JSON or null}), so a view that shows one
-  // (the Active Bar's flyout faces) redraws at once.
-  function announce(changed) {
-    const P = G.AtriumPrefs, s = ls();
-    for (const k of changed) { let v = null; try { v = JSON.parse(s?.getItem(k)); } catch {} try { P?.emit?.(k, v); } catch {} }
   }
   // Preferences, the appearance, the panel layout and every registered key go back to the defaults.
   // The key map has its own Reset all (Keyboard shortcuts), so custom bindings are kept.

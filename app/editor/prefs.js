@@ -822,7 +822,7 @@ globalThis.AtriumPrefs = (() => {
     };
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, {once: true}); else ready();
   }
-  return Object.freeze({STORE, FORMAT, VERSION, DEFAULTS, READERS, GUARDED, get, set, on, emit, reset, changed, exportJSON, importJSON, sheetDefaults, registerPage,
+  return Object.freeze({STORE, FORMAT, VERSION, DEFAULTS, READERS, GUARDED, get, set, on, reset, changed, exportJSON, importJSON, sheetDefaults, registerPage,
     junctions, exportSettings, importSettings, scrub, extend,
     pages: () => catalog().map(p => ({id: p.id, title: p.title})), open, close, openStartPage, newProject,
     // Tests: reload from storage.

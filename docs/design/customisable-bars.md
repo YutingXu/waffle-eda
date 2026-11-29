@@ -126,9 +126,11 @@ the Toolbars page's search under Macros and sit on a bar like any other command.
 Approved by the owner on 2026-11-27: this is the Altium behaviour. Choosing an item from a flyout
 makes it that button's face, with its icon, name and shortcut. A click on the button then runs the
 shown tool; long-press, right-click and ArrowDown still open the flyout. The last choice is
-remembered per document kind (localStorage `atrium.bar-faces`, exported, imported and reset with the
-tools' own settings in `AtriumPrefsStorage`), and is not an edit to the stored bar. Restore Defaults
-clears it, as do a kind's Reset on the Toolbars page and Reset all settings.
+remembered per document kind in its own preference, `workbench.barFaces`, beside `workbench.bars`
+and separate from it, so a choice is not an edit to the stored bar. Being a preference of the
+Toolbars page, it is cleared by Restore Defaults and Reset all settings and carried by settings export
+and import; a kind's Reset clears that kind's faces, and an edit back to the default keeps them. A face
+naming a command that is gone is kept and not drawn.
 
 As built, the choice is remembered **per button**, not per group. In the default bar several buttons
 share one group: Select and Pan share `select`; Component, Via, Junction and Net label share
@@ -136,9 +138,8 @@ share one group: Select and Pan share `select`; Component, Via, Junction and Net
 button (its original command id) keeps its own face instead.
 
 A remembered face is drawn only while the button's group still holds it (after the group is edited
-the button shows its own command again). Settings import and Reset all redraw the bar at once:
-`AtriumPrefsStorage` announces the keys it restores or clears through the preferences' change
-notification.
+the button shows its own command again). Every change to the bars or the faces arrives through the
+preferences' change notification, so the bar redraws at once, also before its code has loaded.
 
 ## Additions to the default bar
 

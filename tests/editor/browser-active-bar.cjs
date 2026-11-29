@@ -207,21 +207,36 @@ async function toolbarsPage(browser) {
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Pan").click();
       await new Promise(r => setTimeout(r, 100));
     });
+    // An uncustomised bar with a face: Restore Defaults clears it at once.
+    await chooseFace();
+    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, AtriumPref.get("workbench.barFaces") ?? null]), [null, {schematic:{select:"pan"}}]);
+    const restore = async () => {
+      await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => /Restore Defaults/.test(b.textContent)).click());
+      await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Restore Defaults"));
+      await page.evaluate(() => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Restore Defaults").click());
+      await settle(page);
+    };
+    await restore();
+    assert.deepEqual(await page.evaluate(() => [AtriumPref.get("workbench.barFaces") ?? null, document.querySelector('#tools > [data-action]').dataset.action]), [null, "select"],
+      "Restore Defaults clears a face on an uncustomised bar at once");
+    // A kind's Reset clears that kind's faces only.
+    await chooseFace();
+    await page.evaluate(() => AtriumPref.set("workbench.barFaces", {...AtriumPref.get("workbench.barFaces"), pcb:{select:"pan"}}));
+    await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Reset").click());
+    await settle(page);
+    assert.deepEqual(await page.evaluate(() => AtriumPref.get("workbench.barFaces") ?? null), {pcb:{select:"pan"}}, "a kind's Reset clears only that kind's faces");
     await page.evaluate(() => AtriumBars.setList("pcb", ["select", "via"]));
     await chooseFace();
     // An edit that brings the last customised kind back to the default removes the preference too; it
     // keeps the faces, as a kind's Reset keeps the other kinds' faces.
     await page.evaluate(() => AtriumBars.setList("pcb", AtriumBars.defaultList("pcb")));
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, JSON.parse(localStorage.getItem("atrium.bar-faces"))]), [null, {schematic:{select:"pan"}}],
+    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, (AtriumPref.get("workbench.barFaces") ?? null)]), [null, {pcb:{select:"pan"}, schematic:{select:"pan"}}],
       "an edit back to the default keeps the remembered faces");
     await page.evaluate(() => AtriumBars.setList("pcb", ["select", "via"]));
     assert.equal((await visible(page))[0], "pan");
-    await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => /Restore Defaults/.test(b.textContent)).click());
-    await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Restore Defaults"));
-    await page.evaluate(() => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Restore Defaults").click());
-    await settle(page);
-    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, localStorage.getItem("atrium.bar-faces")]), [null, null],
+    await restore();
+    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, (AtriumPref.get("workbench.barFaces") ?? null)]), [null, null],
       "Restore Defaults clears the bars and the remembered faces");
     assert.equal((await visible(page))[0], "select", "the face is the default at once");
     // The list removed mid-drag (its dialog closed under a lifted row): the drag ends without a move and
@@ -266,7 +281,7 @@ async function sticky(browser) {
       await new Promise(r => setTimeout(r, 400));
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(x => x.getAttribute("aria-label") === "Move Object").click();
       await new Promise(r => setTimeout(r, 200));
-      return {tool:AtriumNavHost.tool(), faces:JSON.parse(localStorage.getItem("atrium.bar-faces"))};
+      return {tool:AtriumNavHost.tool(), faces:(AtriumPref.get("workbench.barFaces") ?? null)};
     });
     assert.equal(chosen.tool, "move-object");
     assert.deepEqual(chosen.faces, {schematic:{select:"move-object"}}, "view state, not an edit to the stored bar");
@@ -290,7 +305,7 @@ async function sticky(browser) {
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(x => x.getAttribute("aria-label") === "Select").click();
       await new Promise(r => setTimeout(r, 100));
     });
-    assert.equal(await page.evaluate(() => localStorage.getItem("atrium.bar-faces")), null);
+    assert.equal(await page.evaluate(() => (AtriumPref.get("workbench.barFaces") ?? null)), null);
     console.log("PASS sticky flyouts: the choice is the face per kind, survives a reload, and is view state");
   } finally { await page.close(); }
 }
@@ -499,14 +514,14 @@ async function settings(browser) {
     const r = await page.evaluate(async () => {
       await AtriumLazy.need("AtriumActiveBarMenu");
       AtriumBars.setList("pcb", ["select", "|", {face:"route", more:["route-diffpair", "via"]}, "unknown.cmd"]);
-      localStorage.setItem("atrium.bar-faces", JSON.stringify({schematic:{select:"pan"}}));
+      AtriumPref.set("workbench.barFaces", {schematic:{select:"pan"}});
       const text = AtriumPrefs.exportSettings(), data = JSON.parse(text);
       AtriumPrefs.reset(["workbench.bars"]); AtriumBars.clearFaces();
-      const cleared = [AtriumPrefs.get("workbench.bars") ?? null, localStorage.getItem("atrium.bar-faces")];
+      const cleared = [AtriumPrefs.get("workbench.bars") ?? null, (AtriumPref.get("workbench.barFaces") ?? null)];
       const result = AtriumPrefs.importSettings(text);
       await new Promise(r => setTimeout(r, 100));
-      return {exported:[data.prefs["workbench.bars"], JSON.parse(data.storage["atrium.bar-faces"])], cleared, applied:result.applied,
-        back:[AtriumPrefs.get("workbench.bars"), JSON.parse(localStorage.getItem("atrium.bar-faces"))], face:document.querySelector("#tools > :first-child").dataset.action};
+      return {exported:[data.prefs["workbench.bars"], data.prefs["workbench.barFaces"]], cleared, applied:result.applied,
+        back:[AtriumPrefs.get("workbench.bars"), (AtriumPref.get("workbench.barFaces") ?? null)], face:document.querySelector("#tools > :first-child").dataset.action};
     });
     assert.deepEqual(r.exported, [{version:1, active:{pcb:["select", "|", {face:"route", more:["route-diffpair", "via"]}, "unknown.cmd"]}}, {schematic:{select:"pan"}}]);
     assert.deepEqual(r.cleared, [null, null]);
@@ -545,7 +560,7 @@ async function overflowGroups(browser) {
     assert.deepEqual(rows.slice(at - 1, at + 3), ["|", "Wire", "Split Wire", "|"], "the group's commands are one section: " + rows.join(", "));
     await page.evaluate(() => [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split Wire").click());
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => [AtriumNavHost.tool(), JSON.parse(localStorage.getItem("atrium.bar-faces"))]), ["split-wire", {schematic:{route:"split-wire"}}],
+    assert.deepEqual(await page.evaluate(() => [AtriumNavHost.tool(), (AtriumPref.get("workbench.barFaces") ?? null)]), ["split-wire", {schematic:{route:"split-wire"}}],
       "choosing from the section runs the command and makes it the group's face");
     console.log("PASS overflow keeps groups: an overflowed group is a section of More tools");
   } finally { await page.close(); }
@@ -617,12 +632,12 @@ async function extensionFace(browser) {
     assert.equal(rows[0], "test.hello");
     // Another command becomes the face; choosing the extension again brings its own button back and runs it.
     await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await settle(page);
-    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("atrium.bar-faces"))), {schematic:{"test.hello":"fit"}});
+    assert.deepEqual(await page.evaluate(() => (AtriumPref.get("workbench.barFaces") ?? null)), {schematic:{"test.hello":"fit"}});
     await page.evaluate(() => AtriumActiveBar.open(document.querySelector('#tools [data-action="fit"]')));
     await waitFlyout(page);
     await page.evaluate(() => [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "test.hello").click());
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => [localStorage.getItem("atrium.bar-faces"), globalThis.__ran["test.hello"]]), [null, 2]);
+    assert.deepEqual(await page.evaluate(() => [(AtriumPref.get("workbench.barFaces") ?? null), globalThis.__ran["test.hello"]]), [null, 2]);
     assert.equal(await page.evaluate(`${ext}?.getClientRects().length > 0`), true);
     // Out of the group it is a plain button again.
     await page.evaluate(() => AtriumBars.setList("schematic", ["select", "test.hello"]));
@@ -639,13 +654,13 @@ async function facesFollowGroups(browser) {
       await AtriumLazy.need("AtriumActiveBarMenu");
       const second = () => document.querySelector("#tools > :nth-child(2)").dataset.action;
       AtriumBars.setList("schematic", ["select", {face:"measure", more:["goto-location", "goto-object"]}]);
-      localStorage.setItem("atrium.bar-faces", JSON.stringify({schematic:{measure:"goto-object"}})); AtriumBars.render();
+      AtriumPref.set("workbench.barFaces", {schematic:{measure:"goto-object"}}); AtriumBars.render();
       const before = second();
       AtriumBars.setList("schematic", ["select", {face:"measure", more:["comment-mode"]}]);
       const after = second();
       // A built-in group too: Select's flyout never holds Fit.
       AtriumBars.setList("schematic", null);
-      localStorage.setItem("atrium.bar-faces", JSON.stringify({schematic:{select:"fit"}})); AtriumBars.render();
+      AtriumPref.set("workbench.barFaces", {schematic:{select:"fit"}}); AtriumBars.render();
       return [before, after, document.querySelector("#tools > :first-child").dataset.action];
     });
     assert.deepEqual(replaced, ["goto-object", "measure", "select"], "a face its group does not hold falls back to the group's own face");
@@ -656,7 +671,7 @@ async function facesFollowGroups(browser) {
 async function facesFollowSettings(browser) {
   const page = await open(browser);
   try {
-    // The reviewer's case: the default bar, no stored preference at all, one face chosen from a flyout.
+    // The reviewer's case: the default bar, nothing stored but one face chosen from a flyout.
     const reset = await page.evaluate(async () => {
       const P = await AtriumLazy.need("AtriumPrefs"); P.reset();
       await AtriumLazy.need("AtriumActiveBarMenu");
@@ -664,16 +679,16 @@ async function facesFollowSettings(browser) {
       for (let i = 0; i < 40 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 50));
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Pan").click();
       await new Promise(r => setTimeout(r, 100));
-      const prefs = Object.keys(P.changed()).length, before = document.querySelector("#tools > :first-child").dataset.action;
+      const prefs = Object.keys(P.changed()), before = document.querySelector("#tools > :first-child").dataset.action;
       (await AtriumLazy.need("AtriumPrefsStorage")).resetAll();
       await new Promise(r => setTimeout(r, 100));
-      return [prefs, before, localStorage.getItem("atrium.bar-faces"), document.querySelector("#tools > :first-child").dataset.action];
+      return [prefs, before, (AtriumPref.get("workbench.barFaces") ?? null), document.querySelector("#tools > :first-child").dataset.action];
     });
-    assert.deepEqual(reset, [0, "pan", null, "select"], "Reset All settings redraws the bar without its faces, with nothing else stored");
+    assert.deepEqual(reset, [["workbench.barFaces"], "pan", null, "select"], "Reset All settings redraws the bar without its faces, with nothing else stored");
     // An import that changes only the faces (no preference, no key map in the file).
     const imported = await page.evaluate(async () => {
       const P = await AtriumLazy.need("AtriumPrefs"), data = JSON.parse(P.exportSettings());
-      data.storage["atrium.bar-faces"] = JSON.stringify({schematic:{select:"pan"}}); delete data.keymap; delete data.theme;
+      data.prefs["workbench.barFaces"] = {schematic:{select:"pan"}}; delete data.keymap; delete data.theme;
       P.importSettings(JSON.stringify(data));
       await new Promise(r => setTimeout(r, 100));
       return document.querySelector("#tools > :first-child").dataset.action;
@@ -685,7 +700,7 @@ async function facesFollowSettings(browser) {
   try {
     const imported = await fresh.evaluate(async () => {
       const loaded = !!globalThis.AtriumBars, P = await AtriumLazy.need("AtriumPrefs"), data = JSON.parse(P.exportSettings());
-      data.storage["atrium.bar-faces"] = JSON.stringify({schematic:{select:"pan"}}); delete data.keymap; delete data.theme;
+      data.prefs["workbench.barFaces"] = {schematic:{select:"pan"}}; delete data.keymap; delete data.theme;
       P.importSettings(JSON.stringify(data));
       for (let i = 0; i < 40 && document.querySelector("#tools > :first-child").dataset.action !== "pan"; i++) await new Promise(r => setTimeout(r, 50));
       return [loaded, document.querySelector("#tools > :first-child").dataset.action];

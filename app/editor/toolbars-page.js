@@ -216,7 +216,7 @@ globalThis.AtriumToolbarsPage = (() => {
           run:() => edit(list => list.push(c.id))});
       }) : [K.el("p", "prf-help", t("toolbars.no_match"))]));
     }
-    const off = G.AtriumPrefs?.on?.(B().PREF, () => { if (card.isConnected) draw(); else off?.(); });
+    const offs = [B().PREF, B().FACES].map(key => G.AtriumPrefs?.on?.(key, () => { if (card.isConnected) draw(); else for (const off of offs) off?.(); }));
     draw();
     B().loadIcons?.().then(() => { if (card.isConnected) draw(); });
   }

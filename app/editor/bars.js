@@ -10,15 +10,17 @@
 //       value draws the default. Settings export, import and Restore Defaults carry it as any preference.
 //       "seen":{<kind>:[id…]} lists the extension buttons a customised bar has already met: a new one is
 //       added once at the end, and one the user removed stays removed.
-//   "atrium.bar-faces" (localStorage; exported, imported and reset with the tools' settings, prefs-storage.js)
-//       {<kind>:{<slot>:face}}: the last flyout choice per button (sticky flyouts). A face is a command
-//       id, or {id, label, icon, group} for an entry a module provides (the notebook's Widgets).
+//   "workbench.barFaces" (AtriumPrefs, beside the bars: the Toolbars page's Restore Defaults, Reset all,
+//       export and import carry it as any preference) {<kind>:{<slot>:face}}: the last flyout choice per
+//       button (sticky flyouts), separate from the bars, so a choice is not an edit to a bar. A face is a
+//       command id, or {id, label, icon, group} for an entry a module provides (the notebook's Widgets);
+//       one naming a command that is gone is kept and not drawn.
 //
 // The default is the static #tools markup, read once; a bar equal to it is not stored. A stored bar is
 // drawn with the same DOM: the markup's own buttons are moved, not copied, so the editor's pressed
 // states, the tutorial and drawing.js keep finding them by [data-action].
 globalThis.AtriumBars = (() => {
-  const G = globalThis, D = G.document, PREF = "workbench.bars", FACES = "atrium.bar-faces", SEP = "|", VERSION = 1;
+  const G = globalThis, D = G.document, PREF = "workbench.bars", FACES = "workbench.barFaces", SEP = "|", VERSION = 1;
   const LIMITS = Object.freeze({bar:24, flyout:16}), KINDS = Object.freeze(["schematic", "pcb", "drawing"]);
   const t = G.AtriumI18n?.define?.({
     "bars.more_tools": "More tools",
@@ -102,20 +104,15 @@ globalThis.AtriumBars = (() => {
   const kind = () => D.body.dataset.kind || "schematic";
   const stored = () => { try { return normalize(G.AtriumPref?.get(PREF)); } catch { return null; } };
   const listFor = k => stored()?.active[k] ?? null;
-  function faces() { try { return cleanFaces(JSON.parse(G.localStorage.getItem(FACES) || "null")); } catch { return {}; } }
-  function writeFaces(value) {
-    try { if (Object.keys(value).length) G.localStorage.setItem(FACES, JSON.stringify(value)); else G.localStorage.removeItem(FACES); } catch {}
-  }
-  // writing: this module's own write is under way (a default bar removes the preference, as Restore
-  // Defaults does; active-bar.js tells the two apart by it).
-  let writing = false;
-  function write(value) {
+  function faces() { try { return cleanFaces(G.AtriumPref?.get(FACES)); } catch { return {}; } }
+  // A preference written as the bars are: an empty value removes it.
+  function store(key, value) {
     const P = G.AtriumPrefs;
-    writing = true;
-    try { if (!value) { if (P) P.reset([PREF]); else G.AtriumPref?.set(PREF, null); } else (P || G.AtriumPref)?.set(PREF, value); }
-    finally { writing = false; }
-    render();
+    if (!value) { if (P) P.reset([key]); else G.AtriumPref?.set(key, null); }
+    else (P || G.AtriumPref)?.set(key, value);
   }
+  const writeFaces = value => store(FACES, Object.keys(value).length ? value : null);
+  function write(value) { store(PREF, value); render(); }
 
   // ------------------------------------------------------------------ the markup
   const bar = D.getElementById("tools");
@@ -150,9 +147,9 @@ globalThis.AtriumBars = (() => {
   const defaultList = k => defaults(entries().filter(e => e.sep || !hiddenOn(k).has(e.id)), k, extNodes().map(n => ({id:idOf(n), when:n.dataset.when || ""})), allows);
   const effective = k => listFor(k) ?? defaultList(k);
   // Commands come and go (macros, extensions, Experimental features): a stored bar draws what exists now.
-  // Settings import and Reset All write the preferences, the key map and the faces together and say so
-  // only through the preferences' and the key map's own notifications: a microtask after either, the
-  // bar is drawn again when the stored bar or the faces differ from what it shows.
+  // The bars and the faces change through their preferences (an edit, a flyout choice, Restore Defaults,
+  // Reset all, a settings import) and commands through the key map: a microtask after either, the bar is
+  // drawn again when the stored bar or the faces differ from what it shows.
   let pending = 0, drawn = "[null,null]"; // the markup, until the first drawing
   const state = k => JSON.stringify([listFor(k), faces()[k] || null]);
   function later(commands) {
@@ -519,17 +516,15 @@ globalThis.AtriumBars = (() => {
     new MutationObserver(() => render()).observe(D.body, {attributes:true, attributeFilter:["data-kind"]});
     let frame = 0;
     new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); }).observe(bar.parentElement || bar);
-    // Any preference: an imported settings file's faces are written after its preferences, and Reset All
-    // clears them after resetting the preferences (later() looks a microtask on).
-    const prefs = P => P?.on?.("", () => later());
+    // workbench.bars and workbench.barFaces.
+    const prefs = P => P?.on?.("workbench.bar", () => later());
     if (G.AtriumPrefs) prefs(G.AtriumPrefs); else G.AtriumLazy?.need?.("AtriumPrefs").then(prefs, () => {});
-    G.addEventListener?.("storage", e => { if (e.key === FACES) render(); });
     // View › Customise Active Bar… (a built-in command; lazy.js loads this module for it).
     G.AtriumNavCommon?.ready?.(h => h.registerAction?.("customise-active-bar", customise));
     pairIcons();
     queueMicrotask(fit);
   }
   return Object.freeze({...model, sync, render, fit, flyout, choose, run, menu, customise, effective, defaultList, listFor, setList, reset, clearFaces,
-    faces:k => k ? faces()[k] || {} : faces(), get writing() { return writing; }, flyoutOf, info, drawable, name, kinds:() => KINDS.slice(), loadIcons, PREF, FACES});
+    faces:k => k ? faces()[k] || {} : faces(), flyoutOf, info, drawable, name, kinds:() => KINDS.slice(), loadIcons, PREF, FACES});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.AtriumBars;
