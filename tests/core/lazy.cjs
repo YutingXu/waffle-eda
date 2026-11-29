@@ -81,7 +81,7 @@ for (const f of eager) {
 for (const f of ["editor/crossprobe-input.js", "formats/io-browser.js"]) assert.ok(eager.includes(f), f + " installs before the editor");
 for (const f of ["editor/crossprobe.js", "formats/io.js", "editor/windowed-table.js"]) assert.ok(L.files().includes(f) && !eager.includes(f), f + " is lazy");
 for (const a of ["cross-probe", "cross-select", "context-menu"]) assert.deepEqual(L.forAction(a, "schematic"), ["AtriumCrossProbe"]);
-assert.deepEqual(L.files("AtriumContextMenu"), ["editor/context-menu.js"], "laying out ordinary menus keeps Cross Probe cold");
+assert.deepEqual(L.files("AtriumContextMenu"), ["ui/owner-layer.js", "editor/context-menu.js"], "laying out ordinary menus keeps Cross Probe cold");
 for (const action of ["select-net", "highlight-net", "net-properties", "delete-net-copper"])
   assert.deepEqual(L.forAction(action, "pcb"), ["AtriumCrossProbe", "AtriumContextMenu"]);
 assert.ok(L.files().indexOf("formats/io.js") < L.files().indexOf("workers/import-worker-client.js"), "the import client gets the raw source reader");

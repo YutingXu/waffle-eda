@@ -911,7 +911,7 @@ declare var AtriumSheetWidgets: AtriumGen<"AtriumSheetWidgets">; // app/sheet-wi
 declare var AtriumSelectPopup: AtriumGen<"AtriumSelectPopup">; // app/ui/select-popup.js
 declare var AtriumShortcut: AtriumGen<"AtriumShortcut">; // app/ui/shortcut.js
 declare var AtriumWholePixels: AtriumGen<"AtriumWholePixels">; // app/ui/whole-pixels.js
-declare var AtriumShell: Pick<AtriumGen<"AtriumUI">, "dialog" | "adoptDialog" | "openDialog"> & {
+declare var AtriumShell: Pick<AtriumGen<"AtriumUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
 };

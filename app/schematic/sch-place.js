@@ -264,7 +264,7 @@ globalThis.AtriumSchPlace = (() => {
         oEdgeLists.get(oKey).push(item);
         const adj = pts[1], len = Math.hypot(adj[0] - O[0], adj[1] - O[1]);
         const maxTap = Math.min(step, len * 0.75, ...A.wireTaps(doc.items, defs, {id: w.id, points: [O, adj]}, moving).map(p => Math.hypot(p[0] - O[0], p[1] - O[1])));
-        return {item, pts, horizontal, dir, eKey, oKey, adj, len, maxTap};
+        return {item, pts, horizontal, dir, eKey, oKey, adj, len, maxTap, tap: 0};
       });
       const oRank = new Map();
       for (const [, list] of oEdgeLists) {

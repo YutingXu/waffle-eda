@@ -41,6 +41,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **Project Options** and **Preferences** are rebuilt on the shared settings rows, with a standard number stepper.
 - **Library.** The docked Library tab, the Library workspace tab, Quick Place and the symbol and footprint editors are rebuilt on shared components. Library list keys and Views panel keys are now keymap commands, so they can be rebound and menus show the keys you set.
 - **Leaving a project** asks about every piece of unfinished work in one order: an editor tab, a review note, an unapplied table entry, then the project's own save prompt. Cancel at any step keeps everything.
+- **One look for controls.** The remaining panels and dialogs use the shared tables, notices, sliders, colour wells and empty states. Confirmations such as Reset all key bindings and Delete all snapshots are Waffle dialogs instead of browser prompts, and text sits on one centreline in buttons, chips, badges and fields.
 - Scroll thumbs and drags end when their panel hides, keyboard menus hang flush with their button, and a menu opened at the pointer no longer starts under it.
 
 ## Fixes
@@ -49,12 +50,20 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **Insights.** Fix does what its preview shows, and a hover card survives a check pass.
 - **Overlay scroll bars** no longer keep closed dialogs and panels in memory.
 - **Rule formulas** load the rules module they need.
+- **Slotted holes.** Drill tables, maps and reports list slots apart from round holes with their length, DXF writes a slot as a closed outline, and IDF and IDX exchange keeps a slot's length and angle. The annular ring check now covers slotted pads.
+- **Mirrored and bottom-side parts** keep their orientation and outline in Altium, IDF, IDX and ODB++ exports.
+- **Checks.** Flex DRC and the router respect back-drilled bores, and creepage and pour-gap checks no longer treat the inside of a hole as copper.
+- **Schematic.** Moving a sheet entry to another side keeps its wires attached, and a moved part's wires route around its body instead of across it.
+- **Problem hover cards** update or close when a check pass changes the finding under a still pointer.
+- **Select menus** no longer let Tab, Delete or Backspace through to the design underneath.
+- **Macros.** A recorded track-width change applies to the tracks that were selected when it was made.
 
 ## Changed behaviour
 
 - **Recovery drafts.** A recovery draft written by 0.8.3 cannot be read by 0.8.2 or earlier. Saved projects are unaffected.
 - **Locked objects** from an imported design now arrive locked. Unlock them before moving them.
 - **Pour clearance on a board you only open** is checked once in full; its incremental index is built on your first edit, which runs one more full pass in the background.
+- **Pre-release project files.** Single-file projects from pre-release builds (native format 1.x, `.atrium`) were already refused; they no longer get their own message, and the file pickers no longer offer `.atrium`.
 
 ## Known issues
 
