@@ -20,7 +20,7 @@ globalThis.AtriumIntelUI = (() => {
   // A Dock panel body with the dock's own heading: title, heading actions, close. Below it one
   // notice slot (one state at a time, most severe first), the scrolling body and a footer.
   const panels = new Map();
-  function dockPanel({id, title}) {
+  function dockPanel({id, title, onHide}) {
     const known = panels.get(id);
     if (known) return known;
     const el = K.el("section", "panel intel-panel panel-" + id);
@@ -36,7 +36,7 @@ globalThis.AtriumIntelUI = (() => {
       get actions() { if (!actions.isConnected) h2.after(actions); return actions; },
       // Opening a panel that sits behind another tab brings it to the front.
       show() { if (el.hidden) el.hidden = false; else G.AtriumDock?.reveal?.(id); return panel; },
-      hide() { el.hidden = true; host()?.canvas?.()?.focus?.({preventScroll:true}); },
+      hide() { el.hidden = true; onHide?.(); host()?.canvas?.()?.focus?.({preventScroll:true}); },
       get open() { return !el.hidden && el.isConnected; },
       setNotice(node) { notice.replaceChildren(...(node ? [node] : [])); notice.hidden = !node; },
       dispose() { el.remove(); panels.delete(id); }};
@@ -67,13 +67,7 @@ globalThis.AtriumIntelUI = (() => {
   async function probe(target, {focus = false, activateOccurrence = true, current, status, order} = {}) {
     const h = host();
     if (!h || !target) return {status:"unavailable"};
-    if (target.url) {
-      const links = G.AtriumLinksDesktop ?? await L.need("AtriumLinksDesktop");
-      const address = G.AtriumLinks.parse(target.url);
-      const result = address ? await links.follow(address) : {status:"invalid-link"};
-      if (result.status !== "found") h.info(openMessage(result.status));
-      return result;
-    }
+    if (target.url) return (G.AtriumLinksDesktop ?? await L.need("AtriumLinksDesktop")).open(target.url, {focus});
     const project = h.project(), doc = project.documents.find(d => d.id === (target.documentId ?? target.docId));
     if (!doc) {
       if (!status) h.info("The document for this result is no longer in the project.");
@@ -104,35 +98,12 @@ globalThis.AtriumIntelUI = (() => {
     if (status) status(hit, doc);
     return {status:"found", label:hit.label};
   }
-  function openMessage(status) {
-    return {
-      disabled:"Turn on Project Links in Experimental features to open Waffle links.",
-      "invalid-link":"This is not a Waffle link.",
-      "missing-project":"The project for this link could not be found.",
-      "project-mismatch":"The chosen project does not match this link.",
-      "ambiguous-project":"More than one recent project has this identity. Open the intended project first.",
-      "missing-object":"The object for this link is missing.",
-      "missing-fragment":"This datasheet page is unavailable.",
-      "missing-document":"The document for this link is unavailable.",
-      partial:"Part of the project is still loading. Try again in a moment.",
-      ambiguous:"More than one object has this identity.",
-      cancelled:"Opening the link was cancelled.",
-      busy:"Another Waffle link is opening."
-    }[status] ?? "The Waffle link was not opened.";
-  }
 
   // A result row named the way the canvas names it: designator, then net, then kind.
-  const title = text => text ? text[0].toUpperCase() + text.slice(1).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() : "";
   function describe(row) {
     const project = host().project(), doc = project.documents.find(d => d.id === row.documentId);
-    if (row.kind === "net") {
-      const label = row.fields?.name ?? row.fields?.["net.name"] ?? row.id?.slice(4) ?? "Net";
-      return {label,kind:"Net",document:doc?.name ?? "Missing document",missing:!doc};
-    }
-    const item = doc?.items?.find(i => i.id === (row.ownerId ?? row.id)), kind = title(item?.kind === "part" ? "component" : item?.kind ?? row.kind);
-    const name = item?.ref ?? item?.name ?? item?.text ?? item?.net;
-    const label = row.pin != null ? (item?.ref ?? kind) + "." + row.pin : name ? (item?.ref || item?.name ? name : kind + " · " + name) : kind;
-    return {label, kind, layer:item?.layer, document:doc?.name ?? "Missing document", missing:!item};
+    const item = row.kind !== "net" && doc?.items?.find(i => i.id === (row.ownerId ?? row.id));
+    return G.AtriumQueryPresentation.describe(row,doc,item);
   }
   // Engineering notation for a typed quantity: 10000 Ω → 10 kΩ.
   function quantity(q) {
@@ -345,6 +316,6 @@ globalThis.AtriumIntelUI = (() => {
   }
 
   async function install(feature) { await kit(); sync(feature); }
-  return Object.freeze({install, sync, open, view, dockPanel, probe, openMessage, review, receipt, applyOps, changeRows,
+  return Object.freeze({install, sync, open, view, dockPanel, probe, review, receipt, applyOps, changeRows,
     queryRows, paletteRows, showRecording, kit, enabled, host, refreshRecording, short, describe, quantity, more});
 })();

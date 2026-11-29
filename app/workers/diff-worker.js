@@ -46,6 +46,11 @@ globalThis.AtriumDiffWorker = (() => {
       try {
         // {warm}: load the scripts now, while the page paints; the comparison follows.
         if (e.data?.warm) { load(!!e.data.drc); return; }
+        if (e.data?.gitGraph) {
+          if (!globalThis.AtriumCommitGraph) importScripts("../ui/commit-graph.js");
+          self.postMessage({result: AtriumCommitGraph.revisionPage(e.data.gitGraph)});
+          return;
+        }
         if (e.data?.folder) {
           load(false);
           if (!globalThis.AtriumSHA256) importScripts("../core/sha256.js");

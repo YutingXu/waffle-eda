@@ -39,7 +39,8 @@ globalThis.AtriumLazy = (() => {
     AtriumRichTextEditor: {scripts:["notebook/rich-text-editor.js"],css:["notebook/rich-text-editor.css"],deps:["AtriumLayer","AtriumRichText"]},
     AtriumWireEdit: {scripts: ["schematic/wire-edit.js"]}, AtriumSchCurves: {scripts: ["schematic/sch-curves.js"]},
     AtriumCanvasInput: {scripts: ["canvas/canvas-input.js"], deps:["AtriumWireEdit"]},
-    AtriumActiveBarMenu: {scripts: ["editor/active-bar-menu.js"]},
+    AtriumActiveBarMenu: {scripts: ["editor/active-bar-menu.js", "editor/bars.js"]},
+    AtriumToolbarsPage: {scripts: ["editor/toolbars-page.js"], deps: ["AtriumUIKit", "AtriumActiveBarMenu"]},
     AtriumNavigator: {scripts: ["editor/navigator.js"]},
     AtriumProjectTree: {scripts: ["project/project-tree.js"], deps:["AtriumSpatialMotion"]},
     AtriumProjectConnections: {scripts: ["project/project-connections.js"], css: ["project/project-connections.css"]},
@@ -79,7 +80,7 @@ globalThis.AtriumLazy = (() => {
     AtriumCrossProbe: {scripts: ["editor/crossprobe.js"], deps:["AtriumNetsPanel"]},
     AtriumContextMenu: {scripts: ["editor/context-menu.js"]},
     AtriumWindowedTable: {scripts: ["editor/windowed-table.js"]},
-    AtriumNetsTable: {scripts: ["editor/nets-table.js"], deps: ["AtriumCrossProbe", "AtriumWindowedTable", "AtriumDesignQueryRecord"]},
+    AtriumNetsTable: {scripts: ["editor/nets-table.js"], deps: ["AtriumCrossProbe", "AtriumWindowedTable", "AtriumDesignQueryRecord", "AtriumLiveSchematic"]},
     AtriumPartInspector: {scripts: ["library/part-inspector.js"]},
     AtriumFrameConversion: {scripts: ["formats/frame-conversion.js"], deps: ["AtriumERC"]},
     AtriumMath: {scripts: ["vendor/stix-two-math.js", "notebook/math-font.js", "notebook/math-tex.js", "notebook/math.js", "notebook/math-pdf.js"]},
@@ -91,7 +92,7 @@ globalThis.AtriumLazy = (() => {
     AtriumTableFormulas: {scripts:["notebook/table-formulas.js"],deps:["AtriumCalculationIntent","AtriumCalculationDesign","AtriumTableData"]},
     AtriumTableVisual: {scripts:["notebook/table-visual.js"],deps:["AtriumTableFormulas","AtriumTableExchange","AtriumSheetWidgets"]},
     AtriumTableQuery: {scripts:["notebook/table-query.js"],deps:["AtriumTableData","AtriumDesignQuery"]},
-    AtriumTableEditor: {scripts:["notebook/table-editor.js"],css:["notebook/table-editor.css"],deps:["AtriumTableVisual","AtriumNotebook"]},
+    AtriumTableEditor: {scripts:["notebook/table-editor.js"],css:["notebook/table-editor.css"],deps:["AtriumTableVisual","AtriumNotebook","AtriumUndoStore"]},
     AtriumWidgetCatalogue: {scripts:["notebook/widget-fallback.js","notebook/widget-catalogue.js"]},
     AtriumSheetWidgets: {scripts:["notebook/sheet-widgets.js"],deps:["AtriumWidgetCatalogue","AtriumNoteFields"]},
     AtriumExtensionWidgetDeclarations: {scripts:["notebook/widget-fallback.js","extension-host/extension-widget-declarations.js"]},
@@ -111,7 +112,7 @@ globalThis.AtriumLazy = (() => {
     AtriumSheetConnections: {scripts: ["schematic/sheet-connections.js"]},
     AtriumConnectionThumbnails: {scripts: ["schematic/connection-thumbnails.js"]},
     AtriumCanvasHover: {scripts: ["canvas/canvas-hover.js"]},
-    AtriumConnectionPreview: {scripts: ["schematic/connection-preview.js"], css:["schematic/connection-preview.css"], deps:["AtriumLayer","AtriumSheetConnections","AtriumConnectionThumbnails","AtriumCamera","AtriumCanvasHover"]},
+    AtriumConnectionPreview: {scripts: ["schematic/connection-preview.js"], css:["schematic/connection-preview.css"], deps:["AtriumLayer","AtriumSheetConnections","AtriumConnectionThumbnails","AtriumCamera","AtriumCanvasHover","AtriumLiveSchematic"]},
     AtriumSheetInspector: {scripts: ["schematic/sheet-inspector.js"]},
     AtriumStrokeFont: {scripts: ["canvas/stroke-font.js"]},
     AtriumPCBText: {scripts: ["pcb/pcb-text.js"], deps: ["AtriumStrokeFont"]},
@@ -203,6 +204,9 @@ globalThis.AtriumLazy = (() => {
     AtriumPolygonPour: {scripts: ["pcb/polygon-pour.js"], css: ["pcb/polygon-pour.css"], deps: ["AtriumGeometryCurves", "AtriumGeometry", "AtriumNetIntent", "AtriumViaStack", "AtriumPCBPours", "AtriumPourMarker"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
     AtriumWorkerPool: {scripts: ["workers/worker-pool.js"]},
+    AtriumLiveSchematic: {scripts: ["schematic/schematic-wire.js", "schematic/live-schematic.js"], deps: ["AtriumDesignWorker", "AtriumDesignQueryRecord"]},
+    AtriumDesignWorker: {scripts:["workers/design-worker-client.js"],deps:["AtriumWorkerPool","AtriumUndoStore"]},
+    AtriumDesignWorkerSource: {scripts:["design-worker-source.js"]},
     AtriumLivePourClient: {scripts: ["workers/live-pour-client.js"], deps: ["AtriumWorkerPool"]},
     // Repour All's progress animation, fetched with the worker pool.
     AtriumPourAnim: {scripts: ["pcb/pour-anim.js"], deps: ["AtriumMotion"]},
@@ -232,13 +236,15 @@ globalThis.AtriumLazy = (() => {
     AtriumComponentClasses: {scripts: ["pcb/component-classes.js"]},
     AtriumDynamicSymbol: {scripts: ["schematic/dynamic-symbol.js"], deps: ["AtriumLibrary"]},
     AtriumQueryFields: {scripts:["checks/query-fields.js"],deps:["AtriumCalculationCore","AtriumNoteFields"]},
+    AtriumDesignQueryParser: {scripts:["checks/design-query-parser.js"]},
+    AtriumQueryPresentation: {scripts:["checks/query-presentation.js"]},
     AtriumDesignQuery: {scripts:["checks/design-query-parser.js","checks/design-query-geometry.js","checks/design-query-context.js","checks/design-query-index.js","checks/design-query.js"],
       deps:["AtriumDesignQueryRecord","AtriumQueryFields"]},
     AtriumQueryService: {scripts:["checks/query-service.js"],deps:["AtriumDesignQuery","AtriumFormat2Closure","AtriumMultichannel"]},
     AtriumQueryFieldUI: {scripts:["checks/query-field-ui.js"],css:["checks/query-field-ui.css"],deps:["AtriumQueryFields"]},
     AtriumQueryExchange: {scripts:["checks/query-exchange.js"], deps:["AtriumDesignQueryRecord"]},
     AtriumQuery: {scripts: ["checks/query.js"], css: ["checks/query.css"], deps: ["AtriumDesignQuery","AtriumQueryExchange"]},
-    AtriumNavigatorPanel: {scripts: ["editor/navigator-panel.js"], css: ["checks/query.css"], deps: ["AtriumQuery", "AtriumCrossProbe"]},
+    AtriumNavigatorPanel: {scripts: ["editor/navigator-panel.js"], css: ["checks/query.css"], deps: ["AtriumQuery", "AtriumCrossProbe", "AtriumLiveSchematic"]},
     AtriumPCBLayerBar: {scripts: ["pcb/pcb-layer-bar.js"]},
     AtriumLayerSets: {scripts: ["pcb/layer-sets.js"], css: ["checks/query.css"], deps: ["AtriumStackup"]},
     AtriumNetIntent: {scripts: ["checks/net-intent.js", "checks/net-intent-index.js"]},
@@ -366,6 +372,7 @@ globalThis.AtriumLazy = (() => {
   let registeringBuiltins = true;
   const on = (names, ...actions) => { builtinEntries.add(names); for (const a of actions) ACTIONS[a] = names; };
   on(["AtriumAbout"], "about", "licenses");
+  on(["AtriumActiveBarMenu"], "customise-active-bar");
   on(["AtriumCrossProbe"], "cross-probe", "cross-select", "context-menu");
   on(["AtriumNetsPanel"], "net-colours", "nets-panel");
   on({schematic:["AtriumWireEdit"]}, "junction", "split-wire");
@@ -419,7 +426,7 @@ globalThis.AtriumLazy = (() => {
   register("AtriumImpedanceChecks", {scripts: ["analysis/impedance-checks.js"], deps: ["AtriumSI"]}); // impedance window, neck-down, reference
   // Design Insights; prefetched when idle (below).
   register("AtriumInsights", {scripts: ["checks/insights.js", "checks/insights-pcb.js", "checks/insights-sch.js", "checks/insights-intent.js"], deps: ["AtriumGeometry", "AtriumLandContours", "AtriumNetIntent"]});
-  register("AtriumInsightsUI", {scripts: ["checks/insights-ui.js"], css: ["checks/insights.css"], deps: ["AtriumInsights", "AtriumChecks"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
+  register("AtriumInsightsUI", {scripts: ["checks/insights-ui.js"], css: ["checks/insights.css"], deps: ["AtriumInsights", "AtriumChecks", "AtriumDesignWorker"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
   register("AtriumRelated", {scripts: ["library/related-parts.js"], css: ["library/related-parts.css"], deps: []}, ["related-components"]);
   register("AtriumFieldSolver", {scripts: ["analysis/field-solver.js"], deps: ["AtriumWorkerPool", "AtriumImpedance"]});
   register("AtriumStress", {scripts: ["analysis/stress.js"], css: ["ui/analysis-panels.css", "analysis/stress.css"], deps: ["AtriumNetIntent", "AtriumVariants", "AtriumUIKit", "AtriumElectricalMaterial"]}, ["component-stress"]);
@@ -596,7 +603,7 @@ globalThis.AtriumLazy = (() => {
   on({pcb: ["AtriumViaStack","AtriumRules"]}, "via");
   on(["AtriumLibrary"], "library-panel", "library-workspace", "library-sources", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol");
   // Symbol Wizard (symbol-wizard.js): a symbol from a datasheet pin table.
-  register("AtriumSymbolWizard", {scripts: ["library/symbol-wizard.js"], css: ["library/symbol-wizard.css"], deps: ["AtriumLibrary"]}, ["symbol-wizard"]);
+  register("AtriumSymbolWizard", {scripts: ["library/symbol-wizard.js"], css: ["library/symbol-wizard.css"], deps: ["AtriumLibrary", "AtriumWindowedTable"]}, ["symbol-wizard"]);
   on(["AtriumSwap"], "swap-components", "swap-components-origin", "swap-library", "swap-variant", "swap-variant-back", "swap-variant-pick");
   on(["AtriumSymbols"], "symbols");
   on(["AtriumPCBEdit", "AtriumTeardrops"], "teardrops");

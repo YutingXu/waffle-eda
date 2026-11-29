@@ -181,9 +181,12 @@ class LfsQueriesRunNoRepositoryCode(Scratch):
         self.assertIn('Self.sourceQueries.contains(op ?? "") && token == gitSource?.token', swift)
         windows_host = (ROOT / "native" / "windows" / "src" / "Core" / "Host.cs").read_text()
         self.assertIn("Policy.HistoryQueries.Contains(op) && token == gitSource?.Key", windows_host)
-        # GTK shares the helper validator and checks its source subset against the open-file token.
+        # GTK reads through the shared helper's query(), whose first statement validates the operation and
+        # its arguments, and checks its source subset against the open-file token.
         gtk = (ROOT / "native" / "linux" / "waffle.py").read_text()
-        self.assertRegex(gtk, r"from git_head import [^\n]*\bvalidate_query\b[^\n]*\bSOURCE_QUERIES\b")
+        self.assertRegex(gtk, r"from git_head import [^\n]*\bquery as git_query\b[^\n]*\bSOURCE_QUERIES\b")
+        self.assertRegex((ROOT / "native" / "git_head.py").read_text(),
+                         r"\ndef query\(project, op, args=None, output=None\):\n    args = validate_query\(op, args\)\n")
         self.assertIn("git_source and token == git_source[0] and op in SOURCE_QUERIES", gtk)
         self.assertTrue({"lfsStatus", "lfsLocks", "lfsLock", "lfsUnlock"} <= generic)
         self.assertIn('gitQuery(op, op === "lfsStatus"', (ROOT / "app/project/collab-presence.js").read_text())

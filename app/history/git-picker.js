@@ -36,7 +36,7 @@ globalThis.AtriumGit = (() => {
   const short = id => String(id || "").slice(0, 7);
   const workerURL = new URL("../workers/diff-worker.js", document.currentScript?.src || new URL("history/git-picker.js", document.baseURI)).href;
   let cache;
-  function reset() { cache = {refs:null, refsAt:0, ticket:0, current:bound()}; }
+  function reset() { cache = {refs:null, refsAt:0, pending:null, current:bound()}; }
   async function q(op, args, options) {
     if (!available()) throw Error("Git history is available in the desktop app for a project saved inside a Git repository.");
     return H().gitQuery(op, args || {}, options);
@@ -44,15 +44,20 @@ globalThis.AtriumGit = (() => {
   async function refs(force) {
     if (!cache?.current()) reset();
     const scope = cache;
+    if (!force && scope.pending) return scope.pending;
     if (!force && scope.refs && Date.now() - scope.refsAt < 15000) return scope.refs;
-    const ticket = ++scope.ticket;
-    const result = await q("refs");
-    if (!scope.current()) throw Error("The active project changed. Open revision review again.");
-    if (cache === scope && scope.ticket === ticket) {
-      scope.refs = result;
-      scope.refsAt = Date.now();
-    }
-    return result;
+    const request = q("refs").then(result => {
+      if (!scope.current()) throw Error("The active project changed. Open revision review again.");
+      if (cache === scope && scope.pending === request) {
+        scope.refs = result;
+        scope.refsAt = Date.now();
+      }
+      return result;
+    }).finally(() => {
+      if (scope.pending === request) scope.pending = null;
+    });
+    scope.pending = request;
+    return request;
   }
   const log = (o = {}) => q("log", clean(o, ["refs", "limit", "skip", "search"]));
   const status = options => q("status",undefined,options);
@@ -69,19 +74,40 @@ globalThis.AtriumGit = (() => {
     if (!bundle.revisions?.some(item => item.revision === revision && item.blob)) throw Error("This project is unavailable in the selected revision.");
     return readFolder({bundle, project:revision}, active);
   }
+  async function diffRequest(request, message, signal) {
+    if (!G.AtriumWorkerPool) await G.AtriumLazy.need("AtriumWorkerPool");
+    if (signal?.aborted) throw signal.reason;
+    const worker = G.AtriumWorkerPool.script(workerURL);
+    let abort;
+    try {
+      return await new Promise((resolve, reject) => {
+        if (signal) {
+          abort = () => reject(signal.reason);
+          signal.addEventListener("abort", abort, {once:true});
+        }
+        worker.onmessage = e => e.data?.error ? reject(Error(e.data.error)) : resolve(e.data.result);
+        worker.onerror = worker.onmessageerror = () => reject(Error(message));
+        worker.postMessage(request);
+      });
+    } finally {
+      if (abort) signal.removeEventListener("abort", abort);
+      worker.terminate();
+    }
+  }
   async function readFolder(request, active) {
     if (!active()) throw Error("The active project changed. Open revision review again.");
-    if (!G.AtriumWorkerPool) await G.AtriumLazy.need("AtriumWorkerPool");
-    const worker = G.AtriumWorkerPool.script(workerURL);
-    try {
-      const result = await new Promise((resolve, reject) => {
-        worker.onmessage = e => e.data?.error ? reject(Error(e.data.error)) : resolve(e.data.result?.value);
-        worker.onerror = () => reject(Error("The comparison worker could not read the saved revision."));
-        worker.postMessage({folder:request});
-      });
-      if (!active()) throw Error("The active project changed. Open revision review again.");
-      return result;
-    } finally { worker.terminate(); }
+    const result = await diffRequest({folder:request}, "The comparison worker could not read the saved revision.");
+    if (!active()) throw Error("The active project changed. Open revision review again.");
+    return result?.value;
+  }
+  async function graph(request, signal) {
+    try { return await diffRequest({gitGraph:request}, "The worker could not lay out the Git graph.", signal); }
+    catch {
+      if (signal?.aborted) throw signal.reason;
+      const CG = G.AtriumCommitGraph || await G.AtriumLazy.need("AtriumCommitGraph");
+      if (signal?.aborted) throw signal.reason;
+      return CG.revisionPage(request);
+    }
   }
   function specLabel(s) {
     if (!s) return "";
@@ -226,29 +252,6 @@ globalThis.AtriumGit = (() => {
   function reviewChanges(host) {
     return openComparison((viewer, active) => viewer.sinceSave(active), comparisonScope(host));
   }
-  // Commit-graph lanes for a topologically ordered list. Each row: {lane, before, after, parents}
-  // (lane indexes; before/after hold the commit each lane is waiting for, or null when free).
-  function lanes(commits) {
-    let open = [];
-    const rows = [];
-    for (const c of commits) {
-      let i = open.indexOf(c.revision);
-      if (i < 0) { i = open.indexOf(null); if (i < 0) { i = open.length; open.push(null); } }
-      const before = open.slice(), joins = [];
-      for (let j = 0; j < open.length; j++) if (j !== i && open[j] === c.revision) { joins.push(j); open[j] = null; }
-      const parents = c.parents || [];
-      open[i] = parents[0] ?? null;
-      const to = parents.length ? [i] : [];
-      for (const p of parents.slice(1)) {
-        let k = open.indexOf(p);
-        if (k < 0) { k = open.indexOf(null); if (k < 0) { k = open.length; open.push(null); } open[k] = p; }
-        to.push(k);
-      }
-      while (open.length && open[open.length - 1] === null) open.pop();
-      rows.push({lane: i, before, after: open.slice(), joins, to});
-    }
-    return rows;
-  }
   function ago(date) {
     const t = Date.parse(date);
     if (!Number.isFinite(t)) return "";
@@ -260,7 +263,7 @@ globalThis.AtriumGit = (() => {
     if (s < 86400 * 14) return Math.round(s / 86400) + " days ago";
     return new Date(t).toISOString().slice(0, 10);
   }
-  return Object.freeze({available, bound, q, refs, log, status, mergeBase, chooseReference, specLabel, readSpec, readStages, planRemovedOwner, compare, reviewChanges, readBound, openPrivateCopy, lanes, ago, short, reset});
+  return Object.freeze({available, bound, q, refs, log, status, mergeBase, chooseReference, specLabel, readSpec, readStages, planRemovedOwner, compare, reviewChanges, readBound, openPrivateCopy, graph, ago, short, reset});
 })();
 
 globalThis.AtriumGitPicker = (() => {
@@ -281,30 +284,48 @@ globalThis.AtriumGitPicker = (() => {
     if (label) { b.setAttribute("aria-label", label); b.title = label; } return b;
   };
   const SVG = "http://www.w3.org/2000/svg";
-  const LANE = 12, ROW = 30, MAX_LANES = 8;
+  const ROW = 30, MAX_LANES = 8;
   const PAGE = 150;
+  const SEARCH_SETTLE = 8, SEARCH_QUIET = 40;
   let host = null;
 
   // ------------------------------------------------------------------ graph cell
-  function graphCell(row, width, touches, height = ROW, maxLanes = MAX_LANES) {
-    const s = document.createElementNS(SVG, "svg");
-    s.setAttribute("class", "gp-graph"); s.setAttribute("width", String(width)); s.setAttribute("height", String(height));
-    s.setAttribute("aria-hidden", "true");
-    const x = i => Math.min(i, maxLanes - 1) * LANE + LANE / 2, mid = height / 2;
-    const line = (x1, y1, x2, y2, lane) => {
+  let patternId = 0;
+  function appendEdges(parent, edges) {
+    for (const [lane, d] of edges) {
       const p = document.createElementNS(SVG, "path");
-      p.setAttribute("d", x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`);
-      p.setAttribute("class", "gp-edge gp-lane-" + (lane % 6)); s.append(p);
-    };
-    row.before.forEach((rev, j) => {
-      if (rev == null) return;
-      if (j === row.lane || row.joins.includes(j)) line(x(j), 0, x(row.lane), mid, j);
-      else if (row.after[j] != null) line(x(j), 0, x(j), height, j);
-    });
-    for (const k of row.to) line(x(row.lane), mid, x(k), height, k);
+      p.setAttribute("d", d);
+      p.setAttribute("class", "gp-edge gp-lane-" + lane); parent.append(p);
+    }
+  }
+  function graphCell(cell, owner, touches) {
+    const s = document.createElementNS(SVG, "svg");
+    s.setAttribute("class", "gp-graph"); s.setAttribute("width", String(owner.width)); s.setAttribute("height", String(ROW));
+    s.setAttribute("aria-hidden", "true");
+    if (cell.key) {
+      if (!owner.defs) {
+        // All graph rows mount together. The first dense row carries the definitions
+        // across paging and the file filter without adding a layout element.
+        owner.defs = document.createElementNS(SVG, "defs");
+        owner.patterns = new Map();
+        s.append(owner.defs);
+      }
+      let id = owner.patterns.get(cell.key);
+      if (!id) {
+        id = "gp-edge-set-" + ++patternId;
+        owner.patterns.set(cell.key, id);
+        const group = document.createElementNS(SVG, "g");
+        group.id = id;
+        appendEdges(group, cell.edges);
+        owner.defs.append(group);
+      }
+      const use = document.createElementNS(SVG, "use");
+      use.setAttribute("href", "#" + id);
+      s.append(use);
+    } else appendEdges(s, cell.edges);
     const dot = document.createElementNS(SVG, "circle");
-    dot.setAttribute("cx", String(x(row.lane))); dot.setAttribute("cy", String(mid)); dot.setAttribute("r", row.to.length > 1 ? "4.5" : "3.5");
-    dot.setAttribute("class", "gp-node gp-lane-" + (row.lane % 6) + (row.to.length > 1 ? " is-merge" : "") + (touches ? " touches" : ""));
+    dot.setAttribute("cx", String(cell.x)); dot.setAttribute("cy", String(ROW / 2)); dot.setAttribute("r", cell.merge ? "4.5" : "3.5");
+    dot.setAttribute("class", "gp-node gp-lane-" + cell.lane + (cell.merge ? " is-merge" : "") + (touches ? " touches" : ""));
     s.append(dot);
     return s;
   }
@@ -314,6 +335,9 @@ globalThis.AtriumGitPicker = (() => {
   // Resolves to a spec (single), {before, after, mergeBase} (pair) or null.
   function open(o = {}) {
     const pair = o.mode === "pair", git = GIT.available();
+    const active = GIT.readBound(G.AtriumNavHost || {});
+    const parallelReads = G.AtriumHost?.parallelGitReads;
+    const parallel = parallelReads === true;
     return new Promise(resolve => {
       const d = el("dialog", null, "work-dialog ui-dialog gp-dialog"); d.setAttribute("aria-label", o.title || "Choose a revision");
       const head = el("header", null, "gp-head");
@@ -353,8 +377,18 @@ globalThis.AtriumGitPicker = (() => {
       const ok = btn(pair ? "Compare" : "Choose", finish, "is-primary"), cancel = btn("Cancel", () => d.close());
       const foot = el("div", null, "work-actions ui-dialog-actions gp-foot"); foot.append(status, cancel, ok);
       d.append(head, chips, baseRow, tools, body, foot);
-      let refs = null, commits = [], rows = [], cursor = -1, result = null, ticket = 0, more_ = false, refFilter = null, files = [];
+      let refs = null, refsError, query, requested, page, frame = 0, retry = 0, composing = false;
+      let quietUntil = 0, quietDelay = 0;
+      let waitingForRefs = git && parallelReads === false;
+      let cursor = -1, result = null, refFilter = null;
+      const files = [], tips = new Map(), pending = new Set();
       const entries = []; // what the list shows: {spec, node}
+      function current() {
+        if (!d.open) return false;
+        if (active()) return true;
+        d.close();
+        return false;
+      }
 
       function paintSlots() {
         if (!pair) return;
@@ -400,11 +434,11 @@ globalThis.AtriumGitPicker = (() => {
         const refNode = r => {
           const b = sideItem(r.short, r.name === refs.ref ? "current branch" : GIT.ago(r.date), pick(r), "is-" + r.kind);
           b.ondblclick = () => { assign(pick(r)); if (!pair) finish(); };
-          b.onclick = () => { assign(pick(r)); if (!pair) { finish(); return; } refFilter = r.name; loadCommits(false); };
+          b.onclick = () => { assign(pick(r)); if (!pair) { finish(); return; } refFilter = r.name; queueSearch(); };
           if (r.name === refs.ref) b.classList.add("is-current");
           return b;
         };
-        const all = sideItem("All branches", "commit graph", null, "is-all" + (refFilter ? "" : " is-current"), () => { refFilter = null; loadCommits(false); });
+        const all = sideItem("All branches", "commit graph", null, "is-all" + (refFilter ? "" : " is-current"), () => { refFilter = null; queueSearch(); });
         group("History", [all]);
         group("Branches", refs.refs.filter(r => r.kind === "branch").sort((a, b) => (b.name === refs.ref) - (a.name === refs.ref) || String(b.date).localeCompare(String(a.date))).map(refNode));
         group("Remote branches", refs.refs.filter(r => r.kind === "remote").slice(0, 60).map(refNode));
@@ -413,48 +447,107 @@ globalThis.AtriumGitPicker = (() => {
       async function chooseFile() {
         try {
           const spec = await GIT.chooseReference();
-          if (!spec) return null;
+          if (!spec || !current()) return null;
           files.push(spec); paintSide();
           return spec;
         } catch (e) { status.textContent = e.message; return null; }
       }
-      // Right: the commits, newest first, with lanes and the "changed this file" mark.
-      function paintList() {
-        const keep = cursor;
-        list.replaceChildren(); entries.length = 0;
-        const searching = !!search.value.trim();
-        const shown = onlyBox.checked ? commits.filter(c => c.touches) : commits;
-        const graph = !searching && !onlyBox.checked;
-        rows = graph ? GIT.lanes(shown) : [];
-        const width = Math.min(MAX_LANES, Math.max(1, ...rows.map(r => Math.max(r.lane, ...r.to, r.before.length - 1, r.after.length - 1) + 1))) * LANE;
-        const tips = new Map();
-        for (const r of refs?.refs || []) { if (!tips.has(r.revision)) tips.set(r.revision, []); tips.get(r.revision).push(r); }
-        shown.forEach((c, i) => {
-          const spec = {type: "commit", rev: c.revision, label: c.subject};
+      function addBadges(line, revision) {
+        const labels = tips.get(revision) || [];
+        const badges = labels.map(r => refBadge(r.short, r.kind, r.name === refs.ref));
+        if (revision === refs.head && !labels.some(r => r.name === refs.ref)) badges.push(refBadge("HEAD", "head"));
+        line.prepend(...badges);
+      }
+      // A page needs graph work only for revisions not yet laid out. The worker tail
+      // carries the open lanes across native pages, including merge edges at the boundary.
+      function graphFor(owner) {
+        const start = owner.cells.length;
+        if (start === owner.commits.length) return;
+        owner.graphAbort ??= new AbortController();
+        owner.graphJob ??= GIT.graph({
+          commits: owner.commits.slice(start).map(({revision, parents}) => ({revision, parents})),
+          tail: owner.tail, max: MAX_LANES, height: ROW
+        }, owner.graphAbort.signal).then(({cells, width, tail}) => {
+          for (const cell of cells) owner.cells.push(cell);
+          owner.tail = tail;
+          if (width > owner.width) {
+            owner.width = width;
+            for (const {svg} of owner.rows.values()) svg?.setAttribute("width", String(width));
+          }
+        }).finally(() => { owner.graphJob = null; });
+        return owner.graphJob;
+      }
+      function rowFor(commit, i, graph) {
+        let row = page.rows.get(commit);
+        if (!row) {
+          const c = commit, spec = {type: "commit", rev: c.revision, label: c.subject};
           const node = el("div", null, "ui-row gp-row" + (c.touches ? " touches" : ""));
-          node.setAttribute("role", "option"); node.id = "gp-opt-" + i; node.setAttribute("aria-selected", "false");
-          if (graph) node.append(graphCell(rows[i], width, c.touches)); else node.append(el("span", null, "gp-graph-off"));
-          // Filled node: the commit changed this file; hollow: it changed other files only.
-          if (!graph) { const mark = el("span", c.touches ? "●" : "○", "gp-touch"); mark.title = c.touches ? "Changed this file" : "Did not change this file"; node.append(mark); }
+          node.setAttribute("role", "option"); node.setAttribute("aria-selected", "false");
           const text = el("span", null, "gp-text"), line = el("span", null, "gp-line");
-          for (const r of tips.get(c.revision) || []) line.append(refBadge(r.short, r.kind, r.name === refs.ref));
-          if (c.revision === refs?.head && !tips.get(c.revision)?.some(r => r.name === refs.ref)) line.append(refBadge("HEAD", "head"));
+          if (refs) addBadges(line, c.revision);
           line.append(el("span", c.subject || "(no message)", "gp-subject"));
-          text.append(line, el("span", [c.author, GIT.ago(c.date), GIT.short(c.revision)].filter(Boolean).join(" · "), "ui-row-detail gp-meta"));
+          const age = GIT.ago(c.date);
+          text.append(line, el("span", [c.author, age, GIT.short(c.revision)].filter(Boolean).join(" · "), "ui-row-detail gp-meta"));
           node.append(text);
-          node.setAttribute("aria-label", (c.subject || "Commit") + ", " + c.author + ", " + GIT.ago(c.date) + (c.touches ? ", changed this file" : ""));
+          node.setAttribute("aria-label", (c.subject || "Commit") + ", " + c.author + ", " + age + (c.touches ? ", changed this file" : ""));
           node.title = c.revision + "\n" + (c.date || "");
-          node.onclick = () => { focusRow(i); assign(spec); };
+          row = {spec, node, line, text};
+          node.onclick = () => { focusRow(row.index); assign(spec); };
           node.ondblclick = () => { assign(spec); finish(); };
-          list.append(node); entries.push({spec, node});
-        });
-        if (!shown.length) list.append(el("p", git ? (searching ? "No commits match." : onlyBox.checked ? "No commits changed this file." : "No commits yet.")
+          page.rows.set(c, row);
+        }
+        if (row.index !== i) {
+          row.index = i;
+          row.node.id = "gp-opt-" + i;
+        }
+        if (row.graph !== graph) {
+          row.graph = graph;
+          if (graph) {
+            if (!row.svg) {
+              row.svg = graphCell(page.cells[i], page, commit.touches);
+              page.cells[i] = null;
+            }
+            row.node.replaceChildren(row.svg, row.text);
+          } else {
+            row.off ??= el("span", null, "gp-graph-off");
+            if (!row.mark) {
+              row.mark = el("span", commit.touches ? "●" : "○", "gp-touch");
+              row.mark.title = commit.touches ? "Changed this file" : "Did not change this file";
+            }
+            row.node.replaceChildren(row.off, row.mark, row.text);
+          }
+        }
+        return row;
+      }
+      let paintTicket = 0;
+      // Right: keep existing rows intact when more commits arrive and keep selection by revision when filtering.
+      async function paintList(append = false) {
+        if (!page && git) return;
+        const ticket = ++paintTicket, owner = page, fileOnly = onlyBox.checked, searching = !!owner?.text;
+        const graph = !!owner && !searching && !fileOnly;
+        if (graph && owner.cells.length < owner.commits.length) {
+          await graphFor(owner);
+          if (ticket !== paintTicket || owner !== page || !current()) return;
+        }
+        const shown = (fileOnly ? owner?.touching : owner?.commits) || [];
+        const start = append ? entries.length : 0, keep = entries[cursor];
+        const nodes = document.createDocumentFragment();
+        if (!start) { focusRow(-1, true); entries.length = 0; }
+        for (let i = start; i < shown.length; i++) {
+          const row = rowFor(shown[i], i, graph);
+          entries.push(row); nodes.append(row.node);
+        }
+        if (start) { list.append(nodes); return; }
+        if (!shown.length) nodes.append(el("p", git ? (searching ? "No commits match." : fileOnly ? "No commits changed this file." : "No commits yet.")
           : "Git history appears here for a project saved in a Git repository (desktop app). You can still compare the working design with saved project ZIPs.", "gp-empty"));
-        if (keep >= 0 && keep < entries.length) focusRow(keep, true);
+        list.replaceChildren(nodes);
+        focusRow(entries.indexOf(keep), true);
       }
       function focusRow(i, quiet) {
         if (cursor >= 0 && entries[cursor]) entries[cursor].node.setAttribute("aria-selected", "false");
-        cursor = i; const e = entries[i]; if (!e) return;
+        cursor = i;
+        const e = entries[i];
+        if (!e) { list.removeAttribute("aria-activedescendant"); return; }
         e.node.setAttribute("aria-selected", "true"); list.setAttribute("aria-activedescendant", e.node.id);
         if (!quiet) e.node.scrollIntoView?.({block: "nearest"});
       }
@@ -465,26 +558,103 @@ globalThis.AtriumGitPicker = (() => {
         if (to != null) { e.preventDefault(); focusRow(to); return; }
         if ((e.key === "Enter" || e.key === " ") && entries[cursor]) { e.preventDefault(); assign(entries[cursor].spec); if (e.key === "Enter" && (!pair || (slots.before && slots.after))) finish(); }
       };
-      search.onkeydown = e => { if (e.key === "ArrowDown") { e.preventDefault(); list.focus(); focusRow(Math.max(0, cursor)); } else if (e.key === "Enter") { e.preventDefault(); loadCommits(false); } };
-      let timer = 0;
-      search.oninput = () => { clearTimeout(timer); timer = setTimeout(() => loadCommits(false), 220); };
-      onlyBox.onchange = () => paintList();
-      async function loadCommits(append) {
-        if (!git) { paintList(); return; }
-        const id = ++ticket, text = search.value.trim();
-        status.textContent = append ? "Reading more commits…" : text ? "Searching…" : "Reading the history…";
+      search.onkeydown = e => {
+        if (composing || e.isComposing) return;
+        if (e.key === "ArrowDown") { e.preventDefault(); list.focus(); focusRow(entries.length ? Math.max(0, cursor) : -1); }
+        else if (e.key === "Enter") { e.preventDefault(); queueSearch("immediate"); }
+      };
+      search.oninput = e => { composing = e.isComposing; queueSearch("input"); };
+      search.oncompositionstart = () => { composing = true; };
+      search.oncompositionend = () => { composing = false; queueSearch("input"); };
+      onlyBox.onchange = () => paintList().catch(e => { if (e.name !== "AbortError" && current()) status.textContent = e.message; });
+      const sameQuery = (a, b) => a && a.text === b.text && a.ref === b.ref;
+      const matches = request => sameQuery(query, request) && (!request.previous || page === request.previous);
+      function showLoading(message) {
+        more.disabled = true;
+        if (!list.hasAttribute("aria-busy")) list.setAttribute("aria-busy", "true");
+        if (status.textContent !== message) status.textContent = message;
+      }
+      function queueSearch(trigger) {
+        if (!git || !current()) return;
+        const next = {ref: refFilter, text: search.value.trim()};
+        const changed = !sameQuery(query, next);
+        if (changed) {
+          query = next;
+          clearTimeout(retry);
+          if (page) {
+            page.graphAbort?.abort();
+            page = null;
+            entries.length = 0;
+            focusRow(-1, true);
+            list.replaceChildren();
+            more.hidden = true;
+          }
+        }
+        if (page) return;
+        // Carry a short typing burst across a frame. Once a native read has
+        // started, use the longer quiet period until its replacement can start.
+        const coalescing = quietUntil > 0;
+        if (trigger !== "input") quietUntil = quietDelay = 0;
+        else if (!composing && (changed || pending.size || coalescing)) {
+          quietDelay = pending.size ? SEARCH_QUIET : quietDelay || SEARCH_SETTLE;
+          quietUntil = performance.now() + quietDelay;
+          showLoading(query.text ? "Searching…" : "Reading the history…");
+        }
+        if (trigger === "immediate") {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          loadCommits();
+        } else if (!frame && !composing) {
+          if (coalescing && quietUntil) { loadCommits(); return; }
+          frame = requestAnimationFrame(() => { frame = 0; loadCommits(); });
+        }
+      }
+      async function loadCommits(append = false) {
+        if (!current() || !query || frame || composing || waitingForRefs || (append ? !page?.more : page)) return;
+        if (pending.size && (!parallel || pending.size > 1 || [...pending].some(matches))) return;
+        const wait = quietUntil - performance.now();
+        clearTimeout(retry);
+        if (wait > 0) {
+          retry = setTimeout(loadCommits, Math.ceil(wait));
+          return;
+        }
+        quietUntil = quietDelay = 0;
+        const previous = page, request = {...query, previous};
+        requested = query;
+        pending.add(request);
+        showLoading(append ? "Reading more commits…" : request.text ? "Searching…" : "Reading the history…");
         try {
-          const r = await GIT.log({refs: refFilter ? [refFilter] : "all", skip: append ? commits.length : 0, limit: PAGE, search: text || undefined});
-          if (id !== ticket || !d.open) return;
-          commits = append ? commits.concat(r.commits) : r.commits;
-          more_ = !!r.more; more.hidden = !more_;
-          if (!append) cursor = -1;
-          paintList();
-          const touching = commits.filter(c => c.touches).length;
-          status.textContent = commits.length ? commits.length + (more_ ? "+" : "") + " commits · " + touching + " changed this file" : "";
-        } catch (e) { if (id === ticket) status.textContent = e.message; }
+          const r = await GIT.log({refs: request.ref ? [request.ref] : "all", skip: previous?.commits.length || 0,
+            limit: PAGE, search: request.text});
+          if (!current() || !matches(request)) return;
+          quietUntil = quietDelay = 0;
+          const loaded = page = previous || {text: request.text, commits: [], touching: [], cells: [], width: 0, rows: new Map()};
+          loaded.commits.push(...r.commits);
+          for (const c of r.commits) if (c.touches) loaded.touching.push(c);
+          loaded.more = !!r.more;
+          more.hidden = !loaded.more;
+          await paintList(append);
+          if (!current() || page !== loaded) return;
+          status.textContent = refsError?.message || (loaded.commits.length ?
+            loaded.commits.length + (loaded.more ? "+" : "") + " commits · " + loaded.touching.length + " changed this file" : "");
+        } catch (e) {
+          if (current() && matches(request)) {
+            requested = query;
+            quietUntil = quietDelay = 0;
+            status.textContent = e.message;
+          }
+        } finally {
+          pending.delete(request);
+          const queued = requested !== query && !page;
+          if (![...pending].some(matches) && !(queued && quietUntil && !composing)) {
+            more.disabled = false;
+            list.removeAttribute("aria-busy");
+          }
+          if (queued) loadCommits();
+        }
       }
       function finish() {
+        if (!current()) return;
         if (pair) { if (!slots.before || !slots.after) return; result = {before: slots.before, after: slots.after, mergeBase: !baseRow.hidden && baseBox.checked}; }
         else {
           if (!slots.before && entries[cursor]) slots.before = entries[cursor].spec;
@@ -498,12 +668,40 @@ globalThis.AtriumGitPicker = (() => {
         if (e.target === d && e.key.length === 1 && !e.metaKey && !e.ctrlKey) search.focus();
       });
       G.AtriumShell.openDialog(d, {title, body, actions: foot, initialFocus: git ? search : list,
-        beforeRemove() { ticket++; clearTimeout(timer); }, onClose() { resolve(result); }});
+        beforeRemove() {
+          page?.graphAbort?.abort();
+          cancelAnimationFrame(frame);
+          clearTimeout(retry);
+          G.removeEventListener("atrium-git-binding", current);
+        },
+        onClose() { resolve(active() ? result : null); }});
       paintSlots(); paintSide(); paintList();
       ok.disabled = pair ? !(slots.before && slots.after) : false;
       if (git) {
-        status.textContent = "Reading branches and tags…";
-        GIT.refs().then(r => { if (!d.open) return; refs = r; paintSide(); return loadCommits(false); }, e => { status.textContent = e.message; refs = null; paintSide(); paintList(); });
+        G.addEventListener("atrium-git-binding", current);
+        GIT.refs().then(r => {
+          if (!current()) return;
+          refs = r;
+          for (const ref of r.refs) {
+            if (!tips.has(ref.revision)) tips.set(ref.revision, []);
+            tips.get(ref.revision).push(ref);
+          }
+          paintSide();
+          for (const {line, spec} of page?.rows.values() || []) addBadges(line, spec.rev);
+        }, error => {
+          if (!current()) return;
+          refsError = error;
+          if (page && !list.hasAttribute("aria-busy")) status.textContent = error.message;
+        }).finally(() => {
+          // A serial host queues log behind refs. Keep the latest query here
+          // until that native read can actually start.
+          if (!waitingForRefs) return;
+          waitingForRefs = false;
+          loadCommits();
+        });
+        // Start the default log once the picker can take input. A committed
+        // search entered during its first frame can take the native read slot.
+        G.AtriumIdle.afterFrame(() => { if (!query) queueSearch("immediate"); });
       } else status.textContent = "Without Git, compare the working design with saved project ZIPs.";
     });
   }

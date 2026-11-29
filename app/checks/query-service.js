@@ -26,6 +26,7 @@ globalThis.AtriumQueryService = (() => {
     const {project,authority,signal} = options;
     const version = stamp(authority);
     const revision = options.revision ?? options.getRevision?.();
+    let defs;
     function check() {
       if (!(typeof options.enabled === "function" ? options.enabled() : options.enabled === true))
         return failure("disabled","Enable butter.query to use this query service.");
@@ -37,7 +38,7 @@ globalThis.AtriumQueryService = (() => {
         return failure("stale","The design snapshot changed.");
       return null;
     }
-    return {...options, revision, check};
+    return {...options, revision, check, definitions:() => defs ??= new Map((project.library || []).map(d => [d.id,d]))};
   }
   function scoped(input, options) {
     const bad = options.check();
@@ -60,8 +61,11 @@ globalThis.AtriumQueryService = (() => {
     if (!fields.every(key => readField(authority,key))) return denial();
     if (where.instanceId != null && (!textKey(where.instanceId) || !where.documentId)) return failure("instance","Choose a document for this occurrence.");
     if (where.documentId != null && !textKey(where.documentId)) return failure("document","Provide a document ID.");
-    const docs = (project.documents || []).filter(doc => where.documentId == null || doc.id === where.documentId);
-    if (where.documentId != null && !docs.length || docs.some(doc => !readDoc(authority,doc.id))) return denial();
+    const all = project.documents ?? [];
+    const document = where.documentId == null ? null : all.find(doc => doc.id === where.documentId);
+    if (where.documentId != null && !document) return denial();
+    const docs = document ? [document] : all.slice();
+    if (authority && docs.some(doc => !readDoc(authority,doc.id))) return denial();
     const occurrence = where.instanceId == null ? undefined : G.AtriumDesignQueryContext.instance(project,docs[0],where.instanceId);
     if (where.instanceId != null && !occurrence)
       return failure("instance","The requested document occurrence is unavailable.");
@@ -72,12 +76,13 @@ globalThis.AtriumQueryService = (() => {
     if (typeof query === "string") query = {languageVersion:R.languageVersion,source:query};
     if (R.isFuture(query)) return failure("language-version","This saved query uses a newer expression language.");
     if (!R.valid(query,{allowUnknown:true})) return failure("record","Invalid native query scope.");
-    return {query,docs:docs.slice().sort((a,b) => I.order(a.id,b.id)),fields,instanceId:where.instanceId,occurrence};
+    return {query,docs:document ? docs : docs.sort((a,b) => I.order(a.id,b.id)),fields,instanceId:where.instanceId,occurrence};
   }
   function contextFor(doc, selected, options) {
     const {project,authority,revision} = options, store = options.store ?? G.AtriumUndoStore;
     const {instanceId,occurrence} = selected;
-    const make = () => Q.context(project,doc,{authority,revision,store,instanceId,occurrence});
+    const make = () => Q.context(project,doc,{authority,revision,store,instanceId,occurrence,
+      defs:authority ? undefined : options.definitions()});
     if (revision == null || authority && stamp(authority) == null) return make();
     let documents = contexts.get(project);
     if (!documents) contexts.set(project,documents = new WeakMap());
@@ -112,46 +117,74 @@ globalThis.AtriumQueryService = (() => {
     if (privateDependency(ready.plan,options,selected.fields,doc) || !ready.plan.authorized()) return denial();
     return {context,compiled:ready.plan,hints:ready.hints};
   }
+  async function prepareDocuments(selected,options,work) {
+    const prepared = [];
+    for (const doc of selected.docs) {
+      const pause = work?.pause();
+      const stopped = pause && await pause;
+      if (stopped) return stopped;
+      const ready = await prepare(selected.query,doc,selected,options);
+      if (!ready.compiled) return ready;
+      prepared.push(ready);
+    }
+    return options.check() || {prepared};
+  }
   async function plan(input, opts = {}) {
     const options = request(opts), selected = scoped(input,options);
     if (!selected.docs) return selected;
-    const planned = [];
-    for (const doc of selected.docs) {
-      const ready = await prepare(selected.query,doc,selected,options);
-      if (!ready.compiled) return ready;
-      planned.push({documentId:doc.id,plan:ready.compiled,hints:copy(ready.hints)});
-    }
-    return options.check() || {status:"ready",complete:true,snapshotId:options.revision,plans:planned};
+    const ready = await prepareDocuments(selected,options);
+    if (!ready.prepared) return ready;
+    const plans = ready.prepared.map(({compiled,hints},i) => ({documentId:selected.docs[i].id,plan:compiled,hints:copy(hints)}));
+    return {status:"ready",complete:true,snapshotId:options.revision,plans};
   }
   const wireRow = ({docId,...row}) => ({documentId:docId,...row});
   function cursorKey(query,selected,options) {
     const authority = options.authority;
-    if (options.revision == null || authority && (!authority.id || stamp(authority) == null) || !G.AtriumFormat2) return null;
+    const hash = G.AtriumSHA256?.bytes ?? G.AtriumFormat2?.sha256;
+    if (options.revision == null || authority && (!authority.id || stamp(authority) == null) || !hash) return null;
     const state = [options.project.id,options.revision,query,selected.docs.map(d => d.id),selected.instanceId,selected.fields,
       authority?.id,stamp(authority)];
-    return G.AtriumFormat2.sha256(new TextEncoder().encode(JSON.stringify(state)));
+    return hash(new TextEncoder().encode(JSON.stringify(state)));
   }
-  async function search(input, opts = {}, maxRows = 200) {
+  function workSlice(nextTask,check) {
+    let until = now()+6;
+    async function yieldTask() { await nextTask(); until = now()+6; }
+    return {yieldTask,pause:() => now() >= until && yieldTask().then(check)};
+  }
+  async function search(input, opts = {}, maxRows = 200, copyPacket = copy) {
     const options = request(opts), selected = scoped(input,options);
     if (!selected.docs) return selected;
     const limit = opts.limit ?? 25;
     if (!Number.isSafeInteger(limit) || limit < 0 || limit > maxRows)
       return failure("limit","Choose a result limit from 0 to " + maxRows + ".");
     const {query,docs,fields,instanceId} = selected;
-    const key = cursorKey(query,selected,options), cursor = opts.cursor;
+    const cursor = opts.cursor, key = cursor ? cursorKey(query,selected,options) : null;
     if (cursor && (!key || cursor.key !== key || !Array.isArray(cursor.after) || cursor.after.length !== 3 ||
         !cursor.after.every(s => typeof s === "string" && !s.includes("\0") && s.length <= 1024) ||
         !docs.some(doc => doc.id === cursor.after[0]))) return failure("stale","The search cursor belongs to another snapshot or scope.");
+    // Keep the same time slice when a project contains many individually small sheets.
+    const work = docs.length > 1 ? workSlice(opts.yieldTask || I.yieldTask,options.check) : null;
+    // A preview validates every document before showing matches and uses those plans to run it.
+    let prepared;
+    if (opts.onPrepared) {
+      const ready = await prepareDocuments(selected,options,work);
+      if (!ready.prepared) return ready;
+      prepared = ready.prepared;
+      const bad = options.check();
+      if (bad) return bad;
+      opts.onPrepared(copyPacket(prepared.flatMap(row => row.hints)));
+    }
     const afterId = cursor?.after.join("\0");
     const rows = [], summaries = [];
     let total = 0, visited = 0, unknown = 0, shown = false;
     const budget = opts.budget ?? {remaining:2000000,deadline:now()+30000};
-    const publish = update => {
-      if (!options.check() && opts.onPage) opts.onPage(copy(update));
+    const progress = opts.onProgress ?? opts.onPage;
+    const publish = (update,callback = opts.onPage) => {
+      if (callback && !options.check()) callback(copyPacket(update));
     };
     function counting(batch, lowerBound) {
       shown = true;
-      publish({status:"counting",complete:false,snapshotId:options.revision,lowerBound,rows:batch});
+      publish({status:"counting",complete:false,snapshotId:options.revision,lowerBound,rows:batch},progress);
     }
     function incomplete(problem, bounds = 0) {
       const terminal = options.check() || problem;
@@ -161,18 +194,21 @@ globalThis.AtriumQueryService = (() => {
       publish(result);
       return result;
     }
-    for (const doc of docs) {
+    for (const [i,doc] of docs.entries()) {
+      const pause = work?.pause();
+      const stopped = pause && await pause;
+      if (stopped) return stopped;
       if (!Array.isArray(doc.items)) return incomplete(failure("incomplete","The requested document has not been loaded."));
-      const ready = await prepare(query,doc,selected,options);
+      const ready = prepared ? prepared[i] : await prepare(query,doc,selected,options);
       if (!ready.compiled) return incomplete(ready);
       const {compiled,context,hints} = ready;
-      const args = {...options,instanceId,budget,isCurrent:() => !options.check()};
+      const args = {...options,instanceId,budget,yieldTask:work?.yieldTask ?? opts.yieldTask,isCurrent:() => !options.check()};
       const room = limit ? Math.max(0,limit + 1 - rows.length) : 0;
       const streamed = [];
       const result = await I.runDocument(compiled,context,{...args,fields,afterId,limit:room,pageSize:limit - rows.length,
         selection:maxRows > 1000,suggestions:opts.suggestions === true,
         onIndex:opts.onProjection && (() => opts.onProjection({doc,plan:compiled,context})),
-        onPage:opts.onPage ? update => {
+        onPage:progress ? update => {
           if (update.complete) return;
           streamed.push(...update.rows.slice(0,Math.max(0,limit - rows.length - streamed.length)).map(wireRow));
           counting([...rows.slice(0,limit),...streamed],total+update.count);
@@ -180,25 +216,27 @@ globalThis.AtriumQueryService = (() => {
       });
       const bad = options.check();
       if (bad) return bad;
-      rows.push(...(result.rows || []).map(wireRow));
+      rows.push(...(result.rows || []).map((row,i) => streamed[i] ?? wireRow(row)));
       visited += result.checked ?? 0;
       unknown += result.unknown ?? 0;
       if (!result.complete) return incomplete(diagnosed(result.diagnostic),result.count ?? 0);
       total += result.count;
-      if (opts.onPage && !shown && limit && rows.length >= limit && doc !== docs.at(-1))
+      if (progress && !shown && rows.length && (prepared || rows.length >= limit) && doc !== docs.at(-1))
         counting(rows.slice(0,limit),total);
       if (hints.length || result.suggestions?.length || result.measurements?.length)
         summaries.push({documentId:doc.id,hints,...(result.suggestions?.length ? {suggestions:result.suggestions} : {}),
           ...(result.measurements?.length ? {measurements:result.measurements} : {})});
     }
     const visible = rows.slice(0,limit), last = visible.at(-1);
+    const nextKey = rows.length > limit ? key ?? cursorKey(query,selected,options) : null;
     const result = {status:"complete",complete:true,snapshotId:options.revision,count:total,rows:visible,visited,unknown,summaries,
-      cursor:key && rows.length > limit ? {key,after:[last.documentId,last.instanceId || "",last.id]} : null};
+      ...(options.presentation && !options.authority && docs.length === 1 && {documentName:docs[0].name}),
+      cursor:nextKey ? {key:nextKey,after:[last.documentId,last.instanceId || "",last.id]} : null};
     publish(result);
     return options.check() || result;
   }
   async function materialize(input, opts = {}, maxRows = 1000) {
-    const result = await search(input,{...opts,limit:opts.limit ?? maxRows,onPage:undefined,cursor:undefined},maxRows);
+    const result = await search(input,{...opts,limit:opts.limit ?? maxRows,onPage:undefined,onProgress:undefined,cursor:undefined},maxRows);
     if (!result.complete || result.rows.length === result.count) return result;
     return {...failure("limit","The full result exceeds this consumer's row limit."),status:"partial",
       rows:result.rows,lowerBound:result.rows.length,snapshotId:result.snapshotId};
@@ -435,6 +473,8 @@ globalThis.AtriumQueryService = (() => {
     return result;
   }
   return Object.freeze({plan,search:(input,opts) => search(input,opts),
+    // Worker messages already copy their payload at the thread boundary.
+    searchInWorker:(input,opts) => search(input,opts,200,value => value),
     count:(input,opts) => search(input,{...opts,limit:0}),materialize:(input,opts) => materialize(input,opts),
     selection:(input,opts) => materialize(input,{...opts,limit:50000,fields:[]},50000),list,get,save,remove,references,applicability});
 })();

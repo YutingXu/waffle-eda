@@ -8,14 +8,40 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const H = require("../automation/butter-intel-ui-shared.cjs");
 
+async function flushFirstPage(worker, source) {
+  await worker.evaluate(source => {
+    const service = AtriumQueryService;
+    globalThis.AtriumQueryService = {...service,searchInWorker(query,options) {
+      if (query !== source) return service.searchInWorker(query,options);
+      globalThis.AtriumQueryService = service;
+      let flushed = false;
+      return service.searchInWorker(query,{...options,onProgress(page) {
+        options.onProgress(page);
+        if (flushed) return;
+        flushed = true;
+        // The small fixture fits in one turn, so exercise the worker's progress flush explicitly.
+        void options.yieldTask();
+      }});
+    }};
+  },source);
+}
+
 async function walk(browser, profile, shots) {
   const shot = (page, name, locator = ".panel-design-query") => H.shot(page, shots && path.join(shots, profile.name), name, locator);
   const {page, errors} = await H.openDemo(browser, profile, []);
   const panel = page.locator(".panel-design-query");
   const status = () => panel.locator(".ui-status-line").first().textContent();
   try {
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumIntelUI || !!AtriumKeymap.command("assist.design-query")), false);
-    await page.evaluate(async () => { AtriumPrefs.set("butter.query", true); await AtriumLazy.need("AtriumButterEditor"); });
+    // AtriumIntelUI is already loaded for the graduated Links feature; Query stays off until its flag.
+    assert.equal(await page.evaluate(() => !!AtriumKeymap.command("assist.design-query") || !!document.querySelector(".panel-design-query")), false);
+    await page.evaluate(async () => {
+      AtriumPrefs.set("butter.query", true);
+      await AtriumLazy.need("AtriumButterEditor");
+      const service = await AtriumLazy.need("AtriumQueryService");
+      const mainSearch = () => { throw Error("The Query panel ran a search on the editor thread."); };
+      globalThis.AtriumQueryService = {...service,search:mainSearch,searchInWorker:mainSearch,selection:mainSearch,plan:mainSearch};
+      globalThis.AtriumQueryFields = {...AtriumQueryFields,complete:mainSearch};
+    });
     await page.waitForFunction(() => AtriumKeymap.command("assist.design-query"));
     await page.evaluate(() => AtriumKeymap.command("assist.design-query").run());
     await panel.locator(".ui-empty").waitFor();
@@ -29,15 +55,77 @@ async function walk(browser, profile, shots) {
     await shot(page, "2-completion");
     await page.keyboard.press("Tab");
     assert.equal(await input.inputValue(), "capacitor ");
+    await input.fill("part where designa");
+    await panel.locator(".ui-select-option",{hasText:"designator"}).waitFor();
+    await input.press("Tab");
+    assert.equal(await input.inputValue(),"part where designator ");
 
     // A located unit error.
     await input.fill("resistor where value < 1 V");
     await panel.locator(".ui-error-span").waitFor();
+    const workers = await Promise.all(page.workers().map(async worker => await worker.evaluate(() =>
+      typeof globalThis.AtriumDesignQueryWorker?.run === "function" && typeof document === "undefined").catch(() => false) ? worker : null));
+    const designWorker = workers.find(Boolean);
+    assert.ok(designWorker, "A real Web Worker prepares and evaluates the Query panel.");
     await shot(page, "3-unit-error");
+
+    await flushFirstPage(designWorker,"object");
+    const cancelled = await page.evaluate(async () => {
+      const {run} = AtriumDesignWorker, h = AtriumNavHost, controller = new AbortController();
+      const query = {query:"resistor where value < 100 kΩ",limit:5};
+      const first = await run(h,"query-search",query);
+      const interrupted = await run(h,"query-search",{query:"object",limit:5,preview:true},{
+        signal:controller.signal,onProgress:() => controller.abort()
+      }).then(() => false, error => error.name === "AbortError");
+      const next = await run(h,"query-search",query);
+      return {interrupted,count:next.count,label:next.rows[0]?.presentation?.label,visited:next.visited,
+        sameMirror:next.snapshotId === first.snapshotId};
+    });
+    assert.equal(cancelled.interrupted,true,"A real worker request can be cancelled while it sends progress.");
+    assert.equal(cancelled.count,4,"Cancellation keeps the shared mirror available for the next query.");
+    assert.ok(cancelled.label);
+    assert.equal(cancelled.visited,0,"The next request reuses the worker's query membership.");
+    assert.equal(cancelled.sameMirror,true,"Changing the query does not resend the project.");
+    const burst = await page.evaluate(async () => {
+      const sources = Array.from({length:12},(_,i) => 'part where designator = "Obsolete'+i+'"');
+      sources.push("resistor where value < 100 kΩ");
+      const results = await Promise.allSettled(sources.map(query => AtriumDesignWorker.run(
+        AtriumNavHost,"query-search",{query,limit:5},{coalesce:true})));
+      return {obsolete:results.slice(0,-1).filter(row => row.status === "rejected" && row.reason.name === "AbortError").length,
+        count:results.at(-1).value?.count};
+    });
+    assert.ok(burst.obsolete >= 10,"A burst replaces pending queries instead of scanning each obsolete term.");
+    assert.equal(burst.count,4,"The last query in a burst returns real matches.");
 
     // Matches; a row cross-probes to the canvas; scope narrows to the document.
     await input.fill("resistor where value < 100 kΩ");
     await panel.locator(".ui-status-line", {hasText:"4 matches"}).waitFor();
+    await input.evaluate(async box => {
+      const worker = AtriumDesignWorker, nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      let started = 0;
+      globalThis.AtriumDesignWorker = {...worker,run(...args) {
+        if (args[1] === "query-search") started++;
+        return worker.run(...args);
+      }};
+      try {
+        box.value += " ";
+        box.dispatchEvent(new InputEvent("input",{bubbles:true}));
+        await nextFrame();
+        if (started) throw Error("Whitespace resubmitted the settled query.");
+        box.value = "resistor where value <";
+        box.dispatchEvent(new InputEvent("input",{bubbles:true,isComposing:true}));
+        await nextFrame();
+        if (started) throw Error("Uncommitted composition ran the query.");
+        box.value = "resistor where value < 100000 Ω";
+        box.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));
+        box.dispatchEvent(new InputEvent("input",{bubbles:true}));
+        await nextFrame();
+        if (started !== 1) throw Error("Composition should submit its committed query once.");
+      } finally {
+        globalThis.AtriumDesignWorker = worker;
+      }
+    });
+    await page.waitForFunction(() => AtriumQueryUI.state().source === "resistor where value < 100000 Ω" && AtriumQueryUI.state().kind === "complete");
     await shot(page, "4-matches");
     const probed = await page.evaluate(() => {
       const row = AtriumQueryUI.rows()[2];
@@ -46,8 +134,11 @@ async function walk(browser, profile, shots) {
     });
     await page.waitForFunction(({want,doc}) => AtriumNavHost.currentId() === doc &&
       AtriumNavHost.selection().length === 1 && AtriumNavHost.selection()[0] === want, probed);
-    await panel.getByRole("button", {name:"Document"}).click();
+    const documentScope = panel.getByRole("button", {name:"Document"});
+    await documentScope.press("Enter");
     await panel.locator(".ui-status-line", {hasText:"2 matches"}).waitFor();
+    assert.equal(await documentScope.evaluate(button => document.activeElement === button), true,
+      "Updating results keeps focus on the scope control.");
     await panel.getByRole("button", {name:"Project"}).click();
 
     // A named net is a query result with a synthetic row ID. Activating it uses
@@ -60,6 +151,9 @@ async function walk(browser, profile, shots) {
     await input.fill('net where name = "GND"');
     await panel.getByRole("option",{name:/GND/}).click();
     await page.waitForFunction(()=>AtriumNavHost.highlight()==="GND" && AtriumNavHost.selection().length>0);
+    await page.evaluate(() => AtriumNavHost.select([]));
+    await panel.getByRole("button",{name:"Select",exact:true}).click();
+    await page.waitForFunction(() => AtriumNavHost.selection().length>0);
     await panel.getByRole("button",{name:"Project"}).click();
 
     // Exact zero is its own state.
@@ -68,23 +162,120 @@ async function walk(browser, profile, shots) {
     await panel.locator(".ui-empty", {hasText:"Nothing in"}).waitFor();
     await shot(page, "5-no-matches");
 
+    // A worker failure stays in the panel and can be retried without a foreground scan.
+    await page.evaluate(() => {
+      const worker = AtriumDesignWorker;
+      globalThis.AtriumDesignWorker = {...worker,run() { throw Error("The design worker is unavailable in this fixture."); }};
+      window.restoreQueryFixture = () => { globalThis.AtriumDesignWorker = worker; };
+    });
+    await input.fill("resistor where value < 100 kΩ");
+    await panel.getByRole("alert").filter({hasText:"design worker is unavailable"}).waitFor();
+    await page.evaluate(() => window.restoreQueryFixture());
+    await input.press("Enter");
+    await panel.locator(".ui-status-line",{hasText:"4 matches"}).waitFor();
+
     // Paging a larger result.
-    await page.evaluate(() => { AtriumQueryUI.pageSize = 5; });
+    await flushFirstPage(designWorker,"track where width > 0 mm");
+    await page.evaluate(() => {
+      AtriumQueryUI.pageSize = 5;
+      const worker = AtriumDesignWorker;
+      globalThis.AtriumDesignWorker = {...worker,async run(host,operation,args,options) {
+        const result = await worker.run(host,operation,args,options);
+        if (operation === "query-search" && args.query === "track where width > 0 mm") {
+          await new Promise(resolve => { window.finishQueryFixture = resolve; });
+          globalThis.AtriumDesignWorker = worker;
+        }
+        return result;
+      }};
+    });
     await input.fill("track where width > 0 mm");
+    await page.waitForFunction(() => AtriumQueryUI.state().kind === "counting" && AtriumQueryUI.rows()[0]?.kind === "track");
+    const firstMatch = await panel.locator(".ui-list .ui-row").first().elementHandle();
+    await firstMatch.evaluate(row => row.parentElement.focus());
+    await page.waitForFunction(() => window.finishQueryFixture);
+    await page.evaluate(() => window.finishQueryFixture());
     await panel.locator(".ui-status-line", {hasText:/Showing 5 of \d+/}).waitFor();
+    assert.equal(await firstMatch.evaluate(row => row.isConnected && document.activeElement === row.parentElement), true,
+      "The final count keeps streamed rows and list focus.");
     await shot(page, "6-paged");
     await panel.getByRole("button", {name:/^Show \d+ more$/}).click();
     await panel.locator(".ui-status-line", {hasText:/Showing 10 of \d+/}).waitFor();
+    assert.equal(await firstMatch.evaluate(row => row.isConnected), true, "Paging keeps the first page's rows.");
+    await firstMatch.dispose();
     await page.evaluate(() => { AtriumQueryUI.pageSize = 50; });
 
-    // An edit refreshes the preview; rows from the old revision never replace current ones.
-    await input.fill("resistor where value < 100 kΩ");
+    // A click on the old cursor in the same frame cannot cancel the new query.
+    await input.evaluate(box => {
+      const more = [...box.closest(".panel-design-query").querySelectorAll("button")].find(button => /^Show \d+ more$/.test(button.textContent));
+      box.value = "resistor where value < 100 kΩ";
+      box.dispatchEvent(new Event("input", {bubbles:true}));
+      more.click();
+    });
     await panel.locator(".ui-status-line", {hasText:"4 matches"}).waitFor();
+
+    // An edit refreshes the preview; rows from the old revision never replace current ones.
     await page.evaluate(() => {
       const h = AtriumNavHost, part = h.doc().items.find(i => i.kind === "part" && i.ref === "R1");
       h.edit(() => { part.value = "220k"; }, "Change R1");
     });
     await panel.locator(".ui-status-line", {hasText:"3 matches"}).waitFor();
+    await page.evaluate(() => AtriumNavHost.historyGo(-1));
+    await panel.locator(".ui-status-line", {hasText:"4 matches"}).waitFor();
+    await page.evaluate(() => AtriumNavHost.historyGo(1));
+    await panel.locator(".ui-status-line", {hasText:"3 matches"}).waitFor();
+
+    // Closing aborts an owner read, then reopening restarts the query.
+    await page.evaluate(() => {
+      const h = AtriumNavHost, {folderProject,requireProjectClosure} = h;
+      const folder = {completeFor:() => false};
+      h.folderProject = () => folder;
+      window.heldFolderReads = 0;
+      h.requireProjectClosure = ({signal}) => new Promise(resolve => {
+        window.heldFolderReads++;
+        window.heldQuerySignal = signal;
+        signal.addEventListener("abort", resolve, {once:true});
+      });
+      window.restoreQueryFixture = () => Object.assign(h, {folderProject,requireProjectClosure});
+      void AtriumQueryUI.run();
+    });
+    await page.waitForFunction(() => window.heldQuerySignal);
+    const updatedQuery = "resistor where value < 100000 Ω";
+    for (const source of ["resistor where", "resistor where value <", updatedQuery]) {
+      await input.fill(source);
+      await page.waitForFunction(source => AtriumQueryUI.state().source === source && AtriumQueryUI.state().hydrating, source);
+    }
+    assert.equal(await page.evaluate(() => window.heldFolderReads), 1, "Typing reuses the open folder's owner read.");
+    await panel.getByRole("button", {name:"Document", exact:true}).click();
+    assert.equal(await page.evaluate(() => window.heldQuerySignal.aborted), true, "Document scope cancels the folder read.");
+    await panel.getByRole("button", {name:"Project", exact:true}).click();
+    await page.waitForFunction(() => window.heldFolderReads === 2 && !window.heldQuerySignal.aborted);
+    await page.evaluate(() => AtriumDock.toggle("design-query"));
+    await panel.waitFor({state:"hidden"});
+    assert.equal(await page.evaluate(() => window.heldQuerySignal.aborted), true);
+    await page.evaluate(() => { window.restoreQueryFixture(); return AtriumQueryUI.open(); });
+    await panel.locator(".ui-status-line", {hasText:"3 matches"}).waitFor();
+
+    // A completed result reopened without another search also owns a Select cancellation signal.
+    await page.evaluate(async () => {
+      AtriumDock.toggle("design-query");
+      await AtriumQueryUI.open();
+      const worker = AtriumDesignWorker;
+      window.heldQuerySignal = null;
+      globalThis.AtriumDesignWorker = {...worker,run(host,operation,args,options) {
+        if (operation !== "query-selection") return worker.run(host,operation,args,options);
+        return new Promise(resolve => {
+          window.heldQuerySignal = options.signal;
+          options.signal.addEventListener("abort", () => resolve({complete:false}), {once:true});
+        });
+      }};
+      window.restoreQueryFixture = () => { globalThis.AtriumDesignWorker = worker; };
+    });
+    await panel.getByRole("button", {name:"Select", exact:true}).click();
+    await page.waitForFunction(() => window.heldQuerySignal);
+    await page.evaluate(() => AtriumDock.toggle("design-query"));
+    await panel.waitFor({state:"hidden"});
+    assert.equal(await page.evaluate(() => window.heldQuerySignal.aborted), true);
+    await page.evaluate(() => { window.restoreQueryFixture(); return AtriumQueryUI.open(); });
 
     // Save, then a duplicate name, rename and delete; a deleted group reads as missing.
     await panel.getByRole("button", {name:"Save…"}).click();
@@ -139,6 +330,30 @@ async function walk(browser, profile, shots) {
     // The palette's design-query results end with a row into this panel.
     const row = await page.evaluate(() => AtriumIntelUI.queryRows("resistor where value < 1 kΩ", {complete:true, count:40, rows:[{}, {}]}).map(r => r.label));
     assert.deepEqual(row, ["Show all 40 in Query"]);
+
+    // Replacing a project discards the old mirror and serves rows from the new one.
+    await page.evaluate(async () => {
+      const h = AtriumNavHost, source = h.project();
+      const part = source.documents.find(doc => doc.kind === "schematic").items.find(item => item.kind === "part");
+      const project = Atrium.project("Worker replacement",source.library);
+      const sheet = project.documents.find(doc => doc.kind === "schematic");
+      const child = Atrium.sheet("schematic","Repeated");
+      sheet.id = "query-root"; child.id = "query-child";
+      child.items = [{...part,id:"occurrence-part",ref:"OCC1"}];
+      sheet.items = [{...part,id:"replacement-part",ref:"REPLACE1"},
+        {id:"repeat",kind:"sheetsymbol",sheet:child.id,name:"Repeat(CH,1,2)",x:0,y:0,w:20,h:10,entries:[]}];
+      project.documents = [sheet,child];
+      await h.replaceProject(project,{force:true});
+      AtriumQueryUI.setTab("search");
+    });
+    await panel.locator(".ui-empty").waitFor();
+    await input.fill('part where designator = "REPLACE1"');
+    await panel.getByRole("option",{name:/REPLACE1/}).waitFor();
+    assert.equal(await page.evaluate(() => AtriumQueryUI.rows()[0]?.id),"replacement-part");
+    await page.evaluate(() => AtriumQueryUI.open({source:'part where designator = "OCC1_CH2"',
+      scope:{documentId:"query-child",instanceId:"query-root/repeat#1"}}));
+    await panel.getByRole("option",{name:/OCC1_CH2/}).waitFor();
+    assert.equal(await page.evaluate(() => AtriumQueryUI.rows()[0]?.instanceId),"query-root/repeat#1");
 
     await page.evaluate(() => AtriumPrefs.set("butter.query", false));
     await page.waitForFunction(() => !document.querySelector(".panel-design-query") && !AtriumKeymap.command("assist.design-query"));

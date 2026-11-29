@@ -4,7 +4,7 @@
 //   - the adapters turn each engine's own output into the one violation shape without losing or merging
 //     anything, on the native design corpus and original public PiDP board (keys are stable, positions are not part of them, and a
 //     DRC keys use rule type, rule name and the physical subject or net);
-//   - the scheduler: an edit plans layout rules in the "rules" phase and hints and live ERC at idle, a
+//   - the scheduler: an edit plans layout rules in the "rules" phase and slices live ERC, a
 //     newer edit abandons a pass in flight, long passes run in slices, a covered window waits, nothing
 //     runs while the documents are unchanged;
 //   - live ERC: the sliced, graph-cached run equals a fresh run after edits; findings are hints until
@@ -230,7 +230,37 @@ function harness(project, panes) {
   return host;
 }
 const emit = name => { for (const f of listeners.get(name) || []) f(); };
+function emitDocument() {
+  const browserDocument = globalThis.document;
+  if (!browserDocument) globalThis.document = {removeEventListener() {}};
+  try { emit("document"); }
+  finally { if (!browserDocument) delete globalThis.document; }
+}
 const timersOut = () => { for (const [id, t] of [...timers]) { timers.delete(id); t.fn(); } };
+test("the foreground estimate is shared and bounds wide pins and nested sheets", () => {
+  const size = AtriumHierarchy.canRefreshAfterFrame, sheet = A.sheet("schematic", "Root");
+  const project = {library:[], documents:[sheet]}, defs = new Map();
+  const host = {project:()=>project, doc:()=>sheet, defs:()=>defs, revision:()=>1};
+  const small = {id:"small", kind:"part", def:"small", ref:"U1", x:0, y:0};
+  const wide = {id:"wide", symbol:{pins:Array.from({length:1024}, (_, i) => ({number:String(i), x:i, y:0}))}};
+  defs.set(wide.id, wide);
+  sheet.items.push(small);
+  U.reset(); U.record(project);
+  let reads = 0;
+  const docItems = sheet.items;
+  Object.defineProperty(sheet, "items", {configurable:true, enumerable:true, get:() => {reads++; return docItems;}});
+  try {
+    assert.equal(size(host), true);
+    const counted = reads;
+    assert.equal(size(host), true);
+    assert.equal(reads, counted, "the second consumer uses the same estimate");
+    U.reconcile(project, () => {small.def = wide.id;}, {doc:sheet});
+    assert.equal(size(host), false, "a folder owner update invalidates the estimate even at a fixed editor revision");
+  } finally { U.reset(); }
+  const documents = Array.from({length:18}, (_, i) => A.sheet("schematic", "Nested "+i));
+  for (let i=0;i<documents.length-1;i++) documents[i].items.push({kind:"sheetsymbol", sheet:documents[i+1].id});
+  assert.equal(size({project:()=>({library:[], documents}), doc:()=>documents[0]}), false, "a deep nested design stays idle");
+});
 function drain(budget = 100, order = []) {
   for (let guard = 0; guard < 500; guard++) {
     timersOut();
@@ -299,7 +329,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     panes.value = [sheet, board]; emit("panes"); drain();
     sheet.items.push({kind: "part", id: "r2", def: "res", ref: "R2", x: 40, y: 0, angle: 0}); U.touch(project.value); U.sync(project.value); emit("change");
     timersOut();
-    assert.ok(jobs.get("erc:live"), "live ERC is queued after a sheet edit");
+    assert.equal(jobs.get("erc:live")?.phase, "idle", "a visible board keeps precedence for layout rules");
     // Slices: a task of 3 ms steps gets one step per slice when the idle period has no time left.
     let steps = 0, elapsed = 0;
     globalThis.performance = {now: () => elapsed};
@@ -335,6 +365,17 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     assert.ok(after.filter(v => v.text.includes("R4")).every(v => v.severity === "hint"), "a finding since Compile is a hint");
     assert.ok(after.filter(v => v.text.includes("R3")).every(v => v.severity === "warning"), "a compiled finding keeps its severity");
 
+    // A native folder can install an idle-loaded sheet before navigation, without emitting change.
+    const loaded = {...sheet, id:"loaded", name:"Hydrated sheet", items:[{...sheet.items[0], id:"loaded-r", ref:"R99"}]};
+    U.reconcile(project.value, () => project.value.documents.push(loaded), {structureChanged:true});
+    emitDocument();
+    const pass = jobs.get("erc:live");
+    assert.ok(pass, "opening a newly hydrated sheet queues ERC");
+    emitDocument();
+    assert.equal(jobs.get("erc:live"), pass, "navigation on the same generation keeps the scheduled ERC pass");
+    drain();
+    assert.ok(K.violations({source:"erc"}).some(v => v.text.includes("R99")));
+
     // A covered window: the edit waits until the window shows again.
     visible = false; for (const f of powerFns) f({visible: false});
     board.items[1].points = [[.4, -.25], [.4, .25]]; U.touch(project.value); U.sync(project.value); emit("change");
@@ -343,6 +384,47 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     assert.ok(drain().includes("rules:online-drc:b"), "the edit is checked once the window shows");
     assert.ok(K.violations({doc: "b", source: "drc"}).some(v => v.check === "layout.clearance"));
 
+    panes.value = [sheet]; emit("panes");
+    let closureReady = false;
+    host.folderProject = () => ({completeFor: purpose => {
+      assert.equal(purpose, "schematic-connections");
+      return closureReady;
+    }});
+    loaded.items[0].ref = "R100";
+    U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
+    assert.equal(jobs.get("erc:live")?.phase, "idle", "a partial folder stays idle");
+    closureReady = true;
+    emit("folder-owner");
+    const foreground = jobs.get("erc:live");
+    assert.equal(foreground?.phase, "rules", "the same pending check can start after paint once the closure is ready");
+    closureReady = false;
+    foreground.fn(() => true, {timeRemaining: () => 8});
+    assert.equal(jobs.get("erc:live")?.phase, "idle", "a queued pass returns to idle if its closure becomes incomplete");
+    assert.ok(!K.violations({source:"erc"}).some(v => v.text.includes("R100")));
+    closureReady = true;
+    drain();
+    assert.ok(K.violations({source:"erc"}).some(v => v.text.includes("R100")));
+    const existingCount = loaded.items.length;
+    loaded.items.push(...Array.from({length:1024}, (_, i) => ({id:"note-"+i, kind:"text", text:"Note", x:0, y:i})));
+    U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
+    assert.equal(jobs.get("erc:live")?.phase, "idle", "large projects stay on the sliced idle path");
+    loaded.items.splice(existingCount);
+    U.touch(project.value); U.sync(project.value); emit("change");
+    drain();
+
+    AtriumPower.efficient = () => true;
+    for (const f of powerFns) f({visible:true, efficient:true});
+    loaded.items[0].ref = "R101";
+    U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
+    assert.ok(!jobs.has("erc:live") && [...timers.values()].some(t => t.delay === 1500), "Efficiency retains its live ERC debounce");
+    timersOut();
+    assert.equal(jobs.get("erc:live")?.phase, "idle");
+    drain();
+    assert.ok(K.violations({source:"erc"}).some(v => v.text.includes("R101")));
+    AtriumPower.efficient = () => false;
+    for (const f of powerFns) f({visible:true, efficient:false});
+    panes.value = [sheet, board]; emit("panes"); drain();
+
     let closed = 0, completed = 0;
     K.scheduler.client({id:"owned-check", key:d => "owned:" + d.id, manual:true, docs:() => [], due:() => false,
       start:() => (function* () { try { yield K.scheduler.WAIT; } finally { closed++; } })(), done() {completed++;}});
@@ -350,10 +432,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     jobs.get("owned:b").fn(() => true, {timeRemaining:() => 0});
     const previousTask = jobs.get("owned:b");
     const previousFindings = K.violations({doc:"b", source:"drc"});
-    const browserDocument = globalThis.document;
-    if (!browserDocument) globalThis.document = {removeEventListener() {}};
-    try {emit("document");}
-    finally {if (!browserDocument) delete globalThis.document;}
+    emitDocument();
     assert.equal(closed,0,"navigation within the same project keeps a project-owned check running");
     assert.deepEqual(K.violations({doc:"b",source:"drc"}),previousFindings);
     const replacement = {...board, items:[]};
@@ -370,6 +449,81 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     assert.ok(replacementChecks.includes("idle:online-drc:b"),"a clean project replacement schedules its own check");
     assert.ok(replacementChecks.includes("idle:insights:b"),"Insights runs after its replacement hook clears the old work");
     assert.deepEqual(K.violations({doc:"b",source:"drc"}),[]);
+
+    // The real editor client must close its engine iterator when idle work is cancelled.
+    // engine() is a view that adds the worker's results; the pass itself runs on the engine behind it.
+    const insightEngine = AtriumInsightsUI._engine(), update = insightEngine.update;
+    const publishedPass = AtriumInsightsUI.lastPass();
+    let clock = 0, advanced = 0, released = 0;
+    try {
+      globalThis.performance = {now: () => clock};
+      insightEngine.update = (...args) => {
+        const pass = update(...args), next = pass.next.bind(pass), close = pass.return.bind(pass);
+        pass.next = () => { advanced++; clock += 3; return next(); };
+        pass.return = () => { released++; return close(); };
+        return pass;
+      };
+      K.scheduler.plan("insights", {force: true, now: true});
+      timersOut();
+      jobs.get("insights:b").fn(() => true, {timeRemaining: () => 0});
+      assert.equal(advanced, 1, "the engine paused after its first idle step");
+      assert.ok(K.scheduler.running("insights"));
+      const continuation = jobs.get("insights:b");
+      assert.ok(continuation);
+      K.scheduler.cancel("insights");
+      assert.equal(released, 1, "Insights cancellation forwards return to the engine");
+      assert.strictEqual(AtriumInsightsUI.lastPass(), publishedPass, "the cancelled pass did not publish");
+      continuation.fn(() => true, {timeRemaining: () => 100});
+      assert.equal(advanced, 1, "a stale idle callback cannot resume the closed pass");
+    } finally {
+      K.scheduler.cancel("insights");
+      insightEngine.update = update;
+      globalThis.performance = realPerformance;
+    }
+  } finally {
+    globalThis.performance = realPerformance;
+    K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.AtriumPower;
+  }
+});
+
+test("Efficiency mode: the delayed heavy pass continues across slices, runs only when owed, and leaves no timer", () => {
+  const board = {kind: "pcb", id: "b", name: "Board", items: []};
+  const project = {value: {format: "atrium", name: "Heavy", library: [], documents: [board]}}, panes = {value: [board]};
+  const realPerformance = globalThis.performance;
+  let elapsed = 0, starts = 0, steps = 0, owed = false, changed = true;
+  try {
+    U.reset(); K.scheduler.reset(); K.clear(); timers.clear(); jobs.clear();
+    const host = harness(project, panes);
+    globalThis.AtriumPower.efficient = () => true;
+    K.scheduler.attach(host);
+    globalThis.performance = {now: () => elapsed};
+    // A pass of four 3 ms steps: one step per slice when the idle period has no time left (five slices).
+    K.scheduler.client({id: "heavy-x", key: d => "heavy-x:" + d.id, phase: () => "idle", heavy: true, docs: () => [board],
+      due: (d, o) => o?.heavy ? owed : changed, owes: () => owed,
+      start: () => { starts++; changed = false; return (function* () { for (let i = 0; i < 4; i++) { elapsed += 3; steps++; yield; } })(); }});
+    const slices = () => { let n = 0; while (jobs.size && n++ < 50) { const [key, job] = [...jobs][0]; jobs.delete(key); job.fn(() => true, {timeRemaining: () => 0}); } return n; };
+    const fire = delay => { for (const [id, t] of [...timers]) if (t.delay === delay) { timers.delete(id); t.fn(); } };
+    // The ordinary pass owes heavy work: the heavy pass follows and finishes in four slices, one start.
+    owed = true;
+    K.scheduler.plan("heavy-x");
+    assert.equal(slices(), 5); assert.equal(starts, 1);
+    assert.ok([...timers.values()].some(t => t.delay === 8000), "heavy work is owed: the heavy timer stays armed");
+    fire(8000);
+    owed = false;
+    assert.equal(slices(), 5, "a restarted heavy pass continues in its later slices (it is not restarted by each one)");
+    assert.equal(starts, 2); assert.equal(steps, 8);
+    assert.ok(!K.scheduler.running("heavy-x"));
+    // Nothing owed: the ordinary pass ends with no timer left and nothing more to run.
+    changed = true;
+    K.scheduler.plan("heavy-x");
+    slices();
+    assert.equal(starts, 3);
+    assert.equal(timers.size, 0, "nothing owed: no heavy timer stays armed");
+    // A heavy timer that fires with nothing owed queues nothing.
+    changed = true; K.scheduler.plan("heavy-x");
+    fire(8000);
+    slices();
+    assert.equal(starts, 4, "a heavy timer while a pass is queued replaces it: one start");
   } finally {
     globalThis.performance = realPerformance;
     K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.AtriumPower;
