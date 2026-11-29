@@ -14,7 +14,7 @@
 //   node tests/project/collab-remote-scope-browser.cjs   (NODE_PATH with playwright-core; CHROME=… optional)
 const assert = require("node:assert/strict"), path = require("node:path");
 let chromium;
-try { ({chromium} = require("playwright-core")); } catch { console.log("collab-remote-scope-browser: SKIPPED (no playwright-core)"); process.exit(0); }
+try { ({chromium} = require("../support/playwright.cjs")); } catch { console.log("collab-remote-scope-browser: SKIPPED (no playwright-core)"); process.exit(0); }
 const P = require(path.join(__dirname, "../../scripts/perf-collab.cjs"));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
