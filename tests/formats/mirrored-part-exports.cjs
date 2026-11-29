@@ -203,14 +203,63 @@ for (const angle of [0, 30, 90]) {
     assert.deepEqual(AtriumMCAD.compare(project, doc, AtriumIDF.read(w.emn.text, w.emp.text)).map(x => x.label), [], at + "reading it back proposes nothing");
     // IDX uses the same reflected outline (mcad-idx.js footprintOutline).
     const idx = AtriumIDX.footprintOutline({defs: new Map([["d1", project.library[0]]])}, {def: "d1", ref: "U1", mirror: true});
-    A.bounds(idx.map(([x, y]) => A.world([x, -y], {x: item.x, y: item.y, angle}))).forEach((v, k) => near(v, pkg[k], 1e-3));
+    A.bounds(idx.map(([x, y]) => A.world([x, y], {x: item.x, y: item.y, angle}))).forEach((v, k) => near(v, pkg[k], 1e-3));
     assert.deepEqual(AtriumMCAD.compare(project, doc, AtriumIDX.read(AtriumIDX.baseline(project, doc, {date: "2026-11-19T12:00:00"}).text)).map(x => x.label), []);
+  }
+}
+
+// ---- IDX and IDF: asymmetric bottom-side (mirrorOf and mirror) outlines match board placement ---
+{
+  const p = A.project("AsymBottom", []), doc = p.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
+  p.library.push({id: "asym", name: "Asym", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "ASYM", pads: [
+    {number: "1", x: 1, y: 1, w: 1, h: 1, shape: "rect", layer: "Top"}],
+    shapes: [{kind: "path", style: "package", closed: true, points: [[1, 2], [5, 2], [5, 4], [1, 4]], width: .1}]}});
+  doc.items.push({id: "u1", kind: "part", def: "asym", ref: "U1", value: "", x: 20, y: 15, angle: 30, layer: "Top", pinNets: {}});
+  AtriumPCBEdit.flip(doc, p, ["u1"]);
+  doc.items.push({id: "u2", kind: "part", def: doc.items[0].def, ref: "U2", value: "", x: 35, y: 25, angle: 30, layer: "Bottom", mirror: true, pinNets: {}});
+  const defs = new Map(p.library.map(d => [d.id, d]));
+  const idx = AtriumIDX.baseline(p, doc, {date: "2026-11-19T12:00:00"}).text;
+  const x = AtriumXML, tree = x.parse(idx), body = x.child(tree, "Body");
+  const byId = new Map();
+  for (const ch of body.children) if (ch.attrs.id) byId.set(ch.attrs.id, ch);
+  const items = x.children(body, "Item");
+  for (const part of doc.items) {
+    const fp = defs.get(part.def).footprint;
+    const expected = A.bounds(fp.shapes[0].points.map(q => A.world(q, part)));
+    const asm = items.find(it => x.text(x.child(x.child(x.child(it, "ItemInstance"), "InstanceName"), "ObjectName")) === part.ref);
+    assert.ok(asm, part.ref + " in IDX");
+    const inst = x.child(asm, "ItemInstance"), xf = x.child(inst, "Transformation");
+    const single = byId.get(x.text(x.child(inst, "Item")).replace(/^#/, ""));
+    const se = byId.get(x.text(x.child(single, "Shape")).replace(/^#/, ""));
+    const cs = byId.get(x.text(x.child(se, "DefiningShape")).replace(/^#/, ""));
+    const poly = byId.get(x.text(x.child(cs, "DetailedGeometricModelElement")).replace(/^#/, ""));
+    const pts = x.children(poly, "Point").map(pt => {
+      const cp = byId.get(x.text(pt).replace(/^#/, ""));
+      return [+x.text(x.child(x.child(cp, "X"), "Value")), +x.text(x.child(x.child(cp, "Y"), "Value"))];
+    });
+    const n = k => +x.text(x.child(xf, k));
+    const [xx, xy, yx, yy, tx, ty] = [n("xx"), n("xy"), n("yx"), n("yy"), +x.text(x.child(x.child(xf, "tx"), "Value")), +x.text(x.child(x.child(xf, "ty"), "Value"))];
+    const placedIdx = pts.map(([px, py]) => [xx * px + xy * py + tx, -(yx * px + yy * py + ty)]);
+    A.bounds(placedIdx).forEach((v, k) => near(v, expected[k], 1e-3, part.ref + " IDX outline bound " + k));
+  }
+  const idf = AtriumIDF.write(p, doc, {date: "2026-11-19T12:00:00Z"});
+  for (const part of doc.items) {
+    const fp = defs.get(part.def).footprint;
+    const expected = A.bounds(fp.shapes[0].points.map(q => A.world(q, part)));
+    const place = new RegExp('"ASYM" "([^"]+)" "' + part.ref + '"\\n([-\\d.]+) ([-\\d.]+) 0 ([-\\d.]+) BOTTOM').exec(idf.emn.text);
+    assert.ok(place, part.ref + " in IDF");
+    const body = new RegExp('\\.ELECTRICAL\\n"ASYM" "' + place[1] + '" MM [\\d.]+\\n([\\s\\S]*?)\\.END_ELECTRICAL').exec(idf.emp.text)[1];
+    // IDF BOTTOM mirrors local X around Y before rotating CCW by place[4] in Y up.
+    const corners = body.trim().split("\n").map(l => l.trim().split(/\s+/).map(Number))
+      .map(r => A.world([-r[1], -r[2]], {x: +place[2], y: -place[3], angle: -place[4]}));
+    A.bounds(corners).forEach((v, k) => near(v, expected[k], 1e-3, part.ref + " IDF outline bound " + k));
   }
 }
 
 // ---- Bodies: extruded outlines with arcs, and STEP bodies drawn as envelopes ---------------------
 {
-  const body = {type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top", minZ: 0, maxZ: 1, at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0,
+  const body = {type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top", minZ: 0, maxZ: 1, at: [2, 1], angle: 25, rotation: [0, 0, 0], dz: 0,
     contour, rings: [regionPoints], modelId: "m1"};
   for (const angle of [0, 30, 90]) {
     const {project, doc, item, fp} = design(true, 30, angle), outline = S.placeContour(contour, p => A.world(p, item), angle, true);
@@ -218,13 +267,18 @@ for (const angle of [0, 30, 90]) {
     const out = AtriumAltiumExport.exportBoard(project, doc), MIL = .0254, val = s => parseFloat(s);
     const xy = (x, y) => [val(x) * MIL - out.offset[0], -(val(y) * MIL + out.offset[1])];
     const rec = records(out.content, "ComponentBody")[0], k = outline.findIndex(g => g.kind === "arc"), g = outline[k];
+    nearPoint(xy(rec["MODEL.2D.X"], rec["MODEL.2D.Y"]), A.world(body.at, item), 2e-4);
+    sameAngle(val(rec["MODEL.2D.ROTATION"]), -body.angle - angle);
     const c = xy(rec["CX" + k], rec["CY" + k]), sa = val(rec["SA" + k]), ea = val(rec["EA" + k]), r = val(rec["R" + k]) * MIL;
     nearPoint(c, g.c, 2e-4);
     const middle = sa + turn(ea - sa) / 2, sweep = g.ccw ? turn(g.end - g.start) : -turn(g.start - g.end);
     nearPoint(A.arcPoint({c, r}, middle), A.arcPoint(g, g.start + sweep / 2), 2e-4);
-    // A STEP body drawn as its envelope (3D collision checks) is the reflected outline.
+    // A STEP body keeps un-negated MODEL.2D.ROTATION on mirrored parts (matching step-export.js).
     fp.bodies3d = [{...body, type: "step", contour: undefined}];
     fp.bodyModels = [{id: "m1", file: "m1.step"}];
+    const stepOut = AtriumAltiumExport.exportBoard(project, doc), stepRec = records(stepOut.content, "ComponentBody")[0];
+    sameAngle(val(stepRec["MODEL.2D.ROTATION"]), body.angle - angle);
+    // A STEP body drawn as its envelope (3D collision checks) is the reflected outline.
     const part = AtriumSTEP.model(project, doc.id, {bodyEnvelopes: true, models: false}).parts.find(p => p.id === "p1" && p.source === "envelope"), m = part.matrix;
     const corners = part.body.loops[0].flatMap(e => [e.a, e.b]).map(([x, y]) => [m[0] * x + m[4] * y + m[12], -(m[1] * x + m[5] * y + m[13])]);
     A.bounds(corners).forEach((v, n) => near(v, A.bounds(regionPoints.map(p => A.world(p, item)))[n], 1e-3));

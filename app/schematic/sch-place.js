@@ -168,7 +168,7 @@ globalThis.AtriumSchPlace = (() => {
         if (before && !A.sameGroups(before, A.pinGroups(doc.items, defs))) {
           const routed = attached.map(w => w.points);
           attached.forEach((w, n) => {w.points = saved[n];});
-          detour(doc, defs, i, def, old, attached);
+          detour(doc, defs, i, def, old, attached, saved, before);
           if (A.sameGroups(before, A.pinGroups(doc.items, defs))) {if (touched) for (const wire of attached) touched.add(wire);}
           else attached.forEach((w, n) => {w.points = routed[n];});
         }
@@ -227,23 +227,93 @@ globalThis.AtriumSchPlace = (() => {
   // back one step from the old pin (which the other pin now occupies), or to the nearest
   // T-join before that, keeping the T-joins along it, and reconnected with a side step
   // (alternating sides, widening).
-  function detour(doc, defs, part, def, old, attached) {
+  function detour(doc, defs, part, def, old, attached, saved, before) {
     const A = Atrium, now = A.pins(part, def, "schematic").map(q => q.at), g = Math.max(doc.grid || 1.27, 1.27) * 2;
     const moved = new Map(old.map((q, n) => [A.pointKey(q), now[n]]));
     const r6 = q => q.map(c => +c.toFixed(6)), moving = new Set([part.id]);
-    let k = 0;
-    for (const w of attached) for (const end of [0, 1]) {
-      const pts = end ? w.points.slice().reverse() : w.points.slice(), O = pts[0], T = moved.get(A.pointKey(O));
-      if (!T || A.same(T, O) || pts.length < 2) continue;
-      const v = [T[0] - part.x, T[1] - part.y], horizontal = Math.abs(v[0]) >= Math.abs(v[1]);
-      const side = k % 2 ? -1 : 1, h = g * (1 + (k >> 1)); k++;
-      const adj = pts[1], len = Math.hypot(adj[0] - O[0], adj[1] - O[1]);
-      const tap = Math.min(g, ...A.wireTaps(doc.items, defs, {id:w.id, points:[O, adj]}, moving).map(p => Math.hypot(p[0] - O[0], p[1] - O[1])));
-      const rest = len > tap ? [r6([O[0] + (adj[0] - O[0]) / len * tap, O[1] + (adj[1] - O[1]) / len * tap]), ...pts.slice(1)] : pts.slice(1);
-      const Q = horizontal ? [T[0], T[1] + side * h] : [T[0] + side * h, T[1]], R0 = rest[0];
-      const route = [T, Q, horizontal ? [R0[0], Q[1]] : [Q[0], R0[1]], ...rest].map(r6);
-      const clean = route.filter((q, n) => !n || !A.same(q, route[n - 1]));
-      w.points = end ? clean.reverse() : clean;
+    const xs = [...now.map(q => q[0]), part.x], ys = [...now.map(q => q[1]), part.y];
+    const bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys);
+    const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+    const ends = [];
+    for (let wi = 0; wi < attached.length; wi++) {
+      const w = attached[wi], base = saved ? saved[wi] : w.points;
+      for (const end of [0, 1]) {
+        const pts = end ? base.slice().reverse() : base.slice(), O = pts[0], T = moved.get(A.pointKey(O));
+        if (!T || A.same(T, O) || pts.length < 2) continue;
+        ends.push({wi, w, end, pts, O, T});
+      }
+    }
+    const attempts = [];
+    for (const bypassAll of [false, true]) for (const step of [g, g / 2, g / 4, g * 1.5]) for (const sideSign of [1, -1]) attempts.push([step, sideSign, bypassAll]);
+    for (const [step, sideSign, bypassAll] of attempts) {
+      if (saved) attached.forEach((w, n) => { w.points = saved[n].map(q => q.slice()); });
+      // Compute raw tap clearance and edge grouping for each wire end.
+      const edgeLists = new Map(), oEdgeLists = new Map();
+      const info = ends.map(item => {
+        const {w, end, O, T} = item;
+        const pts = end ? w.points.slice().reverse() : w.points.slice();
+        const horizontal = Math.abs(T[0] - cx) >= Math.abs(T[1] - cy);
+        const dir = horizontal ? (T[0] >= cx ? 1 : -1) : (T[1] >= cy ? 1 : -1);
+        const eKey = (horizontal ? "h" : "v") + dir;
+        if (!edgeLists.has(eKey)) edgeLists.set(eKey, []);
+        edgeLists.get(eKey).push(item);
+        const oHoriz = Math.abs(O[0] - cx) >= Math.abs(O[1] - cy);
+        const oDir = oHoriz ? (O[0] >= cx ? 1 : -1) : (O[1] >= cy ? 1 : -1);
+        const oKey = (oHoriz ? "h" : "v") + oDir;
+        if (!oEdgeLists.has(oKey)) oEdgeLists.set(oKey, []);
+        oEdgeLists.get(oKey).push(item);
+        const adj = pts[1], len = Math.hypot(adj[0] - O[0], adj[1] - O[1]);
+        const maxTap = Math.min(step, len * 0.75, ...A.wireTaps(doc.items, defs, {id: w.id, points: [O, adj]}, moving).map(p => Math.hypot(p[0] - O[0], p[1] - O[1])));
+        return {item, pts, horizontal, dir, eKey, oKey, adj, len, maxTap};
+      });
+      const oRank = new Map();
+      for (const [, list] of oEdgeLists) {
+        const n = list.length;
+        list.forEach((it, idx) => oRank.set(it, {idx, n}));
+      }
+      // Reserve [0, minGap/2) for outward P1 lanes and [minGap/2, minGap] for staggered R0 drops
+      // so no outward pin turn overlaps any drop corner or surviving wire segment.
+      const minGap = new Map();
+      for (const row of info) {
+        const {item, len, maxTap, oKey} = row;
+        const {idx, n} = oRank.get(item);
+        const frac = 0.55 + 0.4 * (n - idx) / (n + 1);
+        row.tap = len > 1e-6 && maxTap > 1e-6 ? Math.max(Math.min(maxTap, 0.2), maxTap * frac) : 0;
+        if (row.tap > 0) minGap.set(oKey, Math.min(minGap.get(oKey) ?? Infinity, maxTap * 0.5));
+      }
+      const edgeCounts = new Map();
+      let bypassIdx = 0;
+      for (const row of info) {
+        const {item, pts, horizontal, dir, eKey, adj, len, tap} = row;
+        const {w, end, O, T} = item;
+        const edgeIdx = edgeCounts.get(eKey) || 0, edgeTotal = edgeLists.get(eKey).length;
+        edgeCounts.set(eKey, edgeIdx + 1);
+        const rest = len > tap && tap > 0 ? [r6([O[0] + (adj[0] - O[0]) / len * tap, O[1] + (adj[1] - O[1]) / len * tap]), ...pts.slice(1)] : pts.slice(1);
+        const avail = minGap.get(eKey);
+        const laneStep = avail ? avail / (edgeTotal + 1) : step / 2;
+        const outDist = (horizontal ? (dir > 0 ? bx1 - T[0] : T[0] - bx0) : (dir > 0 ? by1 - T[1] : T[1] - by0)) + (edgeIdx + 1) * laneStep;
+        const P1 = horizontal ? [T[0] + dir * outDist, T[1]] : [T[0], T[1] + dir * outDist], R0 = rest[0];
+        const collinear = horizontal ? Math.abs(P1[1] - R0[1]) < 1e-6 : Math.abs(P1[0] - R0[0]) < 1e-6;
+        const sameSide = (collinear || !bypassAll) && (horizontal ? (dir > 0 ? R0[0] >= bx1 - 1e-6 : R0[0] <= bx0 + 1e-6) : (dir > 0 ? R0[1] >= by1 - 1e-6 : R0[1] <= by0 + 1e-6));
+        let mid;
+        if (sameSide) {
+          mid = [P1, horizontal ? [P1[0], R0[1]] : [R0[0], P1[1]]];
+        } else {
+          const s = sideSign * (bypassIdx % 2 ? -1 : 1), bOff = (1 + (bypassIdx >> 1)) * step;
+          bypassIdx++;
+          if (horizontal) {
+            const by = s > 0 ? by1 + bOff : by0 - bOff;
+            mid = [P1, [P1[0], by], [R0[0], by]];
+          } else {
+            const bx = s > 0 ? bx1 + bOff : bx0 - bOff;
+            mid = [P1, [bx, P1[1]], [bx, R0[1]]];
+          }
+        }
+        const route = [T, ...mid, ...rest].map(r6);
+        const clean = route.filter((q, n) => !n || !A.same(q, route[n - 1]));
+        w.points = end ? clean.reverse() : clean;
+      }
+      if (!before || A.sameGroups(before, A.pinGroups(doc.items, defs))) return;
     }
   }
   // X / Y on a power port, port, off sheet connector or bus entry on the cursor.

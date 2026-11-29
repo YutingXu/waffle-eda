@@ -95,19 +95,7 @@ function cases(page) {
       await comparison();
       await page.getByRole("button", {name:"Export the comparison as a PDF or HTML review report", exact:true}).click();
       await dialog("Export review report").waitFor();
-    }, async finish() {
-      // The document menu is a menu, not a dialog surface, so it is measured here: opened at the window's
-      // bottom-right corner, it stays 4 px inside.
-      const box = await page.evaluate(({width, height}) => {
-        const menu = AtriumDiffView.docMenu(width - 1, height - 1, AtriumNavHost.doc().id), r = menu.getBoundingClientRect();
-        const box = {left:r.left, top:r.top, right:r.right, bottom:r.bottom};
-        menu.remove();
-        return box;
-      }, narrow);
-      assert.ok(box.left >= 4 && box.top >= 4 && box.right <= narrow.width - 4 && box.bottom <= narrow.height - 4,
-        `The comparison document menu stays inside the window (${JSON.stringify(box)}).`);
-      await closeComparison();
-    }},
+    }, finish:closeComparison},
   ];
 }
 

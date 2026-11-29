@@ -972,7 +972,7 @@
       if(routing())field(s,unitLabel("Width"),routeWidth,v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},{length:true,min:.001});
       field(s,"Net",routeNet,v=>{routeNet=v;},{allowEmpty:true});}
     if(item){
-      const def=defs.get(item.def),editItem=fn=>edit(fn,undefined,[item]),board=pcb()&&item.kind==="part";const s=section(panel,item.kind==="part"?item.ref:globalThis.AtriumSchObjects?.isFrame(item)?"Frame":item.calculation?"Calculation":propLabel[item.kind]||"Object");
+      const def=defs.get(item.def),editItem=(fn,label,touched)=>edit(fn,label,touched??[item]),board=pcb()&&item.kind==="part";const s=section(panel,item.kind==="part"?item.ref:globalThis.AtriumSchObjects?.isFrame(item)?"Frame":item.calculation?"Calculation":propLabel[item.kind]||"Object");
       // group(key): a named section in a fixed order, whoever asks first; another key is s. A module that
       // loads after shell.js has made the section collapsible gets its body, so its rows collapse too.
       const order=board?["Placement","Show on board","3D body","Parameters","Web links"]:item.kind==="part"?["Web links"]:pcb()&&item.kind==="track"?["Mask expansion"]:[],at={};

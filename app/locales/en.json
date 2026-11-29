@@ -837,8 +837,6 @@
   "diff.compare_choose_revisions": "Compare: choose revisions",
   "diff.compare_closed": "Compare closed",
   "diff.compare_the_working_design_with_a_saved_project": "Compare the working design with a saved project ZIP, or compare two ZIPs. Git history, branches and tags are available in the desktop app for a saved project.",
-  "diff.compare_with_head": "Compare With HEAD",
-  "diff.compare_with_more": "Compare With…",
   "diff.comparing_more": "Comparing…",
   "diff.comparison_warnings": "Comparison warnings",
   "diff.component": "Component",

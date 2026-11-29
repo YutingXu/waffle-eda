@@ -176,7 +176,7 @@ globalThis.AtriumODBData = (() => {
       return sub;
     }
     for (const part of model.parts) {
-      const {item,def,side}=part, pkg=parcel(part), mirrored=Boolean(def.mirrorOf&&model.defs.get(def.mirrorOf))||Boolean(item.mirror);
+      const {item,def,side}=part, pkg=parcel(part), mirrored=Boolean(def.mirrorOf&&model.defs.get(def.mirrorOf)?.footprint)!==Boolean(item.mirror);
       const ref=unique(names,field(item.ref,"component_"+(names.size+1))), boardSide=side==="Bottom"?"B":"T";
       const items=cmps[boardSide], number=items.length, dnp=Boolean(model.dnp?.has(item));
       const {mpn}=fieldOf(readParams(item,def)), partNumber=field(mpn||item.value||def.name,"unassigned");

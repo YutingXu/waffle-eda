@@ -142,7 +142,7 @@ globalThis.AtriumDiffView = (() => {
   // Text that is design data (document and layer names) stays as written.
   const data = n => { n.translate = false; return n; };
   const SUM = {electrical: "diff.view.sum_electrical", layout: "diff.view.sum_layout", cosmetic: "diff.view.sum_cosmetic"};
-  G.AtriumI18n?.scope?.(".dv, .dv-picker, .dv-docmenu, .dv-outdated", ["diff"]);
+  G.AtriumI18n?.scope?.(".dv, .dv-picker, .dv-outdated", ["diff"]);
 
   // ------------------------------------------------------------------ colours
   let probe = null;
@@ -1760,25 +1760,6 @@ globalThis.AtriumDiffView = (() => {
   }
   function zoomBy(f) { const p = S.panes[1].node.hidden ? S.panes[0] : S.panes[1]; p.view.restoreCamera(S.cam); p.view.zoom(f); S.cam = p.view.camera(); renderSoon(); }
   function panBy(dx, dy) { const p = S.panes[1]; p.view.restoreCamera(S.cam); p.view.pan(dx, dy); S.cam = p.view.camera(); renderSoon(); }
-
-  // ------------------------------------------------------------------ document context menu
-  function docMenu(x, y, docId) {
-    document.querySelector(".dv-docmenu")?.remove();
-    const m = el("div", null, "dv-docmenu"); m.setAttribute("role", "menu"); m.setAttribute("aria-label", "Document");
-    const back = document.activeElement;
-    const item = (t, fn) => { const b = btn(t, () => { m.remove(); fn(); }, "ui-menu-item"); b.setAttribute("role", "menuitem"); m.append(b); return b; };
-    item("Compare With…", () => open({doc: docId}));
-    if (git()) item("Compare With HEAD", () => quick({type: "head"}, {type: "working"}, docId));
-    m.style.left = Math.min(x, innerWidth - 200) + "px"; m.style.top = Math.min(y, innerHeight - 80) + "px";
-    m.addEventListener("keydown", e => {
-      const items = [...m.querySelectorAll("button")], i = items.indexOf(document.activeElement);
-      if (e.key === "Escape") { e.preventDefault(); m.remove(); back?.focus?.(); }
-      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus(); }
-    });
-    document.body.append(m); G.AtriumWorkbench?.fitMenu?.(m); m.querySelector("button").focus();
-    setTimeout(() => document.addEventListener("pointerdown", function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener("pointerdown", off, true); } }, true), 0);
-    return m;
-  }
   async function quick(b, a, doc) {
     try {
       const opened = host.project(), file = host.fileSession?.();
@@ -1837,5 +1818,5 @@ globalThis.AtriumDiffView = (() => {
     h.registerAction("diff-compare-with", () => open({doc: h.currentId?.()}));
   }
   G.AtriumNavCommon?.ready(attach);
-  return Object.freeze({open, start, sinceSave, close, step, select, setMode, refresh, paint: () => renderNow(), docMenu, quick, openLink, attach, session: () => S, MODES, paletteFor, inkFor});
+  return Object.freeze({open, start, sinceSave, close, step, select, setMode, refresh, paint: () => renderNow(), quick, openLink, attach, session: () => S, MODES, paletteFor, inkFor});
 })();

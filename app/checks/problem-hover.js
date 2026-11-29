@@ -39,7 +39,7 @@ globalThis.AtriumProblemHover = (() => {
   });
   const DWELL = 350, LEAVE = 220, SLOP = 4, GAP = 8, LIST = 6;
   const TONE = {fatal: "danger", error: "danger", warning: "warning", hint: "insight", waived: ""};
-  let host = null, card = null, shown = null, frame = 0, last = null, tap = null;
+  let host = null, card = null, shown = null, frame = 0, last = null, tap = null, unsubChecks = null;
   const motion = () => G.AtriumMotion?.ui || G.AtriumMotionUI;
   const caption = () => parseFloat(getComputedStyle(doc.documentElement).getPropertyValue("--window-caption-height")) || 0;
   const paneOf = canvas => host?.panes?.().find(p => p.canvas === canvas) || null;
@@ -176,7 +176,7 @@ globalThis.AtriumProblemHover = (() => {
   const sameEntry = (a, b) => a.raw === b.raw || a.kind === b.kind && a.raw?.key != null && a.raw.key === b.raw?.key;
   const same = (a, b) => !!a && !!b && a.pane.canvas === b.pane.canvas && a.d === b.d &&
     a.entries.length === b.entries.length && a.entries.every((e, i) => sameEntry(e, b.entries[i]));
-  const wording = hit => JSON.stringify(hit.entries.map(e => [e.severity, e.word, e.title, e.text, e.value]));
+  const wording = hit => JSON.stringify(hit.entries.map(e => [e.severity, e.word, e.title, e.text, e.value, e.note, e.where, e.objects]));
 
   // ---------------------------------------------------------------- the card
   const el = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -337,6 +337,31 @@ globalThis.AtriumProblemHover = (() => {
       if (same(now, hit)) hover.show("problem", e.canvas, () => show(now));
     });
   }
+  function refresh() {
+    if (!host) return;
+    if (last) {
+      if (!hover.valid(last.scope)) { hide(true); return; }
+      const pane = paneOf(last.canvas);
+      if (!pane || busy(last.canvas)) { hide(true); return; }
+      const hit = find(pane, last.x, last.y);
+      if (!hit) { hover.cancel("problem"); if (shown) hide(true); return; }
+      if (shown) {
+        hover.stay("problem");
+        if (!same(shown, hit) || wording(shown) !== wording(hit)) show(hit);
+        return;
+      }
+      check();
+      return;
+    }
+    if (shown) {
+      const pane = paneOf(shown.pane.canvas);
+      if (!pane || busy(pane.canvas)) { hide(true); return; }
+      const b = pane.canvas.getBoundingClientRect(), s = pane.view.worldToScreen(shown.at);
+      const hit = find(pane, b.left + s[0], b.top + s[1]);
+      if (!hit) hide(true);
+      else if (!same(shown, hit) || wording(shown) !== wording(hit)) show(hit);
+    }
+  }
   function move(e) {
     if (!host) return;
     if (card && !card.hidden && card.contains(e.target)) { hover.stay("problem"); return; }
@@ -398,6 +423,8 @@ globalThis.AtriumProblemHover = (() => {
     doc.addEventListener("keydown", e => {
       if (e.key !== "Escape" && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) hide(true);
     }, true);
+    unsubChecks?.();
+    unsubChecks = G.AtriumChecks?.on?.(refresh) || null;
   }
   G.AtriumNavCommon?.ready?.(attach);
   return Object.freeze({over, hide: () => hide(true), shown: () => !!shown, _find: find});

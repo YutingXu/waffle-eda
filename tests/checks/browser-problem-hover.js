@@ -198,6 +198,23 @@ async function desktop(browser, {theme, shots}) {
     assert.equal(c.active, c.before, "the card takes no focus");
     placed(c, d, "DRC");
     await screenshot(page, shots, "drc-" + theme);
+    // Updating check findings under a still pointer refreshes the open card in place and hides it if cleared.
+    const refreshed = await page.evaluate(async ({x, y}) => {
+      const h = AtriumNavHost, doc = h.doc(), pane = h.panes().find(p => p.active);
+      const grp = AtriumDRCView.groupAt(pane, x, y);
+      const target = grp.members[0], hadRule = Object.hasOwn(target, "ruleName"), oldRule = target.ruleName;
+      target.ruleName = "Still-pointer rule";
+      AtriumChecks.publish(doc.id, "hover-refresh-test", [], v => v);
+      await Promise.resolve();
+      const afterText = document.getElementById("waffle-problem-card")?.textContent || "";
+      if (hadRule) target.ruleName = oldRule; else delete target.ruleName;
+      AtriumChecks.clear(doc.id, "hover-refresh-test");
+      await Promise.resolve();
+      const restoredText = document.getElementById("waffle-problem-card")?.textContent || "";
+      return {afterText, restoredText};
+    }, d);
+    assert.ok(refreshed.afterText.includes("Still-pointer rule"), "open problem card updates wording under a still pointer");
+    assert.ok(!refreshed.restoredText.includes("Still-pointer rule"), "open problem card refreshes back after check store update");
     const markerTitle = await page.evaluate(({x, y}) => {
       const h = AtriumNavHost, pane = h.panes().find(p => p.active);
       const {v} = AtriumDRCView.groupAt(pane, x, y);

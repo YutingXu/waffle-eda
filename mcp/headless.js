@@ -1559,10 +1559,34 @@ globalThis.AtriumHeadlessDiagnostics = (() => {
       const id = S.headlessStart(JSON.stringify({code: h.code, timeoutMs: h.timeoutMs, args: h.args ?? null}), projectText, value => finish(value, omitUnchanged));
       return globalThis.AtriumHeadlessScriptTake(id);
     }
+    const plainObj = x => x !== null && typeof x === "object" && !Array.isArray(x) &&
+      (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null) && !Object.prototype.hasOwnProperty.call(x, "key");
+    const toPlainLocal = (v, depth = 0, path = new Set()) => {
+      if (typeof v === "bigint") return String(v);
+      if (v == null || typeof v !== "object") return typeof v === "function" || typeof v === "symbol" ? undefined : v;
+      if (depth > 40 || path.has(v)) return null;
+      path.add(v);
+      try {
+        const d = depth + 1;
+        if (v instanceof Map) return [...v].map(([k, x]) => plainObj(x) ? {key: toPlainLocal(k, d, path), ...toPlainLocal(x, d, path)} : [toPlainLocal(k, d, path), toPlainLocal(x, d, path)]);
+        if (v instanceof Set) return [...v].map(x => toPlainLocal(x, d, path));
+        if (ArrayBuffer.isView(v)) {
+          const wide = typeof BigInt64Array === "function" && (v instanceof BigInt64Array || v instanceof BigUint64Array);
+          const list = v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : v;
+          return wide ? Array.from(list, String) : Array.from(list);
+        }
+        if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+        if (Array.isArray(v)) return v.map(x => toPlainLocal(x, d, path));
+        const out = {};
+        for (const k of Object.keys(v)) { const x = toPlainLocal(v[k], d, path); if (x !== undefined) out[k] = x; }
+        return out;
+      } finally { path.delete(v); }
+    };
+    const plainOf = v => globalThis.AtriumAPI?.toPlain ? globalThis.AtriumAPI.toPlain(v, true) : toPlainLocal(v);
     const log = [], project = JSON.parse(projectText);
     const write = (level, args) => {
       if (log.length >= 2000) return;
-      log.push({level, text: args.map(v => typeof v === "string" ? v : (() => { try { return JSON.stringify(v); } catch { return String(v); } })()).join(" ").slice(0, 4000)});
+      log.push({level, text: args.map(v => typeof v === "string" ? v : v instanceof Error ? v.message : (() => { try { const s = JSON.stringify(plainOf(v)); return s === undefined ? String(v) : s; } catch { return String(v); } })()).join(" ").slice(0, 4000)});
     };
     const sink = Object.freeze({log: (...a) => write("info", a), info: (...a) => write("info", a), warn: (...a) => write("warn", a), error: (...a) => write("error", a)});
     try {
@@ -1570,7 +1594,7 @@ globalThis.AtriumHeadlessDiagnostics = (() => {
       const result = new Function("project", "Waffle", "api", "console", "args", "\"use strict\";\n" + h.code)(project, globalThis.Atrium, globalThis.AtriumAPI, sink, h.args ?? null);
       if (result && typeof result.then === "function") return finish({ok: false, log, error: "Without the scripting module, scripts must finish synchronously."});
       let shown = null;
-      try { shown = result === undefined ? null : JSON.parse(JSON.stringify(result)); } catch { shown = String(result); }
+      try { shown = result === undefined ? null : JSON.parse(JSON.stringify(plainOf(result))); } catch { shown = String(result); }
       return finish({ok: true, log, result: shown, project});
     } catch (e) {
       return finish({ok: false, log, error: e && e.message ? e.message : String(e)});

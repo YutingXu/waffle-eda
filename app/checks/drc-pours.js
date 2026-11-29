@@ -96,16 +96,61 @@ globalThis.AtriumDRCPours = (() => {
   }
   // The gap between a DRC feature (convex pieces grown by a radius) and the poured region.
   function gapTo(f, rings, grid, need) {
+    const project = (q, u, v) => {
+      const dx = v[0] - u[0], dy = v[1] - u[1], l2 = dx * dx + dy * dy;
+      if (l2 < 1e-18) return u;
+      const t = Math.max(0, Math.min(1, ((q[0] - u[0]) * dx + (q[1] - u[1]) * dy) / l2));
+      return [u[0] + t * dx, u[1] + t * dy];
+    };
+    const boreDist = (p, pt) => {
+      const ax = p.boreAxis || [p.at], f0 = project(pt, ax[0], ax.at(-1));
+      return {f: f0, d: Math.hypot(pt[0] - f0[0], pt[1] - f0[1])};
+    };
+    const boreNormal = p => {
+      const ax = p.boreAxis || [p.at], dx = ax.at(-1)[0] - ax[0][0], dy = ax.at(-1)[1] - ax[0][1], l = Math.hypot(dx, dy);
+      return l > 1e-9 ? [-dy / l, dx / l] : [1, 0];
+    };
+    const copperPoint = p => {
+      if (!p.bore) return p.core[0];
+      let far = p.core[0], bd = boreDist(p, far);
+      for (let i = 1; i < p.core.length; i++) {
+        const cur = boreDist(p, p.core[i]);
+        if (cur.d > bd.d) { far = p.core[i]; bd = cur; }
+      }
+      if (bd.d >= p.bore) return far;
+      const n = bd.d > 1e-9 ? [(far[0] - bd.f[0]) / bd.d, (far[1] - bd.f[1]) / bd.d] : boreNormal(p);
+      const r = (p.bore + bd.d + p.radius) / 2;
+      return [bd.f[0] + n[0] * r, bd.f[1] + n[1] * r];
+    };
+    if (f.regions && rings.length) {
+      const inRing = G.AtriumGeometry.inRing, q = [rings[0][0], rings[0][1]];
+      if (f.regions.some(({outer, holes}) => inRing(q, outer) && !holes.some(h => inRing(q, h)))) return {d: 0, at: q};
+    }
     const pieces = f.pieces || [f];
     let best = {d: Infinity, at: null};
     for (const p of pieces) {
-      const K = R().kit;
+      const K = R().kit, cp = copperPoint(p);
       // Copper of the feature inside the poured area, or the area inside the feature.
-      if (grid?.inside ? grid.inside(p.core[0][0], p.core[0][1]) : inside(p.core[0][0], p.core[0][1], rings)) return {d: 0, at: p.core[0]};
-      if (p.core.length > 2 && rings.length && K.containsConvex([rings[0][0], rings[0][1]], p.core)) return {d: 0, at: [rings[0][0], rings[0][1]]};
+      if ((!p.bore || boreDist(p, cp).d >= p.bore) && (grid?.inside ? grid.inside(cp[0], cp[1]) : inside(cp[0], cp[1], rings))) return {d: 0, at: cp};
+      if (p.core.length > 2 && rings.length) {
+        const q = [rings[0][0], rings[0][1]];
+        if ((!p.bore || boreDist(p, q).d >= p.bore) && K.containsConvex(q, p.core)) return {d: 0, at: q};
+      }
       const reach = p.radius + Math.min(need, best.d);
       grid.query([p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], (r, i) => {
         const ring = rings[r], n = ring.length >> 1, j = (i + 1) % n, a = [ring[2 * i], ring[2 * i + 1]], b = [ring[2 * j], ring[2 * j + 1]];
+        if (p.bore) {
+          const da = boreDist(p, a), db = boreDist(p, b);
+          if (da.d < p.bore && db.d < p.bore) {
+            const far = da.d >= db.d ? {pt: a, ...da} : {pt: b, ...db}, d = Math.max(0, p.bore - far.d);
+            if (d < best.d) {
+              const dir = far.d > 1e-9 ? [(far.pt[0] - far.f[0]) / far.d, (far.pt[1] - far.f[1]) / far.d] : boreNormal(p);
+              const off = (p.bore + far.d) / 2;
+              best = {d, at: [far.f[0] + off * dir[0], far.f[1] + off * dir[1]]};
+            }
+            return;
+          }
+        }
         for (const [u, v] of p.edges) {
           const c = G.AtriumGeometry.closestSegments(u, v, a, b), d = Math.max(0, c.d - p.radius);
           if (d < best.d) best = {d, at: [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]};

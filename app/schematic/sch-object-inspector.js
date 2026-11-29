@@ -118,9 +118,11 @@ globalThis.AtriumSchObjectInspector = (() => {
   function inspector(s, item, c, {el, button, field = defaultField, descend, grid}) {
     const A = globalThis.Atrium;
     const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, entryWires} = globalThis.AtriumSchObjects;
-    const edit = fn => c.edit(fn), project = c.project();
+    const edit = (fn, touched) => c.edit(fn, undefined, touched), project = c.project();
     const len = (label, key, obj = item, min = 0) => {const input=field(s, label + " (" + c.unit() + ")", A.units.value(obj[key], c.unit()), v => {
-      const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;} edit(() => {if (obj.widget && globalThis.AtriumSheetWidgets) {const [w,h]=AtriumSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;} else if (obj.kind === "sheetsymbol") {const wires = entryWires(c.doc(), c.defs?.(), obj); obj[key]=n; reflow(obj); wires.apply(); wires.finish();} else obj[key]=n;});
+      const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;}
+      let touched;
+      edit(() => {if (obj.widget && globalThis.AtriumSheetWidgets) {const [w,h]=AtriumSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;} else if (obj.kind === "sheetsymbol") {const wires = entryWires(c.doc(), c.defs?.(), obj); obj[key]=n; reflow(obj); wires.apply(); wires.finish(); touched = [obj, ...wires.affected];} else obj[key]=n;}, () => touched || [obj]);
     });
       globalThis.AtriumLazy?.numericField?.(input,{unit:c.unit(),storageUnit:"mm",nanometres:true,min:min+1e-6,
         locals:()=>globalThis.AtriumNumericFields.geometryLocals(item,c.doc().id),
@@ -155,7 +157,10 @@ globalThis.AtriumSchObjectInspector = (() => {
         const child = project.documents.find(d => d.id === item.sheet);
         const actions = el("div", null, "inspect-actions");
         if (child) actions.append(button("Open " + child.name, () => descend(item, null, c)), button("Sync entries", () => command("sch-sync-entries", {...c, selected:() => item})));
-        if (item.entries.length) actions.append(button("Fit to entries", () => edit(() => fitSymbol(item, {snug:true, doc:c.doc(), defs:c.defs?.()}))));
+        if (item.entries.length) actions.append(button("Fit to entries", () => {
+          let touched;
+          edit(() => { const wires = entryWires(c.doc(), c.defs?.(), item); fitSymbol(item, {snug:true}); wires.apply(); wires.finish(); touched = [item, ...wires.affected]; }, () => touched);
+        }));
         else actions.append(button("Create child sheet", () => {
           const d = A.sheet("schematic", item.name.replace(/^U_/, "") || "Sheet");
           item.entries.forEach((e, n) => d.items.push(make("port", [0, n * grid * 2], {text:e.name, io:e.io})));
@@ -167,7 +172,7 @@ globalThis.AtriumSchObjectInspector = (() => {
           const r = el("div", null, "sch-entry-row");
           const name = el("input"); name.value = e.name; name.setAttribute("aria-label", "Entry name"); name.onchange = () => name.value.trim() && edit(() => {e.name = name.value.trim();});
           const io = el("select"); for (const v of IO) io.add(new Option(v, v)); io.value = e.io; io.setAttribute("aria-label", "Entry I/O type"); io.onchange = () => edit(() => {e.io = io.value;});
-          const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", "Entry side"); side.onchange = () => edit(() => {e.side = side.value;});
+          const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", "Entry side"); side.onchange = () => { let touched; edit(() => {const wires = entryWires(c.doc(), c.defs?.(), item); e.side = side.value; reflow(item); wires.apply(); wires.finish(); touched = [item, ...wires.affected];}, () => touched); };
           r.append(name, io, side, button("×", () => edit(() => {item.entries = item.entries.filter(x => x !== e);}), "sch-entry-remove"));
           list.append(r);
         }

@@ -78,4 +78,13 @@ assert.ok(R.categories.includes("Rigid-Flex"));
   assert.deepEqual(out.violations.map(v=>[v.id,v.severity]),[["J1","warning"]]);
   assert.match(out.violations[0].detail,/0\.150 mm of coverlay/);
 }
+// A track passing a back-drilled via on its back-drilled layer does not need a teardrop there.
+{
+  const doc=board();
+  doc.items.push(
+    {id:"bdv",kind:"via",x:41,y:25,diameter:.8,drill:.4,net:"V",backdrill:{from:"bottom",toLayer:"Inner 1",stubMax:.1,diameter:.6}},
+    {id:"tBot",kind:"track",net:"V",points:[[38,25],[44,25]],width:.2,layer:"Bottom"}
+  );
+  assert.equal(R.drc(doc,new Map(),rules,{types:["flexRouting"]}).total,0,"back-drilled layer has no land needing a teardrop");
+}
 console.log("flex-drc ok");

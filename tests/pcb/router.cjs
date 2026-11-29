@@ -299,6 +299,21 @@ test("the live router preserves variable via lands when it shoves the owner", ()
   } finally { U.reset(); }
 });
 
+test("the live router treats back-drilled layers as clear of via copper", () => {
+  require("../../app/pcb/stackup.js");
+  require("../../app/pcb/viastack.js");
+  const via={id:"bd-via",kind:"via",x:0,y:0,layer:"Multi",net:"OTHER",diameter:1.2,drill:.3,
+    backdrill:{from:"bottom",toLayer:"Inner 1",stubMax:.1,diameter:.5}};
+  const board={kind:"pcb",id:"bd-board",name:"BD",items:[via],stackup:AtriumStackup.build(Array(4).fill("Signal"))};
+  const defs=new Map(), rules={clearance:.05,trackWidth:.08};
+  const session=(layer,y)=>R.begin(board,defs,{net:"SIGNAL",layer,start:[-3,y],width:.08,
+    mode:"stop",corner:"any",rules,pushBudgetMs:35,moveBudgetMs:35});
+  for (const [layer,y,expected] of [["Top",.4,"blocked"],["Inner 1",.4,"blocked"],["Inner 2",0,"ok"],["Bottom",0,"ok"]]) {
+    const r=session(layer,y).move([3,y]);
+    assert.equal(r.status,expected,layer+" back-drilled via at y="+y);
+  }
+});
+
 // A step: a short segment between two turns of opposite sense (the hull-corner sawtooth).
 function steps(pts, short) {
   let n = 0;
