@@ -451,7 +451,8 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     assert.deepEqual(K.violations({doc:"b",source:"drc"}),[]);
 
     // The real editor client must close its engine iterator when idle work is cancelled.
-    const insightEngine = AtriumInsightsUI.engine(), update = insightEngine.update;
+    // engine() is a view that adds the worker's results; the pass itself runs on the engine behind it.
+    const insightEngine = AtriumInsightsUI._engine(), update = insightEngine.update;
     const publishedPass = AtriumInsightsUI.lastPass();
     let clock = 0, advanced = 0, released = 0;
     try {
