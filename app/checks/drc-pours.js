@@ -339,7 +339,7 @@ globalThis.AtriumDRCPours = (() => {
       // The definitions are compared by the library version in o.key (the editor builds a new index
       // whenever the journal's outer count moves, with the same definitions).
       const same = !!st && st.doc === doc && o.key != null && st.key === o.key && st.rulesSig === rulesSig &&
-        st.polySig === polySig && st.reach === reach && st.planes === planeIds.size > 0 && ids instanceof Set && local(C);
+        st.polySig === polySig && st.reach === reach && st.planes === planeIds.size > 0 && ids instanceof Set && !st.cold && local(C);
       const copper = same ? P().copperChange?.(st.pours, all) : null;
       // Everything a run reads is taken when it starts (the regions, the extracted objects, the board
       // order), so its result is the board's at its journal position o.seq even when the board changes
@@ -454,10 +454,16 @@ globalThis.AtriumDRCPours = (() => {
         return {...r, mode: "full"};
       }
       for (const e of next.entries.values()) { if (out.length >= cap) break; out.push(e.v); }
-      st = {doc, defs, key: o.key, seq: o.seq ?? null, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, ...next};
+      // The first completed run of a session keeps its journal position and nothing else: a board that
+      // is opened and only looked at does not hold every copper object and the grid over them (about
+      // 130 MiB on a 70,000-item board). The next run is then a full one that keeps them, so the index
+      // exists from the first edit on and every later edit is re-checked incrementally.
+      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, ...next} :
+        {cold: true, seq: o.seq ?? null};
       return done(checked, mode);
     }
-    return {steps: run, reset() { st = null; }, since: () => st?.seq ?? null, size: () => st ? {items: st.byItem.size, findings: st.entries.size} : null};
+    return {steps: run, reset() { st = null; }, since: () => st?.seq ?? null,
+      size: () => st && !st.cold ? {items: st.byItem.size, findings: st.entries.size} : null};
   }
 
   return Object.freeze({TYPE, TITLE, verify, steps, session, gapTo, inside, edgeGrid, bands: bandsOf});

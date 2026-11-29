@@ -248,10 +248,21 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
     }
     // The online session gives what the batch gives: the plane's clearance is in its search distance too.
     d.pcbDrawing = {pours:[region]};
-    const online = P.session().steps(d, new Map(), book, {key:"plane"});
-    let step = online.next();
-    while (!step.done) step = online.next();
-    assert.deepEqual(step.value.violations, result.violations, "the online pour session reports the same plane clearance findings");
+    const session = P.session(), defs = new Map();
+    const check = o => { const it = session.steps(d, defs, book, o); let step = it.next(); while (!step.done) step = it.next(); return step.value; };
+    const first = check({key:"plane", seq:1});
+    assert.deepEqual(first.violations, result.violations, "the online pour session reports the same plane clearance findings");
+    // A board that is opened and only looked at holds no copper index: the first run keeps its journal
+    // position alone, the next one builds the index, and the runs after that are incremental.
+    assert.equal(first.mode, "full");
+    assert.equal(session.size(), null, "the first run keeps no copper objects");
+    assert.equal(session.since(), 1, "the first run keeps its journal position");
+    const second = check({key:"plane", seq:2, changes:{ids:new Set(), items:new Map()}});
+    assert.equal(second.mode, "full", "the run after the first builds the index");
+    assert.ok(session.size().items > 0);
+    const third = check({key:"plane", seq:3, changes:{ids:new Set(), items:new Map()}});
+    assert.equal(third.mode, "incremental");
+    for (const run of [second, third]) assert.deepEqual(run.violations, result.violations);
   }
   delete plane.powerPlane;
   const book = R.create(), clearance = book.list.find(rule=>rule.type==="clearance");
