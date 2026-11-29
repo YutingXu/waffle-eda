@@ -1249,6 +1249,17 @@
    "status": "interactive"
   },
   {
+   "action": "close",
+   "commands": [],
+   "labels": [],
+   "menus": [],
+   "reason": "closes the Insights card open over the canvas (app/checks/insights-ui.js). view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "sources": [
+    "checks/insights-ui.js button"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "close-document",
    "commands": [
     "close-document"
@@ -4871,6 +4882,66 @@
    ],
    "status": "tool",
    "target": "place_part"
+  },
+  {
+   "action": "library-delete",
+   "commands": [
+    "library-delete"
+   ],
+   "labels": [
+    "Library: delete component"
+   ],
+   "menus": [],
+   "reason": "deletes the unused component focused in the Library list from the project library. No headless tool removes a library definition; list_library reports each definition and its use.",
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "library-duplicate",
+   "commands": [
+    "library-duplicate"
+   ],
+   "labels": [
+    "Library: duplicate component"
+   ],
+   "menus": [],
+   "reason": "copies the component focused in the Library list into a new project-library definition. No headless tool duplicates a definition; create_symbol and create_footprint build one (footprint_def_id copies a footprint).",
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "library-edit-footprint",
+   "commands": [
+    "library-edit-footprint"
+   ],
+   "labels": [
+    "Library: edit footprint"
+   ],
+   "menus": [],
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "tool",
+   "target": "create_footprint"
+  },
+  {
+   "action": "library-edit-symbol",
+   "commands": [
+    "library-edit-symbol"
+   ],
+   "labels": [
+    "Library: edit symbol"
+   ],
+   "menus": [],
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "tool",
+   "target": "create_symbol"
   },
   {
    "action": "library-panel",
@@ -8703,6 +8774,66 @@
    "status": "interactive"
   },
   {
+   "action": "slides-move-earlier",
+   "commands": [
+    "slides-move-earlier"
+   ],
+   "labels": [
+    "Slides: move slide earlier"
+   ],
+   "menus": [],
+   "reason": "acts on the row focused in the Views panel; headless, with --enable-butter slides, run_command butter.slides.reorder takes the slide ids in their new order.",
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "slides-move-later",
+   "commands": [
+    "slides-move-later"
+   ],
+   "labels": [
+    "Slides: move slide later"
+   ],
+   "menus": [],
+   "reason": "acts on the row focused in the Views panel; headless, with --enable-butter slides, run_command butter.slides.reorder takes the slide ids in their new order.",
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "slides-present",
+   "commands": [
+    "slides-present"
+   ],
+   "labels": [
+    "Slides: present from this slide"
+   ],
+   "menus": [],
+   "reason": "presents full screen in the editor window from the focused slide; headless, with --enable-butter slides, run_command butter.slides.start takes the starting index and butter.slides.export-pdf renders the deck.",
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "slides-remove",
+   "commands": [
+    "slides-remove"
+   ],
+   "labels": [
+    "Slides: remove slide"
+   ],
+   "menus": [],
+   "reason": "acts on the row focused in the Views panel; headless, with --enable-butter slides, run_command butter.slides.remove takes the slide id.",
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "smart-guides",
    "commands": [
     "smart-guides"
@@ -10050,6 +10181,51 @@
    "status": "interactive"
   },
   {
+   "action": "views-copy-link",
+   "commands": [
+    "views-copy-link"
+   ],
+   "labels": [
+    "Saved views: copy link"
+   ],
+   "menus": [],
+   "reason": "copies the focused saved view's waffle:// link to the system clipboard; headless, with --enable-butter savedViews, run_command butter.savedViews.list returns the view ids.",
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "views-remove",
+   "commands": [
+    "views-remove"
+   ],
+   "labels": [
+    "Saved views: remove views"
+   ],
+   "menus": [],
+   "reason": "acts on the row focused in the Views panel; headless, with --enable-butter savedViews, run_command butter.savedViews.remove takes one view id per call.",
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "views-rename",
+   "commands": [
+    "views-rename"
+   ],
+   "labels": [
+    "Saved views: rename view"
+   ],
+   "menus": [],
+   "reason": "acts on the row focused in the Views panel; headless, with --enable-butter savedViews, run_command butter.savedViews.rename takes the view id and the new name.",
+   "sources": [
+    "lazy.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "whats-new",
    "commands": [
     "whats-new"
@@ -10264,10 +10440,10 @@
  ],
  "summary": {
   "command": 121,
-  "headless": 279,
-  "interactive": 301,
+  "headless": 281,
+  "interactive": 311,
   "missing": 0,
-  "tool": 158,
-  "total": 580
+  "tool": 160,
+  "total": 592
  }
 }
