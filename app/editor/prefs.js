@@ -234,7 +234,7 @@ globalThis.AtriumPrefs = (() => {
   const childPages = id => pages.filter(p => parents[p.id] === id && (p.id !== "search" || globalThis.AtriumLabs?.notebookEnabled()));
   const catalog = () => pages.filter(p => !Object.hasOwn(parents, p.id));
   const sections = [
-    ["App", {general:"settings", appearance:"layers", display:"drawing", keyboard:"command", mouse:"pan"}],
+    ["App", {general:"settings", appearance:"layers", display:"drawing", keyboard:"command", mouse:"pan", toolbars:"select"}],
     ["Design", {schematic:"schematic", pcb:"board", routing:"route", checks:"select", insights:"chip", library:"book"}],
     ["Connect", {extensions:"chip", collaboration:"comment"}],
     ["Advanced", {labs:"grid"}]

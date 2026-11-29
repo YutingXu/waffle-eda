@@ -196,7 +196,7 @@ globalThis.AtriumKeymap = (() => {
     ["lock","Lock selection","Edit",{when:"pcb"}],["unlock","Unlock selection","Edit",{when:"pcb"}],
     ["union-create","Create union from selection","Edit",{when:"pcb"}],["union-add","Add selection to union","Edit",{when:"pcb"}],["union-break","Break union","Edit",{when:"pcb"}],
     ["flip-board","Flip board view","View",{when:"pcb",short:"Flip board"}],["hud","Toggle heads-up display","View",{when:"pcb"}],
-    ["snap-object","Toggle object snap","View",{when:"pcb"}],["snap-options","Snap options…","View",{when:"pcb"}],
+    ["snap-object","Toggle object snap","View",{when:"pcb"}],["snap-options","Snap options…","View",{when:"pcb"}],["customise-active-bar","Customise Active Bar…","View"],
     ["symbol-wizard","Symbol wizard (from a pin table)…","Tools",{short:"Symbol wizard"}],["teardrops","Teardrops…","Tools",{when:"pcb",short:"Teardrops"}],["autoplace-proposal","Auto place (proposal)…","Tools",{when:"pcb",short:"Auto place"}],["plan-power-planes","Plan power planes…","Tools",{when:"pcb",short:"Power planes"}],["pdn-analysis","PDN analyzer (DC voltage drop, current density)…","Tools",{when:"pcb",short:"PDN analyzer"}],["calculators","Calculators (track width, via, impedance, E-series …)","Tools",{short:"Calculators"}],["pour-manager","Polygon pour manager (Pours panel)","Design",{when:"pcb",short:"Pours"}],
     ["smart-guides","Toggle smart guides","View"],
     ["designators-place","Auto-place designators","Tools",{when:"pcb"}],["designators-follow","Designators follow moved parts","Tools",{when:"pcb"}],["split-wire","Split wire","Edit",{when:"schematic"}],["escape","Cancel / end current stage","Edit"],
@@ -366,7 +366,7 @@ globalThis.AtriumKeymap = (() => {
     const when=[focus&&"focus == "+focus,spec.when&&(focus&&/\|\|/.test(spec.when)?"("+spec.when+")":spec.when)].filter(Boolean).join(" && ");
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,inForms:!!spec.inForms,short:spec.short,
-      titles:spec.titles||null,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,notebook:!!spec.notebook,palette:builtin?spec.palette:undefined,builtin,order:commandOrder++};
+      titles:spec.titles||null,icon:spec.icon,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,notebook:!!spec.notebook,palette:builtin?spec.palette:undefined,builtin,order:commandOrder++};
     cmd.whenTest=compileWhen(cmd.when);
     commands.set(cmd.id,cmd);return cmd;
   }
