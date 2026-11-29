@@ -150,6 +150,13 @@
 .dv-recent{text-align:left;font-family:var(--mono);font-size:var(--fs-11)}
 
 @media (max-width: 1100px){.dv-body{grid-template-columns:140px minmax(0,1fr) min(var(--dv-side-w,300px),40vw)}}
+@media (max-width: 760px){
+  .dv-head{grid-template-columns:minmax(0,1fr) auto;gap:var(--s-6) var(--s-8)}
+  .dv-range{grid-column:1 / -1;flex-wrap:wrap}
+  .dv-rev{max-width:140px}
+  .dv-summary{grid-column:1}
+  .dv-actions{grid-column:2;align-self:start}
+}
 
 /* Comparison filters and selection */
 .dv-side-sash{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:ew-resize;z-index:3;touch-action:none}

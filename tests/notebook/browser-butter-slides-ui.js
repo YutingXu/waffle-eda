@@ -85,6 +85,17 @@ module.exports = async function slidesUI(browser) {
         "a slide's context menu starts 2 px up and left of the pointer");
       await page.keyboard.press("Escape");
       await menu.waitFor({state:"hidden"});
+      await tiles.first().focus();
+      for (const key of ["Shift+F10", "ContextMenu"]) {
+        await page.keyboard.press(key);
+        await menu.waitFor();
+        const pos = await menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]);
+        assert.ok(Math.abs(pos[0] - (box.x + 8)) < 0.05, `${key} menu hangs from tile left without pointer inset (${pos[0]} vs ${box.x + 8})`);
+        assert.ok(Math.abs(pos[1] - (box.y + box.height)) < 0.05, `${key} menu hangs flush below the tile (${pos[1]} vs ${box.y + box.height})`);
+        await page.keyboard.press("Escape");
+        await menu.waitFor({state:"hidden"});
+        assert.equal(await tiles.first().evaluate(node => node === document.activeElement), true, `${key} menu Escape returns focus to the tile`);
+      }
     }
 
     // Presentation: chrome hides, the bar steps, notes show as text, End returns the camera.

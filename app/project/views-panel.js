@@ -181,7 +181,7 @@ globalThis.AtriumViewsPanel = (() => {
     const ids = views.rows.map(v => v.id), a = ids.indexOf(views.focus), b = ids.indexOf(id);
     views.selected = new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
   }
-  async function viewMenu(v, x, y, anchor) {
+  async function viewMenu(v, x, y, anchor, pointer = true) {
     const M = await G.AtriumLazy.need("AtriumContextMenu"), many = views.selected.size > 1;
     M.popup({host}, menu([
       {label: "Go to view", run: () => applyView(v.id), enabled: v.status !== "missing-document"},
@@ -192,11 +192,24 @@ globalThis.AtriumViewsPanel = (() => {
       {label: many ? "Export " + views.selected.size + " views as PDF…" : "Export PDF…", run: () => exportViews()},
       "-",
       {label: many ? "Remove " + views.selected.size + " views" : "Remove", action: "views-remove", run: () => removeSelectedViews()}
-    ]), v.name, x, y, anchor, {pointer: true});
+    ]), v.name, x, y, anchor, {pointer});
   }
+  const menuKey = e => !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
   function viewKeys(e) {
     if (e.target.matches("input")) return;
     const ids = views.rows.map(v => v.id); if (!ids.length) return;
+    if (menuKey(e)) {
+      const id = e.target.closest?.(".ui-row[data-id]")?.dataset.id || views.focus || [...views.selected][0] || ids[0];
+      const v = views.rows.find(x => x.id === id);
+      const r = [...ui.views.list.querySelectorAll(".ui-row[data-id]")].find(n => n.dataset.id === id);
+      if (v && r) {
+        if (!views.selected.has(v.id)) { views.selected = new Set([v.id]); views.focus = v.id; markViews(); }
+        e.preventDefault(); e.stopPropagation();
+        const box = r.getBoundingClientRect();
+        void viewMenu(v, box.left + 8, box.bottom, r, false);
+      }
+      return;
+    }
     let at = ids.indexOf(views.focus);
     const action = listAction(e, viewFocus);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -445,6 +458,17 @@ globalThis.AtriumViewsPanel = (() => {
     void reorderSlides(ids);
   }
   function slideKeys(e) {
+    if (menuKey(e)) {
+      const id = e.target.closest?.(".ui-thumb[data-id]")?.dataset.id || slides.current;
+      const s = id && slides.rows.find(x => x.id === id), node = id && ui.slides.strip.tile(id);
+      if (s && node) {
+        if (slides.current !== s.id) { slides.current = s.id; ui.slides.strip.select(s.id); }
+        e.preventDefault(); e.stopPropagation();
+        const box = node.getBoundingClientRect();
+        void slideMenu(s, box.left + 8, box.bottom, node, false);
+        return true;
+      }
+    }
     if (!slides.current) return false;
     const action = listAction(e, slideFocus);
     if (action == null) return false;
@@ -453,7 +477,7 @@ globalThis.AtriumViewsPanel = (() => {
     else if (action === "slides-present") void presentSlides(slides.current);
     return true;
   }
-  async function slideMenu(s, x, y, anchor) {
+  async function slideMenu(s, x, y, anchor, pointer = true) {
     const M = await G.AtriumLazy.need("AtriumContextMenu"), at = slides.rows.indexOf(s);
     M.popup({host}, menu([
       {label: "Show slide", run: () => showSlide(s.id), enabled: s.status === "ready"},
@@ -463,7 +487,7 @@ globalThis.AtriumViewsPanel = (() => {
       {label: "Move later", action: "slides-move-later", run: () => move(s.id, 1), enabled: at < slides.rows.length - 1},
       "-",
       {label: "Remove", action: "slides-remove", run: () => removeSlide(s.id)}
-    ]), s.name, x, y, anchor, {pointer: true});
+    ]), s.name, x, y, anchor, {pointer});
   }
   function pickSlide(id) { slides.current = id; ui.slides.strip.select(id, {reveal: true}); ui.slides.detail.dataset.id = ""; paintDetail(); }
   async function showSlide(id) {
