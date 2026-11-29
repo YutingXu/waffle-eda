@@ -120,13 +120,15 @@ globalThis.AtriumSourceCopy = (() => {
       if (!after && !review && item.kind === "part") throw Error(footprintChange("removed",item));
       if (!after) throw Error("An Altium source object was added, removed, or has no unique retained record.");
       if (item.kind !== "part") return [{...item,id}];
+      if (after.layer !== item.layer || (!libraryIds.has(after.def) && library.find(d=>d.id===after.def)?.mirrorOf))
+        throw Error(flippedFootprint(after));
       if (definitions.has(item.def) && definitions.get(item.def) !== after.def) throw Error("The source library binding changed.");
       definitions.set(item.def,after.def);
       return [{...item,id,def:after.def}];
     });
     const mirrored=[...definitions.values()].find(id=>!libraryIds.has(id) && library.find(d=>d.id===id)?.mirrorOf);
     // Waffle holds a part flipped to the other side as a mirrored copy of its footprint (pcb-edit.js counterpart).
-    if (mirrored) throw Error("Footprint "+(target.items.find(i=>i.def===mirrored)?.ref||mirrored)+" was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet.");
+    if (mirrored) throw Error(flippedFootprint(target.items.find(i=>i.def===mirrored)||{id:mirrored}));
     if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed.");
     const original = {...base.doc,id:target.id,items};
     const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));
@@ -242,6 +244,7 @@ globalThis.AtriumSourceCopy = (() => {
     "The document contains a new or unlinked footprint "+(i.ref||i.id)+" (placed or duplicated in Waffle)." :
     "Footprint "+(i.ref||i.id)+" was removed.")+
     " Its texts are named by index in WideStrings6, whose layout is not known, so adding or removing a footprint cannot be written to this Altium source format yet. Use KiCad or Waffle export.";
+  const flippedFootprint = i => "Footprint "+(i.ref||i.id)+" was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet.";
   const describe = i => i.ref || (i.kind+" "+(i.sourceRecord || i.schSource?.record || i.id));
   function sourceFootprint(original,saved) {
     if(!original?.pads||!saved?.pads||original.pads.length!==saved.pads.length)return original;
@@ -502,10 +505,13 @@ globalThis.AtriumSourceCopy = (() => {
     // A board adapter writes removed routing; anything else removed has no native form.
     const removals=[...before].filter(([key])=>!current.has(key)).map(([,item])=>item);
     if(removals.length && doc.kind!=="pcb")throw Error("Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format.");
+    const removedPart=doc.kind==="pcb"&&removals.find(i=>i.kind==="part");
+    if(removedPart)throw Error(footprintChange("removed",removedPart));
     for(const [key,after] of current){
       const original=before.get(key);
       if(!original || original.kind!==after.kind)throw Error("A source record was replaced or could not be matched: "+describe(after)+".");
       const raw=sourceItemProjection(original,after);
+      if(raw.kind==="part"&&(after.layer!==raw.layer||currentDefs.get(after.def)?.mirrorOf))throw Error(flippedFootprint(after));
       if(raw.kind==="part")assertDefinition(base.defs.get(raw.def),currentDefs.get(after.def),describe(after));
       if(!equal(without(raw,itemFields),without(after,itemFields))){
         const previous={...raw,id:after.id};

@@ -418,7 +418,7 @@ globalThis.AtriumPCBPatch = (() => {
           q=Math.round(turn/90)%4;
           if(!Number.isFinite(turn)||!sameAngle(turn,90*q))
             fail(id,"A turn of "+Math.round(turn*1000)/1000+"° puts this footprint's records between Altium's 2.54 nm coordinates; only quarter turns can be written exactly.");
-          output=setProp(output,"ROTATION",delphiFloat((old+90*q)%360),id);
+          output=setProp(output,"ROTATION",delphiFloat(((old+90*q)%360+360)%360),id);
         }
         if(oldX!==x||oldY!==y||q)moves.set(owner,placementMove([oldX,oldY],[x,y],q,id));
       }
@@ -439,11 +439,11 @@ globalThis.AtriumPCBPatch = (() => {
       }
       if(!layout)fail(stream,"This PCB section has no known placement ownership layout.");
       const [type,sizes,coordinateOffsets]=layout,contour=type===11||type===12,extended=section.startsWith("shapebased");
+      const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
       let written=null,output=null,entry=0;const rebuilt=new Map();
       for(const {at,end,geom} of primitiveFrames(bytes,type,stream)){
         const key=stream+"#"+entry++;
         if(geom.size<9)fail(stream,"Missing footprint owner in primitive record.");
-        const data=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
         const owner=data.getUint16(geom.start+7,true),move=moves.get(owner);if(!move)continue;
         if(contour?geom.size<22||!["regions6","shapebasedregions6","componentbodies6","shapebasedcomponentbodies6"].includes(section):!coordinateOffsets.length || !sizes.includes(geom.size))
           fail(move.id,"The footprint owns an unsupported "+key+" record. Move this placement in Altium.");
@@ -592,10 +592,10 @@ globalThis.AtriumPCBPatch = (() => {
         if(v.getUint32(0,true)!==rows.length)fail(path.replace(/\/data$/,"/header"),"The record count differs from the stream.");
         v.setUint32(0,pieces.length,true);replacements.set(path.replace(/\/data$/,"/header"),out);
       }
-      if(k===0&&[...map].some(([a,b])=>a!==b)){
-        const gone=new Set(rows.map((_,i)=>i).filter(i=>!map.has(i)));
-        checkIndexStreams(streams,"regions");
-        renumber(streams,replacements,"regions6",map,gone);
+      const gone=new Set(rows.map((_,i)=>i).filter(i=>!map.has(i)));
+      if(gone.size){
+        if(k===0)checkIndexStreams(streams,"regions");
+        renumber(streams,replacements,k===0?"regions6":"shapebasedregions6",map,gone);
       }
     });
     for(const f of fill)changes.push({record:"polygons6/data#"+f.index,field:"fill",before:"stored",after:f.regions.length+" island(s)"});
@@ -610,7 +610,7 @@ globalThis.AtriumPCBPatch = (() => {
   const routed={track:"tracks6",via:"vias6",arc:"arcs6"};
   const routeFields={tracks6:["points","width","net","locked"],arcs6:["arc","points","width","net","locked"],vias6:["x","y","diameter","drill","net","locked"]};
   // What references a primitive by its index in a stream, by stream: Altium's object name and record fields.
-  const objectNames={tracks6:"Track",arcs6:"Arc",vias6:"Via",regions6:"Region"},guidCodes={tracks6:0x1004,arcs6:0x0d01,vias6:0x0f03,regions6:0x1359};
+  const objectNames={tracks6:"Track",arcs6:"Arc",vias6:"Via",regions6:"Region"},guidCodes={tracks6:0x1004,arcs6:0x0d01,vias6:0x0f03,regions6:0x1359,shapebasedregions6:0x1459};
   // Non-empty streams that name no track, arc or via by index (classes and rules name nets and classes).
   const indexFree=new Set(("board6|nets6|components6|polygons6|rules6|classes6|signalclasses|differentialpairs6|pads6|texts6|texts|fills6|regions6|" +
     "shapebasedregions6|componentbodies6|shapebasedcomponentbodies6|boardregions|models|modelsnoembed|textures|fileversioninfo|unionnames|" +
@@ -640,6 +640,8 @@ globalThis.AtriumPCBPatch = (() => {
     for(const item of additions){
       const section=kindOf(item);
       if(!section)fail("PCB","The document contains a new or unlinked "+item.kind+". Added objects require KiCad or Waffle export.");
+      if(item.unionId)fail(section+"/data","Adding a source object to a union requires editing in Altium.");
+      if(!context.afterDoc?.sourceLockVersion&&item.locked===true)fail(section+"/data","Locking a source object requires editing in Altium.");
       if(!added.has(section))added.set(section,[]);
       added.get(section).push(item);
     }
@@ -652,11 +654,13 @@ globalThis.AtriumPCBPatch = (() => {
       const rows=primitiveFrames(source,type,path),gone=removed.get(section)||new Set(),fresh=added.get(section)||[];
       if(fresh.length&&guids?.length)for(let p=0;p+24<=guids.length;p+=24)if(new DataView(guids.buffer,guids.byteOffset).getUint32(p,true)===guidCodes[section])
         fail(path,"This board gives every "+objectNames[section].toLowerCase()+" a primitive GUID. Add it in Altium.");
+      const unionAt={tracks6:36,arcs6:48}[section];
       for(const index of gone){
         if(!rows[index])fail(path+"#"+index,"Source record is missing.");
         // A union lists its members (UnionNames, SmartUnions): a track's union word is at 36, an arc's at 48.
-        const g=rows[index].geom,at={tracks6:36,arcs6:48}[section],v=new DataView(source.buffer,source.byteOffset,source.byteLength);
-        if(at!=null&&g.size>=at+4&&v.getUint32(g.start+at,true)!==0)fail(path+"#"+index,"Removing a member of an Altium union requires editing in Altium.");
+        const g=rows[index].geom,v=new DataView(source.buffer,source.byteOffset,source.byteLength);
+        if(v.getUint16(g.start+7,true)!==NONE||v.getUint16(g.start+5,true)!==NONE)fail(path+"#"+index,"Owned or polygon-generated copper requires editing in Altium.");
+        if(unionAt!=null&&g.size>=unionAt+4&&v.getUint32(g.start+unionAt,true)!==0)fail(path+"#"+index,"Removing a member of an Altium union requires editing in Altium.");
       }
       // Old index -> new index for the records that stay.
       const map=new Map();let next=0;
@@ -667,24 +671,33 @@ globalThis.AtriumPCBPatch = (() => {
         const item=removals.find(i=>i.sourceRecord===path+"#"+index);
         records.push(path+"#"+index);changes.push({record:path+"#"+index,field:"Removed "+(item?.kind||section),before:item?.points||[item?.x,item?.y],after:"—"});
       }
+      const origBytes=fresh.length?original.get(path):null;
+      const origRows=origBytes?.length?primitiveFrames(origBytes,type,path):[];
+      const origView=origBytes?.length?new DataView(origBytes.buffer,origBytes.byteOffset,origBytes.byteLength):null;
+      const freeRecord=s=>{
+        const row=origRows[Number(s.sourceRecord.split("#")[1])],geom=row?.geom;
+        if(!geom||!origView||!origBytes)return false;
+        if(origView.getUint16(geom.start+7,true)!==NONE||origView.getUint16(geom.start+5,true)!==NONE||(origBytes[geom.start+1]&2)||origBytes[geom.start+2]&2)return false;
+        if(unionAt!=null&&geom.size>=unionAt+4&&origView.getUint32(geom.start+unionAt,true)!==0)return false;
+        if(!context.afterDoc?.sourceLockVersion&&AtriumPCB.primitiveLocked(origBytes,geom.start))return false;
+        return row;
+      };
       for(const item of fresh){
         const fields=routeFields[section],skip=new Set(["id","sourceRecord",...fields]);
-        const template=before.find(s=>kindOf(s)===section&&s.sourceRecord?.startsWith(path+"#")&&s.sourcePour==null&&
+        const template=before.find(s=>kindOf(s)===section&&s.sourceRecord?.startsWith(path+"#")&&s.sourcePour==null&&freeRecord(s)&&
           same(Object.fromEntries(Object.entries(s).filter(([k])=>!skip.has(k))),Object.fromEntries(Object.entries(item).filter(([k])=>!skip.has(k)))));
         const unknown=Object.keys(item).filter(k=>!skip.has(k)&&!Object.hasOwn(template||{},k));
         if(!template||unknown.length)fail(path,"No free source "+objectNames[section].toLowerCase()+" matches the new one's "+(unknown.length?unknown.join(", "):"layer and settings")+", so it cannot be written exactly.");
         // The template is read from the original file, before any edit of this save.
-        const bytes=original.get(path),row=primitiveFrames(bytes,type,path)[Number(template.sourceRecord.split("#")[1])],geom=row.geom;
-        const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-        if(view.getUint16(geom.start+7,true)!==NONE||view.getUint16(geom.start+5,true)!==NONE||(bytes[geom.start+1]&2)||bytes[geom.start+2]&2)
-          fail(template.sourceRecord,"The matching source record is owned, generated or a keepout.");
+        const row=freeRecord(template);
+        if(!row||!origBytes)fail(template.sourceRecord,"The matching source record is missing.");
         // Write the new object's own fields over a lone copy of the template, through the edit code.
-        const single=new Map(streams);single.set(path,bytes.slice(row.at,row.end));
+        const single=new Map(streams);single.set(path,origBytes.slice(row.at,row.end));
         const key=path+"#0",edit=standalone(single,[{before:{...template,sourceRecord:key},after:{...item,sourceRecord:key}}]);
         const record=edit.replacements.get(path)||single.get(path),index=pieces.length;
         pieces.push(record);
         appended.set(item.id,path+"#"+index);records.push(path+"#"+index);
-        changes.push({record:path+"#"+index,field:"Added "+item.kind,before:"—",after:item.points||[item.x,item.y]});
+        changes.push({record:path+"#"+index,field:"Added "+item.kind,before:"—",after:item.points||[item.x,item?.y]});
       }
       const joined=new Uint8Array(pieces.reduce((n,p)=>n+p.length,0));let k=0;for(const p of pieces){joined.set(p,k);k+=p.length;}
       replacements.set(path,joined);
@@ -703,8 +716,9 @@ globalThis.AtriumPCBPatch = (() => {
     const name=objectNames[section],current=path=>replacements.get(path)||streams.get(path);
     /** @type {[string, [string, string][]][]} */
     const named=[["extendedprimitiveinformation/data",[["PRIMITIVEOBJECTID","PRIMITIVEINDEX"]]],
+      ["uniqueidprimitiveinformation/data",[["PRIMITIVEOBJECTID","PRIMITIVEINDEX"]]],
       ["waivedviolations/data",[["PRIM1KIND","PRIM1INDEX"],["PRIM2KIND","PRIM2INDEX"]]]];
-    for(const [path,fields] of named){
+    if(name)for(const [path,fields] of named){
       const bytes=current(path);
       if(!bytes?.length)continue;
       const rows=propBlocks(bytes,path),keep=[];let touched=false;
@@ -713,7 +727,7 @@ globalThis.AtriumPCBPatch = (() => {
         for(const [kind,index] of fields){
           if(String(prop(raw,kind,path)||"").toLowerCase()!==name.toLowerCase())continue;
           const n=Number(prop(raw,index,path));
-          if(!Number.isInteger(n))fail(path,"An index into "+section+" is unreadable.");
+          if(!Number.isInteger(n)||(!gone.has(n)&&!map.has(n)))fail(path,"An index into "+section+" is unreadable.");
           if(gone.has(n)){drop=true;break;}
           if(map.get(n)!==n)raw=setProp(raw,index,String(map.get(n)),path);
         }
@@ -723,26 +737,35 @@ globalThis.AtriumPCBPatch = (() => {
       }
       if(touched){
         replacements.set(path,writeProps(bytes,keep));
-        const header=streams.get(path.replace(/\/data$/,"/header"));
+        const headerPath=path.replace(/\/data$/,"/header"),header=current(headerPath);
         if(header?.length===4&&rows.length!==keep.length){
           const out=new Uint8Array(header),v=new DataView(out.buffer);
-          if(v.getUint32(0,true)===rows.length){v.setUint32(0,keep.length,true);replacements.set(path.replace(/\/data$/,"/header"),out);}
+          if(v.getUint32(0,true)===rows.length){v.setUint32(0,keep.length,true);replacements.set(headerPath,out);}
         }
       }
     }
     const guids=current("primitiveguids/data");
     if(guids?.length){
+      if(guids.length%24)fail("primitiveguids/data","Unfamiliar primitive GUID table.");
       const out=[],v=new DataView(guids.buffer,guids.byteOffset,guids.byteLength);let touched=false;
-      for(let p=0;p+24<=guids.length;p+=24){
+      for(let p=0;p<guids.length;p+=24){
         if(v.getUint32(p,true)!==guidCodes[section]){out.push(guids.slice(p,p+24));continue;}
         const n=v.getUint32(p+4,true);
         if(gone.has(n)){touched=true;continue;}
-        const row=guids.slice(p,p+24);
+        if(!map.has(n))fail("primitiveguids/data","An index into "+section+" is out of range.");
+        const row=new Uint8Array(guids.subarray(p,p+24));
         if(map.get(n)!==n){new DataView(row.buffer).setUint32(4,map.get(n),true);touched=true;}
         out.push(row);
       }
-      if(guids.length%24)fail("primitiveguids/data","Unfamiliar primitive GUID table.");
-      if(touched){const joined=new Uint8Array(out.length*24);out.forEach((r,i)=>joined.set(r,i*24));replacements.set("primitiveguids/data",joined);}
+      if(touched){
+        const joined=new Uint8Array(out.length*24);out.forEach((r,i)=>joined.set(r,i*24));replacements.set("primitiveguids/data",joined);
+        const header=current("primitiveguids/header");
+        if(header?.length===4&&out.length*24!==guids.length){
+          const h=new Uint8Array(header),hv=new DataView(h.buffer);
+          if(hv.getUint32(0,true)!==guids.length/24)fail("primitiveguids/header","The record count differs from the stream.");
+          hv.setUint32(0,out.length,true);replacements.set("primitiveguids/header",h);
+        }
+      }
     }
   }
   function plan(streams,edits,context={}){

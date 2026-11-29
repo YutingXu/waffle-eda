@@ -62,6 +62,65 @@ function check(streams,real=false){
     unsafe('vias6/data',b=>b[5+74]=1,via,afterVia,/per-layer/);unsafe('vias6/data',b=>b.writeInt32LE(20000,5+75+5*4),via,afterVia,/different per-layer/);
     const m=new Map(streams);m.set('nets6/data',Buffer.concat([props('NAME=Signal'),props('NAME=GND'),props('NAME=GND')]));
     assert.throws(()=>AtriumPCBPatch.plan(m,[{before:track,after:afterTrack}]),/existing unambiguous/);
+    // Renumbering across two streams in one plan keeps ExtendedPrimitiveInformation/Header and PrimitiveGuids/Header accurate.
+    {
+      const count=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n,0);return b;};
+      const freeTrack=Buffer.from(originalTrack.subarray(5+49));
+      const freeVia=Buffer.from(originalVia);
+      const twoTracks=Buffer.concat([freeTrack,Buffer.from(freeTrack)]);
+      const twoVias=Buffer.concat([freeVia,Buffer.from(freeVia)]);
+      const extInfo=Buffer.concat([
+        props('PRIMITIVEOBJECTID=Track|PRIMITIVEINDEX=0|TYPE=Mask'),
+        props('PRIMITIVEOBJECTID=Track|PRIMITIVEINDEX=1|TYPE=Mask'),
+        props('PRIMITIVEOBJECTID=Via|PRIMITIVEINDEX=1|TYPE=Mask'),
+      ]);
+      const guidRow=(code,idx,tag)=>{const b=Buffer.alloc(24,tag);b.writeUInt32LE(code,0);b.writeUInt32LE(idx,4);return b;};
+      const guids=Buffer.concat([guidRow(0x1004,0,1),guidRow(0x1004,1,2),guidRow(0x0f03,0,3),guidRow(0x0f03,1,4)]);
+      const rm=new Map(streams);
+      rm.set('tracks6/data',twoTracks);rm.set('tracks6/header',count(2));
+      rm.set('vias6/data',twoVias);rm.set('vias6/header',count(2));
+      rm.set('extendedprimitiveinformation/data',extInfo);rm.set('extendedprimitiveinformation/header',count(3));
+      rm.set('primitiveguids/data',guids);rm.set('primitiveguids/header',count(4));
+      const rmDoc=read(rm);
+      const t0=rmDoc.items.find(i=>i.sourceRecord==='tracks6/data#0');
+      const v0=rmDoc.items.find(i=>i.sourceRecord==='vias6/data#0');
+      const p=AtriumPCBPatch.plan(rm,[],{beforeDoc:rmDoc,afterDoc:rmDoc,removals:[t0,v0]});
+      assert.equal(Buffer.from(p.replacements.get('extendedprimitiveinformation/header')).readUInt32LE(0),2);
+      assert.equal(Buffer.from(p.replacements.get('primitiveguids/header')).readUInt32LE(0),2);
+      const outGuids=Buffer.from(p.replacements.get('primitiveguids/data'));
+      assert.equal(outGuids.length,48);
+      assert.equal(outGuids.readUInt32LE(0),0x1004);assert.equal(outGuids.readUInt32LE(4),0);assert.equal(outGuids[8],2);
+      assert.equal(outGuids.readUInt32LE(24),0x0f03);assert.equal(outGuids.readUInt32LE(28),0);assert.equal(outGuids[32],4);
+    }
+    // Replacing a pour fill updates PrimitiveGuids for both Regions6 (0x1359) and ShapeBasedRegions6 (0x1459).
+    {
+      const count=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n,0);return b;};
+      const rProps='|V7_LAYER=TOP|SUBPOLYINDEX=0|\0';
+      const pts=[[0,0],[100000,0],[100000,100000],[0,100000]];
+      const flatContour=Buffer.alloc(4+16*4);flatContour.writeUInt32LE(4,0);
+      pts.forEach(([x,y],i)=>{flatContour.writeDoubleLE(x,4+16*i);flatContour.writeDoubleLE(y,4+16*i+8);});
+      const shapeContour=Buffer.alloc(4+37*5);shapeContour.writeUInt32LE(4,0);
+      for(let i=0;i<=4;i++){const [x,y]=pts[i%4];shapeContour.writeInt32LE(x,4+37*i+1);shapeContour.writeInt32LE(y,4+37*i+5);}
+      const mkRegion=(poly,contour)=>{
+        const header=Buffer.alloc(22,0);header[0]=1;header[1]=12;header.writeUInt16LE(0xffff,3);header.writeUInt16LE(poly,5);header.writeUInt16LE(0xffff,7);
+        header.writeUInt16LE(0,14);header.writeUInt32LE(rProps.length,18);
+        return frame(11,Buffer.concat([header,Buffer.from(rProps,'latin1'),contour]));
+      };
+      const guidRow=(code,idx,tag)=>{const b=Buffer.alloc(24,tag);b.writeUInt32LE(code,0);b.writeUInt32LE(idx,4);return b;};
+      const pm=new Map(streams);
+      pm.set('regions6/data',Buffer.concat([mkRegion(0,flatContour),mkRegion(0xffff,flatContour)]));
+      pm.set('regions6/header',count(2));
+      pm.set('shapebasedregions6/data',Buffer.concat([mkRegion(0,shapeContour),mkRegion(0xffff,shapeContour)]));
+      pm.set('shapebasedregions6/header',count(2));
+      pm.set('primitiveguids/data',Buffer.concat([guidRow(0x1359,0,1),guidRow(0x1459,0,2),guidRow(0x1359,1,3),guidRow(0x1459,1,4)]));
+      pm.set('primitiveguids/header',count(4));
+      const p=AtriumPCBPatch.plan(pm,[],{fill:[{index:0,regions:[[[[0,0],[200000,0],[200000,200000],[0,200000]]]]}]});
+      assert.equal(Buffer.from(p.replacements.get('primitiveguids/header')).readUInt32LE(0),2);
+      const outGuids=Buffer.from(p.replacements.get('primitiveguids/data'));
+      assert.equal(outGuids.length,48);
+      assert.equal(outGuids.readUInt32LE(0),0x1359);assert.equal(outGuids.readUInt32LE(4),1);assert.equal(outGuids[8],3);
+      assert.equal(outGuids.readUInt32LE(24),0x1459);assert.equal(outGuids.readUInt32LE(28),1);assert.equal(outGuids[32],4);
+    }
   }
   return {tracks:tracks.length,vias:original.items.filter(i=>i.kind==='via').length,changed:plan.changes.length};
 }

@@ -331,6 +331,11 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const def=flipped.library.find(d=>d.id===target.def),mirror={...clone(def),id:"mirror-of-u1",mirrorOf:def.id};
     flipped.library.push(mirror);target.def=mirror.id;target.layer="Bottom";
     assert.throws(()=>prepare(persisted(flipped),bytes),/flipped to the other board side/);
+    // Without provenance (as in Export Design before a project save) and when layer flips without a new def: still named.
+    assert.throws(()=>AtriumSourceCopy.prepare(flipped.documents[0],flipped.library,bytes),/flipped to the other board side/);
+    const sideOnly=clone(pristine);sideOnly.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1").layer="Bottom";
+    assert.throws(()=>prepare(persisted(sideOnly),bytes),/flipped to the other board side/);
+    assert.throws(()=>AtriumSourceCopy.prepare(sideOnly.documents[0],sideOnly.library,bytes),/flipped to the other board side/);
   }
 
   // Adding or removing a footprint is refused by name: its texts are indexed by WideStrings6, which has no reader.
@@ -338,6 +343,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const removed=clone(pristine),docR=removed.documents[0],k=docR.items.findIndex(i=>i.kind==="part"&&i.ref==="U1");
     docR.items.splice(k,1);
     assert.throws(()=>prepare(persisted(removed),bytes),/Footprint U1 was removed\. Its texts are named by index in WideStrings6/);
+    assert.throws(()=>AtriumSourceCopy.prepare(docR,removed.library,bytes),/Footprint U1 was removed\. Its texts are named by index in WideStrings6/);
     const added=clone(pristine),docA=added.documents[0],copy={...clone(docA.items.find(i=>i.kind==="part"&&i.ref==="U1")),id:"u1-copy",ref:"U9",x:30};
     delete copy.sourceRecord;docA.items.push(copy);
     assert.throws(()=>prepare(persisted(added),bytes),/new or unlinked footprint U9 \(placed or duplicated in Waffle\)/);
@@ -390,9 +396,11 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
       const shorter=prepare(persisted(back),Buffer.from(longer.bytes));
       assert.deepEqual(diff(bytes,shorter.bytes),[]);
     }
-    // A new track on a layer no free source track uses has no exact record; a removed pad has no native form.
+    // A new track on a layer no free source track uses has no exact record; a new track in a union is refused; a removed pad has no native form.
     const inner=clone(pristine);inner.documents[0].items.push({...newTrack,layer:"Bottom",keepoutRestrictions:3});
     assert.throws(()=>prepare(persisted(inner),bytes),/No free source track matches/);
+    const unioned=clone(pristine);unioned.documents[0].items.push({...newTrack,unionId:"union:made-in-waffle"});
+    assert.throws(()=>prepare(persisted(unioned),bytes),/Adding a source object to a union requires editing in Altium/);
     const pad=clone(pristine);pad.documents[0].items.splice(pad.documents[0].items.findIndex(i=>i.kind==="pad"),1);
     assert.throws(()=>prepare(persisted(pad),bytes),/added,? (?:or )?removed/);
   }
