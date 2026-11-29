@@ -1199,14 +1199,7 @@ globalThis.AtriumECO = (() => {
       if(cls==="eco-pick"||cls==="eco-never"){b.dataset.size="sm";}
       return b;
     };
-    const check=(label,value,title)=>{const l=node("label",null,"ui-checkbox-row eco-opt"),c=node("input");c.type="checkbox";c.checked=value;l.append(c,node("span",label));if(title)l.title=title;return [l,c];};
-    const dockIcon=()=>{
-      const NS="http://www.w3.org/2000/svg",s=document.createElementNS(NS,"svg");
-      s.setAttribute("width","14");s.setAttribute("height","14");s.setAttribute("viewBox","0 0 14 14");s.setAttribute("fill","none");s.setAttribute("aria-hidden","true");
-      const r=document.createElementNS(NS,"rect");r.setAttribute("x","1.25");r.setAttribute("y","2");r.setAttribute("width","11.5");r.setAttribute("height","10");r.setAttribute("rx","1.5");r.setAttribute("stroke","currentColor");r.setAttribute("stroke-width","1.2");
-      const l=document.createElementNS(NS,"line");l.setAttribute("x1","8.5");l.setAttribute("y1","2");l.setAttribute("x2","8.5");l.setAttribute("y2","12");l.setAttribute("stroke","currentColor");l.setAttribute("stroke-width","1.2");
-      s.append(r,l);return s;
-    };
+    const check=(label,value,title)=>{const l=node("label",null,"ui-checkbox-row eco-opt"),c=node("input",null,"ui-checkbox");c.type="checkbox";c.checked=value;l.append(c,node("span",label));if(title)l.title=title;return [l,c];};
     const dialog=node("dialog",null,"work-dialog eco-dialog");dialog.setAttribute("aria-label","Engineering change order");
     let direction=o.reverse||o.direction==="sch"?"sch":"pcb";
     // Altium updates from the whole project; a single sheet stays one choice away.
@@ -1215,17 +1208,17 @@ globalThis.AtriumECO = (() => {
     const startDoc=H?.currentId?.(),startSel=H?.selection?.()||[];
     const collapsed=new Set();
     let matchDecisions=[],planToken=0,closed=false,matchPage=0,planScope="";
-    const head=node("div",null,"eco-head"),headMain=node("div",null,"eco-head-main"),title=node("h2"),sub=node("span",null,"ui-badge eco-sub");
-    sub.dataset.tone="accent";
+    const head=node("div",null,"eco-head"),headMain=node("div",null,"eco-head-main"),title=node("h2"),sub=node("span","Comparing…","ui-badge eco-sub");
     headMain.append(title,sub);
-    const gear=button("Sync Settings",()=>{settings=!settings;render();},"Never-sync rules, defaults for new parts and the sync history","eco-gear","quiet");
-    const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Center ECO dialog");dockBtn.setAttribute("aria-pressed","true");dockBtn.title="Float centered";dockBtn.append(dockIcon());
+    const gear=button("",()=>{settings=!settings;render();},"Never-sync rules, defaults for new parts and the sync history","eco-gear","secondary");
+    gear.dataset.size="sm";gear.append(AtriumNavCommon.icon("settings"),node("span","Sync Settings"));
+    const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Center ECO dialog");dockBtn.setAttribute("aria-pressed","false");dockBtn.title="Center dialog";dockBtn.append(AtriumNavCommon.icon("right"));
     dockBtn.onclick=()=>{
       const fl=dialog.dataset.floating==="true";
       dialog.dataset.floating=fl?"false":"true";
-      dockBtn.setAttribute("aria-pressed",fl?"true":"false");
-      dockBtn.title=fl?"Float centered":"Dock to side";
-      dockBtn.setAttribute("aria-label",fl?"Float ECO dialog":"Dock ECO dialog to side");
+      dockBtn.setAttribute("aria-pressed",fl?"false":"true");
+      dockBtn.title=fl?"Center dialog":"Dock to side";
+      dockBtn.setAttribute("aria-label",fl?"Center ECO dialog":"Dock ECO dialog to side");
     };
     const closeX=node("button","×","ui-close");closeX.type="button";closeX.setAttribute("aria-label","Close Engineering Change Order");closeX.onclick=()=>dialog.close();
     const headTools=node("div",null,"eco-head-tools");headTools.append(gear,dockBtn,closeX);
@@ -1261,7 +1254,7 @@ globalThis.AtriumECO = (() => {
     const emptyWrap=node("div",null,"eco-empty-wrap"),emptyBox=node("div",null,"ui-empty");
     emptyBox.dataset.centred="";emptyWrap.append(emptyBox);emptyWrap.hidden=true;
     wrap.append(table,emptyWrap);
-    const matchBox=node("details",null,"eco-matches"),matchSummary=node("summary"),matchLabel=node("span"),matchCount=node("span",null,"ui-count"),matchBody=node("div");
+    const matchBox=node("details",null,"eco-matches"),matchSummary=node("summary",null,"ui-disclosure-marker"),matchLabel=node("span"),matchCount=node("span",null,"ui-count"),matchBody=node("div");
     matchSummary.append(matchLabel,matchCount);
     matchBox.append(matchSummary,matchBody);
     const detail=node("aside",null,"eco-detail");detail.setAttribute("aria-live","polite");
@@ -1459,6 +1452,7 @@ globalThis.AtriumECO = (() => {
     }
     function renderChips(){
       const n=counts();chips.replaceChildren();
+      if(!n.all&&!n.ignored&&filter==="all")return;
       for(const [k,label] of [["all","All"],["conflicts","Conflicts"],["board","Changed since last sync"],["off","Excluded"],["ignored","Never sync"],["problems","Problems"]]){
         if(k!=="all"&&!n[k]&&filter!==k)continue;
         const b=node("button",label+" "+n[k],"ui-chip eco-chip");b.type="button";b.onclick=()=>{filter=k;render();};
@@ -1591,9 +1585,14 @@ globalThis.AtriumECO = (() => {
     function render(){
       const b=boards.find(x=>x.id===boardId);
       title.textContent=settings?"Sync Settings":direction==="sch"?"Update Schematics from PCB":"Update PCB from Schematics";
-      sub.textContent=direction==="sch"?(b?.name||"")+" → "+(scope==="*"?"all schematics":sheets.find(s=>s.id===scope)?.name):(scope==="*"?"All schematics":sheets.find(s=>s.id===scope)?.name)+" → "+(b?.name||"");
+      const totalChanges=(current?.changes||[]).filter(c=>!c.ignored).length,conflicts=(current?.changes||[]).filter(c=>c.conflict).length,pending=current?.review?.pending||0;
+      if(settings){sub.textContent=b?.name||"";delete sub.dataset.tone;}
+      else if(!current){sub.textContent="Comparing…";delete sub.dataset.tone;}
+      else if(pending){sub.textContent=pending+" match"+(pending===1?"":"es")+" to review";sub.dataset.tone="warning";}
+      else if(conflicts){sub.textContent=conflicts+" conflict"+(conflicts===1?"":"s");sub.dataset.tone="warning";}
+      else if(!totalChanges){sub.textContent="In sync";sub.dataset.tone="success";}
+      else {sub.textContent=totalChanges+" change"+(totalChanges===1?"":"s");sub.dataset.tone="accent";}
       gear.setAttribute("aria-pressed",String(settings));
-      gear.dataset.variant=settings?"secondary":"quiet";
       removeLabel.hidden=roomsLabel.hidden=arrangeLabel.hidden=direction==="sch";
       for(const n of [controls,matchBox,wrap,notes,warnBox,diffBox,reportBox,validate,run2,ecoFileBtn])n.classList.toggle("is-hidden",settings);
       page.hidden=!settings;
@@ -1613,10 +1612,10 @@ globalThis.AtriumECO = (() => {
         const every=changes.filter(c=>kindOf(c)===g),list=every.filter(c=>visible(c,st));
         if(!list.length)continue;
         visibleN+=list.length;
-        const gr=node("tr",null,"eco-group"),gc=node("td",null,"eco-enable"),gb=node("input");gb.type="checkbox";gb.disabled=executed;
+        const gr=node("tr",null,"eco-group"),gc=node("td",null,"eco-enable"),gb=node("input",null,"ui-checkbox");gb.type="checkbox";gb.disabled=executed;
         gb.setAttribute("aria-label","Include all: "+kindName(g));gb.onchange=()=>setMany(list.filter(c=>!c.ignored||filter==="ignored"),gb.checked);gc.append(gb);
         const name=node("td",null,"eco-group-name");name.colSpan=6;
-        const tw=button(kindName(g),()=>{if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);render();},null,"eco-twisty","quiet");tw.setAttribute("aria-expanded",String(!collapsed.has(g)));
+        const tw=button(kindName(g),()=>{if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);render();},null,"eco-twisty ui-disclosure-marker","quiet");tw.setAttribute("aria-expanded",String(!collapsed.has(g)));
         const count=node("span","","eco-count");name.append(tw,count);if(HELP[g])name.append(node("span",HELP[g],"eco-group-help"));gr.append(gc,name);tbody.append(gr);
         ui.groups.set(g,{box:gb,count,list});syncGroup(g);
         if(collapsed.has(g))continue;
@@ -1659,7 +1658,7 @@ globalThis.AtriumECO = (() => {
         emptyBox.replaceChildren();
         const headingText=!current?"Comparing…":current.review.pending?"Component matches need review":!changes.length?"Schematic and board are in sync":query?"No matching changes":"No changes in this view";
         const detailText=!current?"Checking components, nets, and footprints across the project.":current.review.pending?"Resolve the component matches above to complete this change list.":!changes.length?"No differences to apply.":query?"No change matches “"+query+"”.":"Switch filter chips above to inspect other categories.";
-        emptyBox.append(node("strong",headingText),node("p",detailText));
+        emptyBox.append(node("p",headingText,"ui-empty-title"),node("p",detailText));
       }
       // Warnings Validate found, explained; and the report after Execute.
       warnBox.replaceChildren();warnBox.hidden=executed||!warned?.length;

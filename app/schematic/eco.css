@@ -11,7 +11,7 @@
 .eco-dialog .eco-head h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold);line-height:var(--lh-tight)}
 .eco-sub {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .eco-head-tools {display:flex;align-items:center;gap:var(--s-4);flex:0 0 auto}
-.eco-gear {flex:none}
+.eco-gear {flex:none;display:inline-flex;align-items:center;gap:var(--s-6)}
 
 /* Compact control strip */
 .eco-controls {display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);border-bottom:1px solid var(--line);background:var(--soft);flex:0 0 auto}
@@ -33,8 +33,6 @@
 .eco-matches[hidden] {display:none}
 .eco-matches > summary {display:flex;align-items:center;gap:var(--s-8);padding:var(--s-8) var(--s-16);cursor:default;color:var(--ink);font-weight:var(--fw-medium);list-style:none}
 .eco-matches > summary::-webkit-details-marker {display:none}
-.eco-matches > summary::before {content:"▸";display:inline-block;font-size:var(--fs-11);line-height:1;color:var(--muted);transition:transform calc(var(--motion-fast) * var(--motion-move)) var(--ease-standard)}
-.eco-matches[open] > summary::before {transform:rotate(90deg)}
 .eco-matches > div {max-height:26vh;overflow:auto;border-top:1px solid var(--line);background:var(--field)}
 .eco-matches td {overflow-wrap:anywhere}
 .eco-matches select {max-width:200px}
@@ -55,8 +53,6 @@
 .eco-table input[type=checkbox] {margin:0;vertical-align:middle}
 .eco-group td {background:var(--soft);font-weight:var(--fw-semibold);padding-block:var(--s-6)}
 .eco-twisty {display:inline-flex;align-items:center;gap:var(--s-6);padding:0;min-height:0;font-weight:var(--fw-semibold);color:var(--ink)}
-.eco-twisty::before {content:"";display:inline-block;width:5px;height:5px;margin-bottom:1px;border:solid var(--muted);border-width:0 1.4px 1.4px 0;transform:rotate(45deg);transition:transform calc(var(--motion-fast) * var(--motion-move)) var(--ease-standard)}
-.eco-twisty[aria-expanded=false]::before {transform:rotate(-45deg)}
 .eco-count {font-weight:var(--fw-regular);color:var(--muted);margin-left:var(--s-8);font-variant-numeric:tabular-nums}
 .eco-group-help {display:block;margin-top:var(--s-2);margin-left:var(--s-16);font-weight:var(--fw-regular);color:var(--muted);font-size:var(--fs-11)}
 .eco-row {cursor:default}
