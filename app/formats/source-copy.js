@@ -26,10 +26,12 @@ globalThis.AtriumSourceCopy = (() => {
       equal(a.points[0],a.points[4],tolerance) && equal(b.points[0],b.points[4],tolerance);
     const sameRect=()=>[0,1,2,3].some(s=>[0,1,2,3].every(i=>equal(a.points[i],b.points[(i+s)%4],tolerance))||
       [0,1,2,3].every(i=>equal(a.points[i],b.points[(s-i+4)%4],tolerance)));
-    const keys=Object.keys(a).filter(k=>a[k]!==undefined), keysB=Object.keys(b).filter(k=>b[k]!==undefined);
+    const isArr=Array.isArray(a);
+    const keys=isArr?Object.keys(a):Object.keys(a).filter(k=>a[k]!==undefined);
+    const bCount=isArr?Object.keys(b).length:Object.keys(b).filter(k=>b[k]!==undefined).length;
     // An angle is periodic: a turned record is stored in [0, 360) whatever the editor's own spelling.
     const periodic=k=>typeof a[k]==="number" && typeof b[k]==="number" && (k==="angle" || a.kind==="arc" && (k==="start" || k==="end"));
-    return keys.length===keysB.length && keys.every(k=>Object.hasOwn(b,k) && b[k]!==undefined && (arcs && k==="points" || rect && k==="points" && sameRect() ||
+    return keys.length===bCount && keys.every(k=>Object.hasOwn(b,k) && (isArr || b[k]!==undefined) && (arcs && k==="points" || rect && k==="points" && sameRect() ||
       (periodic(k) ? Math.abs(((a[k]-b[k])%360+540)%360-180)<=Math.max(tolerance,1e-9) : equal(a[k],b[k],tolerance))));
   }
   function without(obj, omitted) {return Object.fromEntries(Object.entries(obj).filter(([key])=>!omitted.has(key)));}

@@ -329,6 +329,23 @@ function check(streams,real=false){
       assert.throws(()=>AtriumPCBPatch.plan(dmLinks,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]}),/padviacachelibrarylinkssection/);
       const pvLinks=new Map(streams);pvLinks.set('padviacachelibrarylinkssection/data',Buffer.alloc(10,0));pvLinks.set('padviacachelibrarylinkssection/header',count(1));
       assert.throws(()=>AtriumPCBPatch.plan(pvLinks,[],{beforeDoc:original,afterDoc:original,removals:[via]}),/padviacachelibrarylinkssection/);
+      const ufData=Buffer.concat([count(4),props('|DEADCOPPER=TRUE')]);
+      const dpData=props('|SELECTION=FALSE|LAYER=TOP|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|POSITIVENETNAME=USB_P|NEGATIVENETNAME=USB_N|NAME=USB|GATHERCONTROL=FALSE|UNIQUEID=DP1');
+      const dmMeta=new Map(dm);
+      dmMeta.set('unionfeatures/data',ufData);dmMeta.set('unionfeatures/header',count(1));
+      dmMeta.set('differentialpairs6/data',dpData);dmMeta.set('differentialpairs6/header',count(1));
+      const dmMove=AtriumPCBPatch.plan(dmMeta,[{before:u1,after:{...u1,x:u1.x+1}}],{beforeDoc:dDoc,afterDoc:dDoc});
+      assert.ok(dmMove.records.includes('components6/data#0'));
+      const dmDel=AtriumPCBPatch.plan(dmMeta,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]});
+      assert.equal(dmDel.replacements.has('unionfeatures/data'),false);
+      assert.equal(dmDel.replacements.has('differentialpairs6/data'),false);
+      assert.equal(dmDel.renamed.get('components6/data#1'),'components6/data#0');
+      const pvMeta=new Map(streams);
+      pvMeta.set('unionfeatures/data',ufData);pvMeta.set('unionfeatures/header',count(1));
+      pvMeta.set('differentialpairs6/data',dpData);pvMeta.set('differentialpairs6/header',count(1));
+      const pvDel=AtriumPCBPatch.plan(pvMeta,[],{beforeDoc:original,afterDoc:original,removals:[via],additions:[{...tracks[0],id:'meta-t',sourceRecord:undefined,points:[[1,1],[2,1]]}]});
+      assert.ok(pvDel.records.some(r=>r.startsWith('vias6/data#')));
+      assert.ok(pvDel.records.some(r=>r.startsWith('tracks6/data#')));
     }
   }
   return {tracks:tracks.length,vias:original.items.filter(i=>i.kind==='via').length,changed:plan.changes.length};

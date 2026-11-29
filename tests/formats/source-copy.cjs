@@ -501,6 +501,50 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     assert.ok(Math.abs(reopenedIso.items.find(i=>i.sourceRecord===via.sourceRecord).x-(origViaX+.254))<.00000131);
     assert.equal(reopenedIso.items.find(i=>i.sourceRecord===part.sourceRecord).angle||0,origAngle);
   }
+
+  // Explicit undefined keys (e.g. regionShape.sig = undefined) survive JSON/Format-2 round-trips without breaking library checks.
+  {
+    const pxBytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pairs-xsignals/PairsXSignals.PcbDoc"));
+    const px=imported("PairsXSignals.PcbDoc",pxBytes);
+    for(const shape of px.library.flatMap(d=>d.footprint?.shapes||[])){
+      if(shape.regionShape)assert.equal(Object.hasOwn(shape.regionShape,"sig"),false);
+    }
+    const jsonRound=JSON.parse(JSON.stringify(px));
+    assert.deepEqual(AtriumSourceCopy.prepare(jsonRound.documents[0],jsonRound.library,pxBytes).records,[]);
+    const withOwnUndef=JSON.parse(JSON.stringify(pristine));
+    const shape=withOwnUndef.library.find(d=>d.footprint?.shapes?.length).footprint.shapes[0];
+    shape.sig=undefined;
+    assert.deepEqual(AtriumSourceCopy.prepare(withOwnUndef.documents[0],withOwnUndef.library,bytes).records,[]);
+    if(shape.regionShape){
+      shape.regionShape.sig=undefined;
+      assert.deepEqual(AtriumSourceCopy.prepare(withOwnUndef.documents[0],withOwnUndef.library,bytes).records,[]);
+    }
+  }
+
+  // UnionFeatures and DifferentialPairs6 contain union-level / net-name metadata only, so footprint move/flip/delete and via edits stay lossless.
+  {
+    const cfb=CFB.read(bytes,{type:"buffer"});
+    const cCount=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n,0);return b;};
+    const cProp=s=>{const t=Buffer.from(s+"\0","latin1");return Buffer.concat([cCount(t.length),t]);};
+    const setCfb=(p,b)=>{const e=CFB.find(cfb,"/"+p);if(e){e.content=b;e.size=b.length;}else CFB.utils.cfb_add(cfb,p,b);};
+    setCfb("UnionFeatures/Header",cCount(1));
+    setCfb("UnionFeatures/Data",Buffer.concat([cCount(4),cProp("|DEADCOPPER=TRUE")]));
+    setCfb("DifferentialPairs6/Header",cCount(1));
+    setCfb("DifferentialPairs6/Data",cProp("|SELECTION=FALSE|LAYER=TOP|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|POSITIVENETNAME=USB_P|NEGATIVENETNAME=USB_N|NAME=USB|GATHERCONTROL=FALSE|UNIQUEID=DP1"));
+    const metaBytes=Buffer.from(CFB.write(cfb,{type:"buffer"}));
+    const mp=imported(name,metaBytes);
+    const mv=clone(mp),mvU1=mv.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");mvU1.x+=1.27;
+    assert.ok(prepare(persisted(mv),metaBytes).records.includes(mvU1.sourceRecord));
+    const fl=clone(mp),flDefs=new Map(fl.library.map(d=>[d.id,d])),flU1=fl.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
+    AtriumPCBEdit.applyFlip(fl.documents[0],fl,AtriumPCBEdit.flipPlan(fl.documents[0],flDefs,[flU1.id]),flDefs);
+    assert.equal(imported(name,prepare(persisted(fl),metaBytes).bytes).documents[0].items.find(i=>i.sourceRecord===flU1.sourceRecord).layer,"Bottom");
+    const dl=clone(mp),dlU1=dl.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
+    dl.documents[0].items.splice(dl.documents[0].items.indexOf(dlU1),1);
+    assert.equal(imported(name,prepare(persisted(dl),metaBytes).bytes).documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1"),undefined);
+    const rv=clone(mp),vIdx=rv.documents[0].items.findIndex(i=>i.kind==="via"&&!i.locked);
+    rv.documents[0].items.splice(vIdx,1);
+    assert.ok(prepare(persisted(rv),metaBytes).records.some(r=>r.startsWith("vias6/data#")));
+  }
 }
 
 let external=0,linkedBoards=0;

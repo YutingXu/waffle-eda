@@ -605,7 +605,9 @@ globalThis.AtriumPCB = (() => {
     const item=regionItem("region","Multi",g);
     const path=globalThis.AtriumBoardShapeSources?.cutInContours(outer,g.rings.slice(1).map(linesOf))||linesOf(item.points),ring=S?S.orient(path,false):path,index=shape.cutouts.length;
     shape.cutouts.push(ring);
-    (shape.cutoutRegions||={})[index]={...item.regionShape,sig:S?.signature(S.flattenContour(ring))};
+    const cutout={...item.regionShape};
+    if(S)cutout.sig=S.signature(S.flattenContour(ring));else delete cutout.sig;
+    (shape.cutoutRegions||={})[index]=cutout;
   }
   function asciiRegion(p){
     const holes=Number(p.HOLECOUNT||0),native=p.MAINCONTOURVERTEXCOUNT!=null;
@@ -1303,7 +1305,8 @@ globalThis.AtriumPCB = (() => {
       if(regionShape){
         const tr=q=>local(q,item),S=globalThis.AtriumBoardShape;
         const map=c=>S?S.placeContour(c,tr,-item.angle):c.map(s=>s.kind==="line"?{kind:"line",a:tr(s.a),b:tr(s.b)}:{...s,c:tr(s.c),start:s.start+item.angle,end:s.end+item.angle});
-        regionShape={version:1,contour:map(regionShape.contour),cutouts:regionShape.cutouts.map(map),sig:globalThis.AtriumBoardShape?.signature(points)};
+        const sig=S?.signature(points);
+        regionShape={version:1,contour:map(regionShape.contour),cutouts:regionShape.cutouts.map(map),...(sig!==undefined?{sig}:{})};
       }
       fp.shapes.push({kind:"path",points,style:obj.layer==="Silk"?"silk":"body",
         width:obj.width,layer:obj.layer,closed:!!obj.closed,fill:!!obj.fill,net:obj.net,...(obj.arc?{arc:A.transformArc(obj.arc,p=>local(p,item),-item.angle)}:{}),...(obj.cutout?{cutout:true}:{}),...(obj.keepoutRestrictions!=null?{keepoutRestrictions:obj.keepoutRestrictions}:{}),...(regionShape?{regionShape}:{}),...(obj.keepout?{keepout:true}:{}),
