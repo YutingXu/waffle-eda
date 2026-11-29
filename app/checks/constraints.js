@@ -843,10 +843,8 @@ globalThis.AtriumConstraints = (() => {
       const g = e.target.closest(".ui-sheet-resize"); if (!g) return;
       e.preventDefault(); e.stopPropagation();
       const c = cols.find(x => x.key === g.dataset.key), x0 = e.clientX, w0 = widthOf(c), colEl = colgroup.children[cols.indexOf(c)];
-      g.setPointerCapture?.(e.pointerId);
-      const move = ev => { per(state.tab).widths[c.key] = Math.max(40, Math.min(600, Math.round(w0 + ev.clientX - x0))); colEl.style.width = widthOf(c) + "px"; table.style.width = cols.reduce((n, x) => n + widthOf(x), 0) + "px"; };
-      const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); remember(); };
-      g.addEventListener("pointermove", move); g.addEventListener("pointerup", up);
+      globalThis.AtriumPointerDrag.follow(g, e, {move: ev => { per(state.tab).widths[c.key] = Math.max(40, Math.min(600, Math.round(w0 + ev.clientX - x0))); colEl.style.width = widthOf(c) + "px"; table.style.width = cols.reduce((n, x) => n + widthOf(x), 0) + "px"; },
+        end: remember});
     };
     let dragKey = null;
     const dropOf = e => e.target.closest?.("th[data-key], .cm-colitem[data-key]");
@@ -1179,10 +1177,7 @@ globalThis.AtriumConstraints = (() => {
     // -------- resizing the docked panel
     grip.onpointerdown = e => {
       e.preventDefault(); const y0 = e.clientY, h0 = d.getBoundingClientRect().height;
-      grip.setPointerCapture?.(e.pointerId);
-      const move = ev => { d.style.height = Math.max(200, Math.min(innerHeight - 60, h0 - (ev.clientY - y0))) + "px"; grid.refresh(); };
-      const up = () => { grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); };
-      grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up);
+      globalThis.AtriumPointerDrag.follow(grip, e, {move: ev => { d.style.height = Math.max(200, Math.min(innerHeight - 60, h0 - (ev.clientY - y0))) + "px"; grid.refresh(); }});
     };
     d.addEventListener("keydown", e => { if (e.key === "Escape" && !editor) { e.preventDefault(); d.close(); } });
     // -------- live updates: edits, undo, other tools

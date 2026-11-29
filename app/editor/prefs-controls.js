@@ -36,7 +36,7 @@ globalThis.AtriumPrefsControls = (() => {
   async function chooseHeld(held) {
     const boxes = held.map(([key, label]) => {
       const row = doc.createElement("label"), box = doc.createElement("input"), caption = doc.createElement("span");
-      row.className = "prf-row prf-check";
+      row.className = "ui-checkbox-row";
       box.className = "ui-checkbox";
       box.type = "checkbox";
       caption.textContent = label + " (" + key + ")";
@@ -122,7 +122,7 @@ globalThis.AtriumPrefsControls = (() => {
       const control = input.parentElement, unit = control.querySelector(".prf-unit");
       const label = (input.labels?.[0] || control.closest(".prf-row")?.querySelector("label"))?.textContent.trim() || input.getAttribute("aria-label");
       const box = doc.createElement("span"), value = doc.createElement("span");
-      box.className = "prf-stepper"; value.className = "prf-step-value";
+      box.className = "ui-stepper prf-stepper"; value.className = "ui-stepper-value prf-step-value";
       if (input.placeholder && input.dataset.defaultValue) {
         input.title = input.placeholder;
         input.placeholder = input.dataset.defaultValue;
@@ -144,18 +144,21 @@ globalThis.AtriumPrefsControls = (() => {
         value.append(unit);
       }
       box.append(value);
-      for (const [direction, text, action] of [[-1,"−","Decrease"], [1,"+","Increase"]]) {
-        box.append(AtriumUI.nativeButton(text, () => stepNumber(input, direction), "prf-step-button ui-stepper-button", null, {
-          variant:"quiet", ariaLabel:label ? action + " " + label : action
-        }));
+      for (const [direction, iconName, action] of [[-1, "minus", "Decrease"], [1, "plus", "Increase"]]) {
+        const step = AtriumUI.nativeButton(null, () => stepNumber(input, direction), "prf-step-button ui-stepper-button", null, {
+          variant:"quiet", ariaLabel:label ? action + " " + label : action, disabled:input.disabled || input.readOnly
+        });
+        step.append(AtriumNavCommon.icon(iconName));
+        box.append(step);
       }
       input.addEventListener("keydown", event => {
-        if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+        if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || input.disabled || input.readOnly) return;
         if (event.key === "Enter") { input.dispatchEvent(new Event("change", {bubbles:true})); return; }
         const direction = {"+":1, "-":-1, ArrowUp:1, ArrowDown:-1}[event.key];
         const operator = event.key === "+" || event.key === "-";
+        const allowsNegative = input.min === "" || Number(input.min) < 0;
         if (!direction || operator && globalThis.AtriumNumericFields?.draft(input) ||
-            event.key === "-" && !input.value && Number(input.min) < 0) return;
+            event.key === "-" && allowsNegative) return;
         event.preventDefault(); stepNumber(input, direction);
       });
       control.prepend(box);
@@ -178,7 +181,6 @@ globalThis.AtriumPrefsControls = (() => {
       if (!event.isPrimary || event.pointerType === "touch" || event.button !== 0 || event.target.closest("button")) return;
       event.preventDefault();
       const {left,top,width,height} = dialog.getBoundingClientRect(), x = event.clientX, y = event.clientY, id = event.pointerId;
-      handle.setPointerCapture(id);
       const move = event => {
         if (event.pointerId !== id) return;
         const constrain = (value, space) => Math.round(Math.max(8, Math.min(space - 8, value)));
@@ -187,8 +189,7 @@ globalThis.AtriumPrefsControls = (() => {
         const safeTop = Math.max(8, (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0) + 8);
         dialog.style.setProperty("--prf-window-y", Math.max(safeTop, constrain(top + event.clientY - y, innerHeight - height)) + "px");
       };
-      handle.addEventListener("pointermove", move);
-      handle.addEventListener("lostpointercapture", () => handle.removeEventListener("pointermove", move), {once:true});
+      globalThis.AtriumPointerDrag.follow(handle, event, {move});
     });
     globalThis.addEventListener("resize", center);
   }

@@ -175,6 +175,7 @@ globalThis.AtriumLasso = (() => {
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove, true);
     window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", () => { if (session?.down) { session.down = null; session.dragging = false; refresh(); } }, true);
     window.addEventListener("dblclick", e => { if (session && e.target === activePane()?.canvas) { e.preventDefault(); e.stopPropagation(); close(); } }, true);
     window.addEventListener("contextmenu", e => { if (session) { e.preventDefault(); e.stopPropagation(); stop(false); } }, true);
     window.addEventListener("keydown", onKey, true);
