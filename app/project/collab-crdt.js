@@ -1158,6 +1158,8 @@ globalThis.AtriumCollabCRDT = (() => {
     // keysForOrder gives the run between its two unchanged neighbours, then the field diffs in
     // list order. check() confirms after applying that the replica holds each touched item as the
     // editor does, in order (otherwise the next commit compares the whole project).
+    /** @typedef {any[] & {check?: () => boolean}} ScopedOps */
+    /** @returns {ScopedOps} */
     function diffStructure(structure, inPlace) {
       const perDoc = new Map(), checks = [];
       const group = doc => { if (!perDoc.has(doc)) perDoc.set(doc, {rems: [], places: [], jobs: []}); return perDoc.get(doc); };
@@ -1342,9 +1344,9 @@ globalThis.AtriumCollabCRDT = (() => {
     // verify: the last commit could not confirm that the replica holds the editor's project, so
     // the next one compares the whole project (diff) before relying on a journal range again.
     let verify = false;
-    /** @param {any} next @param {{recordUndo?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => boolean | Set<string>}} [options] */
+    /** @param {any} next @param {{recordUndo?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => boolean | Set<string>, full?: boolean}} [options] */
     function commit(next, {recordUndo = true, updates, structure, reconcile, full = false} = {}) {
-      const tableOps = full || structure?.length ? null : diffTableEdit(next, updates), scoped = full ? null : tableOps ?? diffUpdates(next, updates, structure);
+      const tableOps = full || structure?.length ? null : diffTableEdit(next, updates), /** @type {ScopedOps} */ scoped = full ? null : tableOps ?? diffUpdates(next, updates, structure);
       let ops = scoped && !verify ? scoped : diff(next), shape = ops === scoped && scoped.check ? scoped : null;
       // A precise rollback can reject whole items and their children.
       // Looking at the live editor again could capture a later, unfinished drag.
