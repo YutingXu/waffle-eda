@@ -1466,7 +1466,8 @@ globalThis.AtriumAutorouter = (() => {
         const c = parent ? At.world([i.x, i.y], parent) : [i.x, i.y];
         for (const key of copper()) {
           const p = VS.padOn(i, key, doc, defs);
-          if (p.diameter > 0) fn({shape: padShape({...i, w: p.diameter, h: p.diameter, shape: p.shape}, parent), layers: [key], net, kind: "via", id, item: i, ...(parent && {parent, slot})});
+          const shape = p.diameter > 0 && padShape({...i, w: p.diameter, h: p.diameter, shape: p.shape}, parent);
+          if (shape) fn({shape, layers: [key], net, kind: "via", id, item: i, ...(parent && {parent, slot})});
         }
         if (i.backdrill) {
           for (const op of VS.drillSpans(i, doc, defs)) {

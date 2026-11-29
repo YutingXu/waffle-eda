@@ -284,5 +284,24 @@ for(const mode of ["polyline","primitives"])for(const units of ["mm","in"]){
   assert.ok(badHdr.warnings.some(w => /\$MEASUREMENT/.test(w)));
   assert.ok(badHdr.warnings.some(w => /layer color/.test(w)));
 }
+// Mirrored footprint slotted pad with slotAngle exports at the mirrored center and angle.
+{
+  const slotFp = {id:"fp-mslot", name:"MirSlot", prefix:"J", footprint:{pads:[{number:"1", x:2, y:1, w:3, h:1.4, drill:.8, slotLength:2.4, slotAngle:30, shape:"rect", layer:"Multi"}], shapes:[]}};
+  const prj = A.project("MirDXF", [slotFp]);
+  const doc = prj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const inst = A.instantiate(prj, slotFp, [15, 10], 0);
+  inst.mirror = true;
+  doc.items.push(inst);
+  const kept = [], dx = X.exportBoard(doc, new Map(prj.library.map(d => [d.id, d])), {holes:true, sourceEntity:(k, id, st) => kept.push([k, id, st])});
+  assert.ok(kept.some(([k, , st]) => k === "Hole" && st === "kept"), "mirrored footprint slot reported kept");
+  const parsed = X.read(dx.text), segs = X.segments(parsed, {layers:["HOLES"]});
+  assert.equal(segs.filter(x => x.seg.kind === "line").length, 2, "mirrored footprint slot exports two straight sides");
+  const slotShape = S.fromSegments(segs, {source:"dxf"}).shape, box = S.bounds(slotShape);
+  const expCenter = A.world([2, 1], inst);
+  assert.ok(Math.abs((box[0] + box[2]) / 2 - expCenter[0]) < .05 && Math.abs((box[1] + box[3]) / 2 - expCenter[1]) < .05, "mirrored slot center matches A.world");
+  const ln = segs.find(x => x.seg.kind === "line").seg, ang = Math.abs(Math.atan2(ln.b[1] - ln.a[1], ln.b[0] - ln.a[0]) * 180 / Math.PI);
+  assert.ok(Math.abs((ang > 90 ? 180 - ang : ang) - 30) < .1, "mirrored slot keeps 30 deg tilt");
+}
 
 console.log("dxf tests passed");

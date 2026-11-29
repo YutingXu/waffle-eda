@@ -916,7 +916,7 @@ globalThis.AtriumAltiumExport = (() => {
         ["BODYPROJECTION", side === "Bottom" ? 1 : 0], ["IDENTIFIER", (b.identifier || "").split("").map(c => c.charCodeAt(0)).join(",")],
         ["STANDOFFHEIGHT", mil(b.minZ)], ["OVERALLHEIGHT", mil(b.maxZ)],
         ["BODYCOLOR3D", b.color], ["BODYOPACITY3D", b.opacity], ...XY("MODEL.2D.X", "MODEL.2D.Y", world(b.at)),
-        ["MODEL.2D.ROTATION", n4((mirror ? -sign : sign) * b.angle - (i?.angle || 0))], ["MODEL.3D.DZ", mil(b.dz)],
+        ["MODEL.2D.ROTATION", n4((mirror && b.type !== "step" ? -sign : sign) * b.angle - (i?.angle || 0))], ["MODEL.3D.DZ", mil(b.dz)],
         ...["ROTX", "ROTY", "ROTZ"].map((k, n) => ["MODEL.3D." + k, b.rotation[n]])];
       if (b.type === "extruded") fields.push(["MODEL.EXTRUDED.MINZ", mil(b.minZ)], ["MODEL.EXTRUDED.MAXZ", mil(b.maxZ)]);
       if (b.type === "step") {

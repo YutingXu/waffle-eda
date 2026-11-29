@@ -118,5 +118,13 @@ const DATE = "2026-11-19T12:00:00Z";
   assert.ok(Math.abs(s1.slotLength - 6.0) < 1e-3);
   assert.ok(Math.abs(Atrium.drillCore(s1, [s1.x, s1.y], s1.angle)[0][0] - 10) < 1e-3);
   assert.ok(Math.abs(sNew.slotLength - 5.0) < 1e-3);
+
+  // Inward-bulging pinch loops and mixed-sign crescents are not promoted to slotted holes.
+  const crescentEmn = w2.emn.text
+    .replace(/^2 .*$/gm, "")
+    .replace(".END_BOARD_OUTLINE",
+      "4 38 -19.5 0\n4 42 -19.5 0\n4 42 -20.5 180\n4 38 -20.5 0\n4 38 -19.5 -180\n.END_BOARD_OUTLINE");
+  const cRead = F.read(crescentEmn, w2.emp.text);
+  assert.equal((cRead.board.slotCutouts || []).length, 0, "crescent cutout is not treated as a slotted hole");
 }
 console.log("SHIM-OK");

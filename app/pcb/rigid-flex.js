@@ -427,7 +427,7 @@ globalThis.AtriumRigidFlex = (() => {
       const r = first("flexVias", h);
       if (!r) continue;
       const bdOp = h.item?.backdrill && VS?.drillSpans?.(h.item, doc, defs)?.find(op => op.role === "backdrill");
-      const holeR = Math.max(h.radius || 0, bdOp ? bdOp.drill / 2 : (h.item?.backdrill?.diameter || 0) / 2);
+      const holeR = Math.max(h.radius || 0, VS ? (bdOp ? bdOp.drill / 2 : 0) : (h.item?.backdrill?.diameter || 0) / 2);
       // The land (hole plus annular ring) or back-drill bore reaching into flex counts, not only the centre.
       const rad = Math.max(holeR, (h.radius || 0) + (h.ring > 0 ? h.ring : 0)), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => inBox(h.at, f.box, rad) && circleIn(h.at, rad, f.points));
       if (g?.flex && !r.allowInFlex) {flag(r, {id:h.id, title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at}); continue;}

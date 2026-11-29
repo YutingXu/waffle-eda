@@ -368,6 +368,15 @@ test("holes (round and slotted) act as voids rather than solid copper in creepag
   const D3 = project([fill, {id: "in3", kind: "pad", number: "2", x: 20, y: 20, w: 1, h: 1, shape: "round", layer: "Top", net: "GND"}]);
   const [h3] = hints(D3);
   assert.ok(h3 && Math.abs(h3.value - 1.5) < 1e-6, "cutout graphic measures 1.5 mm to cutout edge");
+  // Oblong pad with round drill and large-radius roundrect pad submerged inside solid graphic both detect 0 mm short.
+  const solid = {id: "fg-sub", kind: "graphic", layer: "Top", fill: true, closed: true, net: "+400V",
+    points: [[0, 0], [50, 0], [50, 40], [0, 40]]};
+  const D4 = project([solid,
+    {id: "ob-sub", kind: "pad", number: "1", x: 15, y: 20, w: 10, h: 6, shape: "oval", layer: "Multi", drill: 4, net: "GND"},
+    {id: "rr-sub", kind: "pad", number: "2", x: 35, y: 20, w: 6, h: 6, shape: "roundrect", roundrectRadiusRatio: .45, layer: "Multi", drill: 4, net: "GND"}
+  ]);
+  const h4 = hints(D4);
+  assert.ok(h4.length >= 1 && h4.every(h => h.value === 0), "submerged oval and roundrect pads report 0 mm creepage short");
 });
 
 console.log("creepage: " + passed + " tests passed");

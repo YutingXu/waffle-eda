@@ -389,12 +389,21 @@ globalThis.AtriumCreepage = (() => {
       const ax = p.boreAxis || [p.at], f = project(pt, ax[0], ax.at(-1));
       return {f, d: Math.hypot(pt[0] - f[0], pt[1] - f[1])};
     };
+    const boreNormal = p => {
+      const ax = p.boreAxis || [p.at], dx = ax.at(-1)[0] - ax[0][0], dy = ax.at(-1)[1] - ax[0][1], l = Math.hypot(dx, dy);
+      return l > 1e-9 ? [-dy / l, dx / l] : [1, 0];
+    };
     const copperPoint = p => {
       if (!p.bore) return p.core[0];
-      if (p.core.length > 2) return p.core.reduce((m, q) => boreDist(p, q).d > boreDist(p, m).d ? q : m, p.core[0]);
-      const ax = p.boreAxis || [p.at], u = ax[0], v = ax.at(-1), dx = v[0] - u[0], dy = v[1] - u[1], l = Math.hypot(dx, dy);
-      const n = l > 1e-9 ? [-dy / l, dx / l] : [1, 0], r = (p.bore + p.radius) / 2;
-      return [p.core[0][0] + n[0] * r, p.core[0][1] + n[1] * r];
+      let far = p.core[0], bd = boreDist(p, far);
+      for (let i = 1; i < p.core.length; i++) {
+        const cur = boreDist(p, p.core[i]);
+        if (cur.d > bd.d) { far = p.core[i]; bd = cur; }
+      }
+      if (bd.d >= p.bore) return far;
+      const n = bd.d > 1e-9 ? [(far[0] - bd.f[0]) / bd.d, (far[1] - bd.f[1]) / bd.d] : boreNormal(p);
+      const r = (p.bore + bd.d + p.radius) / 2;
+      return [bd.f[0] + n[0] * r, bd.f[1] + n[1] * r];
     };
     const segTo = (edges, rad, box, rg, boreOwner) => rg.grid.query(box, (r, i) => {
       const ring = rg.rings[r], n = ring.length >> 1, j = (i + 1) % n, u = [ring[2 * i], ring[2 * i + 1]], v = [ring[2 * j], ring[2 * j + 1]];
@@ -403,7 +412,7 @@ globalThis.AtriumCreepage = (() => {
         if (du.d < boreOwner.bore && dv.d < boreOwner.bore) {
           const far = du.d >= dv.d ? {pt: u, ...du} : {pt: v, ...dv}, d = Math.max(0, boreOwner.bore - far.d);
           if (d < best.d) {
-            const dir = far.d > 1e-9 ? [(far.pt[0] - far.f[0]) / far.d, (far.pt[1] - far.f[1]) / far.d] : [1, 0];
+            const dir = far.d > 1e-9 ? [(far.pt[0] - far.f[0]) / far.d, (far.pt[1] - far.f[1]) / far.d] : boreNormal(boreOwner);
             best = {d, pa: [far.f[0] + boreOwner.bore * dir[0], far.f[1] + boreOwner.bore * dir[1]], pb: far.pt};
           }
           return;

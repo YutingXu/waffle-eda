@@ -156,7 +156,12 @@ globalThis.AtriumIDF = (() => {
           const c0 = [(s0.a[0] + s0.b[0]) / 2, (s0.a[1] + s0.b[1]) / 2], c1 = [(s1.a[0] + s1.b[0]) / 2, (s1.a[1] + s1.b[1]) / 2];
           const len = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]);
           const e0 = Math.hypot(l0.b[0] - l0.a[0], l0.b[1] - l0.a[1]), e1 = Math.hypot(l1.b[0] - l1.a[0], l1.b[1] - l1.a[1]);
-          if (Math.abs(d0 - d1) <= 1e-3 && d0 > 1e-4 && len > 1e-4 && Math.abs(e0 - len) <= 1e-3 && Math.abs(e1 - len) <= 1e-3) {
+          const outward = (s, other) => {
+            const c = s === s0 ? c0 : c1;
+            const mx = Math.sign(s.ang) * (s.b[1] - s.a[1]), my = -Math.sign(s.ang) * (s.b[0] - s.a[0]);
+            return (c[0] - other[0]) * mx + (c[1] - other[1]) * my > 0;
+          };
+          if (Math.abs(d0 - d1) <= 1e-3 && d0 > 1e-4 && len > 1e-4 && Math.abs(e0 - len) <= 1e-3 && Math.abs(e1 - len) <= 1e-3 && outward(s0, c1) && outward(s1, c0)) {
             const dot = (c1[0] - c0[0]) * (s0.b[0] - s0.a[0]) + (c1[1] - c0[1]) * (s0.b[1] - s0.a[1]);
             if (Math.abs(dot) <= 1e-3 * len * d0) slot = {c0, c1, d: (d0 + d1) / 2};
           }

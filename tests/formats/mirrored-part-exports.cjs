@@ -273,9 +273,12 @@ for (const angle of [0, 30, 90]) {
     nearPoint(c, g.c, 2e-4);
     const middle = sa + turn(ea - sa) / 2, sweep = g.ccw ? turn(g.end - g.start) : -turn(g.start - g.end);
     nearPoint(A.arcPoint({c, r}, middle), A.arcPoint(g, g.start + sweep / 2), 2e-4);
-    // A STEP body drawn as its envelope (3D collision checks) is the reflected outline.
+    // A STEP body keeps un-negated MODEL.2D.ROTATION on mirrored parts (matching step-export.js).
     fp.bodies3d = [{...body, type: "step", contour: undefined}];
     fp.bodyModels = [{id: "m1", file: "m1.step"}];
+    const stepOut = AtriumAltiumExport.exportBoard(project, doc), stepRec = records(stepOut.content, "ComponentBody")[0];
+    sameAngle(val(stepRec["MODEL.2D.ROTATION"]), body.angle - angle);
+    // A STEP body drawn as its envelope (3D collision checks) is the reflected outline.
     const part = AtriumSTEP.model(project, doc.id, {bodyEnvelopes: true, models: false}).parts.find(p => p.id === "p1" && p.source === "envelope"), m = part.matrix;
     const corners = part.body.loops[0].flatMap(e => [e.a, e.b]).map(([x, y]) => [m[0] * x + m[4] * y + m[12], -(m[1] * x + m[5] * y + m[13])]);
     A.bounds(corners).forEach((v, n) => near(v, A.bounds(regionPoints.map(p => A.world(p, item)))[n], 1e-3));

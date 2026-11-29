@@ -1058,7 +1058,7 @@ globalThis.AtriumRules = (() => {
     }
     const extent=distance+other.radius,d=owner.bore-extent;
     if(d<=0)return null;
-    const c=foot, direction=distance>EPS?[ (far[0]-c[0])/distance, (far[1]-c[1])/distance ]:[1,0];
+    const c=foot, l=Math.hypot(b[0]-a[0],b[1]-a[1]), direction=distance>EPS?[ (far[0]-c[0])/distance, (far[1]-c[1])/distance ]:l>EPS?[ -(b[1]-a[1])/l, (b[0]-a[0])/l ]:[1,0];
     const offset=(owner.bore+extent)/2;
     return {d,at:[c[0]+offset*direction[0],c[1]+offset*direction[1]],
       pa:[c[0]+owner.bore*direction[0],c[1]+owner.bore*direction[1]],

@@ -347,6 +347,17 @@ test("pour gaps treat drill holes as voids rather than solid copper", () => {
   // 0.8 mm rule fails against round bore with actual ~0.586 mm (not 0!).
   const v = P.verify(d, new Map(), rules(.8)).violations.find(x => x.otherId === "big");
   assert.ok(v && Math.abs(v.actual - (2 - Math.SQRT2)) < .01, "round bore gap ~0.586, got " + v?.actual);
+
+  // Submerged obround pad with round drill and large-radius roundrect pad still report 0 mm shorts inside a solid pour.
+  const dSub = board();
+  dSub.items.push(
+    {id: "ob-round", kind: "pad", number: "1", net: "SIG", x: 15, y: 15, w: 10, h: 6, shape: "oval", layer: "Multi", drill: 4},
+    {id: "rr-large", kind: "pad", number: "2", net: "SIG", x: 35, y: 15, w: 6, h: 6, shape: "roundrect", roundrectRadiusRatio: .45, layer: "Multi", drill: 4}
+  );
+  dSub.pcbDrawing = {pours: [encodeIsland("Top", "GND", [[2, 2], [48, 2], [48, 28], [2, 28]])]};
+  const subs = P.verify(dSub, new Map(), rules(.2)).violations.filter(x => x.otherId === "ob-round" || x.otherId === "rr-large");
+  assert.equal(subs.length, 2);
+  assert.ok(subs.every(x => x.actual === 0), "submerged oval and large-radius roundrect report 0 mm shorts");
 });
 
 console.log(passed + " pour clearance tests passed");

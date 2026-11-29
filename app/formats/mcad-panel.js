@@ -271,8 +271,8 @@ globalThis.AtriumMCADPanel = (() => {
   function locate(x) {
     const a = x.after || x.before;
     if (!a) return;
-    const pts = a.outline || a.points || [[a.x - (a.d || 2), a.y - (a.d || 2)], [a.x + (a.d || 2), a.y + (a.d || 2)]];
-    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), m = 2;
+    const pts = a.outline || a.points || (a.slot ? a.slot : [[a.x - (a.d || 2), a.y - (a.d || 2)], [a.x + (a.d || 2), a.y + (a.d || 2)]]);
+    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), m = a.slot ? (a.d || 0) / 2 + 2 : 2;
     host.zoomTo?.([Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m]);
     if (x.key && x.kind === "place") host.select?.([x.key]);
   }

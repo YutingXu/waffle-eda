@@ -546,7 +546,7 @@ globalThis.AtriumLibrary = (() => {
     }
     for (const item of doc.items) if (!before.has(item)) stubs++;
     for (const k of stationary) {
-      const from = o.froms?.get(k), to = moved.get(k);
+      const from = origin(k), to = moved.get(k);
       if (!from || !to || A.same(from, to)) continue;
       doc.items.push({id: A.id(), kind: "wire", points: A.pathBetween(from, to)});
       stubs++;

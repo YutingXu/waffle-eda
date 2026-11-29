@@ -106,12 +106,21 @@ globalThis.AtriumDRCPours = (() => {
       const ax = p.boreAxis || [p.at], f0 = project(pt, ax[0], ax.at(-1));
       return {f: f0, d: Math.hypot(pt[0] - f0[0], pt[1] - f0[1])};
     };
+    const boreNormal = p => {
+      const ax = p.boreAxis || [p.at], dx = ax.at(-1)[0] - ax[0][0], dy = ax.at(-1)[1] - ax[0][1], l = Math.hypot(dx, dy);
+      return l > 1e-9 ? [-dy / l, dx / l] : [1, 0];
+    };
     const copperPoint = p => {
       if (!p.bore) return p.core[0];
-      if (p.core.length > 2) return p.core.reduce((m, q) => boreDist(p, q).d > boreDist(p, m).d ? q : m, p.core[0]);
-      const ax = p.boreAxis || [p.at], u = ax[0], v = ax.at(-1), dx = v[0] - u[0], dy = v[1] - u[1], l = Math.hypot(dx, dy);
-      const n = l > 1e-9 ? [-dy / l, dx / l] : [1, 0], r = (p.bore + p.radius) / 2;
-      return [p.core[0][0] + n[0] * r, p.core[0][1] + n[1] * r];
+      let far = p.core[0], bd = boreDist(p, far);
+      for (let i = 1; i < p.core.length; i++) {
+        const cur = boreDist(p, p.core[i]);
+        if (cur.d > bd.d) { far = p.core[i]; bd = cur; }
+      }
+      if (bd.d >= p.bore) return far;
+      const n = bd.d > 1e-9 ? [(far[0] - bd.f[0]) / bd.d, (far[1] - bd.f[1]) / bd.d] : boreNormal(p);
+      const r = (p.bore + bd.d + p.radius) / 2;
+      return [bd.f[0] + n[0] * r, bd.f[1] + n[1] * r];
     };
     if (f.regions && rings.length) {
       const inRing = G.AtriumGeometry.inRing, q = [rings[0][0], rings[0][1]];
@@ -135,7 +144,7 @@ globalThis.AtriumDRCPours = (() => {
           if (da.d < p.bore && db.d < p.bore) {
             const far = da.d >= db.d ? {pt: a, ...da} : {pt: b, ...db}, d = Math.max(0, p.bore - far.d);
             if (d < best.d) {
-              const dir = far.d > 1e-9 ? [(far.pt[0] - far.f[0]) / far.d, (far.pt[1] - far.f[1]) / far.d] : [1, 0];
+              const dir = far.d > 1e-9 ? [(far.pt[0] - far.f[0]) / far.d, (far.pt[1] - far.f[1]) / far.d] : boreNormal(p);
               const off = (p.bore + far.d) / 2;
               best = {d, at: [far.f[0] + off * dir[0], far.f[1] + off * dir[1]]};
             }

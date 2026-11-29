@@ -261,10 +261,11 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   };
   const oldOption = globalThis.Option;
   globalThis.Option = function (text, value) { return {text, value}; };
-  const panel = mkEl("div");
+  const panel = mkEl("div"), edits = [];
   try {
     AtriumSchObjectInspector.inspector(panel, t.symbol,
-      {project: () => ({documents: [t.sch]}), doc: () => t.sch, defs: () => t.defs, unit: () => "mm", info() {}, edit: fn => fn()},
+      {project: () => ({documents: [t.sch]}), doc: () => t.sch, defs: () => t.defs, unit: () => "mm", info() {},
+        edit: (fn, _label, touched) => { fn(); edits.push(typeof touched === "function" ? touched() : touched); }},
       {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
         field: () => mkEl("input"), descend() {}, grid: 2.54});
   } finally { globalThis.Option = oldOption; }
@@ -274,6 +275,7 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   sideSel.value = "right"; sideSel.onchange();
   assert.ok(t.onEntry(), "changing Entry side moves attached wire to the new entry point");
   assert.equal(t.net(), "EN_PARENT", "changing Entry side preserves the hierarchical net");
+  assert.ok(edits[0]?.includes(t.symbol) && edits[0]?.includes(t.wire), "Entry side edit reports moved wires in touched items");
 }
 // Sync matches Repeat(SIG) entries to the child's SIG port and keeps channels apart.
 {

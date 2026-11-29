@@ -331,10 +331,9 @@ globalThis.AtriumTranslatorManufacturing = (() => {
       const indices = new WeakMap();
       for (const def of project.library) (def.footprint?.pads || []).forEach((pad, index) => indices.set(pad, index + 1));
       o.mechanicalHole = (pad, owner, included) => {
-        const slot = pad.slotLength > pad.drill;
-        sink.add("Drilled hole", !included ? "dropped" : slot ? "approximated" : "kept",
+        sink.add("Drilled hole", !included ? "dropped" : "kept",
           ref(doc.name, owner ? owner.id + "/pad/" + indices.get(pad) : pad.id),
-          !included ? "The selected exchange options exclude this pin or via hole." : slot ? "The exchange carries the round drill diameter of the slot." : undefined);
+          !included ? "The selected exchange options exclude this pin or via hole." : undefined);
       };
     }
     const result = id === "idf" ? G.AtriumIDF.write(project, doc, o) : G.AtriumIDX[mode](project, doc, o);
