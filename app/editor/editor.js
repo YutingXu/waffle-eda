@@ -1448,7 +1448,22 @@
     openBusy=true;
     // Something is opening: the start page waiting on a chooser closes now (start-page.js).
     try{globalThis.dispatchEvent?.(new CustomEvent("atrium-opening",{detail:{into:!!o.into}}));}catch{}
-    try{return await (await fileUI()).open(selection,o,{host:navHost,info,folderUI,folderContext,context:workflowContext,leave,adopt,fitOpened});}
+    try{
+      if(!o.directories?.length&&selection.length&&selection.every(f=>/\.(stackup|rul)$/i.test(f?.name||""))){
+        if(selection.length!==1){info("Open one .stackup or .RUL file at a time.");return false;}
+        const file=selection[0],isStackup=/\.stackup$/i.test(file.name);
+        const board=pcb()?doc():A.preferredDocument(project,"pcb",current);
+        if(!board){info("Open a PCB document to import "+file.name+".");return false;}
+        if(board.id!==current)selectDocument(board.id);
+        const action=isStackup?"import-stackup":"import-rules";
+        const wf=globalThis.AtriumEditorWorkflows&&(isStackup?globalThis.AtriumAltiumStackup&&globalThis.AtriumStackup:globalThis.AtriumRules)
+          ? AtriumEditorWorkflows
+          : await AtriumLazy.need(isStackup?["AtriumEditorWorkflows","AtriumAltiumStackup","AtriumStackup"]:["AtriumEditorWorkflows","AtriumRules"]).then(()=>AtriumEditorWorkflows);
+        await (isStackup?wf.importStackup(workflowContext(action),file):wf.importRules(workflowContext(action),file));
+        return true;
+      }
+      return await (await fileUI()).open(selection,o,{host:navHost,info,folderUI,folderContext,context:workflowContext,leave,adopt,fitOpened});
+    }
     finally{openBusy=false;}
     function adopt({after,newDoc,openLib,libraryTarget:target},imported){
       if(drag)endDrag(true);
@@ -1664,7 +1679,7 @@
     case "scripting-console":globalThis.AtriumScripting?.toggle();break;
     case "print":case "export-pdf":if(!printTarget(a))workflow(a);break;
     case "board-shape":case "board-dimensions":case "board-wizard":case "import-dxf":case "export-dxf":
-    case "compare":case "connectivity":case "export":case "symbols":case "blocks":case "eco":case "eco-reverse":case "rules":case "mcp":case "bom":case "annotate":case "fab":case "fab-outputs":case "output-jobs":case "step":case "logo":case "stackup":case "viaStack":case "viaTemplates":case "fabProfiles":case "rule-sets":case "via-stubs":case "compile":case "erc":case "messages":case "length":case "autoroute":case "autoroute-all":case "autoroute-net":case "autoroute-connection":case "autoroute-component":case "autoroute-area":case "fanout":workflow(a);break;
+    case "compare":case "connectivity":case "export":case "symbols":case "blocks":case "eco":case "eco-reverse":case "rules":case "import-rules":case "mcp":case "bom":case "annotate":case "fab":case "fab-outputs":case "output-jobs":case "step":case "logo":case "stackup":case "import-stackup":case "viaStack":case "viaTemplates":case "fabProfiles":case "rule-sets":case "via-stubs":case "compile":case "erc":case "messages":case "length":case "autoroute":case "autoroute-all":case "autoroute-net":case "autoroute-connection":case "autoroute-component":case "autoroute-area":case "fanout":workflow(a);break;
     case "phase-tune-static":
       if(!globalThis.AtriumLength||!pcb()){info("Open a board layout to match pair phase.");break;}
       AtriumLength.matchPhase(doc(),defs,{rounding:lengthPrefs.rounding,edit,info});break;

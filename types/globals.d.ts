@@ -471,7 +471,8 @@ declare var AtriumAltiumIds: AtriumGen<"AtriumAltiumIds">; // app/altium-ids.js
 declare var AtriumAltiumIO: Pick<AtriumIOAPI, "read" | "streams" | "modelLinks" | "modelNotes">; // app/io.js
 declare var AtriumAltiumKeys: AtriumGen<"AtriumAltiumKeys">; // app/altium-keys.js
 declare var AtriumAltiumProjectExport: AtriumGen<"AtriumAltiumProjectExport">;
-declare var AtriumAltiumRules: AtriumGen<"AtriumAltiumRules">; // app/altium-rules.js
+declare var AtriumAltiumRules: AtriumGen<"AtriumAltiumRules">; // app/checks/altium-rules.js
+declare var AtriumAltiumStackup: AtriumGen<"AtriumAltiumStackup">; // app/formats/altium-stackup.js
 declare var AtriumAltiumTools: AtriumGen<"AtriumAltiumTools">; // app/altium-tools.js
 declare var AtriumAltiumTypefaces: AtriumGen<"AtriumAltiumTypefaces">; // app/altium-typefaces.js
 declare var AtriumAnnotate: AtriumGen<"AtriumAnnotate">; // app/annotate.js

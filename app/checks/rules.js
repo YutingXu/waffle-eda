@@ -2374,7 +2374,13 @@ globalThis.AtriumRules = (() => {
     if(type==="width"||type==="diffPairsRouting"){
       const impedance=altiumBool(p.IMPEDANCEPROFILEDRIVEN);
       if(p.IMPEDANCEPROFILEDRIVEN!=null&&impedance==null)return notMapped("The impedance-profile setting is unrecognised.");
-      if(impedance)warnings.push("Uses the saved dimensions. The linked Altium impedance profile and target constraints are retained in the source rule.");
+      if(impedance){
+        const pid=String(p.IMPEDANCEPROFILEID||"").trim().toLowerCase();
+        const profiles=board?.stackup?.impedanceProfiles;
+        const matched=pid&&Array.isArray(profiles)?profiles.find(x=>typeof x?.id==="string"&&x.id.toLowerCase()===pid):null;
+        if(matched)props.impedanceProfile=matched.id;
+        else warnings.push("Uses the saved dimensions. The linked Altium impedance profile and target constraints are retained in the source rule.");
+      }
       const noSignalLayer="Per-layer constraints for signal layers absent from the board stack are retained in the source record.";
       const fields={MINWIDTH:"widthMin",PREFWIDTH:"widthPreferred",MAXWIDTH:"widthMax",MINGAP:"gapMin",PREFGAP:"gapPreferred",MAXGAP:"gapMax"},layers={};
       for(const [field,raw] of Object.entries(p)){
@@ -2621,7 +2627,7 @@ globalThis.AtriumRules = (() => {
     const fieldDrafts=new Map();
     // Rules a newer Waffle wrote (setAside): shown read-only, written back unchanged on save (compat.js).
     const newer=(project?.atriumCompat?.rules?.[""]?.rules||[]).map(([,r])=>r).filter(r=>plain(r)&&!P?.isErc(r.type)&&(!P||P.appliesToBoard(r,doc.id)));
-    const sourceView=()=>P?.sourceDocument(doc)||doc;
+    const sourceView=()=>{const s=P?.sourceDocument(doc)||doc;return doc.sourceRuleLayers&&s!==doc?Object.assign(Object.create(s),{sourceRuleLayers:doc.sourceRuleLayers}):s;};
     const editorProject=globalThis.AtriumNavHost?.project?.()===project?()=>globalThis.AtriumNavHost.project():null;
     let openedSources=sourceView().sourceRules||emptySources, sources=openedSources, pickedRuleFile;
     let unit=initialUnit(ctx),sel=subject?{kind:"for"}:{kind:"root"},sourceQuery="",classChoice={net:null,pair:null},candidates=null;
@@ -3509,12 +3515,12 @@ globalThis.AtriumRules = (() => {
       C.render(pane,{project,rules:calcRules,defaults:calcDefaults,documentId,showDefaults:!documentId,
         onEdit:safe(target=>C.focus(globalThis.AtriumNavHost,target))});
     }
-    footer.append(button("Import rules",safe(async()=>{
-      const f=await ctx.pickFile([".waffle-rules",".rul"]);if(!f)return;
+    async function loadRuleFile(f){
       if(/\.rul$/i.test(f.name)){
         if(doc.sourceRules===undefined&&!globalThis.AtriumImportReports?.setSourceRules&&globalThis.AtriumLazy)
           await globalThis.AtriumLazy.need("AtriumImportReports");
-        const bytes=new Uint8Array(await f.arrayBuffer()),imported=D.read(bytes),positions=sourcePositions(imported);
+        const bytes=typeof f.arrayBuffer==="function"?new Uint8Array(await f.arrayBuffer()):f.bytes instanceof Uint8Array?f.bytes:new Uint8Array(f.bytes||[]);
+        const imported=D.read(bytes),positions=sourcePositions(imported);
         if(doc.sourceRules===undefined){
           const sidecars=globalThis.AtriumImportSidecars || await globalThis.AtriumLazy?.need("AtriumImportSidecars");
           if(!sidecars)throw Error("The original rule file could not be verified.");
@@ -3530,9 +3536,13 @@ globalThis.AtriumRules = (() => {
         sources=imported;sourceQuery="";select({kind:"sources"});
         status.textContent=imported.length+" source rules loaded. Use a minimum or add rules, then Apply to keep the source rules for this board.";return;
       }
-      const content=f.text?await f.text():new TextDecoder().decode(await f.arrayBuffer());
+      const content=f.text?await f.text():typeof f.arrayBuffer==="function"?new TextDecoder().decode(await f.arrayBuffer()):new TextDecoder().decode(f.bytes||[]);
       const data=validate(JSON.parse(content));working=migrate(data);select({kind:"root"});
       status.textContent="Imported "+f.name+(data.version===1?" (version 1, converted to rule records)":"")+". Apply to store these rules in the project.";
+    }
+    footer.append(button("Import rules",safe(async()=>{
+      const f=await ctx.pickFile([".waffle-rules",".rul"]);if(!f)return;
+      await loadRuleFile(f);
     })),button("Export rules",safe(async()=>{
       const data=normalize(working);validate(data);
       await ctx.exportFile((project.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".waffle-rules",JSON.stringify(data,null,2));
@@ -3561,6 +3571,7 @@ globalThis.AtriumRules = (() => {
     globalThis.AtriumShell?.adoptDialog?.(d,{defaultAction:false});
     paintTree();paintPane();if(typeof d.show==="function")d.show();else d.setAttribute("open","");
     applyTreeW(treeW);
+    if(ctx.importRulesFile)safe(loadRuleFile)(ctx.importRulesFile);
     (tree.querySelector('.rules-node[tabindex="0"]')||tree.querySelector(".rules-node"))?.focus();
     return d;
   }
