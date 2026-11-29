@@ -309,16 +309,16 @@ globalThis.AtriumSignalsPanel = (() => {
     tabs.append(tab("signals", "Signals"), tab("naming", "Naming"));
     const naming = el("div", null, "sig-naming"); naming.hidden = true; naming.setAttribute("role", "tabpanel");
     const tools = el("div", null, "sig-tools");
-    const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter signals, nets, tags"; search.setAttribute("aria-label", "Filter signals");
+    const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter signals…"; search.setAttribute("aria-label", "Filter signals");
     search.oninput = () => { state.query = search.value; paint(); };
     const filter = el("select", null, "ui-field"); filter.setAttribute("aria-label", "Show");
-    for (const [v, t] of [["all", "All"], ["single", "Single-ended"], ["diff", "Differential"], ["bus", "Buses"], ["tags", "Tags"], ["suggestions", "Suggestions"], ["issues", "Issues"]]) { const o = el("option", t); o.value = v; filter.append(o); }
+    for (const [v, t] of [["all", "All"], ["single", "Single-ended"], ["diff", "Differential"], ["bus", "Buses"], ["tags", "Tags"], ["suggestions", "Advice"], ["issues", "Issues"]]) { const o = el("option", t); o.value = v; filter.append(o); }
     filter.onchange = () => { state.filter = filter.value; paint(); };
     const find = AtriumUI.searchField(search, {cls: "sig-find", type: true, accessory: count});
     tools.append(find, filter);
     const actionsBar = el("div", null, "sig-actions");
     const moreBtn = el("button", null, "ui-icon-button sig-more-btn");
-    moreBtn.type = "button"; moreBtn.dataset.size = "sm"; moreBtn.title = "More signal actions"; moreBtn.setAttribute("aria-label", "More signal actions");
+    moreBtn.type = "button"; moreBtn.dataset.size = "sm"; moreBtn.dataset.menuIndicator = "custom"; moreBtn.title = "More signal actions"; moreBtn.setAttribute("aria-label", "More signal actions");
     moreBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>';
     const moreEntries = () => {
       const isSig = sel?.type === "signal", hasSecond = isSig && !!ui.second;
@@ -353,8 +353,8 @@ globalThis.AtriumSignalsPanel = (() => {
   }
   // An inline field (no pop-up): Enter applies, Escape cancels.
   function ask(label, apply, value = "") {
-    const box = ui.input, field = el("input"); field.type = "text"; field.value = value; field.setAttribute("aria-label", label);
-    box.replaceChildren(el("span", label, "sig-input-label"), field, btn("OK", () => done(true)), btn("Cancel", () => done(false)));
+    const box = ui.input, field = el("input", null, "ui-field"); field.type = "text"; field.value = value; field.setAttribute("aria-label", label);
+    box.replaceChildren(el("span", label, "sig-input-label"), field, btn("OK", () => done(true), null, "sig-btn", "primary"), btn("Cancel", () => done(false), null, "sig-btn", "quiet"));
     box.hidden = false; field.focus(); field.select();
     function done(ok) { box.hidden = true; box.replaceChildren(); if (ok && field.value.trim()) apply(field.value.trim()); ui.list.focus({preventScroll: true}); }
     field.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); done(true); } else if (e.key === "Escape") { e.preventDefault(); done(false); } };
@@ -367,9 +367,18 @@ globalThis.AtriumSignalsPanel = (() => {
     if (r.type === "signal") {
       const open = state.open.has(r.id); li.setAttribute("aria-expanded", String(open));
       const line = el("div", null, "sig-line"), id = el("div", null, "sig-id");
-      id.append(btn(open ? "▾" : "▸", e => { e.stopPropagation(); if (open) state.open.delete(r.id); else state.open.add(r.id); paint(); }, open ? "Collapse" : "Expand", "sig-twisty"),
-        el("span", r.name, "sig-name"), chip(KIND[r.kind] || r.kind, "sig-kind"), ...r.tags.map(t => chip(t, "sig-tag")), ...(r.derived ? [chip("from schematic", "sig-derived")] : []));
-      line.append(id, el("span", r.kind === "bus" ? (r.members || []).join(", ") : r.span, "sig-span"));
+      const twisty = btn("", e => { e.stopPropagation(); if (open) state.open.delete(r.id); else state.open.add(r.id); paint(); }, open ? "Collapse" : "Expand", "sig-twisty");
+      twisty.classList.add("ui-disclosure-marker");
+      twisty.setAttribute("aria-expanded", String(open));
+      twisty.setAttribute("aria-label", (open ? "Collapse " : "Expand ") + r.name);
+      id.append(twisty, el("span", r.name, "sig-name"), chip(KIND[r.kind] || r.kind, "sig-kind"), ...r.tags.map(t => chip(t, "sig-tag")), ...(r.derived ? [chip("from schematic", "sig-derived")] : []));
+      const spanText = r.kind === "bus" ? (r.members || []).join(", ") : r.span;
+      line.append(id);
+      if (spanText) {
+        const spanEl = el("span", spanText, "sig-span");
+        spanEl.title = spanText;
+        line.append(spanEl);
+      }
       li.append(line);
       if (open) {
         for (const l of r.legs) {
@@ -388,7 +397,13 @@ globalThis.AtriumSignalsPanel = (() => {
     } else if (r.type === "tag") {
       const line = el("div", null, "sig-line"), id = el("div", null, "sig-id");
       id.append(el("span", r.name, "sig-name"), chip(r.nets.length + (r.nets.length === 1 ? " net" : " nets"), "sig-kind"));
-      line.append(id, el("span", r.nets.slice(0, 8).join(", ") + (r.nets.length > 8 ? " …" : ""), "sig-span"));
+      const spanText = r.nets.slice(0, 8).join(", ") + (r.nets.length > 8 ? " …" : "");
+      line.append(id);
+      if (spanText) {
+        const spanEl = el("span", spanText, "sig-span");
+        spanEl.title = r.nets.join(", ");
+        line.append(spanEl);
+      }
       li.append(line);
     } else if (r.type === "suggestion") {
       const what = {diff: "pair", bus: "bus", rail: "rail", ground: "ground", series: "pin map"}[r.kind] || r.kind;
@@ -397,12 +412,12 @@ globalThis.AtriumSignalsPanel = (() => {
       if (r.level) li.classList.add("sig-level-" + r.level);
       const line = el("div", null, "sig-line sig-suggestion-line"), id = el("div", null, "sig-id"), acts = el("div", null, "sig-row-acts");
       id.append(el("span", r.name, "sig-name"), chip(what, "sig-kind", r.level === "strong" ? "success" : null));
-      if (span) id.append(el("span", span, "sig-span"));
       acts.append(
         btn("Accept", () => run((p, b) => actions.accept(p, b, {suggestion: r})), "Declare it as a signal (one undo step). " + (r.why || "")),
         btn("Decline", () => run((p, b) => actions.decline(p, b, {suggestion: r})), "Not right; don't suggest it again (Signals › Naming lists declined suggestions)", "sig-btn", "quiet"));
       line.append(id, acts);
       li.append(line);
+      if (span) li.append(el("span", span, "sig-span"));
       if (r.ask || r.basis) li.append(el("span", r.ask || r.basis, "sig-why"));
     } else li.append(el("span", r.text, "sig-issue-text"));
     li.onclick = e => {
@@ -461,7 +476,7 @@ globalThis.AtriumSignalsPanel = (() => {
     out.push(AtriumUI.searchField(filter, {cls: "sig-find", type: true}), list);
     const preview = el("div", null, "sig-create-preview");
     preview.setAttribute("aria-live", "polite");
-    const createBtn = btn("Create", () => run((p, b) => { const msg = actions.createFromNets(p, b, {kind: make.kind, nets: [...make.nets], name: make.name, tag: make.name}); make.open = false; paintCreate(); return msg; }));
+    const createBtn = btn("Create", () => run((p, b) => { const msg = actions.createFromNets(p, b, {kind: make.kind, nets: [...make.nets], name: make.name, tag: make.name}); make.open = false; paintCreate(); return msg; }), null, "sig-btn", "primary");
     const paintPreview = () => {
       const plan = X?.planCreate ? X.planCreate({kind: make.kind, nets: [...make.nets], name: make.name, tag: make.name}) : [];
       const lines = plan.map(g => g.kind === "diff" ? g.name + ": + " + g.positive + "  − " + g.negative + (g.known ? "" : " (polarity as chosen; Flip swaps it)")
@@ -471,7 +486,7 @@ globalThis.AtriumSignalsPanel = (() => {
       createBtn.disabled = !plan.length || make.kind === "tag" && !make.name.trim();
     };
     const row = el("div", null, "sig-create-row");
-    row.append(createBtn, btn("Cancel", () => { make.open = false; paintCreate(); }));
+    row.append(createBtn, btn("Cancel", () => { make.open = false; paintCreate(); }, null, "sig-btn", "quiet"));
     out.push(preview, row);
     box.replaceChildren(...out);
     paintNets(); paintPreview();
@@ -536,9 +551,9 @@ globalThis.AtriumSignalsPanel = (() => {
     if (!board) { ui.list.replaceChildren(el("p", "This project has no board layout yet. Signals live on a board's nets; schematic directives (Signal, Polarity, Tags) apply once Update PCB makes the board.", "ui-empty sig-empty")); if (ui.find.setCount) ui.find.setCount(""); else ui.count.textContent = ""; return; }
     let list = [];
     try { list = rows(project, board, state); } catch (e) { ui.list.replaceChildren(el("p", e.message, "ui-empty sig-empty")); return; }
-    const counted = String(list.filter(r => r.type === "signal").length);
+    const counted = String(list.length);
     if (ui.find.setCount) ui.find.setCount(counted); else ui.count.textContent = counted;
-    ui.list.replaceChildren(...(list.length ? withGroups(list.slice(0, 2000)) : [el("p", state.query ? "Nothing matches." : "No signals yet. Select two nets and choose Make differential, or accept a suggestion.", "ui-empty sig-empty")]));
+    ui.list.replaceChildren(...(list.length ? withGroups(list.slice(0, 2000)) : [el("p", state.query ? "Nothing matches." : "No signals yet. Select two nets and choose Make diff, or accept a suggestion.", "ui-empty sig-empty")]));
   }
   function keys(e) {
     const items = [...ui.list.querySelectorAll(".sig-row")], i = items.findIndex(x => x.getAttribute("aria-selected") === "true");

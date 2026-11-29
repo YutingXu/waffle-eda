@@ -4,7 +4,7 @@
 .sig-close {margin-left:auto}
 .sig-tools {display:flex;gap:var(--s-6);padding:var(--s-8) var(--s-8) var(--s-6);align-items:center}
 .sig-actions {display:flex;flex-wrap:wrap;gap:var(--s-4);padding:0 var(--s-8) var(--s-8);border-bottom:1px solid var(--line);align-items:center}
-.sig-more-btn {margin-inline-start:auto}
+.sig-more-btn {margin-inline-start:auto;position:relative}
 .sig-input {display:flex;flex-wrap:wrap;gap:var(--s-4);padding:var(--s-6) var(--s-8);align-items:center;border-bottom:1px solid var(--line)}
 .sig-tools .sig-find {flex:1 1 140px;min-width:0}
 .sig-input-label {color:var(--muted);font-size:var(--fs-11)}
@@ -12,13 +12,19 @@
 .sig-list {flex:1 1 0;overflow:auto;outline-offset:-2px;padding-block:var(--s-4)}
 .sig-list:focus-visible {outline:1px solid var(--focus)}
 .sig-row {display:flex;flex-direction:column;gap:var(--s-2);padding:var(--s-6) var(--s-8);border-bottom:1px solid var(--soft);cursor:default;font-size:var(--fs-12)}
+:where(:root:not([data-pointer=touch])) .sig-row:hover:not([aria-selected=true]) {background:var(--hover)}
 .sig-row[aria-selected=true] {background:var(--selection);color:var(--selection-ink)}
-.sig-line {display:flex;align-items:center;gap:var(--s-8);min-block-size:var(--ctl-h)}
-.sig-id {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-6);flex:1 1 auto;min-width:0}
+.sig-line {display:flex;align-items:flex-start;gap:var(--s-8);min-block-size:var(--ctl-h-sm)}
+.sig-id {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-6);flex:1 1 auto;min-width:0;min-block-size:var(--ctl-h-sm)}
 .sig-row-acts {display:flex;align-items:center;gap:var(--s-4);flex:none}
-.sig-twisty {border:0;background:none;padding:0 var(--s-2);color:inherit}
+.sig-twisty {position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;inline-size:var(--s-16);block-size:var(--s-16);border:0;background:none;padding:0;color:inherit}
+.sig-twisty::before {margin:0}
+.sig-row[aria-selected=true] .sig-twisty::before {color:currentColor}
 .sig-name {font-weight:var(--fw-semibold);line-height:1}
-.sig-span, .sig-nets {color:var(--muted);font-size:var(--fs-11);overflow-wrap:anywhere}
+.sig-span, .sig-nets {color:var(--muted);font-size:var(--fs-11)}
+.sig-nets {overflow-wrap:anywhere}
+.sig-line > .sig-span {flex:0 1 auto;max-inline-size:42%;min-inline-size:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:var(--chrome-pill-height)}
+.sig-suggestion > .sig-span {overflow-wrap:break-word}
 .sig-row[aria-selected=true] .sig-span, .sig-row[aria-selected=true] .sig-nets, .sig-row[aria-selected=true] .sig-why {color:inherit}
 .sig-leg {display:flex;flex-wrap:wrap;gap:var(--s-4);align-items:center;padding-inline-start:18px}
 .sig-pol {font-weight:var(--fw-semibold);width:1em;text-align:center}
@@ -44,6 +50,12 @@
 .sig-create-nets {max-height:160px;overflow:auto;border:1px solid var(--soft);border-radius:var(--r-sm);background:var(--field);padding:var(--s-2) var(--s-4)}
 .sig-create-net {display:flex;gap:var(--s-6);align-items:center;font:var(--fs-11) var(--mono)}
 .sig-create-preview {min-height:1.4em;color:var(--muted);font:var(--fs-11) var(--mono);overflow-wrap:anywhere}
+@media (any-pointer:coarse) {
+  .sig-more-btn::after {content:"";position:absolute;inset:calc((var(--ui-control-height,var(--ctl-h-sm)) - var(--ctl-h-touch)) / 2)}
+  .sig-twisty::after {content:"";position:absolute;inset:calc((var(--s-16) - var(--ctl-h-touch)) / 2)}
+  .sig-row {min-block-size:var(--ctl-h-touch);justify-content:center}
+}
+
 /* A same-row caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md › Field text alignment). */
 @supports (text-box: trim-both cap alphabetic) {
   .sig-value-row > .sig-input-label, .sig-name, .sig-group > span:first-child {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
