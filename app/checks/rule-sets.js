@@ -265,55 +265,112 @@ globalThis.AtriumRuleSets = (() => {
   // ---------------------------------------------------------------- dialog
   function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function button(text, act, cls, title) { const b = el("button", text, cls); b.classList.add("ui-button"); if (cls === "vs-danger") b.dataset.variant = "danger"; b.type = "button"; b.onclick = act; if (title) b.title = title; return b; }
+  function formatPills(text) {
+    const out = el("div", null, "rset-pills");
+    const raw = String(text || "").trim();
+    if (!raw || raw === "No attributes") { out.append(el("span", raw === "No attributes" ? "All nets routed" : "—", "rset-type")); return out; }
+    for (const part of raw.split(/\s*[;,]\s*/).filter(Boolean).slice(0, 4)) {
+      const clean = part
+        .replace(/^Minimum\s+\w+\s*=\s*/i, "Min ")
+        .replace(/^Maximum\s+\w+\s*=\s*/i, "Max ")
+        .replace(/^Preferred\s+\w+\s*=\s*/i, "Pref ")
+        .replace(/^Allow short circuit=No$/i, "Disallowed")
+        .replace(/^Allow short circuit=Yes$/i, "Allowed")
+        .replace(/^Topology=/i, "")
+        .replace(/=/g, ": ");
+      out.append(el("span", clean, "ui-badge"));
+    }
+    return out;
+  }
   function open(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout to choose a rule set."); return null; }
     document.querySelectorAll("dialog.rset-dialog").forEach(x => x.close());
     const project = () => ctx.currentProject?.() || ctx.project, board = () => project().documents.find(d => d.id === doc.id) || doc;
     let selected = active(project(), board())?.name || list(project())[0]?.name || null;
-    const d = el("dialog", null, "ui-dialog work-dialog rset-dialog", {"aria-label": "Design rule sets"});
-    const head = el("div", null, "rset-head"), sub = el("p", null, "rset-sub");
-    head.append(el("h2", "Design Rule Sets", "ui-dialog-title"), sub);
-    const items = el("div", null, "ui-list rset-items", {role: "listbox", "aria-label": "Rule sets"}), detail = el("div", null, "rset-detail");
-    const status = el("p", null, "rset-status", {role: "status", "aria-live": "polite"});
-    const body = el("div", null, "rset-body ui-dialog-body"); body.append(items, detail);
-    const tools = el("div", null, "work-toolbar rset-tools");
+    const d = el("dialog", null, "ui-dialog rset-dialog", {"aria-label": "Design rule sets"});
+
+    const head = el("header", null, "rset-head"), headRow = el("div", null, "rset-head-row");
+    const activeBadge = el("span", "", "ui-badge"); activeBadge.dataset.tone = "accent";
+    headRow.append(el("h2", "Design Rule Sets", "ui-dialog-title"), activeBadge);
+    const closeX = el("button", "×", "ui-close", {type: "button", "aria-label": "Close Design Rule Sets"}); closeX.onclick = () => d.close();
+    head.append(headRow, closeX);
+
+    const hasGroups = !!globalThis.AtriumRuleGroups;
+    let activeTab = hasGroups ? "board" : "library";
+    const tabs = el("div", null, "ui-tabs rset-tabs", {"data-strip": "", role: "tablist", "aria-label": "Rule set views"});
+    const boardCount = el("span", "0", "ui-count"), libCount = el("span", "0", "ui-count");
+    const boardTab = el("button", null, "ui-tab", {type: "button", role: "tab", "aria-selected": String(activeTab === "board")});
+    boardTab.append(el("span", "Board Sets"), boardCount);
+    const libTab = el("button", null, "ui-tab", {type: "button", role: "tab", "aria-selected": String(activeTab === "library")});
+    libTab.append(el("span", "Fab & Library Presets"), libCount);
+    if (hasGroups) tabs.append(boardTab, libTab); else tabs.append(libTab);
+
+    const status = el("p", "Disabled sets are ignored by DRC and interactive routing", "rset-status", {role: "status", "aria-live": "polite"});
     const say = t => { status.textContent = t; };
     const safe = fn => async () => { try { await fn(); } catch (e) { say(e.message); } };
-    tools.append(
-      button("Save board rules as…", safe(() => {
-        const name = globalThis.prompt?.("Rule set name", (board().name || "Board") + " rules");
-        if (!name) return;
-        ctx.edit(() => save(project(), fromBoard(project(), board(), name.trim())));
-        selected = name.trim(); paint(); say("Saved rule set " + selected + ".");
-      }), "", "Store the board's current rules as a named set in this project"),
-      button("Import…", safe(async () => {
-        const f = ctx.pickFile ? await ctx.pickFile([".json", ".waffle-rules"]) : null;
-        if (!f) return;
-        const text = f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer());
-        const got = importText(text, f.name || "");
-        ctx.edit(() => { for (const s of got) save(project(), s); });
-        selected = got[0].name; paint(); say(got.length + " rule set" + (got.length === 1 ? "" : "s") + " imported.");
-      }), "", "Import rule sets from a JSON file"),
-      button("Export…", safe(async () => {
-        const s = get(project(), selected);
-        if (!s) return;
-        const {builtin, ...plainSet} = s;
-        await ctx.exportFile?.(s.name.replace(/[\\/:*?"<>|]/g, "-") + ".waffle-rules.json", exportText(plainSet));
-      }), "", "Export the selected set as JSON"),
-      button("Delete", safe(() => {
-        const s = get(project(), selected);
-        if (!s || s.builtin) { say("Starter sets cannot be deleted."); return; }
-        ctx.edit(() => remove(project(), s.name));
-        selected = list(project())[0]?.name || null; paint(); say("Deleted " + s.name + ".");
-      }), "vs-danger"));
-    const footer = el("div", null, "work-actions ui-dialog-actions");
-    const addToBoard = globalThis.AtriumRuleGroups ? button("Add to board", safe(() => {
+
+    // Board sets tab pane
+    const boardPane = el("div", null, "rset-pane", {role: "tabpanel"});
+    const groups = hasGroups ? globalThis.AtriumRuleGroups.section({ctx, project, board, say, onCount: n => { boardCount.textContent = String(n); }, onChange: () => paint()}) : null;
+    if (groups) boardPane.append(groups);
+
+    // Library presets tab pane
+    const libPane = el("div", null, "rset-pane", {role: "tabpanel"});
+    const libSplit = el("div", null, "rset-split");
+    const libSide = el("div", null, "rset-side");
+    const libSideHd = el("div", null, "rset-side-hd");
+    const libMore = el("button", null, "ui-icon-button", {type: "button", "data-size": "sm", "aria-label": "Library preset actions", title: "More actions", "data-menu-indicator": "custom"});
+    libMore.append(AtriumNavCommon.icon("more"));
+    libSideHd.append(el("span", "Presets"), libMore);
+    const items = el("div", null, "ui-list rset-items", {role: "listbox", "aria-label": "Rule sets"});
+    const saveBtn = button("Save board rules…", safe(() => {
+      const name = globalThis.prompt?.("Rule set name", (board().name || "Board") + " rules");
+      if (!name) return;
+      ctx.edit(() => save(project(), fromBoard(project(), board(), name.trim())));
+      selected = name.trim(); paint(); say("Saved rule set " + selected + ".");
+    }), "", "Store the board's current rules as a named set in this project");
+    saveBtn.dataset.size = "sm"; saveBtn.style.width = "100%";
+    const libFoot = el("div", null, "rset-side-foot"); libFoot.append(saveBtn);
+    libSide.append(libSideHd, items, libFoot);
+
+    const detail = el("div", null, "rset-detail");
+    libSplit.append(libSide, detail);
+    libPane.append(libSplit);
+
+    AtriumNavCommon.actionMenu(libMore, () => {
+      const s = get(project(), selected);
+      return [
+        {label: "Import…", run: safe(async () => {
+          const f = ctx.pickFile ? await ctx.pickFile([".json", ".waffle-rules"]) : null;
+          if (!f) return;
+          const text = f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer());
+          const got = importText(text, f.name || "");
+          ctx.edit(() => { for (const x of got) save(project(), x); });
+          selected = got[0].name; paint(); say(got.length + " rule set" + (got.length === 1 ? "" : "s") + " imported.");
+        })},
+        {label: "Export…", enabled: !!s, run: safe(async () => {
+          if (!s) return;
+          const {builtin, ...plainSet} = s;
+          await ctx.exportFile?.(s.name.replace(/[\\/:*?"<>|]/g, "-") + ".waffle-rules.json", exportText(plainSet));
+        })},
+        "-",
+        {label: "Delete", enabled: !!s && !s.builtin, run: safe(() => {
+          if (!s || s.builtin) { say("Starter sets cannot be deleted."); return; }
+          ctx.edit(() => remove(project(), s.name));
+          selected = list(project())[0]?.name || null; paint(); say("Deleted " + s.name + ".");
+        })}
+      ];
+    });
+
+    const footer = el("footer", null, "rset-foot");
+    const footActs = el("div", null, "rset-foot-acts");
+    const addToBoard = hasGroups ? button("Add to board", safe(() => {
       const s = selected && get(project(), selected);
       if (!s) return;
       let x = null;
       ctx.edit(() => { x = AtriumRuleGroups.edit(board(), project(), r => AtriumRuleGroups.addSet(r, s)); });
-      paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + " rules). Disable it in Sets on this board to stop checking it.");
+      paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + " rules).");
     }), "", "Add the selected set's rules to this board as a separate rule set") : null;
     const makeActive = button("Make active", safe(() => {
       if (!selected) return;
@@ -322,10 +379,22 @@ globalThis.AtriumRuleSets = (() => {
     }), "", "Copy the selected set into the board rules");
     makeActive.dataset.variant = "primary";
     const close = button("Close", () => d.close());
-    footer.append(close, ...(addToBoard ? [addToBoard] : []), makeActive);
-    // Board rule sets (rule-groups.js) above the library of reusable sets.
-    const groups = globalThis.AtriumRuleGroups?.section({ctx, project, board, say, onChange: () => paint()}) || null;
-    d.append(head, ...(groups ? [groups, el("h3", "Library sets", "rset-lib")] : []), tools, body, status, footer);
+    footActs.append(close, ...(addToBoard ? [addToBoard] : []), makeActive);
+    footer.append(status, footActs);
+
+    function switchTab(next) {
+      activeTab = next;
+      boardTab.setAttribute("aria-selected", String(next === "board"));
+      libTab.setAttribute("aria-selected", String(next === "library"));
+      boardPane.hidden = next !== "board";
+      libPane.hidden = next !== "library";
+      if (addToBoard) addToBoard.hidden = next !== "library";
+      makeActive.hidden = next !== "library";
+    }
+    boardTab.onclick = () => switchTab("board");
+    libTab.onclick = () => switchTab("library");
+
+    d.append(head, tabs, ...(hasGroups ? [boardPane] : []), libPane, footer);
     d.addEventListener("close", () => d.remove(), {once: true});
     d.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); d.close(); } });
     items.addEventListener("keydown", e => {
@@ -339,51 +408,61 @@ globalThis.AtriumRuleSets = (() => {
       e.preventDefault();
       rows[next].click();
     });
+
     function paint() {
       groups?.refresh?.();
       const refocus = items.contains(document.activeElement);
       const sets = list(project()), act = active(project(), board());
-      sub.textContent = (board().name || "Board") + " · active: " + (act ? label(project(), board()) : "none (board rules)");
+      libCount.textContent = String(sets.length);
+      activeBadge.textContent = "Active: " + (act ? label(project(), board()) : "Board rules");
       items.replaceChildren();
       let group = null;
       for (const s of sets) {
         const g = s.builtin ? "Starter sets (approximate)" : "Project sets";
         if (g !== group) { items.append(el("div", g, "rset-group")); group = g; }
-        // A library list row: the set's name, and whether it is the active set as the meta.
         const row = el("div", null, "ui-row rset-row", {role: "option", tabindex: s.name === selected ? "0" : "-1", "aria-selected": String(s.name === selected)}), text = el("span", null, "ui-row-text");
         text.append(el("span", s.name, "ui-row-title"));
-        row.append(text, act?.name === s.name ? el("span", act.modified ? "active · modified" : "active", "ui-row-meta") : el("span", ""));
+        row.append(text, act?.name === s.name ? el("span", act.modified ? "Modified" : "Active", "ui-badge", {"data-tone": "accent"}) : el("span", String(s.rules.list.length), "ui-count"));
         row.onclick = () => { selected = s.name; paint(); };
         row.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selected = s.name; paint(); } };
         items.append(row);
       }
-      // Keep one Tab stop in the list and restore focus after replacing its rows.
       const current = items.querySelector('[aria-selected="true"]') || items.querySelector("[role=option]");
       if (current) current.tabIndex = 0;
       if (refocus) current?.focus();
       detail.replaceChildren();
       const s = sets.find(x => x.name === selected);
-      if (!s) { detail.append(el("p", "No rule sets yet. Save the board rules or import a set.")); return; }
-      detail.append(el("h3", s.name));
-      if (s.approximate) { // a library warning notice
+      if (!s) {
+        const emp = el("div", null, "ui-empty", {"data-centred": ""});
+        emp.append(el("p", "No rule sets yet", "ui-empty-title"), el("p", "Save the board rules or import a rule set file."));
+        detail.append(emp);
+        return;
+      }
+      const bar = el("div", null, "rset-detail-bar");
+      const left = el("div", null, "rset-detail-left");
+      left.append(el("h3", s.name, "rset-detail-title"), el("span", s.rules.list.length + " rules", "ui-badge"));
+      if (s.approximate) left.append(el("span", "Approximate", "ui-badge", {"data-tone": "warning"}));
+      bar.append(left);
+      detail.append(bar);
+      if (s.approximate) {
         const n = el("div", null, "ui-notice rset-warning", {role: "note", "data-tone": "warning"});
         n.append(el("span", null, "ui-dot", {"data-tone": "warning"}), el("div", "Approximate: derived from a fab profile. Check the fab's current capabilities before ordering.", "ui-notice-text"));
         detail.append(n);
       }
-      if (s.description) detail.append(el("p", s.description));
-      const table = el("table", null, "ui-table rules-table"), tbody = el("tbody"), hr = el("tr");
+      if (s.description) detail.append(el("p", s.description, "rset-detail-desc"));
+      const table = el("table", null, "ui-table rset-table"), tbody = el("tbody"), hr = el("tr");
       for (const h of ["Rule", "Type", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
       const thead = el("thead"); thead.append(hr); table.append(thead, tbody);
       for (const r of s.rules.list) {
-        const tr = el("tr");
-        tr.append(el("td", r.name), el("td", R().types[r.type]?.title || r.type), el("td", R().constraintText(r, "mm")));
+        const tr = el("tr"), cTd = el("td"); cTd.append(formatPills(R().constraintText(r, "mm")));
+        tr.append(el("td", r.name), el("td", R().types[r.type]?.title || r.type, "rset-type"), cTd);
         tbody.append(tr);
       }
-      const wrap = el("div", null, "rules-table-wrap"); wrap.append(table); detail.append(wrap);
+      const wrap = el("div", null, "rset-table-wrap"); wrap.append(table); detail.append(wrap);
     }
-    document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: () => items.querySelector('[tabindex="0"]') || close, defaultAction: false}); d.showModal();
-    // Start in the list of sets, not on the first toolbar button.
-    (items.querySelector('[tabindex="0"]') || close)?.focus();
+    switchTab(activeTab);
+    document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: () => d.querySelector('[role="option"][tabindex="0"]') || close, defaultAction: false}); d.showModal();
+    (d.querySelector('[role="option"][tabindex="0"]') || close)?.focus();
     return d;
   }
 
