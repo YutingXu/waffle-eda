@@ -5,8 +5,10 @@
 globalThis.AtriumSourceCopy = (() => {
   const tickTolerance = 0.00000131; // Half an Altium coordinate tick, in millimetres, plus round-off.
   // Net identifier scope comes from the project manifest, outside the binary sheet or board.
+  // The lock stamp says the source was read with its locks; the locks themselves are compared on every item,
+  // and a copy whose locks were all removed reopens without the stamp.
   const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature",
-    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks"]);
+    "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
@@ -19,8 +21,15 @@ globalThis.AtriumSourceCopy = (() => {
     // Project geometry is the circular primitive. A saved projection and a regenerated
     // projection can use different chord counts or differ by a native coordinate tick.
     const arcs=a.arc?.kind==="arc" && b.arc?.kind==="arc" && Atrium.pathArc(a) && Atrium.pathArc(b);
+    const rect=(a.kind==="path"||a.kind==="graphic") && a.kind===b.kind && a.closed && b.closed && a.fill && b.fill && !a.arc && !b.arc &&
+      Array.isArray(a.points) && Array.isArray(b.points) && a.points.length===5 && b.points.length===5 &&
+      equal(a.points[0],a.points[4],tolerance) && equal(b.points[0],b.points[4],tolerance);
+    const sameRect=()=>[0,1,2,3].some(s=>[0,1,2,3].every(i=>equal(a.points[i],b.points[(i+s)%4],tolerance)));
     const keys=Object.keys(a);
-    return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k) && (arcs && k==="points" || equal(a[k],b[k],tolerance)));
+    // An angle is periodic: a turned record is stored in [0, 360) whatever the editor's own spelling.
+    const periodic=k=>typeof a[k]==="number" && typeof b[k]==="number" && (k==="angle" || a.kind==="arc" && (k==="start" || k==="end"));
+    return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k) && (arcs && k==="points" || rect && k==="points" && sameRect() ||
+      (periodic(k) ? Math.abs(((a[k]-b[k])%360+540)%360-180)<=Math.max(tolerance,1e-9) : equal(a[k],b[k],tolerance))));
   }
   function without(obj, omitted) {return Object.fromEntries(Object.entries(obj).filter(([key])=>!omitted.has(key)));}
   // Compare the editor's current values with the actual native projection of the
@@ -106,16 +115,24 @@ globalThis.AtriumSourceCopy = (() => {
       alignPolygons(base.doc,{...target,items:polygons});
     }
     const definitions = new Map();
-    const items = base.doc.items.map((item,i)=>{
+    const items = base.doc.items.flatMap((item,i)=>{
       // An unlinked import can only propose the existing all-fields, in-order review.
       // No matching decision is committed until the caller explicitly applies its receipt.
       const id = review ? target.items[i].id : bindings.get(sourceKey(item)), after = targetItems.get(id);
+      // Removed routing leaves the projection (no item is bound to its record); the board adapter removes it (pcb-patch.js routing).
+      if (!after && !review && target.kind === "pcb" && /^(?:tracks6|arcs6|vias6)\/data#\d+$/.test(item.sourceRecord || "") && item.sourcePour == null) return [];
+      if (!after && !review && item.kind === "part") throw Error(footprintChange("removed",item));
       if (!after) throw Error("An Altium source object was added, removed, or has no unique retained record.");
-      if (item.kind !== "part") return {...item,id};
+      if (item.kind !== "part") return [{...item,id}];
+      if (after.layer !== item.layer || (!libraryIds.has(after.def) && library.find(d=>d.id===after.def)?.mirrorOf))
+        throw Error(flippedFootprint(after));
       if (definitions.has(item.def) && definitions.get(item.def) !== after.def) throw Error("The source library binding changed.");
       definitions.set(item.def,after.def);
-      return {...item,id,def:after.def};
+      return [{...item,id,def:after.def}];
     });
+    const mirrored=[...definitions.values()].find(id=>!libraryIds.has(id) && library.find(d=>d.id===id)?.mirrorOf);
+    // Waffle holds a part flipped to the other side as a mirrored copy of its footprint (pcb-edit.js counterpart).
+    if (mirrored) throw Error(flippedFootprint(target.items.find(i=>i.def===mirrored)||{id:mirrored}));
     if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed.");
     const original = {...base.doc,id:target.id,items};
     const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));
@@ -207,13 +224,16 @@ globalThis.AtriumSourceCopy = (() => {
     if(identity && Number.isInteger(identity.record) && typeof identity.role==="string")return JSON.stringify([identity.record,identity.role]);
     return null;
   }
+  // Objects a native adapter can append: schematic wiring, and board routing (pcb-patch.js routing).
+  const appendable={schematic:new Set(["wire","junction"]),pcb:new Set(["track","via","graphic"])};
   function index(doc, additions=null) {
     const result=new Map();
     for (const i of doc.items) {
       const key=sourceKey(i);
-      if (!key && additions && !Object.hasOwn(i,"schSource") && !Object.hasOwn(i,"sourceRecord") && (i.kind==="wire"||i.kind==="junction")){
+      if (!key && additions && !Object.hasOwn(i,"schSource") && !Object.hasOwn(i,"sourceRecord") && appendable[doc.kind]?.has(i.kind)){
         additions.push(i);continue;
       }
+      if (!key && doc.kind==="pcb" && i.kind==="part") throw Error(footprintChange("added",i));
       if (!key) throw Error("The document contains a new or unlinked "+i.kind+". Added objects require KiCad or Waffle export.");
       if (result.has(key)) throw Error("Two objects claim the same Altium source record. The copy cannot be matched uniquely.");
       result.set(key,i);
@@ -221,6 +241,14 @@ globalThis.AtriumSourceCopy = (() => {
     return result;
   }
   const refs = defs => new Map(defs.map(d=>[d.id,d]));
+  // A footprint owns designator and comment texts. Adding or removing one adds or shifts Texts6 records, which
+  // LettersGeometry and WideStrings6 name by index; WideStrings6 has no reader here, so its entries cannot be
+  // shown to follow.
+  const footprintChange = (how,i) => (how==="added" ?
+    "The document contains a new or unlinked footprint "+(i.ref||i.id)+" (placed or duplicated in Waffle)." :
+    "Footprint "+(i.ref||i.id)+" was removed.")+
+    " Its texts are named by index in WideStrings6, whose layout is not known, so adding or removing a footprint cannot be written to this Altium source format yet. Use KiCad or Waffle export.";
+  const flippedFootprint = i => "Footprint "+(i.ref||i.id)+" was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet.";
   const describe = i => i.ref || (i.kind+" "+(i.sourceRecord || i.schSource?.record || i.id));
   function sourceFootprint(original,saved) {
     if(!original?.pads||!saved?.pads||original.pads.length!==saved.pads.length)return original;
@@ -354,12 +382,15 @@ globalThis.AtriumSourceCopy = (() => {
     if(!projected || !target || !equal(without(projected,definitionFields),without(target,definitionFields)))
       throw Error("The library definition for "+label+" differs from the source. Restore its source symbol or footprint, or export as KiCad.");
   }
-  function verifyResult(doc,defs,reopened,appended,storedRepours) {
+  // appended: item id -> its new record (a schematic {record, role}, a board record key); renamed: a
+  // board record key -> the key it has in the copy, after records before it were removed.
+  function verifyResult(doc,defs,reopened,appended,storedRepours,renamed) {
     verifyDocument(reopened.doc,doc,storedRepours);
     const keyed=index(reopened.doc);
     if(keyed.size!==doc.items.length)throw Error("Reopening the copy changed the number of projected objects.");
     for(const i of doc.items){
-      const newRecord=appended?.get(i.id),actual=keyed.get(newRecord?sourceKey({schSource:newRecord}):sourceKey(i));
+      const newRecord=appended?.get(i.id),key=sourceKey(i);
+      const actual=keyed.get(typeof newRecord==="string"?newRecord:newRecord?sourceKey({schSource:newRecord}):renamed?.get(key)||key);
       // An object drawn in Waffle acquires the source sheet's wire/junction
       // styling on its first native export. A split wire keeps its own styling.
       const ignored=newRecord && !i.schPaint?new Set([...itemFields,"schPaint"]):itemFields;
@@ -369,6 +400,45 @@ globalThis.AtriumSourceCopy = (() => {
         if(!equal(geometry(expected,doc.kind),geometry(observed,doc.kind,expected),tickTolerance))
           throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written.");
       }
+    }
+  }
+  // After an edit, the pour engine's fill for each polygon whose stored islands it no longer matches
+  // (AtriumPolygonPour.outputCopper, as the KiCad writer saves it). The board adapter writes those
+  // islands in place of the stored ones; a polygon it cannot write keeps its stored fill, named here.
+  // poured: the document as the editor holds it, whose fill the outputs plot; doc: its source projection.
+  function refills(base,poured,doc,defs,project) {
+    const engine=globalThis.AtriumPolygonPour, archive=globalThis.AtriumPCBPours, none={fill:[],owners:new Set(),stale:[]};
+    if(doc.kind!=="pcb" || !base.doc.pcbDrawing?.pours?.some(r=>r.polygon!=null))return none;
+    if(!engine || !archive)return {...none,stale:["the pour engine is not loaded"]};
+    // Without the project the engine cannot read the board's rules, so its fill would not be the outputs' fill.
+    if(!project)return {...none,stale:["the project's design rules were not given"]};
+    let current;
+    try{current=engine.outputCopper(poured,defs,{project,evaluatedOnly:true});}
+    catch(error){return {...none,stale:[error.message]};}
+    if(!current.regions)return {...none,stale:["the fill is still being computed"]};
+    const key=r=>[r.layer,r.net||"",r.count,r.data].join("\u0000"),group=regions=>{
+      const out=new Map();
+      for(const r of regions)if(r.polygon!=null){if(!out.has(r.polygon))out.set(r.polygon,[]);out.get(r.polygon).push(r);}
+      return out;
+    };
+    const stored=group(base.doc.pcbDrawing.pours),filled=group(current.regions),result={fill:[],owners:new Set(),stale:[],regions:filled};
+    for(const p of doc.items.filter(i=>i.kind==="polygon")){
+      const a=(stored.get(p.id)||[]).map(key),b=(filled.get(p.id)||[]).map(key);
+      if(a.length===b.length && a.every((k,i)=>k===b[i]))continue;
+      const m=/^polygons6\/data#(0|[1-9]\d*)$/.exec(p.sourceRecord||"");
+      // A hatched pour is drawn with tracks the board adapter does not regenerate.
+      if(!m || doc.items.some(i=>i.sourcePour===p.id)){result.stale.push(describe(p)+" is drawn with tracks");continue;}
+      if(!a.length){result.stale.push(describe(p)+" has no stored fill record");continue;}
+      result.fill.push({index:Number(m[1]),polygon:p.id,regions:(filled.get(p.id)||[]).map(r=>archive.nativeContours(r))});
+      result.owners.add(p.id);
+    }
+    return result;
+  }
+  function verifyFill(reopened,refill) {
+    const key=r=>[r.layer,r.net||"",r.count,r.data].join("\u0000");
+    for(const id of refill.owners){
+      const saved=(reopened.doc.pcbDrawing?.pours||[]).filter(r=>r.polygon===id).map(key),want=(refill.regions.get(id)||[]).map(key);
+      if(saved.length!==want.length || saved.some((k,i)=>k!==want[i]))throw Error("Reopening the copy did not reproduce the fill of polygon "+id+". No file was written.");
     }
   }
   function bindingFingerprint(doc) {
@@ -412,7 +482,7 @@ globalThis.AtriumSourceCopy = (() => {
     if(!fileName || !fileName.toLowerCase().endsWith("."+ext.toLowerCase()))throw Error("Select a document imported from an Altium binary source.");
     const digest=AtriumSourceFile.sha256(originalBytes);
     if(doc.sourceSha256 && digest!==doc.sourceSha256)throw Error("The selected file differs from the imported original (SHA-256 mismatch). Select the original revision.");
-    const base=readSource(fileName,doc,originalBytes), reviewed=doc;
+    const base=readSource(fileName,doc,originalBytes), reviewed=doc, reviewedLibrary=library;
     library = library.map(Atrium.definitionGeometry);
     const storedRepours=doc.sourceSha256===digest ? verifiedNativeRepours(project,doc.id) : new Set();
     if (provenance) ({doc,library}=nativeSourceProjection(base,doc,library,digest,provenance,storedRepours));
@@ -436,12 +506,17 @@ globalThis.AtriumSourceCopy = (() => {
         return {...copy,kind:raw.kind};
       })};
     }
-    const additions=[],current=index(doc,doc.kind==="schematic"?additions:null), edits=[];
-    if(current.size!==before.size)throw Error("Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format.");
+    const additions=[],current=index(doc,additions), edits=[];
+    // A board adapter writes removed routing; anything else removed has no native form.
+    const removals=[...before].filter(([key])=>!current.has(key)).map(([,item])=>item);
+    if(removals.length && doc.kind!=="pcb")throw Error("Source objects have been added or removed without a matching record. Removed objects cannot be written to this native format.");
+    const removedPart=doc.kind==="pcb"&&removals.find(i=>i.kind==="part");
+    if(removedPart)throw Error(footprintChange("removed",removedPart));
     for(const [key,after] of current){
       const original=before.get(key);
       if(!original || original.kind!==after.kind)throw Error("A source record was replaced or could not be matched: "+describe(after)+".");
       const raw=sourceItemProjection(original,after);
+      if(raw.kind==="part"&&(after.layer!==raw.layer||currentDefs.get(after.def)?.mirrorOf))throw Error(flippedFootprint(after));
       if(raw.kind==="part")assertDefinition(base.defs.get(raw.def),currentDefs.get(after.def),describe(after));
       if(!equal(without(raw,itemFields),without(after,itemFields))){
         const previous={...raw,id:after.id};
@@ -452,16 +527,24 @@ globalThis.AtriumSourceCopy = (() => {
         edits.push({before:previous,after});
       }
     }
-    const context={beforeDoc:base.doc,afterDoc:doc,beforeDefs:base.defs,afterDefs:currentDefs,additions};
+    const written=edits.length||additions.length||removals.length;
+    const refill=written?refills(base,reviewed,doc,refs(reviewedLibrary),project):{fill:[],owners:new Set(),stale:[]};
+    const context={beforeDoc:base.doc,afterDoc:doc,beforeDefs:base.defs,afterDefs:currentDefs,additions,removals,fill:refill.fill};
     const adapter=doc.kind==="pcb"?AtriumPCBPatch:AtriumSchPatch;
-    const plan=edits.length||additions.length?adapter.plan(base.streams,edits,context):{replacements:new Map(),changes:[],records:[]};
+    const plan=written?adapter.plan(base.streams,edits,context):{replacements:new Map(),changes:[],records:[]};
     // An authored polygon edit can invalidate its fill as well. Report the edit
     // that the source adapter cannot represent before its derived copper mismatch.
     verifyDocument(base.doc,doc,storedRepours);
     const bytes=base.file.write(plan.replacements);
-    if(edits.length||additions.length){
-      verifyResult(doc,currentDefs,readSource(fileName,doc,bytes),plan.appended,storedRepours);
-      if(doc.kind==="pcb")diagnostics.push("Altium’s stored pours, connectivity cache and violation records are retained. Repour and rerun DRC in Altium after opening the copy.");
+    if(written){
+      const reopened=readSource(fileName,doc,bytes);
+      verifyResult(doc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed);
+      verifyFill(reopened,refill);
+      if(doc.kind==="pcb"){
+        if(refill.owners.size)diagnostics.push("The edited board’s pour fill was written for "+refill.owners.size+" polygon"+(refill.owners.size===1?"":"s")+", as Waffle pours it.");
+        if(refill.stale.length)diagnostics.push("Altium’s stored pour fill is retained where it could not be written ("+refill.stale.join("; ")+"). Repour in Altium after opening the copy.");
+        diagnostics.push("Altium’s connectivity cache and violation records are retained. Rerun DRC in Altium after opening the copy.");
+      }
     }
     if(doc.kind==="pcb")diagnostics.push("Waffle’s active rule overrides stay in the project. The copy retains the original Altium rule records.");
     const name=fileName.replace(/\.[^.]+$/,"").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"-")+"-edited."+ext;

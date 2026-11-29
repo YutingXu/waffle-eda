@@ -120,7 +120,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
   }, {at, scale});
   const item = (page, id) => page.evaluate(id => {
     const i = AtriumNavHost.doc().items.find(i => i.id === id);
-    return i && {x: i.x, y: i.y, angle: i.angle || 0, locked: i.locked === true};
+    return i && {x: i.x, y: i.y, angle: i.angle || 0, layer: i.layer, locked: i.locked === true};
   }, id);
   // Wait until the board is still: no live repour queued or running, and the revision unchanged for
   // a quiet window. A drag is followed by the repour's own commit about 150 ms later; a review that
@@ -250,7 +250,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     const board = await a.evaluate(() => {
       const d = AtriumNavHost.doc(), part = d.items.find(i => i.kind === "part" && i.ref === "U2");
       const [via, spare] = d.items.filter(i => i.kind === "via" && i.net && i.locked !== true).sort((a, b) => a.x - b.x || a.y - b.y);
-      return {part: {id: part.id, x: part.x, y: part.y, angle: part.angle || 0, locked: part.locked === true}, via: {id: via.id, x: via.x, y: via.y},
+      return {part: {id: part.id, x: part.x, y: part.y, angle: part.angle || 0, layer: part.layer, locked: part.locked === true}, via: {id: via.id, x: via.x, y: via.y},
         spare: {id: spare.id, x: spare.x, y: spare.y}};
     });
     assert.equal(board.part.locked, true, "U2 keeps its Altium lock");
@@ -266,7 +266,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     await shot(a, "altium-locked");
     await lock.getByRole("button", {name: "Cancel", exact: true}).click();
     await lock.waitFor({state: "hidden"});
-    assert.deepEqual(await item(a, board.part.id), {x: board.part.x, y: board.part.y, angle: board.part.angle, locked: true},
+    assert.deepEqual(await item(a, board.part.id), {x: board.part.x, y: board.part.y, angle: board.part.angle, layer: board.part.layer, locked: true},
       "Cancel leaves U2 where, how and as locked as it was imported");
     assert.equal(await a.evaluate(() => AtriumNavHost.revision()), revision, "the refused drag changes nothing");
 
@@ -349,6 +349,21 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         assert.equal(await a.evaluate(id => AtriumNavHost.doc().items.some(i => i.id === id), board.spare.id), false, "the deleted via stays deleted");
         return null;
       }},
+      {name: "flip U2", async run() {
+        const now = await item(a, board.part.id);
+        await frame(a, [now.x, now.y], 40);
+        await a.mouse.click(...await screen(a, [now.x, now.y]));
+        await a.waitForFunction(id => AtriumNavHost.selection().includes(id), board.part.id);
+        await a.locator('details[data-menu="edit"] > summary').click();
+        await a.locator('[data-action="flip-side"]').click();
+        await a.waitForFunction(({id, layer}) => AtriumNavHost.doc().items.find(i => i.id === id)?.layer !== layer,
+          {id: board.part.id, layer: now.layer});
+      },
+      async kept() {
+        const now = await item(a, board.part.id);
+        assert.notEqual(now.layer, board.part.layer, "the flipped U2 stays on the other side: " + JSON.stringify(now));
+        return now;
+      }},
     ];
     if (listed instanceof Error) throw listed;
     const refusals = new RegExp(listed.source + "|" + UNLISTED_REFUSALS.map(quote).join("|"));
@@ -395,6 +410,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       if (expected) {
         const u2 = fallback.footprints.find(f => f.ref === "U2");
         assert.ok(near(u2.x, expected.x, 1e-3) && near(u2.y, expected.y, 1e-3), "the KiCad board carries the refused edit: " + JSON.stringify([u2, expected]));
+        if (expected.layer) assert.equal(u2.side, expected.layer === "Bottom" ? "bottom" : "top", "the KiCad board carries U2's flipped side: " + JSON.stringify([u2, expected]));
       }
       refused = candidate.name;
       break;
