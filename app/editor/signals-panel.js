@@ -277,10 +277,10 @@ globalThis.AtriumSignalsPanel = (() => {
   const state = {query: "", filter: "all", open: new Set(), input: null, view: "signals"};
   const C = () => G.AtriumNavCommon;
   const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
-  function btn(text, fn, title, cls = "sig-btn") {
+  function btn(text, fn, title, cls = "sig-btn", variant = "secondary") {
     const b = el("button", text, cls);
     b.type = "button"; b.onclick = fn; if (title) b.title = title;
-    return cls === "sig-btn" ? (G.AtriumUI?.button(b, "secondary", "sm") ?? b) : b;
+    return cls === "sig-btn" ? (G.AtriumUI?.button(b, variant, "sm") ?? b) : b;
   }
   const ctx = () => { const project = host.project(), board = boardOf(project, host.doc()); return {project, board}; };
   function run(fn) {
@@ -317,21 +317,35 @@ globalThis.AtriumSignalsPanel = (() => {
     const find = AtriumUI.searchField(search, {cls: "sig-find", type: true, accessory: count});
     tools.append(find, filter);
     const actionsBar = el("div", null, "sig-actions");
+    const moreBtn = el("button", null, "ui-icon-button sig-more-btn");
+    moreBtn.type = "button"; moreBtn.dataset.size = "sm"; moreBtn.title = "More signal actions"; moreBtn.setAttribute("aria-label", "More signal actions");
+    moreBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>';
+    const moreEntries = () => {
+      const isSig = sel?.type === "signal", hasSecond = isSig && !!ui.second;
+      return [
+        {label: "Flip polarity", disabled: !isSig || sel.kind !== "diff", run: () => isSig && run((p, b) => actions.flip(p, b, {id: sel.id}))},
+        {label: "Tag…", disabled: !isSig && !selectedNets().length, run: () => ask("Tag", v => run((p, b) => actions.tag(p, b, isSig ? {id: sel.id, tag: v} : {net: selectedNets()[0], tag: v})))},
+        {label: "Rename…", disabled: !isSig || sel.derived, run: () => isSig && ask("Name", v => run((p, b) => actions.rename(p, b, {id: sel.id, name: v})), sel.name)},
+        {label: "Merge", disabled: !hasSecond, run: () => hasSecond && run((p, b) => actions.merge(p, b, {ids: [sel.id, ui.second]}))},
+        {separator: true},
+        {label: "Remove", disabled: !isSig || sel.derived, run: () => isSig && run((p, b) => actions.remove(p, b, {id: sel.id}))}
+      ];
+    };
+    if (G.AtriumContextMenu?.dropdown) G.AtriumContextMenu.dropdown(moreBtn, moreEntries);
+    else moreBtn.onclick = () => G.AtriumContextMenu?.dropdown?.(moreBtn, moreEntries);
+    const flipBtn = btn("Flip", () => sel?.type === "signal" && run((p, b) => actions.flip(p, b, {id: sel.id})), "Swap the polarity of the selected differential signal");
+    flipBtn.hidden = true;
     actionsBar.append(
       btn("New", () => run((p, b) => actions.newSignal(p, b, {nets: selectedNets()})), "New signal from the selected nets, tracks or pads"),
-      btn("Make differential", () => run((p, b) => sel?.type === "signal" && ui.second ? actions.makeDiff(p, b, {ids: [sel.id, ui.second]}) : actions.makeDiff(p, b, {nets: selectedNets()})), "Two selected nets (or two single-ended signals, Ctrl+click the second) become one differential signal"),
-      btn("Flip", () => sel?.type === "signal" && run((p, b) => actions.flip(p, b, {id: sel.id})), "Swap the polarity of the selected differential signal"),
-      btn("Tag…", () => ask("Tag", v => run((p, b) => actions.tag(p, b, sel?.type === "signal" ? {id: sel.id, tag: v} : {net: selectedNets()[0], tag: v}))), "Tag the selected signal (or net)"),
-      btn("Rename…", () => sel?.type === "signal" && ask("Name", v => run((p, b) => actions.rename(p, b, {id: sel.id, name: v})), sel.name), "Rename the selected signal"),
-      btn("Merge", () => sel?.type === "signal" && ui.second && run((p, b) => actions.merge(p, b, {ids: [sel.id, ui.second]})), "Merge two signals across a series stage (Ctrl+click the second)"),
-      btn("Remove", () => sel?.type === "signal" && run((p, b) => actions.remove(p, b, {id: sel.id})), "Remove the selected signal (its nets stay)"),
-      btn("Create from nets…", () => openCreate()));
+      btn("Create from nets…", () => openCreate(), "Create a differential pair, bus or tagged group from board nets"),
+      btn("Make diff", () => run((p, b) => sel?.type === "signal" && ui.second ? actions.makeDiff(p, b, {ids: [sel.id, ui.second]}) : actions.makeDiff(p, b, {nets: selectedNets()})), "Two selected nets (or two single-ended signals, Ctrl+click the second) become one differential signal"),
+      flipBtn, moreBtn);
     const create = el("div", null, "sig-create"); create.hidden = true;
     const input = el("div", null, "sig-input"); input.hidden = true;
     const list = el("div", null, "sig-list pane-scroll"); list.setAttribute("role", "tree"); list.setAttribute("aria-label", "Signals"); list.tabIndex = 0;
     panel.append(head, tabs, tools, actionsBar, input, create, list, naming);
     nav.append(panel);
-    ui = {count, find, search, filter, list, input, second: null, tabs, tools, actionsBar, naming, create};
+    ui = {count, find, search, filter, list, input, second: null, tabs, tools, actionsBar, flipBtn, naming, create};
     list.addEventListener("keydown", keys);
     const spec = {id: "signals", title: "Signals", element: panel, area: "right", action: "signals-panel"};
     if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
@@ -352,10 +366,10 @@ globalThis.AtriumSignalsPanel = (() => {
     if (sel && sel.type === r.type && (sel.id || sel.name) === (r.id || r.name)) li.setAttribute("aria-selected", "true");
     if (r.type === "signal") {
       const open = state.open.has(r.id); li.setAttribute("aria-expanded", String(open));
-      const line = el("div", null, "sig-line");
-      line.append(btn(open ? "▾" : "▸", e => { e.stopPropagation(); if (open) state.open.delete(r.id); else state.open.add(r.id); paint(); }, open ? "Collapse" : "Expand", "sig-twisty"),
-        el("span", r.name, "sig-name"), chip(KIND[r.kind] || r.kind, "sig-kind"), ...r.tags.map(t => chip(t, "sig-tag")), ...(r.derived ? [chip("from schematic", "sig-derived")] : []),
-        el("span", r.kind === "bus" ? (r.members || []).join(", ") : r.span, "sig-span"));
+      const line = el("div", null, "sig-line"), id = el("div", null, "sig-id");
+      id.append(btn(open ? "▾" : "▸", e => { e.stopPropagation(); if (open) state.open.delete(r.id); else state.open.add(r.id); paint(); }, open ? "Collapse" : "Expand", "sig-twisty"),
+        el("span", r.name, "sig-name"), chip(KIND[r.kind] || r.kind, "sig-kind"), ...r.tags.map(t => chip(t, "sig-tag")), ...(r.derived ? [chip("from schematic", "sig-derived")] : []));
+      line.append(id, el("span", r.kind === "bus" ? (r.members || []).join(", ") : r.span, "sig-span"));
       li.append(line);
       if (open) {
         for (const l of r.legs) {
@@ -372,16 +386,24 @@ globalThis.AtriumSignalsPanel = (() => {
         li.append(more);
       }
     } else if (r.type === "tag") {
-      li.append(el("span", r.name, "sig-name"), chip(r.nets.length + (r.nets.length === 1 ? " net" : " nets"), "sig-kind"), el("span", r.nets.slice(0, 8).join(", ") + (r.nets.length > 8 ? " …" : ""), "sig-span"));
+      const line = el("div", null, "sig-line"), id = el("div", null, "sig-id");
+      id.append(el("span", r.name, "sig-name"), chip(r.nets.length + (r.nets.length === 1 ? " net" : " nets"), "sig-kind"));
+      line.append(id, el("span", r.nets.slice(0, 8).join(", ") + (r.nets.length > 8 ? " …" : ""), "sig-span"));
+      li.append(line);
     } else if (r.type === "suggestion") {
-      const what = {diff: "suggested pair", bus: "suggested bus", rail: "rail", ground: "ground", series: "pin map"}[r.kind] || r.kind;
+      const what = {diff: "pair", bus: "bus", rail: "rail", ground: "ground", series: "pin map"}[r.kind] || r.kind;
       const span = r.kind === "bus" ? r.members.map(m => m.net).slice(0, 6).join(", ") + (r.members.length > 6 ? " … " + r.members.at(-1).net : "")
         : r.kind === "rail" ? (r.intent?.voltage != null ? r.intent.voltage + " V" : "") : r.kind === "ground" ? (r.intent?.domain || "") : r.kind === "series" ? r.signal + ": pins " + r.pins.map(x => x.join("–")).join(", ") : "+ " + r.positive + "  − " + r.negative;
       if (r.level) li.classList.add("sig-level-" + r.level);
-      li.append(el("span", r.name, "sig-name"), chip(what, "sig-kind", r.level === "strong" ? "success" : null), el("span", span, "sig-span"),
+      const line = el("div", null, "sig-line sig-suggestion-line"), id = el("div", null, "sig-id"), acts = el("div", null, "sig-row-acts");
+      id.append(el("span", r.name, "sig-name"), chip(what, "sig-kind", r.level === "strong" ? "success" : null));
+      if (span) id.append(el("span", span, "sig-span"));
+      acts.append(
         btn("Accept", () => run((p, b) => actions.accept(p, b, {suggestion: r})), "Declare it as a signal (one undo step). " + (r.why || "")),
-        btn("Decline", () => run((p, b) => actions.decline(p, b, {suggestion: r})), "Not right; don't suggest it again (Signals › Naming lists declined suggestions)"));
-      if (r.ask || r.basis) li.append(el("span", r.ask || r.basis + (r.level === "strong" ? "" : " · advice until you accept it"), "sig-why"));
+        btn("Decline", () => run((p, b) => actions.decline(p, b, {suggestion: r})), "Not right; don't suggest it again (Signals › Naming lists declined suggestions)", "sig-btn", "quiet"));
+      line.append(id, acts);
+      li.append(line);
+      if (r.ask || r.basis) li.append(el("span", r.ask || r.basis, "sig-why"));
     } else li.append(el("span", r.text, "sig-issue-text"));
     li.onclick = e => {
       if (e.ctrlKey || e.metaKey) { ui.second = r.id || null; host.info(r.name ? r.name + " marked as the second signal" : ""); return; }
@@ -459,26 +481,42 @@ globalThis.AtriumSignalsPanel = (() => {
     if (G.AtriumNaming) go(G.AtriumNaming);
     else if (L?.need) L.need("AtriumNaming").then(go, e => ui.naming.replaceChildren(el("p", e.message, "ui-empty sig-empty")));
   }
-  // Suggestions grouped by kind, each group with Accept all, and the "stop suggesting" offers first.
+  // Signals, tags, Advice (suggestions) and issues, each under a clean section header.
   function withGroups(list) {
     const out = [], X = G.AtriumNetIntentIndex, {project} = ctx();
     for (const o of X?.offers?.(project) || []) {
       const r = el("div", null, "sig-offer"), what = o.value ? o.value + " " + ({diff: "pair", bus: "bus"}[o.kind] || o.kind) : o.kind;
       r.append(el("span", "You declined " + o.declined + " " + what + " suggestions and accepted none."),
-        btn("Stop suggesting them", () => run(p => X.conventionEdits.stopSuggesting(p, o)), "Signals › Naming lists what is not suggested"), btn("Keep suggesting", () => run(p => X.conventionEdits.clearTally(p, o.key))));
+        btn("Stop suggesting them", () => run(p => X.conventionEdits.stopSuggesting(p, o)), "Signals › Naming lists what is not suggested"), btn("Keep suggesting", () => run(p => X.conventionEdits.clearTally(p, o.key)), null, "sig-btn", "quiet"));
       out.push(r);
     }
-    let kind = null;
-    const TITLE = {diff: "Suggested pairs", bus: "Suggested buses", rail: "Rails", ground: "Grounds"};
-    for (const r of list) {
-      if (r.type === "suggestion" && r.members && r.kind !== kind) {
-        kind = r.kind;
-        const same = list.filter(x => x.type === "suggestion" && x.kind === kind), h = el("div", null, "sig-group");
-        h.append(el("span", (TITLE[kind] || kind) + " (" + same.length + ")"));
-        if (same.length > 1 && X) h.append(btn("Accept all", () => run((p, b) => actions.acceptAll(p, b, {suggestions: same})), "Declare all " + same.length + " as signals, as one undo step"));
-        out.push(h);
-      } else if (r.type !== "suggestion") kind = null;
-      out.push(rowFor(r));
+    const secHead = (title, count, action) => {
+      const h = el("div", null, "sig-group" + (out.length ? " sig-group-sep" : ""));
+      h.append(el("span", title), el("span", String(count), "ui-count"));
+      if (action) h.append(action);
+      return h;
+    };
+    const sigs = list.filter(x => x.type === "signal");
+    const tags = list.filter(x => x.type === "tag");
+    const advice = list.filter(x => x.type === "suggestion");
+    const issues = list.filter(x => x.type === "issue");
+    if (sigs.length) {
+      out.push(secHead("Signals", sigs.length));
+      for (const r of sigs) out.push(rowFor(r));
+    }
+    if (tags.length) {
+      out.push(secHead("Tags", tags.length));
+      for (const r of tags) out.push(rowFor(r));
+    }
+    if (advice.length) {
+      const acceptable = advice.filter(x => x.members);
+      const acceptAllBtn = acceptable.length > 1 && X ? btn("Accept all", () => run((p, b) => actions.acceptAll(p, b, {suggestions: acceptable})), "Declare all " + acceptable.length + " as signals, as one undo step", "sig-btn", "quiet") : null;
+      out.push(secHead("Advice", advice.length, acceptAllBtn));
+      for (const r of advice) out.push(rowFor(r));
+    }
+    if (issues.length) {
+      out.push(secHead("Issues", issues.length));
+      for (const r of issues) out.push(rowFor(r));
     }
     return out;
   }
@@ -491,6 +529,7 @@ globalThis.AtriumSignalsPanel = (() => {
       b.setAttribute("aria-selected", String(selected)); b.tabIndex = selected ? 0 : -1;
     }
     ui.tools.hidden = ui.actionsBar.hidden = ui.list.hidden = naming; ui.naming.hidden = !naming;
+    if (ui.flipBtn) ui.flipBtn.hidden = !(sel?.type === "signal" && sel.kind === "diff");
     if (naming || !make.open) ui.create.hidden = true;
     if (naming) { paintNaming(); return; }
     const {project, board} = ctx();

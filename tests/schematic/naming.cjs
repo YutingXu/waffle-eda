@@ -155,18 +155,18 @@ test("Create from nets: a pair by polarity, every name pair among more nets, a b
     assert.ok(edits >= 6 && info);
   });
 
-  test("the Signals panel: Signals | Naming tabs; suggestions grouped by kind with Accept all", () => {
+  test("the Signals panel: Signals | Naming tabs; advice section with Accept all", () => {
     const p = project(["USB_DP", "USB_DM", "A0", "A1", "A2", "3V3", "5V0", "GND"]), b = p.documents[1];
     let info = "";
     const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => fn(), info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {}, registerAction() {}, on() {}, canvas: () => null};
     AtriumSignalsPanel.toggle(host, true);
     const panel = document.querySelector(".panel-signals");
     const groups = [...panel.querySelectorAll(".sig-group")].map(g => g.firstChild.textContent);
-    assert.deepEqual(groups, ["Suggested pairs (1)", "Suggested buses (1)", "Rails (2)", "Grounds (1)"]);
-    const rails = [...panel.querySelectorAll(".sig-group")].find(g => g.firstChild.textContent === "Rails (2)");
-    click(rails, "Accept all");
+    assert.deepEqual(groups, ["Advice"]);
+    const advice = panel.querySelector(".sig-group");
+    click(advice, "Accept all");
     assert.deepEqual(p.signals.signals.filter(s => s.intent?.role === "rail").map(s => s.name).sort(), ["3V3", "5V0"]);
-    assert.equal(info, "2 suggestions accepted");
+    assert.equal(info, "5 suggestions accepted");
     const tab = [...panel.querySelectorAll(".sig-tab")].find(t => t.textContent === "Naming");
     tab.onclick();
     assert.equal(tab.getAttribute("aria-selected"), "true");

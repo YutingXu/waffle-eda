@@ -1,44 +1,50 @@
-/* Signals panel (signals-panel.js): signals, legs, tags, suggestions and issues. */
+/* Signals panel (signals-panel.js): signals, legs, tags, advice and issues. */
 .panel-signals {flex:1 1 0;display:flex;flex-direction:column;min-height:140px;border-top:1px solid var(--divider)}
 .panel-signals[hidden] {display:none}
 .sig-close {margin-left:auto}
-.sig-tools, .sig-actions, .sig-input {display:flex;flex-wrap:wrap;gap:4px;padding:4px 6px;align-items:center}
+.sig-tools {display:flex;gap:var(--s-6);padding:var(--s-8) var(--s-8) var(--s-6);align-items:center}
+.sig-actions {display:flex;flex-wrap:wrap;gap:var(--s-4);padding:0 var(--s-8) var(--s-8);border-bottom:1px solid var(--line);align-items:center}
+.sig-more-btn {margin-inline-start:auto}
+.sig-input {display:flex;flex-wrap:wrap;gap:var(--s-4);padding:var(--s-6) var(--s-8);align-items:center;border-bottom:1px solid var(--line)}
 .sig-tools .sig-find {flex:1 1 140px;min-width:0}
 .sig-input-label {color:var(--muted);font-size:var(--fs-11)}
 .sig-input input {flex:1 1 120px;min-width:0}
-.sig-list {flex:1 1 0;overflow:auto;outline-offset:-2px}
+.sig-list {flex:1 1 0;overflow:auto;outline-offset:-2px;padding-block:var(--s-4)}
 .sig-list:focus-visible {outline:1px solid var(--focus)}
-.sig-row {padding:2px 6px;border-bottom:1px solid var(--soft);cursor:default;font-size:var(--fs-12)}
+.sig-row {display:flex;flex-direction:column;gap:var(--s-2);padding:var(--s-6) var(--s-8);border-bottom:1px solid var(--soft);cursor:default;font-size:var(--fs-12)}
 .sig-row[aria-selected=true] {background:var(--selection);color:var(--selection-ink)}
-.sig-line {display:flex;flex-wrap:wrap;gap:4px;align-items:baseline}
-.sig-twisty {border:0;background:none;padding:0 2px;color:inherit}
-.sig-name {font-weight:600}
-.sig-span, .sig-nets {color:var(--muted);overflow-wrap:anywhere}
-.sig-row[aria-selected=true] .sig-span, .sig-row[aria-selected=true] .sig-nets {color:inherit}
-.sig-leg {display:flex;flex-wrap:wrap;gap:4px;align-items:baseline;padding-left:18px}
-.sig-pol {font-weight:600;width:1em;text-align:center}
-.sig-paths, .sig-more {padding-left:18px;display:flex;flex-wrap:wrap;gap:4px;color:var(--muted)}
+.sig-line {display:flex;align-items:center;gap:var(--s-8);min-block-size:var(--ctl-h)}
+.sig-id {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-6);flex:1 1 auto;min-width:0}
+.sig-row-acts {display:flex;align-items:center;gap:var(--s-4);flex:none}
+.sig-twisty {border:0;background:none;padding:0 var(--s-2);color:inherit}
+.sig-name {font-weight:var(--fw-semibold);line-height:1}
+.sig-span, .sig-nets {color:var(--muted);font-size:var(--fs-11);overflow-wrap:anywhere}
+.sig-row[aria-selected=true] .sig-span, .sig-row[aria-selected=true] .sig-nets, .sig-row[aria-selected=true] .sig-why {color:inherit}
+.sig-leg {display:flex;flex-wrap:wrap;gap:var(--s-4);align-items:center;padding-inline-start:18px}
+.sig-pol {font-weight:var(--fw-semibold);width:1em;text-align:center}
+.sig-paths, .sig-more {padding-inline-start:18px;display:flex;flex-wrap:wrap;gap:var(--s-4);color:var(--muted)}
 .sig-issue {color:var(--ink)}
-/* Signals | Naming tabs; suggestion groups and offers (net-intent-index.js); naming.css styles the Naming view. */
+/* Signals | Naming tabs; Advice section and offers (net-intent-index.js); naming.css styles the Naming view. */
 .sig-tools[hidden], .sig-actions[hidden], .sig-list[hidden] {display:none}
-.sig-naming {flex:1 1 0;overflow:auto;padding:6px 8px 12px;font-size:var(--fs-12);line-height:var(--lh)}
+.sig-naming {flex:1 1 0;overflow:auto;padding:var(--s-6) var(--s-8) var(--s-12);font-size:var(--fs-12);line-height:var(--lh)}
 .sig-naming[hidden] {display:none}
-.sig-group {display:flex;align-items:center;gap:6px;padding:6px 6px 2px}
-.sig-group > span {color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.04em}
-.sig-group .sig-btn {margin-left:auto}
+.sig-group {display:flex;align-items:center;gap:var(--s-6);padding:var(--s-8) var(--s-8) var(--s-4)}
+.sig-group-sep {margin-top:var(--s-6);border-top:1px solid var(--line);padding-top:var(--s-8)}
+.sig-group > span:first-child {color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.04em}
+.sig-group .sig-btn {margin-inline-start:auto}
 .sig-why {display:block;color:var(--muted);font-size:var(--fs-11)}
-.sig-offer {display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:4px 6px;background:var(--tint-info);border-bottom:1px solid var(--soft);font-size:var(--fs-11)}
+.sig-offer {display:flex;flex-wrap:wrap;gap:var(--s-4);align-items:center;padding:var(--s-4) var(--s-8);background:var(--tint-info);border-bottom:1px solid var(--soft);font-size:var(--fs-11)}
 
 /* Create from nets (inline chooser). */
-.sig-create {display:flex;flex-direction:column;gap:4px;padding:6px;margin:0 6px 4px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--raised);font-size:var(--fs-12)}
+.sig-create {display:flex;flex-direction:column;gap:var(--s-4);padding:var(--s-6);margin:var(--s-4) var(--s-8);border:1px solid var(--line);border-radius:var(--r-md);background:var(--raised);font-size:var(--fs-12)}
 .sig-create[hidden] {display:none}
-.sig-create-row {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.sig-create-row {display:flex;flex-wrap:wrap;gap:var(--s-6);align-items:center}
 .sig-create-row input[type=text] {flex:1 1 120px;min-width:0}
-.sig-radio {display:inline-flex;gap:4px;align-items:center}
-.sig-create-nets {max-height:160px;overflow:auto;border:1px solid var(--soft);border-radius:var(--r-sm);background:var(--field);padding:2px 4px}
-.sig-create-net {display:flex;gap:6px;align-items:center;font:var(--fs-11) var(--mono)}
+.sig-radio {display:inline-flex;gap:var(--s-4);align-items:center}
+.sig-create-nets {max-height:160px;overflow:auto;border:1px solid var(--soft);border-radius:var(--r-sm);background:var(--field);padding:var(--s-2) var(--s-4)}
+.sig-create-net {display:flex;gap:var(--s-6);align-items:center;font:var(--fs-11) var(--mono)}
 .sig-create-preview {min-height:1.4em;color:var(--muted);font:var(--fs-11) var(--mono);overflow-wrap:anywhere}
 /* A same-row caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md › Field text alignment). */
 @supports (text-box: trim-both cap alphabetic) {
-  .sig-value-row > .sig-input-label {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
+  .sig-value-row > .sig-input-label, .sig-name, .sig-group > span:first-child {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
 }
