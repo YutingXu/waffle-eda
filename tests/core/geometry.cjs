@@ -39,4 +39,6 @@ for (const [args, expected] of [
   [[NaN, 3, 1, 1, 1, 1], NaN],
   [[1e200, 0, 0, 0, 1e200, 1e200], NaN]
 ]) assert.equal(distance2(...args), expected);
+assert.equal(G.pointSegmentDistance([2, 3], [0, 0], [4, 0]), 3);
+assert.equal(G.pointSegmentDistance([-3, 4], [0, 0], [4, 0]), 5);
 console.log("ok   half-open rings and squared point-to-segment geometry");

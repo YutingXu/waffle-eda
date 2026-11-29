@@ -75,8 +75,7 @@ def main(argv=None):
             from diff_designs import diff_files
             result = diff_files(a.files[0], a.files[1], request)
     except Exception as error:  # every failure is exit 2, never 1 ("designs differ")
-        from obsolete_project import ObsoleteProject
-        sys.stderr.write(("" if isinstance(error, ObsoleteProject) else "waffle-diff: ") + str(error) + "\n")
+        sys.stderr.write("waffle-diff: " + str(error) + "\n")
         return 2
     if a.format == "text":
         sys.stdout.write(text_report(result))

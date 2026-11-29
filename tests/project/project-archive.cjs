@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-for(const n of ["model","obsolete-project","source-file","sexpr","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","format-2-closure","import-sidecars","zip","project-archive"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
+for(const n of ["model","source-file","sexpr","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","format-2-closure","import-sidecars","zip","project-archive"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
 const S=AtriumImportSidecars,Z=AtriumProjectArchive,F=AtriumFormat2;
 const enc=new TextEncoder(),dec=new TextDecoder();
 async function main(){

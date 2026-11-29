@@ -229,6 +229,43 @@ let saved;
   near(Math.abs(dy / dx), Math.tan(30 * Math.PI / 180), 1e-4, "slot axis");
   near(turned.y, 20, 1e-6);
   assert.deepEqual(MC.compare(p, d, read), []);
+
+  // MCAD changes a slot's length and angle, and adds a new slot: compare proposes slot changes/additions and apply preserves slot geometry.
+  const s1Id = MC.identOf(d, "s1").number, s2Id = MC.identOf(d, "s2").number;
+  const edited = {
+    source: "idx", kind: "changes", full: false, parts: [], keepouts: [], removed: [], responses: [], notes: [], board: null, header: {},
+    holes: [
+      {ident: {scope: MC.SCOPE, number: s1Id}, x: 10, y: 30, d: .8, plated: false, slot: [[7.5, 30], [12.5, 30]]},
+      {ident: {scope: MC.SCOPE, number: s2Id}, x: 50, y: 20, d: .8, plated: false, slot: [[50, 18.4], [50, 21.6]]},
+      {ident: {scope: "mcad", number: "NEW_SLOT"}, x: 30, y: 15, d: 1.0, plated: true, slot: [[28, 15], [32, 15]]}
+    ]
+  };
+  const props = MC.compare(p, d, edited);
+  assert.deepEqual(props.map(x => x.kind), ["hole-change", "hole-change", "hole-add"]);
+  assert.ok(props[0].after.slot && props[1].after.slot && props[2].after.slot);
+  for (const pr of props) MC.apply(p, d, pr);
+  const pad1 = d.items.find(i => i.id === "s1"), pad2 = d.items.find(i => i.id === "s2"), pad3 = d.items.find(i => i.id === props[2].created);
+  near(pad1.slotLength, 5.8, 1e-4, "slot length updated");
+  near(Atrium.drillCore(pad2, [pad2.x, pad2.y], pad2.angle)[0][0], 50, 1e-4, "slot rotated to 90 deg");
+  near(pad3.slotLength, 5.0, 1e-4, "new slot imported as slot");
+  assert.equal(pad3.shape, "oval");
+  assert.deepEqual(MC.compare(p, d, I.read(I.baseline(p, d, {date: DATE, record: false}).text)), []);
+
+  // Rect pads (tall rect without slotAngle, and rect with slotAngle) keep copper aligned with slot axis on change.
+  const rp = {id: "rp1", kind: "pad", number: "1", x: 20, y: 20, w: 1.6, h: 4.0, drill: 0.8, shape: "rect", layer: "Multi", net: ""};
+  const sp = {id: "sp1", kind: "pad", number: "2", x: 35, y: 20, w: 4.0, h: 1.6, drill: 0.8, slotLength: 3.0, slotAngle: 0, angle: 0, shape: "rect", layer: "Multi", net: ""};
+  d.items.push(rp, sp);
+  const rpId = MC.identOf(d, "rp1").number, spId = MC.identOf(d, "sp1").number;
+  const rProps = MC.compare(p, d, {
+    source: "idx", kind: "changes", full: false, parts: [], keepouts: [], removed: [], responses: [], notes: [], board: null, header: {},
+    holes: [
+      {ident: {scope: MC.SCOPE, number: rpId}, x: 20, y: 20, d: 0.8, plated: true, slot: [[20, 18.8], [20, 21.2]]},
+      {ident: {scope: MC.SCOPE, number: spId}, x: 35, y: 20, d: 0.8, plated: true, slot: [[35, 18.9], [35, 21.1]]}
+    ]
+  });
+  for (const pr of rProps) MC.apply(p, d, pr);
+  assert.ok(rp.w >= rp.slotLength && rp.angle === 90 && rp.slotAngle == null, "tall rect converted to slot aligns pad.w with pad.angle");
+  assert.ok(sp.w >= sp.slotLength && sp.angle === 90 && sp.slotAngle === 0, "rotated rect with slotAngle rotates copper with slot");
 }
 
 console.log("SHIM-OK");

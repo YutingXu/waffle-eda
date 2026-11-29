@@ -97,27 +97,28 @@ globalThis.AtriumDXF = (() => {
     while (t.next() && t.code !== 0) { codes.push(t.code); vals.push(t.value); }
     return {type, line, codes, vals};
   }
-  const num = (r, code, def = 0) => { const i = r.codes.indexOf(code); if (i < 0) return def; const v = parseFloat(r.vals[i]); return Number.isFinite(v) ? v : def; };
   const str = (r, code, def = "") => { const i = r.codes.indexOf(code); return i < 0 ? def : r.vals[i]; };
-  // Geometry values: a missing group reads as its default (0 unless the group has another), as it
-  // always has. A present but malformed value reads as NaN, so the entity is skipped instead of
-  // gaining a vertex at 0.
+  // Geometry and integer flags/counts: a missing group reads as its default (0 unless the group has
+  // another), as it always has. A present but malformed value reads as NaN, so the entity is skipped
+  // or warned instead of becoming 0 or truncating silently.
   const realValue = v => v === "" ? NaN : Number(v);
   const real = (r, code, def = 0) => { const i = r.codes.indexOf(code); return i < 0 ? def : realValue(r.vals[i]); };
+  const intValue = v => { const n = realValue(v); return Number.isInteger(n) ? n : NaN; };
+  const int = (r, code, def = 0) => { const i = r.codes.indexOf(code); return i < 0 ? def : intValue(r.vals[i]); };
   const finite = values => values.every(Number.isFinite);
 
   // ---------------------------------------------------------------------------
   // Entity conversion (DXF axes, own units).
   function lwpolyline(r) {
-    const pts = [], bulges = [];
+    const pts = [], bulges = [], flag = int(r, 70, 0);
     for (let i = 0; i < r.codes.length; i++) {
       const c = r.codes[i];
       if (c === 10) { pts.push([realValue(r.vals[i]), 0]); bulges.push(0); }
       else if (c === 20 && pts.length) pts[pts.length - 1][1] = realValue(r.vals[i]);
       else if (c === 42 && pts.length) bulges[bulges.length - 1] = realValue(r.vals[i]);
     }
-    if (!finite(pts.flat()) || !finite(bulges)) return null;
-    return polyFrom(pts, bulges, (num(r, 70) & 1) === 1);
+    if (!finite([flag, ...pts.flat(), ...bulges])) return null;
+    return polyFrom(pts, bulges, (flag & 1) === 1);
   }
   function polyFrom(pts, bulges, closed) {
     const segs = [];
@@ -144,14 +145,14 @@ globalThis.AtriumDXF = (() => {
       sweep: full ? 360 : span / D2R}], closed: full};
   }
   function spline(r, tol, warn) {
-    const p = Math.round(real(r, 71, 3)), flags = num(r, 70), knots = [], weights = [], ctrl = [], fit = [];
+    const p = int(r, 71, 3), flags = int(r, 70, 0), knots = [], weights = [], ctrl = [], fit = [];
     for (let i = 0; i < r.codes.length; i++) {
       const c = r.codes[i], v = realValue(r.vals[i]);
       if (c === 40) knots.push(v); else if (c === 41) weights.push(v);
       else if (c === 10) ctrl.push([v, 0]); else if (c === 20 && ctrl.length) ctrl[ctrl.length - 1][1] = v;
       else if (c === 11) fit.push([v, 0]); else if (c === 21 && fit.length) fit[fit.length - 1][1] = v;
     }
-    if (!finite([p, ...knots, ...weights, ...ctrl.flat(), ...fit.flat()])) return null;
+    if (!finite([p, flags, ...knots, ...weights, ...ctrl.flat(), ...fit.flat()])) return null;
     const closed = (flags & 1) === 1;
     warn("Splines were approximated by line segments");
     const n = ctrl.length;
@@ -226,10 +227,16 @@ globalThis.AtriumDXF = (() => {
         }
         case "LWPOLYLINE": g = lwpolyline(r); if (!g || !Number.isFinite(nz)) return malformed(); break;
         case "POLYLINE": {
-          const f = num(r, 70);
+          const f = int(r, 70, 0);
+          if (!Number.isInteger(f)) return malformed();
           if (f & 80) { warn("3D meshes and polyface meshes were skipped"); return null; }
           const pts = [], bulges = [];
-          for (const v of verts) { if (num(v, 70) & 16) continue; pts.push([real(v, 10), real(v, 20)]); bulges.push(real(v, 42, 0)); }
+          for (const v of verts) {
+            const vf = int(v, 70, 0);
+            if (!Number.isInteger(vf)) return malformed();
+            if (vf & 16) continue;
+            pts.push([real(v, 10), real(v, 20)]); bulges.push(real(v, 42, 0));
+          }
           if (!finite([...pts.flat(), ...bulges, nz])) return malformed();
           if (f & 8) { bulges.fill(0); if (nz !== 1) warn("3D polylines were projected onto the XY plane"); }
           g = polyFrom(pts, bulges, (f & 1) === 1);
@@ -256,7 +263,9 @@ globalThis.AtriumDXF = (() => {
           if (t.code === 0 && t.value === "SEQEND") gather(t);
           sink(r, verts);
         } else if (type === "INSERT") {
-          if (num(r, 66) === 1) { while (t.code === 0 && t.value === "ATTRIB") gather(t); if (t.code === 0 && t.value === "SEQEND") gather(t); }
+          const follow = int(r, 66, 0);
+          if (!Number.isInteger(follow)) r._badFollow = true;
+          else if (follow === 1) { while (t.code === 0 && t.value === "ATTRIB") gather(t); if (t.code === 0 && t.value === "SEQEND") gather(t); }
           sink(r, null);
         } else sink(r, null);
       }
@@ -267,8 +276,10 @@ globalThis.AtriumDXF = (() => {
     function prim(r, verts) {
       if (r.type === "INSERT") {
         const at = [real(r, 10, 0), real(r, 20, 0)], sx = real(r, 41, 1), sy = real(r, 42, 1), rot = real(r, 50, 0), cs = real(r, 44, 0), rs = real(r, 45, 0), nz = real(r, 230, 1);
-        if (finite([...at, sx, sy, rot, cs, rs, nz])) return {insert: true, ...(opt.entityResult ? {reference:sourceOf(r)} : {}), layer: layerOf(r), name: str(r, 2), at, sx: sx || 1, sy: sy || 1,
-          rot, cols: Math.max(1, Math.min(1000, num(r, 70, 1) | 0)), rows: Math.max(1, Math.min(1000, num(r, 71, 1) | 0)), cs, rs, flip: nz < 0};
+        const cols = int(r, 70, 1), rows = int(r, 71, 1);
+        if (!r._badFollow && finite([...at, sx, sy, rot, cs, rs, nz, cols, rows]) && cols >= 0 && rows >= 0) return {
+          insert: true, ...(opt.entityResult ? {reference:sourceOf(r)} : {}), layer: layerOf(r), name: str(r, 2), at, sx: sx || 1, sy: sy || 1,
+          rot, cols: Math.max(1, Math.min(1000, cols)), rows: Math.max(1, Math.min(1000, rows)), cs, rs, flip: nz < 0};
         r.malformed = true;
         warn("DXF block inserts with malformed coordinates were skipped");
       }
@@ -283,7 +294,7 @@ globalThis.AtriumDXF = (() => {
       }
       if (g.flip) g.segs = transform(g.segs, OCS_FLIP, tolFor());
       return {type: r.type, layer: layerOf(r), segs: g.segs, closed: g.closed,
-        ...(opt.entityResult ? {reference:sourceOf(r), projected:r.type === "POLYLINE" && !!(num(r,70) & 8)} : {})};
+        ...(opt.entityResult ? {reference:sourceOf(r), projected:r.type === "POLYLINE" && !!(int(r,70,0) & 8)} : {})};
     }
     const yflip = g => g.kind === "line" ? {kind: "line", a: [g.a[0], -g.a[1]], b: [g.b[0], -g.b[1]]} : {kind: "arc", c: [g.c[0], -g.c[1]], r: g.r, start: g.start, end: g.end, ccw: g.ccw};
     let expanded = 0, expandedSegments = 0;
@@ -340,7 +351,11 @@ globalThis.AtriumDXF = (() => {
         let v = "";
         while (!t.done && !(t.code === 0 && t.value === "ENDSEC")) {
           if (t.code === 9) v = t.value;
-          else if (t.code === 70 && (v === "$INSUNITS" || v === "$MEASUREMENT" || v === "$LUNITS")) header[v] = +t.value;
+          else if (t.code === 70 && (v === "$INSUNITS" || v === "$MEASUREMENT" || v === "$LUNITS")) {
+            const n = intValue(t.value);
+            if (Number.isInteger(n)) header[v] = n;
+            else warn("DXF header value for " + v + " is malformed and was ignored");
+          }
           else if (v === "$ACADVER" && t.code === 1) header.$ACADVER = t.value;
           t.next();
         }
@@ -350,7 +365,15 @@ globalThis.AtriumDXF = (() => {
         let table = "";
         while (!t.done && !(t.code === 0 && t.value === "ENDSEC")) {
           if (t.code === 0 && t.value === "TABLE") { t.next(); table = t.code === 2 ? t.value : ""; continue; }
-          if (t.code === 0 && t.value === "LAYER" && table === "LAYER") { const r = gather(t); const nm = str(r, 2); if (nm) layerTable.set(nm, {color: num(r, 62, 7), off: num(r, 62, 7) < 0}); continue; }
+          if (t.code === 0 && t.value === "LAYER" && table === "LAYER") {
+            const r = gather(t), nm = str(r, 2);
+            if (nm) {
+              const c = int(r, 62, 7);
+              if (!Number.isInteger(c)) warn("DXF layer color for " + nm + " is malformed and defaulted to 7");
+              layerTable.set(nm, Number.isInteger(c) ? {color: c, off: c < 0} : {color: 7, off: false});
+            }
+            continue;
+          }
           t.next();
         }
       } else if (name === "BLOCKS") {
@@ -571,8 +594,15 @@ globalThis.AtriumDXF = (() => {
     }
     if (opt.holes) {
       const hole = (point, pad, parent) => {
-        entities.push({layer: opt.holeLayer || "HOLES", segs: [S.arc(point, pad.drill / 2, 0, 0, true)], closed: true});
-        opt.sourceEntity?.("Hole", parent ? parent.id + "/pad/" + pad.number : pad.id, pad.slotLength > pad.drill ? "approximated" : "kept");
+        const turn = parent ? (parent.angle || 0) + (parent.mirror === true ? -1 : 1) * (pad.angle || 0) : pad.angle || 0;
+        const core = A.drillCore(pad, point, turn, parent?.mirror === true), r = pad.drill / 2;
+        let segs;
+        if (core.length === 2) {
+          const [a, b] = core, t = S.angleOf(a, b), at = (c, k) => S.pointAt(c, r, k);
+          segs = [S.line(at(a, t - 90), at(b, t - 90)), S.arc(b, r, t - 90, t + 90, true), S.line(at(b, t + 90), at(a, t + 90)), S.arc(a, r, t + 90, t + 270, true)];
+        } else segs = [S.arc(point, r, 0, 0, true)];
+        entities.push({layer: opt.holeLayer || "HOLES", segs, closed: true});
+        opt.sourceEntity?.("Hole", parent ? parent.id + "/pad/" + pad.number : pad.id, "kept");
       };
       for (const i of doc.items) {
         if ((i.kind === "pad" || i.kind === "via") && i.drill > 0) hole([i.x, i.y], i);

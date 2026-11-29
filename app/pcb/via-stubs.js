@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Back-drill and via-stub report (Tools › Via Stub Report…), after Allegro's
 // backdrill analysis. A via's plated barrel that runs past the last copper
 // layer it connects to is a stub: an open-ended transmission line that
@@ -25,14 +26,7 @@ globalThis.AtriumViaStubs = (() => {
   const index = k => { if (k === "Top") return 0; if (k === "Bottom") return 127; const m = /^Inner (\d+)$/.exec(k || ""); return m ? Number(m[1]) : null; };
   const A = () => globalThis.Atrium;
 
-  function inside(p, poly) {
-    let c = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
-    }
-    return c;
-  }
+  const inside = globalThis.AtriumGeometry.inRing;
   // Copper of each net by layer: [{layer, net, test(p, r)}], built once per report.
   function copperIndex(doc, defs) {
     const {nearSegment} = A();

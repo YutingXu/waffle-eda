@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const root = path.join(__dirname, "../.."), read = file => fs.readFileSync(path.join(root, file), "utf8");
 for (const mod of ["i18n","model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model",
-  "obsolete-project","io","io-browser","parts","folder-project-ui"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
+  "io","io-browser","parts","folder-project-ui"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 
 globalThis.__testDone = (async () => {
   const project = Atrium.project("Sensor");
@@ -11,9 +11,6 @@ globalThis.__testDone = (async () => {
   const bytes = AtriumFormat2.serialize(converted.manifest);
   assert.equal(converted.manifestPath, "Sensor.waffle");
   assert.equal(AtriumFormat2Model.parse(bytes,{kind:"project"}).header.formatVersion, "2.0");
-  const obsolete = new TextEncoder().encode('{"format":"atrium","formatVersion":"1.5","documents":[]}');
-  for (const name of ["Board.waffle", "OLD.ATRIUM"])
-    assert.throws(() => AtriumIO.read(name,obsolete), /re-import the design from its source EDA/);
   let choice, picked;
   globalThis.AtriumHost = {
     chooseProjectFolder(options) { choice = options; return null; },

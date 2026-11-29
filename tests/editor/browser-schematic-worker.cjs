@@ -1,0 +1,459 @@
+"use strict";
+// Run after preparing the app assets. This suite uses trusted Chromium input,
+// real dedicated Workers and the same Git helper as the desktop application.
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const {parseArgs} = require("node:util");
+const {startTrace, summarizeFile} = require("../../scripts/ci/interaction_trace.cjs");
+const serveApp = require("../support/browser-app-server.cjs");
+const {profile} = require("../fixtures/notebook-labs.cjs");
+const {installProbe, rendererProbes, rendererSourceProbes, observed} = require("./support/worker-probe.cjs");
+const {git} = require("./support/result-search.cjs");
+
+const queryEngine = [
+  "AtriumQueryService.search", "AtriumQueryService.selection", "AtriumQueryService.plan",
+  "AtriumDesignQuery.parse", "AtriumDesignQuery.prepare", "AtriumDesignQuery.compile",
+  "AtriumDesignQueryParser.parse", "AtriumDesignQueryIndex.runDocument", "AtriumQueryFields.complete"
+];
+const findEngine = [
+  "AtriumFindReplace.search", "AtriumFindReplace.searchSteps",
+  "AtriumFindReplace.replacementPlan", "AtriumFindReplace.replace"
+];
+
+async function search(page, cdp) {
+  const intentProject = "worker-intent-project";
+  await rendererSourceProbes(cdp, "checks/net-intent-index.js", ["sheetFacts", "findRegulators"], intentProject);
+  await page.addScriptTag({path:path.resolve(__dirname, "../schematic/sch-bench-project.js")});
+  const {refs, revision, stats, intentDoc, jobsBeforeOpen} = await page.evaluate(async intentProject => {
+    const h = AtriumNavHost;
+    await AtriumLazy.need(["AtriumSchObjects", "AtriumInsightsUI"]);
+    const {project, stats} = makeAtriumSchBenchProject({sheets:30, cells:80});
+    project.id = intentProject;
+    project.documents = project.documents.filter(doc => doc.kind === "schematic");
+    project.parameters = {WorkerTolerance:"10 mm"};
+    const sheet = project.documents[0];
+    const originalItems = sheet.items.length;
+    const place = (ref, label, category, x, terms, parameters) => {
+      const id = "worker-intent-" + label, def = {id, name:label, category, prefix:"U", symbol:{
+        pins:terms.map(([name], i) => ({number:String(i + 1), name, x:0, y:i * 5, electrical:4})), shapes:[]
+      }};
+      const part = {id:id + "-part", kind:"part", ref, def:id, x, y:-80, angle:0, parameters};
+      project.library.push(def);
+      sheet.items.push(part);
+      Atrium.pins(part, def, "schematic").forEach((pin, i) => {
+        sheet.items.push({kind:"netlabel", id:id + "-net-" + pin.number,
+          text:terms[i][1], x:pin.at[0], y:pin.at[1]});
+      });
+    };
+    place("U90999", "regulator", "Voltage regulator", 0,
+      [["VIN","INTENT_INPUT"], ["VOUT","INTENT_HEATER"], ["GND","GND"]], {Vout:"48 V"});
+    place("U91000", "load", "IC", 20, [["VDD_1V8","INTENT_HEATER"]], {});
+    stats.items += sheet.items.length - originalItems;
+    const jobsBeforeOpen = waffleWorkerProbe.jobs.length;
+    await h.replaceProject(project, {force:true});
+    globalThis.AtriumStartPage?.close();
+    const refs = project.documents.at(-1).items.filter(item => item.kind === "part").slice(-4)
+      .map(item => item.ref);
+    await AtriumLazy.need("AtriumButterEditor");
+    await (await AtriumLazy.need("AtriumQueryUI")).open();
+    // Keep the independent headless API loaded as a tripwire for a UI fallback.
+    await AtriumLazy.need(["AtriumQueryService", "AtriumFindReplace"]);
+    return {refs, revision:h.revision(), stats, intentDoc:sheet.id, jobsBeforeOpen};
+  }, intentProject);
+  const query = page.locator(".intel-query-source");
+  await query.waitFor();
+  await rendererProbes(cdp, [...queryEngine, ...findEngine]);
+  let generation;
+  const sameProjection = (proof, operation) => {
+    const completed = proof.jobs.find(job => job.operation === operation && job.replies.length);
+    assert.ok(completed?.generation != null, "Missing generation for " + operation);
+    generation ??= completed.generation;
+    assert.equal(completed.generation, generation, operation + " reseeded an unchanged design");
+  };
+
+  // Warm the same document revision with a different expression and verify
+  // both first query processing and subsequent terms on that live snapshot.
+  for (const [i, ref] of [refs[0], refs[1], refs[2], refs[1]].entries()) {
+    const source = 'part where designator = "' + ref + '"';
+    const proof = await observed(page, "query-" + i, {operations:["query-search"], input:"input"}, async () => {
+      await query.fill(source);
+      await page.waitForFunction(({source,ref}) => {
+        const state = AtriumQueryUI.state();
+        const row = document.querySelector('.intel-query-results [data-index="0"] .ui-row-title');
+        return state.source === source && state.kind === "complete" && row?.textContent === ref && row.getClientRects().length;
+      }, {source, ref});
+    });
+    sameProjection(proof, "query-search");
+    assert.equal(await page.evaluate(() => AtriumNavHost.revision()), revision);
+  }
+  const fields = await observed(page, "query-field-completion", {operations:["query-fields"], input:"input"}, async () => {
+    await query.fill("part where WorkerTol");
+    await page.locator(".intel-query-editor .ui-select-option").filter({hasText:/^WorkerTolerance\b/}).waitFor();
+    await query.press("Tab");
+    assert.equal(await query.inputValue(), "part where WorkerTolerance ");
+  });
+  sameProjection(fields, "query-fields");
+
+  await page.evaluate(() => AtriumNavHost.act("find-replace"));
+  const dialog = page.locator("dialog.fr-dialog[open]"), find = dialog.locator(".fr-find");
+  await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
+  for (const [i, ref] of [refs[0], refs[2], refs[3], refs[2]].entries()) {
+    const proof = await observed(page, "find-" + i, {operations:["find-search"], input:"input"}, async () => {
+      await find.fill(ref);
+      await dialog.locator(".fr-hit mark").filter({hasText:new RegExp("^" + ref + "$")}).first().waitFor();
+    });
+    sameProjection(proof, "find-search");
+    assert.equal(await page.evaluate(() => AtriumNavHost.revision()), revision);
+  }
+  await find.press("Escape");
+  await verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen});
+  console.log("Query and Find fixture:", stats.items, "schematic objects");
+}
+
+async function verifyIntent(page, {intentProject, intentDoc, jobsBeforeOpen}) {
+  const prior = /U91000 pin VDD_1V8 .*INTENT_HEATER.*48 V from Vout on U90999/;
+  const fresh = /U90999 pin VOUT supplies 48 V from Vout on U90999, but 1V8 is named for 1\.8 V/;
+  async function hint(part, pattern) {
+    const ready = await page.waitForFunction(({part, source, doc}) => AtriumInsightsUI.current().some(row =>
+      row.check === "railPinMismatch" && row.doc === doc && row.objects.includes(part) && new RegExp(source).test(row.message)),
+      {part, source:pattern.source, doc:intentDoc});
+    await ready.dispose();
+  }
+  const opened = await page.waitForFunction(({from, intentProject, intentDoc}) => {
+    const calls = waffleWorkerProbe.renderer.filter(call => call.projectId === intentProject);
+    if (calls.length || waffleWorkerProbe.jobs.slice(from).some(job =>
+      job.operation === "schematic-insights" && job.documentId === intentDoc &&
+      job.replies.some(reply => reply.type === "result" && !reply.error))) return {calls};
+  }, {from:jobsBeforeOpen, intentProject, intentDoc});
+  try {assert.deepEqual((await opened.jsonValue()).calls, [], "Opening the project ran the bulk intent index in the editor");}
+  finally {await opened.dispose();}
+  await hint("worker-intent-load-part", prior);
+  await page.evaluate(() => AtriumNavHost.act("insights-panel"));
+  const messages = page.locator(".msg-panel");
+  await messages.locator("input[type=search]").fill("48 V from Vout");
+  await messages.locator(".msg-col-text").filter({hasText:prior}).waitFor();
+
+  await page.evaluate(() => AtriumNavHost.act("find-replace"));
+  const dialog = page.locator("dialog.fr-dialog[open]");
+  await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
+  await dialog.locator(".fr-find").fill("INTENT_HEATER");
+  await dialog.locator(".fr-replace").fill("1V8");
+  await dialog.locator(".fr-hit").nth(1).waitFor();
+  await observed(page, "net-intent-rename", {operations:["find-replace", "schematic-insights"], input:"click"}, async () => {
+    await dialog.getByRole("button", {name:"Replace All", exact:true}).click();
+    await hint("worker-intent-regulator-part", fresh);
+    await dialog.locator(".fr-find").press("Escape");
+    await messages.locator(".msg-col-text").filter({hasText:fresh}).waitFor();
+    const names = await page.evaluate(doc => ["worker-intent-regulator-net-2", "worker-intent-load-net-1"]
+      .map(id => AtriumNavHost.docById(doc).items.find(item => item.id === id)?.text), intentDoc);
+    assert.deepEqual(names, ["1V8", "1V8"], "The labels on both real terminals were updated");
+    assert.equal(await messages.locator(".msg-col-text").filter({hasText:prior}).count(), 0,
+      "The previous load warning disappears when the new rail name reveals the regulator fault");
+  });
+  await page.waitForFunction(() => !AtriumInsightsUI.running());
+  const renderer = await page.evaluate(id => waffleWorkerProbe.renderer.filter(call => call.projectId === id), intentProject);
+  assert.deepEqual(renderer, [], "The project-open and net-edit Insights passes never ran the bulk intent index in the editor");
+  console.log("Net intent shows the regulator evidence and replaces the old warning after a net edit");
+}
+
+async function fanoutProject(page) {
+  await page.evaluate(async () => {
+    const h = AtriumNavHost;
+    AtriumPower.setMode("always");
+    const R = await AtriumLazy.need("AtriumDesignQueryRecord");
+    const terminal = {id:"worker-terminal", name:"Terminal", symbol:{
+      pins:[{number:"1", name:"1", x:0, y:0, electrical:4}], shapes:[]
+    }};
+    const project = Atrium.project("Worker fanout", [terminal]);
+    project.rules = {format:"atrium-rules", version:3, units:"mm", list:[{
+      id:"worker-global", type:"ercNetScope", name:"Net Identifier Scope", enabled:true,
+      priority:1, where:"schematic", scope:R.selector("all"), netScope:"global"
+    }]};
+    project.documents = ["local", "remote"].map((id, sheet) => {
+      const d = {...Atrium.sheet("schematic", id), id};
+      for (let i = 0; i < 128; i++) {
+        const number = i * 2 + 1 + sheet, x = i % 16 * 10, y = Math.floor(i / 16) * 10;
+        d.items.push({kind:"part", id:"pin-" + number, ref:"TP" + number, def:terminal.id, x, y, angle:0, value:""});
+        if (i) d.items.push({kind:"wire", id:id + "-wire-" + i,
+          points:[[(i - 1) % 16 * 10, Math.floor((i - 1) / 16) * 10], [x,y]]});
+      }
+      d.items.push({kind:"netlabel", id:id + "-label", text:"FANOUT_A", x:0, y:0});
+      d.items.push({...AtriumSchObjects.make("port", [20,100], {text:"WORKER_LINK", io:sheet ? "output" : "input"}),
+        id:id + "-port"});
+      return d;
+    });
+    await h.replaceProject(project, {force:true});
+    h.selectDocument("local");
+    globalThis.AtriumStartPage?.close();
+    await AtriumLazy.need(["AtriumNavigatorPanel", "AtriumConnectionPreview", "AtriumChecks", "AtriumERC",
+      "AtriumFindReplace", "AtriumNetsPanel"]);
+    h.act("navigator-panel");
+    AtriumChecks.scheduler.plan("erc", {now:true});
+    h.on("frame", () => { window.waffleWorkerFrame = {doc:h.currentId(), net:h.highlight(), selection:h.selection()}; });
+  });
+}
+
+async function schematic(page, cdp) {
+  await fanoutProject(page);
+  await rendererProbes(cdp, [...findEngine, "AtriumERC.runAsync", "AtriumERC.steps",
+    "AtriumHierarchy.compile", "AtriumHierarchy.compileCached", "AtriumSheetConnections.stages",
+    "AtriumNavigatorPanel.model", "AtriumNavigatorPanel.flatten", "AtriumNetsPanel.summary"]);
+  const filter = page.getByRole("searchbox", {name:"Search the Navigator"});
+  const net = name => page.locator('.navp-row[data-type="net"]').filter({has:page.getByText(name, {exact:true})});
+  await filter.fill("FANOUT");
+  await net("FANOUT_A").filter({hasText:"256 pins"}).waitFor();
+
+  await observed(page, "navigator-filter", {operations:["schematic-navigator"], input:"input"}, async () => {
+    await filter.fill("FANOUT_A");
+    await net("FANOUT_A").filter({hasText:"256 pins"}).waitFor();
+  });
+  await observed(page, "navigator-latest-filter-enter", {operations:["schematic-navigator"], input:"input"}, async () => {
+    const tree = page.getByRole("tree", {name:"Compiled design"});
+    await filter.fill("TP127");
+    await filter.fill("TP198");
+    await filter.press("Enter");
+    await tree.getByText("TP198", {exact:true}).waitFor();
+    await page.waitForFunction(() => AtriumNavHost.currentId() === "remote" && AtriumNavHost.selection().includes("pin-198"));
+    assert.equal(await tree.getByText("TP127", {exact:true}).count(),0);
+  });
+  await page.evaluate(() => AtriumNavHost.selectDocument("local"));
+  await filter.fill("FANOUT_A");
+  await page.locator('.navp-row[data-type="net"][aria-expanded="false"]').filter({hasText:"FANOUT_A"}).waitFor();
+  await observed(page, "navigator-expand", {operations:[], input:"click"}, async () => {
+    await net("FANOUT_A").locator(".navp-twisty").click();
+    await page.getByText("TP2-1", {exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => AtriumNavigatorPanel.rows().filter(row => row.type === "pin").length), 256);
+  });
+  await observed(page, "navigator-remote-terminal", {operations:[], input:"click"}, async () => {
+    await page.getByText("TP2-1", {exact:true}).click();
+    await page.waitForFunction(() => {
+      const f = window.waffleWorkerFrame;
+      return f?.doc === "remote" && f.net === "FANOUT_A" && f.selection.includes("pin-2") &&
+        document.querySelector('.navp-row[data-type="pin"].is-lit');
+    });
+  });
+
+  // Efficiency mode leaves connections cold until a real canvas hover asks.
+  // Put a separate port in view so pin highlights cannot obscure the test.
+  const point = await page.evaluate(() => {
+    const h = AtriumNavHost, doc = h.doc(), port = doc.items.find(item => item.id === "remote-port");
+    AtriumCamera.land();
+    h.view().restoreCamera({cx:port.x, cy:port.y, scale:16, referenceScale:16});
+    h.redraw();
+    const canvas = h.canvas(), rect = canvas.getBoundingClientRect();
+    const [x,y] = h.view().worldToScreen([port.x,port.y]);
+    for (let dx = -120; dx <= 120; dx += 3) {
+      const client = [rect.left + x + dx, rect.top + y];
+      if (document.elementFromPoint(...client) === canvas && h.hit(canvas, ...client)?.item?.id === port.id) return client;
+    }
+    return null;
+  });
+  assert.ok(point, "The remote connection port must be visible");
+  await observed(page, "connection-preview", {operations:["schematic-connections"], input:"pointermove"}, async () => {
+    await page.mouse.move(...point);
+    await page.locator('.sheet-connection-card .sheet-connection-target[data-item="local-port"]').waitFor();
+  });
+  await page.evaluate(() => AtriumPower.setMode("off"));
+
+  await page.evaluate(() => AtriumNavHost.act("find-replace"));
+  const dialog = page.locator("dialog.fr-dialog[open]");
+  await dialog.getByLabel("Scope", {exact:true}).selectOption("project");
+  await filter.fill("FANOUT");
+  async function rename(name, before, after, operations, displayed) {
+    await dialog.locator(".fr-find").fill(before);
+    await dialog.locator(".fr-replace").fill(after);
+    await dialog.locator(".fr-hit").nth(1).waitFor();
+    const revision = await page.evaluate(() => AtriumNavHost.revision());
+    await observed(page, name, {operations:["find-replace", "schematic-live", ...operations], input:"click"}, async () => {
+      await dialog.getByRole("button", {name:"Replace All", exact:true}).click();
+      await displayed();
+      await page.waitForFunction(({before,after}) => {
+        const names = AtriumChecks.live().result?.hierarchy.nets || [];
+        return names.some(n => n.name === after && n.pins.length === 256) &&
+          !names.some(n => n.name === before) &&
+          AtriumNavHost.project().documents.every(d => d.items.find(i => i.id === d.id + "-label").text === after);
+      }, {before,after});
+    });
+    assert.ok(await page.evaluate(() => AtriumNavHost.revision()) > revision, "Rename commits an editor revision");
+  }
+  const navigatorCount = name => net(name).filter({hasText:"256 pins"}).waitFor();
+  await rename("rename-0", "FANOUT_A", "FANOUT_B", ["schematic-navigator"], () => navigatorCount("FANOUT_B"));
+  await rename("rename-1", "FANOUT_B", "FANOUT_A", ["schematic-navigator"], () => navigatorCount("FANOUT_A"));
+
+  await page.evaluate(() => AtriumNavHost.act("nets-panel"));
+  const grid = page.getByRole("grid", {name:"Nets", exact:true});
+  await page.getByRole("searchbox", {name:"Filter nets"}).fill("FANOUT");
+  const netRow = name => grid.getByRole("row").filter({has:page.getByRole("gridcell", {name, exact:true})});
+  await netRow("FANOUT_A").waitFor();
+  assert.equal(await netRow("FANOUT_A").getByRole("gridcell").last().textContent(), "256");
+  await rename("rename-active-nets-table", "FANOUT_A", "FANOUT_C", ["schematic-nets"], async () => {
+    await netRow("FANOUT_C").waitFor();
+    assert.equal(await netRow("FANOUT_C").getByRole("gridcell").last().textContent(), "256");
+    assert.equal(await netRow("FANOUT_A").count(), 0, "The open Nets table removes its old row");
+  });
+  await page.evaluate(async () => {
+    const h = AtriumNavHost, project = Atrium.project("Windowed Navigator", h.project().library);
+    document.querySelector("dialog.fr-dialog[open]").close();
+    const local = project.documents[0], remote = Atrium.sheet("schematic", "Windowed remote");
+    project.documents = [local,remote];
+    for (let i=0;i<900;i++) local.items.push({kind:"part",id:"window-"+i,ref:"WINDOW"+(i+1),
+      def:project.library[0].id,value:"Window fixture",x:i*3,y:0,angle:0});
+    remote.items.push({...AtriumSchObjects.make("port",[0,0],{text:"Last remote port"}),id:"last-port"});
+    await h.replaceProject(project,{force:true});
+    if (!AtriumNavigatorPanel.isOpen()) h.act("navigator-panel");
+  });
+  await filter.fill("");
+  const tree = page.getByRole("tree",{name:"Compiled design"});
+  await tree.getByText("WINDOW1",{exact:true}).waitFor();
+  const loaded = await page.evaluate(() => {
+    const rows=AtriumNavigatorPanel.rows();
+    return [rows.length,rows.filter(Boolean).length];
+  });
+  assert.ok(loaded[0]>900 && loaded[1]<=64, "A large tree receives one viewport of rows");
+  await observed(page, "navigator-window-end-enter", {operations:["schematic-navigator"], input:"keydown"}, async () => {
+    await tree.press("End");
+    await tree.press("Enter");
+    await tree.locator('.navp-row[data-type="port"]').getByText("Last remote port",{exact:true}).waitFor();
+    await page.waitForFunction(() => AtriumNavHost.doc().name==="Windowed remote" && AtriumNavHost.selection().includes("last-port"));
+  });
+}
+
+async function busyGitSearch(page) {
+  const older = "Revision fixture 027", newest = "Revision fixture 081";
+  const input = page.locator("dialog.gp-dialog[open] .gp-search");
+  const label = "git-busy-search";
+  await page.waitForFunction(() => window.waffleGitReads.logs.every(row => row.end));
+  await page.evaluate(older => {
+    const read = window.waffleReadGit;
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    window.waffleReleaseGit = release;
+    // Run the actual native helper. Hold only the older result's delivery to
+    // force the native request ordering that the renderer must handle.
+    window.waffleReadGit = async (grant, op, args) => {
+      const reply = await read(grant, op, args);
+      if (op === "log" && args.search === older) await held;
+      return reply;
+    };
+  }, older);
+  try {
+    const proof = await observed(page, label, {operations:[], input:"input"}, async () => {
+      await input.fill(older);
+      await page.waitForFunction(term => window.waffleGitReads.logs.some(row => row.term === term && !row.end), older);
+      await input.fill(newest);
+      const rows = page.locator("dialog.gp-dialog[open] .gp-subject");
+      await rows.filter({hasText:newest}).waitFor();
+      assert.deepEqual(await rows.allTextContents(), [newest]);
+      assert.equal(await page.evaluate(term => !!window.waffleGitReads.logs.find(row => row.term === term)?.end, older), false,
+        "The latest row is available before the older native reply");
+      await page.evaluate(() => window.waffleReleaseGit());
+      await page.waitForFunction(term => window.waffleGitReads.logs.some(row => row.term === term && row.end), older);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      assert.deepEqual(await rows.allTextContents(), [newest], "The late result cannot replace the latest rows");
+      const reads = await page.evaluate(terms => window.waffleGitReads.logs.filter(row => terms.includes(row.term)),
+        [older,newest]);
+      assert.deepEqual(reads.map(row => row.term), [older,newest]);
+      assert.ok(reads.every(row => row.transport === "session" || row.transport === "one-shot"),
+        "Both reads reached a real native Git helper");
+    });
+    assert.equal(proof.jobs.some(job => job.operation === "git-graph"), false);
+  } catch (error) {
+    const debug = await page.evaluate(() => ({...window.waffleDebug(), status:document.querySelector(".gp-status")?.textContent,
+      source:document.querySelector(".gp-search")?.value}));
+    throw new Error(error.message + "\nGit evidence: " + JSON.stringify(debug), {cause:error});
+  } finally {
+    await page.evaluate(() => window.waffleReleaseGit());
+  }
+}
+
+async function gitSearch(page, cdp) {
+  await page.getByRole("button", {name:"Continue to editor", exact:true}).click();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => AtriumLazy.need("AtriumCommitGraph"));
+  await rendererProbes(cdp, ["AtriumCommitGraph.revisionPage"]);
+  const cleanup = [];
+  const clipboard = text => page.evaluate(value => navigator.clipboard.writeText(value), text);
+  const repeat = 2;
+  let openings = 0, searches = 0, typed = 0;
+  try {
+    await git({page, repeat, workload:{}, cleanup, clipboard, async measure(label, event, install, arg, action) {
+      const ready = await page.evaluateHandle(install, arg);
+      try {
+        const opening = event.type === "click";
+        const operations = opening ? ["git-graph"] : [];
+        const phase = label + "-" + (opening ? openings++ : searches++);
+        let detail;
+        const proof = await observed(page, phase, {operations, input:event.type}, async () => {
+          await page.evaluate(({type, selector, value}) => {
+            const input = e => {
+              if (!e.isTrusted || selector && !e.target.closest(selector) ||
+                  value != null && e.target.value !== value) return;
+              window.removeEventListener(type, input, true);
+              window.waffleResult = {input:{time:e.timeStamp}};
+            };
+            window.addEventListener(type, input, true);
+          }, event);
+          await action();
+          const result = await page.waitForFunction(read => read(), ready);
+          try { detail = await result.jsonValue(); } finally { await result.dispose(); }
+          if (opening) await page.locator("svg.gp-graph").first().waitFor();
+        });
+        if (!opening) {
+          assert.equal(proof.jobs.some(job => job.operation === "git-graph"), false,
+            "A filtered Git search must not request graph lanes");
+        }
+        if (label === "git-search-matching-commit" && ++typed === repeat) await busyGitSearch(page);
+        return {detail};
+      } finally { await ready.dispose(); }
+    }});
+    console.log("Git used its real native helper and worker graph, and ignored late search results");
+  } finally {
+    for (const close of cleanup.reverse()) await close();
+  }
+}
+
+module.exports = async function run(browser, {suite = "search,schematic,git", trace:directory} = {}) {
+  const suites = {search, schematic, git:gitSearch}, names = suite.split(",");
+  assert.ok(names.every(name => Object.hasOwn(suites,name)), "Unknown worker verification suite");
+  const trace = directory && path.resolve(directory);
+  if (trace) await fs.mkdir(trace, {recursive:true});
+  const server = await serveApp({mime:{".html":"text/html", ".css":"text/css", ".js":"text/javascript",
+    ".mjs":"text/javascript", ".wasm":"application/wasm", ".json":"application/json"}});
+  try {
+    for (const name of names) {
+      const page = await browser.newPage({viewport:{width:1440, height:900}});
+      const errors = [];
+      const workers = new Set();
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("worker", worker => workers.add(worker.url()));
+      page.setDefaultTimeout(12000);
+      const file = trace && path.join(trace, name + ".trace.json.gz");
+      let stop;
+      try {
+        await profile(page, {"butter.query":true});
+        await page.addInitScript(installProbe);
+        await page.goto(server.url);
+        await page.waitForFunction(() => globalThis.AtriumNavHost && document.readyState === "complete");
+        const cdp = await page.context().newCDPSession(page);
+        if (file) stop = await startTrace(cdp);
+        await suites[name](page, cdp);
+        assert.deepEqual(errors, [], "Editor page errors");
+        assert.ok(workers.size, "Chromium must observe a dedicated worker target");
+      } finally {
+        try { if (stop) await stop(file); } finally { await page.close(); }
+      }
+      if (file) {
+        const summary = await summarizeFile(file);
+        await fs.writeFile(path.join(trace, name + ".json"), JSON.stringify(summary, null, 2) + "\n", {flag:"wx"});
+      }
+    }
+  } finally { await server.close(); }
+};
+
+if (require.main === module) {
+  const {values} = parseArgs({options:{suite:{type:"string"}, trace:{type:"string"}}});
+  require("../support/standalone-chromium.cjs")(
+    () => process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"},
+    browser => module.exports(browser, values), error => { console.error(error); process.exitCode = 1; });
+}

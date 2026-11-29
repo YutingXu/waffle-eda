@@ -1367,11 +1367,27 @@ globalThis.AtriumFabOutputs = (() => {
     return out;
   }
   function drillTable(model, o, prepared) {
+    const metric = o.drillUnits === "mm", scale = metric ? 1 : 1 / 25.4, places = metric ? 3 : 4;
     const rows = [];
     let n = 0;
     for (const g of drillGroups(model)) {
       const file = drillFileName(model, g, o).name, {tools} = prepared?.tools(g, o) ?? drillTools(g, o);
-      for (const t of tools) rows.push({symbol: n++, group: g, tool: t, file});
+      for (const t of tools) {
+        if (!t.hits.some(h => h.endpoints)) {
+          rows.push({symbol: n++, group: g, tool: t, file, hits: t.hits, sizeLabel: t.label, slot: 0});
+          continue;
+        }
+        const bySlot = new Map();
+        for (const h of t.hits) {
+          const sl = h.endpoints ? Math.hypot(h.endpoints[1][0] - h.endpoints[0][0], h.endpoints[1][1] - h.endpoints[0][1]) + h.d : 0;
+          const slotLabel = sl > 0 ? fixed(sl * scale, places) : "";
+          if (!bySlot.has(slotLabel)) bySlot.set(slotLabel, {slot: sl > 0 ? +slotLabel : 0, slotLabel, hits: []});
+          bySlot.get(slotLabel).hits.push(h);
+        }
+        for (const p of [...bySlot.values()].sort((a, b) => a.slot - b.slot)) {
+          rows.push({symbol: n++, group: g, tool: t, file, hits: p.hits, sizeLabel: p.slotLabel ? t.label + " x " + p.slotLabel + " slot" : t.label, slot: p.slot});
+        }
+      }
     }
     return rows;
   }
@@ -1437,7 +1453,10 @@ globalThis.AtriumFabOutputs = (() => {
     }
     const rows = drillTable(model, o, prepared), features = [], unit = o.drillUnits === "mm" ? "mm" : "in";
     const b = model.extents || [0, 0, 0, 0], R = .5, W = .1;
-    for (const row of rows) for (const h of row.tool.hits) features.push(...symbolFeatures(row.symbol, h.at, R, W));
+    for (const row of rows) for (const h of row.hits || row.tool.hits) {
+      features.push(...symbolFeatures(row.symbol, h.at, R, W));
+      if (h.endpoints) features.push({t: "stroke", points: h.endpoints, width: W});
+    }
     if (model.boardShape) {
       for (const c of AtriumBoardShape.profileContours(model.boardShape)) for (const g of c) {
         features.push(g.kind === "arc" ? {t:"stroke", width:.1, arc:g} : {t:"stroke", width:.1, points:[g.a,g.b]});
@@ -1446,8 +1465,9 @@ globalThis.AtriumFabOutputs = (() => {
     // Drill table under the board (the model is Y down).
     const size = 1, pitch = 1.9, gap = 2 * size, x0 = b[0], y0 = b[3] + 5;
     const head = ["SYMBOL", "HITS", "SIZE (" + unit.toUpperCase() + ")", "PLATED", "USE", "LAYER PAIR", "FILE"];
-    const cells = rows.map(r => ["", String(r.tool.hits.length), r.tool.label, r.group.plated ? "YES" : "NO", r.tool.use, r.group.pair ? r.group.pair.name : "", r.file]);
-    const total = rows.reduce((s, r) => s + r.tool.hits.length, 0);
+    const cells = rows.map(r => ["", String((r.hits || r.tool.hits).length), r.sizeLabel || r.tool.label, r.group.plated ? "YES" : "NO", r.tool.use, r.group.pair ? r.group.pair.name : "", r.file]);
+    const total = rows.reduce((s, r) => s + (r.hits || r.tool.hits).length, 0);
+    const toolCount = new Set(rows.map(r => r.group.key + "|" + r.tool.code)).size;
     const widths = head.map((h, c) => Math.max(c === 0 ? 4 : 0, Array.from(h).length, ...cells.map(r => Array.from(r[c]).length)) * size);
     const xs = []; let x = x0;
     for (const w of widths) { xs.push(x); x += w + gap; }
@@ -1463,7 +1483,7 @@ globalThis.AtriumFabOutputs = (() => {
       cells[k].forEach((v, c) => { if (c) put(v, [xs[c], y]); });
     }
     features.push({t: "stroke", points: [[x0, y + .5], [right, y + .5]], width: .1});
-    put("TOTAL " + total + " HOLE" + (total === 1 ? "" : "S") + " IN " + rows.length + " TOOL" + (rows.length === 1 ? "" : "S"), [x0, y + pitch]);
+    put("TOTAL " + total + " HOLE" + (total === 1 ? "" : "S") + " IN " + toolCount + " TOOL" + (toolCount === 1 ? "" : "S"), [x0, y + pitch]);
     return {key: "drillmap", ext: "GD1", title: "Drill Drawing", group: "Drill drawing", fileFunction: "Drillmap", polarity: "Positive", features, count: rows.length};
   }
 
@@ -1490,25 +1510,28 @@ globalThis.AtriumFabOutputs = (() => {
     const sourceDrill = p.sourceDrill === undefined ? sourceDrillLayout(model) : p.sourceDrill;
     const drawingSymbol = r => {
       if (!sourceDrill) return symbolName(r.symbol);
-      return [...new Set(r.tool.hits.map(h => {
+      return [...new Set((r.hits || r.tool.hits).map(h => {
         const mark = sourceDrill.tools[h.sourceDrillTool].mark;
         return mark === null ? "unmarked" : mark >= 15 ? "letter " + String.fromCharCode(65 + mark - 15) : "Altium symbol " + mark;
       }))].join(", ");
     };
     for (const g of groups) {
-      const mine = rows.filter(r => r.group === g), hits = mine.reduce((s, r) => s + r.tool.hits.length, 0), smallest = Math.min(...mine.map(r => r.tool.size));
+      const mine = rows.filter(r => r.group === g), hits = mine.reduce((s, r) => s + (r.hits || r.tool.hits).length, 0), smallest = Math.min(...mine.map(r => r.tool.size));
+      const toolCount = new Set(mine.map(r => r.tool.code)).size;
+      const sizeW = Math.max(12, ...mine.map(r => (r.sizeLabel || r.tool.label).length + 2));
       L.push("File: " + mine[0].file, "  X2 file function: " + drillFunction(model, g),
         "  Layer pair: L" + (g.span[0] + 1) + "-L" + (g.span[1] + 1) + " " + (g.pair?.name || "") + " (" + (g.backdrill ? "back-drill from " + g.backdrill : g.laser ? "microvia" : g.pair?.kind || "") + ")" +
           (g.plated && model.stackStored && g.pair && !g.pair.defined ? " - not a drill pair of the layer stack" : "") + (g.region ? " in " + g.region.name : ""),
-        "  " + "Tool".padEnd(6) + ("Size (" + unit + ")").padEnd(12) + "Hits".padEnd(7) + "Plated".padEnd(8) + "Use".padEnd(26) + "Symbol");
-      for (const r of mine) L.push("  " + r.tool.code.padEnd(6) + r.tool.label.padEnd(12) + String(r.tool.hits.length).padEnd(7) + (g.plated ? "yes" : "no").padEnd(8) + r.tool.use.padEnd(26) + drawingSymbol(r));
+        "  " + "Tool".padEnd(6) + ("Size (" + unit + ")").padEnd(sizeW) + "Hits".padEnd(7) + "Plated".padEnd(8) + "Use".padEnd(26) + "Symbol");
+      for (const r of mine) L.push("  " + r.tool.code.padEnd(6) + (r.sizeLabel || r.tool.label).padEnd(sizeW) + String((r.hits || r.tool.hits).length).padEnd(7) + (g.plated ? "yes" : "no").padEnd(8) + r.tool.use.padEnd(26) + drawingSymbol(r));
       // Laser microvias: IPC-2226 aspect ratio is the dielectric depth over the hole.
       const d = g.laser ? dielectric(g) : g.plated ? (g.span[0] === 0 && g.span[1] === last && thickness > 0 ? thickness : depth(g)) : null, hole = unit === "mm" ? smallest : smallest * 25.4;
-      L.push("  " + mine.length + " tool" + (mine.length === 1 ? "" : "s") + ", " + hits + " hit" + (hits === 1 ? "" : "s") + "; smallest " + trim(smallest, 4) + " " + unit +
+      L.push("  " + toolCount + " tool" + (toolCount === 1 ? "" : "s") + ", " + hits + " hit" + (hits === 1 ? "" : "s") + "; smallest " + trim(smallest, 4) + " " + unit +
         (d > 0 && hole > 0 ? "; aspect ratio " + trim(d / hole, 2) + ":1 over " + trim(d, 3) + " mm" + (g.laser ? " of dielectric" : "") : "") + ".", "");
     }
-    const total = rows.reduce((s, r) => s + r.tool.hits.length, 0);
-    L.push("Total: " + groups.length + " drill file" + (groups.length === 1 ? "" : "s") + ", " + rows.length + " tool" + (rows.length === 1 ? "" : "s") + ", " + total + " hole" + (total === 1 ? "" : "s") + ".");
+    const total = rows.reduce((s, r) => s + (r.hits || r.tool.hits).length, 0);
+    const totalTools = new Set(rows.map(r => r.group.key + "|" + r.tool.code)).size;
+    L.push("Total: " + groups.length + " drill file" + (groups.length === 1 ? "" : "s") + ", " + totalTools + " tool" + (totalTools === 1 ? "" : "s") + ", " + total + " hole" + (total === 1 ? "" : "s") + ".");
     if (model.hdi?.length) L.push("", "HDI and via construction:", ...model.hdi.map(n => "  - " + n));
     const issues = (model.layerIssues || []).filter(i => i.kind === "drillPair");
     if (issues.length) { L.push("", "Drill pairs to check:"); for (const i of issues) L.push("  - " + i.count + " hole" + (i.count === 1 ? "" : "s") + " from " + PCB.name(i.from) + " to " + PCB.name(i.to) + " (not a drill pair of the layer stack)"); }

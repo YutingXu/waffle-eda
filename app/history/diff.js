@@ -1,5 +1,8 @@
 "use strict";
 // @ts-ignore CommonJS entry point; native and browser hosts declare this dependency in their loaders.
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+// @ts-ignore CommonJS entry point; native and browser hosts declare this dependency in their loaders.
 if (!globalThis.AtriumComponentMatch && typeof require === "function") require("../library/component-match.js");
 // @ts-ignore CommonJS consumers use the same perimeter validator as the browser and worker.
 if (!globalThis.AtriumBoardShape && typeof require === "function") require("../pcb/board-shape.js");
@@ -858,14 +861,7 @@ globalThis.AtriumDiff = (() => {
     }
     return {cell, grid, pours};
   }
-  function inRing(p, ring) {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const a = ring[i], b = ring[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1] || 1e-12) + a[0]) inside = !inside;
-    }
-    return inside;
-  }
+  const inRing = (p, ring) => globalThis.AtriumGeometry.inRing(p, ring);
   function attachment(index, info, o) {
     const pad = info.pad, at = info.at, own = info.net || "", out = {own: false, foreign: new Set(), ids: new Set()};
     if (!pad || !at) return out;
@@ -927,20 +923,6 @@ globalThis.AtriumDiff = (() => {
   // holes cover the same area within that band. Stored data, links, arcs and signatures are
   // derived from that copper and never compared on their own.
   const ALTIUM_UNIT = 0.00000254;
-  const B64 = (() => { const t = new Int16Array(128).fill(-1), s = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; for (let i = 0; i < 64; i++) t[s.charCodeAt(i)] = i; return t; })();
-  function bytesOf(text) {
-    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
-    let n = text.length; while (n && text.charCodeAt(n - 1) === 61) n--;
-    const out = new Uint8Array(Math.floor(n * 3 / 4));
-    let bits = 0, value = 0, o = 0;
-    for (let i = 0; i < n; i++) {
-      const c = text.charCodeAt(i), v = c < 128 ? B64[c] : -1;
-      if (v < 0) throw Error("Invalid region data.");
-      value = ((value << 6) | v) & 0xffffff; bits += 6;
-      if (bits >= 8) { bits -= 8; out[o++] = (value >> bits) & 255; }
-    }
-    return out;
-  }
   const regionRings = new WeakMap();
   // Rings of one region as Float64Array [x0, y0, ...] in mm, or null when the data does not decode.
   function ringsOf(region) {
@@ -950,7 +932,7 @@ globalThis.AtriumDiff = (() => {
     try { out = globalThis.AtriumPCBPours?.contours ? globalThis.AtriumPCBPours.contours(region) : null; } catch { out = null; }
     if (out) { regionRings.set(region, out); return out; }
     try {
-      const bytes = bytesOf(region.data), v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), count = region.count;
+      const bytes = globalThis.AtriumBase64.decode(region.data), v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), count = region.count;
       if (!Number.isInteger(count) || count < 1) throw Error("count");
       out = [];
       let at = 0;

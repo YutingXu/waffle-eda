@@ -1460,6 +1460,27 @@ globalThis.AtriumAutorouter = (() => {
       if (!i.fromLayer && !i.toLayer) return "all";
       return {from: i.fromLayer || "Top", to: i.toLayer || "Bottom"};
     }
+    function emitVia(i, parent, net, id, slot) {
+      const VS = globalThis.AtriumViaStack;
+      if (VS && (i.backdrill || i.stackMode && i.stackMode !== "simple")) {
+        const c = parent ? At.world([i.x, i.y], parent) : [i.x, i.y];
+        for (const key of copper()) {
+          const p = VS.padOn(i, key, doc, defs);
+          const shape = p.diameter > 0 && padShape({...i, w: p.diameter, h: p.diameter, shape: p.shape}, parent);
+          if (shape) fn({shape, layers: [key], net, kind: "via", id, item: i, ...(parent && {parent, slot})});
+        }
+        if (i.backdrill) {
+          for (const op of VS.drillSpans(i, doc, defs)) {
+            if (op.role !== "backdrill" || !(op.drill > 0)) continue;
+            const layers = copper().filter(k => VS.backdrilled(i, k));
+            if (layers.length) fn({shape: {k: 0, c, r: op.drill / 2}, layers, net: "", kind: "hole", id, item: i, ...(parent && {parent, slot})});
+          }
+        }
+        return;
+      }
+      if (parent) fn({shape: padShape({...i, w: i.w ?? i.diameter, h: i.h ?? i.diameter, shape: "round"}, parent), layers: viaLayers(i), net, kind: "via", id, item: i, parent, slot});
+      else fn({shape: {k: 0, c: [i.x, i.y], r: i.diameter / 2}, layers: viaLayers(i), net, kind: "via", id, item: i});
+    }
     function pad(p, parent, slot) {
       const layer = padLayer(parent, p), id = parent?.id || p.id;
       const net = parent && Object.hasOwn(parent.pinNets || {}, p.number) ? parent.pinNets[p.number] : p.net || "";
@@ -1471,7 +1492,7 @@ globalThis.AtriumAutorouter = (() => {
         fn({shape: {k: 0, c, r: p.drill / 2}, layers: "all", net: "", kind: "hole", id, item: p, parent, slot});
         return;
       }
-      if (p.kind === "via") { fn({shape: padShape({...p, w, h, shape: "round"}, parent), layers: viaLayers(p), net, kind: "via", id, item: p, parent, slot}); return; }
+      if (p.kind === "via") { emitVia(p, parent, net, id, slot); return; }
       if(layer!=="Multi"&&!isCopper(layer))return;
       for(const key of padPlanes(p,layer,copper)){
         const shape=padShape(p,parent,key), plane=key??layer;
@@ -1493,7 +1514,7 @@ globalThis.AtriumAutorouter = (() => {
     for (const i of doc.items) {
       if (i.kind === "track") line(i, null, i.id, i.net || "", 0);
       else if (i.kind === "graphic") line(i, null, i.id, i.net || "", 0);
-      else if (i.kind === "via") fn({shape: {k: 0, c: [i.x, i.y], r: i.diameter / 2}, layers: viaLayers(i), net: i.net || "", kind: "via", id: i.id, item: i});
+      else if (i.kind === "via") emitVia(i, null, i.net || "", i.id);
       else if (i.kind === "pad") pad(i, null, 0);
       else if (i.kind === "part") {
         const fp = defs.get(i.def)?.footprint;

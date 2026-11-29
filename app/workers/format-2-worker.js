@@ -107,7 +107,7 @@ globalThis.AtriumFormat2Worker = (() => {
 
 if (typeof importScripts === "function" && typeof document === "undefined") {
   if (!globalThis.AtriumFormat2) {
-    importScripts("../core/sha256.js", "../project/source-file.js", "../core/uuid-v7.js", "../formats/format-2-codec.js", "../formats/format-2-units.js", "../formats/format-2-values.js", "../project/link-record.js", "../formats/format-2-model.js");
+    importScripts("../core/base64.js", "../core/sha256.js", "../project/source-file.js", "../core/uuid-v7.js", "../formats/format-2-codec.js", "../formats/format-2-units.js", "../formats/format-2-values.js", "../project/link-record.js", "../formats/format-2-model.js");
   }
   globalThis.AtriumFormat2Worker.listen();
 }

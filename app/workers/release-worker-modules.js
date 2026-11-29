@@ -8,7 +8,7 @@ globalThis.AtriumReleaseWorkerModules = Object.freeze((/** @type {[string, strin
   ["AtriumUUID", "../core/uuid-v7.js"], ["Atrium", "../core/model.js"], ["AtriumSpatial", "../core/spatial.js"], ["AtriumParts", "../library/parts.js"],
   ["AtriumAltiumRecords", "../formats/altium-records.js"], ["AtriumAltiumRules", "../checks/altium-rules.js"], ["AtriumComponentClasses", "../pcb/component-classes.js"],
   ...globalThis.AtriumDesignQueryWorkerModules,
-  ["AtriumGeometry", "../core/geometry.js"], ["AtriumStackup", "../pcb/stackup.js"], ["AtriumViaStack", "../pcb/viastack.js"], ["AtriumGeometryCurves", "../pcb/resolved-geometry-curves.js"], ["AtriumPCBPours", "../pcb/pcb-pours.js"], ["AtriumPolygonPour", "../pcb/polygon-pour.js"],
+  ["AtriumGeometry", "../core/geometry.js"], ["AtriumStackup", "../pcb/stackup.js"], ["AtriumViaStack", "../pcb/viastack.js"], ["AtriumGeometryCurves", "../pcb/resolved-geometry-curves.js"], ["AtriumBase64", "../core/base64.js"], ["AtriumPCBPours", "../pcb/pcb-pours.js"], ["AtriumPolygonPour", "../pcb/polygon-pour.js"],
   ["AtriumNetIntent", "../checks/net-intent.js"], ["AtriumRules", "../checks/rules.js"], ["AtriumProjectRules", "../checks/project-rules.js"],
   ["AtriumRooms", "../pcb/rooms.js"], ["AtriumDFA", "../checks/dfa.js"],
   ["AtriumDRCPours", "../checks/drc-pours.js"], ["AtriumSignals", "../core/signals.js"], ["AtriumConnectivity", "../checks/connectivity.js"],

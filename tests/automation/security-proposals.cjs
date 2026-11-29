@@ -268,6 +268,30 @@ assert.throws(() => P.applyChecked(A.clone(base), v2([{op: "set", target: "proje
   assert.equal(P.applyChecked(A.clone(fx), dup, {...replayed, validate: A.validate}), 1);
   assert.throws(() => P.applyChecked(A.clone(fx), P.guarded(fx, "workspace-edit", [{...set(C1, "ref", "J2"), before: "stale"}]), {...replayed, validate: A.validate}), /changed since/);
   assert.throws(() => P.applyChecked(A.clone(fx), P.guarded(fx, "workspace-edit", [{op: "set", target: "document", id: s.id, path: ["scripts"], after: "x"}]), replayed), /code/);
+
+  // Adding a document in v2 rejects duplicate designators (within the document or against other sheets),
+  // malformed items (null / duplicate IDs), and library gate-count reductions that invalidate gates.
+  const newDoc = (id, name, kind, items) => ({op: "add", target: "document", value: {id, kind, name, items, ...(kind === "pcb" ? {outline: [[0,0],[10,0],[10,10],[0,10]]} : {})}});
+  assert.throws(() => P.inspect(P.guarded(fx, "doc-dup", [newDoc("d-dup", "DupSch", "schematic", [
+    {id: "dd1", kind: "part", def: "r", ref: "R99", x: 0, y: 0},
+    {id: "dd2", kind: "part", def: "r", ref: "R99", x: 10, y: 0}
+  ])]), A.clone(fx)), /already used/);
+  assert.throws(() => P.inspect(P.guarded(fx, "doc-pcb-dup", [newDoc("b-dup", "DupPcb", "pcb", [
+    {id: "bp1", kind: "part", def: "r", ref: "R99", x: 2, y: 2},
+    {id: "bp2", kind: "part", def: "r", ref: "R99", x: 5, y: 2}
+  ])]), A.clone(fx)), /already used/);
+  assert.throws(() => P.inspect(P.guarded(fx, "doc-cross-dup", [newDoc("d-cross", "CrossSch", "schematic", [
+    {id: "dc1", kind: "part", def: "r", ref: "J2", x: 0, y: 0}
+  ])]), A.clone(fx)), /already used/);
+  assert.throws(() => P.inspect(P.guarded(fx, "doc-null-item", [newDoc("d-null", "NullItem", "schematic", [null])]), A.clone(fx)), /malformed/);
+  assert.throws(() => P.inspect(P.guarded(fx, "doc-dup-id", [newDoc("d-id", "DupId", "schematic", [
+    {id: "same-id", kind: "part", def: "r", ref: "R91", x: 0, y: 0},
+    {id: "same-id", kind: "part", def: "r", ref: "R92", x: 10, y: 0}
+  ])]), A.clone(fx)), /malformed/);
+  assert.throws(() => P.inspect(P.guarded(fx, "lib-gates", [{op: "set", target: "library", id: u.def, path: ["symbol", "parts"], before: 2, after: 1}]), A.clone(fx)), /gate|already used/);
+  assert.doesNotThrow(() => P.inspect(P.guarded(fx, "doc-ok", [newDoc("d-ok", "OkSch", "schematic", [
+    {id: "dok1", kind: "part", def: "r", ref: "R98", x: 0, y: 0}
+  ])]), A.clone(fx)));
 }
 
 console.log("PASS proposals: code fields refused, validated on a copy, stale guards re-checked on the live project, one v1 field list");

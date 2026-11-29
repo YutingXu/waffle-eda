@@ -41,7 +41,7 @@ MODULES = {
     "link-record": _app("project/link-record", "uuid-v7"),
     "datasheet-record": _app("notebook/datasheet-record"),
     "links": _app("project/links", "link-record", "model", "datasheet-record", "design-query-record", "calculation-records"),
-    "format-2-model": _app("formats/format-2-model", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
+    "format-2-model": _app("formats/format-2-model", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("formats/format-2-git", "format-2-model"),
     "saved-views": _app("project/saved-views", "format-2-model"),
     "slides": _app("notebook/slides", "saved-views", "sch-objects"),
@@ -53,7 +53,6 @@ MODULES = {
     "collab-crdt": _app("project/collab-crdt"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models"), False),
     # The format registry and native editor validation are shared with the desktop.
-    "obsolete-project": _app("project/obsolete-project"),
     "uuid-v7": _app("core/uuid-v7"),
     "pour-marker": _app("pcb/pour-marker"),
     "model": _app("core/model", "uuid-v7"),
@@ -117,7 +116,7 @@ MODULES = {
     "zip": _app("core/zip"),
     "zipjs-deflate": _app("vendor/zipjs-deflate"),
     "format-2-models": _app("formats/format-2-models", "zipjs-deflate", "source-file", "sexpr", "zip"),
-    "pcb-pours": _app("pcb/pcb-pours"),
+    "pcb-pours": _app("pcb/pcb-pours", "base64"),
     "pcb-net-labels": _app("canvas/pcb-net-labels", "pcb-pours"),
     "stackup": _app("pcb/stackup", "model"),
     "mask-openings": _app("pcb/mask-openings", "pcb-appearance", "rules", "viastack"),
@@ -164,14 +163,14 @@ MODULES = {
     "pdf": _app("formats/pdf", "path-record"),
     "notebook-output": _app("formats/notebook-output"),
     "stix-math-data": _app("vendor/stix-two-math"),
-    "math-font": _app("notebook/math-font", "stix-math-data"),
+    "math-font": _app("notebook/math-font", "base64", "stix-math-data"),
     "math-tex": _app("notebook/math-tex"),
     "math-pdf": _app("notebook/math-pdf"),
     "math": _app("notebook/math", "math-font", "math-tex", "math-pdf"),
     "note-fields": _app("notebook/note-fields", "model", "hierarchy"),
     "notebook": _app("notebook/notebook", "note-fields", "link-record"),
     "notebook-font-data": _app("vendor/notebook-fonts/faces"),
-    "notebook-fonts": _app("notebook/notebook-fonts", "notebook-font-data"),
+    "notebook-fonts": _app("notebook/notebook-fonts", "base64", "notebook-font-data"),
     "rich-text-view": _app("notebook/rich-text-view", "note-fields", "notebook-fonts"),
     "rich-text": _app("notebook/rich-text", "notebook", "rich-text-view"),
     "widget-fallback": _app("notebook/widget-fallback"),
@@ -192,11 +191,11 @@ MODULES = {
     "print": _app("formats/print", "notebook-output", "pdf", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("vendor/dejavu-sans"),
-    "pdf-fonts": _app("formats/pdf-fonts", "pdf", "dejavu"),
-    "drawing-views": _app("formats/drawing-views", "print", "bom", "stackup", "board-shape", "step-export", optional=True),
+    "pdf-fonts": _app("formats/pdf-fonts", "base64", "pdf", "dejavu"),
+    "drawing-views": _app("formats/drawing-views", "geometry", "print", "bom", "stackup", "board-shape", "step-export", optional=True),
     "drawing": _app("formats/drawing", "drawing-views", optional=True),
     "messages": _app("editor/messages"),
-    "sexpr": _app("formats/sexpr", "model", "geometry-curves"),
+    "sexpr": _app("formats/sexpr", "base64", "model", "geometry-curves"),
     "import-kicad": _app("formats/import-kicad", "sexpr"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("library/library-import-kicad", "import-kicad", "library-store"),
@@ -217,7 +216,7 @@ MODULES = {
     "altium-ids": _app("formats/altium-ids"),  # stable ids of imported Altium objects
     "sch-import": _app("formats/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
     "altium-typefaces": _app("formats/altium-typefaces", "sexpr", "typeface-reader"),
-    "typeface-reader": _app("formats/pdf-fonts"),
+    "typeface-reader": _app("formats/pdf-fonts", "base64"),
     "pcb-import": _app("formats/pcb-import", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
     "altium-io": _app("formats/io", "model", "cfb", "source-file", "sch-import", "pcb-import", "library-import-altium"),
     "library-import-altium": _app("library/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
@@ -235,7 +234,7 @@ MODULES = {
     "mcad-idf": _app("formats/mcad-idf", "mcad", "mcad-idx", optional=True),
     "mcad-step": _app("formats/mcad-step", "mcad", "step-import", "collision-3d", optional=True),
     "translator-table": _app("translator-table"),
-    "translator-registry": _app("formats/translator-registry", "translator-table", "obsolete-project"),
+    "translator-registry": _app("formats/translator-registry", "translator-table"),
     "translator-precision": _app("formats/translator-precision", "format-2-model"),
     "translator-provenance": _app("formats/translator-provenance"),
     "import-export": _app("formats/import-export", "model", "translator-registry"),
@@ -258,7 +257,7 @@ MODULES = {
     "dfa": _app("checks/dfa", "rules", optional=True),
     "constraints": _app("checks/constraints", "rules", "stackup", "impedance", "dfa", "length", optional=True),
     # Optional modules: skipped when this build does not include them.
-    "z-clearance": _app("checks/z-clearance", "rules", "stackup", optional=True),
+    "z-clearance": _app("checks/z-clearance", "geometry", "rules", "stackup", optional=True),
     "flex-drc": _app("checks/flex-drc", "rigid-flex", "rules", optional=True),
     "flex-fold": _app("canvas/flex-fold", "rigid-flex", optional=True),
     "collision-3d": _app("canvas/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
@@ -293,7 +292,7 @@ MODULES = {
     "length": _app("pcb/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
     "query-exchange": _app("checks/query-exchange"),
-    "query": _app("checks/query", "model", "design-query", "query-exchange", optional=True),
+    "query": _app("checks/query", "geometry", "model", "design-query", "query-exchange", optional=True),
     "xsignals": _app("pcb/xsignals", "rules", "query", optional=True),
     "signals-panel": _app("editor/signals-panel", "rules", "signals", "net-intent", "net-intent-index", optional=True),
     "topology": _app("pcb/topology", "rules", optional=True),
@@ -356,7 +355,7 @@ def translator_table():
 
 def translator_modules(entries, direction):
     roots = tuple(dict.fromkeys(root for entry in entries for root in entry["modules"][direction]))
-    return ("headless", "translators", "model") + (("obsolete-project",) if direction == "import" else ()) + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
+    return ("headless", "translators", "model") + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
 
 
 def load_jsc():

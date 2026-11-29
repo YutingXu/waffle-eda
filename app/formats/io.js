@@ -21,7 +21,6 @@ globalThis.AtriumAltiumIO = (() => {
   }
   function read(name,bytes,options = {}) {
     const ext=name.split(".").pop().toLowerCase();
-    globalThis.AtriumObsoleteProject?.reject(bytes,name);
     if(ext==="step"||ext==="stp"){
       if(bytes.length>32*1048576 || !/^\s*ISO-10303-21\s*;/i.test(new TextDecoder().decode(bytes.subarray(0,256))))throw Error("Invalid supplied STEP model.");
       return {modelFile:{file:name,stepText:new TextDecoder().decode(bytes)},documents:[],library:[],notes:[]};

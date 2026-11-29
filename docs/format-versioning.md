@@ -119,30 +119,14 @@ compatible writer. Required document capabilities follow their own
 owner and manifest rules.
 [Saved query records and consumer APIs](query-language.md#native-record-and-exchange)
 
-## Pre-release projects
-
-The desktop app, CLI and MCP recognise retired single-file Waffle designs by a bounded
-header signature. A selected pre-release design, saved journal, recovery draft or
-proposal for an old project reports the following message.
-
-> This file is from a pre-release Waffle build; re-import the design from its source EDA
-
-MCP exposes the code `pre-release-format`. The same boundary applies to a historical
-Git revision and to a project inside an archive. These operations leave the old file
-and its companions intact. Import the original KiCad, Altium or other supported EDA
-design through the normal translator to create a new native folder.
-
 ## Compatibility fixtures
 
-The historical single-file designs in `tests/fixtures/compat/projects/` are immutable
-negative fixtures, including synthetic files stamped with later version numbers. Their
-index records the same refusal for every design. Exercise them through the desktop
-detector and CLI/MCP. The native positive and forward-compatibility examples are in
+The native positive and forward-compatibility examples are in
 `tests/fixtures/format-2/`. Each project is reopened from physical files against its
 expected closure digest. Native opaque records, unknown required features and future
 majors follow the native policy above.
 
-Run `scripts/compat-corpus.py --check`, `scripts/compat-guard.py --check` and
+Run `scripts/compat-guard.py --check` and
 `python3 tests/formats/format-2-independent-reader.py`. The independent reader uses
 Python's standard library to verify the disk fixtures, header policy, byte
 retention and the published project digest. [Independent reader](../tests/formats/format-2-independent-reader.py)

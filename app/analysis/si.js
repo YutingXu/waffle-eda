@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // SI-lite in-design analysis (Tools › Signal Integrity…), after Allegro Sigrity Aurora:
 // per-segment impedance, reference-plane continuity, return-path vias, a parallel-run
 // crosstalk estimate and differential-pair phase/coupling, as a table, a per-net impedance
@@ -75,14 +76,7 @@ globalThis.AtriumSI = (() => {
     const t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;
     return {d: Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy), t};
   }
-  function inside(p, poly) {
-    let c = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
-    }
-    return c;
-  }
+  const inside = globalThis.AtriumGeometry.inRing;
 
   // ------------------------------------------------------------------ crosstalk models
   // Coupling coefficients of an edge-coupled geometry (AtriumImpedance geometry) at width w

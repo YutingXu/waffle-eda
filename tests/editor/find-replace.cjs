@@ -2,7 +2,8 @@
 // Find and Replace Text (find-replace.js): fields, scope, case / whole word / regex, and
 // Replace All across sheets as one edit.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "find-replace"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "undo-store", "find-replace", "find-worker"])
+  require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Atrium, F = AtriumFindReplace, S = AtriumSchObjects;
 const R = AtriumParts.catalogue.find(d => d.id === "std-r");
 const p = A.project("FR", AtriumParts.catalogue), top = p.documents[0], child = A.sheet("schematic", "Child");
@@ -44,4 +45,54 @@ assert.notEqual(JSON.stringify(p), before);
 // A designator is never replaced by an empty name.
 assert.equal(F.replace(p, F.search(p, {query:"R1", scope:"project"}), "", {query:"R1"}), 0); assert.equal(r1.ref, "R1");
 A.validate(A.clone(p));
-console.log("PASS find-replace: fields, scopes, case, whole word, regex and Replace All");
+
+// The worker retains the preview's matches, but only a checked edit on the live
+// project owns the write and journal records for both documents.
+async function workerReplace() {
+  const W = AtriumFindWorker, U = AtriumUndoStore, history = [], future = [];
+  const options = {query:"^I2C_SDA_(\\w+)$",scope:"project",regex:true};
+  const args = {key:JSON.stringify(options),options};
+  const project = A.clone(p);
+  const positions = new Map(project.documents.map(doc => [doc,new Map(doc.items.map((item,index) => [item.id,index]))]));
+  const snapshot = {project,generation:1,cache:{},store:{
+    documentIndex:id => project.documents.findIndex(doc => doc.id === id), itemPositions:doc => positions.get(doc)
+  }};
+  const preview = await W.run("find-search",args,snapshot);
+  assert.equal(preview.count,2);
+  assert.deepEqual(preview.hits.map(hit=>hit.docId),[top.id,child.id]);
+  const job = await W.run("find-replace",{...args,all:true,replacement:"SERIAL_$1"},snapshot);
+  assert.equal(job.changes.length,2);
+  const selected = await W.run("find-replace",{...args,previous:preview.hits[1],replacement:"I2C_SDA_NEW_$1"},snapshot);
+  assert.equal(selected.index,1);
+  assert.equal(selected.changes.length,1);
+  assert.equal(selected.changes[0].next,"I2C_SDA_NEW_IN");
+  const d1 = lbl.text, d2 = port.text;
+  port.text = "Updated after search";
+  assert.throws(() => F.prepareChanges(p,job.changes), /design changed/i);
+  assert.equal(lbl.text,d1,"a stale result cannot write the other matching sheet");
+  port.text = d2;
+  const originalItems = child.items;
+  child.items = [...originalItems.slice(1),originalItems[0]];
+  assert.throws(() => F.prepareChanges(p,job.changes), /design changed/i);
+  assert.deepEqual([lbl.text,port.text],[d1,d2],"stale item positions make the entire plan fail validation");
+  child.items = originalItems;
+
+  U.reset(p);
+  const before = U.mark(p), edit = F.prepareChanges(p,job.changes);
+  assert.deepEqual(edit.documents,[top.id,child.id]);
+  assert.deepEqual(edit.items,[lbl.id,port.id]);
+  U.duringEdit(edit.apply);
+  U.checkpoint(history,future,before,"Replace All Text");
+  U.record(p,edit.touched);
+  assert.deepEqual([lbl.text,port.text],["SERIAL_1","SERIAL_IN"]);
+  assert.ok(U.jump(history,future,U.mark(p),-1));
+  assert.deepEqual([lbl.text,port.text],[d1,d2]);
+  assert.ok(U.jump(history,future,U.mark(p),1));
+  assert.deepEqual([lbl.text,port.text],["SERIAL_1","SERIAL_IN"]);
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(W.run("find-search",args,{...snapshot,signal:controller.signal}),{name:"AbortError"});
+  console.log("PASS find-replace: fields, scopes, regex and checked worker plans with cross-document Undo/Redo");
+}
+workerReplace().catch(error=>{console.error(error);process.exitCode=1;});

@@ -223,6 +223,13 @@ const pinAt = (doc, defs, ref, n, kind) => {
   assert.deepEqual(symbol.pins.map(p => [p.number, p.x, p.y]), [["1", -5.08, 0], ["2", -2.54, 0]]);
   assert.deepEqual(symbol.shapes.filter(s => s.kind === "text").map(s => s.text), ["P2"]);
   assert.ok(minorNote(sheet) && !skippedNote(sheet));
+  // A slotted pad with malformed slot points keeps its slotLength and reports a minor note instead of dropping.
+  const badSlot = std("slot.json", {head: {docType: "3"}, shape: [
+    "PAD~OVAL~100~100~12~6~11~~1~1.5~~30~~8~bad_pts~Y~p1"
+  ]});
+  const spad = badSlot.documents[0].items.find(i => i.kind === "pad");
+  assert.ok(spad && spad.slotLength > spad.drill);
+  assert.ok(minorNote(badSlot) && !skippedNote(badSlot));
   console.log("PASS EasyEDA records parse in full before they are added; malformed minor fields read as defaults");
 }
 

@@ -21,7 +21,6 @@ import tempfile
 import time
 import zipfile
 from output_lock import save_lock
-from folder_files import obsolete_project
 import confined_files
 
 STRING = {"type": "string", "maxLength": 512}
@@ -1093,8 +1092,6 @@ class Automation:
         butter_binding = __import__("butter_commands").preflight(self, args) if butter else None
         if self.server.read_only and self.tools[name][3] != "read" and not preview and not butter:
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
-        if name in ("import_design", "export_design") and (args.get("translator") == "legacy" or args.get("target_format") == "1.x"):
-            raise obsolete_project.ObsoleteProject()
         validate(self.schema(name), args)
         if name == "list_commands":
             return self.tool_list_commands(args)
@@ -1731,15 +1728,11 @@ class Automation:
         if step_extensions and name.endswith(step_extensions):
             cap = min(cap, 32 << 20)
         with confined_files.directory(root, source.parent.relative_to(root).parts) as parent:
-            # Inspect the selected file first, even when its old extension has no translator.
-            with parent.reading(source.name) as (stream, _):
-                obsolete_project.reject_file(stream, source.name)
-            if name.endswith((".waffle", ".atrium")):
+            if name.endswith(".waffle"):
                 raise ValueError("Use the native project folder or manifest as --project.")
             if not name.endswith(extensions):
                 raise ValueError("Unsupported design file " + rel + ". See list_translators.")
             data = parent.read(source.name, cap)
-        obsolete_project.reject(data, source.name)
         file = {"name": source.name, "path": source.relative_to(root).as_posix()}
         file["data"] = base64.b64encode(data).decode("ascii")
         return file, len(data)
@@ -2265,12 +2258,9 @@ class Automation:
             raise ValueError("Choose a .waffle-ai filename beside the saved project.")
         with confined_files.directory(self.server.path.parent) as folder:
             data = folder.read(name, 64 << 20)
-        obsolete_project.reject(data, name)
         proposal = json.loads(data)
         if not isinstance(proposal, dict):
             raise ToolError("Choose a valid Waffle proposal.", "invalid_arguments")
-        if proposal.get("format") == "atrium-ai" and "format2_base" not in proposal:
-            raise obsolete_project.ObsoleteProject()
         if write and not (a.get("proposal_sha256") and a.get("source_sha256")):
             raise ToolError("Write requires the reviewed proposal_sha256 and source_sha256.", "invalid_arguments")
         digest = _hash(data)

@@ -66,6 +66,10 @@ async function openNavigator(browser, data, docId) {
       return draw(ctx, item, opts);
     };
     const maskAlpha = globalThis.schematicNetMaskAlpha = {};
+    globalThis.resetSchematicNetPaint = () => {
+      for (const id of Object.keys(paint)) delete paint[id];
+      for (const id of Object.keys(maskAlpha)) delete maskAlpha[id];
+    };
     const drawImage = CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage = function (source, ...args) {
       if (source instanceof HTMLCanvasElement && !source.isConnected &&
@@ -89,23 +93,34 @@ async function openNavigator(browser, data, docId) {
   return page;
 }
 
-async function snapshot(page) {
-  return page.evaluate(async () => {
-    for (const id of Object.keys(schematicNetPaint)) delete schematicNetPaint[id];
-    for (const id of Object.keys(schematicNetMaskAlpha)) delete schematicNetMaskAlpha[id];
+async function snapshot(page, action, maskedPanes) {
+  await page.evaluate(async observeAction => {
+    resetSchematicNetPaint();
+    if (observeAction) return;
     AtriumNavHost.invalidate();
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, !!action);
+  if (action) {
+    await action();
+    await page.waitForFunction(ids => ids.every(id => Object.hasOwn(schematicNetMaskAlpha, id)), maskedPanes);
+  }
+  return page.evaluate(() => {
     const seen = Object.keys(schematicNetPaint).sort();
     return {doc:AtriumNavHost.currentId(), ids:AtriumNavHost.selection().sort(), highlight:AtriumNavHost.highlight(),
       occurrence:AtriumConnectionPreview.location().occurrence?.instanceId ?? null, seen, lit:seen.filter(id => schematicNetPaint[id]), mask:{...schematicNetMaskAlpha}};
   });
 }
 
-async function choose(page, name) {
+async function choose(page, name, maskedPanes) {
   const panel = page.locator(".panel-navp:visible");
   await panel.getByRole("searchbox", {name:"Search the Navigator"}).fill(name);
   const row = panel.locator('.navp-row[data-type="net"]:visible').filter({has:page.getByText(name, {exact:true})});
-  await row.click();
+  const click = async () => {
+    await row.click();
+    await page.waitForFunction(name => AtriumNavHost.highlight() === name, name);
+  };
+  if (maskedPanes) return snapshot(page, click, maskedPanes);
+  await click();
   return snapshot(page);
 }
 
@@ -162,14 +177,20 @@ async function importedMembership(browser) {
       "a bus does not combine its separate scalar pin memberships into a net row");
     const other = await netsRow(page,"OTHER",1);
     await other.click();
+    await page.waitForFunction(() => AtriumNavHost.highlight() === "OTHER");
     assert.equal(await page.evaluate(() => AtriumNavHost.highlight()), "OTHER");
 
     await page.evaluate(() => AtriumNavHost.act("navigator-panel"));
     const tree = page.getByRole("tree",{name:"Compiled design"});
     await page.getByRole("searchbox",{name:"Search the Navigator"}).fill("SUPPLY");
     await tree.locator('.navp-row[data-type="net"]').filter({has:page.getByText("SUPPLY",{exact:true})}).locator('.navp-twisty').click();
+    await tree.getByText("TP7-1",{exact:true}).waitFor();
     assert.deepEqual(await tree.locator('.navp-row[data-type="pin"] .navp-label').allTextContents(), ["TP1-1","TP5-1","TP7-1"]);
     await tree.getByText("TP7-1",{exact:true}).click();
+    await page.waitForFunction(() => {
+      const h = AtriumNavHost, doc = h.doc();
+      return doc.name === "Remote" && h.selection().some(id => doc.items.find(i => i.id === id)?.ref === "TP7");
+    });
     const services = await page.evaluate(async () => {
       const h = AtriumNavHost, project = h.project(), defs = h.defs(), doc = h.doc();
       const [Q, N, E] = await Promise.all([AtriumLazy.need("AtriumQueryService"), AtriumLazy.need("AtriumNetlist"), AtriumLazy.need("AtriumERC")]);
@@ -218,7 +239,14 @@ async function run(browser, {observe = false} = {}) {
     });
     check(masks === "VIN", "the local wire pick retains its name");
     await page.getByRole("group", {name:"On click"}).getByRole("button", {name:"Select", exact:true}).click();
-    const compiledPaint = await choose(page, "FEED_B");
+    // The previous selection already highlighted FEED_B. Paint the unhighlighted panes first so
+    // a retained FEED_B layer cannot bypass the glyph probes. Observe the click's own paint.
+    await page.evaluate(() => {
+      resetSchematicNetPaint();
+      AtriumNavHost.clearHighlight();
+    });
+    await page.waitForFunction(() => ["port-a", "port-b"].every(id => schematicNetPaint[id] === false));
+    const compiledPaint = await choose(page, "FEED_B", ["child-a", "child-b"]);
     check(compiledPaint.seen.includes("port-a") && compiledPaint.lit.includes("port-b") && !compiledPaint.lit.includes("port-a"), JSON.stringify(compiledPaint));
     check(compiledPaint.mask["child-a"] > 100 && compiledPaint.mask["child-b"] < 10, "the inactive namesake stays dimmed: " + JSON.stringify(compiledPaint));
     await page.evaluate(() => {
@@ -231,6 +259,7 @@ async function run(browser, {observe = false} = {}) {
     if (!observe) {
       const row = await netsRow(page,"SENSE_U_B",1);
       await row.click();
+      await page.waitForFunction(() => AtriumNavHost.highlight() === "SENSE_U_B");
       await page.getByRole("grid",{name:"Nets",exact:true}).press("Shift+Enter");
       const exact = await snapshot(page);
       assert.ok(exact.lit.includes("sense-label-b") && !exact.lit.includes("sense-label-a"),

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 globalThis.AtriumNotebookFonts = (() => {
   const data=globalThis.AtriumNotebookFontData;
   const names={sans:"Waffle Note Sans",serif:"Waffle Note Serif",mono:"Waffle Note Mono",hand:"Waffle Note Hand"};
@@ -6,16 +7,7 @@ globalThis.AtriumNotebookFonts = (() => {
   const ids=Object.keys(data);
   function bytes(key) {
     if (bytesCache.has(key)) return bytesCache.get(key);
-    const s=data[key].bytes, decode=globalThis.AtriumPDFFonts?.decode;
-    let result;
-    if (typeof atob==="function") result=Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-    else if (decode) result=decode(s);
-    else {
-      const abc="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",out=[];
-      let bits=0,n=0;
-      for(const ch of s) {if(ch==="=") break;n=(n<<6)|abc.indexOf(ch);bits+=6;if(bits>=8) {bits-=8;out.push(n>>bits&255);}}
-      result=Uint8Array.from(out);
-    }
+    const result = globalThis.AtriumBase64.decode(data[key].bytes);
     bytesCache.set(key,result);return result;
   }
   const assetFamilies=new Map(),permissions=new WeakMap(),readers=new WeakMap(),requests=new WeakMap();let measureCanvas=null;

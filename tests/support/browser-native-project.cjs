@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 for (const name of ["model", "source-file", "design-query-record", "format-2-codec", "format-2-units", "format-2-values",
-  "format-2-model", "format-2-closure", "import-sidecars", "obsolete-project", "zip", "project-archive"])
+  "format-2-model", "format-2-closure", "import-sidecars", "zip", "project-archive"])
   require(require("./app-source-paths.cjs").appFile(name + ".js"));
 
 async function projectZIP(project, options) {

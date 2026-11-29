@@ -36,7 +36,7 @@ for _name, _spec in {
     "teardrops": _mod("pcb/teardrops", "model", "rules", "router"),
     "via-fence": _mod("pcb/via-fence", "geometry", "model", "rules", "router", "stackup", "board-shape", "polygon-pour"),
     "designator-place": _mod("pcb/designator-place", "model", "rules"),
-    "designator-plan": _mod("pcb/designator-plan", "designator-place"),
+    "designator-plan": _mod("pcb/designator-plan", "geometry", "designator-place"),
     "component-swap": _mod("library/component-swap", "model"),
     "diffpair": _mod("pcb/diffpair", "router", "rules"),
     "impedance": _mod("analysis/impedance"),
@@ -45,7 +45,7 @@ for _name, _spec in {
     "route-planner": _mod("pcb/route-planner", "autoplace", "autorouter", "fanout"),
     "plane-planner": _mod("pcb/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
     "dynamic-symbol": _mod("schematic/dynamic-symbol", "model", "library", "footprint-wizard"),
-    "query": _mod("checks/query", "model", "hierarchy", "component-classes"),
+    "query": _mod("checks/query", "geometry", "model", "hierarchy", "component-classes"),
     "legacy-command-contract": _mod("automation/legacy-command-contract", optional=False),
     "commands-headless": _mod("automation/commands-headless", "model", "legacy-command-contract", optional=False),
     "checks": _mod("checks/checks", "model", "waivers"),  # unified checks: check, waive, waivers
@@ -57,7 +57,7 @@ for _name, _spec in {
     "hdi": _mod("pcb/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("editor/support-placement", "model", "connectivity", "pcb-edit"),  # sync-placement
     "revisions": _mod("project/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
-    "diff": _mod("history/diff", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
+    "diff": _mod("history/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
     "rule-groups": _mod("checks/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("library/related-parts", "model"),  # parity-coming-soon: related components
 }.items():
@@ -65,7 +65,7 @@ for _name, _spec in {
 
 # ---------------------------------------------------------------- schema pieces
 S = lambda n=256, **k: dict({"type": "string", "maxLength": n}, **k)  # noqa: E731
-DOC = S(description="Document ID or name. Defaults to the first document the command applies to.")
+DOC = S(description="Document ID or name. Defaults to the document holding id (or the first of ids), else the first document the command applies to.")
 IDS = {"type": "array", "items": S(), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Object IDs (see select)."}
 REFS = {"type": "array", "items": S(64), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Component designators."}
 SEL = {"document_id": DOC, "ids": IDS, "designators": REFS}
@@ -309,7 +309,7 @@ COVERAGE = {
     "drawing-table": (T, "edit_drawing"), "drawing-text": (T, "edit_drawing"), "drawing-line": (T, "edit_drawing"),
     "fab": (T, "generate_fabrication"), "fab-outputs": (T, "generate_fabrication"), "output-jobs": (T, "run_output_job"), "step": (T, "export_step"),
     "print": (T, "export_pdf"), "export-pdf": (T, "export_pdf"), "export": (T, "export_kicad"), "export-altium": (T, "export_altium"),
-    "preferences": I(PREF), "preferences-page": I(PREF),
+    "preferences": I(PREF), "preferences-page": I(PREF), "customise-active-bar": I(PREF),
     "query-panel": (C, "query"), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
     "sheet-overview": I("Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist."),
     "navigator-panel": I(VIEW + " Navigator: list_nets, list_components and query."), "layer-sets": I(VIEW + " Layer visibility is view state; render takes layers."),

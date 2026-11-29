@@ -1,7 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const app = path.resolve(__dirname,"../../app"), fixture = name => fs.readFileSync(path.join(__dirname,"../fixtures",name));
-require("../../app/project/obsolete-project.js");
 require("../../app/translator-table.js");
 require("../../app/formats/translator-registry.js");
 require("../../app/formats/translators.js");
@@ -19,8 +18,6 @@ for (const direction of ["import","export"]) {
   }
 }
 const detect = (name, value) => R.detect(name,typeof value === "string" ? new TextEncoder().encode(value) : value)?.id;
-const legacy = fixture("compat/projects/v1.4-sample.atrium");
-assert.throws(()=>detect("renamed.json",legacy),{code:"pre-release-format",message:AtriumObsoleteProject.note});
 assert.equal(R.get("legacy"),null);
 assert.equal(R.forName("Project.atrium"),null);
 assert.ok(!R.extensions().includes(".atrium"));

@@ -1,6 +1,7 @@
 "use strict";
 // @ts-ignore CommonJS entry point. Browser and worker loaders declare these files.
 if (typeof module!=="undefined" && typeof require==="function") {
+  if (!globalThis.AtriumGeometry) require("../core/geometry.js");
   if (!globalThis.AtriumQueryExchange) require("./query-exchange.js");
   if (!globalThis.AtriumDesignQuery) require("./design-query.js");
 }
@@ -128,14 +129,7 @@ globalThis.AtriumQuery = (() => {
   }
   const same = (a, b) => a != null && b != null && lower(a) === lower(b);
   const ALL_NETS = "all nets", ALL_COMPONENTS = "all components";
-  function insidePoly(p, poly) {
-    let inside = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
-    }
-    return inside;
-  }
+  const insidePoly = globalThis.AtriumGeometry.inRing;
   const roomNamed = (rooms, name) => (Array.isArray(rooms) ? rooms : []).find(r => same(r.name, name) && Array.isArray(r.points) && r.points.length > 2) || null;
   // Altium layer groups: signal (any copper), mid (inner copper), outside (top or bottom), multi-layer.
   function layerGroup(group, layer, span) {
@@ -614,13 +608,18 @@ globalThis.AtriumQuery = (() => {
   }
 
   // ------------------------------------------------------------------ geometry for overlays
-  function shapesOf(doc, defs, ids, subs, clip) {
+  function shapesOf(doc, defs, ids, subs, clip, byId) {
     const want = new Set(ids), lines = [], boxes = [];
+    let items = want.size ? doc.items : [];
+    if (byId && want.size === 1) {
+      const item = byId.get(want.values().next().value);
+      items = item ? [item] : [];
+    }
     const visible = b => b && b.every(Number.isFinite) &&
       (!clip || b[0] <= clip[2] && b[2] >= clip[0] && b[1] <= clip[3] && b[3] >= clip[1]);
     let box = null;
     const grow = b => {box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])] : b.slice();};
-    for (const i of doc.items) {
+    for (const i of items) {
       if (!want.has(i.id)) continue;
       if ((i.kind === "track" || i.kind === "wire" || i.kind === "graphic" && !i.fill || i.kind === "bus") && i.points?.length > 1) {
         const w = Math.max(i.width || (doc.kind === "pcb" ? .25 : .3), .05);
@@ -713,12 +712,18 @@ globalThis.AtriumQuery = (() => {
     const doc = host.docById(docId);
     if (!doc) return null;
     if (docId !== host.currentId() && !o.inOther) host.selectDocument(docId);
-    const defs = host.defs(), shapes = shapesOf(doc, defs, ids, subs);
+    const defs = host.defs();
+    const byId = ids.length === 1 && !host.drag?.()?.before
+      ? globalThis.AtriumUndoStore?.documentItems?.(doc, host.project?.())?.byId : null;
+    const shapes = shapesOf(doc, defs, ids, subs, undefined, byId);
     const c = colours(doc.kind);
     applied = (m.mask || m.highlight) && (ids.length || subs.length || o.scope) ? {docId, ids:new Set(ids), subs, modes:{...m}, shapes,
       paths:ids.length || subs.length ? paths(shapes) : null, text:o.text || "", scope:o.scope && A().clone(o.scope), dim:c.dim, alpha:c.alpha,
       accent:c.accent, revision:host.revision()} : null;
-    if (m.select && !o.inOther) {const have = new Set(doc.items.map(i => i.id)); host.select(ids.filter(id => have.has(id)).slice(0, 50000));}
+    if (m.select && !o.inOther) {
+      const have = byId || (ids.length ? new Set(doc.items.map(i => i.id)) : null);
+      host.select(have ? ids.filter(id => have.has(id)).slice(0, 50000) : []);
+    }
     if (m.zoom && shapes.box && !o.inOther) host.zoomTo(shapes.box);
     host.invalidate();
     return shapes.box;

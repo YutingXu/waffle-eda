@@ -3,7 +3,6 @@
 // Run the actual editor with the DOM and simulated local IO from integration.cjs.
 const assert = require("node:assert/strict");
 const {File} = require("node:buffer");
-const fs = require("node:fs"), path = require("node:path");
 const {Worker} = require("node:worker_threads");
 const {setup} = require("../integration/integration.cjs");
 
@@ -156,10 +155,6 @@ async function check(workers) {
   assert.ok(padWidthRow,"a real pad-width edit appears in the revision details");
   assert.deepEqual([...padWidthRow.children].slice(1).map(cell=>cell.textContent.trim()),[editedPad.w+" mm",beforePadWidth+" mm"]);
   assert.doesNotMatch(details().textContent,/Native Id/);
-  ruleFiles.push(new File([fs.readFileSync(path.join(__dirname,"../fixtures/compat/projects/v1.4-sample.atrium"))],"Historical.atrium"));
-  await clickAndWait("Choose project ZIP…",()=>status()==="This file is from a pre-release Waffle build; re-import the design from its source EDA");
-  assert.equal(options().length,0);
-  assert.equal(button("Visual diff").hidden,true);
   const unrelated=Atrium.project("Fabrication drawing");
   unrelated.documents=[];
   unrelated.documents.push(AtriumDrawing.create(unrelated));

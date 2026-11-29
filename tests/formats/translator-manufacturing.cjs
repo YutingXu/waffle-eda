@@ -2,7 +2,7 @@
 // Run the worker contract against the existing manufacturing, STEP and MCAD geometry oracles.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
-for (const m of ["obsolete-project","model","parts","spatial","net-intent","signals","altium-rules","component-classes","query","pcb-appearance",
+for (const m of ["model","parts","spatial","net-intent","signals","altium-rules","component-classes","query","pcb-appearance",
   "pcb-draw","pcb-pours","board-shape","board-shape-sources","stackup","viastack","engine-core","rules","project-rules","polygon-pour","drc-pours",
   "vectorize","pcb-text-rich","pcb-text","designator-place","rigid-flex","flex-fold","zip","variants","bom","fab-outputs",
   "vendor/zipjs-deflate","panel","odb-eda","odb",
@@ -77,6 +77,7 @@ for (const id of ["idx","idf"])
 assert.equal(JSON.stringify(blank),blankBefore);
 const dx = T.export("dxf", mc, {holes:true, layers:["Mechanical 2"], mode:"primitives"});
 assert.ok(dx.details.entities > 1);
+assert.equal(dx.report.kinds.find(k => k.kind === "Hole")?.approximated || 0, 0, "slotted holes are kept in DXF export");
 const dxFile = file(dx.files[0].name, dx.files[0].text);
 const drawing = T.import([dxFile]);
 assert.ok(drawing.provenance.mechanical.drawing.layers.length);

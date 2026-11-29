@@ -656,22 +656,27 @@ globalThis.AtriumGenericParts = (() => {
     const byDoc = new Map();
     for (const [d, i] of members) { if (!byDoc.has(d)) byDoc.set(d, []); byDoc.get(d).push(i); }
     for (const [d, list] of byDoc) {
-      const moved = new Map(), froms = new Map(), touched = new Set(), movedPins = [];
+      const moved = new Map(), froms = new Map(), touched = new Set(), stationary = new Set(), movedPins = [];
       const sch = d.kind === "schematic", connBefore = sch ? A().connectivity(d, beforeDefs) : null, netBefore = connBefore?.byPin || null;
       const wiresBefore = sch ? d.items.filter(i => i.kind === "wire").map(w => [w, w.points.map(q => q.slice())]) : [];
+      const dotsBefore = sch ? d.items.filter(i => i.kind === "junction").map(j => [j, j.x, j.y]) : [];
       for (const i of list) {
         if (d.kind === "schematic" && (i.unit || i.part || 1) > parts) { d.items.splice(d.items.indexOf(i), 1); report.removedGates++; continue; }
         if (d.kind === "schematic" && oldDef?.symbol && def.symbol) {
           const before = A().pins(i, oldDef, "schematic");
           i.def = def.id;
           const after = new Map(A().pins(i, def, "schematic").map(p => [String(p.number), p.at]));
-          for (const p of before) { const next = after.get(String(p.number)); if (next && !A().same(p.at, next)) { moved.set(A().pointKey(p.at), next); froms.set(A().pointKey(p.at), p.at); movedPins.push([i, p, next]); } }
+          for (const p of before) {
+            const next = after.get(String(p.number));
+            if (next && !A().same(p.at, next)) { moved.set(A().pointKey(p.at), next); froms.set(A().pointKey(p.at), p.at); movedPins.push([i, p, next]); }
+            else if (next) stationary.add(A().pointKey(p.at));
+          }
         } else i.def = def.id;
         if (i.pinNets) for (const k of Object.keys(i.pinNets)) if (!pads.has(k)) { delete i.pinNets[k]; report.dropped++; }
         touched.add(i.id); report.parts++;
       }
       if (moved.size && Lib?.rewire) {
-        const r = Lib.rewire(d, moved, {froms, skip: touched, defs: beforeDefs, detail: true});
+        const r = Lib.rewire(d, moved, {froms, skip: touched, stationary, defs: beforeDefs, detail: true});
         // Rerouted wire ends can run over other pins (a pin that moved to the other side). When any
         // net of the part changed, undo the reroute and join each moved pin by net label instead.
         if (sameNets(netBefore, A().connectivity(d, new Map(project.library.map(x => [x.id, x]))).byPin, list)) { report.rewired += r.wires; report.stubs += r.stubs; }
@@ -679,6 +684,7 @@ globalThis.AtriumGenericParts = (() => {
           const kept = new Set(wiresBefore.map(([w]) => w));
           d.items = d.items.filter(i => i.kind !== "wire" || kept.has(i));
           for (const [w, pts] of wiresBefore) w.points = pts;
+          for (const [j, x, y] of dotsBefore) { j.x = x; j.y = y; }
           report.labelled = (report.labelled || 0) + labelMoved(d, movedPins, connBefore, def);
         }
       }

@@ -155,7 +155,7 @@ globalThis.AtriumImport = (() => {
   // Copy only the same bounded header inspected by the real worker detector.
   function detect(name, input, options = {}) {
     return run(() => {
-      const bytes = byteView(input), sample = new Uint8Array(bytes.subarray(0,globalThis.AtriumObsoleteProject.limit));
+      const bytes = byteView(input), sample = new Uint8Array(bytes.subarray(0,globalThis.AtriumTranslatorRegistry.limits.sniffBytes));
       return [{operation: "detect", name, buffer: sample.buffer}, [sample.buffer]];
     }, options);
   }

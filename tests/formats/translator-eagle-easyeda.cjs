@@ -116,3 +116,10 @@ for (const name of ["demo-eagle.brd", "demo-eagle.sch", "demo-easyeda-pcb.json",
   assert.deepEqual(r1.parameters, {Manufacturer: "Acme", "Manufacturer Part": "RC0603FR-0710KL", Supplier: "LCSC", "Supplier Part": "C25804", Tolerance: "1%", Power: "0.1W"},
     "the library author (Contributor) and the structural fields are not part parameters");
 }
+{
+  const data = {head: {docType: "3"}, shape: ["PAD~OVAL~100~100~12~6~11~~1~1.5~~30~~8~bad_pts~Y~p1"]};
+  const {records, actual} = run("bad-slot.json", encode(JSON.stringify(data)), Q);
+  const pad = actual.documents[0].items.find(i => i.kind === "pad");
+  assert.ok(pad && pad.slotLength > pad.drill);
+  assert.deepEqual(records.map(r => [r.kind, r.status]), [["PAD", "approximated"]]);
+}

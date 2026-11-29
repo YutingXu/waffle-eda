@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Annotate mode: point at a schematic or board object and comment on it, the way a web page
 // inspector picks elements. Entered from the Active Bar's Comment tool, Project › Annotate Mode,
 // the palette ("Annotate"), C M, or right-click › Add Comment (which opens the composer at once).
@@ -100,14 +101,7 @@ globalThis.AtriumReviewAnnotate = (() => {
     try { const p = A().pins(part, defs?.get?.(part.def), doc.kind).find(x => String(x.number) === String(number)); return p?.name && p.name !== String(number) ? String(p.name) : ""; } catch { return ""; }
   }
   // Even-odd point in polygon (rooms.js has the same rule; it may not be loaded).
-  function insidePoly(pts, p) {
-    let hit = false;
-    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-      const a = pts[i], b = pts[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) hit = !hit;
-    }
-    return hit;
-  }
+  const insidePoly = (pts, p) => globalThis.AtriumGeometry.inRing(p, pts);
   // Rooms that hold the object (members, channel) or the point.
   function roomsFor(doc, item, point, box) {
     const rooms = Array.isArray(doc.rooms) ? doc.rooms : [];

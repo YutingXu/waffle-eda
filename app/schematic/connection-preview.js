@@ -4,64 +4,59 @@ globalThis.AtriumConnectionPreview = (() => {
   const G=globalThis, H=G.AtriumHierarchy, C=G.AtriumNavCommon, S=G.AtriumSheetConnections, T=G.AtriumConnectionThumbnails;
   const hover=G.AtriumCanvasHover;
   const DWELL=300, LEAVE=180, PAGE=8, POWER=3, LARGE=60000;
-  let host, prepared, prepTicket=0, compileTicket=0, demand=false;
-  let card, pinned, focusEntry=null, occurrence=null, pendingProbe=null, flash;
+  let host, prepared, preparation;
+  let card, pinned, focusEntry=null, occurrence=null, pendingProbe=null, flash, pendingHover;
   let chooser=false;
   const visible=()=>document.visibilityState!=="hidden" && G.AtriumPower?.visible?.()!==false;
   const efficient=()=>!!G.AtriumPower?.efficient?.();
   const sameGeneration=p=>p && p.project===host.project() && p.rev===host.revision();
-  const current=()=>sameGeneration(prepared) && !host.drag?.()?.before ? prepared.index : null;
-  const idle=fn=>G.AtriumIdle.idle(fn,{timeout:120});
+  const current=()=>sameGeneration(prepared) && !host.drag?.()?.before ? prepared : null;
   // A hover that dwells on a connector asks for its connections, in Efficiency mode too; only a very
   // large project there waits for an explicit Load, since its compile is the costly part.
   const sheetItems=p=>p.documents.reduce((n,d)=>n+(d.kind==="schematic" ? d.items.length : 0),0);
   const manual=()=>efficient() && sheetItems(host.project())>LARGE;
   function cancelPreparation() {
-    if (compileTicket) G.AtriumIdle.cancel(compileTicket);
-    if (prepTicket) G.AtriumIdle.cancel(prepTicket);
-    prepTicket=compileTicket=0; demand=false;
+    preparation?.controller.abort();
+    preparation=null;
   }
-  function compiled(project, result) {
-    if (!host || host.project()!==project || !visible()) return;
-    if (prepared?.compiled===result && prepared.index) {
-      prepared.rev=host.revision(); updateLists(); return;
-    }
-    if (sameGeneration(prepared) && prepared.compiled===result && prepTicket) return;
-    if (efficient() && !demand && !card && !pinned?.root.isConnected) return;
-    if (prepTicket) G.AtriumIdle.cancel(prepTicket);
-    const partial=host.folderProject?.()?.completeFor("schematic-connections")===false;
-    const p=prepared={project,rev:host.revision(),compiled:result,index:null,partial};
-    const it=S.stages(result);
-    function slice() {
-      prepTicket=0;
-      if (p!==prepared || !sameGeneration(p) || !visible()) return;
-      const until=performance.now()+3;
-      let next;
-      do {next=it.next();} while (!next.done && performance.now()<until);
-      if (!next.done) {prepTicket=idle(slice); return;}
-      p.index=next.value; demand=false; updateLists();
-    }
-    prepTicket=idle(slice);
+  // The design worker shares the committed topology with Navigator and live ERC.
+  async function prepare(explicit=false) {
+    if (!host || !visible() || host.drag?.()?.before) return null;
+    const ready=current();
+    if (ready) return ready;
+    if (sameGeneration(preparation)) return preparation.promise;
+    if (!explicit && (efficient() || !host.panes().some(p=>host.docById(p.docId)?.kind==="schematic"))) return null;
+    cancelPreparation();
+    const project=host.project(), controller=new AbortController(), {signal}=controller;
+    const request=preparation={project,rev:host.revision(),controller,promise:null};
+    const isCurrent=()=>preparation===request && sameGeneration(request) && visible() && !host.drag?.()?.before;
+    const worker=G.AtriumDesignWorker || G.AtriumLazy.need("AtriumDesignWorker");
+    request.promise=Promise.resolve(worker).then(service=>service.run(host,"schematic-connections",{},{signal,isCurrent})).then(ready=>{
+      if (!ready || !isCurrent()) return null;
+      const partial=host.folderProject?.()?.completeFor("schematic-connections")===false;
+      prepared={project,rev:request.rev,partial};
+      updateLists();
+      return prepared;
+    }).catch(error=>{
+      if (explicit && isCurrent() && error?.name!=="AbortError") host.info(error.message || String(error));
+      return null;
+    }).finally(()=>{if (preparation===request) preparation=null;});
+    return request.promise;
   }
-  // Only document opens, committed edits and explicit user actions request a
-  // compilation. Hover can consume a published generation or wait for it.
-  function prepare(explicit=false) {
-    if (!host || !visible() || !host.panes().some(p=>host.docById(p.docId)?.kind==="schematic") && !explicit) return;
-    if (explicit) demand=true;
-    const p=host.project(), rev=host.revision(), cached=H.peek(p,rev);
-    if (cached) {compiled(p,cached); return;}
-    if (compileTicket || !explicit && efficient()) return;
-    compileTicket=idle(()=>{
-      compileTicket=0;
-      if (p!==host.project() || rev!==host.revision() || !visible() || host.drag()?.before || efficient() && !demand) return;
-      if (!H.peek(p,rev)) H.compileCached(p,{defs:host.defs(),editorRevision:rev});
-      else compiled(p,H.peek(p,rev));
-    });
+  async function read(args, signal) {
+    const generation=current() || await prepare(true);
+    if (!generation || generation!==current() || signal?.aborted) return null;
+    return G.AtriumDesignWorker.run(host,"schematic-connections",args,{signal,isCurrent:()=>generation===current()});
   }
-  function read() {
-    if (current()) return;
-    const p=host.project(), result=H.peek(p,host.revision());
-    if (result) compiled(p,result);
+  function bind(targets) {return targets.map(t=>S.bindTarget(host,t)).filter(Boolean);}
+  async function connectionsFor(net, docId) {
+    const result=await read({net,docId});
+    return result && bind(result);
+  }
+  async function lookup(target, signal) {
+    const result=await read({target},signal);
+    return result && {...result, source:S.bindTarget(host,result.source), targets:bind(result.targets),
+      destination:S.bindTarget(host,result.destination)};
   }
   function setOccurrence(next) {
     const changed = occurrence?.docId !== next?.docId || occurrence?.instanceId !== next?.instanceId;
@@ -84,7 +79,7 @@ globalThis.AtriumConnectionPreview = (() => {
     const dir=t.kind==="port" || t.kind==="entry" || t.kind==="offsheet" && t.io!=="unspecified";
     return (S.labels[t.kind] || "Wire") + (t.name ? " " +t.name : "") + (dir ? " · "+t.io : "");
   }
-  const sheetName=t=>t.doc.name+(t.instance?.suffix ? " · "+t.instance.suffix.slice(1) : t.instance?.parent && current()?.compiled.instances.filter(i=>i.doc===t.doc).length>1 ? " · "+t.instance.label : "");
+  const sheetName=t=>t.doc.name+(t.instance?.suffix ? " · "+t.instance.suffix.slice(1) : t.instance?.repeated ? " · "+t.instance.label : "");
   function sourceOf(hit) {
     if (hit?.doc.kind!=="schematic" || !hit.item) return null;
     const item=hit.item;
@@ -94,12 +89,36 @@ globalThis.AtriumConnectionPreview = (() => {
   }
   const sameSource=(a,b)=>a && b && a.pane.canvas===b.pane.canvas && a.doc===b.doc && a.item===b.item && a.entry===b.entry;
   const cameraChanged=(a,b)=>a.cx!==b.cx || a.cy!==b.cy || a.scale!==b.scale || a.rotation!==b.rotation || a.flipped!==b.flipped;
-  function resultFor(t) {
-    const graph=current();
-    const inst=occurrence?.docId===t.doc.id ? occurrence.instanceId : null;
-    const limit=t.kind==="power" ? POWER : undefined;
-    const row=graph?.targetsFor(t.doc.id,t.item.id,t.entry?.id,inst,limit);
-    return row || (inst && graph?.targetsFor(t.doc.id,t.item.id,t.entry?.id,null,limit));
+  function targetOf(view, brief=view===card) {
+    const {t}=view, instanceId=occurrence?.docId===t.doc.id ? occurrence.instanceId : null;
+    return {docId:t.doc.id,itemId:t.item.id,entryId:t.entry?.id,instanceId,
+      power:t.kind==="power",direct:view.direct,brief,limit:t.kind==="power" ? POWER : PAGE};
+  }
+  function requestRows(view, target, key, offset=0) {
+    const generation=current();
+    if (!generation) {prepare(true); return;}
+    if (view.request?.key===key && view.request.generation===generation && view.request.offset===offset) return;
+    view.request?.controller.abort();
+    const controller=new AbortController(), request=view.request={key,generation,offset,controller};
+    const fresh=()=>view.request===request && current()===generation && view.root.isConnected;
+    lookup({...target,offset},controller.signal).then(result=>{
+      if (!fresh()) return;
+      view.request=null;
+      if (!result?.source) return;
+      if (offset && view.result) result.targets=[...view.result.targets,...result.targets];
+      view.result=result; view.generation=generation; view.key=key;
+      if (view===card && view.awaitDirect) {
+        view.awaitDirect=false;
+        if (result.destination && (!target.power || result.count===1)) {jump(result.destination);return;}
+      }
+      render(view);
+      if (offset) view.body.querySelectorAll(".sheet-connection-target")[offset]?.focus();
+      else if (view===card && chooser && !view.root.contains(document.activeElement)) view.root.querySelector("button")?.focus({preventScroll:true});
+    }).catch(error=>{
+      if (!fresh()) return;
+      view.request=null;
+      if (error?.name!=="AbortError") host.info(error.message || String(error));
+    });
   }
   function screenBox(t,pane) {
     const r=pane.canvas.getBoundingClientRect(), b=T.bounds(t);
@@ -144,14 +163,17 @@ globalThis.AtriumConnectionPreview = (() => {
     return ok;
   }
   function stopList(view) {view?.abort?.abort(); view?.observer?.disconnect();}
+  function cancelHover() {pendingHover?.controller.abort(); pendingHover=null;}
   function close() {
+    cancelHover();
     hover.cancel("connection"); hover.release("connection"); chooser=false;
     if (!card) return;
-    const {root}=card; stopList(card); card=null;
+    const {root}=card; card.request?.controller.abort(); stopList(card); card=null;
     const focused=root.contains(document.activeElement);
     root.remove(); if (focused) host.canvas()?.focus({preventScroll:true});
   }
   function settleLeave() {
+    cancelHover();
     hover.cancel("connection");
     if (card && !chooser && !card.root.contains(document.activeElement)) hover.leave("connection",LEAVE,close);
   }
@@ -191,41 +213,36 @@ globalThis.AtriumConnectionPreview = (() => {
   }
   function render(view) {
     stopList(view); view.abort=new AbortController(); view.targets=new Map();
-    const {body,t}=view, res=resultFor(t);
+    const {body,t}=view, target=targetOf(view), key=JSON.stringify(target);
+    const res=view.generation===current() && view.key===key ? view.result : null;
     const oldTop=body.scrollTop; body.replaceChildren();
     if (!res) {
       body.append(C.el("p","Waiting for sheet connections…","sheet-connection-summary"));
-      if (manual()) body.append(C.button("Load connections",()=>prepare(true),"sheet-connection-more ui-button"));
+      if (view===card && !chooser && !current() && manual()) body.append(C.button("Load connections",()=>prepare(true),"sheet-connection-more ui-button"));
+      else requestRows(view,target,key);
     } else {
-      const list=view.direct && t.kind!=="power" && res.direct.length ? res.direct : res.targets;
       if (t.kind==="power") body.append(C.el("p",t.name+": "+res.count+" "+(res.count===1?"connection":"connections")+" on "+res.sheets+" "+(res.sheets===1?"sheet":"sheets"),"sheet-connection-summary"));
       if (prepared?.partial) body.append(C.el("p","Showing connections on loaded sheets","sheet-connection-summary"));
       else if (!res.otherSheet) body.append(C.el("p","Not connected to any other sheet","sheet-connection-summary"));
-      if (res.count && t.kind!=="power") body.append(C.el("p",list.length+" "+(list.length===1?"connection":"connections"),"sheet-connection-summary"));
-      const limit=t.kind==="power" ? POWER : view.limit;
-      for (const dest of list.slice(0,limit)) body.append(targetRow(view,dest));
-      if (t.kind!=="power" && list.length>limit) body.append(C.button("Show more connections ("+(list.length-limit)+")",()=>{
-        view.limit+=PAGE; render(view); body.querySelectorAll(".sheet-connection-target")[limit]?.focus();
+      if (res.count && t.kind!=="power") body.append(C.el("p",res.listCount+" "+(res.listCount===1?"connection":"connections"),"sheet-connection-summary"));
+      for (const dest of res.targets) body.append(targetRow(view,dest));
+      if (t.kind!=="power" && res.listCount>res.targets.length) body.append(C.button("Show more connections ("+(res.listCount-res.targets.length)+")",()=>{
+        requestRows(view,target,key,res.targets.length);
       },"sheet-connection-more ui-button"));
-      for (const msg of (view===card ? res.ignored.slice(0,1) : res.ignored)) body.append(C.el("p",msg,"sheet-connection-reason"));
+      for (const msg of res.ignored) body.append(C.el("p",msg,"sheet-connection-reason"));
     }
     body.scrollTop=oldTop; thumbnails(view);
     if (view===card) position(view);
   }
   function updateLists() {
-    if (card?.awaitDirect && current()) {
-      card.awaitDirect=false;
-      const res=resultFor(card.t);
-      if (res?.direct.length===1 && (card.t.kind!=="power" || res.count===1)) {jump(res.direct[0]); return;}
-    }
     if (card) render(card);
     if (card && chooser && !card.root.contains(document.activeElement)) card.root.querySelector("button")?.focus({preventScroll:true});
-    if (pinned?.root.isConnected) render(pinned); else {stopList(pinned); pinned=null;}
+    if (pinned?.root.isConnected) render(pinned); else {pinned?.request?.controller.abort(); stopList(pinned); pinned=null;}
   }
   function open(t,direct=false,explicit=direct) {
     if (explicit) hover.dismiss();
     close();
-    function present() {
+    function present(result) {
       chooser=explicit;
       const root=C.el("section",null,"ui-tooltip is-card sheet-connection-card"), title=C.el("h3",describe(t),"sheet-connection-title");
       root.setAttribute("role","region"); root.setAttribute("aria-label","Connections for "+describe(t));
@@ -234,27 +251,34 @@ globalThis.AtriumConnectionPreview = (() => {
       root.addEventListener("focusout",e=>{
         if (!root.contains(e.relatedTarget) && !root.matches(":hover")) hover.leave("connection",LEAVE,close);
       });
-      card={root,body,t,direct,limit:PAGE,camera:t.pane.view.camera()}; render(card); read();
-      if (!current() && !manual()) prepare(true);
+      card={root,body,t,direct,camera:t.pane.view.camera()};
+      if (result) Object.assign(card,{result,generation:current(),key:JSON.stringify(targetOf(card))});
+      render(card);
       if (direct) root.querySelector("button")?.focus({preventScroll:true});
       return !!card;
     }
     if (explicit) present();
-    else hover.show("connection",t.pane.canvas,present);
+    else if (manual() && !current()) hover.show("connection",t.pane.canvas,() => present());
+    else {
+      const scope=hover.locate(t.pane.canvas);
+      if (!scope) return;
+      const controller=new AbortController(), intent=pendingHover={t,controller};
+      lookup(targetOf({t,direct},true),controller.signal).then(result=>{
+        if (pendingHover!==intent) return;
+        pendingHover=null;
+        if (result?.source && hover.valid(scope)) hover.show("connection",t.pane.canvas,() => present(result));
+      }).catch(()=>{if (pendingHover===intent) pendingHover=null;});
+    }
   }
   function direct(hit) {
     const t=sourceOf(hit); if (!t) return false;
-    const res=resultFor(t);
-    if (res?.direct.length===1 && (t.kind!=="power" || res.count===1)) return jump(res.direct[0]);
-    // The explicit command may prepare a cold project. Re-evaluate after the
-    // asynchronous compile so a single destination still jumps directly.
     open(t,true);
-    if (!res && card) {card.awaitDirect=true; prepare(true);}
+    if (card) card.awaitDirect=true;
     return true;
   }
   function properties(panel,doc,item) {
     if (!item || doc.kind!=="schematic") return;
-    stopList(pinned); pinned=null;
+    pinned?.request?.controller.abort(); stopList(pinned); pinned=null;
     const existing=panel.querySelector(".sheet-connection-properties"); existing?.remove();
     let entry=null;
     if (item.kind==="sheetsymbol") {
@@ -273,8 +297,8 @@ globalThis.AtriumConnectionPreview = (() => {
     }
     const body=C.el("div",null,"sheet-connection-list");
     root.append(body);
-    pinned={root,body,t:{doc,item,entry,kind,name:entry?.name ?? item.text},limit:PAGE};
-    render(pinned); if (!current()) prepare(true);
+    pinned={root,body,t:{doc,item,entry,kind,name:entry?.name ?? item.text}};
+    render(pinned);
   }
   function refreshProperties() {
     const [id,...rest]=host.selection(), d=host.doc();
@@ -285,7 +309,7 @@ globalThis.AtriumConnectionPreview = (() => {
     host=h;
     hover.register("connection",{
       hide:close, contains:target=>card?.root.contains(target),
-      over:(_canvas,_x,_y,hit)=>sourceOf(hit)
+      over:(_canvas,_x,_y,hit)=>sourceOf(hit), reset:cancelHover
     });
     const paneAt=e=>e.target?.tagName==="CANVAS" && e.target.closest("#editor-panes") && h.panes().find(p=>p.canvas===e.target && h.docById(p.docId)?.kind==="schematic");
     // macOS Chromium sends contextmenu for Control+primary click, without a
@@ -314,6 +338,7 @@ globalThis.AtriumConnectionPreview = (() => {
       if (e.pointerType==="touch" || e.buttons || h.tool()!=="select" || h.drag() || !pane) {settleLeave(); return;}
       if (chooser || card?.root.contains(document.activeElement)) return;
       const canvas=e.target, x=e.clientX, y=e.clientY;
+      if (pendingHover && sameSource(pendingHover.t,sourceOf(h.hit(canvas,x,y)))) return;
       if (card) {
         const t=sourceOf(h.hit(canvas,x,y));
         if (sameSource(card.t,t)) {hover.stay("connection"); return;}
@@ -359,6 +384,7 @@ globalThis.AtriumConnectionPreview = (() => {
     h.on("folder-owner",()=>{close(); cancelPreparation(); prepared=null; updateLists(); prepare();});
     h.on("replace",()=>{close(); clearFlash(); cancelPreparation(); prepared=pinned=focusEntry=occurrence=pendingProbe=null; T.reset();});
     h.on("change",()=>{close(); cancelPreparation(); if (!current()) {updateLists(); prepare(!!pinned?.root.isConnected);} });
+    h.on("move-end",()=>{if (!current()) prepare(!!pinned?.root.isConnected);});
     h.on("frame",()=>{
       if (flash) placeFlash();
       if (card && chooser) {
@@ -374,5 +400,5 @@ globalThis.AtriumConnectionPreview = (() => {
     refreshProperties(); prepare();
   }
   if (G.document?.createElement) C.ready(attach);
-  return {current, compiled, sourceOf, jump, direct, probe, properties, activateInstance, location, restoreLocation};
+  return {current, lookup, connectionsFor, sourceOf, jump, direct, probe, properties, activateInstance, location, restoreLocation};
 })();

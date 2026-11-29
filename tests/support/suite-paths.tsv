@@ -111,7 +111,6 @@ tests/coming-soon.cjs	tests/editor/coming-soon.cjs
 tests/command-bar.cjs	tests/editor/command-bar.cjs
 tests/comparison-registration.cjs	tests/history/comparison-registration.cjs
 tests/compat-altium-geometry.cjs	tests/formats/compat-altium-geometry.cjs
-tests/compat-corpus.cjs	tests/formats/compat-corpus.cjs
 tests/compat-newer.cjs	tests/formats/compat-newer.cjs
 tests/compat-stores.cjs	tests/formats/compat-stores.cjs
 tests/compat.cjs	tests/formats/compat.cjs

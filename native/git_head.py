@@ -20,33 +20,27 @@ in process) for all Git access, so the rules live in one place:
 * Commits are read only when reachable from HEAD or from a local branch, remote-tracking
   branch or tag.
 """
-import argparse
-import base64
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 import posixpath
 from pathlib import Path
 import re
-import shlex
-import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
 # Isolated native invocations (-I) omit the sibling helper directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from obsolete_project import LIMIT as HEADER_LIMIT, ObsoleteProject, reject as reject_obsolete
 
 SOURCE_EXTENSIONS = frozenset({".prjpcb", ".schdoc", ".pcbdoc", ".kicad_pro", ".kicad_sch", ".kicad_pcb"})
 SOURCE_QUERIES = frozenset({"projectLog", "projectBlobs", "sourceRevision", "sourceLog"})
 FOLDER_QUERIES = frozenset({"createBranch", "refs", "status", "log", "fileLog", "projectLog", "projectBlobs", "folderRevisions", "mergeBase",
                             "lfsStatus", "lfsLocks", "lfsLock", "lfsUnlock", "commitPlan", "commitStaged"})
 MAX_BYTES = 64 * 1024 * 1024
+HEADER_LIMIT = 65536
 HISTORY_LIMIT = 40
 TIMEOUT = 12
 PATCH_TIMEOUT = 90
@@ -207,7 +201,7 @@ class ProjectHistory:
     def __init__(self, project, need_head=True, source=False):
         project = Path(project)
         self.source = source and project.suffix.lower() in SOURCE_EXTENSIONS
-        if not project.is_absolute() or not (self.source or project.suffix.lower() in (".waffle", ".atrium")) or not project.is_file():
+        if not project.is_absolute() or not (self.source or project.suffix.lower() == ".waffle") or not project.is_file():
             raise BaselineError("Choose a saved .waffle project using its absolute path.")
         if project.is_symlink():
             raise BaselineError("Open the project at its original path to compare revisions.")
@@ -215,30 +209,43 @@ class ProjectHistory:
         self.file = project
         self._folder_id = None
         if not self.source:
-            if project.suffix.lower() == ".atrium":
-                raise ObsoleteProject()
             with project.open("rb") as stream:
                 self._folder_id = current_project(stream.read(HEADER_LIMIT), project.name)
         self._validated_manifests = set()
         self.env = _clean_env()
         self.until = time.monotonic() + TIMEOUT
-        root = self.git(["rev-parse", "--show-toplevel"], OutsideWorktree("The saved project is outside a Git worktree."), cwd=project.parent)
-        self.root = Path(os.fsdecode(root.removesuffix(b"\n"))).resolve(strict=True)
+        data = self.git(["rev-parse", "--show-toplevel", "--is-inside-work-tree", "--revs-only", "HEAD^{commit}"],
+                        OutsideWorktree("The saved project is outside a Git worktree."), cwd=project.parent)
+        # The worktree flag separates the optional object ID even when the root contains newlines.
+        root, _, field = data.removesuffix(b"\n").rpartition(b"\n")
+        head = field if OBJECT_ID.fullmatch(field) else None
+        if head is not None:
+            root, _, field = root.rpartition(b"\n")
+        if not root or field not in (b"true", b"false"):
+            raise BaselineError("Git returned an invalid worktree.")
+        self.root = Path(os.fsdecode(root)).resolve(strict=True)
         try:
             self.path = project.relative_to(self.root).as_posix()
         except ValueError:
             raise BaselineError("The saved project is outside its Git worktree.") from None
-        self.head = None
-        try:
-            head = self.git(["rev-parse", "--verify", "HEAD^{commit}"], "This Git worktree has no HEAD commit.").strip()
-        except BaselineError:
-            if need_head:
-                raise
-            head = None
-        if head is not None:
-            if not OBJECT_ID.fullmatch(head):
-                raise BaselineError("Git returned an invalid commit identifier.")
-            self.head = head.decode("ascii")
+        # A nested repository can configure core.worktree to point at an ancestor. Reads
+        # still run from the reported root, so use that repository's HEAD in this case.
+        for parent in project.parents:
+            if parent == self.root:
+                break
+            if (parent / ".git").exists():
+                try:
+                    head = self.git(["rev-parse", "--verify", "HEAD^{commit}"], "This Git worktree has no HEAD commit.").strip()
+                except BaselineError:
+                    if need_head:
+                        raise
+                    head = None
+                if head is not None and not OBJECT_ID.fullmatch(head):
+                    raise BaselineError("Git returned an invalid commit identifier.")
+                break
+        self.head = head.decode("ascii") if head is not None else None
+        if need_head:
+            self.require_head()
         self._refs = None
         self._folder_snapshots = {}
         self._folder_manifests = {}
@@ -294,23 +301,31 @@ class ProjectHistory:
             raise BaselineError("This project path has no committed history.")
         return {"commits": commits, "path": self.path}
 
-    def reachable(self, revision):
-        """Refuse commits outside HEAD's history and every local, remote-tracking or tag ref."""
+    def reachable(self, revision, tips=None):
+        """Require a commit under the selected tips, or under HEAD or an allowed ref."""
+        if (tips is None and revision == self.head) or (tips is not None and revision in tips):
+            return
         kind = self.git(["cat-file", "-t", revision], "The selected revision is unavailable locally.").strip()
         if kind != b"commit":
             raise BaselineError("The selected revision is not a commit.")
-        if revision == self.head:
+        outside = "The selected commit is outside this checkout's history."
+        if tips is not None:
+            # Git compares the first commit to a hypothetical merge of the remaining tips.
+            # Its merge base is the candidate itself if any selected tip descends from it.
+            base = self.git(["merge-base", revision, *tips], outside).strip()
+            if base != revision.encode("ascii"):
+                raise BaselineError(outside)
             return
         if self.head is not None:
             try:
-                self.git(["merge-base", "--is-ancestor", revision, self.head], "outside")
+                self.git(["merge-base", "--is-ancestor", revision, self.head], outside)
                 return
             except BaselineError:
                 pass
         found = self.git(["for-each-ref", "--count=1", "--contains", revision, "--format=%(objectname)",
-                          "refs/heads", "refs/remotes", "refs/tags"], "The selected commit is outside this checkout's history.")
+                          "refs/heads", "refs/remotes", "refs/tags"], outside)
         if not found.strip():
-            raise BaselineError("The selected commit is outside this checkout's history.")
+            raise BaselineError(outside)
 
     def read(self, revision, previous, validate_json, output, any_ref=False):
         if revision is None:
@@ -429,6 +444,8 @@ class ProjectHistory:
 
     def source_snapshot(self, revision, contents=False):
         """A revision-scoped design selected by the desktop. Never use files from the working tree."""
+        import base64
+
         anchor, blob = self.history_path(revision)
         if not blob:
             return {"blob": None, "files": [], "missing": []}
@@ -556,10 +573,9 @@ class ProjectHistory:
             raise BaselineError("The file at the selected commit is not valid Waffle project data.") from error
 
     # ------------------------------------------------------------------ queries
-    def refs(self, all_refs=False):
-        """Branches, remote-tracking branches and tags (peeled to commits), and HEAD."""
+    def _ref_list(self, all_refs=False):
         if self._refs is not None and not all_refs:
-            return self._refs
+            return self._refs["refs"]
         limit = [] if all_refs else ["--count=2000"]
         data = self.git(["for-each-ref", *limit,
                          "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(creatordate:iso-strict)",
@@ -589,6 +605,13 @@ class ProjectHistory:
                 group, short = "tag", text[10:]
             refs.append({"name": text, "short": short, "kind": group, "revision": commit.decode("ascii"),
                          "date": date.decode("ascii", "replace")[:40]})
+        return refs
+
+    def refs(self, all_refs=False):
+        """Branches, remote-tracking branches and tags (peeled to commits), and HEAD."""
+        if self._refs is not None and not all_refs:
+            return self._refs
+        refs = self._ref_list(all_refs)
         current = None
         if self.head is not None:
             name = self.git(["rev-parse", "--symbolic-full-name", "HEAD"], "Unable to read HEAD.").strip().decode("utf-8", "replace")
@@ -606,7 +629,7 @@ class ProjectHistory:
             return [self.require_head()]
         if not isinstance(names, list) or not 1 <= len(names) <= 64:
             raise BaselineError("Choose up to 64 branches or tags.")
-        known = {ref["name"]: ref["revision"] for ref in self.refs()["refs"]}
+        known = None
         revs = []
         for name in names:
             if name == "HEAD":
@@ -614,10 +637,12 @@ class ProjectHistory:
             elif isinstance(name, str) and COMMIT_TEXT.fullmatch(name):
                 self.reachable(name)
                 revs.append(name)
-            elif isinstance(name, str) and name in known:
-                revs.append(known[name])
             else:
-                raise BaselineError("That branch or tag is not in this repository.")
+                if known is None:
+                    known = {ref["name"]: ref["revision"] for ref in self._ref_list()}
+                if not isinstance(name, str) or name not in known:
+                    raise BaselineError("That branch or tag is not in this repository.")
+                revs.append(known[name])
         return sorted(set(revs))
 
     FIELDS = "%H%x00%P%x00%an%x00%aI%x00" + SUBJECT
@@ -649,10 +674,31 @@ class ProjectHistory:
             found.update(x.strip().decode("ascii") for x in data.split(b"\0") if x.strip())
         return found
 
+    def _hash_matches(self, prefix, tips):
+        width = len(self.require_head())
+        if len(prefix) > width:
+            return []
+        listed = (prefix.encode("ascii") if len(prefix) == width else
+                  self.git(["rev-parse", "--disambiguate=" + prefix], "Unable to search the Git history.", max_output=64*1024))
+        candidates = [oid.decode("ascii") for oid in listed.split() if OBJECT_ID.fullmatch(oid)][:32]
+        hits = []
+        for candidate in candidates:
+            try:
+                self.reachable(candidate, tips)
+            except BaselineError:
+                continue
+            hits.append(candidate)
+        if not hits:
+            return []
+        data = self.git(["log", *LOG_SAFE, "--no-walk=unsorted", "-z", "--format=" + self.FIELDS, *hits, "--"],
+                        "Unable to search the Git history.", max_output=1024*1024)
+        return self.parse_commits(data)
+
     def log(self, args):
         limit = _integer(args, "limit", 200, 1, LOG_LIMIT)
         skip = _integer(args, "skip", 0, 0, 1000000)
-        revs = self.resolve_refs(args.get("refs", "all"))
+        selected = args.get("refs", "all")
+        revs = self.resolve_refs(selected)
         if not revs:
             return {"commits": [], "path": self.path, "more": False}
         search = args.get("search")
@@ -663,29 +709,40 @@ class ProjectHistory:
             commits = self.parse_commits(data)
         else:
             search = _text(search, 200)
-            merged = {}
-            for option in ("--grep=", "--author="):
+            def matches(option):
                 data = self.git([*base, "--fixed-strings", "--regexp-ignore-case", option + search, "-n", str(skip + limit + 1),
                                  *revs, "--"], "Unable to search the Git history.", max_output=8*1024*1024)
-                for c in self.parse_commits(data):
-                    merged[c["revision"]] = c
+                return self.parse_commits(data)
             prefix = search.lower()
-            if HEX_PREFIX.fullmatch(prefix):
-                listed = self.git(["rev-parse", "--disambiguate=" + prefix], "Unable to search the Git history.", max_output=64*1024) \
-                    if len(prefix) < 40 else prefix.encode("ascii") + b"\n"
-                candidates = [x.decode("ascii") for x in listed.split() if OBJECT_ID.fullmatch(x)][:32]
-                hits = []
-                for candidate in candidates:
-                    try:
-                        self.reachable(candidate)
-                        hits.append(candidate)
-                    except BaselineError:
-                        pass
-                if hits:
-                    data = self.git(["log", *LOG_SAFE, "--no-walk=unsorted", "-z", "--format=" + self.FIELDS, *hits, "--"],
-                                    "Unable to search the Git history.", max_output=1024*1024)
-                    for c in self.parse_commits(data):
-                        merged[c["revision"]] = c
+            has_hash = HEX_PREFIX.fullmatch(prefix) is not None
+            reads = [(matches, ("--grep=",)), (matches, ("--author=",))]
+            if has_hash:
+                reads.append((self._hash_matches, (prefix, revs if selected not in (None, "all") else None)))
+            groups, errors = [None] * len(reads), [None] * len(reads)
+
+            def read_group(i):
+                fn, params = reads[i]
+                try:
+                    groups[i] = fn(*params)
+                except BaseException as error:
+                    errors[i] = error
+
+            # Git combines author and message filters with AND. Run the separate reads together
+            # with the caller handling the message search. Merge results in a consistent order.
+            workers = []
+            try:
+                for i in range(1, len(reads)):
+                    worker = threading.Thread(target=read_group, args=(i,))
+                    worker.start()
+                    workers.append(worker)
+                read_group(0)
+            finally:
+                for worker in workers:
+                    worker.join()
+            for error in errors:
+                if error is not None:
+                    raise error
+            merged = {commit["revision"]: commit for group in groups for commit in group}
             commits = sorted(merged.values(), key=lambda c: c["date"], reverse=True)[skip:skip + limit + 1]
         more = len(commits) > limit
         commits = commits[:limit]
@@ -794,6 +851,8 @@ class ProjectHistory:
         return self._folder_snapshots[revision]
 
     def folder_revisions(self, args):
+        import base64
+
         revisions, stage, stages = args.get("revisions"), args.get("stage"), args.get("stages")
         known = args.get("known", [])
         if not isinstance(known, list) or len(known) > 256:
@@ -1077,6 +1136,8 @@ class ProjectHistory:
 
     def patches(self, args):
         """Zero-context hunks of each commit against its first parent, for semantic blame."""
+        from concurrent.futures import ThreadPoolExecutor
+
         head = _commit(args.get("head"))
         if head != self.head:
             raise BaselineError("HEAD moved. Run the history again.")
@@ -1146,7 +1207,6 @@ def folder_project_id(line):
 def current_project(data, name, expected=None):
     """Check a bounded historical or working manifest before exposing bytes or traversing owners."""
     prefix = data[:HEADER_LIMIT]
-    reject_obsolete(prefix, name)
     line, newline, _ = prefix.partition(b"\n")
     identity = folder_project_id(line) if newline else None
     if not identity:
@@ -1444,6 +1504,8 @@ def _validate_commit_tree(history, selected, before):
 
 def commit_staged_project(history, args):
     """Commit staged bytes for chosen project paths, leaving the real index byte-identical."""
+    import tempfile
+
     if (args.get("confirm") is not True or not isinstance(args.get("plan"), str)
             or not isinstance(args.get("paths"), list) or not 1 <= len(args["paths"]) <= 256
             or len(set(args["paths"])) != len(args["paths"])):
@@ -1678,6 +1740,8 @@ LFS_EXEC_KEYS = re.compile(r"(core\.(sshcommand|gitproxy|askpass|fsmonitor|hooks
 
 def _git_lfs_binary(root):
     """git-lfs's absolute path from PATH (absolute folders outside the repository), or None."""
+    import shutil
+
     root = os.path.realpath(os.fspath(root))
     folders = []
     for folder in os.environ.get("PATH", "").split(os.pathsep):
@@ -1813,6 +1877,8 @@ MERGE_ATTRIBUTES = (MERGE_ATTRIBUTE, *(f"*{suffix} merge=waffle" for suffix in M
 
 def driver_command():
     """The merge.waffle.driver value: this Python and this script, quoted for git's shell."""
+    import shlex
+
     script = Path(__file__).resolve()
     quote = lambda value: shlex.quote(str(value).replace("\\", "/"))
     return quote(sys.executable) + " -I -B " + quote(script) + " --merge-driver %O %A %B -- %P"
@@ -1940,6 +2006,8 @@ def _safe_program_lookup():
 
 def merge_driver(base_path, ours_path, theirs_path, name=None):
     """Merge native records for an already-installed Git attribute or an explicit CLI invocation."""
+    import tempfile
+
     paths = [Path(path).absolute() for path in (base_path, ours_path, theirs_path)]
     inputs = []
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
@@ -1953,7 +2021,6 @@ def merge_driver(base_path, ours_path, theirs_path, name=None):
             raw = handle.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise BaselineError("The merge input exceeds the 64 MiB limit.")
-        reject_obsolete(raw[:HEADER_LIMIT], name or "selected.waffle")
         raw.decode("utf-8")
         if b"\0" in raw or b"\x1e" in raw:
             raise BaselineError("Invalid control character in a Waffle merge input.")
@@ -1995,13 +2062,45 @@ def merge_driver(base_path, ours_path, theirs_path, name=None):
     return result
 
 
+def read_session(project, source, output):
+    """Serve serial picker reads for one desktop grant. Resolve the live repository on every call."""
+    request_limit = 512 * 1024
+    while True:
+        line = source.readline(request_limit + 1)
+        if not line:
+            return
+        if len(line) > request_limit or not line.endswith(b"\n"):
+            raise BaselineError("Incomplete or oversized Git picker request.")
+        try:
+            request = json.loads(line)
+            if (not isinstance(request, list) or len(request) != 2 or request[0] not in ("refs", "log")
+                    or not isinstance(request[1], dict)):
+                raise BaselineError("Invalid Git picker request.")
+            result = query(project, *request)
+            data = json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+            # Closing the transport lets the host use its ordinary one-shot reader for a larger reply.
+            if len(data) + 2 > MAX_BYTES:
+                return
+            status = b"+"
+        except (ValueError, OSError, RecursionError) as error:
+            data = json.dumps(str(error)[:1600], ensure_ascii=True).encode("ascii")
+            status = b"-"
+        output.write(status)
+        output.write(data)
+        output.write(b"\n")
+        output.flush()
+
+
 def main():
+    import argparse
+
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--project", type=Path)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--history", action="store_true")
     modes.add_argument("--revision")
     modes.add_argument("--query", choices=sorted(QUERY_OPS))
+    modes.add_argument("--read-session", action="store_true", help="serve desktop picker reads for the selected project on stdin")
     modes.add_argument("--merge-driver", nargs="+", metavar="FILE", help="git merge driver: %%O %%A %%B [%%P]")
     modes.add_argument("--install-merge-driver", metavar="REPO", help="register Waffle's merge driver in this repository")
     modes.add_argument("--uninstall-merge-driver", metavar="REPO")
@@ -2032,6 +2131,9 @@ def main():
             return 0
         if args.project is None:
             parser.error("--project is required")
+        if args.read_session:
+            read_session(args.project, sys.stdin.buffer, sys.stdout.buffer)
+            return 0
         if args.query:
             try:
                 options = json.loads(args.args)

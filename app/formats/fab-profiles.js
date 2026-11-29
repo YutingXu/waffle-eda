@@ -396,13 +396,16 @@ globalThis.AtriumFabProfiles = (() => {
     if (edge.length) say("error", edge.length + (edge.length >= (o.limit ?? 50) ? "+" : "") + " copper object" + (edge.length === 1 ? " is" : "s are") + " closer than " + round(p.edgeClearance) + " mm to the board edge.");
     // Plated component holes against the PTH ring (when the profile sets one).
     if (p.pthRing > 0) {
+      const kit = R().kit, PCB = globalThis.AtriumPCBAppearance;
       let thin = 0, least = Infinity;
       for (const i of board.items || []) {
         if (i.kind !== "part") continue;
         for (const pad of defs.get(i.def)?.footprint?.pads || []) {
-          if (!(pad.drill > 0) || pad.plated === false || !(pad.w > 0 && pad.h > 0)) continue;
-          const ring = (Math.min(pad.w, pad.h) - pad.drill) / 2;
-          if (ring <= 0) continue;
+          if (pad.holeOnly || !(pad.drill > 0) || pad.plated === false || !(pad.w > 0 && pad.h > 0)) continue;
+          const isSlot = pad.slotLength > pad.drill;
+          if (pad.drill >= Math.min(pad.w, pad.h) - EPS) continue;
+          const slot = isSlot && kit?.slotRing && PCB?.padDrillCore ? kit.slotRing(PCB.padDrillCore(pad, i), pad.drill / 2, [pad], i) : null;
+          const ring = slot != null ? Math.max(0, slot) : (Math.min(pad.w, pad.h) - pad.drill) / 2;
           if (ring + EPS < p.pthRing) {thin++; least = Math.min(least, ring);}
         }
       }

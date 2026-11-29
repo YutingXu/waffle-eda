@@ -76,17 +76,11 @@ if (process.versions.node) {
   try {
     const native = path.join(__dirname, "../fixtures/cad-native/sample-sensor/Sensor board.wpcb");
     assert.equal(run(native).stdout,fs.readFileSync(native,"utf8"),"keeps every canonical native record and exact source geometry");
-    const old = path.join(dir,"Receiver.waffle");
-    fs.writeFileSync(old,'{"format":"atrium","version":1,"documents":[]}');
-    const rejected = run(old);
-    assert.equal(rejected.status,1);
-    assert.equal(rejected.stdout,"");
-    assert.equal(rejected.stderr.trim(),"This file is from a pre-release Waffle build; re-import the design from its source EDA");
     const eco = path.join(dir,"Change.waffle-eco");
     fs.writeFileSync(eco,'{"format":"atrium-eco","rows":[{"targetId":"U2","field":"value","after":10000000000000001}]}');
     const rendered = run(eco);
     assert.equal(rendered.status,0);
     assert.ok(rendered.stdout.includes("U2") && rendered.stdout.includes("10000000000000001"));
-    console.log("PASS exact native Git records, retired format diagnostic and independent ECO precision");
+    console.log("PASS exact native Git records and independent ECO precision");
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 } else console.log("SKIP external Git text conversion requires the Python filter");

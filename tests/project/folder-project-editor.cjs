@@ -470,9 +470,7 @@ const td = new TextDecoder(), te = new TextEncoder();
   } finally {stopObserving(); AtriumPower.setMode(power);}
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(),"waffle-sibling-proof-"));
   try {
-    const old = path.join(__dirname,"../fixtures/compat/projects/v1.5-altium-geometry.waffle");
-    const exact = fs.readFileSync(old), active = H.folderProject(), selected = H.currentId();
-    let source = new File([exact],"Source.waffle"), published, copiedManifest, installs = 0;
+    let source, published, copiedManifest, installs = 0;
     let choice = "cancel", prompts = 0, drafts = 0, retired = 0, bound, failInstall = false, cancelLocation = false, locations = [];
     globalThis.AtriumImportSaveView = {hint() {},clearHint() {},async firstSave(value) {
       prompts++; assert.equal(value.file,source); return choice;
@@ -530,13 +528,6 @@ print(json.dumps(str(installed)))
       await until(()=>opened!==undefined,"normal source import finishes");
       assert.equal(await opening,true,document.getElementById("status").textContent);
     }
-    assert.equal(await H.openFiles([source]),false);
-    assert.equal(document.getElementById("status").textContent,AtriumObsoleteProject.note);
-    assert.equal(H.folderProject(),active);
-    assert.equal(H.currentId(),selected);
-    assert.equal(installs,0);
-    assert.deepEqual(fs.readFileSync(old),exact);
-    [...document.querySelectorAll("dialog[open] button")].find(button=>button.textContent==="Done").click();
     const folder = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
     const originals = new Map(fs.readdirSync(folder).filter(name => /\.(PrjPcb|PcbDoc|SchDoc)$/i.test(name))
       .map(name => [name,fs.readFileSync(path.join(folder,name))]));

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Z-axis clearance (rigid-flex and HDI): copper of different nets on two copper layers must be
 // at least the rule's distance apart in 3D, through the dielectric between them. The vertical
 // gap is the dielectric thickness from the layer stack (AtriumStackup: bottom of the upper
@@ -76,15 +77,6 @@ globalThis.AtriumZClearance = (() => {
   // ---------------------------------------------------------------- pours
   // Distance from a copper feature (core points, edges, radius) to a poured region on another
   // layer: 0 where the feature sits over the copper, else edge to edge in plan.
-  function segSeg2(ax, ay, bx, by, cx, cy, dx, dy) {
-    const pt = (px, py, x1, y1, x2, y2) => { const ex = x2 - x1, ey = y2 - y1, l = ex * ex + ey * ey; let u = l > 0 ? ((px - x1) * ex + (py - y1) * ey) / l : 0; u = u < 0 ? 0 : u > 1 ? 1 : u; const x = x1 + ex * u - px, y = y1 + ey * u - py; return [x * x + y * y, x1 + ex * u, y1 + ey * u]; };
-    const o = (px, py, qx, qy, rx, ry) => (qx - px) * (ry - py) - (qy - py) * (rx - px);
-    const d1 = o(ax, ay, bx, by, cx, cy), d2 = o(ax, ay, bx, by, dx, dy), d3 = o(cx, cy, dx, dy, ax, ay), d4 = o(cx, cy, dx, dy, bx, by);
-    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return [0, (ax + bx) / 2, (ay + by) / 2];
-    let best = pt(ax, ay, cx, cy, dx, dy);
-    for (const c of [pt(bx, by, cx, cy, dx, dy), pt(cx, cy, ax, ay, bx, by), pt(dx, dy, ax, ay, bx, by)]) if (c[0] < best[0]) best = c;
-    return best;
-  }
   function pourRegions(doc) {
     const C = globalThis.AtriumPCBPours?.contours || globalThis.AtriumPolygonPour?.rings, out = [];
     if (!C) return out;
@@ -123,13 +115,14 @@ globalThis.AtriumZClearance = (() => {
           if (c < 0 || c >= nx || r < 0) continue;
           for (const e of cells.get(r * nx + c) || []) {
             if (seen.has(e)) continue; seen.add(e);
+            const p1 = [X1[e], Y1[e]], p2 = [X2[e], Y2[e]];
             for (const [a, b] of f.edges || [[f.core[0], f.core[0]]]) {
-              const g = segSeg2(a[0], a[1], b[0], b[1], X1[e], Y1[e], X2[e], Y2[e]);
-              if (!best || g[0] < best[0]) best = g;
+              const g = globalThis.AtriumGeometry.closestSegments(a, b, p1, p2);
+              if (!best || g.d < best.d) best = g;
             }
           }
         }
-        return best ? [Math.sqrt(best[0]), best[1], best[2]] : null;
+        return best?.pa ? [best.d, (best.pa[0] + best.pb[0]) / 2, (best.pa[1] + best.pb[1]) / 2] : null;
       };
       out.push({reg, layer: reg.layer, net: reg.net, box: [x0, y0, x1, y1], inside, near});
     }

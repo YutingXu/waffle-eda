@@ -340,11 +340,41 @@ globalThis.AtriumLibrary = (() => {
       if (ints[0] !== 1) out.push({level: "info", code: "start", message: "Pad numbering starts at " + ints[0] + "."});
     }
     // Pad geometry, paste and mask sanity.
+    const padRing = p => {
+      if (!(p.slotLength > p.drill)) return (Math.min(p.w, p.h) - p.drill) / 2;
+      if (globalThis.AtriumRules?.kit?.slotRing) {
+        const ring = globalThis.AtriumRules.kit.slotRing(A.drillCore(p, [p.x, p.y], p.angle || 0), p.drill / 2, [p], null);
+        if (ring != null) return ring;
+      }
+      const L = globalThis.AtriumResolvedLand, land = L?.geometry?.(p);
+      const axis = A.drillCore(p, [0, 0], 0);
+      if (L && land) {
+        const {core, r} = L.core(land, [0, 0], 0, false);
+        if (core.length < 3) return r - Math.max(...axis.map(q => A.nearSegment(q, core[0], core.at(-1)))) - p.drill / 2;
+        const inside = q => {
+          let inP = false;
+          for (let i = 0, j = core.length - 1; i < core.length; j = i++) {
+            const a = core[j], b = core[i];
+            if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0]) inP = !inP;
+          }
+          return inP;
+        };
+        let min = Infinity;
+        for (const q of axis) {
+          let d = Infinity;
+          for (let i = 0; i < core.length; i++) d = Math.min(d, A.nearSegment(q, core[i], core[(i + 1) % core.length]));
+          min = Math.min(min, r + (inside(q) ? d : -d) - p.drill / 2);
+        }
+        return min;
+      }
+      return Math.min(...axis.map(q => Math.min(p.w / 2 - Math.abs(q[0]), p.h / 2 - Math.abs(q[1])))) - p.drill / 2;
+    };
     pads.forEach((p, i) => {
       const at = [p.x, p.y], label = "Pad " + (p.number ?? i + 1);
       if (!(p.w > 0 && p.h > 0)) out.push({level: "error", code: "size", message: label + " has no size.", pads: [i], at});
-      if (p.drill > 0 && p.drill >= Math.min(p.w, p.h) - 1e-9 && p.plated !== false) out.push({level: "error", code: "annular", message: label + ": the hole is as large as the copper (no annular ring).", pads: [i], at});
-      else if (p.drill > 0 && (Math.min(p.w, p.h) - p.drill) / 2 < .1 - 1e-9 && p.plated !== false && !p.thermalVia) out.push({level: "warning", code: "annular", message: label + ": annular ring under 0.10 mm.", pads: [i], at});
+      const ring = p.drill > 0 && p.w > 0 && p.h > 0 && p.plated !== false ? padRing(p) : null;
+      if (ring != null && ring <= 1e-9) out.push({level: "error", code: "annular", message: label + ": the hole is as large as the copper (no annular ring).", pads: [i], at});
+      else if (ring != null && ring < .1 - 1e-9 && !p.thermalVia) out.push({level: "warning", code: "annular", message: label + ": annular ring under 0.10 mm.", pads: [i], at});
       // noPaste: fiducials, test pads and net ties shrink the paste to nothing on purpose.
       if (Number.isFinite(p.pasteExpansion) && p.pasteExpansion * 2 <= -Math.min(p.w, p.h) && !p.noPaste) out.push({level: "error", code: "paste", message: label + ": the paste expansion removes the whole opening.", pads: [i], at});
       if (p.drill > 0 && Number.isFinite(p.pasteExpansion) && p.pasteExpansion > 0) out.push({level: "warning", code: "paste", message: label + ": a through-hole pad has a paste opening.", pads: [i], at});
@@ -494,57 +524,29 @@ globalThis.AtriumLibrary = (() => {
     for (let k = project.library.length - 1; k >= 0; k--) if (project.library[k].mirrorOf === id) project.library.splice(k, 1);
     globalThis.AtriumComponentFamilies?.forget(project, id);
   }
-  // Wire endpoints that sat on a moved pin follow it with an orthogonal elbow (as Atrium.transformPart).
-  // Anything else joined at the old point (power ports, net labels, ports, off-sheet connectors,
-  // junctions, another part's pin) stays put and gets a wire stub to the new pin position, so
-  // no connection is lost. moved: pointKey(old) -> new point; froms: pointKey(old) -> old point.
-  const ANCHORED = new Set(["netlabel", "power", "port", "offsheet", "junction"]);
+  // Wire endpoints that sat on a moved pin follow it via Atrium.schematicAttachments (preserving
+  // T-junctions, sheet entries, power ports, net labels, junctions and other parts' pins via stubs).
+  // moved: pointKey(old) -> new point; froms: pointKey(old) -> old point.
   function rewire(doc, moved, o = {}) {
+    const defs = o.defs || new Map(), stationary = o.stationary || new Set(), skip = o.skip || new Set();
+    const terminals = [];
+    const origin = k => o.froms?.get(k) || k.split(",").map(Number);
+    for (const k of moved.keys()) if (!stationary.has(k)) terminals.push(origin(k));
+    const edges = terminals.length ? A.schematicAttachments(doc, defs, terminals, skip) : null;
+    const before = new Set(doc.items), endsBefore = new Map();
+    if (edges) {
+      for (const item of edges.affected) if (item.kind === "wire") endsBefore.set(item, [item.points[0].slice(), item.points.at(-1).slice()]);
+      edges.apply(at => { const p = moved.get(A.pointKey(at)); return p && !A.same(p, at) ? p : null; });
+      edges.finish();
+    }
     let n = 0, stubs = 0;
-    const attached = new Set(o.stationary), skip = o.skip || new Set();
-    const rows = new Map(), columns = new Map();
-    for (const [k, p] of o.froms || []) for (const [axis, value] of [[rows, p[1]], [columns, p[0]]]) {
-      const index = Math.round(value * 10000);
-      if (!axis.has(index)) axis.set(index, []);
-      axis.get(index).push([k, p]);
+    for (const [wire, [s0, s1]] of endsBefore) {
+      if (moved.has(A.pointKey(s0)) && !A.same(wire.points[0], s0)) n++;
+      if (moved.has(A.pointKey(s1)) && !A.same(wire.points.at(-1), s1)) n++;
     }
-    for (const i of doc.items) {
-      if (ANCHORED.has(i.kind) && Number.isFinite(i.x) && Number.isFinite(i.y)) { const k = A.pointKey([i.x, i.y]); if (moved.has(k)) attached.add(k); }
-      else if (i.kind === "part" && o.defs && !skip.has(i.id)) for (const p of A.pins(i, o.defs.get(i.def), "schematic")) { const k = A.pointKey(p.at); if (moved.has(k)) attached.add(k); }
-    }
-    for (const w of doc.items) {
-      if (w.kind !== "wire" || w.points.length < 2) continue;
-      const original = w.points, first = original[0], last = original.at(-1);
-      const follows = moved.has(A.pointKey(first)) || moved.has(A.pointKey(last));
-      const old = [first];
-      for (let j = 1; j < original.length; j++) {
-        const a = original[j - 1], b = original[j];
-        const candidates = a[1] === b[1] ? rows.get(Math.round(a[1] * 10000)) :
-          a[0] === b[0] ? columns.get(Math.round(a[0] * 10000)) : o.froms;
-        const middle = [];
-        for (const [k, p] of candidates || []) {
-          if (A.same(p, first) || A.same(p, last) || A.nearSegment(p, a, b) >= .00011) continue;
-          attached.add(k);
-          // When an endpoint follows a different pin, preserve this contact as an elbow anchor.
-          if (follows && !A.same(p, a) && !A.same(p, b)) middle.push(p);
-        }
-        if (middle.length) old.push(...middle.sort((p, q) => Math.hypot(p[0] - a[0], p[1] - a[1]) - Math.hypot(q[0] - a[0], q[1] - a[1])));
-        old.push(b);
-      }
-      if (!follows) continue;
-      w.points = old.slice();
-      for (const end of [0, old.length - 1]) {
-        const target = moved.get(A.pointKey(old[end]));
-        if (!target || A.same(target, old[end])) continue;
-        const start = end === 0, adj = start ? old[1] : old[old.length - 2];
-        const horiz = Math.abs(old[end][1] - adj[1]) < 1e-4, elbow = horiz ? [adj[0], target[1]] : [target[0], adj[1]];
-        if (start) w.points.splice(0, 1, target.slice(), elbow); else w.points.splice(-1, 1, elbow, target.slice());
-        n++;
-      }
-      w.points = w.points.filter((p, i, a) => !i || !A.same(p, a[i - 1]));
-    }
-    for (const k of attached) {
-      const from = o.froms?.get(k), to = moved.get(k);
+    for (const item of doc.items) if (!before.has(item)) stubs++;
+    for (const k of stationary) {
+      const from = origin(k), to = moved.get(k);
       if (!from || !to || A.same(from, to)) continue;
       doc.items.push({id: A.id(), kind: "wire", points: A.pathBetween(from, to)});
       stubs++;
@@ -1388,7 +1390,29 @@ globalThis.AtriumLibrary = (() => {
       if (sch) doc.schDrawing = {width: 406.4, height: 406.4, grid: 2.54, frame: [], border: false};
       const part = {id: "library-stage-part", kind: "part", def: "library-stage-def", ref: "", value: "", x: O[0], y: O[1], angle: 0, pinNets: {}, showRef: false, showValue: false};
       doc.items.push(part);
-      let defs = new Map(), dpr = 1, observer = null, queued = 0;
+      let defs = new Map(), observer = null, queued = 0, painted = null;
+      const bounds = () => {
+        if (!canvas.isConnected) return null;
+        const r = canvas.getBoundingClientRect();
+        return r.width && r.height ? r : null;
+      };
+      function paint(r) {
+        view.render(doc, defs, {grid: o.grid !== false, layer: o.layer?.() || "Top", hidden: o.hidden?.() || new Set(), origin: !sch, ...(o.options?.() || {})}, r);
+        painted = r;
+        if (o.overlay) {
+          const c = canvas.getContext("2d"), dpr = canvas.width / r.width || 1;
+          c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0); o.overlay(c, s); c.restore();
+        }
+      }
+      const owner = canvas.closest("dialog");
+      function dispose() {
+        observer?.disconnect();
+        observer = null;
+        if (queued) (globalThis.cancelAnimationFrame || clearTimeout)(queued);
+        globalThis.AtriumCamera.stopWheel(view);
+        view.dispose();
+      }
+      owner?.addEventListener("close", dispose, {once: true});
       const s = {
         doc, part, view, O,
         toScreen: p => view.worldToScreen([p[0] + O[0], p[1] + O[1]]),
@@ -1405,32 +1429,36 @@ globalThis.AtriumLibrary = (() => {
           if (o.item) Object.assign(part, o.item());
           view.invalidate(doc);
         },
-        render() {
-          if (!canvas.isConnected) return;
+        render(r = bounds()) {
+          if (!r) return;
           s.sync();
-          const r = canvas.getBoundingClientRect(); if (!r.width || !r.height) return;
-          view.render(doc, defs, {grid: o.grid !== false, layer: o.layer?.() || "Top", hidden: o.hidden?.() || new Set(), origin: !sch, ...(o.options?.() || {})});
-          const c = canvas.getContext("2d"); dpr = canvas.width / r.width || 1;
-          c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0); o.overlay?.(c, s); c.restore();
+          paint(r);
         },
         schedule() { if (!queued) queued = (globalThis.requestAnimationFrame ? requestAnimationFrame : setTimeout)(() => { queued = 0; s.render(); }); },
-        fit() {
+        fit(r = bounds()) {
+          if (!r) return;
           globalThis.AtriumCamera.stopWheel(view);
           s.sync();
-          const outline = doc.outline; doc.outline = [];
-          const g = sch ? defs.get(part.def)?.symbol : defs.get(part.def)?.footprint;
-          const extra = o.extent?.();
-          if (extra && (!g || !A.symbolPoints(g).length)) { part.x += 0; }
-          view.fit(doc, defs);
-          doc.outline = outline; view.invalidate(doc);
-          s.render();
+          const outline = doc.outline;
+          doc.outline = [];
+          try { view.fit(doc, defs, undefined, r); }
+          finally { doc.outline = outline; }
+          paint(r);
         },
         zoom(f, at) { globalThis.AtriumCamera.stopWheel(view); view.zoom(f, at); s.render(); },
         pan(dx, dy) { globalThis.AtriumCamera.stopWheel(view); view.pan(dx, dy); s.render(); },
-        observe() {
-          if (observer || !globalThis.ResizeObserver) { setTimeout(() => s.fit(), 0); return; }
-          let first = true;
-          observer = new ResizeObserver(() => { if (first) { first = false; s.fit(); } else s.render(); });
+        observe(refit) {
+          if (observer) return;
+          if (!owner) canvas.closest("dialog")?.addEventListener("close", dispose, {once: true});
+          if (!globalThis.ResizeObserver) { if (!refit || !painted) s.fit(); return; }
+          let first = !refit;
+          observer = new ResizeObserver(() => {
+            const r = bounds();
+            if (!r || (!first && r.width === painted?.width && r.height === painted?.height)) return;
+            if (first || refit?.()) s.fit(r);
+            else s.render(r);
+            first = false;
+          });
           observer.observe(canvas);
         }
       };
@@ -1443,7 +1471,6 @@ globalThis.AtriumLibrary = (() => {
         const r = canvas.getBoundingClientRect(), at = [e.clientX - r.left, e.clientY - r.top];
         globalThis.AtriumCamera.wheel(e, view, at, canvas, s.schedule, stageWheel);
       }, {passive: false});
-      canvas.closest("dialog")?.addEventListener("close", () => globalThis.AtriumCamera.stopWheel(view), {once:true});
       let panFrom = null;
       canvas.addEventListener("pointerdown", e => {
         if (e.button === 1 || e.button === 2 || (e.button === 0 && s.spaceDown)) { panFrom = [e.clientX, e.clientY]; canvas.setPointerCapture?.(e.pointerId); e.preventDefault(); e.stopImmediatePropagation(); }

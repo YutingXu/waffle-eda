@@ -349,4 +349,34 @@ test("cost: a 20k-object board, full hint pass and one edit near the 400 V nets"
   assert.ok(tFull < 4000 && tInc < 400, "within twice the budget (full pass at idle, sliced by the engine; an edit about 10–20 ms)");
 });
 
+test("holes (round and slotted) act as voids rather than solid copper in creepage", () => {
+  const padRound = {id: "hp1", kind: "pad", number: "1", x: 20, y: 20, w: 6, h: 6, shape: "round", layer: "Multi", drill: 4, net: "+400V"};
+  const innerOk = {id: "in1", kind: "pad", number: "2", x: 20, y: 20, w: 1, h: 1, shape: "round", layer: "Top", net: "GND"};
+  const D1 = project([padRound, innerOk]);
+  const [h1] = hints(D1);
+  assert.ok(h1 && Math.abs(h1.value - 1.5) < 1e-6, "round hole wall gap is 2 - 0.5 = 1.5 mm (not 0)");
+  const padSlot = {id: "hp2", kind: "pad", number: "1", x: 20, y: 20, w: 10, h: 6, shape: "oval", layer: "Multi", drill: 4, slotLength: 8, net: "+400V"};
+  const innerSlot = {id: "in2", kind: "pad", number: "2", x: 22, y: 20, w: 1, h: 1, shape: "round", layer: "Top", net: "GND"};
+  const D2 = project([padSlot, innerSlot]);
+  const [h2] = hints(D2);
+  assert.ok(h2 && Math.abs(h2.value - 1.5) < 1e-6, "slotted hole wall gap is 2 - 0.5 = 1.5 mm (not 0)");
+  // Filled copper graphic with a cutout around the inner pad does not crash on region:true.
+  const fill = {id: "fg1", kind: "graphic", layer: "Top", fill: true, closed: true, net: "+400V",
+    points: [[10, 10], [30, 10], [30, 30], [10, 30]],
+    regionShape: {version: 1, contour: [{kind: "line", a: [10, 10], b: [30, 10]}, {kind: "line", a: [30, 10], b: [30, 30]}, {kind: "line", a: [30, 30], b: [10, 30]}, {kind: "line", a: [10, 30], b: [10, 10]}],
+      cutouts: [[{kind: "line", a: [18, 18], b: [22, 18]}, {kind: "line", a: [22, 18], b: [22, 22]}, {kind: "line", a: [22, 22], b: [18, 22]}, {kind: "line", a: [18, 22], b: [18, 18]}]]}};
+  const D3 = project([fill, {id: "in3", kind: "pad", number: "2", x: 20, y: 20, w: 1, h: 1, shape: "round", layer: "Top", net: "GND"}]);
+  const [h3] = hints(D3);
+  assert.ok(h3 && Math.abs(h3.value - 1.5) < 1e-6, "cutout graphic measures 1.5 mm to cutout edge");
+  // Oblong pad with round drill and large-radius roundrect pad submerged inside solid graphic both detect 0 mm short.
+  const solid = {id: "fg-sub", kind: "graphic", layer: "Top", fill: true, closed: true, net: "+400V",
+    points: [[0, 0], [50, 0], [50, 40], [0, 40]]};
+  const D4 = project([solid,
+    {id: "ob-sub", kind: "pad", number: "1", x: 15, y: 20, w: 10, h: 6, shape: "oval", layer: "Multi", drill: 4, net: "GND"},
+    {id: "rr-sub", kind: "pad", number: "2", x: 35, y: 20, w: 6, h: 6, shape: "roundrect", roundrectRadiusRatio: .45, layer: "Multi", drill: 4, net: "GND"}
+  ]);
+  const h4 = hints(D4);
+  assert.ok(h4.length >= 1 && h4.every(h => h.value === 0), "submerged oval and roundrect pads report 0 mm creepage short");
+});
+
 console.log("creepage: " + passed + " tests passed");

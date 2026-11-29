@@ -2,13 +2,12 @@ import Foundation
 import CryptoKit
 import Darwin
 
-/// Current native document names and the reject-only pre-release extension.
+/// Current native document names.
 enum ProjectFileType {
     static let preferred = "waffle"
     static let readable = [preferred]
     static let documentKinds = ["wpcb":"pcb", "wsch":"schematic", "wlib":"library", "wdraw":"drawing", "wpanel":"panel"]
-    static let preReleaseMessage = "This file is from a pre-release Waffle build; re-import the design from its source EDA"
-    static func projectName(_ url: URL) -> Bool { accepts(url) || url.pathExtension.lowercased() == "atrium" }
+    static func projectName(_ url: URL) -> Bool { accepts(url) }
     private static let documentSuffixes = documentKinds.keys.map { "." + $0 }
     static func documentName(_ url: URL) -> Bool {
         return documentSuffixes.contains(where:url.lastPathComponent.lowercased().hasSuffix)
@@ -17,37 +16,6 @@ enum ProjectFileType {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         return try read()
-    }
-    private static let tokens = try! NSRegularExpression(pattern: #""(?:[^"\\]|\\.)*"|[{}\[\]]"#)
-    private static let value = try! NSRegularExpression(pattern: #"^\s*:\s*(?:"([a-zA-Z0-9_.-]{1,48})"|(\[))"#)
-
-    static func obsolete(_ bytes: Data) -> Bool {
-        let b = bytes.prefix(65536)
-        let text: String
-        if b.starts(with:[255,254]) || b.starts(with:[254,255]) { text = String(data:b, encoding:.utf16) ?? "" }
-        else { text = String(decoding:b,as:UTF8.self) }
-        let input = text.trimmingCharacters(in:CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:"\u{feff}"))) as NSString
-        if input.range(of:#"^ATRIUM-JOURNAL 1(?:\r?\n|$)"#,options:.regularExpression).location == 0 { return true }
-        guard input.hasPrefix("{") else { return false }
-        var depth = 0, keys: [String:String] = [:], design = false
-        tokens.enumerateMatches(in:input as String,range:NSRange(location:0,length:input.length)) { match,_,stop in
-            guard let r = match?.range else { return }
-            switch input.character(at:r.location) {
-            case 123,91: depth += 1
-            case 125,93: depth -= 1; if depth == 0 { stop.pointee = true }
-            default:
-                guard depth == 1, r.length <= 26 else { return }
-                let key = input.substring(with:NSRange(location:r.location+1,length:r.length-2))
-                guard ["format","kind","formatVersion","documents","library","sheets"].contains(key) else { return }
-                let offset = NSMaxRange(r), tail = input.substring(with:NSRange(location:offset,length:min(input.length-offset,64))) as NSString
-                guard let v = value.firstMatch(in:tail as String,range:NSRange(location:0,length:tail.length)) else { return }
-                if v.range(at:1).location != NSNotFound { keys[key] = tail.substring(with:v.range(at:1)) }
-                if v.range(at:2).location != NSNotFound && ["documents","library","sheets"].contains(key) { design = true }
-            }
-        }
-        if ["atrium","waffle"].contains(keys["format"] ?? "") { return true }
-        if keys["kind"] == "project" { return ["0.","1."].contains { keys["formatVersion"]?.hasPrefix($0) == true } }
-        return keys["format"] == nil && design
     }
 
     static func checkSelection(_ selected: URL) throws {
@@ -73,7 +41,6 @@ enum ProjectFileType {
             url = selected.appendingPathComponent(names[0])
         }
         guard projectName(url) else { return }
-        if !accepts(url) { throw ProjectWrites.failure(preReleaseMessage) }
         let fd = Darwin.open(url.path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
         guard fd >= 0 else { throw ProjectWrites.failure("Cannot open the selected Waffle manifest.") }
         let stream = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
@@ -81,7 +48,6 @@ enum ProjectFileType {
         var info = stat()
         guard fstat(fd,&info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw ProjectWrites.failure("Select a regular Waffle manifest.") }
         let data = try stream.read(upToCount:65536) ?? Data()
-        if obsolete(data) { throw ProjectWrites.failure(preReleaseMessage) }
         guard let end = data.firstIndex(of:10), let object = try? JSONSerialization.jsonObject(with:data[..<end]) as? [String:Any],
               object["kind"] as? String == "project", (object["formatVersion"] as? String)?.hasPrefix("2.") == true else {
             throw ProjectWrites.failure("Choose a Waffle folder-format project manifest.")

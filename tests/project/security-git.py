@@ -18,7 +18,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "native" / "git_head.py"
 MANIFEST = "Board.waffle"
-LEGACY = '{"format":"atrium","version":1,"library":[],"documents":[]}'
 
 
 def write_project(root, *, revision=0, note=""):
@@ -182,9 +181,12 @@ class LfsQueriesRunNoRepositoryCode(Scratch):
         self.assertIn('Self.sourceQueries.contains(op ?? "") && token == gitSource?.token', swift)
         windows_host = (ROOT / "native" / "windows" / "src" / "Core" / "Host.cs").read_text()
         self.assertIn("Policy.HistoryQueries.Contains(op) && token == gitSource?.Key", windows_host)
-        # GTK shares the helper validator and checks its source subset against the open-file token.
+        # GTK reads through the shared helper's query(), whose first statement validates the operation and
+        # its arguments, and checks its source subset against the open-file token.
         gtk = (ROOT / "native" / "linux" / "waffle.py").read_text()
-        self.assertRegex(gtk, r"from git_head import [^\n]*\bvalidate_query\b[^\n]*\bSOURCE_QUERIES\b")
+        self.assertRegex(gtk, r"from git_head import [^\n]*\bquery as git_query\b[^\n]*\bSOURCE_QUERIES\b")
+        self.assertRegex((ROOT / "native" / "git_head.py").read_text(),
+                         r"\ndef query\(project, op, args=None, output=None\):\n    args = validate_query\(op, args\)\n")
         self.assertIn("git_source and token == git_source[0] and op in SOURCE_QUERIES", gtk)
         self.assertTrue({"lfsStatus", "lfsLocks", "lfsLock", "lfsUnlock"} <= generic)
         self.assertIn('gitQuery(op, op === "lfsStatus"', (ROOT / "app/project/collab-presence.js").read_text())
@@ -229,14 +231,6 @@ class ReadOnlyQueries(Scratch):
             with self.subTest(op=op, args=args), self.assertRaises(GH.BaselineError):
                 GH.query(root / MANIFEST, op, args)
         self.assertEqual(GH.query(root / MANIFEST, "log", {"search": "-notes"})["commits"], [])
-
-    def test_ok_retired_project_is_an_explicit_negative(self):
-        root = self.repo()
-        old = root / "old.atrium"
-        old.write_text(LEGACY, encoding="utf-8")
-        result = run_cli(old, "status")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"Waffle", result.stderr)
 
 
 class MergeDriverInstallScope(Scratch):

@@ -161,14 +161,6 @@ class DiffDesigns(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("swapped", r.stdout)
 
-    def test_refuses_pre_release_file_with_approved_message(self):
-        obsolete = self.tmp / "earlier.atrium"
-        obsolete.write_bytes((ROOT / "tests/fixtures/compat/projects/v1.4-sample.atrium").read_bytes())
-        result = subprocess.run([str(TOOL), str(obsolete), str(self.board)], capture_output=True, text=True, timeout=120)
-        self.assertEqual(result.returncode, 2)
-        self.assertEqual(result.stderr.strip(),
-                         "This file is from a pre-release Waffle build; re-import the design from its source EDA")
-
 
 if __name__ == "__main__":
     unittest.main()

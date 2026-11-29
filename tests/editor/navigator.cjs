@@ -115,7 +115,8 @@ function sharedHierarchyWork() {
   const A=Atrium, N=AtriumNavigatorPanel, H=AtriumHierarchy, U=AtriumUndoStore, E=AtriumERC;
   const p=AtriumParts.example(), [main]=p.documents, child=A.sheet("schematic", "Child");
   const wire={kind:"wire", id:"child-wire", points:[[0,0],[12,0]]};
-  child.items.push(wire, {kind:"netlabel", id:"child-label", text:"TEST", x:0, y:0});
+  const label={kind:"netlabel", id:"child-label", text:"TEST", x:0, y:0};
+  child.items.push(wire, label);
   main.items.push(AtriumSchObjects.make("sheetsymbol", [55,0], {name:"Child", sheet:child.id}));
   p.documents.push(child);
   const defs=new Map(p.library.map(def=>[def.id,def])), navCache=new Map(), ercCache=new WeakMap();
@@ -142,6 +143,24 @@ function sharedHierarchyWork() {
     assert.notEqual(next.nets,first.nets);
     assert.deepEqual([segments,instances],[0,0],"Navigator reuses the new topology without rebuilding the untouched sheet");
     assert.equal(H.compileCached(p,{defs}),changed.hierarchy);
+    const rename = text => {
+      const before=U.mark(p);
+      label.text=text;U.checkpoint(history,future,before);U.record(p,{doc:child,items:[label]});
+      return N.model(p,defs,navCache,U);
+    };
+    const workerCache=new Map(), viewArgs={query:"",expanded:[],collapsed:[],schematicsReady:true};
+    const workerBefore=N.workerView(p,defs,changed.hierarchy,viewArgs,workerCache,1);
+    const childRows=navCache.get(child.id).rows, renamed=rename("TEST_OUT");
+    assert.equal(renamed.parts,next.parts,"changing a net name reuses the sorted component rows");
+    assert.equal(navCache.get(child.id).rows,childRows,"renaming an ordinary net label leaves the document rows alone");
+    assert.deepEqual(renamed,N.model(p,defs),"net-label rename agrees with a fresh model");
+    assert.ok(N.flatten(renamed,{query:"TEST_OUT"}).some(row=>row.type==="net" && row.label==="TEST_OUT"));
+    const workerAfter=N.workerView(p,defs,H.compileCached(p,{defs}),viewArgs,workerCache,2);
+    assert.equal(workerAfter.rows.find(row=>row.type==="part").entry,workerBefore.rows.find(row=>row.type==="part").entry,
+      "a new worker generation reuses the sorted component entries");
+    assert.ok(workerAfter.rows.some(row=>row.type==="net" && row.label==="TEST_OUT"),"worker generation publishes the new net name");
+    assert.ok(rename("DATA[0..3]").buses.some(row=>row.name==="DATA[0..3]"),"typing a bus range adds a Navigator row");
+    assert.ok(!rename("DATA").buses.some(row=>row.name==="DATA[0..3]"),"removing the range clears the bus row");
   } finally {A.nearSegment=near;AtriumMultichannel.decorate=decorate;U.reset();}
 }
 sharedHierarchyWork();
@@ -174,11 +193,26 @@ async function panelEdits(parseHTML) {
       while(JSON.stringify(snapshot(N.rows()))!==JSON.stringify(expected)&&performance.now()<deadline)await new Promise(requestAnimationFrame);
       assert.deepEqual(snapshot(N.rows()),expected);
     };
-    search.value="review sensor AA";search.oninput();await expectFresh();
+    search.value="review sensor AA";search.oninput();
+    assert.ok(N.rows().some(r=>r.entry?.id===part.id) && !N.rows().some(r=>r.entry?.id===other.id), "typing filters the tree in the input event");
+    assert.equal(document.querySelectorAll(".navp-row").length,N.rows().length,"only current matches are mounted for a small result");
+    await expectFresh();
     search.value="review sensor AB";search.oninput();
     const enter=new window.Event("keydown",{bubbles:true,cancelable:true});enter.key="Enter";
     search.onkeydown(enter);
-    assert.deepEqual(picked,[hidden.id,[other.id]],"Enter uses the newly pasted query before debounce");
+    assert.deepEqual(picked,[hidden.id,[other.id]],"Enter uses the newly pasted query");
+    edit(()=>{other.value="Changed sensor";});
+    picked=null;search.onkeydown(enter);
+    assert.equal(picked,null,"Enter sees a pending model change before the scheduled refresh");
+    edit(()=>{other.value="Review sensor AB";});
+
+    search.value="";search.oninput();
+    const group = N.rows().findIndex(r=>r.group==="parts");
+    document.querySelector(`.navp-row[data-index="${group}"]`).dispatchEvent(new window.Event("click",{bubbles:true}));
+    search.value="review sensor";search.oninput();search.value="";search.oninput();
+    assert.ok(!N.rows().some(r=>r.type==="part"), "clearing a query preserves collapsed groups");
+    document.querySelector(`.navp-row[data-index="${group}"]`).dispatchEvent(new window.Event("click",{bubbles:true}));
+    assert.ok(N.rows().some(r=>r.entry?.id===other.id));
 
     search.value="review sensor";search.oninput();await expectFresh();
     const index=N.rows().findIndex(r=>r.entry?.id===other.id);
@@ -202,6 +236,12 @@ async function panelEdits(parseHTML) {
       await expectFresh();
     }
     assert.equal(other.ref,"R?");assert.equal(other.value,"Review sensor AB");
+    const loaded=Atrium.sheet("schematic","Hydrated sheet");
+    loaded.items.push({...part,id:"hydrated-part",value:"Review sensor late"});
+    U.reconcile(p,()=>p.documents.push(loaded),{structureChanged:true});
+    events.get("document")();
+    await expectFresh();
+    assert.ok(N.rows().some(r=>r.entry?.id==="hydrated-part"),"navigation sees an idle-loaded sheet");
     console.log("PASS Navigator refreshes queried rows for hidden-sheet annotation, closed-panel edits and undo");
   } finally {
     N.toggle(false);U.reset();delete globalThis.document;delete globalThis.AtriumQuery;
