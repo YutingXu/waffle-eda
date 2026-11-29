@@ -25,7 +25,9 @@ globalThis.AtriumConnectionPreview = (() => {
     const ready=current();
     if (ready) return ready;
     if (sameGeneration(preparation)) return preparation.promise;
-    if (!explicit && (efficient() || !host.panes().some(p=>host.docById(p.docId)?.kind==="schematic"))) return null;
+    // The warm-up waits for a schematic with something on it: a blank project starts no design worker.
+    if (!explicit && (efficient() || !host.panes().some(p=>host.docById(p.docId)?.kind==="schematic") ||
+        !host.project().documents.some(d=>d.kind==="schematic" && d.items?.length))) return null;
     cancelPreparation();
     const project=host.project(), controller=new AbortController(), {signal}=controller;
     const request=preparation={project,rev:host.revision(),controller,promise:null};
