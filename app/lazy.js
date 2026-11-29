@@ -965,17 +965,22 @@ globalThis.AtriumLazy = (() => {
   // Keep the evaluator and control implementation cold until a numeric entry is used.
   function numericField(input, options) {
     input.waffleNumeric=options;
+    const ui=globalThis.AtriumNumericFields;
+    if(options.target && ui?.hasRejected?.(options.project,options.target,options.host)){
+      queueMicrotask(()=>{if(input.isConnected && !ui.draft?.(input))ui.attach(input,options);});
+      return input;
+    }
     const entries=options.target && globalThis.AtriumNavHost?.project?.()?.numericExpressions;
     if(Array.isArray(entries) && entries.length)need("AtriumNumericFields").then(ui=>ui.attach(input,options),err=>globalThis.AtriumNavHost?.info?.(err.message));
     return input;
   }
-  function numericText(input) {
+  function numericText(input, select = true) {
     input.dataset.numericNative="";
     input.setAttribute("role","spinbutton");
     input.type="text";
     input.inputMode="text";
     // Preserve the Preferences stepper's caret unless the numeric fields experiment is enabled.
-    if (!input.closest?.(".prf-stepper") || globalThis.AtriumLabs?.butterEnabled?.("numericFields")) input.select();
+    if (select && (!input.closest?.(".prf-stepper") || globalThis.AtriumLabs?.butterEnabled?.("numericFields"))) input.select();
   }
   function numericFocus(event) {
     const input=event.target;

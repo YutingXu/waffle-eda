@@ -133,10 +133,26 @@ async function leftByPress(browser) {
   await page.locator("#documents [role=treeitem]").filter({hasText:sheet}).first().click();await settled();
   assert.deepEqual([(await board()).a,(await board()).open],[7,"schematic"],"a length left by choosing another document in the Projects tree");
   await toBoard();await undo();assert.equal((await board()).a,6);await redo();
-  // A rejected value is dropped as before, and the press still acts.
+  // A rejected value lets the press act, and keeps its text and error when returning to the field.
   await typeIn(["a"],padWidth,"3 V");
   await page.mouse.click(...await screenAt(page,quick.b));await settled();
   assert.deepEqual([(await board()).a,(await board()).selection],[7,"b"]);
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  const fieldA=page.getByRole("textbox",{name:padWidth});
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid"),await fieldA.evaluate(el=>document.activeElement!==el)],
+    ["3 V","true",true],"returning to pad a restores the rejected text and error without stealing focus");
+  await fieldA.focus();await fieldA.press("Escape");
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid")],["7",null],"Escape discards the rejected draft");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid")],["7",null],"after Escape, returning shows the saved value");
+  // An Undo or external edit clears a stale rejected draft when the underlying value changes.
+  await typeIn(["a"],padWidth,"3 V");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  await undo();assert.equal((await board()).a,6);
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid")],["6",null],"external change clears stale rejected draft");
+  await redo();assert.equal((await board()).a,7);
   // A width below the design rules asks first. The press that left the field does not change the selection
   // under the question, and the answer applies to the tracks it was typed for.
   const rules=page.locator("dialog.pcb-edit-rules[open]");
@@ -338,6 +354,19 @@ async function demoLeftByPress(browser) {
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
   assert.equal(await gap.inputValue(),"0.777","a length left by choosing another rule was dropped");
+  await gap.fill("3 V");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
+  assert.notEqual(await rulesEditor.locator('[data-key^="rule:"][aria-selected="true"]').first().textContent(),"Clearance",
+    "choosing another rule acts even when leaving a rejected value");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
+  assert.deepEqual([await gap.inputValue(),await gap.getAttribute("aria-invalid")],["3 V","true"],
+    "returning to the rule restores the rejected text and error");
+  await gap.focus();await gap.press("Escape");
+  assert.deepEqual([await gap.inputValue(),await gap.getAttribute("aria-invalid")],["0.777",null],
+    "Escape discards the rule's rejected draft");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
+  assert.deepEqual([await gap.inputValue(),await gap.getAttribute("aria-invalid")],["0.777",null]);
   await rulesEditor.getByRole("button",{name:"Close",exact:true}).click();
   await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
