@@ -53,7 +53,7 @@
 .polygon-pour-dialog .pp-foot {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s-8);margin:0;padding:var(--s-8) var(--s-16);border-top:1px solid var(--line);background:var(--panel-head);flex:none;}
 .polygon-pour-dialog .pp-foot-actions {margin-block-start:0;margin-inline-start:auto;}
 @media (any-pointer:coarse) {
-  .polygon-pour-dialog .pp-table select {min-block-size:var(--ctl-h-touch);block-size:var(--ctl-h-touch);}
+  .polygon-pour-dialog .pp-table td {height:var(--ctl-h-touch);}
 }
 @media (max-width:720px){
   .polygon-pour-dialog .pp-body {grid-template-columns:minmax(0,1fr);}

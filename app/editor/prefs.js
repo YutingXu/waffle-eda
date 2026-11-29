@@ -310,7 +310,7 @@ globalThis.AtriumPrefs = (() => {
   }
   let groupId = 0;
   function group(container, title) {
-    const section = el("section", "prf-group"), heading = el("h3", "prf-heading", title), card = el("div", "prf-card");
+    const section = el("section", "prf-group ui-settings-group"), heading = el("h3", "prf-heading ui-settings-group-title", title), card = el("div", "prf-card");
     heading.id = "prf-group-" + ++groupId;
     section.setAttribute("aria-labelledby", heading.id);
     section.append(heading, card); container.append(section); return card;
@@ -436,7 +436,10 @@ globalThis.AtriumPrefs = (() => {
       if (!c.isConnected) return;
       c.setAttribute("aria-busy","true");
       globalThis.AtriumLazy.need("AtriumPalettePersonal").then(personal => {
-        if (c.isConnected && globalThis.AtriumLabs?.notebookEnabled()) personal.renderPreferences(c,api);
+        if (c.isConnected && globalThis.AtriumLabs?.notebookEnabled()) {
+          personal.renderPreferences(c,api);
+          prepareFields(c);
+        }
       }, error => {note.textContent = error.message;}).finally(() => c.removeAttribute("aria-busy"));
     });
   }});

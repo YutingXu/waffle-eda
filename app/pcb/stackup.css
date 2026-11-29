@@ -57,7 +57,7 @@
 .stk-props-body {display:flex;flex-direction:column;gap:var(--s-2)}
 .stk-prop-pair {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s-6);min-width:0}
 .stk-prop-pair > .ui-field-measure {min-width:0}
-.stk-prop-pair > .ui-field-measure > input {flex:1 1 auto;inline-size:0;min-inline-size:0;padding-inline:var(--s-6) var(--s-2)}
+.stk-prop-pair > .ui-field-measure > input {flex:1 1 auto;inline-size:0;min-inline-size:0;padding-inline:var(--s-8) var(--s-2)}
 /* Shared form inputs used in Via Types, Impedance, Board Regions tabs */
 .stk-text {width:100%;min-width:110px}
 .stk-num {width:var(--field-number-width);font-variant-numeric:tabular-nums}

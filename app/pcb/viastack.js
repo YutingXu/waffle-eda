@@ -1445,7 +1445,7 @@ globalThis.AtriumViaStack = (() => {
     const left = el("div", null, "vs-nav"), findWrap = el("div", null, "vs-tree-find"), tree = el("div", null, "ui-list vs-tree", {role:"tree", "aria-label":"Via templates"});
     const search = el("input", null, "ui-field", {type:"search", placeholder:"Filter templates…", "aria-label":"Filter via templates"});
     const countNode = el("span", "", "ui-search-count");
-    const searchWrap = globalThis.AtriumUI?.searchField ? globalThis.AtriumUI.searchField(search, {cls:"vs-search", type:true, size:"compact", accessory:countNode}) : search;
+    const searchWrap = globalThis.AtriumUI?.searchField ? globalThis.AtriumUI.searchField(search, {cls:"vs-search", type:true, accessory:countNode}) : search;
     const setSearchCount = text => {
       if (searchWrap.setCount) searchWrap.setCount(text);
       else {

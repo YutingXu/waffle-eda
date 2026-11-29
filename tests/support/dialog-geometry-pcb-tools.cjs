@@ -76,8 +76,8 @@ function cases(page) {
         await onBoard();
         await act("pcb-polygon");
         await page.locator("#inspector").getByRole("button",{name:"Pour the board outline…",exact:true}).click();
-        await dialog("Polygon Pour").getByRole("combobox",{name:"Connect to Net",exact:true}).selectOption("DATA0");
-        await dialog("Polygon Pour").getByRole("radio",{name:"Hatched (Tracks/Arcs)",exact:true}).check();
+        await dialog("Polygon Pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
+        await dialog("Polygon Pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
       },
     },
     {

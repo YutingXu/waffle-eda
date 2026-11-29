@@ -2644,7 +2644,7 @@ globalThis.AtriumRules = (() => {
     const treeSearch=el("input",null,"ui-field");treeSearch.type="search";treeSearch.placeholder="Filter rules…";treeSearch.setAttribute("aria-label","Filter rules");
     let treeQuery="";
     const treeFindWrap=el("div",null,"rules-tree-find");
-    const searchBox=globalThis.AtriumUI?.searchField?globalThis.AtriumUI.searchField(treeSearch,{cls:"rules-tree-search",type:true,size:"compact"}):treeSearch;
+    const searchBox=globalThis.AtriumUI?.searchField?globalThis.AtriumUI.searchField(treeSearch,{cls:"rules-tree-search",type:true}):treeSearch;
     treeFindWrap.append(searchBox);
     tree.setAttribute("role","tree");tree.setAttribute("aria-label","Design rules");
     nav.append(treeFindWrap,tree);

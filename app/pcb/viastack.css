@@ -25,7 +25,7 @@
 .vs-title-row h3 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold);color:var(--head-ink)}
 .vs-sec + .vs-sec {margin-block-start:0}
 .vs-sec-rows {display:flex;flex-direction:column;gap:var(--s-8);margin-top:var(--s-6)}
-.vs-prop-row {--ui-prop-label:36%;padding-block:0;min-block-size:var(--field-height)}
+.vs-prop-row {--ui-prop-label:36%;padding-block:0}
 .vs-inline {display:flex;align-items:center;gap:var(--s-8);min-width:0}
 .vs-inline > select {flex:1 1 0;min-width:0}
 .vs-arrow {color:var(--muted);flex:none}
