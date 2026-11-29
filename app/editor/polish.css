@@ -43,8 +43,6 @@
 /* ---- Empty states ------------------------------------------------------------------ */
 /* Nets panel with nothing to list: say why and what to do (nets-panel.js has no message). */
 .panel-nets .nets-scroll:not(:has(tr[data-r]))::after {content:"No nets yet. Nets appear once wires or tracks connect component pins.";display:block;margin:8px;color:var(--muted);font-size:var(--fs-11);line-height:1.5}
-/* Polygon Pour: give the control column room for "All Same Net Objects" next to the unit slot. */
-.polygon-pour-dialog .pp-field {grid-template-columns:minmax(118px,.75fr) minmax(0,1fr)}
 
 /* ---- Design system: shared components (docs/design-system.md) ---------------------- */
 /* Close buttons are the library's .ui-close (ui/components.css). */
@@ -81,5 +79,3 @@ button.sch-entry-remove {display:inline-flex;align-items:center;justify-content:
 .statusbar :is(.route-feel-chip,.status-sync) {flex:0 1 auto;min-width:0;overflow:hidden}
 .statusbar :is(.route-feel-text,.sync-text) {min-width:0;overflow:hidden;text-overflow:ellipsis}
 .statusbar .sync-dot {flex:none}
-/* The hatch controls apply to hatched fills. */
-.polygon-pour-dialog .pp-fill:not(:has(> .pp-check:nth-child(2) input:checked)) .pp-hatch {opacity:.38;pointer-events:none}
