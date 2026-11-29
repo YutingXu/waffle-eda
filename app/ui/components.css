@@ -74,9 +74,10 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
   box-sizing:border-box;position:relative;display:inline-flex;align-items:center;gap:var(--s-4);flex:none;
   min-block-size:var(--chrome-pill-height);max-inline-size:100%;padding:0 var(--s-8);
   border:1px solid var(--line);border-radius:var(--chrome-control-radius);background:transparent;
-  color:var(--muted);font:var(--fw-medium) var(--fs-11)/1 var(--font-ui);white-space:nowrap;
+  color:var(--muted);font:var(--fw-medium) var(--fs-11)/var(--lh) var(--font-ui);white-space:nowrap;
   transition:background-color var(--motion-instant) linear;
 }
+:is(.ui-chip):not(:has(> *)) {display:inline-block;align-content:center}
 :is(.ui-chip) > :is(.ui-chip-label) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis}
 @media (hover:hover) and (pointer:fine) {
   :where(:root:not([data-pointer=touch])) :is(button.ui-chip,.ui-chip[role=checkbox],.ui-chip[role=option]):hover:not(:disabled,[aria-disabled=true]) {
@@ -109,6 +110,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
   padding-inline:var(--s-6);border-radius:var(--r-pill);background:var(--ui-tone-fill);color:var(--ui-tone);
   font:var(--fw-medium) var(--fs-11)/var(--lh-tight) var(--font-ui);white-space:nowrap;vertical-align:baseline;
 }
+:is(.ui-badge):where(:not([data-outline])):not(:has(> *)) {display:inline-block;align-content:center}
 .ui-badge[data-outline] {align-self:flex-start;font-size:var(--fs-10);color:var(--accent-text);border:1px solid var(--line);border-radius:var(--r-sm);padding:0 var(--s-4)}
 .ui-row[aria-selected=true] .ui-badge[data-outline] {color:var(--selection-ink);border-color:var(--badge-line)}
 :is(.ui-badge,.ui-count,.ui-dot,.ui-notice,.ui-status-line,.ui-step)[data-tone=info] {--ui-tone:var(--info);--ui-tone-fill:var(--tint-info)}
@@ -121,7 +123,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 /* A count is a number beside a label or tab: tabular figures, never wider than its digits need. */
 :is(.ui-count) {
   --ui-tone:var(--muted);--ui-tone-fill:var(--button-face,var(--soft));
-  display:inline-grid;place-items:center;flex:none;box-sizing:border-box;min-inline-size:var(--s-16);block-size:var(--s-16);
+  display:inline-block;align-content:center;text-align:center;flex:none;box-sizing:border-box;min-inline-size:var(--s-16);block-size:var(--s-16);
   padding-inline:var(--s-4);border-radius:var(--r-pill);background:var(--ui-tone-fill);color:var(--ui-tone);
   font:var(--fw-medium) var(--fs-10)/1 var(--font-ui);font-variant-numeric:tabular-nums;
 }
@@ -180,7 +182,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 .ui-search[data-size=compact] > input {min-block-size:0;block-size:var(--ui-search-height,var(--ctl-h-sm))}
 :is(.ui-search) > input.ui-field {flex:1 1 auto;min-inline-size:0;inline-size:100%;padding-inline-start:calc(var(--s-8) + var(--s-16) + var(--s-4))}
 :is(.ui-search) > input.ui-field:not(:placeholder-shown) {padding-inline-end:calc(var(--s-4) + var(--s-16) + var(--s-4))}
-:is(.ui-search) > :where(.icon) {position:absolute;z-index:1;inset-inline-start:var(--s-8);inline-size:var(--s-16);block-size:var(--s-16);color:var(--muted);pointer-events:none;transform:translateY(.5px)}
+:is(.ui-search) > :where(.icon) {position:absolute;z-index:1;inset-inline-start:var(--s-8);inline-size:var(--s-16);block-size:var(--s-16);color:var(--muted);pointer-events:none}
 :is(.ui-search-clear) {position:absolute;inset-inline-end:var(--s-4);--ui-control-height:var(--s-16)}
 :is(.ui-search) > :where(input:placeholder-shown) ~ :is(.ui-search-clear) {display:none}
 :is(.ui-search) > :where(input)::-webkit-search-cancel-button {display:none}
@@ -190,7 +192,12 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 /* The query never runs under the count: the field's end inset grows by the count's width (set by the kit). */
 :is(.ui-search):has(> .ui-search-count:not(:empty)) > input.ui-field {padding-inline-end:calc(var(--s-4) + var(--s-16) + var(--s-6) + var(--ui-search-count-w,6ch) + var(--s-4))}
 @supports (text-box: trim-both cap alphabetic) {
-  :is(.ui-chip,.ui-badge:where(:not([data-outline])),.ui-count,.ui-search-count) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
+  :is(.ui-chip):not(:has(> *)),
+  :is(.ui-badge):where(:not([data-outline])):not(:has(> *)),
+  :is(.ui-badge):where(:not([data-outline])) > :where(span),
+  :is(.ui-count) {text-box:trim-both cap alphabetic}
+  :is(.ui-chip) > :is(.ui-chip-label),
+  :is(.ui-search-count) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
 }
 
 /* ---- Section header: a heading with its actions on the same row and a hairline under it ---------- */

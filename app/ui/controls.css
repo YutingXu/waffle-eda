@@ -183,7 +183,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   min-inline-size:0;
   min-block-size:0;
   block-size:calc(var(--field-height) - 2px);
-  padding:0;
+  padding:0 0 1px;
   border:0;
   border-radius:0;
   background:transparent;
@@ -297,6 +297,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   }
   /* Centre button, segment and tab labels optically on their cap height so controls sit on the same line as adjacent text. */
   :where(.ui-button,.ui-segment,.ui-tab) {text-box:trim-both cap alphabetic}
+  :where(.ui-button):is(button,a) {padding-block:calc(var(--s-2) + (1lh - 1cap) / 2)}
+  :where(.ui-button,.ui-segment) > :where(span) {text-box:trim-both cap alphabetic}
 }
 /* Checkbox and radio: the library draws both (2026-11-27 prototype) instead of the platform's widget, so they
    share the field's line, the primary fill and the icon stroke. Inputs paint no pseudo-element in WebKit, so
@@ -480,6 +482,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   gap:var(--s-4);
   cursor:default;
 }
+:where(.ui-segment:not(:has(> *))):is(button) {display:inline-block;align-content:center}
 :where(.ui-segment) + :where(.ui-segment) {margin-inline-start:-1px}
 :where(.ui-segment:not(:first-child)):is(button,label) {border-start-start-radius:0;border-end-start-radius:0}
 :where(.ui-segment:not(:last-child)):is(button,label) {border-start-end-radius:0;border-end-end-radius:0}
