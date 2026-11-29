@@ -2640,8 +2640,43 @@ globalThis.AtriumRules = (() => {
     const close=el("button","×","ui-close rules-close");close.type="button";close.onclick=()=>d.close();close.title="Close";close.setAttribute("aria-label","Close");
     close.setAttribute("aria-label","Close Rules and Constraints Editor");
     head.append(el("h2","Rules and Constraints Editor","ui-dialog-title"),sub,views,units.node,close);
-    const body=el("div",null,"rules-body ui-dialog-body"),tree=el("div",null,"rules-tree"),pane=el("section",null,"rules-pane");
-    tree.setAttribute("role","tree");tree.setAttribute("aria-label","Design rules");body.append(tree,pane);
+    const body=el("div",null,"rules-body ui-dialog-body"),nav=el("div",null,"rules-nav"),tree=el("div",null,"rules-tree"),pane=el("section",null,"rules-pane");
+    const treeSearch=el("input",null,"ui-field");treeSearch.type="search";treeSearch.placeholder="Filter rules…";treeSearch.setAttribute("aria-label","Filter rules");
+    let treeQuery="";
+    const treeFindWrap=el("div",null,"rules-tree-find");
+    const searchBox=globalThis.AtriumUI?.searchField?globalThis.AtriumUI.searchField(treeSearch,{cls:"rules-tree-search",type:true,size:"compact"}):treeSearch;
+    treeFindWrap.append(searchBox);
+    tree.setAttribute("role","tree");tree.setAttribute("aria-label","Design rules");
+    nav.append(treeFindWrap,tree);
+    const splitter=el("div",null,"ui-splitter rules-splitter");
+    splitter.setAttribute("role","separator");splitter.setAttribute("aria-orientation","vertical");splitter.setAttribute("aria-label","Resize rules tree");splitter.tabIndex=0;
+    const DEFAULT_TREE_W=224;
+    const maxTreeW=()=>Math.min(460,Math.max(180,Math.round((body.clientWidth||880)*0.45)));
+    const clampTreeW=w=>Math.round(Math.max(180,Math.min(maxTreeW(),w)));
+    let treeW=DEFAULT_TREE_W;
+    try{const saved=Number(localStorage.getItem("atrium.rules.treeWidth"));if(Number.isFinite(saved)&&saved>=180)treeW=clampTreeW(saved);}catch{/* storage unavailable */}
+    const applyTreeW=w=>{treeW=clampTreeW(w);body.style.setProperty("--rules-tree-w",treeW+"px");splitter.setAttribute("aria-valuemin","180");splitter.setAttribute("aria-valuemax",String(maxTreeW()));splitter.setAttribute("aria-valuenow",String(treeW));};
+    applyTreeW(treeW);
+    splitter.addEventListener("pointerdown",e=>{
+      if(e.button!==0)return;
+      e.preventDefault();splitter.classList.add("is-dragging");
+      const startX=e.clientX,startW=nav.getBoundingClientRect().width||treeW;
+      globalThis.AtriumPointerDrag?.follow(splitter,e,{
+        move:ev=>applyTreeW(startW+(ev.clientX-startX)),
+        end:()=>{splitter.classList.remove("is-dragging");try{localStorage.setItem("atrium.rules.treeWidth",String(treeW));}catch{}}
+      });
+    });
+    splitter.addEventListener("dblclick",()=>{applyTreeW(DEFAULT_TREE_W);try{localStorage.setItem("atrium.rules.treeWidth",String(DEFAULT_TREE_W));}catch{}});
+    splitter.addEventListener("keydown",e=>{
+      const step=e.shiftKey?32:16;
+      if(e.key==="ArrowLeft"){e.preventDefault();applyTreeW(treeW-step);}
+      else if(e.key==="ArrowRight"){e.preventDefault();applyTreeW(treeW+step);}
+      else if(e.key==="Home"){e.preventDefault();applyTreeW(180);}
+      else if(e.key==="End"){e.preventDefault();applyTreeW(maxTreeW());}
+      else return;
+      try{localStorage.setItem("atrium.rules.treeWidth",String(treeW));}catch{}
+    });
+    body.append(nav,splitter,pane);
     const feedback=el("p",null,"rules-feedback"),status=el("p",null,"rules-status"),footer=el("div",null,"work-actions ui-dialog-actions rules-footer");
     feedback.setAttribute("role","alert");status.setAttribute("role","status");
     const report=e=>{feedback.textContent=e?.message||String(e||"");};
@@ -2683,50 +2718,67 @@ globalThis.AtriumRules = (() => {
     }
     function select(s,focus){
       sel=s;feedback.textContent="";paintTree();paintPane();
-      if(focus)[...tree.children].find(row=>row.dataset.key===keyOf(s))?.focus();
+      if(focus)[...tree.querySelectorAll(".rules-node")].find(row=>row.dataset.key===keyOf(s))?.focus();
     }
 
     // Tree of categories, rule types and rules, then definitions and source rules.
     function paintTree(){
       tree.replaceChildren();
+      const q=treeQuery.trim().toLowerCase();
+      const matches=t=>!q||String(t||"").toLowerCase().includes(q);
       const add=(label,s,level,opts={})=>{
         const row=el("div",null,"rules-node"+(opts.muted?" is-muted":"")),key=keyOf(s),selected=key===keyOf(sel);
         row.setAttribute("role","treeitem");row.setAttribute("aria-level",String(level));row.setAttribute("aria-selected",String(selected));
         row.dataset.key=key;row.dataset.level=String(level);row.style.setProperty("--level",String(level-1));row.tabIndex=selected?0:-1;
-        const twisty=el("span",opts.expandable?(collapsed.has(key)?"▸":"▾"):"","rules-twisty");twisty.setAttribute("aria-hidden","true");
-        if(opts.expandable){row.setAttribute("aria-expanded",String(!collapsed.has(key)));twisty.onclick=e=>{e.stopPropagation();toggle(key);};}
+        const twisty=el("span",opts.expandable?(collapsed.has(key)&&!q?"▸":"▾"):"","rules-twisty");twisty.setAttribute("aria-hidden","true");
+        if(opts.expandable){row.setAttribute("aria-expanded",String(!collapsed.has(key)||!!q));twisty.onclick=e=>{e.stopPropagation();toggle(key);};}
         row.append(twisty,el("span",label,"rules-node-label"));
         if(opts.warn){const w=el("span","!","ui-count rules-node-warn");w.dataset.tone="warning";w.title=opts.warn;w.setAttribute("aria-label","Warning: "+opts.warn);row.append(w);}
         if(opts.count!=null)row.append(el("span",String(opts.count),"ui-count rules-count"));
         row._sel=s;row.onclick=()=>select(s,true);tree.append(row);
       };
-      if(subject)add("Rules for This…",{kind:"for"},1);
-      add("Design Rules",{kind:"root"},1,{count:working.list.length});
-      add("Rule Hints",{kind:"hints"},2);
+      if(subject&&matches("Rules for This…"))add("Rules for This…",{kind:"for"},1);
+      if(!q||matches("Design Rules"))add("Design Rules",{kind:"root"},1,{count:working.list.length});
+      if(!q||matches("Rule Hints"))add("Rule Hints",{kind:"hints"},2);
       for(const category of CATEGORIES){
-        const s={kind:"category",category};add(category,s,2,{expandable:true});if(collapsed.has(keyOf(s)))continue;
-        for(const type of ORDER.filter(t=>TYPES[t].category===category)){
-          const rs=rulesOf(type),ts={kind:"type",type};add(TYPES[type].title,ts,3,{expandable:rs.length>0,count:rs.length});
-          if(!collapsed.has(keyOf(ts))){const cov=coverage();for(const r of rs)add(r.name+(working.ruleSets&&r.set?" · "+r.set:""),{kind:"rule",id:r.id},4,{muted:!ruleActive(working,r),warn:cov.has(r.id)?emptyText(r,cov.get(r.id)):null});}
+        const catTypes=ORDER.filter(t=>TYPES[t].category===category);
+        const catMatch=matches(category);
+        const visibleTypes=q&&!catMatch?catTypes.filter(t=>matches(TYPES[t].title)||rulesOf(t).some(r=>matches(r.name))):catTypes;
+        if(q&&!catMatch&&!visibleTypes.length)continue;
+        const s={kind:"category",category};add(category,s,2,{expandable:true});if(collapsed.has(keyOf(s))&&!q)continue;
+        for(const type of visibleTypes){
+          const rs=rulesOf(type),ts={kind:"type",type};
+          const typeMatch=catMatch||matches(TYPES[type].title);
+          const shownRules=q&&!typeMatch?rs.filter(r=>matches(r.name)):rs;
+          add(TYPES[type].title,ts,3,{expandable:shownRules.length>0,count:rs.length});
+          if(!collapsed.has(keyOf(ts))||q){const cov=coverage();for(const r of shownRules)add(r.name+(working.ruleSets&&r.set?" · "+r.set:""),{kind:"rule",id:r.id},4,{muted:!ruleActive(working,r),warn:cov.has(r.id)?emptyText(r,cov.get(r.id)):null});}
         }
       }
       // Net classes, differential pairs and their classes are signals and tags (signals.js), edited there.
-      add("Signals and Tags",{kind:"signals"},1);
-      if(E)add("Schematic",{kind:"schematic"},1,{count:ercWork.length});
-      if(project.documents.some(d=>d.kind==="schematic")){
+      if(!q||matches("Signals and Tags"))add("Signals and Tags",{kind:"signals"},1);
+      if(E&&(!q||matches("Schematic")))add("Schematic",{kind:"schematic"},1,{count:ercWork.length});
+      if(project.documents.some(d=>d.kind==="schematic")&&(!q||matches("Calculations"))){
         const calc={kind:"calculations"};
         add("Calculations",calc,1,{expandable:calcRules.length>0,count:calcRules.length});
-        if(!collapsed.has(keyOf(calc)))for(const sheet of project.documents){
+        if(!collapsed.has(keyOf(calc))||q)for(const sheet of project.documents){
           const count=calcRules.filter(r=>r.origin.sheet===sheet.id).length;
           if(count)add(sheet.name,{kind:"calculation-sheet",id:sheet.id},2,{count});
         }
       }
-      add("Altium Source Rules",{kind:"sources"},1,{count:sources.length});
-      if(newer.length)add("From a Newer Version",{kind:"newer"},1,{count:newer.length,muted:true});
+      if(!q||matches("Altium Source Rules"))add("Altium Source Rules",{kind:"sources"},1,{count:sources.length});
+      if(newer.length&&(!q||matches("From a Newer Version")))add("From a Newer Version",{kind:"newer"},1,{count:newer.length,muted:true});
+      const matchCount=q?tree.children.length:0;
+      searchBox.setCount?.(q?String(matchCount):"");
+      if(q&&!tree.children.length){
+        const empty=el("div",null,"ui-empty");
+        empty.append(el("p","No rules match \""+treeQuery.trim()+"\"."));
+        tree.append(empty);
+      }
     }
-    function toggle(key){if(collapsed.has(key))collapsed.delete(key);else collapsed.add(key);paintTree();[...tree.children].find(r=>r.dataset.key===key)?.focus();}
+    treeSearch.oninput=()=>{treeQuery=treeSearch.value;paintTree();};
+    function toggle(key){if(collapsed.has(key))collapsed.delete(key);else collapsed.add(key);paintTree();[...tree.querySelectorAll(".rules-node")].find(r=>r.dataset.key===key)?.focus();}
     tree.onkeydown=e=>{
-      const rows=[...tree.children],i=rows.indexOf(document.activeElement);if(i<0)return;
+      const rows=[...tree.querySelectorAll(".rules-node")],i=rows.indexOf(document.activeElement);if(i<0)return;
       const row=rows[i],go=n=>{if(rows[n]){e.preventDefault();select(rows[n]._sel,true);}};
       if(e.key==="ArrowDown")go(i+1);else if(e.key==="ArrowUp")go(i-1);else if(e.key==="Home")go(0);else if(e.key==="End")go(rows.length-1);
       else if(e.key==="ArrowRight"&&row.hasAttribute("aria-expanded")){
@@ -2759,17 +2811,27 @@ globalThis.AtriumRules = (() => {
     }
     function ruleTable(rules,{type,order}={}){
       const table=el("table",null,"ui-table rules-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
-      for(const h of ["Name","Priority","Enabled",...(type?["Type"]:[]),"Scope","Attributes",...(order?["Order"]:[])])hr.append(el("th",h));
+      for(const [h,cls] of [["Name","rules-name-col"],["Priority","rules-col-center"],["Enabled","rules-col-center"],...(type?[["Type"]]:[]),["Scope","rules-scope-col"],["Attributes","rules-attr-col"],...(order?[["Order"]]:[])]){
+        const th=el("th",h);if(cls)th.className=cls;hr.append(th);
+      }
       thead.append(hr);table.append(thead,tbody);
       for(const r of rules.slice().sort((a,b)=>ORDER.indexOf(a.type)-ORDER.indexOf(b.type)||a.priority-b.priority)){
         const tr=el("tr",null,r.enabled?"":"is-muted"),cell=(...n)=>{const td=el("td");td.append(...n);tr.append(td);return td;};
-        cell(button(r.name,()=>select({kind:"rule",id:r.id}),"rules-link"));cell(String(r.priority));
+        const nameCell=cell(button(r.name,()=>select({kind:"rule",id:r.id}),"rules-link"));
+        nameCell.className="rules-name-col";
+        const prioCell=cell(String(r.priority));
+        prioCell.className="rules-col-center rules-priority-col";
         const on=el("input");on.type="checkbox";on.checked=r.enabled;on.setAttribute("aria-label","Enable "+r.name);
-        on.onchange=()=>{r.enabled=on.checked;tr.classList.toggle("is-muted",!r.enabled);paintTree();};cell(on);
+        on.onchange=()=>{r.enabled=on.checked;tr.classList.toggle("is-muted",!r.enabled);paintTree();};
+        const enCell=cell(on);
+        enCell.className="rules-col-center";
         if(type)cell(TYPES[r.type].title);
-        const scopeCell=cell(el("code",scopeQuery(r.scope)+(r.scope2?" , "+scopeQuery(r.scope2):""),"rules-query"));
+        const scopeCell=cell(el("code",scopeQuery(r.scope),"ui-code rules-scope-code"));
+        if(r.scope2)scopeCell.append(" ↔ ",el("code",scopeQuery(r.scope2),"ui-code rules-scope-code"));
+        scopeCell.className="rules-scope-col";
         const cov=coverage().get(r.id);if(cov){const w=el("span","Matches nothing","rules-scope-flag");w.title=emptyText(r,cov);scopeCell.append(" ",w);}
-        cell(constraintText(r,unit));
+        const attrCell=cell(constraintText(r,unit));
+        attrCell.className="rules-attr-col";
         if(order){
           const up=button("▲",()=>move(r,-1),"rules-icon"),down=button("▼",()=>move(r,1),"rules-icon");
           up.setAttribute("aria-label","Increase priority of "+r.name);down.setAttribute("aria-label","Decrease priority of "+r.name);
@@ -2856,7 +2918,7 @@ globalThis.AtriumRules = (() => {
       const warn=el("p",null,"ui-notice rules-scope-warning");warn.dataset.tone="warning";warn.setAttribute("role","status");warn.setAttribute("aria-live","polite");
       let soon=0;
       const refresh=()=>{const w=coverage().get(r.id);warn.hidden=!w;warn.textContent=w?emptyText(r,w):"";
-        const node=[...tree.children].find(n=>n.dataset.key===keyOf({kind:"rule",id:r.id}));if(node&&!!node.querySelector(".rules-node-warn")!==!!w)paintTree();};
+        const node=[...tree.querySelectorAll(".rules-node")].find(n=>n.dataset.key===keyOf({kind:"rule",id:r.id}));if(node&&!!node.querySelector(".rules-node-warn")!==!!w)paintTree();};
       for(const fs of scopes){fs.addEventListener("change",()=>{clearTimeout(soon);soon=setTimeout(refresh,60);});fs.addEventListener("input",()=>{clearTimeout(soon);soon=setTimeout(refresh,250);});}
       pane.append(...scopes,warn);refresh();
       pane.append(constraintsEditor(r));
@@ -3497,7 +3559,8 @@ globalThis.AtriumRules = (() => {
     if(ctx.section==="sources"&&sources.length)sel={kind:"sources"};/* import-rules.js: Review… */
     globalThis.AtriumShell?.adoptDialog?.(d,{defaultAction:false});
     paintTree();paintPane();if(typeof d.show==="function")d.show();else d.setAttribute("open","");
-    (tree.querySelector('[tabindex="0"]')||[...tree.children][0])?.focus();
+    applyTreeW(treeW);
+    (tree.querySelector('.rules-node[tabindex="0"]')||tree.querySelector(".rules-node"))?.focus();
     return d;
   }
 
