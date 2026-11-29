@@ -2951,7 +2951,8 @@ globalThis.AtriumRules = (() => {
     }
     function numberField(input, r, path, options) {
       const target={scope:"rule",documentId:doc.id,ruleId:r.id,path};
-      globalThis.AtriumLazy?.numericField?.(input,{...options,target,project,
+      globalThis.AtriumLazy?.numericField?.(input,{...options,target,project,rejectedScope:d,
+        onRestoreError:m=>{if(m){if(!feedback.textContent)report(Error(m));}else feedback.textContent="";},
         prior:()=>{const ui=globalThis.AtriumNumericFields, k=ui.key(target);return fieldDrafts.has(k)?fieldDrafts.get(k).entry:ui.stored(project,target);},
         stage:entry=>{const ui=globalThis.AtriumNumericFields,k=ui.key(target);
           if(entry || ui.stored(project,target))fieldDrafts.set(k,{target,entry});else fieldDrafts.delete(k);}
@@ -2963,7 +2964,7 @@ globalThis.AtriumRules = (() => {
       input.placeholder=inherit!==undefined?(inherit==null?"—":String(lengthValue(inherit,unit))):optional?"No limit":"";
       numberField(input,r,path,{unit,storageUnit:"mm",nanometres:true,optional,max:f.signed?100:f.upper ?? MAX_LENGTH,min:f.signed?-100:0});
       const show=()=>{input.value=target()?.[key]==null?"":String(lengthValue(target()[key],unit));};show();
-      const bad=m=>{input.setAttribute("aria-invalid","true");report(Error(m));};
+      const bad=m=>{input.setAttribute("aria-invalid","true");input.dataset.numericError=m;report(Error(m));};
       input.onchange=()=>{
         const text=input.value.trim();let v=null;
         if(text){v=parseLength(text,unit);if(!Number.isFinite(v))return bad("Enter a length such as 0.2, 0.2mm or 8mil.");}
@@ -2972,7 +2973,7 @@ globalThis.AtriumRules = (() => {
         if(v==null&&inherit!==undefined)delete obj[key];else obj[key]=v;
         try{if(v!=null)checkLength(f,v,label);checkRanges(r);}
         catch(e){if(had)obj[key]=before;else delete obj[key];target(false);return bad(e.message);}
-        target(false);input.removeAttribute("aria-invalid");feedback.textContent="";show();
+        target(false);input.removeAttribute("aria-invalid");delete input.dataset.numericError;feedback.textContent="";show();
       };
       const wrap=el("span",null,"rules-length");wrap.append(input,el("span",unit,"rules-unit"));return wrap;
     }
@@ -3045,10 +3046,10 @@ globalThis.AtriumRules = (() => {
         input.dataset.valueSource=own(r.objects,k)?"override":"inherited";input.title=label+(hole?": empty = not checked":": empty = minimum clearance");
         input.onchange=()=>{
           const text=input.value.trim();
-          if(!text){delete r.objects[k];input.dataset.valueSource="inherited";input.removeAttribute("aria-invalid");feedback.textContent="";return;}
+          if(!text){delete r.objects[k];input.dataset.valueSource="inherited";input.removeAttribute("aria-invalid");delete input.dataset.numericError;feedback.textContent="";return;}
           const v=parseLength(text,unit);
-          if(!Number.isFinite(v)||v<0||v>MAX_LENGTH){input.setAttribute("aria-invalid","true");return report(Error(label+": enter a length from 0 to 1000 mm, such as 0.2, 0.2mm or 8mil."));}
-          r.objects[k]=v;input.value=String(lengthValue(v,unit));input.dataset.valueSource="override";input.removeAttribute("aria-invalid");feedback.textContent="";
+          if(!Number.isFinite(v)||v<0||v>MAX_LENGTH){const msg=label+": enter a length from 0 to 1000 mm, such as 0.2, 0.2mm or 8mil.";input.setAttribute("aria-invalid","true");input.dataset.numericError=msg;return report(Error(msg));}
+          r.objects[k]=v;input.value=String(lengthValue(v,unit));input.dataset.valueSource="override";input.removeAttribute("aria-invalid");delete input.dataset.numericError;feedback.textContent="";
         };
         return input;
       }

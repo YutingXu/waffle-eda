@@ -153,6 +153,15 @@ async function leftByPress(browser) {
   await page.mouse.click(...await screenAt(page,[5,5]));await settled();
   assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid")],["6",null],"external change clears stale rejected draft");
   await redo();assert.equal((await board()).a,7);
+  // Committing a valid value (even matching state.saved) clears a restored rejected draft.
+  await typeIn(["a"],padWidth,"3 V");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  assert.equal(await fieldA.inputValue(),"3 V");
+  await fieldA.focus();await fieldA.fill("7 mm");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid")],["7",null],"valid commit clears rejected draft");
   // A width below the design rules asks first. The press that left the field does not change the selection
   // under the question, and the answer applies to the tracks it was typed for.
   const rules=page.locator("dialog.pcb-edit-rules[open]");
@@ -345,11 +354,24 @@ async function demoLeftByPress(browser) {
   await lockDialog.waitFor({timeout:3000}).catch(()=>assert.fail("Rotate anyway on a question asked by a click bypassed the next lock check"));
   await lockDialog.getByRole("button",{name:"Cancel"}).click();await settled();
   await undoOn(boardId);assert.deepEqual(await items(boardId,"part"),locked,"one Undo reverts the rotation");
+  // Restoring a rejected draft on a type="number" part field converts it to text without stealing focus, then restores type="number" on Escape + blur.
+  await page.evaluate(id=>AtriumNavHost.select([id]),boardParts[0]);
+  const numRot=page.locator('#inspector input[aria-label^="Rotation"]').first();
+  assert.equal(await numRot.evaluate(el=>el.type),"number");
+  await numRot.focus();await numRot.fill("3 V");
+  await page.mouse.click(...empty);await settled();
+  await page.evaluate(id=>AtriumNavHost.select([id]),boardParts[0]);await settled();
+  assert.deepEqual(await numRot.evaluate(el=>[el.type,el.value,el.getAttribute("aria-invalid"),document.activeElement!==el]),
+    ["text","3 V","true",true],"type=number part input restores rejected text without stealing focus");
+  await numRot.focus();await numRot.press("Escape");
+  assert.deepEqual([await numRot.inputValue(),await numRot.getAttribute("aria-invalid")],[String(locked[boardParts[0]].angle),null]);
+  await page.locator("#canvas").focus();
+  assert.equal(await numRot.evaluate(el=>el.type),"number","Escape + blur restores type=number");
   // A rule length, left by choosing another rule.
   await page.evaluate(()=>AtriumNavHost.act("rules"));
   const rulesEditor=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
-  const gap=rulesEditor.getByLabel(/^Minimum clearance \(/);
+  const gap=rulesEditor.getByLabel(/^Minimum clearance \(/),initialGap=await gap.inputValue();
   await gap.fill("0.777 mm");
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
@@ -367,7 +389,29 @@ async function demoLeftByPress(browser) {
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
   await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
   assert.deepEqual([await gap.inputValue(),await gap.getAttribute("aria-invalid")],["0.777",null]);
+  // Range validation rejection in Rules preserves both the rejected text and feedback error message across rule switches.
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Width$/}).first().click();
+  const maxWidth=rulesEditor.getByLabel(/^Max width \(/);
+  await maxWidth.fill("0.01 mm");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Width$/}).first().click();await settled();
+  const rangeFeedback=await rulesEditor.locator(".rules-feedback").textContent();
+  assert.deepEqual([await maxWidth.inputValue(),await maxWidth.getAttribute("aria-invalid"),rangeFeedback.length>0],
+    ["0.01 mm","true",true],"returning to Width restores range rejection text and feedback error");
+  await maxWidth.focus();await maxWidth.press("Escape");
+  assert.deepEqual([await maxWidth.getAttribute("aria-invalid"),await rulesEditor.locator(".rules-feedback").textContent()],
+    [null,""],"Escape clears range error and feedback");
+  // Closing Rules without saving discards any rejected rule drafts from that session.
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
+  await gap.fill("3 V");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
   await rulesEditor.getByRole("button",{name:"Close",exact:true}).click();
+  await page.evaluate(()=>AtriumNavHost.act("rules"));
+  const reopenedRules=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
+  await reopenedRules.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
+  assert.deepEqual([await reopenedRules.getByLabel(/^Minimum clearance \(/).inputValue(),await reopenedRules.getByLabel(/^Minimum clearance \(/).getAttribute("aria-invalid")],
+    [initialGap,null],"closing Rules without saving discards rejected rule drafts");
+  await reopenedRules.getByRole("button",{name:"Close",exact:true}).click();
   await noMissedHints(page);
   assert.deepEqual(pageErrors,[]);
   await page.close();

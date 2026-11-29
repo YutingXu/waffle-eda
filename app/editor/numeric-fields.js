@@ -12,15 +12,16 @@ globalThis.AtriumNumericFields = (() => {
   const error = (message, span, code = "field") => ({ok:false, diagnostic:{code, message, span}});
   const key = t => JSON.stringify([t?.scope || "item", t?.documentId || "", t?.itemId || t?.ruleId || "", t?.path || []]);
   const ownerOf = (project, host = G.AtriumNavHost) => (typeof project === "function" ? project() : project) || host?.project?.();
+  const draftOwner = (spec, host = G.AtriumNavHost) => spec?.rejectedScope || ownerOf(spec?.project, host);
   const readRejected = (owner, target) => owner && target ? rejected.get(owner)?.get(key(target)) || null : null;
-  function storeRejected(owner, target, text, message, saved) {
+  function storeRejected(owner, target, text, message, saved, unit = "") {
     if (!owner || !target) return;
     let map = rejected.get(owner);
     if (!map) rejected.set(owner, map = new Map());
-    map.set(key(target), {text, message, saved});
+    map.set(key(target), {text, message, saved, unit});
   }
   const clearRejected = (owner, target) => { if (owner && target) rejected.get(owner)?.delete(key(target)); };
-  const hasRejected = (project, target, host) => !!readRejected(ownerOf(project, host), target);
+  const hasRejected = options => !!readRejected(draftOwner(options, options?.host), options?.target);
   const targetResolvers = new Map();
   const changedColumnUnit="The table column unit changed. Reopen this field to use its new unit.";
   function tableTarget(t) {
@@ -652,6 +653,7 @@ globalThis.AtriumNumericFields = (() => {
     if (spec.integer==null && input.getAttribute("step")==="1") spec.integer=true;
     const host=spec.host || G.AtriumNavHost;
     const project=()=>ownerOf(spec.project,host);
+    const scope=()=>draftOwner(spec,host);
     const keepRejected=()=>!!spec.target && (!spec.stage || !!spec.prior);
     if(tableTarget(spec.target) && G.AtriumTableData)spec.tableUnit ??= locate(project(),spec.target)?.unit;
     const prior=()=>spec.prior ? spec.prior() : stored(project(),spec.target) || state.sessionEntry;
@@ -675,6 +677,7 @@ globalThis.AtriumNumericFields = (() => {
     }
     function message(line, bad=false, committed=false) {
       lastError=bad ? (line || "") : "";
+      if (!bad) delete input.dataset.numericError;
       if (!presentationEnabled()) {
         if (bad) input.setAttribute("aria-invalid","true"); else input.removeAttribute("aria-invalid");
         if (bad && committed) host?.info?.(line);
@@ -694,7 +697,8 @@ globalThis.AtriumNumericFields = (() => {
     }
     function reject(msg) {
       if (msg) message(msg,true,true);
-      if (keepRejected()) storeRejected(project(),spec.target,input.value,lastError,state.saved);
+      const detail=lastError || input.dataset.numericError || "";
+      if (keepRejected()) storeRejected(scope(),spec.target,input.value,detail,state.saved,spec.unit || "");
       return false;
     }
     function syncChip() {
@@ -850,7 +854,7 @@ globalThis.AtriumNumericFields = (() => {
               state.sessionEntry=r.entry;state.sessionRevision=rev;
               if(r.entry && r.watches?.length || state.transientId)attachHost(host)?.watchControl(state,r.entry?r.watches:[]);
             }
-            if (keepRejected()) clearRejected(owner,spec.target);
+            if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onRestoreError?.(""); }
             state.usedDesign=!!r.watches?.length;state.saved=input.value; state.dirty=false; stop(); message(""); syncChip();
             if (r.entry?.target && !spec.stage) attachHost(host);
             return true;
@@ -877,7 +881,7 @@ globalThis.AtriumNumericFields = (() => {
       if(replay.has(e))return;
       if(state.echo){e.stopImmediatePropagation();return;}
       if (plainPreference()) {
-        if (keepRejected()) clearRejected(project(),spec.target);
+        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; }
         stop();state.dirty=false;state.sessionEntry=null;
         queueMicrotask(()=>{state.saved=input.value;message("");});
         return;
@@ -891,7 +895,7 @@ globalThis.AtriumNumericFields = (() => {
       }
       const text=!input.waffleNumeric && !entry ? input.waffleNativeNumber?.() : null;
       if(typeof text==="string"){
-        if (keepRejected()) clearRejected(project(),spec.target);
+        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; }
         stop();state.saved=text;state.dirty=false;input.type="number";input.value=text;
         dispatch("input");message("");return;
       }
@@ -904,7 +908,7 @@ globalThis.AtriumNumericFields = (() => {
       if (state.echo || e.isComposing) return;
       if (e.key==="Escape" && (state.dirty || input.value!==state.saved)) {
         e.preventDefault();e.stopImmediatePropagation();stop();state.dirty=false;
-        if (keepRejected()) clearRejected(project(),spec.target);
+        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onRestoreError?.(""); }
         input.value=state.saved;message("");syncChip();return;
       }
       if (e.key==="Enter" && state.dirty && !plainPreference()) {
@@ -916,12 +920,13 @@ globalThis.AtriumNumericFields = (() => {
     state.commit=commit;state.enter=enter;state.changed=()=>{state.dirty=true;run();};state.message=message;
     state.holdPreview=holdPreview;watchPointer(doc);
     state.syncChip=syncChip;observe(project(),spec.target,input);
-    const kept=keepRejected() ? readRejected(project(),spec.target) : null;
+    const kept=keepRejected() ? readRejected(scope(),spec.target) : null;
     if (kept) {
-      if (kept.saved===state.saved) {
+      if (kept.saved===state.saved && kept.unit===(spec.unit || "")) {
         if (originalType==="number" && input.type!=="text") G.AtriumLazy.numericText(input,false);
         input.value=kept.text;state.dirty=true;message(kept.message,true,false);
-      } else clearRejected(project(),spec.target);
+        if (kept.message) spec.onRestoreError?.(kept.message);
+      } else clearRejected(scope(),spec.target);
     }
     syncChip(); if(doc.activeElement===input) enter();
     return state;

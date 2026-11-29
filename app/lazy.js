@@ -966,12 +966,12 @@ globalThis.AtriumLazy = (() => {
   function numericField(input, options) {
     input.waffleNumeric=options;
     const ui=globalThis.AtriumNumericFields;
-    if(options.target && ui?.hasRejected?.(options.project,options.target,options.host)){
+    if(options.target && ui?.hasRejected?.(options)){
       queueMicrotask(()=>{if(input.isConnected && !ui.draft?.(input))ui.attach(input,options);});
       return input;
     }
     const entries=options.target && globalThis.AtriumNavHost?.project?.()?.numericExpressions;
-    if(Array.isArray(entries) && entries.length)need("AtriumNumericFields").then(ui=>ui.attach(input,options),err=>globalThis.AtriumNavHost?.info?.(err.message));
+    if(Array.isArray(entries) && entries.length)need("AtriumNumericFields").then(ui=>{if(input.isConnected)ui.attach(input,options);},err=>globalThis.AtriumNavHost?.info?.(err.message));
     return input;
   }
   function numericText(input, select = true) {
