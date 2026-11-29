@@ -592,9 +592,12 @@ globalThis.AtriumKiCad = (() => {
       if(npth&&net){addNote("Mechanical holes with a net omitted. Resolve their plating in the source design.");return "";}
       const layer=o.layer||(d>0?"Multi":parent.layer||"Top"),l=standardLayer(layer);
       const type=npth?"np_thru_hole":d>0?"thru_hole":"smd";
-      if(type==="smd" && (!isCu(l)||layer==="Multi")){addNote("Surface pads on unresolved copper layers omitted.");return "";}
+      const film=type==="smd"&&["F.Paste","B.Paste","F.Mask","B.Mask"].includes(l);
+      if(type==="smd" && !film && (!isCu(l)||layer==="Multi")){addNote("Surface pads on unresolved copper layers omitted.");return "";}
       const surf=l?.startsWith("F.")?"F.":l?.startsWith("B.")?"B.":"";
-      const layers=d>0?["*.Cu","*.Mask"]:surf?[l,surf+"Paste",surf+"Mask"]:[l];
+      const maskOf=side=>o.tent?.[side]!==true;
+      const layers=film?[l]:d>0?["*.Cu",...(maskOf("top")&&maskOf("bottom")?["*.Mask"]:maskOf("top")?["F.Mask"]:maskOf("bottom")?["B.Mask"]:[])]
+        :surf?[l,...(o.noPaste===true?[]:[surf+"Paste"]),...(maskOf(surf==="F."?"top":"bottom")?[surf+"Mask"]:[])]:[l];
       if(d>0 && !npth && layer!=="Multi")addNote("Drilled pads use through plating on all copper layers. Confirm their source pad stacks.");
       const s=(o.shape||"round").toLowerCase();
       // A slot (slotLength along slotAngle from the pad's X axis) is KiCad's oval drill, sized along the

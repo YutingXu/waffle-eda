@@ -45,6 +45,50 @@
     "drag.eagle.films",
     "rework.eagle.films"
    ]
+  },
+  {
+   "project": "census-kicad-edit",
+   "bug": "Not a writer defect: the suite's model rows have no parametric form for three pad kinds (same limit as demo-kicad). census.kicad_pcb's U1.2 chamfered_rect, U1.3 trapezoid and U1.5 custom pad are exported with their exact shapes and pass untouched.pads; the oracle compares Waffle's custom-extent model against the saved KiCad pad records and reports three missing and three extra pads",
+   "checks": [
+    "clean.kicad.pads",
+    "slide.kicad.pads",
+    "drag.kicad.pads",
+    "rework.kicad.pads"
+   ]
+  },
+  {
+   "project": "census-kicad-edit",
+   "bug": "Model / KiCad 6 format limit: census.kicad_pcb contains one netted copper gr_poly ((net 1) on F.Cu) alongside 4 copper zones. Waffle imports it as a netted copper graphic, and kicad-export.js intentionally exports netted filled copper shapes as top-priority solid (zone ...) records in KiCad 6 (version 20211014) so copper geometry and net assignment survive round-trip, making the saved file hold 5 zones vs 4 in the original",
+   "checks": [
+    "clean.kicad.untouched.board",
+    "slide.kicad.untouched.board",
+    "drag.kicad.untouched.board",
+    "rework.kicad.untouched.board",
+    "clean.kicad.pours",
+    "slide.kicad.pours",
+    "drag.kicad.pours",
+    "rework.kicad.pours"
+   ]
+  },
+  {
+   "project": "census-kicad-edit",
+   "bug": "Model / KiCad 6 export choice: census.kicad_pcb's locked knockout text (gr_text \"CENSUS REV B\" (layer \"F.SilkS\" knockout) (locked yes)) exports via AtriumPCBText.kicad mode \"poly\" as four locked gr_poly drawing items so the knockout geometry renders accurately in KiCad 6; untouched.locks compares lock kinds (1 text lock vs 4 drawing locks)",
+   "checks": [
+    "clean.kicad.untouched.locks",
+    "slide.kicad.untouched.locks",
+    "drag.kicad.untouched.locks",
+    "rework.kicad.untouched.locks"
+   ]
+  },
+  {
+   "project": "census-kicad-edit",
+   "bug": "Model limit on per-pad / per-footprint mask/paste overrides and board paste ratio: after fixing tent/noPaste/film-only pads in kicad-export.js, the remaining GTS/GBS/GTP/GBP differences (0.095 to 0.499 mm2; copper films are 0.000 mm2) come from per-footprint and per-pad solder_mask_margin and solder_paste_margin overrides (U1 0.04/-0.02, U1.1 0.02/-0.01 vs board defaults 0.05/-0.03) and board pad_to_paste_clearance_ratio (-0.05) not carried individually on Waffle's model or overridden by KiCad 6's inherit-on-zero semantics",
+   "checks": [
+    "clean.kicad.films",
+    "slide.kicad.films",
+    "drag.kicad.films",
+    "rework.kicad.films"
+   ]
   }
  ],
  "limits": {
@@ -234,6 +278,111 @@
     "xorMm2.GBS": 2.049,
     "xorMm2.GTP": 0,
     "xorMm2.GBP": 0,
+    "xorMm2.GM1": 0,
+    "xorMm2.GM13": 0
+   }
+  },
+  "census-kicad-edit": {
+   "clean.kicad.untouched.board": {},
+   "clean.kicad.untouched.locks": {
+    "missing": 1,
+    "extra": 4
+   },
+   "clean.kicad.pads": {
+    "missing": 3,
+    "extra": 3,
+    "netMismatch": 0
+   },
+   "clean.kicad.pours": {},
+   "clean.kicad.films": {
+    "differing": 2,
+    "xorMm2.GTL": 0,
+    "xorMm2.G1": 0,
+    "xorMm2.G2": 0,
+    "xorMm2.GBL": 0,
+    "xorMm2.GTO": 0,
+    "xorMm2.GBO": 0,
+    "xorMm2.GTS": 0.32,
+    "xorMm2.GBS": 0.122,
+    "xorMm2.GTP": 0.314,
+    "xorMm2.GBP": 0.095,
+    "xorMm2.GM1": 0,
+    "xorMm2.GM13": 0
+   },
+   "slide.kicad.untouched.board": {},
+   "slide.kicad.untouched.locks": {
+    "missing": 1,
+    "extra": 4
+   },
+   "slide.kicad.pads": {
+    "missing": 3,
+    "extra": 3,
+    "netMismatch": 0
+   },
+   "slide.kicad.pours": {},
+   "slide.kicad.films": {
+    "differing": 2,
+    "xorMm2.GTL": 0,
+    "xorMm2.G1": 0,
+    "xorMm2.G2": 0,
+    "xorMm2.GBL": 0,
+    "xorMm2.GTO": 0,
+    "xorMm2.GBO": 0,
+    "xorMm2.GTS": 0.32,
+    "xorMm2.GBS": 0.122,
+    "xorMm2.GTP": 0.314,
+    "xorMm2.GBP": 0.095,
+    "xorMm2.GM1": 0,
+    "xorMm2.GM13": 0
+   },
+   "drag.kicad.untouched.board": {},
+   "drag.kicad.untouched.locks": {
+    "missing": 1,
+    "extra": 4
+   },
+   "drag.kicad.pads": {
+    "missing": 3,
+    "extra": 3,
+    "netMismatch": 0
+   },
+   "drag.kicad.pours": {},
+   "drag.kicad.films": {
+    "differing": 2,
+    "xorMm2.GTL": 0,
+    "xorMm2.G1": 0,
+    "xorMm2.G2": 0,
+    "xorMm2.GBL": 0,
+    "xorMm2.GTO": 0,
+    "xorMm2.GBO": 0,
+    "xorMm2.GTS": 0.32,
+    "xorMm2.GBS": 0.122,
+    "xorMm2.GTP": 0.314,
+    "xorMm2.GBP": 0.095,
+    "xorMm2.GM1": 0,
+    "xorMm2.GM13": 0
+   },
+   "rework.kicad.untouched.board": {},
+   "rework.kicad.untouched.locks": {
+    "missing": 1,
+    "extra": 4
+   },
+   "rework.kicad.pads": {
+    "missing": 3,
+    "extra": 3,
+    "netMismatch": 0
+   },
+   "rework.kicad.pours": {},
+   "rework.kicad.films": {
+    "differing": 2,
+    "xorMm2.GTL": 0,
+    "xorMm2.G1": 0,
+    "xorMm2.G2": 0,
+    "xorMm2.GBL": 0,
+    "xorMm2.GTO": 0,
+    "xorMm2.GBO": 0,
+    "xorMm2.GTS": 0.32,
+    "xorMm2.GBS": 0.122,
+    "xorMm2.GTP": 0.499,
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    }

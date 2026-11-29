@@ -81,10 +81,11 @@ function untouchedChecks(prefix, before, after, touched) {
   }
   out.push(check(prefix + ".placement", !strays.length, {original:was.size, saved:now.size, changed:moved, unattributed:strays.length}, strays));
   const nets = P.compareNets(before.nets, after.nets);
-  const pins = signature => signature.split(" ").some(pin => pin.includes(".") && touched.refs.has(pin.slice(0, pin.lastIndexOf("."))));
-  const groups = [...nets.missing, ...nets.extra].filter(g => !pins(g)).map(g => "membership changed: " + g.slice(0, 120));
-  out.push(check(prefix + ".netlist", !groups.length && !nets.renamed.length, {groups:nets.groups, changed:nets.missing.length + nets.extra.length,
-    unattributed:groups.length, renamed:nets.renamed.length}, [...groups, ...nets.renamed.map(n => "renamed " + n)]));
+  const stripTouched = map => new Map([...map].map(([n, s]) => [n, new Set([...s].filter(pin => !pin.includes(".") || !touched.refs.has(pin.slice(0, pin.lastIndexOf(".")).toUpperCase())))]));
+  const untouchedNets = P.compareNets(stripTouched(before.nets), stripTouched(after.nets));
+  const groups = [...untouchedNets.missing, ...untouchedNets.extra].map(g => "membership changed: " + g.slice(0, 120));
+  out.push(check(prefix + ".netlist", !groups.length && !untouchedNets.renamed.length, {groups:nets.groups, changed:nets.missing.length + nets.extra.length,
+    unattributed:groups.length, renamed:untouchedNets.renamed.length}, [...groups, ...untouchedNets.renamed.map(n => "renamed " + n)]));
   const ringArea = r => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
   const outline = Math.abs(ringArea(before.outline) - ringArea(after.outline));
   out.push(check(prefix + ".board", outline <= 0.05 && before.pours === after.pours, {outlineAreaChangeMm2:Math.round(outline * 1000) / 1000, pours:before.pours, savedPours:after.pours}));
