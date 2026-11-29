@@ -65,6 +65,10 @@ globalThis.AtriumResolvedGeometry = (() => {
       ctx.emit(part === "outline" ? [...member, "stroke"] : member, role, layer, mapInk(ink, transform), {polarity, net});
     });
   }
+  function copperInk(pour) {
+    const contours = module("AtriumPCBPours").contourEdges(pour);
+    return contours[0]?.length ? region(contours[0], contours.slice(1)) : null;
+  }
   function collectInk(ctx, geometry) {
     const {doc, item} = ctx, PCB = module("AtriumPCBAppearance");
     if (!item) {
@@ -86,8 +90,8 @@ globalThis.AtriumResolvedGeometry = (() => {
         // A region the previous board row resolved keeps its ink (pourCopy: the same copy).
         const prior = ctx.priorPour?.(pour);
         if (prior) { ctx.emit(["pour", String(index)], "pour", pour.layer, null, {net: pour.net || null, source: pour, prior}); continue; }
-        const contours = module("AtriumPCBPours").contourEdges(pour);
-        if (contours[0]?.length) ctx.emit(["pour", String(index)], "pour", pour.layer, region(contours[0], contours.slice(1)), {net: pour.net || null, source: pour});
+        const ink = copperInk(pour);
+        if (ink) ctx.emit(["pour", String(index)], "pour", pour.layer, ink, {net: pour.net || null, source: pour});
       }
       return;
     }
@@ -230,8 +234,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     const U = G.AtriumUndoStore;
     if (!U) return null;
     const docs = [doc, ...sources.filter(src => src !== doc)];
-    const versions = docs.map(d => U.documentVersions(d, project, true) ||
-      (U.verifiedDocumentVersion(d) != null ? {floor: U.verifiedDocumentVersion(d)} : null));
+    const versions = docs.map(d => U.documentVersions(d, project, true) || U.verifiedDocumentVersions(d, project));
     if (versions.some(v => !v)) return null;
     const key = versions.flatMap(v => [v.floor, v.items, v.outer, v.pours, v.project, v.parameters, v.library]);
     return {versions: new Map(docs.map((d, i) => [d, versions[i]])), key};
@@ -573,6 +576,73 @@ globalThis.AtriumResolvedGeometry = (() => {
       if (JSON.stringify(was) !== JSON.stringify(next)) { if (was) yield was; if (next) yield next; }
     }
   }
+  const noRegions = Object.freeze([]);
+  function sameCopperInk(a, b) {
+    const left = a.arcs || noRegions, right = b.arcs || noRegions, P = module("AtriumPCBPours");
+    // sameData: the pour engine compares a region's data without joining its text.
+    return a.layer === b.layer && (a.net || null) === (b.net || null) &&
+      a.count === b.count && (P.sameData ? P.sameData(a, b) : a.data === b.data) &&
+      (left === right || Array.isArray(left) && Array.isArray(right) && same(left, right));
+  }
+  // The extent of a stored region's copper, kept by region (pourCopy: a kept region keeps its copy),
+  // so a board that loses or regains its whole archive costs the regions not seen before.
+  const copperBoxes = new WeakMap();
+  function copperBounds(pour, row) {
+    // A region this row resolved already has its extent (resolved(): pourInks).
+    const inked = row.result?.pourInks?.get(pour);
+    if (inked) return inked.bounds;
+    const P = module("AtriumPCBPours"), data = P.dataKey ? P.dataKey(pour) : pour.data, held = copperBoxes.get(pour);
+    if (held && held.data === data && held.count === pour.count && held.arcs === pour.arcs) return held.box;
+    let box = null;
+    if (pour.arcs?.length) {
+      const ink = copperInk(pour);
+      box = ink && inkBounds(ink);
+    } else {
+      // Straight copper uses every point in the outer ring. Read the decoded
+      // coordinates directly, avoiding a temporary feature and edges for damage.
+      const outer = P.contours(pour)[0];
+      if (outer?.length) {
+        box = boxOf();
+        for (let i = 0; i < outer.length; i += 2) {
+          box[0] = Math.min(box[0], outer[i]); box[1] = Math.min(box[1], outer[i + 1]);
+          box[2] = Math.max(box[2], outer[i]); box[3] = Math.max(box[3], outer[i + 1]);
+        }
+      }
+    }
+    if (box) bounded(box, row.owner);
+    copperBoxes.set(pour, {data, count: pour.count, arcs: pour.arcs, box});
+    return box;
+  }
+  // The layers and extents a replaced board row changed. A board's copper report is read here, as
+  // resolving the row would read it: a row nobody read before the board changed has none (sourceBoard).
+  function boardDamage(before, after, note) {
+    const a = before.geometry, b = after.geometry;
+    // Only plain board rows have precisely the outline and the archived
+    // copper below. Panel profile and transformed damage use resolved ink.
+    if (!a.transform && !b.transform && !a.panelProfile && !b.panelProfile &&
+        JSON.stringify(a.doc.outline) === JSON.stringify(b.doc.outline) &&
+        JSON.stringify(a.doc.boardShape) === JSON.stringify(b.doc.boardShape)) {
+      const prior = a.copper?.regions || noRegions, next = b.copper?.regions || noRegions;
+      // Equal copper (a kept region is the same copy) has no damage and resolves nothing.
+      if (prior.length === next.length && prior.every((pour, index) => pour === next[index] || sameCopperInk(pour, next[index]))) return;
+      // A freshness transition can remove or restore the entire archive.
+      // The damage needs its exact outer bounds, not the resolved features.
+      if (!prior.length || !next.length) {
+        const row = prior.length ? before : after;
+        for (const pour of prior.length ? prior : next) {
+          const box = copperBounds(pour, row);
+          if (box) note(pour.layer, box);
+        }
+        return;
+      }
+    }
+    // Copper replaced in part: matched by region, the kept regions' inks reused (changedPours).
+    const was = resolved(before);
+    // The rows between may never have been resolved (the paths above resolve none), so the row
+    // made at advance() may hold no inks to reuse: the row just resolved has those of every kept region.
+    if (!after.result && !after.prior?.result?.pourInks?.size && a.transform === b.transform) after.prior = before;
+    for (const feature of changedPours(was, resolved(after))) note(feature.key.layer, feature.bounds);
+  }
   function dirty(rows, boards = []) {
     const owners = new Map(), layers = new Set(), bounds = new Map();
     const noteBounds = box => { if (box) bounds.set(box.join(","), box); };
@@ -592,10 +662,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     // Resolved on first read of layers or bounds: a refill decodes the regions it changed.
     let whole = null;
     const all = () => whole ??= (() => {
-      for (const [before, after] of boards) for (const feature of changedPours(resolved(before), resolved(after))) {
-        layers.add(feature.key.layer);
-        noteBounds(feature.bounds);
-      }
+      for (const [before, after] of boards) boardDamage(before, after, (layer, box) => { layers.add(layer); noteBounds(box); });
       return immutable({layers: [...layers], bounds: [...bounds.values()]});
     })();
     return Object.freeze({kind: "incremental", owners: immutable([...owners.values()]), items,

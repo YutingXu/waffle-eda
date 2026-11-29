@@ -697,5 +697,5 @@ globalThis.AtriumInsightsUI = (() => {
   if (!registerPrefs() && doc) G.AtriumLazy?.need?.("AtriumPrefs").then(registerPrefs, () => {});
   C()?.ready?.(attach);
   return Object.freeze({schedule, current: () => host ? current(host.doc()) : [], open: (ins, o) => openCard(ins, null, {pinned: true, ...o}), close: closeCard, next: () => go(1), prev: () => go(-1),
-    showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), running: () => !!S()?.running?.("insights"), _card: () => card});
+    showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), _engine: () => engine, running: () => !!S()?.running?.("insights"), _card: () => card});
 })();
