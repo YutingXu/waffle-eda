@@ -40,11 +40,9 @@ function cases(page) {
     });
   };
   const closeComparison = () => page.evaluate(() => globalThis.AtriumDiffView?.close());
-  // At this width the comparison's Export… button covers its summary chips, so these open from the keyboard.
   const chip = async name => {
     await comparison();
-    await page.getByRole("button", {name, exact:true}).focus();
-    await page.keyboard.press("Enter");
+    await page.getByRole("button", {name, exact:true}).click();
   };
   const clipboard = corner => async () => {
     await board();

@@ -97,6 +97,28 @@ module.exports = async function savedViewsUI(browser) {
       await menu.waitFor({state:"hidden"});
       assert.deepEqual((await selected()).slice(0, 2), ["false", "true"], "the right-clicked row stays selected after its menu closes");
       assert.equal(await rows.nth(1).evaluate(node => node === document.activeElement), true, "Escape returns focus to the right-clicked row");
+      for (const key of ["Shift+F10", "ContextMenu"]) {
+        await page.keyboard.press(key);
+        await menu.waitFor();
+        assert.equal(await menu.getAttribute("aria-label"), name);
+        const pos = await menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]);
+        assert.ok(Math.abs(pos[0] - (box.x + 8)) < 0.05, `${key} menu hangs from row left without pointer inset (${pos[0]} vs ${box.x + 8})`);
+        assert.ok(Math.abs(pos[1] - (box.y + box.height)) < 0.05, `${key} menu hangs flush below the row (${pos[1]} vs ${box.y + box.height})`);
+        await page.keyboard.press("Escape");
+        await menu.waitFor({state:"hidden"});
+        assert.equal(await rows.nth(1).evaluate(node => node === document.activeElement), true, `${key} menu Escape returns focus to the row`);
+      }
+      // After removing the focused row, Shift+F10 on .ui-list falls back to the remaining row instead of dropping the key.
+      const beforeRemove = await rows.count();
+      await page.keyboard.press("Delete");
+      await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n - 1, beforeRemove);
+      await pane.locator(".ui-list").focus();
+      await page.keyboard.press("Shift+F10");
+      await menu.waitFor();
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"hidden"});
+      await page.evaluate(() => AtriumNavHost.act("undo"));
+      await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n, beforeRemove);
     }
 
     // Export: progress while the PDF is prepared, then a receipt.
