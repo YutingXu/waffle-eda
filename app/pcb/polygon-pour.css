@@ -52,9 +52,6 @@
 .polygon-pour-dialog .pp-note {font-size:var(--fs-11);color:var(--muted);margin:var(--s-4) 0 var(--s-8);}
 .polygon-pour-dialog .pp-foot {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s-8);margin:0;padding:var(--s-8) var(--s-16);border-top:1px solid var(--line);background:var(--panel-head);flex:none;}
 .polygon-pour-dialog .pp-foot-actions {margin-block-start:0;margin-inline-start:auto;}
-@media (any-pointer:coarse) {
-  .polygon-pour-dialog .pp-table td {height:var(--ctl-h-touch);}
-}
 @media (max-width:720px){
   .polygon-pour-dialog .pp-body {grid-template-columns:minmax(0,1fr);}
   .polygon-pour-dialog .pp-left {border-right:0;border-bottom:1px solid var(--line);}

@@ -192,8 +192,8 @@ function fieldResults(items) {
       metrics.push(...checks.map(([kind, actual, expected]) => ({kind:`palette ${kind}`, label:item.name, actual, expected})));
       continue;
     }
-    // On touch, .ui-stepper grows its inner input and −/+ buttons to --ctl-h-touch (44px) inside its 1px border (46px).
-    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch ? 46 : 28});
+    // On touch, .ui-stepper grows to --ctl-h-touch (44px) high so its −/+ buttons meet touch target size.
+    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch ? 44 : 28});
     if (item.search) {
       const {search, text, x, width, leftBorder} = item, rtl = item.direction === "rtl";
       const border = rtl ? search.rightBorder : leftBorder;
@@ -215,7 +215,9 @@ function fieldResults(items) {
       metrics.push({kind:"stepper text end", label:item.name, actual:end, expected:item.valueEnd});
     }
     const column = columns.get(item.column);
-    const columnX = entry => entry?.text == null ? null : entry.search ? entry.text.x + (entry.direction === "rtl" ? 20 : -20) : entry.text.x;
+    const columnX = entry => entry?.text == null ? null : entry.direction === "rtl"
+      ? entry.text.x + entry.text.width + (entry.search ? 20 : 0)
+      : entry.text.x - (entry.search ? 20 : 0);
     if (column?.length > 1) metrics.push({kind:"field text column", label:item.name, actual:columnX(item), expected:columnX(column[0]),
       column:item.column});
     if (item.unitNumber) metrics.push({kind:"number with external unit", label:item.name, actual:item.width, expected:80});

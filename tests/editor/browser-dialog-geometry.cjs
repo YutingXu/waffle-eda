@@ -315,6 +315,7 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   await resetWarning.waitFor();
   await auditDialogs(page, session, report, "Reset all settings", "preferences", beforeReset);
   await resetWarning.getByRole("button", {name:"Cancel", exact:true}).click();
+  await resetWarning.waitFor({state:"hidden"});
 
   await dialog.evaluate(dialog => {
     const node = document.createElement("kbd"); node.dataset.geometryStray = "true";

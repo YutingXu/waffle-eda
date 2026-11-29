@@ -54,7 +54,7 @@ function cases(page) {
       return {
         name:input.getAttribute("aria-label") || input.labels?.[0]?.textContent?.trim(), inside, width:field.width, height:field.height,
         gap:inside ? field.right - marker.right : marker.left - field.right,
-        targetHeight:(input.closest("label,.ui-prop-row") || node.parentElement).getBoundingClientRect().height,
+        targetHeight:(input.closest("label") || node.parentElement).getBoundingClientRect().height,
         touch:matchMedia("(any-pointer:coarse)").matches,
       };
     }));

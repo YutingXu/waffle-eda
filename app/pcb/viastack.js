@@ -1174,7 +1174,7 @@ globalThis.AtriumViaStack = (() => {
     root.append(formScroll, el("div", null, "vs-stage-sep"), side);
     const changed = () => {if (readOnly) return; onChange?.(); paint();};
     const propRow = (caption, control) => {
-      const r = el("div", null, "ui-prop-row vs-prop-row");
+      const r = el(control?.matches?.("input,select,textarea,.ui-field-measure") ? "label" : "div", null, "ui-prop-row vs-prop-row");
       r.append(el("span", caption), control);
       return r;
     };
@@ -1240,8 +1240,8 @@ globalThis.AtriumViaStack = (() => {
     spanBox.append(from, el("span", "→", "vs-arrow"), to);
     const drillM = numMeasure("Drill", () => state.drill, v => {state.drill = v;}, {min:.01, placeholder:"Drill"});
     const diaM = numMeasure("Pad diameter", () => state.diameter, v => {state.diameter = v; if (modeOf(state) !== "simple") {for (const r of Object.values(state.padStack || {})) r.diameter = v;}}, {min:.01, placeholder:"Pad"});
-    const sizeBox = el("div", null, "vs-2col"); sizeBox.append(drillM, diaM);
-    const sizeRow = propRow("Drill / Pad diameter", sizeBox);
+    const drillRow = propRow("Drill", drillM);
+    const diaRow = propRow("Pad diameter", diaM);
     const simpleShape = selectOf(SHAPES, state.shape || "round", "Pad shape");
     simpleShape.disabled = readOnly;
     simpleShape.onchange = () => {if (readOnly) return; if (simpleShape.value === "round") delete state.shape; else state.shape = simpleShape.value; changed();};
@@ -1260,9 +1260,7 @@ globalThis.AtriumViaStack = (() => {
         b.setAttribute("aria-checked", String(mode === m));
         b.tabIndex = !readOnly && mode === m ? 0 : -1;
       }
-      sizeRow.firstElementChild.textContent = mode === "simple" ? "Drill / Pad diameter" : "Drill";
-      sizeBox.classList.toggle("vs-2col", mode === "simple");
-      diaM.hidden = mode !== "simple";
+      diaRow.hidden = mode !== "simple";
       shapeRow.hidden = mode !== "simple";
       tableWrap.hidden = mode === "simple";
     };
@@ -1270,7 +1268,7 @@ globalThis.AtriumViaStack = (() => {
     micro.checked = isMicrovia(state, keys); micro.disabled = readOnly;
     micro.onchange = () => {if (readOnly) return; state.microvia = micro.checked; changed();};
     const ml = el("label", null, "ui-checkbox-row vs-check"); ml.append(micro, el("span", "Laser microvia (single dielectric)"));
-    form.append(sec("Dimensions & Span", propRow("Layer span", spanBox), sizeRow, shapeRow, propRow("Pad stack", modeSeg), tableWrap, propRow("", ml)));
+    form.append(sec("Dimensions & Span", propRow("Layer span", spanBox), drillRow, diaRow, shapeRow, propRow("Pad stack", modeSeg), tableWrap, propRow("", ml)));
     function table() {
       const mode = modeOf(state), span = layersIn(state, keys);
       if (mode === "simple") {tbl.replaceChildren(); return;}
@@ -1344,15 +1342,13 @@ globalThis.AtriumViaStack = (() => {
     const bdStop = selectOf(keys.map(k => [k, "Keep " + k]), state.backdrill?.toLayer || keys[Math.max(0, keys.length - 3)] || keys[0], "Stop layer (stays connected)");
     bdFrom.disabled = bdStop.disabled = readOnly;
     const bdSideBox = el("div", null, "vs-2col"); bdSideBox.append(bdFrom, bdStop);
-    const bdDimBox = el("div", null, "vs-2col");
     const bdFields = el("div", null, "vs-sec-rows");
     const setBd = patch => {if (readOnly) return; state.backdrill = {from:bdFrom.value, toLayer:bdStop.value, stubMax:state.backdrill?.stubMax ?? .2, ...(state.backdrill?.diameter ? {diameter:state.backdrill.diameter} : {}), ...patch}; changed();};
     bdOn.onchange = () => {if (readOnly) return; if (bdOn.checked) setBd({}); else {delete state.backdrill; changed();} bdFields.hidden = !bdOn.checked;};
     bdFrom.onchange = bdStop.onchange = () => setBd({});
-    bdDimBox.append(
-      numMeasure("Max stub", () => state.backdrill?.stubMax ?? .2, v => {state.backdrill = {...state.backdrill, stubMax:v};}, {placeholder:"Stub"}),
-      numMeasure("Tool ⌀", () => state.backdrill?.diameter ?? null, v => {state.backdrill = {...state.backdrill}; if (v == null) delete state.backdrill.diameter; else state.backdrill.diameter = v;}, {optional:true, placeholder:"Auto"}));
-    bdFields.append(propRow("Side & stop layer", bdSideBox), propRow("Max stub / Tool ⌀", bdDimBox));
+    const stubM = numMeasure("Max stub", () => state.backdrill?.stubMax ?? .2, v => {state.backdrill = {...state.backdrill, stubMax:v};}, {placeholder:"Stub"});
+    const toolM = numMeasure("Tool ⌀", () => state.backdrill?.diameter ?? null, v => {state.backdrill = {...state.backdrill}; if (v == null) delete state.backdrill.diameter; else state.backdrill.diameter = v;}, {optional:true, placeholder:"Auto"});
+    bdFields.append(propRow("Side & stop layer", bdSideBox), propRow("Max stub", stubM), propRow("Tool ⌀", toolM));
     bdFields.hidden = !state.backdrill;
     const bdL = el("label", null, "ui-checkbox-row vs-check"); bdL.append(bdOn, el("span", "Back-drill unused barrel stub"));
     form.append(sec("Back-Drill", propRow("", bdL), bdFields));
