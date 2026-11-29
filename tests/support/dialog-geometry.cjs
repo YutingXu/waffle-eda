@@ -109,7 +109,7 @@ async function fields(page, session, scope) {
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
       const stepper = node.closest(".ui-stepper,.prf-stepper");
       // In a property row the unit sits inside the field, so the measure draws the box and the input has none.
-      const boxed = stepper || node.closest(".ui-prop-row > .ui-field-measure");
+      const boxed = stepper || node.closest(".ui-prop-row > .ui-field-measure, .ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > .ui-field-measure");
       const visualField = boxed ? boxed.getBoundingClientRect() : box;
       const visualBorder = boxed ? parseFloat(getComputedStyle(boxed).borderLeftWidth) : parseFloat(style.borderLeftWidth);
       const valueEnd = stepper ? (style.direction === "rtl" ? box.left : box.right) : null;
@@ -146,6 +146,7 @@ async function fields(page, session, scope) {
       return {index, name:node.getAttribute("aria-label") || node.labels?.[0]?.textContent?.trim() || node.name || node.id || node.tagName,
         native, value, probe, date, column:column(node), text:native ? null : textRect(node), height:visualField.height, width:visualField.width, x:visualField.x,
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
+        stepper:Boolean(stepper), touch:matchMedia("(any-pointer:coarse)").matches,
         search, palette};
     });
   }, FIELD);
@@ -191,7 +192,8 @@ function fieldResults(items) {
       metrics.push(...checks.map(([kind, actual, expected]) => ({kind:`palette ${kind}`, label:item.name, actual, expected})));
       continue;
     }
-    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:28});
+    // On touch, .ui-stepper grows to --ctl-h-touch (44px) high so its −/+ buttons meet touch target size.
+    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch ? 44 : 28});
     if (item.search) {
       const {search, text, x, width, leftBorder} = item, rtl = item.direction === "rtl";
       const border = rtl ? search.rightBorder : leftBorder;
@@ -213,7 +215,10 @@ function fieldResults(items) {
       metrics.push({kind:"stepper text end", label:item.name, actual:end, expected:item.valueEnd});
     }
     const column = columns.get(item.column);
-    if (column?.length > 1) metrics.push({kind:"field text column", label:item.name, actual:item.text?.x, expected:column[0].text?.x,
+    const columnX = entry => entry?.text == null ? null : entry.direction === "rtl"
+      ? entry.text.x + entry.text.width + (entry.search ? 20 : 0)
+      : entry.text.x - (entry.search ? 20 : 0);
+    if (column?.length > 1) metrics.push({kind:"field text column", label:item.name, actual:columnX(item), expected:columnX(column[0]),
       column:item.column});
     if (item.unitNumber) metrics.push({kind:"number with external unit", label:item.name, actual:item.width, expected:80});
   }
