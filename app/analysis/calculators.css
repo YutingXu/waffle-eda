@@ -5,7 +5,6 @@
 .calc-head h2 {flex:1}
 .calc-tools {display:flex;align-items:center;gap:var(--s-6);flex:none;padding:var(--s-6) var(--s-8);border-block-end:1px solid var(--line);background:var(--chrome)}
 .calc-pick {flex:1 1 auto;width:0;min-width:0}
-.calc-button[aria-pressed="true"] {--ui-button-fill:var(--selection);--ui-button-ink:var(--accent-text)}
 .panel-calc .ui-field {min-width:0}
 .calc-body {flex:1;min-height:0;overflow:auto;padding:var(--s-8) var(--s-8) var(--s-12);display:flex;flex-direction:column;gap:var(--s-8)}
 
@@ -27,25 +26,24 @@
 .calc-hero-cell {display:flex;flex-direction:column;justify-content:space-between;background:var(--soft);padding:var(--s-8) var(--s-8);min-width:0}
 .calc-hero-cell .calc-hero-label {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .calc-hero-cell .calc-hero-val {font-size:var(--fs-16)}
+.calc-hero-cell:last-child:nth-child(odd) {grid-column:1 / -1}
 .calc-results {margin:0;padding:0;display:flex;flex-direction:column}
-.calc-kv {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8);padding:var(--s-4) 0;border-block-end:1px solid var(--soft);font-size:var(--fs-11)}
+.calc-kv {display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--s-2) var(--s-8);padding:var(--s-4) 0;border-block-end:1px solid var(--soft);font-size:var(--fs-11)}
 .calc-kv:last-child {border-block-end:0}
 .calc-kv-k {margin:0;color:var(--muted);min-width:0;overflow-wrap:anywhere}
-.calc-kv-v {margin:0;color:var(--ink);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;flex:none}
+.calc-kv-v {margin:0;margin-inline-start:auto;color:var(--ink);font-variant-numeric:tabular-nums;text-align:right;white-space:normal;overflow-wrap:anywhere;flex:0 1 auto;min-width:0}
 .calc-kv.is-sub .calc-kv-k {padding-inline-start:var(--s-8);color:var(--faint);font-size:var(--fs-10)}
 .calc-kv.is-sub .calc-kv-v {color:var(--muted);font-size:var(--fs-10)}
 .calc-warn,.calc-error {margin:0}
 
 /* Apply proposal strip */
-.calc-proposal {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);padding:var(--s-6) var(--s-8);font-size:var(--fs-11)}
 .calc-proposal[hidden] {display:none}
-.calc-proposal > span {min-width:0;overflow-wrap:anywhere;line-height:var(--lh)}
-.calc-proposal > button {flex:none}
+.panel-calc .ui-notice-text {overflow-wrap:anywhere}
 
 /* Inputs: library .ui-prop-row + .ui-field-measure */
 .calc-form {margin:0}
 .calc-inputs-sec {margin:0}
-.calc-inputs-sec > .ui-section-head {min-block-size:22px;margin-block-end:var(--s-4)}
+.calc-inputs-sec > .ui-section-head {margin-block-end:var(--s-4)}
 .calc-row {--ui-prop-label:46%}
 .calc-row[hidden] {display:none}
 .calc-label {line-height:1.25}
@@ -55,16 +53,19 @@
 .calc-disc[hidden] {display:none}
 .calc-disc > summary {display:flex;align-items:center;gap:var(--s-6);font-size:var(--fs-11);font-weight:var(--fw-medium);color:var(--muted);list-style:none;cursor:default}
 .calc-disc > summary::-webkit-details-marker {display:none}
-.calc-disc > summary::before {content:"▸";font-size:var(--fs-10);color:var(--faint)}
-.calc-disc[open] > summary::before {content:"▾"}
-.calc-disc > summary:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:1px}
+:root[data-focus-nav=keys] .calc-disc > summary:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:1px}
 .calc-disc-body {padding-block-start:var(--s-4)}
 .calc-notes {margin-block-start:0;font-size:var(--fs-11);color:var(--muted)}
-.calc-notes > summary {color:var(--ink)}
 .calc-formula {margin:var(--s-6) 0;padding:var(--s-6);border-radius:var(--r-md);background:var(--soft);color:var(--ink);font-family:var(--mono);font-size:var(--fs-10);white-space:pre-wrap;overflow-wrap:anywhere}
 .calc-notes h3 {margin:var(--s-6) 0 var(--s-2);font-size:var(--fs-11);color:var(--ink)}
 .calc-notes ul {margin:var(--s-2) 0;padding-inline-start:var(--s-16)}
 .calc-notes li {margin:var(--s-2) 0}
+
+@media (any-pointer:coarse) {
+  .calc-tools > .calc-pick {block-size:var(--ctl-h-touch);min-block-size:var(--ctl-h-touch)}
+  .calc-tools > .calc-button {min-inline-size:var(--ctl-h-touch)}
+  .calc-disc > summary {min-block-size:var(--ctl-h-touch)}
+}
 
 /* Very narrow dock fallback: stack label over control only below 240 px. */
 @container (max-width:240px) {

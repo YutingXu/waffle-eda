@@ -22,6 +22,17 @@ globalThis.AtriumCalculatorPanel = (() => {
   } catch { /* Optional workspace preferences. */ }
   function save() { try { localStorage.setItem("atrium-calculators",JSON.stringify({current,values:manual})); } catch {} }
   function el(tag, text, cls, attrs = {}) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function notice(cls,tone,text,actions) {
+    const n = el("div",null,"ui-notice " + cls,{"data-tone":tone});
+    const body = el("span",text,"ui-notice-text");
+    n.append(el("span",null,"ui-dot",{"aria-hidden":"true"}),body);
+    if (actions?.length) {
+      const box = el("span",null,"ui-notice-actions");
+      box.append(...actions);
+      n.append(box);
+    }
+    return {node:n,body};
+  }
   function build() {
     root = el("section",null,"panel panel-calc",{"aria-labelledby":"calc-heading",tabindex:"-1"});
     const head = el("header",null,"pane-heading calc-head"), heading = el("h2","Calculators",null,{id:"calc-heading"});
@@ -34,7 +45,7 @@ globalThis.AtriumCalculatorPanel = (() => {
       if (!groups.has(c.group)) { const group = el("optgroup",null,null,{label:c.group}); groups.set(c.group,group); picker.append(group); }
       groups.get(c.group).append(el("option",c.title,null,{value:c.id}));
     }
-    const pin = el("button","Pin","calc-button ui-button",{type:"button","aria-label":"Pin calculator","aria-pressed":"false","data-size":"sm"});
+    const pin = el("button","Pin","calc-button ui-button",{type:"button","aria-label":"Pin calculator","aria-pressed":"false","data-variant":"secondary","data-size":"lg"});
     picker.onchange = () => { current = picker.value; manualPick = true; save(); render(); };
     pin.onclick = () => {
       pinned = !pinned; held = pinned ? shown : null; manualPick = false;
@@ -50,9 +61,9 @@ globalThis.AtriumCalculatorPanel = (() => {
     const source = el("span",null,"calc-board");
     context.append(statusDot,modeLabel,source);
     const out = el("div",null,"calc-out",{"aria-live":"polite"});
-    const proposal = el("div",null,"ui-notice calc-proposal",{"data-tone":"accent"}),
-      summary = el("span"), apply = el("button","Apply","calc-button ui-button",{type:"button","data-variant":"primary","data-size":"sm"});
-    proposal.append(summary,apply); proposal.hidden = true;
+    const apply = el("button","Apply","calc-button ui-button",{type:"button","data-variant":"primary","data-size":"sm"});
+    const {node:proposal,body:summary} = notice("calc-proposal","accent",null,[apply]);
+    proposal.hidden = true;
     const form = el("form",null,"calc-form"), notes = el("details",null,"calc-disc calc-notes");
     form.onsubmit = e => e.preventDefault();
     scroll.append(context,out,proposal,form,notes); root.append(head,tools,scroll);
@@ -185,10 +196,12 @@ globalThis.AtriumCalculatorPanel = (() => {
         control = input;
       }
     }
+    const calcId = c.id;
     input.dataset.key = f.key;
     input.addEventListener(f.kind === "choice" ? "change" : "input",() => {
-      const bound = shown.facts?.fields[current], local = !!bound && Object.hasOwn(bound,f.key);
-      const store = local ? (edits[current] ||= {}) : (manual[current] ||= {});
+      if (calcId !== current || !shown) return;
+      const bound = shown.facts?.fields[calcId], local = !!bound && Object.hasOwn(bound,f.key);
+      const store = local ? (edits[calcId] ||= {}) : (manual[calcId] ||= {});
       if (!input.value.trim()) {
         if (local) store[f.key] = ""; else delete store[f.key];
       } else if (f.unit === "mm") {
@@ -207,7 +220,7 @@ globalThis.AtriumCalculatorPanel = (() => {
     const {form,notes} = controls;
     form.replaceChildren();
     const sec = el("div",null,"ui-section calc-inputs-sec");
-    const secHead = el("div",null,"ui-section-head");
+    const secHead = el("div",null,"ui-section-head",{"data-quiet":""});
     secHead.append(el("h3","Inputs","ui-section-title"));
     sec.append(secHead);
     const groupSpec = SECONDARY[c.id];
@@ -220,7 +233,7 @@ globalThis.AtriumCalculatorPanel = (() => {
     for (const r of primaryRows) sec.append(r);
     if (secondaryRows.length) {
       const adv = el("details",null,"calc-disc calc-adv");
-      const sum = el("summary");
+      const sum = el("summary",null,"ui-disclosure-marker");
       sum.append(el("span",groupSpec.title),el("span",String(secondaryRows.length),"ui-count calc-adv-count"));
       const advBody = el("div",null,"calc-disc-body");
       for (const r of secondaryRows) advBody.append(r);
@@ -228,7 +241,7 @@ globalThis.AtriumCalculatorPanel = (() => {
       sec.append(adv);
     }
     form.append(sec);
-    notes.replaceChildren(el("summary","Formula and assumptions"),el("pre",c.formula.join("\n"),"calc-formula"));
+    notes.replaceChildren(el("summary","Formula and assumptions","ui-disclosure-marker"),el("pre",c.formula.join("\n"),"calc-formula"));
     for (const [title,items] of [[null,c.assumptions],["Sources",c.sources]]) {
       if (title) notes.append(el("h3",title));
       const list = el("ul"); for (const line of items) list.append(el("li",line)); notes.append(list);
@@ -336,11 +349,7 @@ globalThis.AtriumCalculatorPanel = (() => {
       }
       out.append(kvList);
     }
-    for (const w of result.warnings) {
-      const n = el("p",w,"ui-notice calc-warn");
-      n.dataset.tone = "warning";
-      out.append(n);
-    }
+    for (const w of result.warnings) out.append(notice("calc-warn","warning",w).node);
   }
   function compute() {
     let result, error;
@@ -352,7 +361,7 @@ globalThis.AtriumCalculatorPanel = (() => {
     const unit = host.units(), output = JSON.stringify([unit,result?.rows,result?.warnings,error]);
     if (output !== outputKey) {
       outputKey = output; controls.out.replaceChildren();
-      if (error) { const n = el("p",error,"ui-notice calc-error"); n.dataset.tone = "danger"; controls.out.append(n); }
+      if (error) controls.out.append(notice("calc-error","danger",error).node);
       else renderResults(result,unit);
     }
     reviewed = result && sameTarget(shown,live) && Context.plan(shown,current,result) || null;
