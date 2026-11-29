@@ -7075,34 +7075,56 @@ globalThis.AtriumPolygonPour=(()=>{
     const length=(key,label,opts={})=>{
       const input=el("input",{class:"ui-field ui-field-number",type:"text",inputMode:"decimal",value:opts.blank&&S[key]==null?"":fmt(S[key]??0),placeholder:opts.placeholder||"","aria-label":label,"aria-description":unit});
       fields.set(key,{input,kind:"length",label,blank:opts.blank});
-      return el("label",{class:"pp-field"},el("span",{text:label}),el("span",{class:"pp-input ui-field-measure"},input,el("small",{class:"ui-field-unit",text:unit})));
+      return el("label",{class:"ui-prop-row pp-field"},el("span",{text:label}),el("span",{class:"pp-input ui-field-measure"},input,el("small",{class:"ui-field-unit",text:unit})));
     };
     const number=(key,label,suffix)=>{
-      const input=el("input",{class:"ui-field ui-field-number",type:"text",inputMode:"decimal",value:String(+(+S[key]).toFixed(6)),"aria-label":label,"aria-description":suffix});
+      const input=el("input",{class:"ui-field ui-field-number",type:"text",inputMode:"decimal",value:String(+(+S[key]).toFixed(6)),"aria-label":label,"aria-description":suffix||undefined});
       fields.set(key,{input,kind:"number",label});
-      return el("label",{class:"pp-field"},el("span",{text:label}),el("span",{class:"pp-input ui-field-measure"},input,el("small",{class:"ui-field-unit",text:suffix})));
+      if(!suffix)return el("label",{class:"ui-prop-row pp-field"},el("span",{text:label}),input);
+      return el("label",{class:"ui-prop-row pp-field"},el("span",{text:label}),el("span",{class:"pp-input ui-field-measure"},input,el("small",{class:"ui-field-unit",text:suffix})));
     };
-    const choice=(key,label,options)=>{
+    const choice=(key,label,options,cls="")=>{
       const select=el("select",{class:"ui-field","aria-label":label});
       for(const [v,t] of options)select.add(new Option(t,String(v)));
       select.value=String(S[key]);fields.set(key,{input:select,kind:"choice",label,options});
-      return el("label",{class:"pp-field"},el("span",{text:label}),select);
+      return el("label",{class:"ui-prop-row pp-field"+(cls?" "+cls:"")},el("span",{text:label}),select);
+    };
+    const segChoice=(key,label,options)=>{
+      let cur=String(S[key]);
+      const grp=el("div",{class:"ui-segmented",role:"radiogroup","aria-label":label});
+      const btns=options.map(([v,t])=>{
+        const b=el("button",{class:"ui-segment",type:"button",role:"radio","aria-checked":String(String(v)===cur),text:t});
+        b.onclick=()=>{cur=String(v);btns.forEach(([val,btn])=>{btn.setAttribute("aria-checked",String(String(val)===cur));btn.tabIndex=String(val)===cur?0:-1;});};
+        b.tabIndex=String(v)===cur?0:-1;grp.append(b);return [v,b];
+      });
+      fields.set(key,{input:{get value(){return cur;},set value(v){cur=String(v);btns.forEach(([val,btn])=>{btn.setAttribute("aria-checked",String(String(val)===cur));btn.tabIndex=String(val)===cur?0:-1;});}},kind:"choice",label,options});
+      return el("div",{class:"ui-prop-row pp-field"},el("span",{text:label}),grp);
     };
     const check=(key,label)=>{
       const input=el("input",{class:"ui-checkbox",type:"checkbox",checked:!!S[key]});fields.set(key,{input,kind:"bool",label});
-      return el("label",{class:"pp-check"},input,el("span",{text:label}));
+      return el("label",{class:"ui-checkbox-row pp-check"},input,el("span",{text:label}));
     };
     const nets=netNames(doc,defs);if(S.net&&!nets.includes(S.net))nets.unshift(S.net);
     const name=el("input",{class:"ui-field",type:"text",value:S.name||"","aria-label":"Name",placeholder:"Polygon"});
     const preview=el("div",{class:"pp-preview","aria-label":"Pour preview"});
+    const previewBadge=el("span",{class:"ui-overlay-label"});
     const status=el("p",{class:"pp-status",role:"status"});
+    const layerChip=el("span",{class:"ui-chip",text:appearance()?.name?.(S.layer)||S.layer});
+    const netBadge=el("span",{class:"ui-badge","data-tone":S.net?"accent":undefined,text:S.net||"No Net"});
+    const orderSub=el("span",{class:"pp-order-sub",text:"Order #"+S.pourIndex});
     // Per-pad decisions grouped by style, with the reason and an override.
     let overrides={...S.connectOverrides};
     const connectView=el("details",{class:"pp-connect",open:true});
     const STYLE_NAMES={direct:"Direct connect",relief:"Relief connect",none:"No connect"};
     function showConnections(list){
       const counts={direct:0,relief:0,none:0};for(const d of list)counts[d.style]++;
-      const summary=el("summary",{text:"Pad connections · "+counts.direct+" direct · "+counts.relief+" relief"+(counts.none?" · "+counts.none+" no connect":"")+(Object.keys(overrides).length?" · "+Object.keys(overrides).length+" overridden":"")});
+      const summary=el("summary",{class:"pp-conn-summary"},
+        el("strong",{text:"Pad Connections"}),
+        el("span",{class:"ui-badge","data-tone":"accent",text:counts.direct+" direct"}),
+        el("span",{class:"ui-badge",text:counts.relief+" relief"}),
+        ...(counts.none?[el("span",{class:"ui-badge",text:counts.none+" none"})]:[]),
+        ...(Object.keys(overrides).length?[el("span",{class:"ui-badge","data-tone":"warning",text:Object.keys(overrides).length+" overridden"})]:[]),
+        el("span",{class:"pp-conn-hint",text:"Per-pad overrides"}));
       connectView.replaceChildren(summary);
       if(!list.length){connectView.append(el("p",{class:"pp-note",text:S.net||fields.get("net").input.value?"No pads or vias of this net on the polygon layer.":"Choose a net to connect pads."}));return;}
       const table=el("table",{class:"ui-table pp-table"}),head=el("tr");
@@ -7114,7 +7136,7 @@ globalThis.AtriumPolygonPour=(()=>{
         tbody.append(el("tr",{class:"pp-group"},el("th",{colSpan:5,text:STYLE_NAMES[style]+" ("+group.length+")"})));
         for(const d of group){
           if(++shown>400)break;
-          const sel=el("select",{"aria-label":"Override for "+d.label});
+          const sel=el("select",{class:"ui-field","aria-label":"Override for "+d.label});
           for(const [v,t] of [["","Default"],["relief","Relief"],["direct","Direct"],["none","No connect"]])sel.add(new Option(t,v));
           sel.value=overrides[d.key]||"";
           sel.onchange=safe(()=>{if(sel.value)overrides[d.key]=sel.value;else delete overrides[d.key];run(read());});
@@ -7128,42 +7150,63 @@ globalThis.AtriumPolygonPour=(()=>{
       connectView.append(el("div",{class:"pp-table-wrap"},table));
       if(shown>400)connectView.append(el("p",{class:"pp-note",text:"Showing the first 400 pads."}));
     }
-    const section=(title,...rows)=>el("fieldset",{class:"pp-section"},el("legend",{text:title}),...rows);
-    const hatchRadio=el("input",{class:"ui-radio",type:"radio",name:"pp-fill",checked:S.fillMode==="hatched"}),outlineRadio=el("input",{class:"ui-radio",type:"radio",name:"pp-fill",checked:S.fillMode==="outline"});
-    const fill=el("div",{class:"pp-fill",role:"radiogroup","aria-label":"Fill mode"},
-      el("label",{class:"ui-radio-row pp-check"},el("input",{class:"ui-radio",type:"radio",name:"pp-fill",checked:S.fillMode==="solid"}),el("span",{text:"Solid (Copper Regions)"})),
-      el("label",{class:"pp-check"},hatchRadio,el("span",{text:"Hatched (Tracks/Arcs)"})),
-      el("span",{class:"pp-hatch"},length("hatchWidth","Track Width"),length("hatchPitch","Grid Size"),choice("hatchAngle","Hatch Mode",[[45,"45 Degree"],[90,"90 Degree"],[0,"Horizontal"]])),
-      el("label",{class:"pp-check"},outlineRadio,el("span",{text:"None (Outlines Only)"})));
+    const section=(title,...rows)=>el("section",{class:"ui-section pp-section"},el("div",{class:"ui-section-head"},el("h3",{class:"ui-section-title",text:title})),el("div",{class:"pp-rows"},...rows));
+    const pair=(a,b)=>el("div",{class:"pp-inline-2"},a,b);
+    let fillMode=S.fillMode||"solid";
+    const fillModes=[["solid","Solid (Copper)"],["hatched","Hatched (Tracks)"],["outline","Outline Only"]];
+    const fillSeg=el("div",{class:"ui-segmented pp-fill-seg",role:"radiogroup","aria-label":"Fill mode"});
+    const solidOnlyRows=[
+      pair(number("islandAreaThreshold","Min island","mm²"),length("neckWidth","Remove necks",{blank:true,placeholder:"Off"})),
+      pair(length("arcApproximation","Arc approx."),length("minPrimLength","Min primitive"))
+    ];
+    const hatchTrackRow=length("hatchWidth","Track width");
+    const hatchPitchRow=length("hatchPitch","Grid size");
+    const hatchAngleRow=segChoice("hatchAngle","Hatch angle",[[45,"45°"],[90,"90°"],[0,"0°"]]);
+    const hatchRows=el("div",{class:"pp-rows pp-hatch-rows"},pair(hatchTrackRow,hatchPitchRow),hatchAngleRow);
+    const syncFillMode=()=>{
+      for(const [m,b] of fillBtns){b.setAttribute("aria-checked",String(fillMode===m));b.tabIndex=fillMode===m?0:-1;}
+      for(const r of solidOnlyRows)r.hidden=fillMode!=="solid";
+      hatchRows.hidden=fillMode==="solid";
+      hatchPitchRow.hidden=fillMode!=="hatched";
+      hatchAngleRow.hidden=fillMode!=="hatched";
+      previewBadge.textContent=(fields.get("layer")?.input.value||S.layer)+" · "+(fillMode==="hatched"?"Hatched":fillMode==="outline"?"Outline":"Solid");
+    };
+    const fillBtns=fillModes.map(([m,label])=>{
+      const b=el("button",{class:"ui-segment",type:"button",role:"radio","aria-checked":String(fillMode===m),text:label});
+      b.onclick=()=>{fillMode=m;syncFillMode();};fillSeg.append(b);return [m,b];
+    });
+    const head=el("header",{class:"pp-head"},
+      el("h2",{class:"ui-dialog-title",text:"Polygon Pour"}),layerChip,netBadge,el("span",{class:"pp-spacer"}),orderSub);
+    const layerRow=choice("layer","Layer",copperLayers(doc,defs).map(l=>[l,appearance()?.name?.(l)||l]));
+    const netRow=choice("net","Connect to net",[["","No Net"],...nets.map(n=>[n,n])]);
+    const orderRow=number("pourIndex","Pour order","");
+    fields.get("layer").input.addEventListener("change",()=>{const v=fields.get("layer").input.value;layerChip.textContent=appearance()?.name?.(v)||v;syncFillMode();});
+    fields.get("net").input.addEventListener("change",()=>{const v=fields.get("net").input.value;netBadge.textContent=v||"No Net";if(v)netBadge.dataset.tone="accent";else delete netBadge.dataset.tone;});
+    fields.get("pourIndex").input.addEventListener("input",()=>{orderSub.textContent="Order #"+(fields.get("pourIndex").input.value.trim()||"0");});
     const dlg=el("dialog",{class:"ui-dialog work-dialog polygon-pour-dialog","aria-label":"Polygon Pour"},
-      el("h2",{class:"ui-dialog-title",text:"Polygon Pour"}),
-      fill,
+      head,
       el("div",{class:"pp-body ui-dialog-body"},
-        el("div",{class:"pp-left"},preview,
+        el("div",{class:"pp-left"},
+          el("div",{class:"pp-preview-wrap"},preview,status),
           section("Properties",
-            el("label",{class:"pp-field"},el("span",{text:"Name"}),name),
-            choice("layer","Layer",copperLayers(doc,defs).map(l=>[l,appearance()?.name?.(l)||l])),
-            length("minPrimLength","Min Prim Length"),
-            number("pourIndex","Pour Index",""))),
-        el("div",{class:"pp-right"},
-          section("Solid Fill",
-            number("islandAreaThreshold","Remove Islands Less Than","sq. mm"),
-            length("neckWidth","Remove Necks Less Than",{blank:true,placeholder:"Off"}),
-            length("arcApproximation","Arc Approximation"),
-            length("clearance","Clearance",{blank:true,placeholder:"Rules"}),
-            length("boardClearance","Board Edge Clearance")),
+            el("label",{class:"ui-prop-row pp-field"},el("span",{text:"Name"}),name),
+            layerRow,netRow,orderRow),
           section("Net Options",
-            choice("net","Connect to Net",[["","No Net"],...nets.map(n=>[n,n])]),
-            choice("pourOverSameNet","Pour Over",[["true","All Same Net Objects"],["false","Don't Pour Over Same Net"]]),
-            check("removeDeadCopper","Remove Dead Copper")),
-          section("Polygon Connect Style",
-            choice("connectStyle","Pad Connection",[["auto","Auto (smart)"],["relief","Relief Connect"],["direct","Direct Connect"],["none","No Connect"]]),
-            choice("viaConnectStyle","Via Connection",[["auto","Auto (smart)"],["direct","Direct Connect"],["relief","Relief Connect"],["none","No Connect"]]),
-            choice("reliefEntries","Conductors",[[2,"2"],[4,"4"]]),
-            length("reliefConductorWidth","Conductor Width"),
-            length("reliefAirGap","Air Gap"),
-            choice("reliefAngle","Angle",[[90,"90 Angle"],[45,"45 Angle"]])))),
-      connectView,status);
+            choice("pourOverSameNet","Pour over",[["true","All same-net objects"],["false","Don't pour over same net"]]),
+            check("removeDeadCopper","Remove dead copper"))),
+        el("div",{class:"pp-right"},
+          section("Fill Mode",
+            fillSeg,
+            pair(length("clearance","Clearance",{blank:true,placeholder:"Rules"}),length("boardClearance","Board edge")),
+            ...solidOnlyRows,
+            hatchRows),
+          section("Thermal Relief & Connections",
+            pair(choice("connectStyle","Pads",[["auto","Auto (smart)"],["relief","Relief Connect"],["direct","Direct Connect"],["none","No Connect"]],"pp-tight-label"),
+              choice("viaConnectStyle","Vias",[["auto","Auto (smart)"],["direct","Direct Connect"],["relief","Relief Connect"],["none","No Connect"]],"pp-tight-label")),
+            pair(segChoice("reliefEntries","Spokes",[[2,"2"],[4,"4"]]),segChoice("reliefAngle","Angle",[[90,"90°"],[45,"45°"]])),
+            pair(length("reliefConductorWidth","Spoke width"),length("reliefAirGap","Air gap"))),
+          connectView)));
+    syncFillMode();
     fields.get("pourOverSameNet").input.value=String(!!S.pourOverSameNet);
     function read(){
       const out={name:name.value.trim()};
@@ -7180,14 +7223,14 @@ globalThis.AtriumPolygonPour=(()=>{
           out[key]=v;
         }
       }
-      if(out.reliefConductorWidth<=0&&out.connectStyle==="relief")throw Error("Conductor Width must be greater than zero.");
-      if(out.arcApproximation<=0)throw Error("Arc Approximation must be greater than zero.");
+      if(out.reliefConductorWidth<=0&&out.connectStyle==="relief")throw Error("Spoke width must be greater than zero.");
+      if(out.arcApproximation<=0)throw Error("Arc approx. must be greater than zero.");
       if(out.clearance===null)out.clearance=undefined;
       out.connectOverrides=Object.keys(overrides).length?{...overrides}:undefined;
-      out.fillMode=hatchRadio.checked?"hatched":outlineRadio.checked?"outline":"solid";out.hatchAngle=+out.hatchAngle;
-      if(out.neckWidth===null||out.neckWidth===0)out.neckWidth=undefined;else if(out.neckWidth>5)throw Error("Remove Necks Less Than needs a width up to 5 mm.");
-      if(out.fillMode==="outline"&&!(out.hatchWidth>0))throw Error("Outlines Only needs a Track Width above zero.");
-      if(out.fillMode==="hatched"&&!(out.hatchWidth>0&&out.hatchWidth<out.hatchPitch))throw Error("Hatch Track Width must be above zero and below the Grid Size.");
+      out.fillMode=fillMode;out.hatchAngle=+out.hatchAngle;
+      if(out.neckWidth===null||out.neckWidth===0)out.neckWidth=undefined;else if(out.neckWidth>5)throw Error("Remove necks needs a width up to 5 mm.");
+      if(out.fillMode==="outline"&&!(out.hatchWidth>0))throw Error("Outline Only needs a Track width above zero.");
+      if(out.fillMode==="hatched"&&!(out.hatchWidth>0&&out.hatchWidth<out.hatchPitch))throw Error("Hatch Track width must be above zero and below the Grid size.");
       return out;
     }
     function draft(values){
@@ -7212,7 +7255,7 @@ globalThis.AtriumPolygonPour=(()=>{
       const r=Math.max(b[2]-b[0],b[3]-b[1])*.006+.05;
       for(const d of decisions){if(!d.at)continue;const c=document.createElementNS(ns,"circle");
         c.setAttribute("cx",String(d.at[0]));c.setAttribute("cy",String(d.at[1]));c.setAttribute("r",String(r));c.setAttribute("class","pp-mark pp-"+d.style);svg.append(c);}
-      preview.replaceChildren(svg);
+      preview.replaceChildren(svg,previewBadge);
     }
     function run(values){
       const p=draft(values),stats={};
@@ -7229,8 +7272,9 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     const safe=fn=>()=>{try{fn();}catch(e){status.textContent=e.message||String(e);}};
     const button=(text,fn,variant)=>{const b=el("button",{class:"ui-button",type:"button",text});if(variant)b.dataset.variant=variant;b.onclick=safe(fn);return b;};
-    dlg.append(el("div",{class:"work-actions ui-dialog-actions"},
+    dlg.append(el("div",{class:"work-actions ui-dialog-actions pp-foot"},
       button("Preview",()=>run(read())),
+      el("span",{class:"pp-spacer"}),
       button("Cancel",()=>dlg.close()),
       button("OK",()=>{
         const values=read();
