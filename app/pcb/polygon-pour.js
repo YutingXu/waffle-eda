@@ -4414,7 +4414,9 @@ globalThis.AtriumPolygonPour=(()=>{
   // What the canvas shows (noteView, called by the renderers after a board frame): pours in view
   // are prepared and solved first. Only the order of work changes, never the copper.
   const VIEW={box:null,px:0,doc:null};
-  function noteView(box,pxPerMm,doc){if(Array.isArray(box)&&box.length===4){VIEW.box=box;VIEW.px=+pxPerMm||0;VIEW.doc=doc||null;}}
+  // The board is held weakly: the last view noted must not keep a closed project's board alive.
+  function noteView(box,pxPerMm,doc){if(Array.isArray(box)&&box.length===4){VIEW.box=box;VIEW.px=+pxPerMm||0;VIEW.doc=doc?new WeakRef(doc):null;}}
+  const viewIs=doc=>VIEW.doc==null||VIEW.doc.deref()===doc;
   // Main-thread slices of a pooled run: about SLICE_MS of work, then the browser gets a turn.
   const POOL_SLICE_MS=6;
   function stopRun(run){if(run){run.stopped=true;run.cancel?.();}}
@@ -4482,7 +4484,7 @@ globalThis.AtriumPolygonPour=(()=>{
       entry.answer.cancel?.();
     }
     // Pours in view first (VIEW), then pour order.
-    const vb=VIEW.doc===doc||VIEW.doc==null?VIEW.box:null;
+    const vb=viewIs(doc)?VIEW.box:null;
     const order=list.map((p,j)=>j);
     if(vb){
       const inView=list.map(p=>{const o=(settings(p).outline||[]).filter(q=>Array.isArray(q)&&finite(q[0])&&finite(q[1]));if(o.length<3)return false;const b=boxOf(o.flatMap(q=>[+q[0],+q[1]]));return b[0]<=vb[2]&&b[2]>=vb[0]&&b[1]<=vb[3]&&b[3]>=vb[1];});
@@ -4597,7 +4599,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function previewFor(A,showing,doc,id,job,task,token){
     const PV=globalThis.AtriumPourPreview;
     if(!showing||!PV?.worthIt||typeof A?.preview!=="function")return null;
-    const mine=VIEW.box&&(VIEW.doc==null||VIEW.doc===doc),px=mine&&VIEW.px>0?VIEW.px:4,pixel=job.S/px;
+    const mine=VIEW.box&&viewIs(doc),px=mine&&VIEW.px>0?VIEW.px:4,pixel=job.S/px;
     const view=mine?[(VIEW.box[0]-job.ox)*job.S,(VIEW.box[1]-job.oy)*job.S,(VIEW.box[2]-job.ox)*job.S,(VIEW.box[3]-job.oy)*job.S]:undefined;
     let w;try{w=PV.worthIt(task,{pixel,view,engine:globalThis.AtriumEngine?"wasm":"js"});}catch{return null;}
     if(!w.worth)return null;

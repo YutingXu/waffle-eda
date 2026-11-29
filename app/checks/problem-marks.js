@@ -56,7 +56,7 @@ globalThis.AtriumProblemMarks = (() => {
   }
   // Each source publishes a plan at the pane's actual camera. Painters use its world anchors and the
   // picker builds the CSS-pixel index on demand. One latest plan per source is held only by its canvas.
-  const panes = new WeakMap(), CELL = 48;
+  const panes = new WeakMap(), known = new Set(), CELL = 48;
   function register() {
     const source = Symbol();
     return (doc, frame, stamp, build) => {
@@ -64,7 +64,7 @@ globalThis.AtriumProblemMarks = (() => {
       const make = () => ({...build(), worldToScreen});
       if (!canvas || !stamp || !worldToScreen) return make();
       let sources = panes.get(canvas);
-      if (!sources) panes.set(canvas, sources = new Map());
+      if (!sources) { panes.set(canvas, sources = new Map()); known.add(new WeakRef(sources)); }
       const key = [doc, scale, width, height, ...(worldViewport?.(null) || []),
         ...worldToScreen([0, 0]), ...worldToScreen([1, 0]), ...worldToScreen([0, 1]), ...stamp];
       const old = sources.get(source);
@@ -73,6 +73,11 @@ globalThis.AtriumProblemMarks = (() => {
       sources.set(source, {key, plan});
       return plan;
     };
+  }
+  // A plan holds the document it was laid out for, and a source that never draws again would keep it.
+  // The editor calls this when it leaves a project (checks.js), so a closed board is not kept alive.
+  function release() {
+    for (const ref of known) { const sources = ref.deref(); if (sources) sources.clear(); else known.delete(ref); }
   }
   function paneFrame(pane, rect) {
     const {canvas, view} = pane;
@@ -250,6 +255,6 @@ globalThis.AtriumProblemMarks = (() => {
     const p = badgeAt(at, scale, kind);
     return {at: [p.x, p.y], radius: hit(p.z.screen)};
   }
-  return Object.freeze({STROKE, size, hit, scaleOf, cluster, cells, pcbCell, visibleWinner, groupPanDamage, register, paneFrame, pick, count,
+  return Object.freeze({STROKE, size, hit, scaleOf, cluster, cells, pcbCell, visibleWinner, groupPanDamage, register, release, paneFrame, pick, count,
     mirrored, badge, paintBadges, badgeAt, badgeUnder, badgeDetail, hoverStatus, BOARD, MIN, MAX});
 })();

@@ -653,6 +653,7 @@ globalThis.AtriumChecks = (() => {
       h.on?.("document", () => { const replaced = bindProject(); notifyDocument(); planCurrent(!replaced && !replacementPlan); });
       h.on?.("replace", () => {
         if (!bindProject()) return;
+        G.AtriumProblemMarks?.release();
         notifyDocument();
         // Clients also reset their own replacement state before new work is queued.
         clearTimeout(replacementPlan);
@@ -822,6 +823,16 @@ globalThis.AtriumChecks = (() => {
         return result;
       }});
     h.on?.("folder-owner", () => scheduler.plan("erc"));
+    // Leaving a project releases what the live check kept for it. A blank project plans no pass of
+    // its own, so nothing else would replace the plan and the pass state of the project just closed.
+    h.on?.("replace", () => {
+      const p = h.project?.();
+      if (planned && planned.project !== p) planned = null;
+      if (live.project && live.project !== p) {
+        live.project = null; live.versions = null; live.result = null; live.compiledResult = null;
+        live.compiled = new Set(); live.compiledAt = null; live.cache = new WeakMap();
+      }
+    });
   }
 
   // Compile (C C) reports through here too: the same checks, at their configured severity.
