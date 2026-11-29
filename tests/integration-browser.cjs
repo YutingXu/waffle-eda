@@ -580,6 +580,7 @@ async function main(){
     if(process.argv.includes("--welcome-only")){await require("./project/browser-welcome-open.js")(browser);return;}
     if(process.argv.includes("--frames-only")){await require("./notebook/browser-infinite-frames.js")(browser);return;}
     if(process.argv.includes("--editing-only")){await require("./editor/browser-editing-input.js")(browser);return;}
+    if(process.argv.includes("--cold-drag-reroute-only")){await require("./pcb/browser-cold-drag-reroute.js")(browser);return;}
     if(process.argv.includes("--schematic-terminal-drag-only")){await require("./schematic/browser-sch-terminal-drag.js")(browser);return;}
     const zoomCase=["settle","surfaces"].find(name=>process.argv.includes("--zoom-"+name+"-only"));
     if(zoomCase){await require("./canvas/browser-zoom-geometry.js")([zoomCase]);return;}
@@ -882,6 +883,7 @@ async function main(){
     await require("./editor/browser-editing-input.js")(browser);
     await require("./schematic/browser-sch-terminal-drag.js")(browser);
     await require("./pcb/browser-route-no-op.cjs")(browser);
+    await require("./pcb/browser-cold-drag-reroute.js")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
   }
 

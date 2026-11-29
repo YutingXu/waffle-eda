@@ -1679,6 +1679,7 @@
     return span?span.run(dispatchAction,a):dispatchAction(a);
   }
   function dispatchAction(a){
+    if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterWorkspaceGesture(()=>dispatchAction(a));
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
     if(acting||!(UNDO||=globalThis.AtriumUndoStore))return act0(a);
     const before=snapshot(),n=history.length,top=history[n-1];
@@ -1800,21 +1801,76 @@
     if(n&&globalThis.AtriumLazy&&!globalThis.AtriumAltiumKeys)AtriumLazy.need("AtriumAltiumKeys").then(()=>draw(),()=>{});
   }
   function clearHighlight(){const had=!!highlight;if(had)setHighlight("");return had;}
+  const isRerouteTarget=it=>it&&(it.kind==="part"||it.kind==="via"||it.kind==="pad");
+  function needsDragReroute(d=drag){
+    if(!pcb()||d?.kind!=="move"||d.segment)return false;
+    const items=doc().items;
+    return [...selectedIds].some(id=>isRerouteTarget(items.find(i=>i.id===id)));
+  }
+  function moveReroute(d,delta){
+    if(!d?.reroute)return;
+    try{
+      dragPreview=d.reroute.move(delta);
+      if(dragPreview?.statusText)info(dragPreview.statusText);
+    }catch{
+      d.reroute.cancel();d.reroute=null;dragPreview=null;
+    }
+  }
+  function attachReroute(d){
+    if(drag!==d||d.cancelled||d.reroute||!d.before||!needsDragReroute(d))return false;
+    const R=globalThis.AtriumDragReroute||globalThis.AtriumRouter;
+    if(!globalThis.AtriumRouter?.dragSession||!R?.dragSession)return false;
+    const delta=d.lastDelta,shifted=d.translation&&delta&&(delta[0]||delta[1]);
+    if(shifted)d.translation.apply(0,0);
+    try{
+      d.reroute=R.dragSession(doc(),defs,[...selectedIds],{
+        revision,project,enabled:dragPrefs.enabled,maxConnections:dragPrefs.maxConnections,
+        mode:routePrefs.mode,corner:routePrefs.corner,shift:!!d.shift,
+        onUpdate:p=>{if(drag===d&&d.reroute){dragPreview=p;if(p.statusText)info(p.statusText);drawPointer();}}
+      });
+    }catch{d.reroute=null;}
+    finally{if(shifted)d.translation.apply(...delta);}
+    if(!d.reroute)return false;
+    if(delta)moveReroute(d,delta);
+    return true;
+  }
+  function beginMoveDrag(next){
+    drag=next;
+    navEmit("move-intent",drag);
+    if(globalThis.AtriumRouter?.dragSession||!needsDragReroute(drag))return;
+    const L=globalThis.AtriumLazy;
+    if(!L?.need){drag.rerouteFailed=true;return;}
+    const ownerDoc=doc(),ownerProject=project,d=drag;
+    d.reroutePending=true;
+    d.rerouteLoad=L.need("AtriumRouter").then(()=>{
+      d.reroutePending=false;
+      if(drag!==d||d.cancelled||doc()!==ownerDoc||project!==ownerProject)return false;
+      if(d.finishing||!d.before||d.reroute)return true;
+      if(attachReroute(d))draw();
+      return true;
+    },()=>{
+      d.reroutePending=false;
+      d.rerouteFailed=true;
+      return false;
+    });
+  }
   // Move Selection / Drag (M S, M D, altium-keys.js): the objects follow the pointer until a click.
   function beginStickyMove(item,p){
+    if(drag?.finishing)return;
     globalThis.AtriumCollabLive?.flush?.();
     const wire=item.kind==="wire"&&selectedIds.size===1,segment=wire?AtriumWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b)):null;
-    drag={kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:AtriumEditSelection.originOf(item).slice(),segment,before:null,sticky:true};navEmit("move-intent",drag);draw();
+    beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:AtriumEditSelection.originOf(item).slice(),segment,before:null,sticky:true,shift:false});draw();
   }
   function hitList(v,d,p,o,limit=8){return v.hits(d,defs,p,o,limit);}
   function pointerDown(e){
+    if(drag?.finishing)return;
     if(e.button===2){rightDown(e);return;}
     if(e.button!==0&&e.button!==1)return;e.preventDefault();
     if(document.activeElement!==canvas)canvas.focus();
     const s=screen(e),p=view.screenToWorld(s);pointer=p;
     if(!globalThis.AtriumCanvasInput?.isReplay(e))canvas.setPointerCapture(e.pointerId);
     // Move Selection / Drag (M S, M D): the objects follow the pointer and this click places them.
-    if(drag?.sticky){const moved=!!drag.before;endDrag(false);info(moved?"Moved.":"Ready");return;}
+    if(drag?.sticky){const moved=!!drag.before;endDrag(false);if(!drag?.finishing)info(moved?"Moved.":"Ready");return;}
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||space){beginPan(e,false);return;}
     pcbEdit?.pointerDown(p);
     if(globalThis.AtriumBlocks?.canvasClick(p.map(n=>A.snap(n,doc().grid)))){draw();return;}
@@ -1862,7 +1918,7 @@
       tolerance:gripRadius,snap:at=>touchFree()?at:view.snapPoint(doc(),defs,at,{...lineOpts(),grid:true,exclude:hit.id})
     }):null;
     if(wire&&!segment){info("Edit this wire in Properties → Vertices.");return;}
-    drag={kind:"move",id:e.pointerId,item:hit,frameOnly,start:s,origin:p,anchor:AtriumEditSelection.originOf(hit).slice(),segment,before:null};navEmit("move-intent",drag);
+    beginMoveDrag({kind:"move",id:e.pointerId,item:hit,frameOnly,start:s,origin:p,anchor:AtriumEditSelection.originOf(hit).slice(),segment,before:null,shift:!!e.shiftKey});
   }
   // Delay the native context menu until release distinguishes a right click from a pan.
   let rightPress=null,rightReplay=false,rightDrop=null;
@@ -1912,6 +1968,9 @@
     if(t==="pointerup"&&!document.querySelector("dialog:modal"))executeKey(e.button===3?"view-back":"view-forward");
   },true);
   function move(e){
+    if(drag?.finishing){
+      const s=screen(e),p=view.screenToWorld(s);pointer=p;keyboardPoint=false;showCoords(p);pcbEdit?.pointerMove(p);if(pointerArtwork())drawPointer();return;
+    }
     if(drag?.kind==="pan"){movePan(e);return;}
     const s=screen(e);let p=view.screenToWorld(s);pointer=p;keyboardPoint=false;
     showCoords(p);
@@ -1935,6 +1994,7 @@
       if(was?.id!==fieldHover?.id||was?.key!==fieldHover?.key){canvas.style.cursor=fieldHover?"move":"";drawPointer();}
     }
     if(drag?.kind==="move"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
+      drag.shift=!!e.shiftKey;
       if(!drag.before){
         if(pcbEdit&&!pcbEdit.guardLocked(drag.segment?[drag.item.id]:selectedIds,"Move")){drag=null;return;}
         drag.before=snapshot();
@@ -1942,9 +2002,8 @@
         else {
           // Parts keep their tracks: re-route each pad's connection while dragging (one undo step on drop).
           drag.reroute=null;dragPreview=null;
-          if(pcb()&&globalThis.AtriumRouter?.dragSession&&[...selectedIds].some(id=>{const it=doc().items.find(i=>i.id===id);return it&&(it.kind==="part"||it.kind==="via"||it.kind==="pad");}))
-            try{drag.reroute=(globalThis.AtriumDragReroute||AtriumRouter).dragSession(doc(),defs,[...selectedIds],{revision,project,enabled:dragPrefs.enabled,maxConnections:dragPrefs.maxConnections,mode:routePrefs.mode,corner:routePrefs.corner,shift:e.shiftKey,onUpdate:p=>{if(drag?.reroute){dragPreview=p;if(p.statusText)info(p.statusText);drawPointer();}}});}catch(error){drag.reroute=null;}
           drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey));
+          attachReroute(drag);
           guideSession=smartGuides&&globalThis.AtriumGuides?AtriumGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight]))}):null;
         }
       }
@@ -1964,7 +2023,7 @@
         if(!drag.lastDelta||d[0]!==drag.lastDelta[0]||d[1]!==drag.lastDelta[1]){
           invalidateViews(doc(),drag.translation.apply(...d));drag.lastDelta=d;
         }
-        if(drag.reroute){try{dragPreview=drag.reroute.move(d);if(dragPreview.statusText)info(dragPreview.statusText);}catch(error){drag.reroute.cancel();drag.reroute=null;dragPreview=null;}}
+        moveReroute(drag,d);
       }
     }
     pcbEdit?.pointerMove(p);
@@ -1975,18 +2034,82 @@
       useRouter()||lengthSession||pickFrom||blockOverlay()||tool==="sch-place"||tool==="label"&&!pcb();
   }
   // Include earlier mirror positions and their attached wires, even after the translation was restarted.
-  function dragHint(plan,follow,r){
-    if(pcbEdit&&!r||!drag.resize&&!drag.segment&&!drag.translation)return;
-    const items=drag.resize?drag.resize.affected||[drag.item]:drag.segment?[drag.item,...(drag.segment.followers||[]).map(f=>f.wire)]:[...drag.translation.affected];
-    return {doc:doc(),items:[...items,...(drag.mirrorItems||[]),...planItems(plan),...follow],library:!!(drag.flipLibrary||r?.mirrors?.length)};
+  function dragHint(plan,follow,r,d=drag){
+    if(pcbEdit&&!r||!d?.resize&&!d?.segment&&!d?.translation)return;
+    const items=d.resize?d.resize.affected||[d.item]:d.segment?[d.item,...(d.segment.followers||[]).map(f=>f.wire)]:[...d.translation.affected];
+    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...planItems(plan),...follow],library:!!(d.flipLibrary||r?.mirrors?.length)};
   }
   function planItems(plan){const ids=new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])]);return ids.size?doc().items.filter(i=>ids.has(i.id)):[];}
-  function endDrag(cancel){
-    // A stationary right press never changed the camera or its canvas cursor.
-    if(drag?.right&&!drag.moved){drag=null;return;}
-    if(drag?.copy&&!cancel)drag.copy.commit();
-    if(drag?.kind==="text"){
-      const d=drag,hint={doc:doc(),items:[d.item]};drag=null;
+  function sameCopperLayer(term,trackLayer){
+    if(term.via){
+      if(!term.via.fromLayer&&!term.via.toLayer)return true;
+      if(globalThis.AtriumPCBAppearance?.copperSpan){
+        const span=AtriumPCBAppearance.copperSpan(term.via),li=AtriumPCBAppearance.index(trackLayer);
+        return !!(span&&li>=span[0]&&li<=span[1]);
+      }
+      return term.via.fromLayer===trackLayer||term.via.toLayer===trackLayer;
+    }
+    return term.layer==="Multi"||term.layer===trackLayer;
+  }
+  function touchesTerminal(term,pt){
+    const tol=1e-4,dxp=pt[0]-term.x,dyp=pt[1]-term.y;
+    if(term.r!=null)return Math.hypot(dxp,dyp)<=term.r+tol;
+    if(Math.hypot(dxp,dyp)<=tol)return true;
+    const [lx,ly]=term.angle?A.rotate([dxp,dyp],-term.angle):[dxp,dyp];
+    const hw=(term.w||0)/2,hh=(term.h||0)/2;
+    if(term.shape==="circle"||term.shape==="round")return Math.hypot(lx,ly)<=Math.max(hw,hh)+tol;
+    return Math.abs(lx)<=hw+tol&&Math.abs(ly)<=hh+tol;
+  }
+  function stretchAttachedTracks(d){
+    const delta=d.lastDelta;
+    if(!delta||(!delta[0]&&!delta[1]))return null;
+    const [dx,dy]=delta,board=doc(),edits=[];
+    d.translation?.apply(0,0);
+    try{
+      const terms=[];
+      for(const id of selectedIds){
+        const it=board.items.find(i=>i.id===id);
+        if(!it)continue;
+        if(it.kind==="via")terms.push({x:it.x,y:it.y,r:(it.diameter||.6)/2,net:it.net||"",via:it});
+        else if(it.kind==="pad")terms.push({x:it.x,y:it.y,w:it.w||0,h:it.h||0,angle:it.angle||0,shape:it.shape,net:it.net||"",layer:it.layer||(it.drill>0?"Multi":"Top")});
+        else if(it.kind==="part")for(const pad of A.pins(it,defs.get(it.def),"pcb"))terms.push({x:pad.at[0],y:pad.at[1],w:pad.w||0,h:pad.h||0,angle:(it.angle||0)+(pad.angle||0),shape:pad.shape,net:it.pinNets?.[pad.number]??pad.net??"",layer:pad.layer||(pad.drill>0?"Multi":it.layer||"Top")});
+      }
+      if(terms.length){
+        for(const tr of board.items){
+          if(tr.kind!=="track"||selectedIds.has(tr.id)||tr.locked||!Array.isArray(tr.points)||tr.points.length<2)continue;
+          const tNet=tr.net||"",hit=pt=>terms.some(term=>(term.net||"")===tNet&&sameCopperLayer(term,tr.layer)&&touchesTerminal(term,pt));
+          const e0=hit(tr.points[0]),e1=hit(tr.points[tr.points.length-1]);
+          if(e0||e1)edits.push({tr,e0,e1});
+        }
+      }
+    }finally{d.translation?.apply(...delta);}
+    const modify=[];
+    for(const {tr,e0,e1} of edits){
+      tr.points=e0&&e1?tr.points.map(p=>[p[0]+dx,p[1]+dy]):tr.points.map((p,idx)=>((idx===0&&e0)||(idx===tr.points.length-1&&e1))?[p[0]+dx,p[1]+dy]:[p[0],p[1]]);
+      modify.push({id:tr.id});
+    }
+    return modify.length?{modify,add:[],remove:[],message:"Moved; tracks stretched (router unavailable)"}:null;
+  }
+  function commitDragReroute(d){
+    if(d.reroute){
+      try{
+        const plan=d.reroute.commit();
+        if(plan.modify.length||plan.add.length||plan.remove.length){AtriumRouter.apply(doc(),plan);if(plan.message)info(plan.message);return plan;}
+        if(plan.message)info(plan.message);
+        return null;
+      }catch(error){info(error.message);return false;}
+    }
+    if(!globalThis.AtriumRouter?.dragSession&&needsDragReroute(d)){
+      const plan=stretchAttachedTracks(d);
+      if(plan?.modify?.length){invalidateViews(doc(),planItems(plan));if(plan.message)info(plan.message);}
+      return plan;
+    }
+    return null;
+  }
+  function finalizeDrag(d,cancel){
+    if(d?.copy&&!cancel)d.copy.commit();
+    if(d?.kind==="text"){
+      const hint={doc:doc(),items:[d.item]};drag=null;
       if(d.before){
         if(cancel){project=revive(d.before,hint);refreshDefs();invalidateViews(doc());refresh();if(fieldSel)fieldSel={...fieldSel};}
         else if(typeof UNDO?.unchanged==="function"&&d.before.pos!=null&&UNDO.unchanged(d.before,project,hint))info("No change");
@@ -1994,37 +2117,59 @@
       }
       navEmit("move-end");syncTools();inspect();draw();return;
     }
-    if(drag?.kind==="box" && drag.moved && !cancel && pointer){
-      const ids=view.enclosed(doc(),defs,boxOf(drag.origin,pointer),lineOpts()).filter(i=>!pcbEdit||pcbEdit.selectable(i)).map(i=>i.id);
-      assignSelection([...drag.previous,...ids]);inspect();
+    if(d?.kind==="box" && d.moved && !cancel && pointer){
+      const ids=view.enclosed(doc(),defs,boxOf(d.origin,pointer),lineOpts()).filter(i=>!pcbEdit||pcbEdit.selectable(i)).map(i=>i.id);
+      assignSelection([...d.previous,...ids]);inspect();
     }
-    if(drag?.before){
+    if(d?.before){
       if(cancel){
-        if(drag.segment){drag.item.points=drag.originalPoints;for(const f of drag.segment.followers||[])f.wire.points=f.original;}else if(drag.resize)drag.resize.cancel();else {drag.translation.apply(0,0);drag.translation.finish();}
+        if(d.segment){d.item.points=d.originalPoints;for(const f of d.segment.followers||[])f.wire.points=f.original;}else if(d.resize)d.resize.cancel();else {d.translation.apply(0,0);d.translation.finish();}
         // Back to the mark, with what changed while dragging (a mirror, a live repour's commit).
-        project=revive(drag.before,dragHint(null,[],{}));refreshDefs();invalidateViews(doc());refresh();
+        project=revive(d.before,dragHint(null,[],{},d));refreshDefs();invalidateViews(doc());refresh();
       }else{
-        let routed=null,follow=[];
-        if(drag.reroute){try{const plan=drag.reroute.commit();if(plan.modify.length||plan.add.length||plan.remove.length){AtriumRouter.apply(doc(),plan);routed=plan;}if(plan.message)info(plan.message);}catch(error){info(error.message);routed=false;}}
-        if(drag.resize?.finish?.())invalidateViews(doc());
-        if(!drag.segment&&drag.translation){
-          if(drag.translation.finish())invalidateViews(doc());
-          follow=followDesignators(drag.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
+        let follow=[];
+        const routed=commitDragReroute(d);
+        if(d.resize?.finish?.())invalidateViews(doc());
+        if(!d.segment&&d.translation){
+          if(d.translation.finish())invalidateViews(doc());
+          follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
-        const st=pcbEdit?.settle?.(),hint=routed===false?undefined:dragHint(routed,follow,st);
+        const st=pcbEdit?.settle?.(),hint=routed===false?undefined:dragHint(routed,follow,st,d);
         // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.
-        const undoRecorded=typeof UNDO?.unchanged==="function"&&drag.before.pos!=null;
+        const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
         // A pointer move names its own step.
-        if(drag.kind==="move"&&!drag.sticky)UNDO?.action(drag.segment?"drag-object":"move-selection");
-        if(undoRecorded&&UNDO.unchanged(drag.before,project,hint))info("No change");else{checkpoint(drag.before);change({undoRecorded,touched:hint});}
+        if(d.kind==="move"&&!d.sticky)UNDO?.action(d.segment?"drag-object":"move-selection");
+        if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");else{checkpoint(d.before);change({undoRecorded,touched:hint});}
       }
     }
-    if(drag?.reroute&&cancel)drag.reroute.cancel();
-    const ended=drag?.kind;drag=null;dragPreview=null;guideSession=null;guideResult=null;pcbEdit?.reset();
+    if(d?.reroute&&cancel)d.reroute.cancel();
+    const ended=d?.kind;drag=null;dragPreview=null;guideSession=null;guideResult=null;pcbEdit?.reset();
     if(ended)navEmit("move-end");
     // A completed pan changed only the view; restore the tool cursor it borrowed.
     if(ended==="pan"&&!cancel)syncToolCursor();else syncTools();
     draw();
+  }
+  function endDrag(cancel){
+    // A stationary right press never changed the camera or its canvas cursor.
+    if(drag?.right&&!drag.moved){drag=null;return;}
+    const d=drag;
+    if(d?.finishing){
+      if(!cancel)return;
+      d.cancelled=true;
+      finalizeDrag(d,true);
+      return;
+    }
+    if(!cancel&&d?.kind==="move"&&d.before&&!d.segment&&!d.reroute&&!attachReroute(d)&&d.reroutePending&&d.rerouteLoad){
+      d.finishing=true;
+      const ownerDoc=doc(),ownerProject=project;
+      d.rerouteLoad.then(()=>{
+        if(drag!==d||d.cancelled||doc()!==ownerDoc||project!==ownerProject)return;
+        attachReroute(d);
+        finalizeDrag(d,false);
+      });
+      return;
+    }
+    finalizeDrag(d,cancel);
   }
   function afterWorkspaceGesture(action){
     // Drag previews mutate the live model under an Undo mark until placement or Escape.
@@ -2124,7 +2269,7 @@
     c.addEventListener("pointerdown",e=>{const p=pane();if(!p?.view)return;if(!mine()){if(e.button!==0&&e.button!==1&&e.button!==2)return;activatePane(p);}pointerDown(e);});
     c.addEventListener("pointermove",e=>{if(mine()&&(!drag||drag.sticky||drag.id===e.pointerId))move(e);});
     c.addEventListener("pointerup",e=>{if(mine()&&(!drag||!drag.sticky&&drag.id===e.pointerId))endDrag(false);});
-    const cancelContact=e=>{if(mine()&&drag&&!drag.sticky&&drag.id===e.pointerId){rightPress=null;endDrag(true);}};
+    const cancelContact=e=>{if(mine()&&drag&&!drag.finishing&&!drag.sticky&&drag.id===e.pointerId){rightPress=null;endDrag(true);}};
     c.addEventListener("pointercancel",cancelContact);
     c.addEventListener("lostpointercapture",cancelContact);
     c.addEventListener("pointerleave",e=>{
@@ -2181,6 +2326,7 @@
   }
   let keyEvent=null;
   function executeKey(action,param=undefined,nextChord=null){
+    if(drag?.finishing&&action!=="escape")return afterWorkspaceGesture(()=>executeKey(action,param,nextChord));
     if(keyEvent&&globalThis.AtriumRouteFeel&&useRouter())action=AtriumRouteFeel.spaceAction(action,keyEvent);
     if(in3D(activePane)&&Atrium3D.command(action,activePane.stage,param))return;
     if(lazyGate(action,()=>executeKey(action,param,nextChord),nextChord))return;
@@ -2385,7 +2531,7 @@
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
     edit,field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
     layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>AtriumPCBAppearance.name(l),revision:()=>revision,drag:()=>drag,hit:p=>view.hit(doc(),defs,p,lineOpts()),
-    mode:()=>tool==="place"&&pending?"place":tool==="move-object"&&movingObject?"move-object":drag?.kind==="move"&&drag.before?"drag":"select",
+    mode:()=>tool==="place"&&pending?"place":tool==="move-object"&&movingObject?"move-object":drag?.kind==="move"&&drag.before&&!drag.finishing?"drag":"select",
     afterFlip:ids=>{const placed=doc().items.filter(i=>ids.includes(i.id)&&i.designator).map(i=>i.id);return placed.length&&globalThis.AtriumDesignators?AtriumDesignators.apply(doc(),AtriumDesignators.relayout(doc(),defs,placed,{project})):[];},
     onFlipBoard:f=>{const want=f?"Bottom":"Top";if(currentLayers().includes(want)&&!hidden.has(want))setActiveLayer(want);},
     zoomTo:ids=>{const s=new Set(ids),items=doc().items.filter(i=>s.has(i.id));if(items.length){glide(()=>view.fit({...doc(),outline:[],items},defs,"objects"));draw();}}};
