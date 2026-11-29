@@ -300,10 +300,14 @@ interface AtriumModelAPI {
   /** Points along a wire, other than its ends, where objects not in `moving` touch it. */
   wireTaps(items: Item[], defs: Map<string, Definition>, wire: {id: string; points: Point[]}, moving: Set<string>): Point[];
   validOutline(pts: unknown): boolean;
-  /** Throws Error("This file is not a supported Waffle project.") or a module's own message. */
-  validate(p: unknown): Project;
+  /**
+   * Throws Error("This file is not a supported Waffle project.") or a module's own message.
+   * normalize: false checks without normalising p. scoped (document to the items to check, null:
+   * all of them) limits the document, item and library checks to those and the definitions they place.
+   */
+  validate(p: unknown, options?: {normalize?: boolean; scoped?: Map<object, object[] | null> | null}): Project;
   /** The same checks as validate(), yielding every 128 objects so big files validate in slices. */
-  validationSteps(p: unknown): Generator<undefined, Project, unknown>;
+  validationSteps(p: unknown, options?: {normalize?: boolean; scoped?: Map<object, object[] | null> | null}): Generator<undefined, Project, unknown>;
   validInfinitePdfOptions(options: unknown, lenient?: boolean): boolean;
 }
 
