@@ -565,7 +565,7 @@ globalThis.AtriumClipHistory = (() => {
     if (e.source) src.append(el("span", "clip-source", e.source));
     src.append(el("time", "clip-time", ago(e.time)));
     text.append(top, meta, src);
-    const frame = el("div", "clip-frame"); frame.append(thumb, el("span", "clip-kind clip-kind-" + e.kind, kindName(e.kind)));
+    const frame = el("div", "clip-frame"); frame.append(thumb, el("span", "ui-overlay-label clip-kind clip-kind-" + e.kind, kindName(e.kind)));
     r.append(frame, text);
     if (o.actions) {
       const acts = el("div", "clip-actions");
@@ -731,7 +731,7 @@ globalThis.AtriumClipHistory = (() => {
     const e = find(id), r = ui?.list.querySelector(".clip-item[data-id=\"" + CSS.escape(id) + "\"]");
     if (!e || !r) return;
     selected = id; renaming = id;
-    const nameNode = r.querySelector(".clip-name"), input = el("input", "clip-rename-input");
+    const nameNode = r.querySelector(".clip-name"), input = el("input", "ui-field clip-rename-input"); input.dataset.gridEditing = "";
     input.type = "text"; input.value = nameOf(e); input.maxLength = 80; input.setAttribute("aria-label", "Clip name"); input.autocomplete = "off";
     nameNode.replaceWith(input); input.focus(); input.select();
     let done = false;
@@ -751,7 +751,7 @@ globalThis.AtriumClipHistory = (() => {
   function openPicker() {
     if (!hasDOM()) return false;
     closePicker();
-    picker = el("dialog", "clip-picker"); picker.setAttribute("aria-label", "Clipboard history");
+    picker = el("dialog", "ui-popover clip-picker"); picker.setAttribute("aria-label", "Clipboard history");
     const head = el("header", "clip-picker-head"), title = el("h2", null, "Clipboard history");
     head.append(title, AtriumShortcut.render(binding("clipboard-picker"), {variant:"inline", node:el("span", "clip-picker-key")}));
     const listBox = el("div", "ui-list ui-dock-list"); listBox.dataset.layout = "flush"; listBox.dataset.selectOnFocus = ""; listBox.setAttribute("role", "listbox"); listBox.setAttribute("aria-label", "Clipboard history"); listBox.tabIndex = 0;

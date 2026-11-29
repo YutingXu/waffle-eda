@@ -204,16 +204,16 @@ globalThis.AtriumCalculatorPanel = (() => {
     const unit = host.units(), output = JSON.stringify([unit,result?.rows,result?.warnings,error]);
     if (output !== outputKey) {
       outputKey = output; controls.out.replaceChildren();
-      if (error) controls.out.append(el("p",error,"calc-error"));
+      if (error) { const n = el("p",error,"ui-notice calc-error"); n.dataset.tone = "danger"; controls.out.append(n); }
       else {
-        const table = el("table",null,"calc-results");
+        const table = el("table",null,"ui-table calc-results");
         for (const r of result.rows) {
           const tr = el("tr",null,r.primary ? "primary" : null);
           const text = r.unit === "mm" && unit === "mil" ? U.value(r.value,unit,4) + " mil" : r.text;
           tr.append(el("th",r.label,null,{scope:"row"}),el("td",text)); table.append(tr);
         }
         controls.out.append(table);
-        for (const w of result.warnings) controls.out.append(el("p",w,"calc-warn"));
+        for (const w of result.warnings) { const n = el("p",w,"ui-notice calc-warn"); n.dataset.tone = "warning"; controls.out.append(n); }
       }
     }
     reviewed = result && sameTarget(shown,live) && Context.plan(shown,current,result) || null;

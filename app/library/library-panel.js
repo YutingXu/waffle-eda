@@ -1597,7 +1597,7 @@ globalThis.AtriumLibrary = (() => {
     const r = S.health(lib ? lib.defs : project.library, lib ? {checked} : {project});
     const d = ui.dialog("Check " + (lib ? lib.name : "project library"), "lib-small"), box = ui.el("div", null, "lib-diff");
     box.append(ui.el("p", r.counts.error + " error(s), " + r.counts.warning + " warning(s), " + r.counts.info + " note(s) in " + (lib ? lib.defs : project.library).filter(x => !x.mirrorOf).length + " components.", "fe-note"));
-    const t = ui.el("table", null, "se-table");
+    const t = ui.el("table", null, "ui-table se-table");
     for (const x of r.issues.slice(0, 500)) {
       const tr = ui.el("tr", null, "lib-health-" + x.level);
       const name = ui.el("td");
@@ -1675,7 +1675,7 @@ globalThis.AtriumLibrary = (() => {
     const session = globalThis.AtriumNavHost?.fileSession?.();
     try {
       if (!canReload(lib)) throw Error("Open the library file again to refresh it.");
-      if (lib.modified && typeof confirm === "function" && !confirm("Reload " + lib.name + " from disk? Unsaved changes to this library are lost.")) return null;
+      if (lib.modified && globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Reload " + lib.name + " from disk? Unsaved changes to this library are lost.", {title: "Reload library", confirmLabel: "Reload", danger: true})) return null;
       const f = await globalThis.AtriumHost.readFile(lib.path);
       const {result,read} = await readPortable(f);
       const opened = await writeSources(list => {
@@ -1775,7 +1775,7 @@ globalThis.AtriumLibrary = (() => {
       body.replaceChildren();
       const list = sourceStore.list();
       if (!list.length) body.append(ui.el("p", "No library files yet. Open a .atrlib file, or use Save to library on a project component.", "fe-note"));
-      const table = ui.el("table", null, "se-table");
+      const table = ui.el("table", null, "ui-table se-table");
       const head = ui.el("tr"); for (const t of ["Library", "Path", "Parts", ""]) head.append(ui.el("th", t)); table.append(head);
       for (const l of list) {
         const tr = ui.el("tr");

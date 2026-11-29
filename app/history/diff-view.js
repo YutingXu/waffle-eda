@@ -530,7 +530,7 @@ globalThis.AtriumDiffView = (() => {
       const i = MODES.findIndex(m => m[0] === S.mode), next = MODES[(i + d + MODES.length) % MODES.length][0];
       setMode(next); S.modeBtns.get(next).focus();
     });
-    const onion = el("label", null, "dv-onion"), range2 = el("input");
+    const onion = el("label", null, "dv-onion"), range2 = el("input", null, "ui-slider");
     range2.type = "range"; range2.min = "0"; range2.max = "100"; range2.value = String(Math.round(S.onion * 100)); range2.setAttribute("aria-label", "Before opacity (onion skin)");
     range2.oninput = () => { S.onion = +range2.value / 100; applyMode(); savePrefs(); };
     onion.append(el("span", "Before ◀"), range2, el("span", "▶ After")); S.onionInput = range2; S.onionBox = onion;
@@ -1299,7 +1299,7 @@ globalThis.AtriumDiffView = (() => {
     S.searchWrap?.setCount?.(S.filter.query ? S.list.length : null);
     node.replaceChildren();
     if (!S.list.length) {
-      node.append(el("p", S.model.done ? S.model.changes.length ? "No changes match the filters." : "No changes between these revisions." : "Comparing…", "dv-empty"));
+      node.append(el("p", S.model.done ? S.model.changes.length ? "No changes match the filters." : "No changes between these revisions." : "Comparing…", "ui-empty dv-empty"));
       node.removeAttribute("aria-activedescendant"); paintSummary(); renderSoon(); return;
     }
     const linked = S.linkedSet || new Set();
@@ -1408,7 +1408,7 @@ globalThis.AtriumDiffView = (() => {
     node.replaceChildren();
     node.classList.toggle("is-empty", !c);
     if (!c) {
-      const hint = el("p", null, "dv-empty");
+      const hint = el("p", null, "ui-empty dv-empty");
       hint.append("No change selected · ", ...AtriumNavCommon.shortcutParts("{keys} step through them", {keys:["J","K"]}));
       node.append(hint); return;
     }
@@ -1516,7 +1516,7 @@ globalThis.AtriumDiffView = (() => {
       let page = 0;
       function show(index) {
         page=index; list.replaceChildren();
-        const table = el("table", null, "dv-props dv-matches"), head = el("tr");
+        const table = el("table", null, "ui-table dv-props dv-matches"), head = el("tr");
         for (const label of ["Component", "Document", "Confidence", "Evidence"]) head.append(el("th", label));
         const thead=el("thead"), body=el("tbody"); thead.append(head);table.append(thead,body);
         for (const m of rows.slice(page*50,(page+1)*50)) {
@@ -1558,7 +1558,7 @@ globalThis.AtriumDiffView = (() => {
       fitPop(); pop.querySelector("button")?.focus(); return;
     }
     if (kind === "routing") {
-      const t = el("table", null, "dv-props dv-route"), hd = el("tr");
+      const t = el("table", null, "ui-table dv-props dv-route"), hd = el("tr");
       for (const x of ["Net", "Board", "Length before", T("diff.view.after_lc"), "Δ", "Vias", "Δ"]) hd.append(el("th", x));
       const thead = el("thead"); thead.append(hd); t.append(thead);
       const tb = el("tbody"), f = v => (Math.round(v * 100) / 100).toFixed(2);
@@ -1575,10 +1575,10 @@ globalThis.AtriumDiffView = (() => {
       if (!S.model.drc) drcRun(S.token);
       const d = S.model.drc;
       pop.append(el("h3", "DRC delta", "ui-dialog-title"));
-      if (!d || d === "busy") pop.append(el("p", "Running the design rule check on both revisions…", "dv-empty"));
+      if (!d || d === "busy") pop.append(el("p", "Running the design rule check on both revisions…", "ui-empty dv-empty"));
       else {
         if (d.skipped.length) {
-          pop.append(el("p", T("diff.view.drc_skipped", {boards: d.skipped.join(", ")}), "dv-empty"));
+          pop.append(el("p", T("diff.view.drc_skipped", {boards: d.skipped.join(", ")}), "ui-empty dv-empty"));
           pop.append(btn("Run DRC on both revisions", async () => { S.model.drc = "busy"; paintSummary(); setPop(false, true); await S.model.drcDelta({limit: Infinity}); if (S) { paintSummary(); togglePop("drc"); } }));
         }
         const sect = (title, list, cls) => {

@@ -219,7 +219,7 @@ globalThis.AtriumRichTextEditor = (() => {
     }
     const code=button("‹›",()=>mark(s,"code"),null,"Inline code","Inline code");code.onpointerdown=e=>e.preventDefault();s.bar.append(code);
     for(const [label,cmd] of [["Text colour","foreColor"],["Text highlight","hiliteColor"]]) {
-      const l=el("label",label),input=el("input");input.type="color";input.setAttribute("aria-label",label);input.value=cmd==="foreColor"?"#22508c":"#f9df86";
+      const l=el("label",label),input=el("input");input.className="ui-color-well";input.type="color";input.setAttribute("aria-label",label);input.value=cmd==="foreColor"?"#22508c":"#f9df86";
       input.oninput=()=>action(s,cmd,input.value);l.append(input);s.bar.append(l);
     }
     const link=button("Link",()=>{s.url.hidden=false;s.url.focus();},null,"Add link","Add link");link.onpointerdown=e=>e.preventDefault();s.bar.append(link,s.url);
@@ -255,7 +255,7 @@ globalThis.AtriumRichTextEditor = (() => {
     if(globalThis.AtriumLabs?.notebookEnabled()===false || host.doc()!==doc || !doc.items.includes(item))return false;
     const s={host,doc,project,item,font:item.richText.font||"sans",abort:new AbortController(),root:el("div",null,"rn-editor"),
       tools:kit.toolbar([],{label:"Note formatting",floating:"editing"}),list:elWithAttributes("div",null,"ui-select-list rn-field-list",{id:"rn-field-options",role:"listbox","aria-label":"Design fields","data-completion":"",hidden:""}),
-      bar:el("div",null,"rn-more"),url:kit.field({type:"url",label:"Link URL",placeholder:"https://"}),rows:[],choice:0,range:null};
+      bar:el("div",null,"ui-popover rn-more"),url:kit.field({type:"url",label:"Link URL",placeholder:"https://"}),rows:[],choice:0,range:null};
     session=s;const {signal}=s.abort;
     s.root.contentEditable="true";s.root.setAttribute("role","textbox");s.root.setAttribute("aria-multiline","true");s.root.setAttribute("aria-label","Engineering note");
     s.root.spellcheck=true;s.root.setAttribute("aria-autocomplete","list");s.root.setAttribute("aria-controls",s.list.id);

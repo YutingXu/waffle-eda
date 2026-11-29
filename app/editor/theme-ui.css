@@ -2,8 +2,7 @@
    Tokens only (docs/design-system.md). The .thp-* page controls live in theme.css. */
 
 /* Quick pick: a VS Code-style list at the top of the window. */
-.thq-dialog {width:min(560px,calc(100vw - 32px));margin:56px auto auto;padding:0;border:1px solid var(--line-strong);border-radius:var(--r-lg);
-  background:var(--overlay);color:var(--ink);box-shadow:var(--elev-3);overflow:hidden}
+.thq-dialog {width:min(560px,calc(100vw - 32px));margin:56px auto auto;padding:0;overflow:hidden}
 .thq-dialog[open] {display:flex;flex-direction:column;max-height:min(70vh,560px)}
 .thq-dialog::backdrop {background:transparent}
 .thq-input {margin:var(--s-6)}
@@ -65,7 +64,6 @@
 .the-name {display:flex;flex-direction:column;min-width:0;overflow:hidden}
 .the-name > * {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .the-name small {color:var(--muted);font-size:var(--fs-11)}
-.work-dialog .the-row input[type=color] {width:40px;height:22px;padding:1px 2px;cursor:default}
 .work-dialog .the-hex {width:86px}
 .the-badge {font-size:var(--fs-11);color:var(--muted);text-align:right}
 .the-badge.is-bad {color:var(--danger);font-weight:var(--fw-semibold)}

@@ -289,9 +289,10 @@ globalThis.AtriumUI = (() => {
 
   // Static .ui-search shell. AtriumUIKit.adoptSearch remains the enhancement
   // (clear button, match count, Escape). Pass type to set type="search" while cold.
-  function searchField(input, {cls, type, accessory} = {}) {
+  function searchField(input, {cls, type, accessory, size} = {}) {
     const box = doc.createElement("div");
     box.className = "ui-search" + (cls ? " " + cls : "");
+    if (size) box.dataset.size = size;
     input.classList.add("ui-field");
     if (type) input.type = "search";
     box.append(AtriumNavCommon.icon("search"), input);
@@ -299,5 +300,23 @@ globalThis.AtriumUI = (() => {
     return globalThis.AtriumUIKit?.adoptSearch(input) || box;
   }
 
-  return {adoptDialog, adoptActions, button, nativeButton, dialog, openDialog, setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
+  function confirm(message, {title = "Confirm", confirmLabel = "Continue", cancelLabel = "Cancel", danger = false} = {}) {
+    if (!doc?.body || typeof HTMLDialogElement === "undefined") return Promise.resolve(true);
+    return new Promise(resolve => {
+      let ok = false;
+      const p = doc.createElement("p"); p.textContent = String(message);
+      const d = dialog({
+        title,
+        body: [p],
+        actions: [
+          {label: cancelLabel, run: () => { ok = false; }},
+          {label: confirmLabel, variant: danger ? "danger" : "primary", primary: !danger, run: () => { ok = true; }},
+        ],
+        onClose: () => resolve(ok),
+      });
+      if (!d) resolve(true);
+    });
+  }
+
+  return {adoptDialog, adoptActions, button, nativeButton, dialog, confirm, openDialog, setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
 })();

@@ -529,8 +529,8 @@ globalThis.AtriumMessages = (() => {
         return;
       }
     }
-    // Keep single-key editor shortcuts out of the panel; Ctrl/Cmd commands still reach the editor.
-    if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+    // Keep single-key editor shortcuts out of the panel; Ctrl/Cmd commands and browser shortcuts still reach the editor/shell.
+    if (!e.ctrlKey && !e.metaKey && !globalThis.AtriumShell?.browserShortcut?.(e)) e.stopPropagation();
   }
   const selectedMessage = () => state.selected == null ? undefined : ui?.rows.find(m => m.no === state.selected);
   function syncActions(selected = selectedMessage()) {
@@ -721,7 +721,8 @@ globalThis.AtriumMessages = (() => {
     const focusedRow = !focusedPair && ui.tbody.contains(active) && active.matches?.("tr[data-no]");
     if (!list.length) {
       const none = state.view === "problems" ? "No problems." : "No messages.";
-      const tr = el("tr", null, "msg-empty"), td = el("td", ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : none)); td.colSpan = shownColumns().length; tr.append(td);
+      const tr = el("tr", null, "msg-empty"), td = el("td"), box = el("div", ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : none), "ui-empty");
+      td.colSpan = shownColumns().length; td.append(box); tr.append(td);
       ui.tbody.replaceChildren(tr); ui.win = null; if (focusedPair) focusPair(focusedPair); else if (focusedRow) ui.grid.focus({preventScroll:true}); return;
     }
     const h = rowHeight(), top = ui.grid.scrollTop, view = ui.grid.clientHeight || 600;

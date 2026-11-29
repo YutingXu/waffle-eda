@@ -1032,7 +1032,7 @@ globalThis.AtriumAutoplace = (() => {
           alts.replaceChildren();
           const group = "ap-alt-" + Date.now();
           result.alternatives.forEach((a, n) => {
-            const l = el("label", null, "autoplace-alt"), r = el("input");
+            const l = el("label", null, "ui-radio-row autoplace-alt"), r = el("input", null, "ui-radio");
             r.type = "radio"; r.name = group; r.checked = n === 0; r.onchange = () => { chosen = n; show(); };
             const s = a.score;
             l.append(r, el("b", a.label), el("small", "airwires " + s.wirelength_mm + " mm · DFA " + s.dfa_violations + " · overlaps " + s.overlaps + " · density " + Math.round(s.density * 100) + "% (peak " + Math.round(s.peak_density * 100) + "%)" + (a.ms ? " · " + a.ms + " ms" : "") + (a.stats.unplaced.length ? " · " + a.stats.unplaced.length + " not placed" : "")));

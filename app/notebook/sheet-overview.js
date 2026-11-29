@@ -114,17 +114,18 @@ globalThis.AtriumSheetOverview = (() => {
     const aside = el("section", "sheet-overview-aside"), heading = el("h2", null, t("overview.connections"));
     heading.id = "sheet-overview-list-heading";
     aside.setAttribute("aria-labelledby", heading.id);
-    const search = el("input", "sheet-overview-search");
+    const search = el("input", "ui-field");
     search.type = "search";
     search.placeholder = t("overview.filter");
     search.setAttribute("aria-label", search.placeholder);
-    const list = el("ul", "sheet-overview-list"), empty = el("p", "sheet-overview-empty"), footer = el("div", "sheet-overview-pages");
+    const searchWrap = G.AtriumUI?.searchField ? G.AtriumUI.searchField(search, {cls: "sheet-overview-search"}) : search;
+    const list = el("ul", "sheet-overview-list"), empty = el("p", "ui-empty sheet-overview-empty"), footer = el("div", "sheet-overview-pages");
     const previous = button("sheet-overview-prev ui-button", t("overview.previous")), next = button("sheet-overview-next ui-button", t("overview.next"));
     previous.title = t("overview.previous"); next.title = t("overview.next");
     previous.append(G.AtriumNavCommon.icon("chevron")); next.append(G.AtriumNavCommon.icon("chevron"));
     const range = el("span"); range.setAttribute("role", "status");
     footer.append(previous, range, next);
-    aside.append(heading, search, list, empty, footer);
+    aside.append(heading, searchWrap, list, empty, footer);
     body.append(viewport, aside);
     box.append(bar, body);
 

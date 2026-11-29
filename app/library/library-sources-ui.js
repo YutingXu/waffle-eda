@@ -305,7 +305,7 @@ globalThis.AtriumLibrarySourcesUI = (() => {
     const body = el("div", null, "lib-diff");
     body.append(el("p", n(library.length, "component") + ": " + report.paired + " paired, " + report.symbolOnly + " symbol only, " + report.footprintOnly + " footprint only. Every component starts as a draft.", "fe-note"));
     const notes = el("ul"); for (const t of report.notes) notes.append(el("li", t)); body.append(notes);
-    const table = el("table", null, "lib-import-table"), head = el("tr");
+    const table = el("table", null, "ui-table lib-import-table"), head = el("tr");
     for (const t of ["", "Component", "Symbol", "Footprint", "Pins / pads"]) head.append(el("th", t));
     const thead = el("thead"); thead.append(head); table.append(thead);
     const tbody = el("tbody"), checks = [];

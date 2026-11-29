@@ -102,7 +102,7 @@ globalThis.AtriumNetsTable = (() => {
     for (const b of [byClass, clear, toggleBtn, route]) b.dataset.size = "sm";
     tools.append(find,clsPick,route,byClass,clear,toggleBtn);
     const scroller = C.el("div", null, "nets-scroll pane-scroll");
-    const table = C.el("table", null, "nets-table"), thead = C.el("thead"), hr = C.el("tr"), tbody = C.el("tbody");
+    const table = C.el("table", null, "ui-table nets-table"), thead = C.el("thead"), hr = C.el("tr"), tbody = C.el("tbody");
     table.tabIndex = 0; table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Nets");
     const help = C.el("p", "Use arrow keys to choose a net and Enter to highlight it. Shift+Enter zooms to it. On a board, press R to route it, C to set its colour or Delete to clear it.", "visually-hidden");
     help.id = "nets-grid-help"; table.setAttribute("aria-describedby", help.id);

@@ -967,7 +967,7 @@ globalThis.AtriumBOM = (() => {
     const dnpCheck = el("input", null, "ui-checkbox"); dnpCheck.type = "checkbox"; dnpCheck.id = "bom-show-dnp";
     dnpCheck.setAttribute("aria-describedby", "bom-dnp-help");
     dnpCheck.onchange = () => { state.showDnp = dnpCheck.checked; regroup({layoutChanged: false}); };
-    const dnpCount = el("span", null, "bom-count");
+    const dnpCount = el("span", null, "ui-count bom-count");
     const dnpToggle = el("label", null, "bom-check bom-dnp-toggle");
     dnpToggle.append(dnpCheck, el("span", "Show DNP parts"), dnpCount);
     dnpToggle.title = DNP_HELP;
@@ -977,7 +977,7 @@ globalThis.AtriumBOM = (() => {
     const variantField = field_("Variant", variantSelect);
     // The optimiser's entry point; the Optimise tab stays reachable from the tab list too.
     const optButton = button("", () => showTab("optimise"), "bom-opt-button");
-    const optLabel = el("span", T("bom.hint.optimise")), optCount = el("span", null, "bom-opt-count");
+    const optLabel = el("span", T("bom.hint.optimise")), optCount = el("span", null, "ui-count bom-opt-count"); optCount.dataset.tone = "accent";
     optButton.append(optLabel, optCount); optButton.hidden = !O;
     tools.append(field_("Source", sourceSelect), variantField, field_("View", viewSelect), AtriumUI.searchField(search), dnpToggle, dnpHelp, optButton);
 
@@ -992,7 +992,7 @@ globalThis.AtriumBOM = (() => {
     const panelFold = button("", () => setPanel(!state.panelOpen), "bom-panel-fold");
     panelFold.setAttribute("aria-controls", panelBody.id);
     const panelHead = el("div", null, "bom-panel-head"); panelHead.append(panelTitle, panelFold);
-    const panelEdge = el("div", null, "bom-panel-edge"); panelEdge.setAttribute("role", "separator"); panelEdge.setAttribute("aria-orientation", "vertical");
+    const panelEdge = el("div", null, "ui-splitter bom-panel-edge"); panelEdge.setAttribute("role", "separator"); panelEdge.setAttribute("aria-orientation", "vertical");
     panelEdge.setAttribute("aria-label", "Columns panel width"); panelEdge.tabIndex = 0;
     panelEdge.setAttribute("aria-valuemin", String(PANEL_MIN)); panelEdge.setAttribute("aria-valuemax", String(PANEL_MAX));
     panel.append(panelEdge, panelHead, panelBody);
@@ -1367,8 +1367,8 @@ globalThis.AtriumBOM = (() => {
       const span = cols.length + 1;
       if (!flat.length) {
         rendered = {first: 0, last: 0};
-        const tr = el("tr", null, "bom-empty"), td = el("td", rows.length ? "No lines match the search or filters." : "No components to list.");
-        td.colSpan = span; tr.append(td); tbody.replaceChildren(tr); return;
+        const tr = el("tr", null, "bom-empty"), td = el("td"), box = el("div", rows.length ? "No lines match the search or filters." : "No components to list.", "ui-empty");
+        box.dataset.centred = ""; td.colSpan = span; td.append(box); tr.append(td); tbody.replaceChildren(tr); return;
       }
       const view = gridWrap.clientHeight || 600, top = gridWrap.scrollTop, slack = Math.ceil(view / rowH);
       const first = flat.length <= RENDER_ALL ? 0 : Math.max(0, rowAt(top) - slack);
@@ -1567,7 +1567,7 @@ globalThis.AtriumBOM = (() => {
       // As wide as the visible grid (or the table, when it is narrower), pinned to the left edge.
       box.style.width = Math.max(260, Math.min(gridWrap.clientWidth, parseFloat(table.style.width) || Infinity) - 2) + "px";
       for (const h of lineHints.get(row) || []) {
-        const item = el("div", null, "bom-hint-item sev-" + h.severity); item.dataset.hint = h.id;
+        const item = el("div", null, "ui-notice bom-hint-item sev-" + h.severity); item.dataset.hint = h.id; item.dataset.tone = h.severity === "error" ? "danger" : h.severity === "warning" ? "warning" : "info";
         const text = el("div", null, "bom-hint-text"), head = el("div", null, "bom-hint-head");
         head.append(el("span", HINT_KIND[h.kind]?.() || h.kind, "bom-hint-kind"), el("strong", h.title));
         if (h.applicable && h.savings?.lines) head.append(el("span", "−" + count(h.savings.lines, "line"), "bom-hint-save"));

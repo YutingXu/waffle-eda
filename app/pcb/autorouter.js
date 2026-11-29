@@ -2141,7 +2141,11 @@ globalThis.AtriumAutorouter = (() => {
 
     // Progress, messages and report.
     const status = el("div", null, "ar-status");
-    const bar = el("progress"); bar.max = 1; bar.value = 0; bar.hidden = true;
+    const bar = el("div", null, "ui-progress ar-progress");
+    bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-label", "Autorouter progress");
+    bar.setAttribute("aria-valuemin", "0"); bar.setAttribute("aria-valuemax", "1"); bar.setAttribute("aria-valuenow", "0");
+    bar.style.setProperty("--ui-progress", "0"); bar.hidden = true;
+    const setProgress = v => { const n = Math.max(0, Math.min(1, Number(v) || 0)); bar.style.setProperty("--ui-progress", String(n)); bar.setAttribute("aria-valuenow", String(Math.round(n * 100) / 100)); };
     const phase = el("span", "Ready.");
     status.append(bar, phase);
     const log = el("div", null, "ar-log"); log.setAttribute("aria-live", "polite");
@@ -2212,14 +2216,14 @@ globalThis.AtriumAutorouter = (() => {
       const options = {project: ctx.project, layers: used, directions, scope: sc, diffPairs: pairs.checked, lockPreroutes: lock.checked,
         fanout: st.fanout && used.length > 2 ? undefined : false, teardrops: tear.checked, router};
       message("Starting " + st.name + " with engine v2.");
-      go.disabled = true; stop.disabled = false; bar.hidden = false; bar.value = 0;
+      go.disabled = true; stop.disabled = false; bar.hidden = false; setProgress(0);
       let lastPhase = "";
       try {
         job = V2().start(ctx.doc, defs, options, {onProgress: e => {
           if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
           if (e.landed) V2().preview.landed(ctx.doc, e.landed, e.layers, e.widths);
           phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
-          if (Number.isFinite(e.fraction)) bar.value = e.fraction;
+          if (Number.isFinite(e.fraction)) setProgress(e.fraction);
         }});
       } catch (e) { message(e.message, "ar-warn"); go.disabled = false; stop.disabled = true; bar.hidden = true; return; }
       job.promise.then(out => {
@@ -2276,13 +2280,13 @@ globalThis.AtriumAutorouter = (() => {
       for (const n of prep.notes) message(n, "ar-warn");
       if (!prep.conns.length && !fan?.add.length) { message("Nothing to route in this scope."); return; }
       message("Starting " + st.name + ": " + prep.conns.length + " connections on " + used.length + " layers.");
-      go.disabled = true; stop.disabled = false; bar.hidden = false; bar.value = 0;
+      go.disabled = true; stop.disabled = false; bar.hidden = false; setProgress(0);
       let lastPhase = "";
       job = run(prep.job, {onProgress: e => {
         if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
         if (e.iteration && e.fraction === 1) message("Main routing pass " + e.iteration + ": " + e.routed + "/" + e.total + " routed, " + (e.conflicts || 0) + " nets in conflict.");
         phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
-        if (Number.isFinite(e.fraction)) bar.value = e.fraction;
+        if (Number.isFinite(e.fraction)) setProgress(e.fraction);
       }});
       job.promise.then(result => {
         const out = plan(prep, result, {remove,original:doc});

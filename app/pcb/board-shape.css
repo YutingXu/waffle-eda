@@ -28,7 +28,7 @@
 .bsh-row .bsh-field {width:132px}
 .bsh-sub {font-size:var(--fs-12);font-weight:600;margin:12px 0 6px;color:var(--ink)}
 .bsh-note {font-size:var(--fs-11) !important;color:var(--muted);margin:4px 0 8px !important;line-height:1.45}
-.bsh-warn {font-size:var(--fs-12);color:var(--ink);margin:6px 0;padding:4px 8px;background:var(--soft);box-shadow:inset 3px 0 0 var(--danger)}
+.bsh-warn {margin:var(--s-6) 0}
 .bsh-summary-line {font-size:var(--fs-12);color:var(--ink);font-variant-numeric:tabular-nums;margin-top:12px}
 .bsh-corners {display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;padding:8px;border:1px dashed var(--line);border-radius:var(--r-sm)}
 .bsh-corners.is-disabled {opacity:.55}
@@ -47,8 +47,8 @@
 .bsh-table tr.is-empty td {color:var(--faint)}
 .bsh-numcell {text-align:right;font-variant-numeric:tabular-nums}
 .bsh-layer-list {display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:0 12px;max-height:180px;overflow:auto}
-.bsh-message {min-height:20px;padding:4px 18px;font-size:var(--fs-12);color:var(--ink);display:flex;align-items:center}
-.bsh-message[data-kind="error"] {background:var(--soft);border-top:1px solid var(--line);box-shadow:inset 3px 0 0 var(--danger)}
+.bsh-message {min-height:20px;padding:var(--s-4) var(--s-16);display:flex;align-items:center}
+.bsh-message:empty {display:none}
 .bsh-dialog .work-actions {margin:0;padding:10px 18px 14px;background:var(--panel-head);border-top:1px solid var(--line)}
 .bsh-dialog .work-actions button[hidden] {display:none}
 /* Inspector section (labels are flex rows there: name left, control right) */

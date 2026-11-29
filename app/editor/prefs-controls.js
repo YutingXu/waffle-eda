@@ -92,6 +92,12 @@ globalThis.AtriumPrefsControls = (() => {
 
   function enhance(container) {
     refreshKeyHelp(container);
+    for (const [sel, cls] of [
+      [".prf-group", "ui-settings-group"], [".prf-heading", "ui-settings-group-title"],
+      [".prf-row", "ui-settings-row"], [".prf-label", "ui-settings-label"],
+      [".prf-help", "ui-settings-help"], [".prf-control", "ui-settings-control"],
+      [".prf-reset", "ui-settings-reset"],
+    ]) for (const node of container.querySelectorAll(sel)) node.classList.add(cls);
     for (const input of container.querySelectorAll('.prf-control > input[type="number"]')) {
       if (doc.activeElement === input) {
         input.addEventListener("blur", () => enhance(container), {once:true});

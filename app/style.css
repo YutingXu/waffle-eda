@@ -381,7 +381,7 @@ body > .statusbar {order:2}
 @media (max-width:380px) {
   .statusbar :is(.status-grid,.status-snap,#status-problems) {padding-inline:0}
   .statusbar #grid-value {max-inline-size:6ch;overflow:hidden;text-overflow:ellipsis}
-  .statusbar #zoom-value {inline-size:var(--s-32)}
+  .statusbar #zoom-value {inline-size:calc(2 * var(--s-16))}
 }
 
 /* Properties panel */
@@ -400,7 +400,6 @@ body > .statusbar {order:2}
 #inspector dd {min-width:0;margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #inspector label:where(:not(.ui-prop-row,.ui-switch-row)) {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);min-height:calc(26px + var(--d-row));margin:1px 0;font-size:var(--fs-12);color:var(--muted)}
 #inspector :is(input:not([type="checkbox"]),select,textarea):where(:not(.ui-prop-row *)) {display:block;min-inline-size:0;inline-size:58%}
-#inspector textarea:not(.ui-field) {background:var(--field);color:var(--ink);border:1px solid var(--input-line);border-radius:var(--r-sm);padding:2px 6px;height:calc(23px + var(--d-row));font-size:var(--fs-12)}
 #inspector input[type="number"],#inspector input[data-unit] {font-variant-numeric:tabular-nums}
 #inspector input[type="checkbox"] {accent-color:var(--accent)}
 #inspector p {color:var(--muted);font-size:var(--fs-12);line-height:1.5;overflow-wrap:anywhere}

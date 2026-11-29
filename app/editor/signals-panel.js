@@ -349,7 +349,7 @@ globalThis.AtriumSignalsPanel = (() => {
   function chip(text, cls, tone) { const c = el("span", text, (tone ? "ui-badge " : "ui-chip ") + (cls || "")); if (tone) c.dataset.tone = tone; return c; }
   function rowFor(r) {
     const li = el("div", null, "sig-row sig-" + r.type); li.setAttribute("role", "treeitem");
-    if (sel && sel.type === r.type && (sel.id || sel.name) === (r.id || r.name)) li.classList.add("is-selected");
+    if (sel && sel.type === r.type && (sel.id || sel.name) === (r.id || r.name)) li.setAttribute("aria-selected", "true");
     if (r.type === "signal") {
       const open = state.open.has(r.id); li.setAttribute("aria-expanded", String(open));
       const line = el("div", null, "sig-line");
@@ -411,7 +411,7 @@ globalThis.AtriumSignalsPanel = (() => {
     const kinds = el("div", null, "sig-create-row");
     kinds.setAttribute("role", "radiogroup"); kinds.setAttribute("aria-label", "Create");
     for (const [v, text] of KINDS) {
-      const l = el("label", null, "sig-radio"), r = el("input");
+      const l = el("label", null, "ui-radio-row sig-radio"), r = el("input", null, "ui-radio");
       r.type = "radio"; r.name = "sig-create-kind"; r.value = v; r.checked = make.kind === v;
       r.onchange = () => { if (r.checked) { make.kind = v; paintCreate(); } };
       l.append(r, el("span", text)); kinds.append(l);
@@ -428,7 +428,7 @@ globalThis.AtriumSignalsPanel = (() => {
     const paintNets = () => {
       const q = lower(make.query).trim(), all = boardNets(board), shown = all.filter(n => !q || lower(n).includes(q) || make.nets.has(n)).slice(0, 400);
       list.replaceChildren(...shown.map(n => {
-        const l = el("label", null, "sig-create-net"), c = el("input");
+        const l = el("label", null, "ui-checkbox-row sig-create-net"), c = el("input", null, "ui-checkbox");
         c.type = "checkbox"; c.checked = make.nets.has(n);
         c.onchange = () => { if (c.checked) make.nets.add(n); else make.nets.delete(n); paintPreview(); };
         l.append(c, el("span", n)); return l;
@@ -502,7 +502,7 @@ globalThis.AtriumSignalsPanel = (() => {
     ui.list.replaceChildren(...(list.length ? withGroups(list.slice(0, 2000)) : [el("p", state.query ? "Nothing matches." : "No signals yet. Select two nets and choose Make differential, or accept a suggestion.", "ui-empty sig-empty")]));
   }
   function keys(e) {
-    const items = [...ui.list.querySelectorAll(".sig-row")], i = items.findIndex(x => x.classList.contains("is-selected"));
+    const items = [...ui.list.querySelectorAll(".sig-row")], i = items.findIndex(x => x.getAttribute("aria-selected") === "true");
     const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
     if (step) { e.preventDefault(); items[Math.max(0, Math.min(items.length - 1, i + step))]?.click(); }
     else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && sel?.type === "signal") { e.preventDefault(); if (e.key === "ArrowRight") state.open.add(sel.id); else state.open.delete(sel.id); paint(); }

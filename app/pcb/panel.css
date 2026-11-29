@@ -1,6 +1,5 @@
 /* Panelize dialog (app/panel-ui.js). Non-modal so the panel stays visible on the canvas. Extends .work-dialog. */
-.panel-dialog {position:fixed;inset:auto var(--s-16) var(--s-16) auto;margin:0;width:min(480px,calc(100vw - 32px));max-height:calc(100vh - 96px);overflow:auto;
-  background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:var(--elev-2);z-index:var(--z-popover)}
+.panel-dialog {position:fixed;inset:auto var(--s-16) var(--s-16) auto;margin:0;width:min(480px,calc(100vw - 32px));max-height:calc(100vh - 96px);overflow:auto;z-index:var(--z-popover)}
 .panel-dialog h2 {margin:0}
 .panel-dialog h3 {margin:var(--s-12) 0 var(--s-6);color:var(--muted);font-size:var(--fs-12);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.04em}
 .panel-head {display:flex;flex-direction:column;gap:var(--s-2)}
@@ -66,7 +65,7 @@
 .panel-segmented {margin:var(--s-4) 0 var(--s-8)}
 
 /* Picked cell (dialog and Properties panel). */
-.panel-cell-editor {margin:var(--s-8) 0;padding:var(--s-8);border:1px solid var(--accent);border-radius:var(--r-md);background:var(--tint-accent)}
+.panel-cell-editor {margin:var(--s-8) 0;padding:var(--s-8) 0 0;border-top:1px solid var(--line)}
 .panel-cell-title {margin:0 0 var(--s-4);font-weight:var(--fw-semibold)}
 
 /* Panel check. */

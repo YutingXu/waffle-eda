@@ -511,10 +511,10 @@ globalThis.AtriumVariants = (() => {
     tools.append(ops, AtriumUI.searchField(search), cmpBox);
 
     const panel = el("div", null, "variants-panel"); panel.hidden = true;
-    const table = el("table", null, "variants-grid"), thead = el("thead"), tbody = el("tbody");
+    const table = el("table", null, "ui-table variants-grid"), thead = el("thead"), tbody = el("tbody");
     table.append(thead, tbody); table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Parts by variant"); table.setAttribute("aria-multiselectable", "true");
     const wrap = el("div", null, "variants-grid-wrap"); wrap.tabIndex = 0; wrap.append(table);
-    const empty = el("div", null, "variants-empty");
+    const empty = el("div", null, "ui-empty variants-empty");
 
     // Bulk actions on the selected cells.
     const selInfo = el("span", null, "variants-selection");
@@ -691,7 +691,7 @@ globalThis.AtriumVariants = (() => {
           td.append(el("span", mixed ? "Mixed" : s.text, "label"));
           if (r?.overridden && ci > 0) {
             const e = entryOf(model.variants[ci - 1], row.keys[0]);
-            if (e?.params && Object.keys(e.params).length) td.append(el("span", "P", "badge"));
+            if (e?.params && Object.keys(e.params).length) { const b = el("span", "P", "ui-badge badge"); b.dataset.tone = "accent"; td.append(b); }
             const tip = [];
             if (r.alternate) { const ad = (p.library || []).find(x => x.id === r.def); tip.push("Alternate: " + (ad ? ad.name : r.def) + " · " + r.value); }
             if (e?.params) tip.push("Parameters: " + formatParams(e.params).replace(/\n/g, "; "));

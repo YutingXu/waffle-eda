@@ -64,8 +64,8 @@
 .eco-detail[hidden] {display:none;}
 .eco-detail strong {font-family:var(--mono);}
 .eco-why {margin:4px 0 0;color:var(--muted);line-height:var(--lh);}
-.eco-warn,.eco-report {margin:8px 18px 0;padding:var(--s-8) var(--s-12);border-radius:var(--r-md);font-size:var(--fs-12);max-height:24vh;overflow:auto;}
-.eco-warn {background:var(--tint-warning);}
+.eco-warn {margin:var(--s-8) var(--s-16) 0;max-height:24vh;overflow:auto;flex-direction:column;align-items:stretch}
+.eco-report {margin:var(--s-8) var(--s-16) 0;padding:var(--s-8) var(--s-12);font-size:var(--fs-12);max-height:24vh;overflow:auto}
 .eco-report {background:var(--tint-success);}
 .eco-warn[hidden],.eco-report[hidden],.eco-diff[hidden],.eco-notes[hidden] {display:none;}
 .eco-warn h3,.eco-report h3 {margin:0 0 4px;font-size:var(--fs-12);font-weight:var(--fw-semibold);}

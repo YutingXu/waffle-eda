@@ -93,7 +93,7 @@ globalThis.AtriumThemeEditor = (() => {
   // One row: a colour well, its hex, a reset and (for text tokens) the worst contrast it has.
   function row(label, key, get, set, def, sub) {
     const r = el("div", "the-row"); r.dataset.search = (label + " " + key + " " + (sub || "")).toLowerCase(); r.dataset.key = key;
-    const well = el("input"); well.type = "color"; well.setAttribute("aria-label", label);
+    const well = el("input", "ui-color-well"); well.type = "color"; well.setAttribute("aria-label", label);
     const text = el("input", "the-hex ui-field"); text.type = "text"; text.maxLength = 9; text.spellcheck = false; text.setAttribute("aria-label", label + " " + t("themes.hex"));
     const reset = button("", () => { set(null); changed(); }, "the-reset", t("Use the base theme's colour")); reset.setAttribute("aria-label", t("themes.reset_what", {what: label}));
     const badge = el("span", "the-badge");

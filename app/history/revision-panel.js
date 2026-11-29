@@ -157,7 +157,7 @@ globalThis.AtriumRevisionPanel = (() => {
       detail.append(head);
       const graphic=globalThis.AtriumRevisionGeometry?.preview(result,row);
       if(graphic)detail.append(graphic);
-      const table=el("table",null,"rev-values"),thead=el("thead"),tr=el("tr");
+      const table=el("table",null,"ui-table rev-values"),thead=el("thead"),tr=el("tr");
       for(const label of ["Field","Before","After"]){const cell=el("th",label);cell.scope="col";tr.append(cell);}
       thead.append(tr);
       const tbody=el("tbody");table.append(thead,tbody);detail.append(table);

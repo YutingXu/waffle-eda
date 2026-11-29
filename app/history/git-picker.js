@@ -539,7 +539,7 @@ globalThis.AtriumGitPicker = (() => {
         }
         if (start) { list.append(nodes); return; }
         if (!shown.length) nodes.append(el("p", git ? (searching ? "No commits match." : fileOnly ? "No commits changed this file." : "No commits yet.")
-          : "Git history appears here for a project saved in a Git repository (desktop app). You can still compare the working design with saved project ZIPs.", "gp-empty"));
+          : "Git history appears here for a project saved in a Git repository (desktop app). You can still compare the working design with saved project ZIPs.", "ui-empty gp-empty"));
         list.replaceChildren(nodes);
         focusRow(entries.indexOf(keep), true);
       }

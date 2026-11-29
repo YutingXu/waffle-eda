@@ -11,6 +11,9 @@
   --prf-help-pad:10px;
   --prf-section-gap:32px;
   --prf-stepper-width:max(132px,calc(132px * var(--fs-scale)));
+  --ui-settings-control-width:var(--prf-control-width);
+  --ui-settings-gap:var(--prf-section-gap);
+  --ui-settings-title-size:var(--fs-16);
   box-sizing:border-box;
   container-type:inline-size;
   inline-size:min(var(--prf-window-width),var(--dialog-avail-w));
@@ -83,16 +86,13 @@
   margin:0 0 var(--s-8);padding:0;font:600 var(--fs-16)/22px var(--font-ui);
 }
 .prf-row {
-  position:relative;display:grid;grid-template-columns:minmax(0,1fr) var(--prf-control-width);
-  align-items:center;align-content:center;min-block-size:var(--prf-row-height);
-  gap:var(--s-4) var(--s-12);font:var(--fs-13)/var(--prf-caption-line) var(--font-ui);
+  min-block-size:var(--prf-row-height);padding-block:0;
 }
 .prf-row:not(.prf-link):has(> .prf-help) {
   min-block-size:var(--prf-help-row-height);padding-block:var(--prf-help-pad);
 }
 .prf-row.prf-link {padding-block:var(--s-8)}
-/* One hairline above every row, including the first under its heading. */
-.prf-dialog .prf-row:not([hidden])::before,
+/* One hairline above every Appearance row; .ui-settings-row already draws the hairline on .prf-row. */
 .prf-appearance .thp-card > :is(.thp-field,.thp-check,.thp-swatches)::before,.prf-appearance .thp-follow > .thp-field::before {
   content:"";position:absolute;inset-block-start:0;inset-inline:0;block-size:1px;background:var(--line);pointer-events:none;
 }
@@ -100,9 +100,9 @@
 .prf-link:has(> .prf-button:only-of-type) {grid-template-columns:minmax(0,1fr) minmax(0,min(240px,55%))}
 .prf-link > .prf-button:only-of-type {grid-area:1 / 2;justify-self:end;max-inline-size:100%;white-space:normal}
 .prf-link:has(> .prf-button:only-of-type) > .prf-help {grid-area:1 / 1}
-.prf-label {grid-area:1 / 1}
-/* Every trailing control is centred on its whole row, beside the caption and its help lines. */
-.prf-control {grid-area:1 / 2;display:flex;align-items:center;align-self:center;justify-content:flex-end;gap:6px;min-width:0}
+.prf-control {grid-column:2}
+.prf-row:has(> .prf-reset:not([hidden])) {grid-template-columns:minmax(0,1fr) var(--prf-control-width)}
+.prf-row:has(> .prf-reset:not([hidden])).prf-check {grid-template-columns:minmax(0,1fr)}
 .prf-row:has(> .prf-help) > .prf-control {grid-row:1 / span 2}
 .prf-row:has(> .prf-help ~ .prf-help) > .prf-control {grid-row:1 / span 3}
 /* Values share the caption's system type and line box, including at larger UI sizes. */
@@ -162,10 +162,6 @@
 .prf-dialog .prf-check > label.ui-switch-row > span {display:block}
 .prf-dialog .prf-check > label.ui-switch-row::before {content:"";position:absolute;inset:0}
 
-.prf-row[data-modified]::after {
-  content:"";position:absolute;inset-inline-start:-12px;inset-block-start:calc(50% - 3px);
-  inline-size:6px;block-size:6px;border-radius:var(--r-pill);background:var(--accent);pointer-events:none;
-}
 .prf-row[data-modified] :is(.prf-label, label > span) {padding-inline-end:52px}
 .work-dialog .prf-reset {
   position:absolute;inset-inline-end:calc(var(--prf-control-width) + 12px);inset-block-start:50%;transform:translateY(-50%);
@@ -183,7 +179,7 @@
   .prf-page {padding-inline:18px}
 }
 @container (max-width:620px) {
-  :is(.prf-row,.prf-appearance .thp-field) {grid-template-columns:minmax(0,1fr)}
+  :is(.prf-row,.prf-row:has(> .prf-reset:not([hidden])),.prf-appearance .thp-field) {grid-template-columns:minmax(0,1fr)}
   :is(.prf-row:has(> .prf-help),.prf-row:has(> .prf-help ~ .prf-help)) > .prf-control {grid-row:auto}
   .prf-appearance .thp-field > :not(.thp-label,.thp-hint) {grid-area:3 / 1}
   .prf-control {grid-area:3 / 1}

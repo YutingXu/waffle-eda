@@ -2696,8 +2696,8 @@ globalThis.AtriumRules = (() => {
         const twisty=el("span",opts.expandable?(collapsed.has(key)?"▸":"▾"):"","rules-twisty");twisty.setAttribute("aria-hidden","true");
         if(opts.expandable){row.setAttribute("aria-expanded",String(!collapsed.has(key)));twisty.onclick=e=>{e.stopPropagation();toggle(key);};}
         row.append(twisty,el("span",label,"rules-node-label"));
-        if(opts.warn){const w=el("span","!","rules-node-warn");w.title=opts.warn;w.setAttribute("aria-label","Warning: "+opts.warn);row.append(w);}
-        if(opts.count!=null)row.append(el("span",String(opts.count),"rules-count"));
+        if(opts.warn){const w=el("span","!","ui-count rules-node-warn");w.dataset.tone="warning";w.title=opts.warn;w.setAttribute("aria-label","Warning: "+opts.warn);row.append(w);}
+        if(opts.count!=null)row.append(el("span",String(opts.count),"ui-count rules-count"));
         row._sel=s;row.onclick=()=>select(s,true);tree.append(row);
       };
       if(subject)add("Rules for This…",{kind:"for"},1);
@@ -2758,7 +2758,7 @@ globalThis.AtriumRules = (() => {
       sourcesView();
     }
     function ruleTable(rules,{type,order}={}){
-      const table=el("table",null,"rules-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
+      const table=el("table",null,"ui-table rules-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
       for(const h of ["Name","Priority","Enabled",...(type?["Type"]:[]),"Scope","Attributes",...(order?["Order"]:[])])hr.append(el("th",h));
       thead.append(hr);table.append(thead,tbody);
       for(const r of rules.slice().sort((a,b)=>ORDER.indexOf(a.type)-ORDER.indexOf(b.type)||a.priority-b.priority)){
@@ -2801,7 +2801,7 @@ globalThis.AtriumRules = (() => {
     }
     function newerView(){
       pane.append(el("h3","From a Newer Version"),el("p","A newer Waffle wrote these rules. This version doesn't check them and can't edit them; they are kept unchanged when you save.","rules-help"));
-      const table=el("table",null,"rules-table"),hr=el("tr"),tbody=el("tbody"),head=el("thead");
+      const table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody"),head=el("thead");
       for(const h of ["Name","Type","Enabled","Priority"])hr.append(el("th",h));head.append(hr);table.append(head,tbody);
       for(const r of newer){const tr=el("tr",null,"is-muted");for(const v of [r.name,r.type,r.enabled===false?"No":"Yes",r.priority])tr.append(el("td",v==null?"":String(v)));tbody.append(tr);}
       const wrap=el("div",null,"rules-table-wrap");wrap.append(table);pane.append(wrap);
@@ -2853,7 +2853,7 @@ globalThis.AtriumRules = (() => {
         field("Priority",el("span",r.priority+" of "+count,"rules-value")),...v3Fields(r));
       pane.append(form);
       const scopes=t.two?[scopeEditor(r,"scope","Where the first object matches"),scopeEditor(r,"scope2","Where the second object matches")]:[scopeEditor(r,"scope","Where the object matches")];
-      const warn=el("p",null,"rules-scope-warning");warn.setAttribute("role","status");warn.setAttribute("aria-live","polite");
+      const warn=el("p",null,"ui-notice rules-scope-warning");warn.dataset.tone="warning";warn.setAttribute("role","status");warn.setAttribute("aria-live","polite");
       let soon=0;
       const refresh=()=>{const w=coverage().get(r.id);warn.hidden=!w;warn.textContent=w?emptyText(r,w):"";
         const node=[...tree.children].find(n=>n.dataset.key===keyOf({kind:"rule",id:r.id}));if(node&&!!node.querySelector(".rules-node-warn")!==!!w)paintTree();};
@@ -3033,7 +3033,7 @@ globalThis.AtriumRules = (() => {
     // Polygon Connect Style rows for through-hole pads, SMD pads and vias. An
     // empty cell inherits the rule value.
     function connectTable(r,f){
-      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"rules-table rules-layer-table"),hr=el("tr"),tbody=el("tbody");
+      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table rules-layer-table"),hr=el("tr"),tbody=el("tbody");
       const fields=CONNECT_KEYS.map(k=>TYPES.polygonConnect.fields.find(x=>x.key===k));
       for(const h of ["Object",...fields.map(x=>x.label)])hr.append(el("th",h));
       const thead=el("thead");thead.append(hr);table.append(thead,tbody);
@@ -3102,7 +3102,7 @@ globalThis.AtriumRules = (() => {
       paint();fs.append(list);return fs;
     }
     function layerTable(r,f){
-      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"rules-table rules-layer-table"),hr=el("tr"),tbody=el("tbody");
+      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table rules-layer-table"),hr=el("tr"),tbody=el("tbody");
       const keys=f.keys,labels=keys.map(k=>TYPES[r.type].fields.find(x=>x.key===layerValueKey(r.type,k)));
       for(const h of ["Layer",...labels.map(x=>x.label)])hr.append(el("th",h));
       const thead=el("thead");thead.append(hr);table.append(thead,tbody);
@@ -3211,7 +3211,7 @@ globalThis.AtriumRules = (() => {
         }),button("Cancel",()=>{candidates=null;paintPane();}));
         box.append(row);pane.append(box);
       }
-      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"rules-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
+      const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"ui-table rules-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
       for(const h of ["Name","Positive net","Negative net","Classes",""])hr.append(el("th",h));thead.append(hr);table.append(thead,tbody);
       const classOf=name=>Object.entries(working.diffPairClasses||{}).filter(([,m])=>m.includes(name)).map(([k])=>k).join(", ");
       for(const p of pairs){
@@ -3390,7 +3390,7 @@ globalThis.AtriumRules = (() => {
     function forView(){
       pane.append(el("h3","Rules for This…"),el("p","The rules that apply to "+subjectText()+", by rule type in priority order. The first of each type applies; the others are shadowed.","rules-help"));
       const R2=compile(working,{doc,project,explicit:true}),o={net:subject.net||"",component:subject.component,layer:subject.layer,span:subject.layer?sideSpan(subject.layer):undefined,pair:R2.pairOfNet.get(subject.net)?.name};
-      const table=el("table",null,"rules-table"),hr=el("tr"),tbody=el("tbody"),thead=el("thead");
+      const table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody"),thead=el("thead");
       for(const h of ["Type","Rule","Scope","Status"])hr.append(el("th",h));thead.append(hr);table.append(thead,tbody);
       let n=0;
       for(const type of ORDER){
@@ -3406,10 +3406,10 @@ globalThis.AtriumRules = (() => {
       pane.append(button("Open the Signals panel",()=>act("signals-panel")));
       const S=globalThis.AtriumSignals;if(!S)return;
       let M=null;try{M=S.model(project,doc);}catch(e){pane.append(el("p",e.message,"rules-help"));return;}
-      const table=el("table",null,"rules-table"),hr=el("tr"),tbody=el("tbody"),thead=el("thead");
+      const table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody"),thead=el("thead");
       for(const h of ["Signal","Kind","Tags","Nets"])hr.append(el("th",h));thead.append(hr);table.append(thead,tbody);
       for(const s of M.signals.slice(0,500)){const tr=el("tr");for(const v of [s.name,s.kind,s.tags.join(", "),[...M.netsOfSignal(s.name)].join(", ")])tr.append(el("td",v));tbody.append(tr);}
-      const L=M.legacy(),tags=el("table",null,"rules-table"),th=el("tr"),tb=el("tbody"),tt=el("thead");
+      const L=M.legacy(),tags=el("table",null,"ui-table rules-table"),th=el("tr"),tb=el("tbody"),tt=el("thead");
       for(const h of ["Net class (tag)","Nets"])th.append(el("th",h));tt.append(th);tags.append(tt,tb);
       for(const [c,nets] of Object.entries(L.netClasses)){const tr=el("tr");tr.append(el("td",c),el("td",nets.join(", ")));tb.append(tr);}
       const w1=el("div",null,"rules-table-wrap"),w2=el("div",null,"rules-table-wrap");w1.append(table);w2.append(tags);
@@ -3419,7 +3419,7 @@ globalThis.AtriumRules = (() => {
     function schematicView(){
       pane.append(el("h3","Schematic"),el("p","Electrical rule checks as rules. Each check's severity applies to the whole schematic; a check can also be scoped (for example off for InComponentClass('TestPoints')). Off turns the check off.","rules-help"));
       const levels=E.fromStored(P.erc(project,{format:"atrium-rules",version:3,units:"mm",list:ercWork})).checks;
-      const table=el("table",null,"rules-table"),hr=el("tr"),tbody=el("tbody"),thead=el("thead");
+      const table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody"),thead=el("thead");
       for(const h of ["Group","Check","Severity","Scoped rules"])hr.append(el("th",h));thead.append(hr);table.append(thead,tbody);
       for(const c of E.CHECKS.filter(c=>!c.authored)){
         const type=P.ercType(c.id),sev=el("select");sev.setAttribute("aria-label",c.name+" severity");

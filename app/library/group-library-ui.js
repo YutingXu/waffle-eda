@@ -286,9 +286,9 @@ globalThis.AtriumGroupLibraryUI = (() => {
       if (review.conflict) {
         const picks = el("fieldset"); picks.append(el("legend", naming ? t("group.naming.choose") : "Component to keep in the merge"));
         for (const [k, r] of [["ours", review.ours], ["theirs", rev]]) {
-          const input = el("input"); input.type = "radio"; input.name = "group-merge";
+          const input = el("input", null, "ui-radio"); input.type = "radio"; input.name = "group-merge";
           input.onchange = () => { if (input.checked) { choice = k; updateApproval(); } };
-          const item = el("label", null, "fw-check"); item.append(input, el("span", label(r) + " · " + r.note)); picks.append(item);
+          const item = el("label", null, "ui-radio-row fw-check"); item.append(input, el("span", label(r) + " · " + r.note)); picks.append(item);
         }
         body.append(picks);
       }

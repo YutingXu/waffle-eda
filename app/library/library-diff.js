@@ -205,7 +205,7 @@ globalThis.AtriumLibraryDiff = (() => {
     for (const x of c.fields) rows.push([x.key, (x.before || "—") + " → " + (x.after || "—")]);
     for (const x of c.params) rows.push([x.key + (x.sourcing ? " (sourcing)" : ""), (x.before || "—") + " → " + (x.after || "—"), x.sourcing]);
     if (rows.length) {
-      const t = el("table", null, "se-table ld-table");
+      const t = el("table", null, "ui-table se-table ld-table");
       for (const [k, v, hot] of rows.slice(0, 200)) { const tr = el("tr"); if (hot) tr.className = "ld-hot"; tr.append(el("th", k), el("td", v)); t.append(tr); }
       sec.append(t);
     }

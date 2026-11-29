@@ -704,7 +704,7 @@ globalThis.AtriumFootprintWizard = (() => {
     famList.id = listId; famList.setAttribute("role", "listbox"); famList.setAttribute("aria-label", "Package families"); famList.hidden = true;
     famIn.type = "search"; famIn.placeholder = "Search: SOIC, QFN, TO-220, 0603…"; famIn.spellcheck = false; famIn.autocomplete = "off";
     for (const [k, v] of [["role", "combobox"], ["aria-label", "Package family"], ["aria-controls", listId], ["aria-expanded", "false"], ["aria-autocomplete", "list"]]) famIn.setAttribute(k, v);
-    famBox.append(famIn, famList);
+    famBox.append(AtriumUI.searchField(famIn), famList);
     const GROUPS = [["SMD", "Surface mount"], ["THT", "Through-hole"], ["Mechanical", "Mechanical"]];
     const squash = t => String(t).toLowerCase().replace(/[\s×_\-–/().,]+/g, "");
     let options = [], active = -1, typed = false;
@@ -729,7 +729,7 @@ globalThis.AtriumFootprintWizard = (() => {
           famList.append(o); options.push({...r, node: o});
         }
       }
-      if (!options.length) famList.append(el("div", "No package matches.", "fw-empty"));
+      if (!options.length) famList.append(el("div", "No package matches.", "ui-empty fw-empty"));
       setActive(words.length ? 0 : Math.max(0, options.findIndex(o => o.f.id === spec.family && !o.preset)));
     }
     function setActive(i) {

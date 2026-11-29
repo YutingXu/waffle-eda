@@ -58,7 +58,7 @@
 .variants-grid td.cell.inherit.fit .label,.variants-grid td.cell.base.fit .label {color:var(--muted)}
 .variants-grid td.cell.nf {background:var(--vr-nf-bg);color:var(--vr-nf);font-weight:600}
 .variants-grid td.cell.alt {background:var(--vr-alt-bg);color:var(--vr-alt);font-weight:600}
-.variants-grid td.cell .badge {display:inline-block;margin-left:6px;padding:0 4px;border-radius:var(--r-sm);border:1px solid currentColor;font-size:var(--fs-10);font-weight:700;color:var(--vr-alt)}
+.variants-grid td.cell .badge {margin-left:var(--s-6)}
 .variants-grid td.cell.is-selected {box-shadow:inset 0 0 0 999px color-mix(in srgb,var(--selection) 70%,transparent);color:var(--selection-ink)}
 .variants-grid td.cell.is-cursor {outline:2px solid var(--focus);outline-offset:-2px}
 .variants-grid th.var.add button {font-weight:500}

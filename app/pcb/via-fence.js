@@ -1189,7 +1189,7 @@ globalThis.AtriumViaFence = (() => {
       const st = status(doc, defs, {project:ctx.project});
       list.replaceChildren();
       if (!st.length) return;
-      const t = el("table", {class:"vf-table"}), tb = el("tbody");
+      const t = el("table", {class:"ui-table vf-table"}), tb = el("tbody");
       t.append(el("thead", {}, el("tr", {}, el("th", {text:"Fence"}), el("th", {text:"Net"}), el("th", {text:"Vias"}), el("th", {text:""}))), tb);
       for (const f of st) tb.append(el("tr", {"data-stale":String(f.stale)}, el("td", {text:f.name}), el("td", {text:f.net || ""}), el("td", {text:String(f.vias)}),
         el("td", {}, f.stale ? el("span", {class:"ui-badge vf-badge", "data-tone":"warning", text:"stale"}) : null,

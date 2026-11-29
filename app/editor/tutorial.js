@@ -494,7 +494,7 @@ globalThis.AtriumTutorial = (() => {
 
   let ui = null;
   function mount(host, c) {
-    const d = doc(), pane = d.getElementById("properties"), card = el("section", "tut-card");
+    const d = doc(), pane = d.getElementById("properties"), card = el("section", "ui-popover tut-card");
     card.setAttribute("role", "region"); card.setAttribute("aria-labelledby", "tut-title"); card.tabIndex = -1;
     const live = el("div", "visually-hidden"); live.setAttribute("role", "status"); live.setAttribute("aria-live", "polite"); live.setAttribute("aria-atomic", "true");
     const body = el("div", "tut-body");
@@ -598,21 +598,22 @@ globalThis.AtriumTutorial = (() => {
   function trackPicker(parent) {
     const {c} = ui, g = el("fieldset", "tut-tracks"); g.append(el("legend", null, t("intro.track")));
     for (const tr of TRACKS) {
-      const l = el("label", "tut-track"), r = el("input"); r.type = "radio"; r.name = "tut-track"; r.value = tr; r.checked = c.track === tr;
+      const l = el("label", "ui-radio-row tut-track"), r = el("input", "ui-radio"); r.type = "radio"; r.name = "tut-track"; r.value = tr; r.checked = c.track === tr;
       r.onchange = () => { c.setTrack(tr); render(true); doc().querySelector('.tut-card input[value="' + tr + '"]')?.focus(); };
       l.append(r, el("span", null, t("track." + tr))); g.append(l);
     }
     parent.append(g);
-    if (c.track !== "standard") parent.append(el("p", "tut-note", t("track." + c.track + ".lead")));
+    if (c.track !== "standard") { const n = el("p", "ui-notice tut-note", t("track." + c.track + ".lead")); n.dataset.tone = "info"; parent.append(n); }
     if (c.track === "kicad" || c.track === "altium") {
       const want = c.track === "kicad" ? "kicad" : "altium", K = KM();
       if (K?.preset && K.preset() !== want) { const b = btn(t("track." + c.track + ".keys"), () => { try { K.setPreset(want); } catch (e) { ui.host.info?.(e.message); } render(true); }, "tut-link"); b.dataset.tut = "keys"; parent.append(b); }
-      else if (want === "kicad" && K?.preset) parent.append(el("p", "tut-note", t("track.kicad.keysOn")));
+      else if (want === "kicad" && K?.preset) { const n = el("p", "ui-notice tut-note", t("track.kicad.keysOn")); n.dataset.tone = "info"; parent.append(n); }
     }
   }
   function renderIntro(body) {
     const {c} = ui, saved = progress();
-    body.append(el("p", "tut-text", t("intro.lead")), el("p", "tut-note", t("intro.sandbox")));
+    const sb = el("p", "ui-notice tut-note", t("intro.sandbox")); sb.dataset.tone = "info";
+    body.append(el("p", "tut-text", t("intro.lead")), sb);
     trackPicker(body);
     const row = el("div", "tut-actions");
     let starting = false;
@@ -631,9 +632,9 @@ globalThis.AtriumTutorial = (() => {
   }
   function renderStep(body, s, kind) {
     const {c, host} = ui, n = c.index + 1, total = STEPS.length;
-    const meter = el("div", "tut-meter"); meter.setAttribute("role", "progressbar"); meter.setAttribute("aria-label", t("card.progress"));
+    const meter = el("div", "ui-progress tut-meter"); meter.setAttribute("role", "progressbar"); meter.setAttribute("aria-label", t("card.progress"));
     meter.setAttribute("aria-valuemin", "0"); meter.setAttribute("aria-valuemax", String(total)); meter.setAttribute("aria-valuenow", String(c.index));
-    const bar = el("span", "tut-meter-bar"); bar.style.inlineSize = (100 * c.index / total).toFixed(1) + "%"; meter.append(bar);
+    meter.style.setProperty("--ui-progress", (c.index / total).toFixed(4));
     body.append(el("p", "tut-count", t("card.step", {n, total})), meter, el("h3", "tut-title", t("step." + s.id + ".title")));
     if (ui.collapsed) { light(targets(s, host)); return; }
     const message = (part, cls) => {
@@ -652,12 +653,12 @@ globalThis.AtriumTutorial = (() => {
     how.append(el("span", null, t("card.how") + " "), go);
     if (keys) how.append(el("span", null, " " + t("card.or") + " "), AtriumShortcut.render(keys));
     body.append(how);
-    if (c.track !== "standard") body.append(message(c.track, "tut-note"));
+    if (c.track !== "standard") { const n = message(c.track, "ui-notice tut-note"); n.dataset.tone = "info"; body.append(n); }
     if (s.kind && s.kind !== kind) {
       const sw = el("p", "tut-wait"); sw.append(el("span", null, t("card.switch", {kind: t("card." + s.kind)}) + " "));
       const b = btn(t("card.switchTo", {kind: t("card." + s.kind)}), () => c.view(s.kind === "pcb" ? c.ids.pcb : c.ids.sch), "tut-link"); b.dataset.tut = "switch"; sw.append(b); body.append(sw);
     } else body.append(el("p", "tut-wait", c.waitText()));
-    if (c.error) { const e = el("p", "tut-error", c.error); e.setAttribute("role", "alert"); body.append(e); }
+    if (c.error) { const e = el("p", "ui-notice tut-error", c.error); e.dataset.tone = "danger"; e.setAttribute("role", "alert"); body.append(e); }
     const row = el("div", "tut-actions");
     const restart = btn(t("card.restart"), () => c.restart().then(() => render(true)), "tut-quiet"); restart.dataset.tut = "restart";
     const skip = btn(c.busy ? t("card.skipping") : t("card.skip"), () => c.skip(), "tut-primary"); skip.disabled = c.busy; skip.dataset.tut = "skip";
@@ -667,10 +668,11 @@ globalThis.AtriumTutorial = (() => {
   function renderFinish(body) {
     const {c} = ui;
     light([]);
-    const meter = el("div", "tut-meter"); meter.setAttribute("role", "progressbar"); meter.setAttribute("aria-label", t("card.progress"));
+    const meter = el("div", "ui-progress tut-meter"); meter.setAttribute("role", "progressbar"); meter.setAttribute("aria-label", t("card.progress"));
     meter.setAttribute("aria-valuemin", "0"); meter.setAttribute("aria-valuemax", String(STEPS.length)); meter.setAttribute("aria-valuenow", String(STEPS.length));
-    meter.append(el("span", "tut-meter-bar"));
-    body.append(meter, el("h3", "tut-title", t("finish.title")), el("p", "tut-text", t("finish.body")), el("p", "tut-note", t("finish.next")));
+    meter.style.setProperty("--ui-progress", "1");
+    const fn = el("p", "ui-notice tut-note", t("finish.next")); fn.dataset.tone = "info";
+    body.append(meter, el("h3", "tut-title", t("finish.title")), el("p", "tut-text", t("finish.body")), fn);
     const row = el("div", "tut-actions");
     const r = btn(t("card.restart"), () => c.restart().then(() => render(true)), "tut-quiet"); r.dataset.tut = "restart"; row.append(r);
     if (c.returnTo) { const b = btn(t("finish.back", {name: c.returnTo.project.name}), async () => { if (await c.goBack()) { c.close(); } }, "tut-primary"); b.dataset.tut = "back"; row.append(b); }

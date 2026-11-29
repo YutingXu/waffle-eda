@@ -1,13 +1,11 @@
 .review-notes-panel {
-  position:absolute; z-index:8; inset-inline-end:8px; top:8px; width:min(18rem,calc(100% - 16px));
-  max-height:calc(100% - 16px); display:flex; flex-direction:column; overflow:hidden;
-  border:1px solid var(--line); border-radius:var(--r-md); color:var(--ink); background:var(--panel);
-  box-shadow:var(--elev-2); font-size:var(--fs-12);
+  position:absolute; z-index:8; inset-inline-end:var(--s-8); top:var(--s-8); width:min(18rem,calc(100% - 16px));
+  max-height:calc(100% - 16px); overflow:hidden;
+  border:1px solid var(--line); border-radius:var(--r-lg);
+  box-shadow:var(--elev-2);
 }
 .review-notes-panel[hidden] { display:none }
-.review-notes-panel header {display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--line)}
-.review-notes-panel h2 {margin:0;font:600 var(--fs-13)/1.3 var(--font-ui,system-ui)}
-.rn-controls {overflow:auto;overscroll-behavior:contain;padding:2px 10px 8px}
+.rn-controls {padding:var(--s-4) var(--s-12) var(--s-8)}
 .rn-controls fieldset {min-width:0;border:0;margin:0;padding:8px 0;display:grid;gap:6px}
 .rn-controls fieldset+fieldset {border-top:1px solid var(--line)}
 .rn-controls legend {padding:6px 0 0;font-weight:600}

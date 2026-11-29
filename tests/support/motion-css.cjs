@@ -154,7 +154,7 @@ const transitionProperties = new Set([...frameProperties, "none", "color", "back
 const loaders = new Set([":is(.ui-spinner)", ":is(.ui-progress)[data-indeterminate]::before"]);
 // The library's checkbox tick and radio dot grow in with background-size (docs/motion.md › Which properties):
 // WebKit paints no pseudo-element on an input, so there is no layer to scale. Only this ui/controls.css rule.
-const inputGlyphs = new Set([":where(.ui-checkbox,:is(.work-dialog,.lib-dialog,.lib-editor-surface) input[type=checkbox]:not([data-checkbox-cells] input),.ui-radio)"]);
+const inputGlyphs = new Set([":where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio)"]);
 const looping = value => split(value, ",").some(item => split(item, " ").some(word => /^infinite$/i.test(word) || /^(?:\d+\.?\d*|\.\d+)$/.test(word) && Number(word) > 1));
 const timingKeywords = /^(?:ease(?:-in|-out|-in-out)?|linear|step-start|step-end|normal|allow-discrete|inherit|initial|unset|revert|revert-layer)$/i;
 

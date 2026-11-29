@@ -1,8 +1,6 @@
 /* Your First Board tutorial (tutorial.js): the coach card docked at the top of Properties, and
    the highlight on the control a step uses. Design tokens only (docs/design-system.md). */
-.tut-card {flex:none;margin:var(--s-8);padding:var(--s-8) var(--s-12) var(--s-12);border:1px solid var(--primary-line);border-left:3px solid var(--accent);
-  border-radius:var(--r-md);background:var(--surface);color:var(--text);font-size:var(--fs-12);line-height:var(--lh);box-shadow:var(--elev-1);
-  max-height:55vh;overflow:auto}
+.tut-card {flex:none;margin:var(--s-8);padding:var(--s-8) var(--s-12) var(--s-12);font-size:var(--fs-12);line-height:var(--lh);max-height:55vh;overflow:auto}
 .tut-card[hidden] {display:none}
 .tut-card:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-1px}
 .tut-head {display:flex;align-items:center;gap:var(--s-8);margin-bottom:var(--s-4)}
@@ -14,14 +12,13 @@
 .tut-close {font-size:0}
 .tut-close::before {content:"";width:12px;height:12px;background:currentColor;-webkit-mask:var(--icon-close) center/contain no-repeat;mask:var(--icon-close) center/contain no-repeat}
 .tut-count {margin:0;color:var(--muted);font-size:var(--fs-11)}
-.tut-meter {height:4px;margin:var(--s-4) 0 var(--s-8);border-radius:var(--r-pill);background:var(--raised);overflow:hidden}
-.tut-meter-bar {display:block;width:100%;height:100%;background:var(--accent)}
+.tut-meter {margin:var(--s-4) 0 var(--s-8)}
 .tut-title {margin:0 0 var(--s-4);font-size:var(--fs-14);font-weight:var(--fw-semibold)}
 .tut-text {margin:0 0 var(--s-8);line-height:var(--lh-loose)}
 .tut-how {margin:0 0 var(--s-8);display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-2)}
-.tut-note {margin:0 0 var(--s-8);padding:var(--s-4) var(--s-8);border-radius:var(--r-sm);background:var(--tint-info);color:var(--text);line-height:var(--lh-loose)}
+.tut-note {margin:0 0 var(--s-8)}
 .tut-wait {margin:0 0 var(--s-8);color:var(--muted)}
-.tut-error {margin:0 0 var(--s-8);padding:var(--s-4) var(--s-8);border-radius:var(--r-sm);background:var(--tint-danger);color:var(--text)}
+.tut-error {margin:0 0 var(--s-8)}
 .tut-link {padding:0;border:0;background:none;color:var(--accent-text);font:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer;height:auto}
 .tut-link:hover {text-decoration-thickness:2px}
 .tut-path {font-weight:var(--fw-medium);text-align:left}

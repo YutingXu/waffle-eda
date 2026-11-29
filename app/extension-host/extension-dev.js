@@ -115,7 +115,7 @@ globalThis.AtriumExtensionDev = (() => {
     if (!doc) return Promise.resolve(value);
     return new Promise(resolve => {
       const d = el("dialog", null, "ext-dev-dialog"), form = el("form"), input = el("input", null, "ui-field"), err = el("p", null, "ext-dev-error");
-      const heading = el("h2", title), help = note ? el("p", note, "ext-dev-note") : null;
+      const heading = el("h2", title), help = note ? el("p", note, "ui-notice ext-dev-note") : null; if (help) help.dataset.tone = "warning";
       input.value = value; input.spellcheck = false; input.setAttribute("aria-label", label);
       const l = el("label", null, "ext-dev-field"); l.append(el("span", label), input);
       const actions = el("div");

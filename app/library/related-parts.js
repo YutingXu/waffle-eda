@@ -125,7 +125,7 @@ globalThis.AtriumRelated = (() => {
       rows.replaceChildren(); back.textContent = "";
       if (!current) { rows.append(el("p", "The library is empty.")); return; }
       const items = list(p, current);
-      if (!items.length) rows.append(el("p", "No alternates or associated hardware yet.", "rel-empty"));
+      if (!items.length) rows.append(el("p", "No alternates or associated hardware yet.", "ui-empty rel-empty"));
       for (const k of KINDS) {
         const mine = items.filter(e => e.kind === k);
         if (!mine.length) continue;

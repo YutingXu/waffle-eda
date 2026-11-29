@@ -412,7 +412,10 @@ globalThis.AtriumContextMenu = (() => {
     if (!root) return;
     const r = root, parent = portal;
     root = portal = null;
-    const done = () => { r.remove(); parent?.remove(); };
+    const done = () => {
+      try { if (r.matches?.(":popover-open")) r.hidePopover(); } catch {}
+      r.remove(); parent?.remove();
+    };
     const surface = globalThis.AtriumSurfaceMotion;
     if (surface) surface.popover(r, false, {done, instant});
     else done();
@@ -696,8 +699,15 @@ globalThis.AtriumContextMenu = (() => {
     // the focusout above would close the menu, and the click would never reach the item.
     root.addEventListener("mousedown", ev => ev.preventDefault());
     const dialog = focus?.closest?.("dialog[open]");
-    if (dialog) dialog.append(root);
-    else {
+    if (dialog) {
+      if (typeof root.showPopover === "function") {
+        root.popover = "manual";
+        root.style.inset = "auto";
+        root.style.margin = "0";
+      }
+      dialog.append(root);
+      if (root.popover === "manual") try { root.showPopover(); } catch {}
+    } else {
       portal = NC().el("nav", null, "nav-menu-portal");
       portal.setAttribute("aria-label", tx("Context commands"));
       portal.append(root);
@@ -706,8 +716,15 @@ globalThis.AtriumContextMenu = (() => {
     // Fit the menu to the pointer before the entrance starts.
     const r = {width:root.offsetWidth, height:root.offsetHeight};
     if (pointer) {x -= POINTER_INSET; y -= POINTER_INSET;}
-    root.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
-    root.style.top = Math.max(4 + captionTop(), Math.min(above ? y - r.height : y, innerHeight - r.height - 4)) + "px";
+    const left = Math.max(4, Math.min(x, innerWidth - r.width - 4));
+    const top = Math.max(4 + captionTop(), Math.min(above ? y - r.height : y, innerHeight - r.height - 4));
+    root.style.left = left + "px";
+    root.style.top = top + "px";
+    const at = root.getBoundingClientRect();
+    if (Math.abs(at.left - left) > .01 || Math.abs(at.top - top) > .01) {
+      root.style.left = Math.round(2 * left - at.left) + "px";
+      root.style.top = Math.round(2 * top - at.top) + "px";
+    }
     fitMenu(root); // menu-fit: a menu taller than the window scrolls
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
     back = focus;

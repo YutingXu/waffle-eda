@@ -181,7 +181,7 @@ globalThis.AtriumThemePicker = (() => {
         frag.append(li); qp.items.push(x);
       }
     }
-    if (!qp.items.length) { const li = el("li", "thq-empty", t("No matching themes.")); li.setAttribute("role", "presentation"); frag.append(li); }
+    if (!qp.items.length) { const li = el("li", "ui-empty thq-empty", t("No matching themes.")); li.setAttribute("role", "presentation"); frag.append(li); }
     qp.list.replaceChildren(frag);
     let i = qp.items.findIndex(x => x.id === keep);
     if (i < 0) i = typed ? 0 : Math.max(0, qp.items.findIndex(x => x.id === current));
@@ -302,7 +302,7 @@ globalThis.AtriumThemePicker = (() => {
     };
     swatch("", t("Theme default")).addEventListener("change", () => setSafe({accent: ""}));
     for (const a of T.ACCENTS) swatch(a.hex, t(a.label), a.hex).addEventListener("change", () => setSafe({accent: a.hex}));
-    const custom = el("input"); custom.type = "color"; custom.className = "thp-custom"; custom.setAttribute("aria-label", t("Custom accent colour")); custom.title = t("Custom accent colour");
+    const custom = el("input"); custom.type = "color"; custom.className = "ui-color-well thp-custom"; custom.setAttribute("aria-label", t("Custom accent colour")); custom.title = t("Custom accent colour");
     custom.addEventListener("input", () => setSafe({accent: custom.value}, false));
     custom.addEventListener("change", () => setSafe({accent: custom.value}));
     swatches.append(custom); c.custom = custom;
@@ -328,7 +328,7 @@ globalThis.AtriumThemePicker = (() => {
     const colorControl = (label, key) => {
       const wrap = el("span", "thp-color"), input = el("input"), clear = button(t("Default"), () => setSafe({canvas: {[key]: ""}}), "ui-button thp-default");
       clear.dataset.size = "sm";
-      input.type = "color"; input.setAttribute("aria-label", label); clear.setAttribute("aria-label", t("themes.what_use_the_theme_default", {what: label}));
+      input.className = "ui-color-well"; input.type = "color"; input.setAttribute("aria-label", label); clear.setAttribute("aria-label", t("themes.what_use_the_theme_default", {what: label}));
       input.addEventListener("input", () => setSafe({canvas: {[key]: input.value}}, false));
       input.addEventListener("change", () => setSafe({canvas: {[key]: input.value}}));
       wrap.append(input, clear); c.colors.push({input, clear, key}); return wrap;

@@ -28,8 +28,7 @@
 .calc-results td {padding:2px 0;text-align:right;white-space:nowrap}
 .calc-results tr.primary th,.calc-results tr.primary td {color:var(--ink);font-weight:600}
 .calc-results tr + tr.primary th,.calc-results tr + tr.primary td {border-top:1px solid var(--line)}
-.calc-warn,.calc-error {margin:6px 0 0;padding:4px 6px;border-left:3px solid var(--warn-mark);font-size:var(--fs-11);color:var(--warn-ink);background:var(--soft)}
-.calc-error {border-left-color:var(--err-mark);color:var(--error-ink)}
+.calc-warn,.calc-error {margin:var(--s-6) 0 0}
 .calc-notes {margin-top:8px;font-size:var(--fs-11);color:var(--muted)}
 .calc-notes summary {cursor:default;color:var(--ink)}
 .calc-formula {margin:6px 0;padding:6px;border-radius:var(--r-md);background:var(--soft);color:var(--ink);font-family:var(--mono);font-size:var(--fs-10);white-space:pre-wrap;overflow-wrap:anywhere}
