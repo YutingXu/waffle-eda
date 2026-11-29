@@ -90,27 +90,6 @@ namespace Waffle.Windows.Tests
 
         static int Main(string[] args)
         {
-            if (args.Length == 2 && args[0] == "--project-header-corpus")
-            {
-                var support = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"waffle-corpus-" + Guid.NewGuid().ToString("N")));
-                try
-                {
-                    int count = 0;
-                    foreach (var file in Directory.EnumerateFiles(args[1]))
-                    {
-                        var ui = new FakeUi();
-                        var host = new Host(new PortableFs(),ui,new FakeGit(),support.FullName,testTranslators);
-                        host.OpenAtStartup(file);
-                        host.Receive(Policy.PageUri,Msg("id",1,"action","open"));
-                        if (!Equals(ui.Last["error"],Policy.PreReleaseMessage) || host.DesignPath != null) return 1;
-                        host.Closing();
-                        count++;
-                    }
-                    Console.WriteLine("PASS {0} retired project selections",count);
-                    return count >= 33 ? 0 : 1;
-                }
-                finally { support.Delete(true); }
-            }
             if (args.Length == 1 && args[0] == "--folder-draft-check") return DraftCheckWorker();
             if (args.Length == 2 && args[0] == "--folder-mcp") return FolderMcp.Run(new PortableFs(),args[1],Console.In,Console.Out);
             if (args.Length == 4 && args[0] == "--folder-worker") return FolderWorker.Run(args);
@@ -509,25 +488,9 @@ namespace Waffle.Windows.Tests
             host.OpenAtStartup(project);
             host.PageReady();
             Check((string)ui.Last["command"] == "open", "startup project asks the page to open");
-            host.Receive(page, Msg("id", 3, "action", "open"));
-            Check(Equals(ui.Last["error"], Policy.PreReleaseMessage) && Equals(ui.Last["code"],"pre-release-format") && ui.Last["result"] == null,
-                "a pre-release command-line .waffle is rejected without minting any file grant");
-            string originalText = File.ReadAllText(project);
-            foreach (var old in new[] {project,Path.Combine(work,"Pre-release.ATRIUM")})
+            foreach (var action in new[]{"save","saveInPlace","compactProject","writeRecovery","pendingRecovery","discardRecovery","backupProject"})
             {
-                File.WriteAllText(old, originalText);
-                File.WriteAllText(old + ".journal","old saved edit"); File.WriteAllText(old + "~","old private draft");
-                var selected = new Host(fs,ui,git,support,testTranslators);
-                selected.OpenAtStartup(old); selected.Receive(page,Msg("id",21,"action","open"));
-                Check(Equals(ui.Last["error"],Policy.PreReleaseMessage) && ui.Last["result"] == null && selected.DesignPath == null,"explicit pre-release selection receives the precise rejection");
-                ui.Opens.Enqueue(new[] {old}); selected.Receive(page,Msg("id",22,"action","open"));
-                Check(Equals(ui.Last["error"],Policy.PreReleaseMessage) && !ui.LastOpen.Extensions.Contains("atrium"),"a bypassed picker refuses the old extension and never offers it");
-                foreach (var action in new[]{"save","saveInPlace","compactProject","writeRecovery","pendingRecovery","discardRecovery","backupProject"})
-                {
-                    selected.Receive(page,Msg("id",23,"action",action,"text","{}")); Check(Equals(ui.Last["error"],"Unknown file action."),"pre-release operation retired: "+action);
-                }
-                selected.Closing();
-                Check(File.ReadAllText(old)==originalText && File.ReadAllText(old+".journal")=="old saved edit" && File.ReadAllText(old+"~")=="old private draft","closing changes none of the pre-release data or companions");
+                host.Receive(page,Msg("id",23,"action",action,"text","{}")); Check(Equals(ui.Last["error"],"Unknown file action."),"pre-release operation retired: "+action);
             }
             var grant = OpenFolder(host,ui,Path.Combine(work,"Current.waffle"));
             Check(host.DesignPath.EndsWith("Current.waffle"),"an accepted current folder binds its manifest");

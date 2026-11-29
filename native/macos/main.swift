@@ -3349,7 +3349,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             panel.beginSheetModal(for: window) { response in
                 guard self.currentRequest(id) else { return }
                 if response == .OK {
-                    if panel.urls.contains(where: { $0.pathExtension.lowercased() == "atrium" }) { self.reply(id,error:ProjectFileType.preReleaseMessage); return }
                     guard panel.urls.allSatisfy({ chosen.contains($0.pathExtension.lowercased()) || (!picking && !detached && panel.urls.count == 1 && Self.isFolder($0)) }) else {
                         self.reply(id, error: "Choose one of the requested document types."); return
                     }

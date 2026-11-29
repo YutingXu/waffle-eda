@@ -627,7 +627,6 @@ globalThis.AtriumImportFormats = (() => {
       if (bytes[0] === 0x10 || bytes[0] === 0x00) throw Error("Binary Eagle files (before version 6) are not supported. Open and save them in Eagle 6 or later.");
       throw Error("Unrecognised .sch/.brd file. Waffle reads Eagle 6+ XML designs.");
     }
-    if (e === "json" && /^\{\s*"format"\s*:\s*"atrium"/.test(head)) throw Error("This is a Waffle project saved as .json. Rename it to .waffle and open it.");
     if (e === "json" || e === "epro" || e === "esch" || e === "epcb" || e === "eprj") return Y || missing("EasyEDA");
     throw Error("Unsupported file type ." + e + ".");
   }

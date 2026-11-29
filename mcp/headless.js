@@ -780,7 +780,6 @@ globalThis.AtriumHeadless = (() => {
   }
   function translatedImport(translator, options, body) {
     const files = JSON.parse(body).map(translationInput);
-    for (const {bytes,name} of files) AtriumObsoleteProject.reject(bytes,name);
     if (options.boundSource) {
       const bound = AtriumTranslators.detect(files[0].name, files[0].bytes);
       if (bound?.group !== "design" || translator != null && translator !== bound.id)

@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
-for (const name of ["obsolete-project","model","sch-objects","hierarchy","board-shape","board-shape-sources","stackup",
+for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","stackup",
   "net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours",
   "pcb-appearance","viastack","spatial","polygon-pour","pdf-fonts","altium-typefaces","altium-ids","source-file",
   "sch-import","pcb-import","library-import-altium","sexpr","import-kicad","import-eagle","sch-appearance","import-link",

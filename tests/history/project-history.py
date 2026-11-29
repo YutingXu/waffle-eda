@@ -18,7 +18,6 @@ import sys as _test_sys
 from pathlib import Path as _TestPath
 _test_sys.path.insert(0, str((_TestPath(__file__).resolve().parent / "../support").resolve()))
 from native_sample import authored_files, make_sample, read_design, write_design
-from obsolete_project import ObsoleteProject
 
 
 def git(folder, *args, **kwargs):
@@ -234,39 +233,6 @@ class ProjectHistory(unittest.TestCase):
             git(root, "commit", "-qm", "Referenced drawing absent")
             missing = server.call("project_history", {"limit": 1})["commits"][0]
             self.assertIn("referenced drawings unavailable", missing["untrusted_design_text"]["summary_error"])
-
-    def test_historical_pre_release_blobs_have_the_approved_refusal(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            project = make_sample(root, "Bench.waffle")
-            native = project.read_bytes()
-            git(root, "init", "-q")
-            git(root, "add", "--", ".")
-            git(root, "commit", "-qm", "Native base")
-            fixtures = ROOT / "tests" / "fixtures" / "compat" / "projects"
-            names = ["v1.3-inline-step-models.atrium", "v1.4-sample.atrium", "v1.5-newer-project-rules.atrium",
-                     "v1.6-newer-schematic-canvas.waffle"]
-            for name in names:
-                project.write_bytes((fixtures / name).read_bytes())
-                git(root, "add", "--", project.name)
-                git(root, "commit", "-qm", name)
-            project.write_bytes(native)
-            git(root, "add", "--", project.name)
-            git(root, "commit", "-qm", "Native restored")
-            server = Server(project)
-            self.addCleanup(server.close)
-            rows = server.call("project_history", {"limit": 10})["commits"]
-            by_subject = {row["untrusted_design_text"]["subject"]: row for row in rows}
-            note = "This file is from a pre-release Waffle build; re-import the design from its source EDA"
-            for name in names:
-                row = by_subject[name]
-                self.assertEqual(row["error_code"], "pre-release-format")
-                self.assertEqual(row["untrusted_design_text"]["summary_error"], note)
-                with self.assertRaises(ObsoleteProject) as refused:
-                    server.call("diff_designs", {"before": row["revision"], "after": "HEAD"})
-                self.assertEqual(str(refused.exception), note)
-            self.assertGreater(by_subject["Native base"]["total"], 0)
-            self.assertEqual(server.call("compare_git_head", {})["total"], 0)
 
 
 if __name__ == "__main__":

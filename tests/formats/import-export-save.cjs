@@ -2,7 +2,7 @@
 // Run the registered foreign writers and re-import their actual output. Simulated host
 // methods expose just the receipt contract exercised independently by the native host tests.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-for (const m of ['model','i18n','i18n-core','obsolete-project','translator-table','translator-registry','import-export','import-link']) require(require("../support/app-source-paths.cjs").appFile(m+'.js'));
+for (const m of ['model','i18n','i18n-core','translator-table','translator-registry','import-export','import-link']) require(require("../support/app-source-paths.cjs").appFile(m+'.js'));
 const cleanup = require('../support/import-worker.cjs')({client:true});
 const E = AtriumImportExport, C = AtriumTranslatorClient;
 const root = path.join(__dirname,'../fixtures/import'), bytes = name => new Uint8Array(fs.readFileSync(path.join(root,name)));

@@ -776,7 +776,6 @@ declare var AtriumNotebookNativeInput: AtriumGen<"AtriumNotebookNativeInput">; /
 declare var AtriumNotebookOutput: AtriumGen<"AtriumNotebookOutput">; // app/notebook-output.js
 declare var AtriumNumericFields: AtriumGen<"AtriumNumericFields">; // app/numeric-fields.js
 declare var AtriumNoteFields: AtriumGen<"AtriumNoteFields">; // app/note-fields.js
-declare var AtriumObsoleteProject: AtriumGen<"AtriumObsoleteProject">; // app/obsolete-project.js
 declare var AtriumOutputJobs: AtriumGen<"AtriumOutputJobs">; // app/output-jobs.js
 declare var AtriumPalette: AtriumGen<"AtriumPalette">; // app/palette.js
 declare var AtriumPaletteActions: AtriumGen<"AtriumPaletteActions">; // app/palette-actions.js

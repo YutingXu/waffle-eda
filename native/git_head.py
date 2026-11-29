@@ -34,13 +34,13 @@ import time
 
 # Isolated native invocations (-I) omit the sibling helper directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from obsolete_project import LIMIT as HEADER_LIMIT, ObsoleteProject, reject as reject_obsolete
 
 SOURCE_EXTENSIONS = frozenset({".prjpcb", ".schdoc", ".pcbdoc", ".kicad_pro", ".kicad_sch", ".kicad_pcb"})
 SOURCE_QUERIES = frozenset({"projectLog", "projectBlobs", "sourceRevision", "sourceLog"})
 FOLDER_QUERIES = frozenset({"createBranch", "refs", "status", "log", "fileLog", "projectLog", "projectBlobs", "folderRevisions", "mergeBase",
                             "lfsStatus", "lfsLocks", "lfsLock", "lfsUnlock", "commitPlan", "commitStaged"})
 MAX_BYTES = 64 * 1024 * 1024
+HEADER_LIMIT = 65536
 HISTORY_LIMIT = 40
 TIMEOUT = 12
 PATCH_TIMEOUT = 90
@@ -201,7 +201,7 @@ class ProjectHistory:
     def __init__(self, project, need_head=True, source=False):
         project = Path(project)
         self.source = source and project.suffix.lower() in SOURCE_EXTENSIONS
-        if not project.is_absolute() or not (self.source or project.suffix.lower() in (".waffle", ".atrium")) or not project.is_file():
+        if not project.is_absolute() or not (self.source or project.suffix.lower() == ".waffle") or not project.is_file():
             raise BaselineError("Choose a saved .waffle project using its absolute path.")
         if project.is_symlink():
             raise BaselineError("Open the project at its original path to compare revisions.")
@@ -209,8 +209,6 @@ class ProjectHistory:
         self.file = project
         self._folder_id = None
         if not self.source:
-            if project.suffix.lower() == ".atrium":
-                raise ObsoleteProject()
             with project.open("rb") as stream:
                 self._folder_id = current_project(stream.read(HEADER_LIMIT), project.name)
         self._validated_manifests = set()
@@ -1209,7 +1207,6 @@ def folder_project_id(line):
 def current_project(data, name, expected=None):
     """Check a bounded historical or working manifest before exposing bytes or traversing owners."""
     prefix = data[:HEADER_LIMIT]
-    reject_obsolete(prefix, name)
     line, newline, _ = prefix.partition(b"\n")
     identity = folder_project_id(line) if newline else None
     if not identity:
@@ -2024,7 +2021,6 @@ def merge_driver(base_path, ours_path, theirs_path, name=None):
             raw = handle.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise BaselineError("The merge input exceeds the 64 MiB limit.")
-        reject_obsolete(raw[:HEADER_LIMIT], name or "selected.waffle")
         raw.decode("utf-8")
         if b"\0" in raw or b"\x1e" in raw:
             raise BaselineError("Invalid control character in a Waffle merge input.")

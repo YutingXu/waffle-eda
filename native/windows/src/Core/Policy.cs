@@ -39,42 +39,8 @@ namespace Waffle.Windows
         public static readonly HashSet<string> HistoryQueries = Set("projectLog", "projectBlobs", "sourceRevision", "sourceLog");
         public static readonly HashSet<string> SourceTypes = Set("schdoc", "pcbdoc");
         public static readonly HashSet<string> LibraryTypes = Set("atrlib", "json");
-        public const string PreReleaseMessage = "This file is from a pre-release Waffle build; re-import the design from its source EDA";
-        static readonly Regex HeaderTokens = new Regex(@"""(?:[^""\\]|\\.)*""|[{}\[\]]");
-        static readonly Regex HeaderValue = new Regex(@"^\s*:\s*(?:""([a-zA-Z0-9_.-]{1,48})""|(\[))");
-        internal static bool ObsoleteProject(byte[] bytes, int count)
-        {
-            Encoding encoding = Encoding.UTF8;
-            if (count >= 2 && bytes[0] == 255 && bytes[1] == 254) encoding = Encoding.Unicode;
-            if (count >= 2 && bytes[0] == 254 && bytes[1] == 255) encoding = Encoding.BigEndianUnicode;
-            var text = encoding.GetString(bytes, 0, Math.Min(count,65536)).TrimStart('\ufeff').TrimStart();
-            if (Regex.IsMatch(text,@"^ATRIUM-JOURNAL 1(?:\r?\n|$)")) return true;
-            if (!text.StartsWith("{", StringComparison.Ordinal)) return false;
-            int depth = 0;
-            string format = null, kind = null, version = null;
-            bool design = false;
-            foreach (Match token in HeaderTokens.Matches(text))
-            {
-                char first = text[token.Index];
-                if (first == '{' || first == '[') { depth++; continue; }
-                if (first == '}' || first == ']') { if (--depth == 0) break; continue; }
-                if (depth != 1 || token.Length > 26) continue;
-                string key = text.Substring(token.Index + 1,token.Length - 2);
-                if (key != "format" && key != "kind" && key != "formatVersion" && key != "documents" && key != "library" && key != "sheets") continue;
-                int offset = token.Index + token.Length;
-                var value = HeaderValue.Match(text.Substring(offset,Math.Min(64,text.Length-offset)));
-                if (!value.Success) continue;
-                if (key == "format") format = value.Groups[1].Value;
-                else if (key == "kind") kind = value.Groups[1].Value;
-                else if (key == "formatVersion") version = value.Groups[1].Value;
-                else if (value.Groups[2].Success) design = true;
-            }
-            if (format == "atrium" || format == "waffle") return true;
-            if (kind == "project") return version != null && (version.StartsWith("0.",StringComparison.Ordinal) || version.StartsWith("1.",StringComparison.Ordinal));
-            return string.IsNullOrEmpty(format) && design;
-        }
         public static bool IsProjectExtension(string extension) => extension == "waffle";
-        public static bool ProjectName(string path) => IsProjectExtension(Extension(path)) || Extension(path) == "atrium";
+        public static bool ProjectName(string path) => IsProjectExtension(Extension(path));
         public static bool IsProject(string path) => IsProjectExtension(Extension(path)) || Extension(path) == "prjpcb";
 
         /// Files page code may ask the user to pick (read-only, through an open dialog).

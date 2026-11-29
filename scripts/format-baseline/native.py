@@ -75,7 +75,7 @@ def native_host(*, probe_file=None, input_driver=None, product_root=ROOT, epheme
         shutil.copytree(product_root / "app", resources / "app")
         shutil.copy2(product_root / "native/bridge.js", resources / "bridge.js")
         (resources / "native").mkdir()
-        for helper in ("git_head.py","project_archive.py","import_sources.py","obsolete_project.py"):
+        for helper in ("git_head.py","project_archive.py","import_sources.py"):
             helper_source = product_root / "native" / helper
             if helper_source.is_file():
                 shutil.copy2(helper_source, resources / "native")

@@ -882,9 +882,8 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     status.push(11);
   }
 
-  // 12 (Low) SQLite .eprj and Waffle .json files say what to do.
+  // 12 (Low) SQLite .eprj files say what to do.
   assert.throws(() => I.read("easyeda-pro-sqlite.eprj", bin("easyeda-pro-sqlite.eprj")), /SQLite.*not supported.*\.epro/);
-  assert.throws(() => I.read("project.atrium.json", bin("project.atrium.json")), /Rename it to \.waffle/);
   status.push(12);
 
   // 13 (Low) newer KiCad formats are flagged.

@@ -3,7 +3,6 @@ from contextlib import contextmanager, suppress
 import base64
 import hashlib
 import json
-from itertools import islice
 import os
 from pathlib import Path
 import re
@@ -14,7 +13,6 @@ import sys
 APP_ROOT = Path(__file__).resolve().parents[1]
 NATIVE = APP_ROOT / "native"
 sys.path.insert(0, str(NATIVE))
-import obsolete_project
 MAX_REPLY = (512 << 20) * 4 // 3 + (4 << 20)
 
 
@@ -70,8 +68,6 @@ class PipeFolder:
             raise FolderError("The native folder host stopped or returned an invalid response.") from exc
         if "error" in reply:
             error = reply["error"]
-            if error["message"] == obsolete_project.NOTE:
-                raise obsolete_project.ObsoleteProject()
             raise FolderError(error["message"], error.get("state"), error.get("paths", []))
         return reply
 
@@ -117,12 +113,6 @@ class FolderFiles:
     def __init__(self, selected):
         self.pipe = self.native = None
         root = selected if selected.is_dir() else selected.parent
-        if selected.is_dir():
-            # A single explicitly selected historical project gets the same diagnosis as its manifest.
-            eligible = (p for p in root.iterdir() if not p.name.startswith(".") and p.suffix.lower() in (".waffle", ".atrium"))
-            candidates = list(islice(eligible, 2))
-            if len(candidates) == 1 and not candidates[0].is_symlink():
-                obsolete_project.reject_path(candidates[0])
         host = packaged_host()
         if host:
             self.pipe = PipeFolder(host, selected)

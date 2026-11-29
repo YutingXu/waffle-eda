@@ -327,51 +327,6 @@ async function checkCoveredBoard(browser) {
   } finally { await page.close(); }
 }
 
-const rejection = "This file is from a pre-release Waffle build; re-import the design from its source EDA";
-async function checkObsolete(browser) {
-  const dir=path.join(fixtures,"compat/projects"), page=await browser.newPage(), errors=[];
-  const waffle=path.join(dir,"v1.5-altium-geometry.waffle"), atrium=path.join(dir,"v1.4-import-kicad.atrium");
-  const original=await fs.readFile(atrium), oldWaffle=await fs.readFile(waffle);
-  page.on("pageerror",error=>errors.push(error.message));
-  try {
-    await page.goto(app);
-    const home=page.getByRole("button",{name:"Continue to editor"});
-    await home.click();
-    await home.waitFor({state:"hidden"});
-    const starting=await page.evaluate(()=>{
-      const h=AtriumNavHost;
-      window.beforeOpen={project:h.project(),session:h.fileSession(),revision:h.revision()};
-      return h.currentId();
-    });
-    await pick(page,waffle,false);
-    const assertRejected=async()=>{
-      const d=page.getByRole("dialog",{name:"Couldn’t open this file"});
-      await d.getByText(rejection,{exact:true}).waitFor();
-      assert.equal(await page.evaluate(current=>{
-        const h=AtriumNavHost, before=window.beforeOpen;
-        return h.project()===before.project && h.fileSession()===before.session &&
-          h.revision()===before.revision && h.currentId()===current;
-      },starting),true);
-      await d.getByRole("button",{name:"Done"}).click();
-      await d.waitFor({state:"hidden"});
-    };
-    await assertRejected();
-    await page.evaluate(({name,bytes})=>{
-      const transfer=new DataTransfer();
-      transfer.items.add(new File([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],name));
-      window.dispatchEvent(new DragEvent("drop",{bubbles:true,dataTransfer:transfer}));
-    },{name:path.basename(atrium),bytes:original.toString("base64")});
-    await assertRejected();
-    const wrapped=AtriumZip.create([{name:path.basename(atrium),data:original}]);
-    await pick(page,{name:"Old projects.zip",mimeType:"application/zip",buffer:Buffer.from(wrapped)},false);
-    await assertRejected();
-    assert.deepEqual(await fs.readFile(atrium),original);
-    assert.deepEqual(await fs.readFile(waffle),oldWaffle);
-    assert.deepEqual(errors,[]);
-    console.log("PASS browser picker, drop and ZIP reject both historical extensions and preserve the open editor");
-  } finally {await page.close();}
-}
-
 async function downloadProject(page, imported = false) {
   const next=page.waitForEvent("download");
   await page.getByRole("button",{name:"Save",exact:true}).click();
@@ -574,7 +529,6 @@ module.exports = async browser => {
   await checkTabs(browser);
   await checkCoveredBoard(browser);
   await checkTouchReport(browser);
-  await checkObsolete(browser);
   await checkFormat2(browser);
   await checkLocalizedExport(browser);
 };

@@ -20,7 +20,6 @@ from native_sample import authored_files, evaluate, make_sample, read_design, re
 from board_runner import resolve
 from mcp_stdio import Client, HeadlessFixture, SERVER
 
-PRE_RELEASE = "This file is from a pre-release Waffle build; re-import the design from its source EDA"
 HEADLESS_TOOLS = {"create_footprint", "create_symbol", "validate_library_def", "update_parts_from_library", "run_output_job", "run_erc", "run_drc", "list_rules", "get_rule", "propose_rule_change", "generate_fabrication", "generate_bom",
                   "annotate", "stackup_get", "stackup_propose", "net_lengths", "matched_length_report", "pour_polygons",
                   "route_connection", "autoroute", "fanout", "replicate_layout", "run_script", "export_kicad", "export_step", "render", "export_pdf", "pipeline", "optimise_bom",
@@ -2133,15 +2132,6 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(imported["format"], "2.0")
         self.assertEqual(revision(manifest), imported["sha256"])
         self.assertIn("pcb", {doc["kind"] for doc in read_design(manifest)["documents"]})
-
-        obsolete = self.dir / "Legacy.atrium"
-        obsolete.write_bytes((root / "tests" / "fixtures" / "compat" / "projects" / "v1.4-sample.atrium").read_bytes())
-        for tool, options in (("import_design", {"paths": [obsolete.name]}),
-                              ("export_design", {"translator": "legacy"})):
-            reply = self.request("tools/call", {"name": tool, "arguments": options})["result"]
-            self.assertTrue(reply["isError"])
-            self.assertEqual(reply["structuredContent"]["error"], {
-                "code": "pre-release-format", "message": PRE_RELEASE, "retryable": False})
 
         args = {"translator": "excellon", "source_sha256": self.digest, "options": {"date": "2026-01-02T00:00:00Z"}}
         self.assertIn("saved project changed", self.tool("export_design", dict(args, source_sha256="0" * 64), error=True).lower())
