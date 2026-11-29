@@ -179,10 +179,8 @@ globalThis.AtriumBoardShapeUI = (() => {
     const head = el("header", null, "bsh-head"), headRow = el("div", null, "bsh-head-row"), status = el("span", null, "bsh-doc");
     headRow.append(el("h2", "Board Shape", "ui-dialog-title"), status);
     const headActs = el("div", null, "bsh-head-acts");
-    const dockBtn = el("button", null, "ui-icon-button", {type: "button", "data-size": "sm", "aria-label": "Dock to side", "aria-pressed": "false", title: "Dock to side"});
-    const dockSvg = sv("svg", {class: "icon", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "aria-hidden": "true"});
-    dockSvg.append(sv("rect", {x: "2", y: "2.5", width: "12", height: "11", rx: "1.5"}), sv("path", {d: "M9.5 2.5v11"}));
-    dockBtn.append(dockSvg);
+    const dockBtn = el("button", null, "ui-icon-button", {type: "button", "aria-label": "Dock to side", "aria-pressed": "false", title: "Dock to side"});
+    dockBtn.append(AtriumNavCommon.icon("right"));
     let docked = false;
     dockBtn.onclick = () => {
       docked = !docked;
@@ -192,7 +190,7 @@ globalThis.AtriumBoardShapeUI = (() => {
       dockBtn.title = docked ? "Float dialog" : "Dock to side";
       dockBtn.setAttribute("aria-label", dockBtn.title);
     };
-    const closeX = el("button", "×", "ui-close", {type: "button", "aria-label": "Close"}); closeX.onclick = () => d.close();
+    const closeX = el("button", "×", "ui-close", {type: "button", "aria-label": "Close Board Shape"}); closeX.onclick = () => d.close();
     headActs.append(dockBtn, closeX);
     head.append(headRow, headActs);
     const tabs = el("div", null, "bsh-tabs ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Board shape tools"});
@@ -200,8 +198,18 @@ globalThis.AtriumBoardShapeUI = (() => {
     const actions = el("footer", null, "bsh-foot"), primary = button("Apply", () => run(), "bsh-primary");
     primary.dataset.variant = "primary";
     actions.append(button("Close", () => d.close()), primary);
-    const say = (text, kind) => { message.replaceChildren(); message.dataset.kind = kind || ""; message.className = kind === "error" ? "ui-notice bsh-message" : "ui-status-line bsh-message"; if (kind === "error") message.dataset.tone = "danger"; else delete message.dataset.tone; if (text) message.append(el("span", text)); };
-    const refreshHead = () => { status.textContent = (live().name || "Board") + " · " + summaryText(current(live()), u); };
+    const say = (text, kind) => {
+      message.replaceChildren(); message.dataset.kind = kind || "";
+      message.className = kind === "error" ? "ui-notice bsh-message" : "ui-status-line bsh-message";
+      if (kind === "error") {
+        message.dataset.tone = "danger";
+        if (text) message.append(el("span", null, "ui-dot", {"data-tone": "danger", "aria-hidden": "true"}), el("div", text, "ui-notice-text"));
+      } else {
+        delete message.dataset.tone;
+        if (text) message.append(el("span", text));
+      }
+    };
+    const refreshHead = () => { status.textContent = live().name || "Board"; };
     const T = {}, buttons = {}, panels = {};
     let tab = null, pendingTab = 0;
     const def = (id, label, action, build) => { T[id] = {label, action, build, built: false}; };
@@ -235,10 +243,10 @@ globalThis.AtriumBoardShapeUI = (() => {
       const rows = el("div", null, "bsh-def-rows");
       const fromSel = choice("Use", [["auto", "Courtyard, else body"], ["courtyard", "Courtyard"], ["body", "Body / assembly"]], st.from, v => { st.from = v; analyse(); });
       const src = choice("Source", [["primitives", "Selected primitives"], ["component", "Selected component"]], st.source, v => { st.source = v; fromRow.hidden = v !== "component"; analyse(); });
-      const srcRow = el("div", null, "ui-prop-row"); srcRow.append(el("span", "Source"), src.select);
-      const fromRow = el("div", null, "ui-prop-row"); fromRow.append(el("span", "Use"), fromSel.select); fromRow.hidden = true;
+      const srcRow = el("label", null, "ui-prop-row"); srcRow.append(el("span", "Source"), src.select);
+      const fromRow = el("label", null, "ui-prop-row"); fromRow.append(el("span", "Use"), fromSel.select); fromRow.hidden = true;
       const tolFld = lengthField(u, st.tol, "Endpoint tolerance", v => { st.tol = v; analyse(); }, {positive: true, error: say});
-      const tolRow = el("div", null, "ui-prop-row"); tolRow.append(el("span", "Endpoint tolerance"), tolFld.wrap.querySelector(".ui-field-measure"));
+      const tolRow = el("label", null, "ui-prop-row"); tolRow.append(el("span", "Endpoint tolerance"), tolFld.wrap.querySelector(".ui-field-measure"));
       const arcSwitch = el("input", null, "ui-switch", {type: "checkbox", role: "switch"}); arcSwitch.checked = st.fit;
       arcSwitch.onchange = () => { st.fit = arcSwitch.checked; analyse(); };
       const arcRow = el("label", null, "ui-switch-row"); arcRow.append(el("span", "Recognise tessellated arcs"), arcSwitch);
@@ -247,7 +255,7 @@ globalThis.AtriumBoardShapeUI = (() => {
       form.append(intro, rows, result);
       function showCurrentOutline(noticeText) {
         const notice = el("div", null, "ui-notice bsh-warn", {"data-tone": "info"});
-        notice.append(el("span", null, "ui-dot", {"data-tone": "info"}), el("span", noticeText));
+        notice.append(el("span", null, "ui-dot", {"data-tone": "info", "aria-hidden": "true"}), el("div", noticeText, "ui-notice-text"));
         result.append(notice);
         const cur = current(live());
         const desc = cur ? Shape.describe(cur) : null;
@@ -261,7 +269,7 @@ globalThis.AtriumBoardShapeUI = (() => {
           sec.append(secHd, kv);
           result.append(sec);
         }
-        preview(view, {shape: cur, u, badge: cur ? "Current outline" : null, badgeTone: "accent", empty: "No board outline yet. Select primitives on the canvas."});
+        preview(view, {shape: cur, badge: cur ? "Current outline" : null, empty: "No board outline yet. Select primitives on the canvas."});
       }
       function analyse() {
         const ids = ctx.selection?.() || [];
@@ -584,7 +592,7 @@ globalThis.AtriumBoardShapeUI = (() => {
     d.addEventListener("close", () => { document.removeEventListener("pointerup", follow, true); document.removeEventListener("keyup", follow, true); clearTimeout(pending); d.remove(); });
     document.body.append(d);
     refreshHead();
-    globalThis.AtriumShell?.adoptDialog?.(d, {defaultAction: false}); d.show();
+    globalThis.AtriumShell?.adoptDialog?.(d, {actions, order: "provided", defaultAction: false}); d.show();
     const initial = T[opts.tab] ? opts.tab : (ctx.selection?.() || []).length ? "define" : current(live()) ? "dims" : "wizard";
     select(initial);
     return d;
