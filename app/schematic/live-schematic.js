@@ -15,9 +15,11 @@ globalThis.AtriumLiveSchematic = (() => {
     if (state && !state.controller.signal.aborted && matches(host, state)) return state;
     state?.controller.abort();
     if (!state) {
+      // A superseded state is dropped as well as cancelled: it holds the project it was built for,
+      // its definitions and the restored hierarchy, which would otherwise outlive a closed project.
       const invalidate = () => {
         const current = states.get(host);
-        if (current && !matches(host, current)) current.controller.abort();
+        if (current && !matches(host, current)) { current.controller.abort(); states.delete(host); }
       };
       for (const name of ["change", "replace", "folder-owner", "document"]) host.on?.(name, invalidate);
     }

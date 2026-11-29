@@ -31,6 +31,8 @@ globalThis.AtriumSchMarkers = (() => {
     const W = G.AtriumWaivers;
     if (W && p && out.length) { const m = W.match(p, out, {doc: d}), hidden = new Set(m.waived.map(x => x.violation)); out = out.filter(x => !hidden.has(x)); }
     if (d && out.length) place(d, out);
+    // Lists of another project's sheets go when this one's are cached: a closed project is not kept alive.
+    for (const [id, entry] of cache) if (entry.project !== p) cache.delete(id);
     cache.set(docId, {stamp, project: p, list: out});
     return out;
   }
