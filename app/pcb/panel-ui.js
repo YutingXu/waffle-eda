@@ -33,13 +33,14 @@ globalThis.AtriumPanelUI = (() => {
     return b;
   }
   function propRow(label, control) {
-    const isLabelable = control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement;
+    const isLabelable = control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement || control.classList?.contains("ui-field-measure");
     const r = el(isLabelable ? "label" : "div", null, "ui-prop-row");
     r.append(el("span", label), control);
     return r;
   }
   function switchRow(label, input) {
     input.classList.add("ui-switch");
+    input.setAttribute("role", "switch");
     const r = el("label", null, "ui-switch-row");
     r.append(el("span", label), input);
     return r;
@@ -78,14 +79,6 @@ globalThis.AtriumPanelUI = (() => {
     const d = el("section", null, "panel-sec");
     d.append(el("h3", title, "panel-sec-title"));
     return d;
-  }
-  function dockIcon() {
-    const s = svg("svg", {width: 14, height: 14, viewBox: "0 0 14 14", fill: "none", "aria-hidden": "true"});
-    s.append(
-      svg("rect", {x: 1.25, y: 2, width: 11.5, height: 10, rx: 1.5, stroke: "currentColor", "stroke-width": 1.2}),
-      svg("line", {x1: 8.5, y1: 2, x2: 8.5, y2: 12, stroke: "currentColor", "stroke-width": 1.2})
-    );
-    return s;
   }
   const svg = (tag, attrs = {}) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v)); return n; };
   const css = name => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || null; } catch { return null; } };
@@ -412,7 +405,7 @@ globalThis.AtriumPanelUI = (() => {
     dockBtn.setAttribute("aria-label", "Dock panelize to side");
     dockBtn.setAttribute("aria-pressed", "false");
     dockBtn.title = "Dock to side";
-    dockBtn.append(dockIcon());
+    dockBtn.append(AtriumNavCommon.icon("right"));
     dockBtn.onclick = () => {
       const docked = d.dataset.docked === "true";
       d.dataset.docked = docked ? "false" : "true";
