@@ -216,6 +216,11 @@ function check(streams,real=false){
       for(const k of ['components6/data','pads6/data','texts6/data','fills6/data','regions6/data','shapebasedregions6/data','componentbodies6/data']){
         assert.deepEqual(Buffer.from(backMap.get(k)),Buffer.from(flipStreams.get(k)),'roundtrip '+k);
       }
+      // Justified non-role text on a non-paired layer (Mechanical 1, mirrored=0) is safely refused rather than corrupting writingOffset.
+      const jg=Buffer.alloc(252,0);jg[0]=57;jg[1]=12;jg.writeUInt16LE(0xffff,3);jg.writeUInt16LE(0xffff,5);jg.writeUInt16LE(0,7);
+      jg.writeInt32LE(40000,13);jg.writeInt32LE(20000,17);jg.writeInt32LE(50000,21);jg.writeUInt32LE(0,115);jg.writeUInt32LE(0x01030010,226);jg[240]=1;
+      const jm=new Map(flipStreams);jm.set('texts6/data',Buffer.concat([Buffer.from([5]),mkSub(jg),mkSub(Buffer.from('\x02U1','latin1'))]));
+      assert.throws(()=>AtriumPCBPatch.plan(jm,[{before:p0,after:{...clone(p0),layer:'Bottom',angle:-(p0.angle||0)}}],{beforeDoc:f0.documents[0],afterDoc:f0.documents[0]}),/justified text on a non-paired layer/);
     }
     // Union member edits cover tracks, arcs, regions, components and polygons while refusing vias and SmartUnions.
     {
@@ -289,8 +294,10 @@ function check(streams,real=false){
       dm.set('primitiveguids/header',count(6));
       dm.set('uniqueidprimitiveinformation/data',Buffer.concat([props('PRIMITIVEINDEX=0|PRIMITIVEOBJECTID=Component|UNIQUEID=A'),props('PRIMITIVEINDEX=1|PRIMITIVEOBJECTID=Component|UNIQUEID=B'),props('PRIMITIVEINDEX=1|PRIMITIVEOBJECTID=Text|UNIQUEID=T2')]));
       dm.set('uniqueidprimitiveinformation/header',count(3));
-      dm.set('waivedviolations/data',props('PRIM1KIND=Text|PRIM1INDEX=1|PRIM2KIND=Pad|PRIM2INDEX=0'));
-      dm.set('waivedviolations/header',count(1));
+      dm.set('sharedunion/data',props('OBJECTID=Component|PRIMITIVEINDEX=1|UNIONINDEX=4'));
+      dm.set('sharedunion/header',count(1));
+      dm.set('waivedviolations/data',Buffer.concat([props('PRIM1KIND=Text|PRIM1INDEX=1|PRIM2KIND=Pad|PRIM2INDEX=0'),props('PRIM1KIND=Component|PRIM1INDEX=1|PRIM2KIND=Pad|PRIM2INDEX=1')]));
+      dm.set('waivedviolations/header',count(2));
       const dDoc=read(dm),u1=dDoc.items.find(i=>i.kind==='part'&&i.ref==='U1');
       const dp=AtriumPCBPatch.plan(dm,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]});
       const dOut=new Map([...dm,...dp.replacements]),dAfter=read(dOut);
@@ -307,11 +314,21 @@ function check(streams,real=false){
       const dmOut=Buffer.from(dOut.get('drillmanager/data'));
       assert.equal(dmOut.readUInt32LE(8+props('DRILL=10mil').length),1);
       assert.equal(dmOut.readUInt32LE(8+props('DRILL=10mil').length+4),0);
-      assert.equal(Buffer.from(dOut.get('waivedviolations/header')).readUInt32LE(0),0);
+      assert.equal(Buffer.from(dOut.get('uniqueidprimitiveinformation/header')).readUInt32LE(0),2);
+      assert.ok(!Buffer.from(dOut.get('uniqueidprimitiveinformation/data')).toString('latin1').includes('UNIQUEID=A'));
+      assert.ok(Buffer.from(dOut.get('uniqueidprimitiveinformation/data')).toString('latin1').includes('PRIMITIVEINDEX=0|PRIMITIVEOBJECTID=Component|UNIQUEID=B'));
+      assert.ok(Buffer.from(dOut.get('uniqueidprimitiveinformation/data')).toString('latin1').includes('PRIMITIVEINDEX=0|PRIMITIVEOBJECTID=Text|UNIQUEID=T2'));
+      assert.ok(Buffer.from(dOut.get('sharedunion/data')).toString('latin1').includes('PRIMITIVEINDEX=0'));
+      assert.equal(Buffer.from(dOut.get('waivedviolations/header')).readUInt32LE(0),1);
+      assert.ok(Buffer.from(dOut.get('waivedviolations/data')).toString('latin1').includes('PRIM1KIND=Component|PRIM1INDEX=0|PRIM2KIND=Pad|PRIM2INDEX=0'));
       assert.equal(Buffer.from(dOut.get('primitiveguids/header')).readUInt32LE(0),3);
       assert.equal(dp.renamed.get('components6/data#1'),'components6/data#0');
       const dmDim=new Map(dm);dmDim.set('widestrings6/data',Buffer.concat([ws(0,'U1'),ws(1,'U2'),ws(2,'DIM')]));dmDim.set('widestrings6/header',count(3));
       assert.throws(()=>AtriumPCBPatch.plan(dmDim,[],{beforeDoc:dDoc,afterDoc:dDoc,removals:[u1]}),/WideStrings6 contains entries referenced outside Texts6/);
+      const dmLinks=new Map(dm);dmLinks.set('padviacachelibrarylinkssection/data',Buffer.alloc(10,0));dmLinks.set('padviacachelibrarylinkssection/header',count(1));
+      assert.throws(()=>AtriumPCBPatch.plan(dmLinks,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]}),/padviacachelibrarylinkssection/);
+      const pvLinks=new Map(streams);pvLinks.set('padviacachelibrarylinkssection/data',Buffer.alloc(10,0));pvLinks.set('padviacachelibrarylinkssection/header',count(1));
+      assert.throws(()=>AtriumPCBPatch.plan(pvLinks,[],{beforeDoc:original,afterDoc:original,removals:[via]}),/padviacachelibrarylinkssection/);
     }
   }
   return {tracks:tracks.length,vias:original.items.filter(i=>i.kind==='via').length,changed:plan.changes.length};

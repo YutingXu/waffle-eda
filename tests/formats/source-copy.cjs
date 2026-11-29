@@ -365,6 +365,23 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const rAfter=imported(name,rCopy.bytes);
     assert.equal(rAfter.documents[0].items.filter(i=>i.kind==="part").length,pristine.documents[0].items.filter(i=>i.kind==="part").length-1);
     assert.equal(rAfter.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1"),undefined);
+    // Deleting C2 (whose shared 3D modelId precedes U2 and is shared with C1/C3) reorders surviving bodyModels cleanly.
+    {
+      const remC2=clone(pristine),docC2=remC2.documents[0],c2=docC2.items.find(i=>i.kind==="part"&&i.ref==="C2");
+      docC2.items.splice(docC2.items.indexOf(c2),1);
+      const c2Saved=persisted(remC2);
+      const c2Copy=AtriumSourceCopy.prepare(c2Saved.documents[0],c2Saved.library,bytes,{provenance:retained.get(c2Saved),project:c2Saved});
+      const c2Direct=AtriumSourceCopy.prepare(docC2,remC2.library,bytes,{project:remC2});
+      assert.deepEqual(diff(c2Copy.bytes,c2Direct.bytes).filter(s=>!fillStream.test(s)),[]);
+      assert.equal(imported(name,c2Copy.bytes).documents[0].items.find(i=>i.kind==="part"&&i.ref==="C2"),undefined);
+    }
+    // Boards with non-empty PadViaCacheLibraryLinksSection safely refuse footprint deletion.
+    {
+      const pxBytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pairs-xsignals/PairsXSignals.PcbDoc"));
+      const px=imported("PairsXSignals.PcbDoc",pxBytes),pxDoc=px.documents[0],pxPart=pxDoc.items.find(i=>i.kind==="part");
+      pxDoc.items.splice(pxDoc.items.indexOf(pxPart),1);
+      assert.throws(()=>prepare(persisted(px),pxBytes),/padviacachelibrarylinkssection/);
+    }
     const added=clone(pristine),docA=added.documents[0],copy={...clone(docA.items.find(i=>i.kind==="part"&&i.ref==="U1")),id:"u1-copy",ref:"U9",x:30};
     delete copy.sourceRecord;docA.items.push(copy);
     assert.throws(()=>prepare(persisted(added),bytes),/new or unlinked footprint U9 \(placed or duplicated in Waffle\)/);

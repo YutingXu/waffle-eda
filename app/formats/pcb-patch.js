@@ -237,9 +237,9 @@ globalThis.AtriumPCBPatch = (() => {
   const ancillary=new Set(("board6|components6|nets6|rules6|classes6|signalclasses|differentialpairs6|boardoutline|" +
     "connections6|fileversioninfo|layerkindmapping|models|modelsembedded|modelsnoembed|textures|widestrings6|" +
     "advanced placer options6|constraintmanager|design rule checker options6|pin swap options6|" +
-    "primitiveparameters|primitiveguids|uniqueidprimitiveinformation|extendedprimitiveinformation|" +
-    "padvialibrary|padvialibrarycache|padviacachelibrarylinkssection|unionnames|unionfeatures|smartunions|sharedunion|" +
-    "simbeorcachesection|simberiancachesection|drillmanager|embeddedfonts6|lettersgeometry|mechanicalpairs|waivedviolations").split("|"));
+    "primitiveparameters|uniqueidprimitiveinformation|widestrings6|embeddedfonts6|lettersgeometry|layerkindmapping|constraintmanager|tracks6|arcs6|vias6|" +
+    "padvialibrary|padvialibrarycache|unionnames|unionfeatures|smartunions|sharedunion|primitiveguids|" +
+    "simbeorcachesection|simberiancachesection|drillmanager|mechanicalpairs|extendedprimitiveinformation|waivedviolations").split("|"));
   function blockAt(bytes,pos,path){
     try{
       const found=AtriumAltiumRecords.frame(bytes,pos,4,["Truncated PCB subrecord length.","Truncated PCB subrecord."]);
@@ -644,6 +644,7 @@ globalThis.AtriumPCBPatch = (() => {
           if(move.flip&&type===5){
             const role=written[geom.start+40]||written[geom.start+41];
             if(role||newLayer!==oldLayer||written[geom.start+35])written[geom.start+35]^=1;
+            else if(geom.size>=252&&written[geom.start+240])fail(key,"Flipping a footprint with justified text on a non-paired layer requires editing in Altium.");
           }
           // The angles each kind keeps: a pad's at 52, a text's at 27, an arc's start and end at 25 and 33.
           if(type===1)turnArc(output,geom.start+25,geom.start+33,move);
@@ -755,12 +756,7 @@ globalThis.AtriumPCBPatch = (() => {
       for(const [from,to] of map)if(from!==to)renamed.set(path+"#"+from,path+"#"+to);
       const joined=new Uint8Array(pieces.reduce((n,p)=>n+p.length,0));let c=0;for(const p of pieces){joined.set(p,c);c+=p.length;}
       replacements.set(path,joined);
-      const header=streams.get(path.replace(/\/data$/,"/header"));
-      if(header?.length===4){
-        const out=new Uint8Array(header),v=new DataView(out.buffer);
-        if(v.getUint32(0,true)!==rows.length)fail(path.replace(/\/data$/,"/header"),"The record count differs from the stream.");
-        v.setUint32(0,pieces.length,true);replacements.set(path.replace(/\/data$/,"/header"),out);
-      }
+      setHeaderCount(streams,replacements,path.replace(/\/data$/,""),rows.length,pieces.length);
       const gone=new Set(rows.map((_,i)=>i).filter(i=>!map.has(i)));
       if(gone.size){
         if(k===0)checkIndexStreams(streams,"regions");
@@ -782,13 +778,13 @@ globalThis.AtriumPCBPatch = (() => {
   const routed={track:"tracks6",via:"vias6",arc:"arcs6"};
   const routeFields={tracks6:["points","width","net","locked"],arcs6:["arc","points","width","net","locked"],vias6:["x","y","diameter","drill","net","locked"]};
   // What references a primitive by its index in a stream, by stream: Altium's object name and record fields.
-  const objectNames={tracks6:"Track",arcs6:"Arc",vias6:"Via",regions6:"Region",pads6:"Pad",texts6:"Text",fills6:"Fill",componentbodies6:"ComponentBody"};
+  const objectNames={components6:"Component",tracks6:"Track",arcs6:"Arc",vias6:"Via",regions6:"Region",pads6:"Pad",texts6:"Text",fills6:"Fill",componentbodies6:"ComponentBody"};
   const guidCodes={tracks6:0x1004,arcs6:0x0d01,vias6:0x0f03,regions6:0x1359,shapebasedregions6:0x1459,
     components6:0x0309,pads6:0x0e02,texts6:0x1105,fills6:0x1206,componentbodies6:0x155a,shapebasedcomponentbodies6:0x165a};
   // Non-empty streams that name no track, arc or via by index (classes and rules name nets and classes).
   const indexFree=new Set(("board6|nets6|components6|polygons6|rules6|classes6|signalclasses|differentialpairs6|pads6|texts6|texts|fills6|regions6|" +
     "shapebasedregions6|componentbodies6|shapebasedcomponentbodies6|boardregions|models|modelsnoembed|textures|fileversioninfo|unionnames|unionfeatures|smartunions|sharedunion|" +
-    "advanced placer options6|design rule checker options6|pin swap options6|padvialibrary|padvialibrarycache|padvialibrarylinks|padviacachelibrarylinkssection|" +
+    "advanced placer options6|design rule checker options6|pin swap options6|padvialibrary|padvialibrarycache|padvialibrarylinks|" +
     "primitiveparameters|uniqueidprimitiveinformation|widestrings6|embeddedfonts6|lettersgeometry|layerkindmapping|constraintmanager|tracks6|arcs6|vias6|" +
     "waivedviolations|extendedprimitiveinformation|primitiveguids").split("|"));
   const dimRefSections={1:"arcs6",2:"pads6",3:"vias6",4:"tracks6",5:"texts6",6:"fills6",11:"regions6",12:"componentbodies6"};
@@ -911,12 +907,7 @@ globalThis.AtriumPCBPatch = (() => {
       }
       const joined=new Uint8Array(pieces.reduce((n,p)=>n+p.length,0));let k=0;for(const p of pieces){joined.set(p,k);k+=p.length;}
       replacements.set(path,joined);
-      const header=streams.get(section+"/header");
-      if(header?.length===4){
-        const out=new Uint8Array(header),v=new DataView(out.buffer);
-        if(v.getUint32(0,true)!==rows.length)fail(section+"/header","The record count differs from the stream.");
-        v.setUint32(0,pieces.length,true);replacements.set(section+"/header",out);
-      }
+      setHeaderCount(streams,replacements,section,rows.length,pieces.length);
       if(gone.size)renumber(streams,replacements,section,map,gone);
     }
     return {replacements,records,changes,appended,renamed};
@@ -1064,11 +1055,7 @@ globalThis.AtriumPCBPatch = (() => {
       }
       if(touched){
         replacements.set(path,writeProps(bytes,keep));
-        const headerPath=path.replace(/\/data$/,"/header"),header=current(headerPath);
-        if(header?.length===4&&rows.length!==keep.length){
-          const out=new Uint8Array(header),v=new DataView(out.buffer);
-          if(v.getUint32(0,true)===rows.length){v.setUint32(0,keep.length,true);replacements.set(headerPath,out);}
-        }
+        setHeaderCount(streams,replacements,path.replace(/\/data$/,""),rows.length,keep.length);
       }
     }
     const guids=current("primitiveguids/data");

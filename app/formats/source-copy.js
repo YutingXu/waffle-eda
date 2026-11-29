@@ -519,14 +519,38 @@ globalThis.AtriumSourceCopy = (() => {
     let docForVerify = (renamed?.size || removedParts?.size) && doc.pcbDrawing?.annotations ?
       {...doc, pcbDrawing: projectAnnotations(doc.pcbDrawing, null, renamed, removedParts)} : doc;
     if (removedParts?.size && Array.isArray(doc.bodyModels)) {
-      const usedIds = new Set();
-      for (const item of doc.items) for (const b of item.bodies3d || []) if (b.modelId) usedIds.add(b.modelId);
-      for (const a of doc.bodyModels) if (usedIds.has(a.id) && a.assetId) usedIds.add(a.assetId);
-      const kept = doc.bodyModels.filter(a => usedIds.has(a.id));
-      if (kept.length !== doc.bodyModels.length) {
-        docForVerify = {...docForVerify};
-        if (kept.length) docForVerify.bodyModels = kept; else delete docForVerify.bodyModels;
+      const byId = new Map(doc.bodyModels.map(a => [a.id, a]));
+      const order = sr => {
+        const key = renamed?.get(sr) || sr;
+        const m = /^(?:shapebased)?componentbodies6\/data#(\d+)$/.exec(key || "");
+        return m ? (key.startsWith("shape") ? 1e9 : 0) + Number(m[1]) : 2e9;
+      };
+      const stepBodies = [...(doc.bodies3d || []), ...doc.items.flatMap(i => i.bodies3d || [])]
+        .filter(b => b.type === "step" && b.modelId && byId.has(b.modelId))
+        .sort((a, b) => order(a.sourceRecord) - order(b.sourceRecord));
+      const kept = [], seenIds = new Set(), firstOwner = new Map();
+      for (const b of stepBodies) {
+        if (seenIds.has(b.modelId)) continue;
+        seenIds.add(b.modelId);
+        const orig = byId.get(b.modelId), canon = orig.assetId || orig.id;
+        const next = {...orig};
+        if (firstOwner.has(canon)) {
+          delete next.zlib; delete next.stepText; delete next.model;
+          next.assetId = firstOwner.get(canon);
+        } else {
+          firstOwner.set(canon, orig.id);
+          if (orig.assetId) {
+            const target = byId.get(orig.assetId);
+            if (target?.zlib) next.zlib = target.zlib;
+            if (target?.stepText !== undefined) next.stepText = target.stepText;
+            if (target?.model) next.model = target.model;
+            delete next.assetId;
+          }
+        }
+        kept.push(next);
       }
+      docForVerify = {...docForVerify};
+      if (kept.length) docForVerify.bodyModels = kept; else delete docForVerify.bodyModels;
     }
     verifyDocument(reopened.doc, docForVerify, storedRepours);
     const keyed=index(reopened.doc);
