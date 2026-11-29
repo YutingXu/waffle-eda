@@ -2650,11 +2650,13 @@ globalThis.AtriumRules = (() => {
     nav.append(treeFindWrap,tree);
     const splitter=el("div",null,"ui-splitter rules-splitter");
     splitter.setAttribute("role","separator");splitter.setAttribute("aria-orientation","vertical");splitter.setAttribute("aria-label","Resize rules tree");splitter.tabIndex=0;
-    const clampTreeW=w=>Math.round(Math.max(180,Math.min(460,w)));
-    let treeW=268;
+    const DEFAULT_TREE_W=224;
+    const maxTreeW=()=>Math.min(460,Math.max(180,Math.round((body.clientWidth||880)*0.45)));
+    const clampTreeW=w=>Math.round(Math.max(180,Math.min(maxTreeW(),w)));
+    let treeW=DEFAULT_TREE_W;
     try{const saved=Number(localStorage.getItem("atrium.rules.treeWidth"));if(Number.isFinite(saved)&&saved>=180)treeW=clampTreeW(saved);}catch{/* storage unavailable */}
-    const applyTreeW=w=>{treeW=clampTreeW(w);body.style.setProperty("--rules-tree-w",treeW+"px");splitter.setAttribute("aria-valuenow",String(treeW));};
-    splitter.setAttribute("aria-valuemin","180");splitter.setAttribute("aria-valuemax","460");applyTreeW(treeW);
+    const applyTreeW=w=>{treeW=clampTreeW(w);body.style.setProperty("--rules-tree-w",treeW+"px");splitter.setAttribute("aria-valuemin","180");splitter.setAttribute("aria-valuemax",String(maxTreeW()));splitter.setAttribute("aria-valuenow",String(treeW));};
+    applyTreeW(treeW);
     splitter.addEventListener("pointerdown",e=>{
       if(e.button!==0)return;
       e.preventDefault();splitter.classList.add("is-dragging");
@@ -2664,13 +2666,13 @@ globalThis.AtriumRules = (() => {
         end:()=>{splitter.classList.remove("is-dragging");try{localStorage.setItem("atrium.rules.treeWidth",String(treeW));}catch{}}
       });
     });
-    splitter.addEventListener("dblclick",()=>{applyTreeW(268);try{localStorage.setItem("atrium.rules.treeWidth","268");}catch{}});
+    splitter.addEventListener("dblclick",()=>{applyTreeW(DEFAULT_TREE_W);try{localStorage.setItem("atrium.rules.treeWidth",String(DEFAULT_TREE_W));}catch{}});
     splitter.addEventListener("keydown",e=>{
       const step=e.shiftKey?32:16;
       if(e.key==="ArrowLeft"){e.preventDefault();applyTreeW(treeW-step);}
       else if(e.key==="ArrowRight"){e.preventDefault();applyTreeW(treeW+step);}
       else if(e.key==="Home"){e.preventDefault();applyTreeW(180);}
-      else if(e.key==="End"){e.preventDefault();applyTreeW(460);}
+      else if(e.key==="End"){e.preventDefault();applyTreeW(maxTreeW());}
       else return;
       try{localStorage.setItem("atrium.rules.treeWidth",String(treeW));}catch{}
     });
@@ -2716,7 +2718,7 @@ globalThis.AtriumRules = (() => {
     }
     function select(s,focus){
       sel=s;feedback.textContent="";paintTree();paintPane();
-      if(focus)[...tree.children].find(row=>row.dataset.key===keyOf(s))?.focus();
+      if(focus)[...tree.querySelectorAll(".rules-node")].find(row=>row.dataset.key===keyOf(s))?.focus();
     }
 
     // Tree of categories, rule types and rules, then definitions and source rules.
@@ -2765,11 +2767,18 @@ globalThis.AtriumRules = (() => {
       }
       if(!q||matches("Altium Source Rules"))add("Altium Source Rules",{kind:"sources"},1,{count:sources.length});
       if(newer.length&&(!q||matches("From a Newer Version")))add("From a Newer Version",{kind:"newer"},1,{count:newer.length,muted:true});
+      const matchCount=q?tree.children.length:0;
+      searchBox.setCount?.(q?String(matchCount):"");
+      if(q&&!tree.children.length){
+        const empty=el("div",null,"ui-empty");
+        empty.append(el("p","No rules match \""+treeQuery.trim()+"\"."));
+        tree.append(empty);
+      }
     }
     treeSearch.oninput=()=>{treeQuery=treeSearch.value;paintTree();};
-    function toggle(key){if(collapsed.has(key))collapsed.delete(key);else collapsed.add(key);paintTree();[...tree.children].find(r=>r.dataset.key===key)?.focus();}
+    function toggle(key){if(collapsed.has(key))collapsed.delete(key);else collapsed.add(key);paintTree();[...tree.querySelectorAll(".rules-node")].find(r=>r.dataset.key===key)?.focus();}
     tree.onkeydown=e=>{
-      const rows=[...tree.children],i=rows.indexOf(document.activeElement);if(i<0)return;
+      const rows=[...tree.querySelectorAll(".rules-node")],i=rows.indexOf(document.activeElement);if(i<0)return;
       const row=rows[i],go=n=>{if(rows[n]){e.preventDefault();select(rows[n]._sel,true);}};
       if(e.key==="ArrowDown")go(i+1);else if(e.key==="ArrowUp")go(i-1);else if(e.key==="Home")go(0);else if(e.key==="End")go(rows.length-1);
       else if(e.key==="ArrowRight"&&row.hasAttribute("aria-expanded")){
@@ -2802,16 +2811,23 @@ globalThis.AtriumRules = (() => {
     }
     function ruleTable(rules,{type,order}={}){
       const table=el("table",null,"ui-table rules-table"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
-      for(const h of ["Name","Priority","Enabled",...(type?["Type"]:[]),"Scope","Attributes",...(order?["Order"]:[])])hr.append(el("th",h));
+      for(const [h,cls] of [["Name","rules-name-col"],["Priority","rules-col-center"],["Enabled","rules-col-center"],...(type?[["Type"]]:[]),["Scope","rules-scope-col"],["Attributes","rules-attr-col"],...(order?[["Order"]]:[])]){
+        const th=el("th",h);if(cls)th.className=cls;hr.append(th);
+      }
       thead.append(hr);table.append(thead,tbody);
       for(const r of rules.slice().sort((a,b)=>ORDER.indexOf(a.type)-ORDER.indexOf(b.type)||a.priority-b.priority)){
         const tr=el("tr",null,r.enabled?"":"is-muted"),cell=(...n)=>{const td=el("td");td.append(...n);tr.append(td);return td;};
-        cell(button(r.name,()=>select({kind:"rule",id:r.id}),"rules-link"));cell(String(r.priority));
+        const nameCell=cell(button(r.name,()=>select({kind:"rule",id:r.id}),"rules-link"));
+        nameCell.className="rules-name-col";
+        const prioCell=cell(String(r.priority));
+        prioCell.className="rules-col-center rules-priority-col";
         const on=el("input");on.type="checkbox";on.checked=r.enabled;on.setAttribute("aria-label","Enable "+r.name);
-        on.onchange=()=>{r.enabled=on.checked;tr.classList.toggle("is-muted",!r.enabled);paintTree();};cell(on);
+        on.onchange=()=>{r.enabled=on.checked;tr.classList.toggle("is-muted",!r.enabled);paintTree();};
+        const enCell=cell(on);
+        enCell.className="rules-col-center";
         if(type)cell(TYPES[r.type].title);
-        const scopeText=scopeQuery(r.scope)+(r.scope2?" ↔ "+scopeQuery(r.scope2):"");
-        const scopeCell=cell(el("code",scopeText,"ui-code rules-scope-code"));
+        const scopeCell=cell(el("code",scopeQuery(r.scope),"ui-code rules-scope-code"));
+        if(r.scope2)scopeCell.append(" ↔ ",el("code",scopeQuery(r.scope2),"ui-code rules-scope-code"));
         scopeCell.className="rules-scope-col";
         const cov=coverage().get(r.id);if(cov){const w=el("span","Matches nothing","rules-scope-flag");w.title=emptyText(r,cov);scopeCell.append(" ",w);}
         const attrCell=cell(constraintText(r,unit));
@@ -2902,7 +2918,7 @@ globalThis.AtriumRules = (() => {
       const warn=el("p",null,"ui-notice rules-scope-warning");warn.dataset.tone="warning";warn.setAttribute("role","status");warn.setAttribute("aria-live","polite");
       let soon=0;
       const refresh=()=>{const w=coverage().get(r.id);warn.hidden=!w;warn.textContent=w?emptyText(r,w):"";
-        const node=[...tree.children].find(n=>n.dataset.key===keyOf({kind:"rule",id:r.id}));if(node&&!!node.querySelector(".rules-node-warn")!==!!w)paintTree();};
+        const node=[...tree.querySelectorAll(".rules-node")].find(n=>n.dataset.key===keyOf({kind:"rule",id:r.id}));if(node&&!!node.querySelector(".rules-node-warn")!==!!w)paintTree();};
       for(const fs of scopes){fs.addEventListener("change",()=>{clearTimeout(soon);soon=setTimeout(refresh,60);});fs.addEventListener("input",()=>{clearTimeout(soon);soon=setTimeout(refresh,250);});}
       pane.append(...scopes,warn);refresh();
       pane.append(constraintsEditor(r));
@@ -3543,7 +3559,8 @@ globalThis.AtriumRules = (() => {
     if(ctx.section==="sources"&&sources.length)sel={kind:"sources"};/* import-rules.js: Review… */
     globalThis.AtriumShell?.adoptDialog?.(d,{defaultAction:false});
     paintTree();paintPane();if(typeof d.show==="function")d.show();else d.setAttribute("open","");
-    (tree.querySelector('[tabindex="0"]')||[...tree.children][0])?.focus();
+    applyTreeW(treeW);
+    (tree.querySelector('.rules-node[tabindex="0"]')||tree.querySelector(".rules-node"))?.focus();
     return d;
   }
 
