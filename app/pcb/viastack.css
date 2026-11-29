@@ -1,5 +1,6 @@
 /* Via Stack editor, Via Templates library and Fab Profiles dialogs. Builds on .work-dialog (workflows.css). */
 .vs-dialog,.fp-dialog {width:min(1120px,var(--dialog-avail-w));max-height:min(90vh,860px,var(--dialog-avail-h));padding:0;display:flex;flex-direction:column;overflow:hidden}
+.vs-dialog.vs-lib {height:min(680px,86vh,var(--dialog-avail-h))}
 .vs-dialog:not([open]),.fp-dialog:not([open]) {display:none}
 .vs-head {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-6) var(--s-8);padding:var(--s-8) var(--s-16);background:var(--panel-head);border-bottom:1px solid var(--line);flex:none}
 .vs-head h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold)}
@@ -8,13 +9,13 @@
 .vs-dialog .work-actions,.fp-dialog .work-actions {margin:0;padding:var(--s-8) var(--s-16);border-top:1px solid var(--line);background:var(--panel-head);flex:none}
 .vs-body {overflow:hidden;min-height:0;flex:1 1 auto;display:flex;flex-direction:column}
 .vs-tpl {padding:var(--s-8) var(--s-16);border-bottom:1px solid var(--line)}
-.vs-editor {display:grid;grid-template-columns:minmax(0,1fr) 1px 368px;min-height:0;flex:1 1 auto;overflow:hidden}
+.vs-editor {display:grid;grid-template-columns:minmax(0,1fr) 1px clamp(304px,42%,368px);min-height:0;flex:1 1 auto;overflow:hidden}
 .vs-form-wrap {padding:var(--s-16);overflow:auto;min-width:0;display:flex;flex-direction:column;gap:var(--s-16)}
 .vs-form {display:flex;flex-direction:column;gap:var(--s-16);min-width:0}
 .vs-stage-sep {background:var(--line)}
 .vs-side {padding:var(--s-12) var(--s-16);overflow:auto;min-width:0;display:flex;flex-direction:column;gap:var(--s-12);background:color-mix(in srgb,var(--surface) 78%,var(--panel-head))}
-.vs-stage-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8)}
-.vs-stage-head h3 {margin:0;font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--head-ink)}
+.vs-stage-head {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s-4) var(--s-8)}
+.vs-stage-head h3 {margin:0;font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--head-ink);white-space:nowrap}
 .vs-diagram-well {border:1px solid var(--line);border-radius:var(--r-md);background:var(--field);padding:var(--s-8);display:flex;flex-direction:column;gap:var(--s-8)}
 .vs-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-6);padding-top:var(--s-8);border-top:1px solid var(--line)}
 .vs-metric {display:flex;flex-direction:column;gap:var(--s-2)}
@@ -29,14 +30,13 @@
 .vs-inline > select {flex:1 1 0;min-width:0}
 .vs-arrow {color:var(--muted);flex:none}
 .vs-2col {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-8);min-width:0}
-.vs-2col > .ui-field-measure {box-sizing:border-box;inline-size:100%;block-size:var(--field-height);min-block-size:0;gap:var(--s-4);padding-inline-end:var(--s-8);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field)}
-.vs-2col > .ui-field-measure > input {flex:1 1 auto;inline-size:0;min-inline-size:0;block-size:100%;min-block-size:0;border:0;background:none;box-shadow:none;outline:0}
 .vs-row {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-6) var(--s-8)}
 .vs-k {color:var(--muted);font-size:var(--fs-12);min-width:60px}
 .vs-check {font-size:var(--fs-12)}
 .work-dialog .vs-num {width:var(--field-number-width);font-variant-numeric:tabular-nums}
 .work-dialog .vs-name {flex:1 1 200px;min-width:0;font-weight:var(--fw-semibold)}
 .vs-modes {white-space:nowrap}
+.vs-prop-row > .vs-modes > .ui-segment {flex:1 1 auto;padding-inline:var(--s-6);overflow:hidden;text-overflow:ellipsis}
 .vs-table-wrap {overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);max-height:220px;background:var(--field)}
 .vs-table {width:100%;border-collapse:collapse;font-size:var(--fs-12);font-variant-numeric:tabular-nums}
 .vs-table th {position:sticky;top:0;background:var(--panel-head);color:var(--muted);font-weight:var(--fw-medium);text-align:left;padding:var(--s-4) var(--s-6);border-bottom:1px solid var(--line);white-space:nowrap}
@@ -57,25 +57,21 @@
 .vs-svg .vs-legend {fill:var(--muted);font:var(--fs-10) var(--font-ui)}
 .vs-msgs {list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--s-6)}
 .vs-msg {margin:0}
-.vs-readonly .vs-form {pointer-events:none;opacity:.75}
 .fp-detail .vs-table-wrap {max-height:none}
 .vs-detail > *,.fp-detail > * {flex:none}
 /* Rules-style left tree column for Via Templates */
 .vs-lib-body {display:grid;grid-template-columns:var(--vs-nav-w,244px) 1px minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden}
 .vs-nav {display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--field)}
 .vs-tree-find {padding:var(--s-8);border-bottom:1px solid var(--line);flex:none}
-.vs-tree {flex:1 1 auto;min-height:0;overflow:auto;padding:var(--s-6) 0;display:flex;flex-direction:column}
-.vs-node {display:flex;align-items:center;gap:var(--s-6);min-height:28px;padding:var(--s-2) var(--s-8) var(--s-2) var(--s-24);font-size:var(--fs-12);cursor:default;white-space:nowrap}
-.vs-node.is-cat {padding-inline-start:var(--s-8);font-weight:var(--fw-semibold);color:var(--head-ink);margin-top:var(--s-4)}
-.vs-node.is-cat:first-child {margin-top:0}
-.vs-node.vs-def-cat {margin-top:var(--s-12)}
-.vs-node.vs-def-sub .vs-lbl {color:var(--muted)}
-.vs-node:hover {background:var(--hover)}
-.vs-node[aria-selected="true"] {background:var(--selection);color:var(--selection-ink)}
-.vs-node[aria-selected="true"] .vs-node-meta {color:var(--sel-sub-ink)}
-.vs-chev {width:12px;flex:none;color:var(--muted);font-size:var(--fs-10);text-align:center}
-.vs-lbl {flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.vs-node-meta {flex:none;font:var(--fs-10) var(--mono);color:var(--muted)}
+.vs-tree {--ui-row-selected-meta:var(--sel-sub-ink);flex:1 1 auto;min-height:0;overflow:auto;padding:var(--s-6)}
+.vs-tree-cat {font-weight:var(--fw-semibold);color:var(--head-ink);margin-top:var(--s-4)}
+.vs-tree-cat:first-child {margin-top:0}
+.vs-def-cat {margin-top:var(--s-12)}
+.vs-def-sub .ui-row-title {color:var(--muted)}
+.vs-tree .ui-row-meta {font:var(--fs-10) var(--mono);font-variant-numeric:tabular-nums}
+@media (any-pointer:coarse) {
+  .vs-tree > .ui-row {min-block-size:var(--ctl-h-touch)}
+}
 .vs-detail {overflow:hidden;min-height:0;min-width:0;display:flex;flex-direction:column}
 .vs-detail > .vs-editor {flex:1 1 auto}
 .vs-defaults-pane {padding:var(--s-16);max-width:520px;display:flex;flex-direction:column;gap:var(--s-12)}
@@ -99,7 +95,12 @@
 .fp-check h3 {margin:var(--s-4) 0 var(--s-2);font-size:var(--fs-13)}
 .fp-status {margin:var(--s-6) var(--s-16) 0;min-height:1.4em;font-size:var(--fs-12)}
 @media (max-width:860px) {
-  .vs-editor,.vs-lib-body,.fp-body {grid-template-columns:1fr;overflow:auto}
+  .vs-body,.vs-lib-body,.fp-body {grid-template-columns:1fr;overflow:auto}
+  .vs-detail,.vs-editor,.vs-form-wrap,.vs-side {overflow:visible}
+  .vs-editor {grid-template-columns:1fr;flex:none}
   .vs-splitter,.vs-stage-sep {display:none}
   .vs-nav,.fp-list {border-right:0;border-bottom:1px solid var(--line);max-height:34vh}
+  .vs-side {border-top:1px solid var(--line)}
+  .vs-diagram-well {width:100%;max-width:380px;box-sizing:border-box;margin-inline:auto}
+  .vs-svg {max-width:380px;margin-inline:auto}
 }

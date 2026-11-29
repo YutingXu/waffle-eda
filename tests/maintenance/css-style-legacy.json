@@ -202,9 +202,7 @@
     [".variants-grid thead th.is-focus", "box-shadow", "inset 0 -2px var(--focus)"],
     [":root[data-focus-nav=keys] .variants-grid-wrap:focus-visible", "box-shadow", "inset 0 0 0 1px var(--focus)"]
   ],
-  "app/pcb/viastack.css": [
-    [".work-dialog .vs-danger:hover:not(:disabled)", "box-shadow", "inset 0 0 0 1px var(--err-mark)"]
-  ],
+  "app/pcb/viastack.css": [],
   "app/canvas/view3d.css": [
     [":root[data-focus-nav=keys] .v3d-canvas:focus-visible", "box-shadow", "inset 0 0 0 2px var(--focus)"]
   ],
