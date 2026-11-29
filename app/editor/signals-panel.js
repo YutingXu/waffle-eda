@@ -323,16 +323,16 @@ globalThis.AtriumSignalsPanel = (() => {
     const moreEntries = () => {
       const isSig = sel?.type === "signal", hasSecond = isSig && !!ui.second;
       return [
-        {label: "Flip polarity", disabled: !isSig || sel.kind !== "diff", run: () => isSig && run((p, b) => actions.flip(p, b, {id: sel.id}))},
-        {label: "Tag…", disabled: !isSig && !selectedNets().length, run: () => ask("Tag", v => run((p, b) => actions.tag(p, b, isSig ? {id: sel.id, tag: v} : {net: selectedNets()[0], tag: v})))},
-        {label: "Rename…", disabled: !isSig || sel.derived, run: () => isSig && ask("Name", v => run((p, b) => actions.rename(p, b, {id: sel.id, name: v})), sel.name)},
-        {label: "Merge", disabled: !hasSecond, run: () => hasSecond && run((p, b) => actions.merge(p, b, {ids: [sel.id, ui.second]}))},
-        {separator: true},
-        {label: "Remove", disabled: !isSig || sel.derived, run: () => isSig && run((p, b) => actions.remove(p, b, {id: sel.id}))}
+        {label: "Flip polarity", enabled: isSig && sel.kind === "diff", run: () => isSig && run((p, b) => actions.flip(p, b, {id: sel.id}))},
+        {label: "Tag…", enabled: isSig || selectedNets().length > 0, run: () => ask("Tag", v => run((p, b) => actions.tag(p, b, isSig ? {id: sel.id, tag: v} : {net: selectedNets()[0], tag: v})))},
+        {label: "Rename…", enabled: isSig && !sel.derived, run: () => isSig && ask("Name", v => run((p, b) => actions.rename(p, b, {id: sel.id, name: v})), sel.name)},
+        {label: "Merge", enabled: hasSecond, run: () => hasSecond && run((p, b) => actions.merge(p, b, {ids: [sel.id, ui.second]}))},
+        "-",
+        {label: "Remove", enabled: isSig && !sel.derived, run: () => isSig && run((p, b) => actions.remove(p, b, {id: sel.id}))}
       ];
     };
-    if (G.AtriumContextMenu?.dropdown) G.AtriumContextMenu.dropdown(moreBtn, moreEntries);
-    else moreBtn.onclick = () => G.AtriumContextMenu?.dropdown?.(moreBtn, moreEntries);
+    if (G.AtriumNavCommon?.actionMenu) G.AtriumNavCommon.actionMenu(moreBtn, moreEntries);
+    else moreBtn.onclick = () => G.AtriumContextMenu?.dropdown?.(moreBtn, moreEntries());
     const flipBtn = btn("Flip", () => sel?.type === "signal" && run((p, b) => actions.flip(p, b, {id: sel.id})), "Swap the polarity of the selected differential signal");
     flipBtn.hidden = true;
     actionsBar.append(
