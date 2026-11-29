@@ -373,6 +373,12 @@ COVERAGE = {
     # design
     "library-panel": (T, "list_library"), "library-workspace": (T, "list_library"), "library-sources": (T, "list_library"), "related-components": (C, "related_components"), "symbol-editor": (T, "create_symbol"), "edit-symbol": (T, "create_symbol"),
     "footprint-editor": (T, "create_footprint"), "edit-footprint": (T, "create_footprint"), "footprint-wizard": (T, "create_footprint"),
+    # Keys of the focused Library list (lazy.js LIST_COMMANDS; app/library/library-ui.js listCommand).
+    "library-edit-symbol": (T, "create_symbol"), "library-edit-footprint": (T, "create_footprint"),
+    "library-duplicate": I("copies the component focused in the Library list into a new project-library definition. No headless tool duplicates a definition; "
+                           "create_symbol and create_footprint build one (footprint_def_id copies a footprint)."),
+    "library-delete": I("deletes the unused component focused in the Library list from the project library. No headless tool removes a library definition; "
+                        "list_library reports each definition and its use."),
     "rules": (T, "propose_rule_change"), "stackup": (T, "stackup_propose"), "hdi-setup": (C, "hdi_setup"), "fab-preset": (T, "apply_fab_preset"), "dfm-check": (T, "dfm_check"),
     "split-region": I("pointer drawing of rigid-flex regions; the stack is edited with stackup_propose."),
     "add-bend-line": I("pointer drawing of flex bend lines; the stack is edited with stackup_propose."),
@@ -390,6 +396,7 @@ COVERAGE = {
     "drc-next": I(VIEW + " Violations and their locations come from run_drc."), "drc-prev": I(VIEW + " Violations and their locations come from run_drc."),
     "insights-panel": (T, "list_insights"), "insights-next": I(VIEW + " Insights and their locations come from list_insights."),
     "insights-prev": I(VIEW + " Insights and their locations come from list_insights."), "insights-markers": I(VIEW + " list_insights returns the same insights."),
+    "close": I("closes the Insights card open over the canvas (app/checks/insights-ui.js). " + VIEW),
     "lasso-select": (C, "select"),
     "pin-swap": I("interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps."),
     "gate-swap": I("interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps."),
@@ -500,6 +507,20 @@ COVERAGE.update({"quick-open": I(NAV + " Quick open searches documents, recent f
                  "doc-next": I(NAV), "doc-prev": I(NAV), "close-document": I(NAV + " Closing hides the tab; the document stays in the project."),
                  "reopen-document": I(NAV), "focus-projects": I(VIEW), "cheatsheet": I(VIEW + " The key map is per-user; docs/shortcuts.md lists it."),
                  "rename-object": I("focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.")})
+# Keys of the focused Saved views and Slides lists (lazy.js LIST_COMMANDS; app/project/views-panel.js). The panel runs the optional
+# Butter commands, which are not in COMMANDS: run_command offers them only when the server starts with --enable-butter savedViews / slides.
+BUTTER_LIST = "acts on the row focused in the Views panel; headless, with --enable-butter %s, run_command %s takes %s."
+COVERAGE.update({
+    "views-rename": I(BUTTER_LIST % ("savedViews", "butter.savedViews.rename", "the view id and the new name")),
+    "views-remove": I(BUTTER_LIST % ("savedViews", "butter.savedViews.remove", "one view id per call")),
+    "views-copy-link": I("copies the focused saved view's waffle:// link to the system clipboard; headless, with --enable-butter savedViews, "
+                         "run_command butter.savedViews.list returns the view ids."),
+    "slides-move-earlier": I(BUTTER_LIST % ("slides", "butter.slides.reorder", "the slide ids in their new order")),
+    "slides-move-later": I(BUTTER_LIST % ("slides", "butter.slides.reorder", "the slide ids in their new order")),
+    "slides-remove": I(BUTTER_LIST % ("slides", "butter.slides.remove", "the slide id")),
+    "slides-present": I("presents full screen in the editor window from the focused slide; headless, with --enable-butter slides, run_command "
+                        "butter.slides.start takes the starting index and butter.slides.export-pdf renders the deck."),
+})
 # Schematic drawing and placement tools.
 COVERAGE["sch-noerc-unused"] = I("Finds unused pins on selected components or the current editor sheet. Headless add_items places No ERC markers at supplied coordinates.")
 for _a in ("sch-port", "sch-offsheet", "sch-sheet-symbol", "sch-sheet-entry", "sch-bus", "sch-bus-entry", "sch-noerc", "sch-text", "sch-textframe", "sch-frame",

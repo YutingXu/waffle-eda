@@ -785,6 +785,8 @@ globalThis.AtriumERC = (() => {
     };
     return group;
   }
+  /** @param {string} text @param {(ev?: Event) => void} fn @param {string} [cls]
+   *  @param {{variant?: string, size?: string, title?: string, ariaLabel?: string, disabled?: boolean}} [options] */
   function uiButton(text, fn, cls, {variant, size, title, ariaLabel, disabled} = {}) {
     if (globalThis.AtriumUI?.nativeButton)
       return AtriumUI.nativeButton(text, fn, cls, title, {variant, size, ariaLabel, disabled});
@@ -938,6 +940,7 @@ globalThis.AtriumERC = (() => {
       if (resetChecksBtn) resetChecksBtn.hidden = countCheckOverrides() === 0;
     }
 
+    /** @param {{id?: string, label: string, help?: string, control: Node, modified?: boolean, onReset?: () => void}} row */
     function settingRow({id, label, help, control, modified, onReset}) {
       const row = el("div", null, "ui-settings-row");
       if (modified) row.dataset.modified = "";

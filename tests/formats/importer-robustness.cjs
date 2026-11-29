@@ -17,7 +17,10 @@ function stepHost() {
     postMessage(msg) { this.jobs.push(msg); }
     terminate() { this.stopped = true; }
   }
-  const host = vm.createContext({Worker, Blob: class {}, URL: {createObjectURL: () => "blob:model", revokeObjectURL() {}},
+  // step-import.js starts its worker through AtriumWorkerPool.blobWorker, which returns undefined when
+  // the host blocks Blob workers. The stand-in keeps that contract without the pool's 30 s URL timer.
+  const AtriumWorkerPool = {blobWorker() { try { return new Worker(); } catch { return undefined; } }};
+  const host = vm.createContext({Worker, AtriumWorkerPool, Blob: class {}, URL: {createObjectURL: () => "blob:model", revokeObjectURL() {}},
     setTimeout(fn) { timers.set(++next, fn); return next; }, clearTimeout(id) { timers.delete(id); }});
   vm.runInContext(stepSource, host);
   return {S: host.AtriumSTEPImport, workers, timers, deny() { deny = true; }};
