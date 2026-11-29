@@ -1,8 +1,8 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {textBaselines, baselineResults, assertBaselinePerturbations, assertStackedCaptionPerturbation,
-  BASELINE_CONTROL} = require("./field-text-baselines.cjs");
+const {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation,
+  FIELD_TEXT_CONTROL} = require("./field-text-alignment.cjs");
 const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),select:not([multiple]),[role=combobox]:not(:has(input,select))";
 const TOLERANCE = 0.5;
 
@@ -107,7 +107,7 @@ async function fields(page, session, scope) {
         node.closest("dialog,[role=dialog]").contains(root))).map((node, index) => {
       node.dataset.geometryField = index;
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
-      const stepper = node.closest(".prf-stepper");
+      const stepper = node.closest(".ui-stepper,.prf-stepper");
       // In a property row the unit sits inside the field, so the measure draws the box and the input has none.
       const boxed = stepper || node.closest(".ui-prop-row > .ui-field-measure");
       const visualField = boxed ? boxed.getBoundingClientRect() : box;
@@ -403,6 +403,18 @@ async function dialogSections(scope) {
   });
 }
 
+// The surface's own box lies inside the layout viewport, so a dialog or popover with no fields, sections or key
+// lists still fails when it opens partly or wholly off screen.
+async function viewportGeometry(scope) {
+  return scope.evaluate(root => {
+    const box = root.getBoundingClientRect(), view = document.documentElement;
+    const label = root.getAttribute("aria-label") || root.querySelector("h1,h2,h3,.ui-dialog-title")?.textContent.trim() || root.className;
+    return [["left", -box.left], ["top", -box.top], ["right", box.right - view.clientWidth], ["bottom", box.bottom - view.clientHeight]]
+      .map(([edge, overflow]) => ({kind:"surface viewport overflow", label, edge, actual:Math.max(0, overflow), expected:0,
+        box:{left:box.left, top:box.top, right:box.right, bottom:box.bottom}, viewport:{width:view.clientWidth, height:view.clientHeight}}));
+  });
+}
+
 function failures(metrics) {
   return metrics.filter(({actual, expected, relation}) => relation === "greater" ? !(actual > expected + TOLERANCE) : !near(actual, expected));
 }
@@ -436,6 +448,6 @@ async function shiftsByPixel(locator, axis, measure, label) {
   }, axis), measure);
 }
 
-module.exports = {FIELD, near, fields, fieldResults, textBaselines, baselineResults, assertBaselinePerturbations,
-  assertStackedCaptionPerturbation, BASELINE_CONTROL,
-  preferenceGeometry, keyListGeometry, dialogSections, failures, changesByPixel, shiftsByPixel};
+module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
+  assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
+  preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, failures, changesByPixel, shiftsByPixel};

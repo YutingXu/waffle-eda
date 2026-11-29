@@ -285,10 +285,12 @@ globalThis.AtriumMinimap = (() => {
     const close = AtriumNavCommon.el("button", "×", "cam-close ui-close vc-close cam-minimap-close"); close.dataset.fill = "overlay"; close.type = "button"; close.title = "Hide the minimap"; close.setAttribute("aria-label", "Hide the minimap");
     close.onclick = () => show(false);
     box.append(base, over, close);
-    over.addEventListener("pointerdown", e => { if (e.button !== 0) return; e.preventDefault(); dragging = true; over.setPointerCapture?.(e.pointerId); jump(e); });
-    over.addEventListener("pointermove", e => { if (dragging) jump(e); });
-    over.addEventListener("pointerup", () => { dragging = false; globalThis.AtriumCamera?.settle?.(); });
-    over.addEventListener("pointercancel", () => { dragging = false; });
+    over.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      e.preventDefault(); dragging = true;
+      globalThis.AtriumPointerDrag.follow(over, e, {move: jump, end: ev => { dragging = false; if (ev?.type === "pointerup") globalThis.AtriumCamera?.settle?.(); }});
+      jump(e);
+    });
     over.addEventListener("wheel", e => { e.preventDefault(); const Hs = host(), v = Hs?.view?.(); if (!v) return; v.zoom(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * .008)); Hs.redraw(); v.moving?.(); }, {passive: false});
   }
   function place() {

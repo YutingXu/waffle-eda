@@ -349,6 +349,49 @@ function cases(page) {
     await target.getByRole("textbox", {name:"Pin table", exact:true}).fill("1 VDD power\n2 OUT output\n3 GND power");
     await target.locator(".sw-grid tbody tr").first().waitFor();
   });
+  // The parameter filters popover, from the docked panel's Filters chip and from a facet chip in the Library tab.
+  add("Filter the Library panel by parameter", async () => {
+    await library();
+    await button(panel, "Filters").click();
+    await dialog("Parameter filters").locator("input,button").first().waitFor();
+  });
+  const workspace = page.locator("#doc-view-library");
+  async function libraryTab() {
+    await schematic();
+    await action("library-workspace");
+    await workspace.getByRole("toolbar", {name:"Library tools", exact:true}).waitFor();
+    return workspace;
+  }
+  const closeLibraryTab = () => page.evaluate(() => AtriumLibraryView.close());
+  outcomes.push({name:"Filter the Library tab by package", async open() {
+    await button(await libraryTab(), "Package").click();
+    await dialog("Package").locator("input,button").first().waitFor();
+  }, finish:closeLibraryTab});
+  // The New menu of the Library tab opens each drawing editor in its own editor tab, not as a modal dialog.
+  // "New symbol…" also names its shortcut.
+  for (const [command, title] of [[/^New symbol…/, "Symbol Editor"], [/^New footprint…/, "Footprint Editor"]]) {
+    outcomes.push({name:`${title} in a Library editor tab`, async open() {
+      await menu(button(await libraryTab(), "New"), command);
+      const target = page.locator(`.lib-editor-surface[open][aria-label="${title}"]`);
+      await target.waitFor();
+      assert.equal(await target.evaluate(node => node.matches(":modal")), false, `The ${title} tab is not modal.`);
+      // The tab adopts its action row as the modal editor's dialog does: Save is the primary button, the
+      // others secondary, and the primary comes first on Windows and last elsewhere.
+      const row = await target.locator(":scope > .lib-actions").evaluate(actions => ({
+        adopted:actions.classList.contains("ui-dialog-actions"), windows:/Win/i.test(navigator.platform),
+        buttons:[...actions.children].filter(node => node.tagName === "BUTTON").map(node => ({label:node.firstChild?.textContent.trim(), variant:node.dataset.variant}))}));
+      assert.ok(row.adopted, `The ${title} tab's action row is adopted.`);
+      const primary = row.buttons.filter(item => item.variant === "primary");
+      assert.deepEqual(primary.map(item => item.label), ["Save"], `The ${title} tab's Save is its one primary action.`);
+      assert.ok(row.buttons.every(item => item.variant === "primary" || item.variant === "secondary"), `The ${title} tab's other actions are secondary.`);
+      assert.equal(row.buttons.indexOf(primary[0]), row.windows ? 0 : row.buttons.length - 1, `The ${title} tab's Save keeps the platform order.`);
+      if (title !== "Symbol Editor") return;
+      // The pin table's fields and selects only exist once the symbol has a pin.
+      await target.getByRole("tab", {name:"Pin table", exact:true}).click();
+      await button(target, "Add pin").click();
+      await target.getByRole("combobox", {name:"Type of pin 1", exact:true}).waitFor();
+    }, finish:closeLibraryTab});
+  }
   return outcomes;
 }
 
