@@ -365,5 +365,24 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
       "DRC checks the same reflected slot as Excellon");
   assert.equal(AtriumPCBAppearance.padTurn(pad, part), part.angle - pad.angle);
 }
+// Drill report and drill drawing separate slots by slot length while keeping one Excellon cutter tool.
+{
+  const {p, pcb} = board("Slot table");
+  pcb.items.push(
+    {id: "r1", kind: "pad", number: "1", x: 5, y: 10, w: 1.6, h: 1.6, shape: "round", drill: .8, layer: "Multi", plated: true},
+    {id: "s1", kind: "pad", number: "2", x: 12, y: 10, w: 3.0, h: 1.6, shape: "oval", drill: .8, slotLength: 2.2, layer: "Multi", plated: true},
+    {id: "s2", kind: "pad", number: "3", x: 20, y: 10, w: 4.0, h: 1.6, shape: "oval", drill: .8, slotLength: 3.2, layer: "Multi", plated: true}
+  );
+  const out = F.build(p, pcb, {date, origin: "absolute"});
+  const drill = parseExcellon(file(out, "-Plated.TXT"));
+  assert.equal(Object.keys(drill.tools).length, 1, "Excellon still uses one 0.8 mm cutter tool");
+  const report = file(out, "-DrillReport.txt");
+  assert.match(report, /T01\s+0\.800\s+1\s+yes\s+Component\s+cross/);
+  assert.match(report, /T01\s+0\.800 x 2\.200 slot\s+1\s+yes\s+Component\s+x/);
+  assert.match(report, /T01\s+0\.800 x 3\.200 slot\s+1\s+yes\s+Component\s+circle/);
+  assert.match(report, /1 tool, 3 hits/);
+  const map = parseGerber(file(out, ".GD1"));
+  assert.ok(map.draws.some(d => d.points?.length === 2 && Math.abs(d.points[0][0] - 11.3) < .01 && Math.abs(d.points[1][0] - 12.7) < .01 && Math.abs(d.points[0][1] + 10) < .01), "drill drawing plots slot centerline");
+}
 
 console.log("fab-regressions: ok");

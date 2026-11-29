@@ -230,6 +230,10 @@ test("viaInPad, ringMin and edgeCopper, with fixes", () => {
   I.analyze(project(ring), ring, defs, {checks: ["ringMin"]}).insights[0].fix.apply(ring);
   assert.equal(run(ring, "ringMin").length, 0);
   assert.equal(run(board([via("A", 10, 10, {diameter: .45, drill: .3})], {rules: rr}), "ringMin").length, 0, "below the minimum is DRC's");
+  const slotNear = board([{id: "sp1", kind: "pad", number: "1", x: 10, y: 10, w: 2.04, h: 1.6, drill: .8, slotLength: 1.8, shape: "oval", layer: "Multi", net: "A"}], {rules: rr});
+  assert.equal(run(slotNear, "ringMin").length, 1, "slot end ring 0.12 mm near 0.10 mm min triggers ringMin");
+  const slotUnder = board([{id: "sp2", kind: "pad", number: "1", x: 10, y: 10, w: 1.9, h: 1.6, drill: .8, slotLength: 1.8, shape: "oval", layer: "Multi", net: "A"}], {rules: rr});
+  assert.equal(run(slotUnder, "ringMin").length, 0, "slot end ring 0.05 mm below min is DRC's");
   const er = ruleSet([rule("boardOutlineClearance", "BO", {gap: .25})]);
   pair("edgeCopper", board([track("A", "Top", [[5, .4], [30, .4]], .2)], {rules: er}), board([track("A", "Top", [[5, 1.5], [30, 1.5]], .2)], {rules: er}));
 });

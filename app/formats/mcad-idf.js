@@ -74,15 +74,17 @@ globalThis.AtriumIDF = (() => {
     L.push(".PLACEMENT");
     const packages = new Map();
     for (const p of snap.parts) {
-      // A mirrored part (pcb-appearance.js) has its own, reflected package outline.
-      const geom = p.package, part = p.def + (p.height ? "_" + n6(p.height) : "") + (p.mirror ? "_mirrored" : "");
+      // A mirrored or bottom-side part has its own top-viewed package outline (IDF mirrors BOTTOM about Y).
+      const raw = G.AtriumIDX?.footprintOutline ? G.AtriumIDX.footprintOutline({defs}, p) : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+      const fp = p.side === "Bottom" ? raw.map(([x, y]) => [-x, y]) : raw;
+      const asym = p.side === "Bottom" && !MC.samePoly(raw, fp, 1e-4);
+      const geom = p.package, part = p.def + (p.height ? "_" + n6(p.height) : "") + (asym ? "_bottom" : "") + (p.mirror ? "_mirrored" : "");
       L.push(q(geom) + " " + q(part) + " " + q(p.ref), n6(p.x) + " " + n6(-p.y) + " 0 " + n6(MC.norm(-p.angle)) + " " + (p.side === "Bottom" ? "BOTTOM" : "TOP") + " " + (p.locked ? "ECAD" : "PLACED"));
-      if (!packages.has(geom + "|" + part)) packages.set(geom + "|" + part, {geom, part, p});
+      if (!packages.has(geom + "|" + part)) packages.set(geom + "|" + part, {geom, part, p, fp});
     }
     L.push(".END_PLACEMENT");
     const E = [".HEADER", "LIBRARY_FILE 3.0 \"Waffle\" " + idfDate(o.date) + " 1", ".END_HEADER"];
-    for (const {geom, part, p} of packages.values()) {
-      const fp = G.AtriumIDX?.footprintOutline ? G.AtriumIDX.footprintOutline({defs}, p) : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+    for (const {geom, part, p, fp} of packages.values()) {
       E.push(".ELECTRICAL", q(geom) + " " + q(part) + " MM " + n6(p.height), ...loopRecords(0, null, fp, true), ".END_ELECTRICAL");
     }
     return {emn: {name: name + ".emn", text: L.join("\n") + "\n"}, emp: {name: name + ".emp", text: E.join("\n") + "\n"},
@@ -141,6 +143,25 @@ globalThis.AtriumIDF = (() => {
         const pts = r ? [[c[0] + r, c[1]], ...project(c, r, 0, 360, 64, 64)] : [c];
         out.push({label, pts, circle: {c, d: 2 * r}}); continue;
       }
+      let slot = null;
+      if (recs.length === 5 && Math.hypot(recs[4].p[0] - recs[0].p[0], recs[4].p[1] - recs[0].p[1]) < 1e-4) {
+        const segs = [0, 1, 2, 3].map(i => ({a: recs[i].p, b: recs[i + 1].p, ang: recs[i + 1].ang}));
+        const semi = i => Math.abs(Math.abs(segs[i].ang) - 180) < 1e-3;
+        const straight = i => Math.abs(segs[i].ang) < 1e-6;
+        const pair = semi(0) && semi(2) && straight(1) && straight(3) ? [0, 2, 1, 3]
+          : semi(1) && semi(3) && straight(0) && straight(2) ? [1, 3, 0, 2] : null;
+        if (pair) {
+          const [s0, s1, l0, l1] = pair.map(i => segs[i]);
+          const d0 = Math.hypot(s0.b[0] - s0.a[0], s0.b[1] - s0.a[1]), d1 = Math.hypot(s1.b[0] - s1.a[0], s1.b[1] - s1.a[1]);
+          const c0 = [(s0.a[0] + s0.b[0]) / 2, (s0.a[1] + s0.b[1]) / 2], c1 = [(s1.a[0] + s1.b[0]) / 2, (s1.a[1] + s1.b[1]) / 2];
+          const len = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]);
+          const e0 = Math.hypot(l0.b[0] - l0.a[0], l0.b[1] - l0.a[1]), e1 = Math.hypot(l1.b[0] - l1.a[0], l1.b[1] - l1.a[1]);
+          if (Math.abs(d0 - d1) <= 1e-3 && d0 > 1e-4 && len > 1e-4 && Math.abs(e0 - len) <= 1e-3 && Math.abs(e1 - len) <= 1e-3) {
+            const dot = (c1[0] - c0[0]) * (s0.b[0] - s0.a[0]) + (c1[1] - c0[1]) * (s0.b[1] - s0.a[1]);
+            if (Math.abs(dot) <= 1e-3 * len * d0) slot = {c0, c1, d: (d0 + d1) / 2};
+          }
+        }
+      }
       const pts = [recs[0].p];
       for (let i = 1; i < recs.length; i++) {
         const a = recs[i - 1].p, b = recs[i].p, th = recs[i].ang;
@@ -155,7 +176,7 @@ globalThis.AtriumIDF = (() => {
         pts.push(b);
       }
       if (pts.length > 2 && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 1e-6) pts.pop();
-      out.push({label, pts});
+      out.push({label, pts, ...(slot && {slot})});
     }
     return out;
   }
@@ -178,7 +199,14 @@ globalThis.AtriumIDF = (() => {
         const th = num(s.rows[0]?.[0], "board thickness") * scale, L = loops(s.rows.slice(1), scale, budget);
         const outer = L.find(l => l.label === "0") || L[0];
         if (!outer || outer.pts.length < 3) { trace?.omitted("Mechanical board profile", s.tag, "No closed outline could be read."); design.notes.push("The IDF board outline has no closed loop."); continue; }
-        design.board = {ident: null, outline: down(outer.pts), cutouts: L.filter(l => l !== outer && l.pts.length >= 3).map(l => down(l.pts)), thickness: th};
+        const cuts = L.filter(l => l !== outer && l.pts.length >= 3);
+        const slotCutouts = [];
+        cuts.forEach((l, index) => {
+          if (!l.slot) return;
+          const a = [l.slot.c0[0], -l.slot.c0[1]], b = [l.slot.c1[0], -l.slot.c1[1]];
+          slotCutouts.push({index, hole: {ident: null, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: l.slot.d, plated: false, slot: [a, b], _fromCutout: true}});
+        });
+        design.board = {ident: null, outline: down(outer.pts), cutouts: cuts.map(l => down(l.pts)), ...(slotCutouts.length && {slotCutouts}), thickness: th};
         if (trace && s.rows.slice(1).some(r => Math.abs(Number(r[3])) > 1e-9))
           trace.approximate(design.board, "Curved edges were sampled into the proposal outline.");
       } else if (s.tag === "DRILLED_HOLES") {

@@ -98,5 +98,25 @@ const DATE = "2026-11-19T12:00:00Z";
   // Without the loop the slot is gone in MCAD.
   const loop = w.emn.text.split("\n").filter(l => /^3 \S+ \S+ \S+$/.test(l)).join("\n");
   assert.deepEqual(MC.compare(p, doc, F.read(w.emn.text.replace(loop + "\n", ""))).map(x => x.kind), ["hole-remove"]);
+
+  // An edited slot length/angle in IDF proposes hole-change (not outline cutout + removal), and a new stadium loop becomes hole-add.
+  const p2 = mcadBoard(), d2 = p2.documents[0];
+  d2.items.push({id: "s1", kind: "pad", number: "", x: 10, y: 30, w: 4, h: .8, drill: .8, slotLength: 4, shape: "oval", layer: "Multi", net: "", plated: true});
+  const w2 = F.write(p2, d2, {date: DATE});
+  // Rotate/lengthen s1 from horizontal 4mm to vertical 6mm at (10,30) [radius 0.4, centers (10, -27.4) and (10, -32.6)] and add a new slot at (40,20).
+  const editedEmn = w2.emn.text
+    .replace(/^2 .*$/gm, "")
+    .replace(".END_BOARD_OUTLINE",
+      "2 10.4 -27.4 0\n2 9.6 -27.4 180\n2 9.6 -32.6 0\n2 10.4 -32.6 180\n2 10.4 -27.4 0\n" +
+      "3 38 -19.5 0\n3 42 -19.5 0\n3 42 -20.5 -180\n3 38 -20.5 0\n3 38 -19.5 -180\n.END_BOARD_OUTLINE");
+  const props2 = MC.compare(p2, d2, F.read(editedEmn, w2.emp.text));
+  assert.deepEqual(props2.map(x => x.kind).sort(), ["hole-add", "hole-change"]);
+  const ch = props2.find(x => x.kind === "hole-change"), add = props2.find(x => x.kind === "hole-add");
+  assert.equal(ch.after.plated, true, "IDF slot edit preserves existing plating");
+  MC.apply(p2, d2, ch); MC.apply(p2, d2, add);
+  const s1 = d2.items.find(i => i.id === "s1"), sNew = d2.items.find(i => i.id === add.created);
+  assert.ok(Math.abs(s1.slotLength - 6.0) < 1e-3);
+  assert.ok(Math.abs(Atrium.drillCore(s1, [s1.x, s1.y], s1.angle)[0][0] - 10) < 1e-3);
+  assert.ok(Math.abs(sNew.slotLength - 5.0) < 1e-3);
 }
 console.log("SHIM-OK");

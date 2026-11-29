@@ -1060,7 +1060,9 @@ globalThis.AtriumRules = (() => {
     if(d<=0)return null;
     const c=foot, direction=distance>EPS?[ (far[0]-c[0])/distance, (far[1]-c[1])/distance ]:[1,0];
     const offset=(owner.bore+extent)/2;
-    return {d,at:[c[0]+offset*direction[0],c[1]+offset*direction[1]]};
+    return {d,at:[c[0]+offset*direction[0],c[1]+offset*direction[1]],
+      pa:[c[0]+owner.bore*direction[0],c[1]+owner.bore*direction[1]],
+      pb:[far[0]+other.radius*direction[0],far[1]+other.radius*direction[1]]};
   }
   // Features are convex cores grown by a radius: track capsules, via and round
   // pad discs, obround pads, rotated (rounded) rectangles and octagons.
@@ -3501,7 +3503,7 @@ globalThis.AtriumRules = (() => {
 
   // The DRC feature kit (as AtriumConnectivity.kit): feature extraction, the broad phase, exact gaps and
   // rule resolution, for checks outside drc() (drc-pours.js, the certificate store) without source patches.
-  const kit=Object.freeze({allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  const kit=Object.freeze({allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

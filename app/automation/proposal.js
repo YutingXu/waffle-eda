@@ -221,9 +221,13 @@ globalThis.AtriumProposal = (() => {
   //     lib: [added library entry], gone: Set("target\0id" removed)}
   function checkDesignators(p, f) {
     const edits = f.edits || new Map(), gone = f.gone || new Set();
-    const relevant = op => op.target === "item" ? PART_KEYS.has(op.path[0]) : op.target === "document" && DOC_KEYS.has(op.path[0]);
+    const relevant = op => op.target === "item" ? PART_KEYS.has(op.path[0])
+      : op.target === "document" ? DOC_KEYS.has(op.path[0])
+      : op.target === "library" && LIB_KEYS.has(op.path[0]);
     if (!f.items?.size && !f.docs?.length && ![...edits.values()].some(ops => ops.some(relevant))) return;
     const added = new Map((f.lib || []).map(def => [def.id, def])), defs = new Map(), live = new Map((p.library || []).map(def => [def.id, def]));
+    const libTouched = new Set();
+    for (const def of p.library || []) if (edits.get(def)?.some(op => LIB_KEYS.has(op.path[0]))) libTouched.add(def.id);
     const defOf = id => {
       if (!defs.has(id)) defs.set(id, added.get(id) || (gone.has("library\0" + id) ? null : finalView(live.get(id), edits.get(live.get(id)), LIB_KEYS)));
       return defs.get(id);
@@ -233,8 +237,9 @@ globalThis.AtriumProposal = (() => {
       if (!isNew && gone.has("item\0" + i?.id)) return;
       const ops = isNew ? null : edits.get(i), iv = finalView(i, ops, PART_KEYS);
       if (iv?.kind !== "part") return;
-      const entry = {i: iv, d, sch, touched: isNew || moved || !!ops?.some(op => PART_KEYS.has(op.path[0])),
-        gate: isNew || moved || !!ops?.some(op => GATE_KEYS.has(op.path[0])), key: null};
+      const defChanged = libTouched.has(iv.def);
+      const entry = {i: iv, d, sch, touched: isNew || moved || defChanged || !!ops?.some(op => PART_KEYS.has(op.path[0])),
+        gate: isNew || moved || defChanged || !!ops?.some(op => GATE_KEYS.has(op.path[0])), key: null};
       if (entry.touched) parts.push(entry);
       if (unannotated(iv.ref)) return;
       entry.key = group + "\0" + iv.ref.trim().toUpperCase();
@@ -368,7 +373,15 @@ globalThis.AtriumProposal = (() => {
       checkOrder(o, n, map, id => map.has(id));
       if (o.op === "add") {
         if (map.has(v.id) || added.has(v.id)) fail("The " + what + " " + v.id + " already exists.");
-        if (o.target === "document" && (!Array.isArray(v.items) || v.items.some(i => items.has(i.id)))) fail("Operation " + (n + 1) + " is malformed.");
+        if (o.target === "document") {
+          if (!Array.isArray(v.items)) fail("Operation " + (n + 1) + " is malformed.");
+          const docIds = new Set();
+          for (const i of v.items) {
+            if (!plain(i) || typeof i.id !== "string" || !i.id || items.has(i.id) || added.has(i.id) || docIds.has(i.id)) fail("Operation " + (n + 1) + " is malformed.");
+            docIds.add(i.id);
+          }
+          for (const id of docIds) added.add(id);
+        }
         if (o.target === "document" && Object.keys(v).some(k => CODE_FIELDS.has(k))) fail("Operation " + (n + 1) + " adds code to a document. Proposals cannot do that.");
         added.add(v.id);
         if (!chosen || chosen.has(n)) {

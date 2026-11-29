@@ -349,6 +349,7 @@ const done=(async()=>{
        api.commands.register("batch.big", () => api.ui.setPanel("big", {type: "text", text: "x".repeat(1100000)}));
        api.commands.register("batch.store", () => api.storage.set("k", "x".repeat(300000)));
        api.commands.register("batch.log", () => { for (let i = 0; i < 500; i++) console.log("line", i); });
+       api.commands.register("batch.map", () => console.log(new Map([["k", {v: 1}], ["n", 2]])));
      };`));
   assert.equal(await X.execute("batch.run",60),60);
   const sent=X.stats.messagesOut-s0.messagesOut,batches=X.stats.batchesOut-s0.batchesOut;
@@ -359,6 +360,8 @@ const done=(async()=>{
   await wait(1100);
   await assert.rejects(X.execute("batch.big"),/too large/);
   await assert.rejects(X.execute("batch.store"),/256 KB/);
+  await X.execute("batch.map");
+  assert.ok(X.logs("test.batch").some(l=>l.text==='[{"key":"k","v":1},["n",2]]'),"worker console.log formats Maps");
   await X.execute("batch.log");
   assert.ok(X.logs("test.batch").filter(l=>/^line/.test(l.text)).length<=50,"log output is rate limited");
 

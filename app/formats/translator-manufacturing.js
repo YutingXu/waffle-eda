@@ -403,7 +403,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     const {project, doc} = designFor(model, opt), defs = new Map(project.library.map(d => [d.id, d]));
     const r = G.AtriumDXF.exportBoard(doc, defs, {...opt, sourceEntity(kind, id, status) {
       sink.add(kind, status, ref(doc.name, id), status === "approximated" ?
-        (kind === "Hole" ? "The drawing contains the drill diameter of the slot." : "The drawing carries the centreline or boundary without fill or stroke width.") : undefined);
+        "The drawing carries the centreline or boundary without fill or stroke width." : undefined);
     }});
     const name = (opt.nameStyle === "command" ? (doc.name || "board").replace(/[^\w.-]+/g, "_") : String(doc.name || "Board").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim()) + ".dxf";
     return {files:[{name, text:r.text}], details:{document_id:doc.id, name, entities:r.entities}};

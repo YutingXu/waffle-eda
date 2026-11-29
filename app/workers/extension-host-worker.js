@@ -178,11 +178,34 @@ globalThis.AtriumExtensionHostWorker = function AtriumExtensionHostWorker(self, 
   }
 
   const errorOf = e => ({message: String(e?.message || e), stack: typeof e?.stack === "string" ? e.stack.split("\n").slice(0, 8).join("\n") : undefined});
+  const plainObj = x => x !== null && typeof x === "object" && !Array.isArray(x) &&
+    (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null) && !Object.prototype.hasOwnProperty.call(x, "key");
+  function toPlain(v, depth = 0, path = new Set()) {
+    if (typeof v === "bigint") return String(v);
+    if (v == null || typeof v !== "object") return typeof v === "function" || typeof v === "symbol" ? undefined : v;
+    if (depth > 40 || path.has(v)) return null;
+    path.add(v);
+    try {
+      const d = depth + 1;
+      if (v instanceof Map) return [...v].map(([k, x]) => plainObj(x) ? {key: toPlain(k, d, path), ...toPlain(x, d, path)} : [toPlain(k, d, path), toPlain(x, d, path)]);
+      if (v instanceof Set) return [...v].map(x => toPlain(x, d, path));
+      if (ArrayBuffer.isView(v)) {
+        const wide = typeof BigInt64Array === "function" && (v instanceof BigInt64Array || v instanceof BigUint64Array);
+        const list = v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : v;
+        return wide ? Array.from(list, String) : Array.from(list);
+      }
+      if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+      if (Array.isArray(v)) return v.map(x => toPlain(x, d, path));
+      const out = {};
+      for (const k of Object.keys(v)) { const x = toPlain(v[k], d, path); if (x !== undefined) out[k] = x; }
+      return out;
+    } finally { path.delete(v); }
+  }
   function text(args) {
     return args.map(a => {
       if (typeof a === "string") return a;
       if (a instanceof Error) return a.message;
-      try { const s = JSON.stringify(a); return s === undefined ? String(a) : s; } catch { return String(a); }
+      try { const s = JSON.stringify(toPlain(a)); return s === undefined ? String(a) : s; } catch { return String(a); }
     }).join(" ").slice(0, 4000);
   }
   const newId = () => self.crypto?.randomUUID?.() || ("x" + Date.now().toString(36) + Math.random().toString(36).slice(2));

@@ -377,13 +377,41 @@ globalThis.AtriumCreepage = (() => {
   const gridOf = f => f.grid ||= edgeGrid(f.rings, 2);
   // Closest points between two features, either of which may be a poured region: {d, pa, pb}.
   function closest(a, b, need, K) {
-    if (a.region && !b.region) { const c = closest(b, a, need, K); return {d: c.d, pa: c.pb, pb: c.pa}; }
+    if (a.rings && !b.rings) { const c = closest(b, a, need, K); return {d: c.d, pa: c.pb, pb: c.pa}; }
     let best = {d: Infinity, pa: null, pb: null};
-    const segTo = (edges, rad, box, rg) => rg.grid.query(box, (r, i) => {
+    const project = (q, u, v) => {
+      const dx = v[0] - u[0], dy = v[1] - u[1], l2 = dx * dx + dy * dy;
+      if (l2 < 1e-18) return u;
+      const t = Math.max(0, Math.min(1, ((q[0] - u[0]) * dx + (q[1] - u[1]) * dy) / l2));
+      return [u[0] + t * dx, u[1] + t * dy];
+    };
+    const boreDist = (p, pt) => {
+      const ax = p.boreAxis || [p.at], f = project(pt, ax[0], ax.at(-1));
+      return {f, d: Math.hypot(pt[0] - f[0], pt[1] - f[1])};
+    };
+    const copperPoint = p => {
+      if (!p.bore) return p.core[0];
+      if (p.core.length > 2) return p.core.reduce((m, q) => boreDist(p, q).d > boreDist(p, m).d ? q : m, p.core[0]);
+      const ax = p.boreAxis || [p.at], u = ax[0], v = ax.at(-1), dx = v[0] - u[0], dy = v[1] - u[1], l = Math.hypot(dx, dy);
+      const n = l > 1e-9 ? [-dy / l, dx / l] : [1, 0], r = (p.bore + p.radius) / 2;
+      return [p.core[0][0] + n[0] * r, p.core[0][1] + n[1] * r];
+    };
+    const segTo = (edges, rad, box, rg, boreOwner) => rg.grid.query(box, (r, i) => {
       const ring = rg.rings[r], n = ring.length >> 1, j = (i + 1) % n, u = [ring[2 * i], ring[2 * i + 1]], v = [ring[2 * j], ring[2 * j + 1]];
+      if (boreOwner?.bore) {
+        const du = boreDist(boreOwner, u), dv = boreDist(boreOwner, v);
+        if (du.d < boreOwner.bore && dv.d < boreOwner.bore) {
+          const far = du.d >= dv.d ? {pt: u, ...du} : {pt: v, ...dv}, d = Math.max(0, boreOwner.bore - far.d);
+          if (d < best.d) {
+            const dir = far.d > 1e-9 ? [(far.pt[0] - far.f[0]) / far.d, (far.pt[1] - far.f[1]) / far.d] : [1, 0];
+            best = {d, pa: [far.f[0] + boreOwner.bore * dir[0], far.f[1] + boreOwner.bore * dir[1]], pb: far.pt};
+          }
+          return;
+        }
+      }
       for (const [s, e] of edges) { const c = K.closestSegments(s, e, u, v), d = Math.max(0, c.d - rad); if (d < best.d) best = {d, pa: shift(c.pa, c.pb, rad), pb: c.pb}; }
     });
-    if (b.region && a.region) {
+    if (b.rings && a.rings) {
       gridOf(b);
       const p0 = [a.rings[0][0], a.rings[0][1]], q0 = [b.rings[0][0], b.rings[0][1]];
       if (inRings(p0[0], p0[1], b.rings)) return {d: 0, pa: p0, pb: p0};
@@ -391,17 +419,38 @@ globalThis.AtriumCreepage = (() => {
       for (const ed of ringEdges(a, b.box, need)) segTo([ed], 0, [Math.min(ed[0][0], ed[1][0]) - need, Math.min(ed[0][1], ed[1][1]) - need, Math.max(ed[0][0], ed[1][0]) + need, Math.max(ed[0][1], ed[1][1]) + need], b);
       return best;
     }
-    if (b.region) {
+    if (b.rings) {
       gridOf(b);
+      if (a.regions) {
+        const q = [b.rings[0][0], b.rings[0][1]];
+        if (a.regions.some(({outer, holes}) => insidePts(q, outer) && !holes.some(h => insidePts(q, h)))) return {d: 0, pa: q, pb: q};
+      }
       for (const p of a.pieces || [a]) {
-        if (inRings(p.core[0][0], p.core[0][1], b.rings)) return {d: 0, pa: p.core[0], pb: p.core[0]};
-        if (p.core.length > 2 && K.containsConvex([b.rings[0][0], b.rings[0][1]], p.core)) { const q = [b.rings[0][0], b.rings[0][1]]; return {d: 0, pa: q, pb: q}; }
-        segTo(p.edges, p.radius, [p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], b);
+        const cp = copperPoint(p);
+        if ((!p.bore || boreDist(p, cp).d >= p.bore) && inRings(cp[0], cp[1], b.rings)) return {d: 0, pa: cp, pb: cp};
+        if (p.core.length > 2 && b.rings.length) {
+          const q = [b.rings[0][0], b.rings[0][1]];
+          if ((!p.bore || boreDist(p, q).d >= p.bore) && K.containsConvex(q, p.core)) return {d: 0, pa: q, pb: q};
+        }
+        segTo(p.edges, p.radius, [p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], b, p);
       }
       return best;
     }
+    for (const [ink, other, flip] of [[a, b, false], [b, a, true]]) {
+      if (!ink.regions) continue;
+      for (const piece of other.pieces || [other]) {
+        const at = copperPoint(piece);
+        if (piece.bore && boreDist(piece, at).d < piece.bore) continue;
+        if (ink.regions.some(({outer, holes}) => insidePts(at, outer) && !holes.some(h => insidePts(at, h)))) return {d: 0, pa: at, pb: at};
+      }
+      void flip;
+    }
     for (const p of a.pieces || [a]) for (const q of b.pieces || [b]) {
       if (p.box[0] - q.box[2] >= need || q.box[0] - p.box[2] >= need || p.box[1] - q.box[3] >= need || q.box[1] - p.box[3] >= need) continue;
+      const boreA = p.bore && K.boreGap?.(p, q);
+      if (boreA) { if (boreA.d < best.d) best = {d: boreA.d, pa: boreA.pa, pb: boreA.pb}; continue; }
+      const boreB = q.bore && K.boreGap?.(q, p);
+      if (boreB) { if (boreB.d < best.d) best = {d: boreB.d, pa: boreB.pb, pb: boreB.pa}; continue; }
       if (K.containsConvex(p.core[0], q.core)) return {d: 0, pa: p.core[0], pb: p.core[0]};
       if (K.containsConvex(q.core[0], p.core)) return {d: 0, pa: q.core[0], pb: q.core[0]};
       for (const [s, e] of p.edges) for (const [u, v] of q.edges) {

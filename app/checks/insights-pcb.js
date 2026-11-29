@@ -735,7 +735,8 @@ globalThis.AtriumInsightsPCB = (() => {
       if (!(d > drill) || hole.plated === false) continue;
       const min = rules.first("annularRing", hole)?.min;
       if (!Number.isFinite(min) || min <= 0) continue;
-      const ring = (d - drill) / 2;
+      const slot = !via && hole.core?.length === 2 ? kit.slotRing(hole.core, drill / 2, [item], parent) : null;
+      const ring = slot != null ? Math.max(0, slot) : (d - drill) / 2;
       if (ring + 1e-6 < min || ring >= min + margin - 1e-6) continue;
       const to = Math.ceil((drill + 2 * (min + margin)) * 100 - 1e-6) / 100;
       const subject = padIndex == null ? {ring} : {ring, padIndex, ...G.Atrium.footprintPadKeys(parent.def, item, padIndex, padCount)};

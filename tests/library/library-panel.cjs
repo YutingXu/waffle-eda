@@ -75,6 +75,10 @@ const L=AtriumLibrary,F=AtriumFootprintEditor,A=Atrium;
   fp.pads[1].pasteExpansion=-.5;fp.pads[2].maskExpansion=.5;fp.pads.push(pad(5,-2,.3));
   const more=L.checkFootprint(fp).map(x=>x.code);for(const c of ["paste","mask","short"])assert.ok(more.includes(c),c);
   const th=L.checkFootprint({pads:[pad(1,0,0,{drill:.6,w:.6,h:.6})],shapes:[]});assert.ok(th.some(x=>x.code==="annular"&&x.level==="error"));
+  const slotWarn=L.checkFootprint({pads:[pad(1,0,0,{drill:.6,slotLength:1.5,w:1.6,h:1.2,shape:"oval"})],shapes:[]});
+  assert.ok(slotWarn.some(x=>x.code==="annular"&&x.level==="warning"),"slotted pad with 0.05mm end ring warns");
+  const slotErr=L.checkFootprint({pads:[pad(1,0,0,{drill:.6,slotLength:1.8,w:1.6,h:1.2,shape:"oval"})],shapes:[]});
+  assert.ok(slotErr.some(x=>x.code==="annular"&&x.level==="error"),"slotted pad breaking out at slot end errors");
   // Overlapping pads that share a number (a split land) are not duplicates.
   assert.ok(!L.checkFootprint({pads:[pad(1,0,0),pad(1,.5,0)],shapes:[]}).some(x=>x.code==="duplicate"));
   console.log("PASS footprint checks: numbering gaps/duplicates, silk over pad, courtyard, paste, mask, shorts, annular ring");
@@ -350,6 +354,35 @@ const L=AtriumLibrary,F=AtriumFootprintEditor,A=Atrium;
   assert.deepEqual(report.lostNets,[]);
   const nets=A.connectivity(doc,new Map([[replacement.id,replacement]]));
   assert.equal(nets.byPin.get(part.id+"/1"),"INPUT");
+}
+
+{
+  require(require("../support/app-source-paths.cjs").appFile("sch-objects"));
+  // Library update rewiring preserves T-junctions and sheet-symbol entry contacts.
+  const base={id:"tj",name:"TJ",prefix:"U",symbol:{pins:[{number:"1",name:"A",x:0,y:0,electrical:0}],shapes:[]}};
+  const p=A.project("Lib rewire",[base]), sch=p.documents[0];
+  const child=A.sheet("schematic","Child"); p.documents.push(child);
+  const part=A.instantiate(p,base,[0,0]);
+  const mainWire={id:"w-main",kind:"wire",points:[[0,0],[20,0]],net:"SIG"};
+  const tapWire={id:"w-tap",kind:"wire",points:[[10,0],[10,10]],net:"SIG"};
+  const sym={id:"sym-1",kind:"sheetsymbol",x:20,y:-2.54,w:10,h:10,name:"U_Sub",sheet:child.id,
+    entries:[{id:"e1",name:"IN",side:"left",offset:2.54,io:"input"}]};
+  sch.items.push(part,mainWire,tapWire,sym);
+  const next=JSON.parse(JSON.stringify(base));
+  next.symbol.pins[0].y=5.08;
+  const rep=L.replaceDef(p,next);
+  assert.deepEqual(rep.lostNets,[]);
+  const conn=A.connectivity(sch,new Map([[next.id,next]]));
+  assert.equal(conn.byWire.get("w-tap"),conn.byPin.get(part.id+"/1"),"T-junction wire stays on the same net");
+  // Pin moving directly off a sheet entry leaves a stub behind on the entry point.
+  const part2=A.instantiate(p,next,[20,0]); part2.x=20; part2.y=-5.08; // pin at (20, 0), on sheet entry
+  sch.items.push(part2);
+  const next2=JSON.parse(JSON.stringify(next));
+  next2.symbol.pins[0].y=10.16; // moves pin from (20, 0) to (20, 5.08)
+  const rep2=L.replaceDef(p,next2);
+  assert.ok(rep2.stubs>=1,"moving a pin off a sheet entry leaves a connecting stub");
+  const conn2=A.connectivity(sch,new Map([[next2.id,next2]]));
+  assert.equal(conn2.byWire.get("w-main"),conn2.byPin.get(part2.id+"/1"),"sheet entry keeps pin on its net via stub");
 }
 
 console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and case, blanks, exposed pads");

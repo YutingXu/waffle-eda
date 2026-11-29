@@ -154,15 +154,30 @@ globalThis.AtriumSpatialMotion = (() => {
       const source = e.target.closest?.(".document-tab:is([data-tab],[data-view])");
       if (!source || source.parentElement !== strip || !e.dataTransfer) return;
       clear();
-      const doc = strip.ownerDocument;
-      const session = {strip, source, original:source.nextElementSibling, order:items(strip,ALL_TABS),
-        type:source.dataset.view ? "application/x-atrium-document-view" : DOCUMENT,
-        stop:() => doc.removeEventListener("drop", afterDrop, true)};
+      const doc = strip.ownerDocument, win = doc.defaultView;
+      const endDrag = () => { if (drag === session) clear(); };
       // A native drop runs microtasks between capture and the destination handler.
       // Let that handler consume the preview before cleaning up an external drop.
-      const afterDrop = () => setTimeout(() => { if (drag === session) clear(); }, 0);
+      const afterDrop = () => setTimeout(endDrag, 0);
+      let observer = null;
+      const session = {strip, source, original:source.nextElementSibling, order:items(strip,ALL_TABS),
+        type:source.dataset.view ? "application/x-atrium-document-view" : DOCUMENT,
+        stop() {
+          doc.removeEventListener("drop", afterDrop, true);
+          doc.removeEventListener("dragend", endDrag, true);
+          doc.removeEventListener("pointerdown", endDrag, true);
+          win?.removeEventListener("blur", endDrag);
+          observer?.disconnect();
+        }};
       drag = session;
-      doc.addEventListener("drop",afterDrop,true);
+      doc.addEventListener("drop", afterDrop, true);
+      doc.addEventListener("dragend", endDrag, true);
+      doc.addEventListener("pointerdown", endDrag, true);
+      win?.addEventListener("blur", endDrag);
+      if (typeof MutationObserver === "function") {
+        observer = new MutationObserver(() => { if (!source.isConnected || !strip.isConnected) endDrag(); });
+        observer.observe(doc.documentElement, {childList:true, subtree:true});
+      }
       lift(source);
     });
     strip.addEventListener("dragover", e => {

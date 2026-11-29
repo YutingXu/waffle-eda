@@ -133,4 +133,21 @@ assert.ok(records("layers/comp_+_top/components").some(row => /^CMP .* R1 RC0603
 assert.ok(records("layers/comp_+_top/components").some(row => /^CMP .* R3 /.test(row)),"Excluded parts retain CAD placement");
 assert.ok(records("layers/comp_+_bot/components").some(row => /^CMP .* R2 .* ;0(?:,|$)/.test(row)),"The active variant marks an unfitted component");
 assert.ok(records("attrlist").includes(".current_variant=v2_diagnostic"));
+
+// A part using a mirrored library copy (mirrorOf) and also placed with mirror:true cancels both reflections (orientation N).
+{
+  const mp = A.project("DoubleMirrorODB", []);
+  const mb = mp.documents.find(d => d.kind === "pcb");
+  mb.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const orig = {id: "orig", name: "Orig", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "ASYM", pads: [
+    {number: "1", x: 3, y: 1, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
+  const copy = {id: "copy", name: "Copy", mirrorOf: "orig", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "ASYM", pads: [
+    {number: "1", x: -3, y: 1, w: 1, h: 1, shape: "rect", layer: "Bottom"}], shapes: []}};
+  mp.library.push(orig, copy);
+  mb.items.push({id: "u1", kind: "part", def: "copy", ref: "U1", value: "V", x: 15, y: 10, angle: 30, layer: "Bottom", mirror: true, showRef: false});
+  G.AtriumODB.build(mp, mb.id, {origin: "absolute"});
+  const botRows = files.get(step + "layers/comp_+_bot/components").trimEnd().split("\n");
+  const cmp = botRows.find(r => r.startsWith("CMP "));
+  assert.match(cmp, /^CMP 0 15 -10 30 N U1 /);
+}
 console.log("ODB++ CAD netlist and variant BOM conformance checks passed.");

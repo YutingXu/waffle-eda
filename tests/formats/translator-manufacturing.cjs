@@ -77,6 +77,7 @@ for (const id of ["idx","idf"])
 assert.equal(JSON.stringify(blank),blankBefore);
 const dx = T.export("dxf", mc, {holes:true, layers:["Mechanical 2"], mode:"primitives"});
 assert.ok(dx.details.entities > 1);
+assert.equal(dx.report.kinds.find(k => k.kind === "Hole")?.approximated || 0, 0, "slotted holes are kept in DXF export");
 const dxFile = file(dx.files[0].name, dx.files[0].text);
 const drawing = T.import([dxFile]);
 assert.ok(drawing.provenance.mechanical.drawing.layers.length);

@@ -167,7 +167,7 @@ globalThis.AtriumSchObjectInspector = (() => {
           const r = el("div", null, "sch-entry-row");
           const name = el("input"); name.value = e.name; name.setAttribute("aria-label", "Entry name"); name.onchange = () => name.value.trim() && edit(() => {e.name = name.value.trim();});
           const io = el("select"); for (const v of IO) io.add(new Option(v, v)); io.value = e.io; io.setAttribute("aria-label", "Entry I/O type"); io.onchange = () => edit(() => {e.io = io.value;});
-          const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", "Entry side"); side.onchange = () => edit(() => {e.side = side.value;});
+          const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", "Entry side"); side.onchange = () => edit(() => {const wires = entryWires(c.doc(), c.defs?.(), item); e.side = side.value; reflow(item); wires.apply(); wires.finish();});
           r.append(name, io, side, button("×", () => edit(() => {item.entries = item.entries.filter(x => x !== e);}), "sch-entry-remove"));
           list.append(r);
         }

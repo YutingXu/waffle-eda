@@ -87,6 +87,7 @@ globalThis.AtriumActiveBarMenu = (() => {
     fly.addEventListener("focusout", e => {if (fly.isConnected && !fly.contains(e.relatedTarget)) close(false);});
     fly.addEventListener("mousedown", e => e.preventDefault());
     (D.getElementById("workbench") || D.body).append(fly);
+    G.AtriumLayer?.watch?.(fly, button, () => { if (fly.isConnected) close(false, true); });
     const r = button.getBoundingClientRect(), f = fly.getBoundingClientRect(), up = innerHeight - f.height - 4;
     fly.style.left = Math.max(4, Math.min(r.left, innerWidth - f.width - 4)) + "px";
     // Under the button, or raised to fit; a menu taller than the window hangs from the button and

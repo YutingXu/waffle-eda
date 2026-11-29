@@ -92,6 +92,84 @@ async function ownerLayers(browser) {
       return {inBody, open:AtriumSelectPopup.isOpen(), shown:!!box?.isConnected};
     });
     assert.deepEqual(list, {inBody:true, open:false, shown:false}, "a select's list leaves with its select");
+    // An open select popup consumes Delete/Backspace/Meta+Z without leaking them to the editor.
+    const selectKeys = await page.evaluate(async () => {
+      await AtriumLazy.need("AtriumSelectPopup");
+      const h = AtriumNavHost, d = h.doc(), first = d.items[0];
+      if (first) h.select?.([first.id], first.id);
+      const countBefore = d.items.length;
+      const s = document.createElement("select"); s.id = "key-probe";
+      for (const n of ["One", "Two"]) s.append(new Option(n));
+      document.getElementById("inspector").append(s);
+      AtriumSelectPopup.open(s);
+      return {countBefore, hadItem: !!first, open: AtriumSelectPopup.isOpen()};
+    });
+    assert.equal(selectKeys.open, true);
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+    const afterKeys = await page.evaluate(() => {
+      const h = AtriumNavHost, count = h.doc().items.length;
+      AtriumSelectPopup.close(false);
+      document.getElementById("key-probe")?.remove();
+      return count;
+    });
+    assert.equal(afterKeys, selectKeys.countBefore, "select popup stops Delete/Backspace/Undo from reaching the editor");
+
+    // Context menu and Active Bar flyouts close when their anchor is removed asynchronously.
+    const floating = await page.evaluate(async () => {
+      await AtriumLazy.need(["AtriumContextMenu", "AtriumActiveBarMenu"]);
+      const host = document.getElementById("inspector");
+      const trigger = document.createElement("button"); trigger.textContent = "Menu"; host.append(trigger);
+      AtriumContextMenu.dropdown(trigger, [{label:"Item", enabled:true, run() {}}]);
+      const ctxOpen = AtriumContextMenu.isOpen();
+      trigger.remove();
+      await new Promise(r => setTimeout(r, 0));
+      const ctxClosed = !AtriumContextMenu.isOpen();
+
+      const barBtn = document.createElement("button");
+      barBtn.dataset.toolGroup = "select";
+      barBtn.setAttribute("aria-label", "Probe");
+      host.append(barBtn);
+      const fly = AtriumActiveBar.open(barBtn);
+      await new Promise(r => setTimeout(r, 0));
+      const flyOpen = !!fly?.isConnected;
+      barBtn.remove();
+      await new Promise(r => setTimeout(r, 0));
+      const flyClosed = !fly?.isConnected;
+      return {ctxOpen, ctxClosed, flyOpen, flyClosed};
+    });
+    assert.deepEqual(floating, {ctxOpen:true, ctxClosed:true, flyOpen:true, flyClosed:true},
+      "context menu and active bar flyout close when their anchor leaves the DOM");
+
+    // Spatial-motion tab drag ends on window blur, capture dragend, or removed tab/strip.
+    const tabDrag = await page.evaluate(async () => {
+      await AtriumLazy.need("AtriumSpatialMotion");
+      const strip = document.createElement("div"); strip.style.display = "flex";
+      const t1 = document.createElement("button"); t1.className = "document-tab"; t1.dataset.tab = "tab1"; t1.draggable = true;
+      const t2 = document.createElement("button"); t2.className = "document-tab"; t2.dataset.tab = "tab2"; t2.draggable = true;
+      strip.append(t1, t2); document.body.append(strip);
+      AtriumSpatialMotion.tabs(strip, () => {});
+      const start = el => { const e = new DragEvent("dragstart", {bubbles:true, cancelable:true, dataTransfer:new DataTransfer()}); el.dispatchEvent(e); };
+      start(t1);
+      const active1 = !!AtriumSpatialMotion.dragOrder(strip);
+      window.dispatchEvent(new Event("blur"));
+      const afterBlur = AtriumSpatialMotion.dragOrder(strip);
+      start(t1);
+      const active2 = !!AtriumSpatialMotion.dragOrder(strip);
+      document.dispatchEvent(new DragEvent("dragend", {bubbles:true}));
+      const afterDragEnd = AtriumSpatialMotion.dragOrder(strip);
+      start(t1);
+      const active3 = !!AtriumSpatialMotion.dragOrder(strip);
+      t1.remove();
+      await new Promise(r => setTimeout(r, 0));
+      const afterRemove = AtriumSpatialMotion.dragOrder(strip);
+      strip.remove();
+      return {active1, afterBlur, active2, afterDragEnd, active3, afterRemove};
+    });
+    assert.deepEqual(tabDrag, {active1:true, afterBlur:null, active2:true, afterDragEnd:null, active3:true, afterRemove:null},
+      "tab drag session cleans up on blur, capture dragend and DOM removal");
+
     // A drag ends with its capture: a dock sash removed mid-drag (a render after Escape closed the panel
     // beside it) gets no release, and the body must not keep dock-resizing (no cursors, no selection).
     const sash = await page.evaluate(() => { const s = [...document.querySelectorAll(".dock-sash")].find(s => s.getClientRects().length && s.getBoundingClientRect().height > 40);

@@ -415,10 +415,12 @@ class ScriptSandboxTests(unittest.TestCase):
                     self.assertEqual((failed["error"], failed["transactions"], body), ("discard", 1, None))
                     self.assertNotIn("unchanged", failed)
 
-                    fallback, body = run("project.name = 'Legacy edit'; return 1;",
+                    fallback, body = run("project.name = 'Legacy edit'; console.log(new Map([[1, 2]])); return new Map([['a', {b: 3}]]);",
                                          modules=tuple(name for name in self.modules if name != "scripting"))
                     self.assertNotIn("unchanged", fallback)
                     self.assertNotIn("transactions", fallback)
+                    self.assertEqual(fallback["log"], ["[[1,2]]"])
+                    self.assertEqual(fallback["result"], [{"key": "a", "b": 3}])
                     self.assertEqual(json.loads(body)["name"], "Legacy edit")
                 finally:
                     runner.close()

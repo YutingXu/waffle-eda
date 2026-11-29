@@ -249,6 +249,31 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.ok(t.symbol.w<40.64,"fit narrows the symbol");
   assert.ok(t.onEntry(),"the wire ends on the fitted entry"); assert.equal(t.net(),"EN_PARENT","fit keeps the parent net");
   assert.ok(A.same(t.wire.points.at(-1),t.end),"the far end stays on its label");
+  // Properties · Entry side select reflows the entry and keeps attached wires & net connected.
+  t = wired("left", 5.08);
+  require(require("../support/app-source-paths.cjs").appFile("sch-object-inspector.js"));
+  const mkEl = (tag, text) => {
+    const node = {tag, text: text ?? "", value: "", children: [], attrs: {}, options: [],
+      append(...xs) { this.children.push(...xs); },
+      add(o) { this.options.push(o); },
+      setAttribute(k, v) { this.attrs[k] = v; }};
+    return node;
+  };
+  const oldOption = globalThis.Option;
+  globalThis.Option = function (text, value) { return {text, value}; };
+  const panel = mkEl("div");
+  try {
+    AtriumSchObjectInspector.inspector(panel, t.symbol,
+      {project: () => ({documents: [t.sch]}), doc: () => t.sch, defs: () => t.defs, unit: () => "mm", info() {}, edit: fn => fn()},
+      {el: mkEl, button: (label, fn) => Object.assign(mkEl("button", label), {onclick: fn}),
+        field: () => mkEl("input"), descend() {}, grid: 2.54});
+  } finally { globalThis.Option = oldOption; }
+  const walk = n => [n, ...(n.children || []).flatMap(walk)];
+  const sideSel = walk(panel).find(n => n.attrs?.["aria-label"] === "Entry side");
+  assert.ok(sideSel);
+  sideSel.value = "right"; sideSel.onchange();
+  assert.ok(t.onEntry(), "changing Entry side moves attached wire to the new entry point");
+  assert.equal(t.net(), "EN_PARENT", "changing Entry side preserves the hierarchical net");
 }
 // Sync matches Repeat(SIG) entries to the child's SIG port and keeps channels apart.
 {

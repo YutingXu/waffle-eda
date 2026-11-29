@@ -37,7 +37,7 @@ globalThis.AtriumFlexDRC = (() => {
     for (const i of doc.items || []) {
       if (i.kind === "via") {
         const a = layerNo(i.fromLayer), b = layerNo(i.toLayer);
-        out.push({id:i.id, owner:i.id, label:"Via", at:[i.x, i.y], size:i.diameter || 0, w:i.diameter || 0, h:i.diameter || 0, angle:0, round:true, net:i.net || "", span:a != null && b != null ? [Math.min(a, b), Math.max(a, b)] : [0, 127], via:true});
+        out.push({id:i.id, owner:i.id, item:i, label:"Via", at:[i.x, i.y], size:i.diameter || 0, w:i.diameter || 0, h:i.diameter || 0, angle:0, round:true, net:i.net || "", span:a != null && b != null ? [Math.min(a, b), Math.max(a, b)] : [0, 127], via:true});
       } else if (i.kind === "pad") {
         out.push({id:i.id, owner:i.id, label:"Pad " + (i.number || i.id), at:[i.x, i.y], size:Math.min(i.w || 0, i.h || 0), w:i.w || 0, h:i.h || 0, angle:i.angle || 0, round:/round|circle|oval|ellipse/i.test(i.shape || "round"), net:i.net || "", span:span(i.layer || (i.drill > 0 ? "Multi" : "Top"), i.drill)});
       } else if (i.kind === "part") {
@@ -81,6 +81,13 @@ globalThis.AtriumFlexDRC = (() => {
     // Teardrops on pads and vias in flex.
     const drops = new Set((doc.items || []).filter(i => i.kind === "graphic" && i.teardrop === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
     const lands = anchors(doc, defs).filter(a => a.size > 0 && flexAt(a.at));
+    const viaSizeOn = (via, li) => {
+      const VS = globalThis.AtriumViaStack, lk = layerKey(li);
+      if (VS) return VS.padOn(via, lk).diameter;
+      const bd = via?.backdrill, stop = bd && layerNo(bd.toLayer);
+      if (stop != null && (bd.from === "bottom" ? li > stop : li < stop)) return 0;
+      return via.diameter || 0;
+    };
     if (lands.length) {
       const cell = 2, grid = new Map(), key = (x, y) => Math.floor(x / cell) + "," + Math.floor(y / cell);
       for (const a of lands) {const k = key(...a.at); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(a);}
@@ -91,8 +98,10 @@ globalThis.AtriumFlexDRC = (() => {
         const li = t.span[0];
         for (const end of [t.points[0], t.points.at(-1)]) {
           for (const a of near(end)) {
-            if (li < a.span[0] || li > a.span[1] || dist(end, a.at) > a.size / 2 + EPS || (a.net && t.net && a.net !== t.net)) continue;
-            if (!(t.width < a.size - EPS)) continue;
+            if (li < a.span[0] || li > a.span[1]) continue;
+            const size = a.via ? viaSizeOn(a.item, li) : a.size;
+            if (!(size > 0) || dist(end, a.at) > size / 2 + EPS || (a.net && t.net && a.net !== t.net)) continue;
+            if (!(t.width < size - EPS)) continue;
             if (drops.has(t.id + "|" + a.id)) continue;
             const g = flexAt(a.at);
             flag(r, {id:t.id, title:t.label + " at " + a.label + " in " + g.name, detail:"No teardrop where the track meets the " + (a.via ? "via" : "pad") + " in flex region " + g.name + "; add one (Tools › Teardrops…)", at:a.at});

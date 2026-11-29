@@ -450,7 +450,16 @@ globalThis.AtriumRouter = (() => {
         } else addPolygon(W, o, core.map(p => [x + p[0], y + p[1]]), r, lo, hi, net);
       }
     } else addCapsule(W, o, x, y, x, y, diameter / 2, lo, hi, net);
-    if (W.holes && rec.item.drill > 0) addCapsule(W, o, x, y, x, y, rec.item.drill / 2, lo, hi, HOLE);
+    if (W.holes && rec.item.drill > 0) {
+      addCapsule(W, o, x, y, x, y, rec.item.drill / 2, lo, hi, HOLE);
+      if (rec.item.backdrill && globalThis.AtriumViaStack) {
+        for (const op of AtriumViaStack.drillSpans(rec.item, W.board, W.defs)) {
+          if (op.role !== "backdrill" || !(op.drill > 0)) continue;
+          const blo = layerIndex(op.from), bhi = layerIndex(op.to);
+          if (blo >= 0 && bhi >= 0) addCapsule(W, o, x, y, x, y, op.drill / 2, Math.min(blo, bhi), Math.max(blo, bhi), HOLE);
+        }
+      }
+    }
   }
   // Adds the copper (or keep-out) features for one model item. Returns the owner index.
   function addItem(W, it, parent, slot) {
@@ -487,7 +496,7 @@ globalThis.AtriumRouter = (() => {
       }
       const c = AtriumPCBAppearance.padCenter(it,parent), diameter = finite(it.diameter) ? it.diameter : .6;
       rec.net = W.nid(netName); rec.movable = !parent && !it.locked;
-      if (physicalSpan && (it.stackMode === "full" || it.stackMode === "tmb" || it.shape && it.shape !== "round")) {
+      if (physicalSpan && (it.backdrill || it.stackMode === "full" || it.stackMode === "tmb" || it.shape && it.shape !== "round")) {
         const C = AtriumLandContours, L = AtriumResolvedLand;
         const copper = W.contactCopper ??= C.copperLookup(W.board, W.defs);
         rec.viaSpan = span; rec.shoveRadius = diameter / 2;

@@ -392,7 +392,12 @@ globalThis.AtriumRigidFlex = (() => {
             if (!inBox(v.at, g.box, rad) || !circleIn(v.at, rad, g.points)) continue;
             const r = first("flexLayers", v);
             if (!r) break;
-            const ends = [v.item.fromLayer ? S().copperIndex(v.item.fromLayer) : masterTop, v.item.toLayer ? S().copperIndex(v.item.toLayer) : masterBottom];
+            const bd = v.item.backdrill, stop = bd?.toLayer ? S().copperIndex(bd.toLayer) : -1;
+            let a = v.item.fromLayer ? S().copperIndex(v.item.fromLayer) : masterTop;
+            let b = v.item.toLayer ? S().copperIndex(v.item.toLayer) : masterBottom;
+            if (a > b) [a, b] = [b, a];
+            if (stop >= a && stop <= b) { if (bd.from === "bottom") b = stop; else a = stop; }
+            const ends = [a, b];
             const absent = ends.filter(i => !g.copperIndex.has(i));
             if (absent.length) {flag(r, {id:v.id, title:v.label + " in " + g.name, detail:"Via ends on " + absent.map(label).join(", ") + ", absent from region " + g.name, at:v.at}); break;}
           }
@@ -416,15 +421,18 @@ globalThis.AtriumRigidFlex = (() => {
       }
     }
     // Vias and plated holes in flex or near bends.
+    const VS = globalThis.AtriumViaStack;
     if (active("flexVias")) for (const h of geo.holes) {
       if (h.what === "Pad" && h.ring == null) continue;
       const r = first("flexVias", h);
       if (!r) continue;
-      // The land (hole plus annular ring) reaching into flex counts, not only the centre.
-      const rad = (h.radius || 0) + (h.ring > 0 ? h.ring : 0), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => inBox(h.at, f.box, rad) && circleIn(h.at, rad, f.points));
+      const bdOp = h.item?.backdrill && VS?.drillSpans?.(h.item, doc, defs)?.find(op => op.role === "backdrill");
+      const holeR = Math.max(h.radius || 0, bdOp ? bdOp.drill / 2 : (h.item?.backdrill?.diameter || 0) / 2);
+      // The land (hole plus annular ring) or back-drill bore reaching into flex counts, not only the centre.
+      const rad = Math.max(holeR, (h.radius || 0) + (h.ring > 0 ? h.ring : 0)), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => inBox(h.at, f.box, rad) && circleIn(h.at, rad, f.points));
       if (g?.flex && !r.allowInFlex) {flag(r, {id:h.id, title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at}); continue;}
       for (const b of R.bends) {
-        const d = segDist(h.at, b.a, b.b) - h.radius - b.width / 2;
+        const d = segDist(h.at, b.a, b.b) - holeR - b.width / 2;
         if (d < r.bendKeepout - EPS) {flag(r, {id:h.id, title:h.what + " hole " + h.label + " near " + b.name, what:"Distance to bend zone", actual:Math.max(0, d), required:r.bendKeepout, limit:"min", at:h.at}); break;}
       }
     }

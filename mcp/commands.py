@@ -65,7 +65,7 @@ for _name, _spec in {
 
 # ---------------------------------------------------------------- schema pieces
 S = lambda n=256, **k: dict({"type": "string", "maxLength": n}, **k)  # noqa: E731
-DOC = S(description="Document ID or name. Defaults to the first document the command applies to.")
+DOC = S(description="Document ID or name. Defaults to the document holding id (or the first of ids), else the first document the command applies to.")
 IDS = {"type": "array", "items": S(), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Object IDs (see select)."}
 REFS = {"type": "array", "items": S(64), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Component designators."}
 SEL = {"document_id": DOC, "ids": IDS, "designators": REFS}

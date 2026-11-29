@@ -567,7 +567,7 @@ globalThis.AtriumContextMenu = (() => {
     ];
     const ctx = {host, project, doc:doc || host.doc(), item:null};
     const menu = popup(ctx, resolve(actions, ctx), doc?.name || (starter ? "Untitled" : project.name), x, y,
-      opts.returnFocus === undefined ? target : opts.returnFocus, false, false, !!opts.pointer);
+      opts.returnFocus === undefined ? target : opts.returnFocus, false, false, !!opts.pointer, target);
     if (target.matches?.("[data-doc], [data-tab], summary")) {marked = target; target.setAttribute("data-context-target", "");}
     return menu;
   }
@@ -664,7 +664,7 @@ globalThis.AtriumContextMenu = (() => {
   // right-click or a touch hold). A keyboard menu (Shift+F10, the menu key) and a dropdown hang flush
   // from their element, so they never take the inset.
   const POINTER_INSET = 2;
-  function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false) {
+  function popup(ctx, list, heading, x, y, focus, dropdown = false, above = false, pointer = false, anchor = focus) {
     const switching = !!root;
     close(false, true);
     root = build(list, ctx, 0);
@@ -712,6 +712,8 @@ globalThis.AtriumContextMenu = (() => {
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
     back = focus;
     lastCtx = ctx;
+    const menu = root;
+    if (anchor?.nodeType === 1) globalThis.AtriumLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
     items(root)[0]?.focus();
     globalThis.AtriumSurfaceMotion?.popover(root, true, {instant:switching});
     return root;
