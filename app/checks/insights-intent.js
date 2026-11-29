@@ -117,6 +117,8 @@ globalThis.AtriumInsightsIntent = (() => {
     if (!changed.length) throw Error(from + " is no longer in the design; check it again.");
     return changed;
   }
+  const renameFix = (from, to, label) => ({label, command:{type:"rename", from, to},
+    apply: (doc, project) => renameAll(project, doc, from, to)});
 
   // ---------------------------------------------------------------- pairs
   const INVERTS = /^(?:PCIE\d?|SATA|SGMII|MIPI|CSI|DSI)$/;
@@ -175,7 +177,7 @@ globalThis.AtriumInsightsIntent = (() => {
       }
       const count = complete.get(m.pattern) || 0;
       if (!near && count < 2) continue;
-      const fix = near && {label: t("insights.orphan.fix", {near, partner}), apply: (doc, project) => renameAll(project, doc, near, partner)};
+      const fix = near && renameFix(near, partner, t("insights.orphan.fix", {near, partner}));
       out.push({objects: spots.map(s => s.id), at: spots[0].at.slice(), net: n, severity: near ? "advice" : "tip",
         message: near ? t("insights.orphan.near", {name: n, partner, near}) : t("insights.orphan.message", {name: n, partner, count, pattern: m.pattern}),
         sig: ["pairOrphan", n, near || ""].join("|"), ...(fix ? {fix} : {})});
@@ -198,7 +200,7 @@ globalThis.AtriumInsightsIntent = (() => {
       if (!Number.isFinite(a.voltage) || !Number.isFinite(b.voltage)) continue; // VBUS with 5V: a nominal voltage is not a spelling
       const uses = n => F.names.get(n)?.n || 0, [to, from] = uses(al.net) >= uses(al.name) ? [al.net, al.name] : [al.name, al.net];
       out.push({...base, severity: "tip", message: t("insights.railconflict.same", {a: al.net, b: al.name, v: r2(va)}),
-        fix: {label: t("insights.railconflict.fix", {to, from}), apply: (doc, project) => renameAll(project, doc, from, to)}});
+        fix: renameFix(from, to, t("insights.railconflict.fix", {to, from}))});
     }
     return out;
   }
@@ -365,11 +367,15 @@ globalThis.AtriumInsightsIntent = (() => {
   // Many pairs named one way (a PCIe or LVDS bank) are one hint: "Declare all".
   const GROUP = 4;
   function declarationFix(groups, label) {
-    return {label, open(host) {
+    return {label, command:{type:"declare", groups}, open(host) {
       const run = () => host.edit(() => groups.length === 1 ? X().accept(host.project(), groups[0]) : X().acceptAll(host.project(), groups), label);
       if (G.AtriumSignals) return run();
       return G.AtriumLazy?.need?.("AtriumSignals").then(run, e => host.info?.(e.message));
     }};
+  }
+  function restoreFix({label, command}) {
+    if (command.type === "rename") return renameFix(command.from, command.to, label);
+    if (command.type === "declare") return declarationFix(command.groups, label);
   }
   function nameSuggestion(ctx) {
     const {F} = P(ctx), out = [], list = X().suggest(ctx.project, {F}).filter(g => g.kind === "diff" || g.kind === "bus");
@@ -401,7 +407,7 @@ globalThis.AtriumInsightsIntent = (() => {
   function install() {
     const R = I()?.register;
     if (!R || !X()) return false;
-    const reg = (id, [title, why, learnMore, prefHelp], run, o = {}) => R({id, kind: "schematic", severity: "advice", title, why, learnMore, prefHelp, scope: "doc", dirtyKinds: ELECTRICAL, run, ...o});
+    const reg = (id, [title, why, learnMore, prefHelp], run, o = {}) => R({id, kind: "schematic", severity: "advice", title, why, learnMore, prefHelp, scope: "doc", dirtyKinds: ELECTRICAL, restoreFix, run, ...o});
     reg("pairSwap", [t("insights.pairswap.title"), t("insights.pairswap.why"), t("insights.pairswap.learn"), () => t("insights.pairswap.pref_help")], pairSwap);
     reg("pairOrphan", [t("insights.orphan.title"), t("insights.orphan.why"), t("insights.orphan.learn"), () => t("insights.orphan.pref_help")], pairOrphan, {dirtyKinds: NAMES});
     reg("railConflict", [t("insights.railconflict.title"), t("insights.railconflict.why"), t("insights.railconflict.learn"), undefined], railConflict);

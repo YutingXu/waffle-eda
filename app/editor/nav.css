@@ -2,6 +2,11 @@
    DRC status and marker tooltip, Nets panel, PCB List and the one-row-per-
    command keyboard shortcuts editor. Tokens only; sizes scale with --fs-scale. */
 
+/* Shared list footer */
+.msg-foot {display:flex;justify-content:space-between;gap:12px;flex:none;height:20px;align-items:center;padding:0 8px;border-top:1px solid var(--line);color:var(--muted);font-size:var(--fs-11);white-space:nowrap;overflow:hidden}
+.msg-hint {color:var(--faint);overflow:hidden;text-overflow:ellipsis}
+@media(max-width:700px){.msg-hint {display:none}}
+
 /* ---------------------------------------------------------------- command palette */
 /* Keep the input and dialog measurable before the search module loads. */
 .nav-palette.ui-dialog {

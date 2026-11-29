@@ -115,6 +115,15 @@ globalThis.AtriumDesignQueryRecord = (() => {
     }
     return null;
   }
+  // These scopes can resolve class membership from board owners. Track their
+  // changes before loading the query and rules engines.
+  function ercUsesBoardScopes(project) {
+    return !!project?.rules?.list?.some(({type, enabled, scope}) => {
+      if (!/^erc[A-Z]/.test(type) || enabled === false || !scope) return false;
+      const kind = scope.kind ?? toSelector(scope)?.kind;
+      return !kind || kind === "query" || kind === "netclass" || kind === "componentclass";
+    });
+  }
   return Object.freeze({languageVersion, sourceLimit, create, valid, copy, selector, fromSelector, toSelector, isAll, isFuture,
-    savedLimit, savedId, validSaved, references});
+    ercUsesBoardScopes, savedLimit, savedId, validSaved, references});
 })();

@@ -32,6 +32,7 @@ globalThis.AtriumInsightsUI = (() => {
     "insights.ui.tip": "Tip",
     "insights.ui.advice": "Advice",
     "insights.ui.fix_done": "{label}. Undo reverts it in one step.",
+    "insights.ui.fix_stale": "The design changed. Check the insight again.",
     "insights.ui.dismiss": "Dismiss",
     "insights.ui.dismiss_all": "Dismiss all of this kind",
     "insights.ui.learn": "Learn more",
@@ -77,16 +78,28 @@ globalThis.AtriumInsightsUI = (() => {
   let host = null, engine = null, nowNext = false;
   let enabled = pref("insights.enabled", true) !== false, markers = pref("insights.markers", true) !== false;
   const seqs = new Map(), shown = new Map(); // docId → journal seq of the last finished pass; docId → {list, sig}
+  const workerResults = new Map(), workerFixes = new WeakMap();
   let hover = null, pinned = null, card = null, cardFor = null, cardCanvas = null, cardPane = null, cursor = new Map(), lastPass = null;
   let schematicInk = null;
 
   // ---------------------------------------------------------------- running
   const efficient = () => { try { return !!G.AtriumPower?.efficient?.(); } catch { return false; } };
   const S = () => G.AtriumChecks?.scheduler;
+  const workerSchematic = d => d?.kind === "schematic" && doc && G.AtriumNavHost === host;
+  const stateFor = id => workerResults.get(id) || engine.state(id);
   // o.now: no debounce; o.force: a pass even without an edit; o.heavy: the heavy checks too in Efficiency mode.
   function schedule(o = {}) { if (host && enabled) S()?.plan?.("insights", o); }
   // A document's journal stamp includes the sheets when an enabled check reads schematic evidence.
   function stampOf(d) {
+    if (workerSchematic(d)) {
+      const project = host.project(), versions = G.AtriumUndoStore?.projectDocumentVersions?.(project, true);
+      if (!versions) return null;
+      const v0 = versions[0];
+      return JSON.stringify([v0.floor, v0.project, v0.library, project.documents.flatMap((sheet, index) => {
+        const v = versions[index];
+        return sheet.kind === "schematic" || sheet.kind === "pcb" ? [[sheet.id, v.items, v.outer]] : [];
+      })]);
+    }
     const U = G.AtriumUndoStore, p = host.project(), out = [], docs = [d];
     if (d.kind === "schematic" || E().enabledChecks(d.kind).some(c => c.schematicInputs)) {
       for (const sheet of p?.documents || []) if (sheet !== d && sheet.kind === "schematic") docs.push(sheet);
@@ -99,14 +112,15 @@ globalThis.AtriumInsightsUI = (() => {
   const owes = d => !!engine?.state(d.id)?.owed?.size;
   function client(h) {
     G.AtriumChecks?.attach?.(h);
-    S()?.client?.({id: "insights", key: d => "insights:" + d.id, phase: () => "idle", unrecorded: "sync", heavy: true, efficiency: true,
+    S()?.client?.({id: "insights", key: d => "insights:" + d.id, phase: () => "idle",
+      unrecorded: d => workerSchematic(d) ? "idle" : "sync", heavy: true, efficiency: true,
       delay: o => { if (nowNext || o?.now) { nowNext = false; return 0; } return efficient() ? 1500 : 400; },
       enabled: () => enabled,
       docs: () => { const d = host.doc(); return d && ["pcb", "schematic"].includes(d.kind) ? [d] : []; },
       // Heavy checks an Efficiency-mode pass skipped are owed (the engine's state, which a replan keeps):
       // a pass is due for them when heavy checks may run, the delayed heavy pass (o.heavy) or any pass
       // outside Efficiency mode (turning it off cancels that delayed pass, and the stamp is unchanged).
-      due: (d, o) => !!(o?.force || (o?.heavy || !efficient()) && owes(d) || !engine.state(d.id) || stamps.get(d.id) == null || stamps.get(d.id) !== stampOf(d)),
+      due: (d, o) => !!(o?.force || (o?.heavy || !efficient()) && owes(d) || !stateFor(d.id) || stamps.get(d.id) == null || stamps.get(d.id) !== stampOf(d)),
       owes,
       onDocument: () => { closeCard(); hover = null; nowNext = true; },
       start: (d, slice, o) => start(d, o || {})});
@@ -115,26 +129,74 @@ globalThis.AtriumInsightsUI = (() => {
     const L = G.AtriumLazy, mods = new Set();
     for (const c of E().enabledChecks(d.kind)) for (const m of c.needs || []) if (!G[m]) mods.add(m);
     // The signal-integrity engine only matters where there is reference copper to check.
-    if (!d.items.some(i => i.kind === "polygon") && !(d.pcbDrawing?.pours || []).length) { mods.delete("AtriumSI"); mods.delete("AtriumReturnPath"); }
+    if ((mods.has("AtriumSI") || mods.has("AtriumReturnPath")) &&
+        !d.items.some(i => i.kind === "polygon") && !(d.pcbDrawing?.pours || []).length) { mods.delete("AtriumSI"); mods.delete("AtriumReturnPath"); }
     const want = [...mods].filter(m => L?.modules?.().includes(m) && !L.pending?.(m));
     return want;
   }
-  function start(d, o) {
-    if (!enabled || !d || !["pcb", "schematic"].includes(d.kind)) return null;
-    const want = needed(d);
-    if (want.length) { G.AtriumLazy.need(want).then(() => schedule({now: true}), () => {}); }
-    const U = G.AtriumUndoStore, since = seqs.has(d.id) ? seqs.get(d.id) : undefined, ch = U?.changed?.(d, since);
-    const hint = ch && since != null ? {from: since, to: ch.seq, ids: ch.ids, items: ch.items} : ch ? {from: null, to: ch.seq, ids: null, items: null} : null;
-    const opts = {outer: U?.outer?.(), skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force,
-      sheetChanged: s => { if (!U?.changed) return true; const c = U.changed(s, since); return since == null || c.ids == null || c.ids.size > 0; }};
-    const project = host.project(), defs = host.defs(), initialStamp = stampOf(d), it = engine.update(project, d, defs, hint, opts);
-    return (function* () {
-      for (;;) {
-        const r = it.next();
-        if (r.done) { stamps.set(d.id, initialStamp); finish(d, r.value, ch?.seq); return r.value; }
-        yield;
+  function* start(d, o) {
+    if (!enabled || !d || !["pcb", "schematic"].includes(d.kind)) return;
+    const remote = workerSchematic(d), U = G.AtriumUndoStore;
+    const opts = {outer: U?.outer?.(), skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
+    const project = host.project(), initialStamp = stampOf(d), revision = host.revision?.(), disk = U?.reconciledVersion?.();
+    const isCurrent = () => host.project() === project && host.doc() === d && host.revision?.() === revision &&
+      U?.reconciledVersion?.() === disk;
+    let background;
+    if (remote) {
+      while (host.drag?.()?.before) yield S().WAIT;
+      const active = E().enabledChecks(d.kind), supported = active.filter(c => c.restoreFix);
+      opts.checks = active.filter(c => !c.restoreFix).map(c => c.id);
+      if (supported.length) {
+        const controller = new AbortController(), locale = G.AtriumI18n?.locale?.() || "en";
+        const messages = locale === "en" ? null : G.AtriumI18n?.catalogue?.(locale);
+        const catalogue = messages && Object.fromEntries(Object.entries(messages).filter(([k]) => /^(insights|intent)\./.test(k)));
+        const options = {checks:supported.map(c => c.id), sensitivity:pref("insights.sensitivity", "normal"),
+          settings:Object.fromEntries(supported.map(c => [c.id,E().settingsFor(c)])),
+          force:opts.force, skipHeavy:opts.skipHeavy, allSignals:opts.allSignals};
+        try {
+          background = yield G.AtriumDesignWorker.run(host, "schematic-insights", {docId:d.id, locale, catalogue, options},
+            {signal:controller.signal, isCurrent});
+        } catch (error) {
+          if (error?.name !== "AbortError") throw error;
+          if (isCurrent()) queueMicrotask(() => schedule({now:true}));
+          return;
+        } finally {controller.abort();}
+        while (host.drag?.()?.before) yield S().WAIT;
+        if (!isCurrent()) return;
       }
-    })();
+    }
+    let local, seq;
+    if (!remote || opts.checks.length) {
+      const want = needed(d);
+      if (want.length) G.AtriumLazy.need(want).then(() => schedule({now:true}), () => {});
+      const since = seqs.get(d.id);
+      const ch = remote ? U?.recordedChanges?.(d, since) : U?.changed?.(d, since);
+      const hint = ch ? {from:since ?? null, to:ch.seq, ids:ch.ids, items:ch.items} : null;
+      seq = ch?.seq;
+      opts.sheetChanged = sheet => {
+        if (since == null || !U?.changed) return true;
+        const c = remote ? U.recordedChanges(sheet, since) : U.changed(sheet, since);
+        return c.ids == null || c.ids.size > 0;
+      };
+      local = yield* engine.update(project, d, host.defs(), hint, opts);
+    }
+    if (remote) {
+      if (!isCurrent()) return;
+      const insights = background?.insights.map(({fix, ...ins}) => {
+        if (fix) {
+          ins.fix = E().check(ins.check)?.restoreFix(fix);
+          workerFixes.set(ins, {project, d, revision, disk});
+        }
+        return ins;
+      }) || [];
+      workerResults.set(d.id, {insights, notes:background?.notes || []});
+      if (!opts.checks.length && engine.state(d.id)) engine.reset(d.id);
+    }
+    const result = background && local ? {...background, ms:background.ms + local.ms, ran:[...local.ran || [], ...background.ran || []]} :
+      background || local || {mode:"none", ms:0};
+    stamps.set(d.id, initialStamp);
+    finish(d, result, seq);
+    return result;
   }
   function finish(d, r, seq) {
     if (seq != null) seqs.set(d.id, seq);
@@ -147,6 +209,7 @@ globalThis.AtriumInsightsUI = (() => {
     // overlay keeps their highlight and a pending hover still opens. The open card follows too: its
     // wording, its Fix and the Fix preview all come from the new insight. A card whose insight is gone
     // closes, and the focus it held returns to the canvas.
+    if (!hover && !cardFor) return;
     const fresh = new Map(current(d).map(x => [x.key, x]));
     if (hover?.doc === d.id) hover = fresh.get(hover.key) || null;
     if (cardFor && !fresh.has(cardFor.key)) closeCard({focus: !!card?.contains(doc.activeElement)});
@@ -159,7 +222,10 @@ globalThis.AtriumInsightsUI = (() => {
     const c = shown.get(d.id);
     if (c && c.sig === sig && c.project === p) return c.list;
     // A hint the rule or the fab already reports for the same object is left out (one check per question).
-    const list = E().visible(p, engine.list(d.id)).filter(x => !K?.shadowed?.(K.fromInsight(x)));
+    let all = engine.list(d.id);
+    const remote = workerResults.get(d.id)?.insights;
+    if (remote?.length) all = all.length ? all.concat(remote).sort(E().order) : remote;
+    const list = E().visible(p, all).filter(x => !K?.shadowed?.(K.fromInsight(x)));
     shown.set(d.id, {sig, list, project: p});
     return list;
   }
@@ -285,9 +351,11 @@ globalThis.AtriumInsightsUI = (() => {
   const paneOf = c => host?.panes?.().find(p => p.canvas === c) || null;
   function groupAt(pane, x, y) {
     const d = host.docById?.(pane.docId) || host.doc();
-    if (!d || !markers || !enabled) return null;
+    if (!d || (d.kind !== "pcb" && d.kind !== "schematic") || !markers || !enabled) return null;
+    const rows = drawn(d, pane.options, pane.canvas);
+    if (!rows.length) return null;
     const b = pane.canvas.getBoundingClientRect(), M = PM();
-    const group = M.pick(markerPlan(d, drawn(d, pane.options, pane.canvas), M.paneFrame(pane, b)), x - b.left, y - b.top);
+    const group = M.pick(markerPlan(d, rows, M.paneFrame(pane, b)), x - b.left, y - b.top);
     return group && {...group, get findings() { return group.members.map(G.AtriumChecks.fromInsight); }};
   }
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.rep || null;
@@ -438,6 +506,11 @@ globalThis.AtriumInsightsUI = (() => {
     if (o.focus) canvas?.focus?.({preventScroll: true});
   }
   function applyFix(ins) {
+    const pass = workerFixes.get(ins);
+    if (pass && (host.project() !== pass.project || host.doc() !== pass.d || host.revision?.() !== pass.revision ||
+        G.AtriumUndoStore?.reconciledVersion?.() !== pass.disk || host.drag?.()?.before)) {
+      host.info?.(t("insights.ui.fix_stale")); schedule({now:true, force:true}); return;
+    }
     const label = ins.fix.label;
     // A fix that opens a dialog (Resolve… on a placeholder) makes its own undo step, if any.
     if (typeof ins.fix.open === "function" && typeof ins.fix.apply !== "function") { closeCard({focus: false}); try { ins.fix.open(host); } catch (e) { host.info?.(e.message); } return; }
@@ -462,7 +535,7 @@ globalThis.AtriumInsightsUI = (() => {
   function go(dir) {
     if (!enabled) { host.info?.(t("insights.ui.off")); return; }
     const d = host.doc(), list = current(d);
-    if (!list.length) { host.info?.(t("insights.ui.none")); if (!engine.state(d.id)) schedule({now: true}); return; }
+    if (!list.length) { host.info?.(t("insights.ui.none")); if (!stateFor(d.id)) schedule({now: true}); return; }
     const k = cursor.get(d.id), at = cardFor ? list.findIndex(x => x.key === cardFor.key) : list.findIndex(x => x.key === k);
     const i = at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length;
     focusInsight(list[i], {focus: true});
@@ -479,7 +552,6 @@ globalThis.AtriumInsightsUI = (() => {
   }
   let messagesOpen = false;
   function rows(d) {
-    const s = engine.state(d.id);
     return E().messages(current(d), d, {ms: lastPass?.docId === d.id ? lastPass.ms : 0, dismissed: E().dismissedCount(host.project())});
   }
   function showMessages() {
@@ -487,10 +559,10 @@ globalThis.AtriumInsightsUI = (() => {
     if (!M && L?.need) { L.need("AtriumMessages").then(showMessages, e => host.info?.(e.message)); return; }
     const d = host.doc();
     if (!enabled) { host.info?.(t("insights.ui.off")); return; }
-    if (!engine.state(d.id)) schedule({now: true});
+    if (!stateFor(d.id)) schedule({now: true});
     messagesOpen = true;
     M.show({...host.messageContext(), info: host.info}, {title: t("insights.ui.messages_title", {name: d.name}), group: "Insights", messages: rows(d),
-      rerun: () => { engine.reset(d.id); seqs.delete(d.id); shown.delete(d.id); stamps.delete(d.id); schedule({now: true, force: true, heavy: true}); }, rerunLabel: t("insights.ui.refresh"), rerunTitle: t("insights.ui.refresh_title"),
+      rerun: () => { engine.reset(d.id); workerResults.delete(d.id); seqs.delete(d.id); shown.delete(d.id); stamps.delete(d.id); schedule({now: true, force: true, heavy: true}); }, rerunLabel: t("insights.ui.refresh"), rerunTitle: t("insights.ui.refresh_title"),
       options: () => G.AtriumLazy?.need?.("AtriumPrefs").then(P => P.open("insights")), optionsLabel: t("insights.ui.prefs"), optionsTitle: t("insights.ui.prefs_title"),
       onChoose: m => { if (m?.insight) focusInsight(m.insight); }});
   }
@@ -572,7 +644,7 @@ globalThis.AtriumInsightsUI = (() => {
   function setEnabled(on, o = {}) {
     enabled = !!on;
     if (!o.quiet) try { G.AtriumPref?.set?.("insights.enabled", enabled); } catch { /* storage */ }
-    if (!enabled) { closeCard(); S()?.cancel?.("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); G.AtriumChecks?.clear?.(null, "insights"); } else schedule({now: true});
+    if (!enabled) { closeCard(); S()?.cancel?.("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.AtriumChecks?.clear?.(null, "insights"); } else schedule({now: true});
     host?.invalidate?.();
   }
   function setMarkers(on) {
@@ -602,8 +674,9 @@ globalThis.AtriumInsightsUI = (() => {
     // The scheduler plans the passes (change, document, panes, visibility, Efficiency mode); here only the card.
     h.on("change", () => { if (!pinned) closeCard(); });
     h.on("replace", () => {
-      S()?.cancel?.("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); closeCard();
+      S()?.cancel?.("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); closeCard();
     });
+    h.on("folder-owner", () => {if (workerSchematic(h.doc())) schedule();});
     client(h);
     if (doc) {
       C()?.menuItem?.("tools", "insights-panel", "List Design Insights", {after: "drc-prev"});
@@ -624,5 +697,5 @@ globalThis.AtriumInsightsUI = (() => {
   if (!registerPrefs() && doc) G.AtriumLazy?.need?.("AtriumPrefs").then(registerPrefs, () => {});
   C()?.ready?.(attach);
   return Object.freeze({schedule, current: () => host ? current(host.doc()) : [], open: (ins, o) => openCard(ins, null, {pinned: true, ...o}), close: closeCard, next: () => go(1), prev: () => go(-1),
-    showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => engine, running: () => !!S()?.running?.("insights"), _card: () => card});
+    showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), running: () => !!S()?.running?.("insights"), _card: () => card});
 })();

@@ -306,9 +306,11 @@ namespace Waffle.Windows
         }
 
         /// git_head.py arguments (after the script path) for one query, or null when refused.
-        public static List<string> CommandLine(string op, object raw, string project)
+        public static List<string> CommandLine(string op, object raw, string project) => CommandLine(op, raw, project, out _);
+
+        internal static List<string> CommandLine(string op, object raw, string project, out string json)
         {
-            var json = Arguments(op, raw);
+            json = Arguments(op, raw);
             if (json == null) return null;
             var args = new List<string> { "--project", project, "--query", op, "--args=" + json };
             if (op == "read") args.Add("--desktop-stream");

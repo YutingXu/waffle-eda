@@ -876,6 +876,7 @@ async function main(){
     await require("./checks/browser-drc-messages.js")(browser);
     await require("./checks/browser-show-in-messages.js")(browser);
     await require("./canvas/browser-schematic-net-navigation.js")(browser);
+    await require("./editor/browser-schematic-worker.cjs")(browser);
     await require("./canvas/browser-view3d-open.js")(browser,["navigation","open","folder"]);
     await require("./editor/browser-editing-input.js")(browser);
     await require("./schematic/browser-sch-terminal-drag.js")(browser);
@@ -896,6 +897,7 @@ async function main(){
     await require("./project/browser-welcome-open.js")(browser);
     await require("./library/browser-library-families.js")(browser);
     await require("./library/browser-library-preview.js")(browser);
+    await require("./library/browser-symbol-wizard.js")(browser);
     await require("./library/browser-library-demand.js")(browser);
     await require("./library/browser-group-library.js")(browser);
     await require("./library/browser-component-match.js")(browser);

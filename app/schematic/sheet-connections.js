@@ -4,7 +4,7 @@
 // to establish connectivity. Keep instance identities for repeated sheet symbols.
 globalThis.AtriumSheetConnections = (() => {
   const H = globalThis.AtriumHierarchy, S = globalThis.AtriumSchObjects;
-  const indexes = new WeakMap();
+  const indexes = new WeakMap(), positions = new WeakMap();
   const labels = {port:"Port", offsheet:"Off-sheet connector", entry:"Sheet entry", label:"Net label", power:"Power port"};
   function direction(obj) {return obj.io === "bidi" ? "bidirectional" : obj.io || "unspecified";}
   const key = (item, entry) => JSON.stringify([item, entry ?? null]);
@@ -56,10 +56,11 @@ globalThis.AtriumSheetConnections = (() => {
       const doc = instance.doc, items = new Map();
       byInstance.set(instance, items);
       if (!byDoc.has(doc.id)) byDoc.set(doc.id, new Map());
-      function register(item, entry, kind) {
+      function register(item, entry, kind, itemIndex, entryIndex) {
         const name = entry?.name ?? item.text;
         const t = {doc, item, entry, kind, name, io:direction(entry || item), instance, keys:[]};
         targets.push(t); items.set(entry || item, t);
+        positions.set(t, {itemIndex, entryIndex});
         add(byDoc.get(doc.id), key(item.id, entry?.id), t);
         const matchName=kind === "entry" ? S.repeatEntry(name) || name : name;
         let examples=byName.get(matchName);
@@ -67,10 +68,15 @@ globalThis.AtriumSheetConnections = (() => {
         const exampleKey=JSON.stringify([doc.id,kind,entry ? item.id : null]);
         if (!examples.has(exampleKey)) examples.set(exampleKey,t);
       }
-      for (const item of doc.items) {
+      for (const [itemIndex, item] of doc.items.entries()) {
         if (++work % 128 === 0) yield;
-        if (item.kind === "sheetsymbol") for (const e of item.entries || []) {register(item, e, "entry"); if (++work % 128 === 0) yield;}
-        else {const kind = H.sourceType(item); if (kind) register(item, null, kind);}
+        if (item.kind === "sheetsymbol") for (const [entryIndex, entry] of (item.entries || []).entries()) {
+          register(item, entry, "entry", itemIndex, entryIndex);
+          if (++work % 128 === 0) yield;
+        } else {
+          const kind = H.sourceType(item);
+          if (kind) register(item, null, kind, itemIndex);
+        }
       }
     }
     function link(t, k) {if (t) {t.keys.push(k); add(nets, k, t);}}
@@ -141,5 +147,41 @@ globalThis.AtriumSheetConnections = (() => {
     while (!step.done) step = it.next();
     return step.value;
   }
-  return {labels, direction, stages, index};
+  // Return only the requested preview page and live-object locators. Keep the
+  // project topology and all of the lookup tables resident in the worker.
+  function workerLookup(compiled, {target, net, docId} = {}) {
+    if (!target && net == null) return true;
+    const graph = index(compiled);
+    const locator = t => t && {docId:t.doc.id, itemId:t.item.id, entryId:t.entry?.id, ...positions.get(t),
+      kind:t.kind, name:t.name, io:t.io, instance:{id:t.instance.id, suffix:t.instance.suffix,
+        label:t.instance.label, repeated:!!t.instance.parent && compiled.instances.some(other => other !== t.instance && other.doc === t.doc)}};
+    if (target) {
+      const {docId, itemId, entryId, instanceId, power, direct, brief, offset = 0} = target;
+      const limit = Math.min(16, Math.max(1, target.limit || 8));
+      const result = graph.targetsFor(docId, itemId, entryId, instanceId, power ? limit : undefined) ||
+        (instanceId && graph.targetsFor(docId, itemId, entryId, null, power ? limit : undefined));
+      if (!result) return null;
+      const list = direct && !power && result.direct.length ? result.direct : result.targets;
+      return {source:locator(result.source), targets:list.slice(offset,offset + limit).map(locator),
+        destination:result.direct.length === 1 ? locator(result.direct[0]) : null,
+        ignored:brief ? result.ignored.slice(0,1) : result.ignored, count:result.count,
+        listCount:power ? result.count : list.length, sheets:result.sheets, otherSheet:result.otherSheet};
+    }
+    const matches = graph.connectionsFor(net);
+    const first = matches[0], onSheet = docId && matches.find(t => t.doc.id === docId);
+    if (!first) return [];
+    return !onSheet || first === onSheet ? [locator(first)] : [locator(first),locator(onSheet)];
+  }
+  function bindTarget(host, locator) {
+    if (!locator) return null;
+    const {docId, itemId, entryId, itemIndex, entryIndex, kind, name, io, instance} = locator;
+    function at(list, index, id) {
+      const value = list?.[index];
+      return value?.id === id ? value : list?.find(item => item.id === id);
+    }
+    const doc = host.docById(docId), item = at(doc?.items, itemIndex, itemId);
+    const entry = entryId == null ? null : at(item?.entries, entryIndex, entryId);
+    return item && (entryId == null || entry) ? {doc, item, entry, kind, name, io, instance} : null;
+  }
+  return {labels, direction, stages, index, workerLookup, bindTarget};
 })();

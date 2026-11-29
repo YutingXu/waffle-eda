@@ -747,7 +747,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var folderEventSequence = 0
     private var applyingFolders = Set<String>()                 // main thread until the install result arrives
     private var pendingFolderRequests = 0
-    private var visibleFolder: (grant: String, manifest: URL)?
+    private var visibleFolder: (grant: String, manifest: URL)? {
+        didSet {
+            if oldValue?.grant != visibleFolder?.grant || oldValue?.manifest != visibleFolder?.manifest { gitPickerSession = nil }
+        }
+    }
+    private var gitPickerSession: GitPickerSession?
 
     private var pickedHistory: (token: String, path: URL)?
     private var gitSource: (token: String, path: URL)?
@@ -1331,8 +1336,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         guard NSApp.keyWindow === window, window.attachedSheet == nil, initialPageReady else { normalEditing(); return }
         let script = """
         const el=document.activeElement;
-        if(document.querySelector('dialog[open]') || el?.isContentEditable ||
-            el?.closest('input,textarea,select,[role=textbox]') || window.getSelection()?.toString())return false;
+        const history = (action==='undo'||action==='redo') && globalThis.AtriumEditorKeys?.ownsHistory(el);
+        if(!history && (document.querySelector('dialog[open]') || el?.isContentEditable ||
+            el?.closest('input,textarea,select,[role=textbox]') || window.getSelection()?.toString()))return false;
         window.dispatchEvent(new CustomEvent('atrium-command',{detail:action}));
         return true;
         """
@@ -2929,16 +2935,20 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         guard let active = binding, token == active.token, let resources = Bundle.main.resourceURL else {
             reply(id, error: "Save or open a Waffle project to compare its Git revision."); return
         }
-        guard let op = op, let json = Desktop.gitQueryArguments(op: op, args: args) else {
+        guard let op = op, Self.gitQueryKeys[op] != nil else {
             reply(id, error: "Waffle does not run that Git query."); return
         }
         if active.token == visibleFolder?.grant && !Self.folderGitQueries.contains(op) {
             reply(id, error: "This Git command is unavailable for a folder project."); return
         }
-        var arguments = ["python3","-I","-B",resources.appendingPathComponent("native/git_head.py").path,"--project",active.path.path,
-                         "--query",op,"--args=" + json]
-        if op == "read" { arguments.append("--desktop-stream") }
-        runGitHelper(id:id,active:active,command:arguments,listing:op != "read",advisoryStatus:advisory && op == "status")
+        var picker: GitPickerSession?
+        if active.token == visibleFolder?.grant && (op == "refs" || op == "log") {
+            if gitPickerSession == nil { gitPickerSession = GitPickerSession() }
+            picker = gitPickerSession
+        }
+        let command = ["python3","-I","-B",resources.appendingPathComponent("native/git_head.py").path,"--project",active.path.path]
+        runGitHelper(id:id,active:active,command:command,listing:op != "read",advisoryStatus:advisory && op == "status",
+                     query:(op,args,picker))
     }
 
     static let folderGitQueries: Set<String> = ["createBranch","refs","status","log","fileLog","projectLog","projectBlobs","folderRevisions","mergeBase",
@@ -3002,14 +3012,47 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         return String(data: data, encoding: .utf8)
     }
 
-    private func runGitHelper(id: Int, active: (token: String, path: URL), command: [String], listing: Bool, advisoryStatus: Bool = false) {
+    private static func gitResult(_ command: [String], listing: Bool,
+                                  query: (op: String, args: Any?, picker: GitPickerSession?)?) throws -> Any {
+        var arguments = command
+        if let query = query {
+            guard let json = gitQueryArguments(op: query.op, args: query.args) else { throw HostFiles.failure("Waffle does not run that Git query.") }
+            if let result = try query.picker?.read(command, op: query.op, arguments: json) { return result }
+            arguments += ["--query",query.op,"--args=" + json]
+            if !listing { arguments.append("--desktop-stream") }
+        }
+        let child = Process(), output = Pipe(), errors = Pipe()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        child.arguments = arguments
+        child.standardOutput = output
+        child.standardError = errors
+        try child.run()
+        let bytes = try output.fileHandleForReading.readToEnd() ?? Data()
+        let diagnostic = try errors.fileHandleForReading.readToEnd() ?? Data()
+        child.waitUntilExit()
+        guard child.terminationStatus == 0 else {
+            let message = String(decoding: diagnostic.prefix(1600), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw HostFiles.failure(message.isEmpty ? "Could not read the Git revision." : message)
+        }
+        if listing { return try JSONSerialization.jsonObject(with: bytes) }
+        guard let separator = bytes.prefix(65536).firstIndex(of: 10),
+              let info = try JSONSerialization.jsonObject(with: bytes.prefix(upTo: separator)) as? [String:Any],
+              let size = info["size"] as? Int, size == bytes.count - separator - 1,
+              let commit = info["revision"] as? String, let path = info["path"] as? String else {
+            throw HostFiles.failure("Git returned an incomplete or invalid UTF-8 project.")
+        }
+        let payload = bytes.suffix(size)
+        let utf8 = payload.starts(with: [0xef,0xbb,0xbf]) ? payload.dropFirst(3) : payload
+        guard let text = String(data: utf8, encoding: .utf8) else { throw HostFiles.failure("Git returned an incomplete or invalid UTF-8 project.") }
+        var item: [String: Any] = ["revision":commit, "path":path, "text":text]
+        if let blob = info["blob"] as? String { item["blob"] = blob }
+        return item
+    }
+
+    private func runGitHelper(id: Int, active: (token: String, path: URL), command: [String], listing: Bool, advisoryStatus: Bool = false,
+                              query: (op: String, args: Any?, picker: GitPickerSession?)? = nil) {
         let folder = visibleFolder?.grant == active.token ? active.token : nil
         DispatchQueue.global(qos: .userInitiated).async {
-            let child = Process(), output = Pipe(), errors = Pipe()
-            child.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            child.arguments = command
-            child.standardOutput = output
-            child.standardError = errors
             do {
                 let lease = try folder.flatMap { grant in
                     try self.folderQueue.sync { () -> AnyObject? in
@@ -3021,30 +3064,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     }
                 }
                 defer { withExtendedLifetime(lease) {} }
-                try child.run()
-                let bytes = try output.fileHandleForReading.readToEnd() ?? Data()
-                let diagnostic = try errors.fileHandleForReading.readToEnd() ?? Data()
-                child.waitUntilExit()
-                guard child.terminationStatus == 0 else {
-                    let message = String(decoding: diagnostic.prefix(1600), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                    throw NSError(domain: "AtriumGit", code: 1, userInfo: [NSLocalizedDescriptionKey: message.isEmpty ? "Could not read the Git revision." : message])
-                }
-                let result: Any
-                if listing {
-                    result = try JSONSerialization.jsonObject(with: bytes)
-                } else {
-                    let invalid = NSError(domain: "AtriumGit", code: 1, userInfo: [NSLocalizedDescriptionKey:"Git returned an incomplete or invalid UTF-8 project."])
-                    guard let separator = bytes.prefix(65536).firstIndex(of: 10),
-                          let info = try JSONSerialization.jsonObject(with: bytes.prefix(upTo: separator)) as? [String:Any],
-                          let size = info["size"] as? Int, size == bytes.count - separator - 1,
-                          let commit = info["revision"] as? String, let path = info["path"] as? String else { throw invalid }
-                    let payload = bytes.suffix(size)
-                    let utf8 = payload.starts(with: [0xef,0xbb,0xbf]) ? payload.dropFirst(3) : payload
-                    guard let text = String(data: utf8, encoding: .utf8) else { throw invalid }
-                    var item: [String: Any] = ["revision":commit, "path":path, "text":text]
-                    if let blob = info["blob"] as? String { item["blob"] = blob }
-                    result = item
-                }
+                let result = try Self.gitResult(command, listing: listing, query: query)
                 DispatchQueue.main.async {
                     if self.historyProject?.token == active.token || self.gitSource?.token == active.token { self.reply(id, result) }
                     else { self.reply(id, error: "The active project changed. Open revision review again.") }

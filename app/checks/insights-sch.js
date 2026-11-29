@@ -142,8 +142,8 @@ globalThis.AtriumInsightsSch = (() => {
     return null;
   }
   // Findings can outlive this pass. Keep only the two names needed by the later editor action.
-  function renameFix(from, to) {
-    return {label: t("insights.typo.fix", {name: from, other: to}), apply(doc, project) {
+  function renameFix(from, to, label = t("insights.typo.fix", {name: from, other: to})) {
+    return {label, command: {type:"rename", from, to}, apply(doc, project) {
       const changed = [];
       for (const sheet of project?.documents || [doc]) for (const item of sheet.items) {
         if ((item.kind === "netlabel" || item.kind === "power" || item.kind === "port" || item.kind === "offsheet") && item.text === from) {
@@ -153,6 +153,32 @@ globalThis.AtriumInsightsSch = (() => {
         }
       }
       return changed;
+    }};
+  }
+  function snapFix(id, idx, to, label) {
+    return {label, command:{type:"snap", id, idx, to}, apply(doc) {
+      const item = doc.items.find(i => i.id === id);
+      if (!item?.points?.[idx]) throw Error("The wire changed; check the sheet again.");
+      item.points[idx] = to.slice();
+      return [id];
+    }};
+  }
+  function restoreFix({label, command}) {
+    if (command.type === "rename") return renameFix(command.from, command.to, label);
+    if (command.type === "snap") return snapFix(command.id, command.idx, command.to, label);
+    return openFix(command.type, command.id, label);
+  }
+  function openFix(type, id, label) {
+    return {label, command:{type, id}, open(host) {
+      if (type === "checklist") return G.AtriumLazy?.need("AtriumSheetWidgetEditor").then(ui => ui.open(id, host));
+      const sheet = host.doc();
+      const resolve = () => {
+        if (host.doc() !== sheet) return;
+        const item = sheet.items.find(i => i.id === id);
+        if (item?.kind === "part") return G.AtriumPlaceholderUI?.resolveDialog?.(host, item);
+      };
+      if (G.AtriumPlaceholderUI) return resolve();
+      return G.AtriumLazy?.need("AtriumGenericPartsUI").then(resolve, error => host.info?.(error.message));
     }};
   }
   function typoCheck(ctx) {
@@ -249,11 +275,7 @@ globalThis.AtriumInsightsSch = (() => {
         const id = w.id, to = best.p.at.slice(), idx = end;
         out.push({objects: [id, best.p.part.id], at: q.slice(), line: [q, to], severity: "advice", message: t("insights.near.message", {gap: N(best.d), ref: best.p.part.ref, pin: best.p.pin.number}),
           sig: ["near", best.p.pin.number, idx ? "end" : "start"].join("|"),
-          fix: {label: t("insights.near.fix", {ref: best.p.part.ref, pin: best.p.pin.number}), apply(d) {
-            const it = d.items.find(i => i.id === id); if (!it?.points?.[idx]) throw Error("The wire changed; check the sheet again.");
-            it.points[idx] = to.slice();
-            return [id];
-          }}});
+          fix: snapFix(id, idx, to, t("insights.near.fix", {ref: best.p.part.ref, pin: best.p.pin.number}))});
       }
     }
     return out;
@@ -291,14 +313,15 @@ globalThis.AtriumInsightsSch = (() => {
       const what = G.AtriumPlaceholders?.FAMILIES?.[def.generic.family]?.label?.(def.generic.params) || def.generic.family;
       const id = i.id;
       out.push({objects: [id], at: [i.x, i.y], message: t("insights.placeholder.message", {ref: i.ref, what}), sig: ["placeholder", def.generic.family].join("|"),
-        fix: {label: t("insights.placeholder.fix"), open: host => G.AtriumPlaceholderUI?.resolveDialog?.(host, i)}});
+        fix: openFix("placeholder", id, t("insights.placeholder.fix"))});
     }
     return out;
   }
   function install() {
-    const R = I()?.register;
-    if (!R) return false;
-    R({id:"openSheetTodo",kind:"schematic",severity:"tip",title:"Open sheet to-do",scope:"doc",dirtyKinds:["textframe"],
+    const register = I()?.register;
+    if (!register) return false;
+    const R = check => register({kind:"schematic", scope:"doc", restoreFix, ...check});
+    R({id:"openSheetTodo",severity:"tip",title:"Open sheet to-do",dirtyKinds:["textframe"],
       inputStamp:(project,doc)=>doc.items.filter(i=>i.widget?.type==="todo").flatMap(i=>i.widget.state.rows.filter(r=>r.threadId)
         .map(r=>r.threadId+"/"+(project.review?.records?.[r.threadId]?.status || ""))).join("|"),
       run(ctx) {
@@ -307,19 +330,19 @@ globalThis.AtriumInsightsSch = (() => {
           for (const r of i.widget.state.rows) {
             const checked=r.threadId?ctx.project.review?.records?.[r.threadId]?.status==="resolved":r.done;
             if (!checked) results.push({objects:[i.id],at:[i.x,i.y],sig:r.id,message:[r.text,r.assignee,r.due].filter(Boolean).join(" · "),
-              fix:{label:"Open checklist",open:host=>G.AtriumLazy?.need("AtriumSheetWidgetEditor").then(ui=>ui.open(i.id,host))}});
+              fix:openFix("checklist", i.id, "Open checklist")});
           }
         }
         return results;
       }});
-    R({id: "netTypo", kind: "schematic", severity: "advice", title: t("insights.typo.title"), why: t("insights.typo.why"), prefHelp: () => t("insights.typo.pref_help"), learnMore: t("insights.typo.learn"), scope: "doc", run: typoCheck}); // its message counts pins: any edit can change them
-    R({id: "decoupling", kind: "schematic", severity: "advice", title: t("insights.decoupling.title"), why: t("insights.decoupling.why"), prefHelp: () => t("insights.decoupling.pref_help"), learnMore: t("insights.decoupling.learn"), scope: "doc", run: decouplingCheck});
-    R({id: "i2cPullup", kind: "schematic", severity: "advice", title: t("insights.i2c.title"), why: t("insights.i2c.why"), prefHelp: () => t("insights.i2c.pref_help"), learnMore: t("insights.i2c.learn"), scope: "doc", run: i2cCheck});
-    R({id: "wireNearPin", kind: "schematic", severity: "advice", title: t("insights.near.title"), why: t("insights.near.why"), prefHelp: () => t("insights.near.pref_help"), learnMore: t("insights.near.learn"), scope: "doc",
+    R({id: "netTypo", severity: "advice", title: t("insights.typo.title"), why: t("insights.typo.why"), prefHelp: () => t("insights.typo.pref_help"), learnMore: t("insights.typo.learn"), run: typoCheck}); // its message counts pins: any edit can change them
+    R({id: "decoupling", severity: "advice", title: t("insights.decoupling.title"), why: t("insights.decoupling.why"), prefHelp: () => t("insights.decoupling.pref_help"), learnMore: t("insights.decoupling.learn"), run: decouplingCheck});
+    R({id: "i2cPullup", severity: "advice", title: t("insights.i2c.title"), why: t("insights.i2c.why"), prefHelp: () => t("insights.i2c.pref_help"), learnMore: t("insights.i2c.learn"), run: i2cCheck});
+    R({id: "wireNearPin", severity: "advice", title: t("insights.near.title"), why: t("insights.near.why"), prefHelp: () => t("insights.near.pref_help"), learnMore: t("insights.near.learn"),
       defaults: {distance: {low: .3, normal: .6, high: 1}}, settings: [{key: "distance", label: "Wire ends within", unit: "mm", min: .05, max: 5, step: .05}], run: nearCheck});
-    R({id: "singlePin", kind: "schematic", severity: "tip", title: t("insights.single.title"), why: t("insights.single.why"), prefHelp: () => t("insights.single.pref_help"), learnMore: t("insights.single.learn"), scope: "doc", run: singleCheck});
-    R({id: "floatingInput", kind: "schematic", severity: "advice", title: t("insights.float.title"), why: t("insights.float.why"), prefHelp: () => t("insights.float.pref_help"), learnMore: t("insights.float.learn"), scope: "doc", run: floatCheck});
-    R({id: "placeholder", kind: "schematic", severity: "tip", title: t("insights.placeholder.title"), why: t("insights.placeholder.why"), prefHelp: () => t("insights.placeholder.pref_help"), learnMore: t("insights.placeholder.learn"), scope: "doc", dirtyKinds: ["part"], run: placeholderCheck});
+    R({id: "singlePin", severity: "tip", title: t("insights.single.title"), why: t("insights.single.why"), prefHelp: () => t("insights.single.pref_help"), learnMore: t("insights.single.learn"), run: singleCheck});
+    R({id: "floatingInput", severity: "advice", title: t("insights.float.title"), why: t("insights.float.why"), prefHelp: () => t("insights.float.pref_help"), learnMore: t("insights.float.learn"), run: floatCheck});
+    R({id: "placeholder", severity: "tip", title: t("insights.placeholder.title"), why: t("insights.placeholder.why"), prefHelp: () => t("insights.placeholder.pref_help"), learnMore: t("insights.placeholder.learn"), dirtyKinds: ["part"], run: placeholderCheck});
     return true;
   }
   install();

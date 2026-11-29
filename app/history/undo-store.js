@@ -938,11 +938,19 @@ globalThis.AtriumUndoStore = (() => {
   function duringEdit(fn) { editing++; try { return fn(); } finally { editing--; } }
   // Scope non-item dependencies without scanning a project. A prior sequence below
   // floor must rebuild; null means this live project has no complete committed read yet.
-  function documentVersions(doc, project = root?.ref, committedItems = false) {
-    if (editing || dirty || scope || (later && !committedItems) || quiet || !root || root.ref !== project || !project.documents?.includes(doc)) return null;
+  function canReadVersions(project, committedItems) {
+    return !!root && root.ref === project && !editing && !dirty && !scope && (!later || committedItems) && !quiet;
+  }
+  function ownerVersion(doc) {
     const v = docVersions.get(doc);
     return {seq: jend(), floor, items: v?.items ?? 0, outer: v?.outer ?? 0, pours: v?.pours ?? 0,
       project: projectVersion, parameters: parameterVersion, library: libraryVersion, assembly: assemblyVersion};
+  }
+  function documentVersions(doc, project = root?.ref, committedItems = false) {
+    return canReadVersions(project, committedItems) && project.documents?.includes(doc) ? ownerVersion(doc) : null;
+  }
+  function projectDocumentVersions(project, committedItems = false) {
+    return canReadVersions(project, committedItems) ? project.documents.map(ownerVersion) : null;
   }
   // Verified native owners may be readable before the first Undo baseline. The
   // cold cursor changes on disk adoption without serializing untouched documents.
@@ -1736,12 +1744,12 @@ globalThis.AtriumUndoStore = (() => {
   const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
   const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
   return Object.freeze({mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, encode, decode, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, verifiedDocumentVersion, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
     hash: () => { sync(); return root ? nodeHash(root) : null; }, prime: () => prime(null),
-    unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, reconcile,
+    unrecorded: () => dirty || !!scope, outer: () => outer, libraryVersion: () => libraryVersion, reconciledVersion: () => diskEpoch, reconcile,
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
