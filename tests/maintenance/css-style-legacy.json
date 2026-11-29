@@ -150,8 +150,6 @@
     [".pane-caption i", "border-radius", "50%"]
   ],
   "app/pcb/stackup.css": [
-    [".stk-plane td:first-child", "box-shadow", "inset 4px 0 0 var(--accent),inset 8px 0 0 var(--panel)"],
-    [".stk-row td:first-child", "box-shadow", "inset 4px 0 0 var(--stk-swatch,transparent)"],
     [".stk-x-air", "fill", "#3f6b4a"],
     [".stk-x-diel", "fill", "#3f6b4a"],
     [".stk-x-mask", "fill", "#2f5f8a"],
