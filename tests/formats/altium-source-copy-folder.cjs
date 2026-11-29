@@ -141,6 +141,35 @@ async function pairedRepour() {
   const older=reopenAltium(imported,original,undefined,{loadModels:false});
   await assert.rejects(()=>copy(saved.model,older.retained),/retained precision/,
     "a proof from the edited conversion cannot impersonate the source");
+  await emptyStoredPolygon(dir);
   console.log("PASS paired Altium source and native repour keep independent precision, certified contours, owner and original bytes");
+}
+async function emptyStoredPolygon(dir) {
+  // If another polygon on the board had 0 stored islands and gains copper after an edit, it stays retained/stale instead of aborting the copy.
+  const file=AtriumSourceFile.open(original.bytes),replacements=new Map();
+  for(const pathKey of ["Regions6/Data","ShapeBasedRegions6/Data"]){
+    const bytes=file.read(pathKey),v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),kept=[];
+    let count=0;
+    for(let pos=0;pos<bytes.length;){
+      const size=v.getUint32(pos+1,true)&0xffffff,end=pos+5+size,poly=v.getUint16(pos+5+5,true),owner=v.getUint16(pos+5+7,true);
+      if(poly===1&&owner===0xffff){pos=end;continue;}
+      kept.push(bytes.subarray(pos,end));count++;pos=end;
+    }
+    const joined=new Uint8Array(kept.reduce((n,p)=>n+p.length,0));let c=0;for(const p of kept){joined.set(p,c);c+=p.length;}
+    replacements.set(pathKey,joined);
+    const hdr=new Uint8Array(4);new DataView(hdr.buffer).setUint32(0,count,true);
+    replacements.set(pathKey.replace(/\/Data$/,"/Header"),hdr);
+  }
+  const thinned={name,bytes:file.write(replacements)};
+  const inputs=["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc"].map(n=>({name:n,bytes:new Uint8Array(fs.readFileSync(path.join(dir,n)))}));
+  inputs.push(thinned);
+  const imp=received(await C.import(inputs,{translator:"altium"})),saved=reopenAltium(imp,thinned,undefined,{loadModels:false});
+  const pcb=saved.model.documents.find(d=>d.kind==="pcb"),defs=new Map(saved.model.library.map(d=>[d.id,d]));
+  const field=imp.provenance.fields.find(r=>r.type==="item"&&r.values.sourceRecord==="tracks6/data#131");
+  AtriumPolygonPour.adoptSourceCopper(saved.model);
+  pcb.items.find(i=>i.id===field.id).width=.1778;
+  AtriumPolygonPour.apply(pcb,defs,{project:saved.model});
+  const out=await C.export("altium-source-copy",saved.model,{documentId:pcb.id,provenance:[saved.retained],original:thinned});
+  assert.ok(out.details.diagnostics.some(line=>/has no stored fill record/.test(line)),out.details.diagnostics.join("\n"));
 }
 globalThis.__testDone=main().finally(end).catch(e=>{console.error(e);process.exitCode=1;});

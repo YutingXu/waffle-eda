@@ -91,8 +91,9 @@ globalThis.AtriumPCBPatch = (() => {
       const section=match[2],track=section==="tracks6",arc=section==="arcs6",via=section==="vias6",type=types[section];
       // Every free primitive keeps its lock in its header; only tracks, arcs and vias have editable geometry here.
       const shaped=fields.filter(k=>k!=="locked");
-      const supported=arc?["arc","points","width","net"]:track?["width","net","points","layer"]:via?["x","y","net","diameter","drill"]:[];
-      if(shaped.length&&((arc?!["graphic","track"].includes(before.kind):before.kind!==(track?"track":"via"))||shaped.some(k=>!supported.includes(k))))fail(record,"Unsupported source edit ("+fields.join(", ")+").");
+      const line=track&&before.kind==="graphic"&&!before.closed&&!before.fill&&before.points?.length===2;
+      const supported=arc?["arc","points","width","net"]:track?(line?["width","net","points"]:["width","net","points","layer"]):via?["x","y","net","diameter","drill"]:[];
+      if(shaped.length&&((arc?!["graphic","track"].includes(before.kind):track?(!line&&before.kind!=="track"):before.kind!=="via")||shaped.some(k=>!supported.includes(k))))fail(record,"Unsupported source edit ("+fields.join(", ")+").");
       const path=match[1],index=Number(match[3]);
       const g=group(path,type,track),frame=g.rows[index];
       if(!frame)fail(record,"Source record is missing.");
@@ -138,7 +139,7 @@ globalThis.AtriumPCBPatch = (() => {
         if(fields.includes("width"))setInt(41,units(after.width,record,true));
       }else if(track){
         if(!Array.isArray(after.points)||after.points.length!==2||after.points.some(p=>!Array.isArray(p)||p.length!==2))fail(record,"A native track must have exactly two endpoints.");
-        requireSame(Array.isArray(before.points)&&before.points.length===2&&code(before.layer)===byte(0)&&units(before.width,record,true)===int(29));
+        requireSame(Array.isArray(before.points)&&before.points.length===2&&(line||code(before.layer)===byte(0))&&units(before.width,record,true)===int(29));
         let points=[];
         for(let i=0;i<2;i++){
           const x=13+8*i,y=x+4;
@@ -471,10 +472,12 @@ globalThis.AtriumPCBPatch = (() => {
           const offsets=type===5 && geom.size>=252 && bytes[geom.start+240] ? [...coordinateOffsets,244] : coordinateOffsets;
           if(type===6&&move.q){
             // A fill is a rectangle between two corners, turned about its centre (at 29): turn the centre and the angle.
+            // When a quarter turn pairs opposite-parity tick extents, swap the unrotated half-extents instead of adding 90° so corners stay exact integers.
             const g=geom.start,c=[0,4].map(k=>(data.getInt32(g+13+k,true)+data.getInt32(g+21+k,true))/2),h=[0,4].map(k=>(data.getInt32(g+21+k,true)-data.getInt32(g+13+k,true))/2);
-            const [cx,cy]=move.point(c[0],c[1]);
-            for(const [at,v] of [[13,cx-h[0]],[17,cy-h[1]],[21,cx+h[0]],[25,cy+h[1]]])output.setInt32(g+at,inRange(v,key),true);
-            turnAt(output,g+29,move);
+            const [cx,cy]=move.point(c[0],c[1]),swap=(move.q&1)&&(!Number.isInteger(cx-h[0])||!Number.isInteger(cy-h[1]));
+            const [hx,hy]=swap?[Math.abs(h[1]),Math.abs(h[0])]:h;
+            for(const [at,v] of [[13,cx-hx],[17,cy-hy],[21,cx+hx],[25,cy+hy]])output.setInt32(g+at,inRange(v,key),true);
+            if(!swap)turnAt(output,g+29,move);
           }else for(const offset of offsets)moveInts(output,geom.start+offset,move,key);
           // The angles each kind keeps: a pad's at 52, a text's at 27, an arc's start and end at 25 and 33.
           if(type===1)turnArc(output,geom.start+25,geom.start+33,move);

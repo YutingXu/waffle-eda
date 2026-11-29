@@ -21,10 +21,14 @@ globalThis.AtriumSourceCopy = (() => {
     // Project geometry is the circular primitive. A saved projection and a regenerated
     // projection can use different chord counts or differ by a native coordinate tick.
     const arcs=a.arc?.kind==="arc" && b.arc?.kind==="arc" && Atrium.pathArc(a) && Atrium.pathArc(b);
+    const rect=(a.kind==="path"||a.kind==="graphic") && a.kind===b.kind && a.closed && b.closed && a.fill && b.fill && !a.arc && !b.arc &&
+      Array.isArray(a.points) && Array.isArray(b.points) && a.points.length===5 && b.points.length===5 &&
+      equal(a.points[0],a.points[4],tolerance) && equal(b.points[0],b.points[4],tolerance);
+    const sameRect=()=>[0,1,2,3].some(s=>[0,1,2,3].every(i=>equal(a.points[i],b.points[(i+s)%4],tolerance)));
     const keys=Object.keys(a);
     // An angle is periodic: a turned record is stored in [0, 360) whatever the editor's own spelling.
     const periodic=k=>typeof a[k]==="number" && typeof b[k]==="number" && (k==="angle" || a.kind==="arc" && (k==="start" || k==="end"));
-    return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k) && (arcs && k==="points" ||
+    return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k) && (arcs && k==="points" || rect && k==="points" && sameRect() ||
       (periodic(k) ? Math.abs(((a[k]-b[k])%360+540)%360-180)<=Math.max(tolerance,1e-9) : equal(a[k],b[k],tolerance))));
   }
   function without(obj, omitted) {return Object.fromEntries(Object.entries(obj).filter(([key])=>!omitted.has(key)));}
@@ -424,6 +428,7 @@ globalThis.AtriumSourceCopy = (() => {
       const m=/^polygons6\/data#(0|[1-9]\d*)$/.exec(p.sourceRecord||"");
       // A hatched pour is drawn with tracks the board adapter does not regenerate.
       if(!m || doc.items.some(i=>i.sourcePour===p.id)){result.stale.push(describe(p)+" is drawn with tracks");continue;}
+      if(!a.length){result.stale.push(describe(p)+" has no stored fill record");continue;}
       result.fill.push({index:Number(m[1]),polygon:p.id,regions:(filled.get(p.id)||[]).map(r=>archive.nativeContours(r))});
       result.owners.add(p.id);
     }

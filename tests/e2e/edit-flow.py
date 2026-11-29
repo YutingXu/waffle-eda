@@ -401,7 +401,7 @@ class Flow:
         self.rework_saved = self.save_back("rework")
         self.results += self.check("rework", self.rework_saved)["results"]
         for s in self.rework_saved:  # "show exactly what": a refusal should name the object it cannot hold
-            if s["error"] and not any(mark in s["error"] for mark in ("#", "new or unlinked")):
+            if s["error"] and not any(mark in s["error"] for mark in ("#", "new or unlinked", "Footprint ")):
                 self.results.append(row("rework.%s.refusal-names-no-object" % s["target"], False, {"reason": s["error"][:160]}, gating=False))
 
     def route(self, stage):

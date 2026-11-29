@@ -121,6 +121,42 @@ function check(streams,real=false){
       assert.equal(outGuids.readUInt32LE(0),0x1359);assert.equal(outGuids.readUInt32LE(4),1);assert.equal(outGuids[8],3);
       assert.equal(outGuids.readUInt32LE(24),0x1459);assert.equal(outGuids.readUInt32LE(28),1);assert.equal(outGuids[32],4);
     }
+    // Straight non-copper graphic lines in Tracks6 can be edited and added, while changing their layer stays refused.
+    {
+      const gTrack=Buffer.from(originalTrack.subarray(5+49));gTrack[5]=33;
+      const gm=new Map(streams);gm.set('tracks6/data',gTrack);gm.set('tracks6/header',Buffer.from([1,0,0,0]));
+      const gDoc=read(gm),line=gDoc.items.find(i=>i.sourceRecord==='tracks6/data#0');
+      assert.equal(line.kind,'graphic');
+      const editedLine={...clone(line),width:line.width+.05,points:[[0,0],[5,0]]};
+      const ep=AtriumPCBPatch.plan(gm,[{before:line,after:editedLine}],{beforeDoc:gDoc,afterDoc:gDoc});
+      const eRead=read(new Map([...gm,...ep.replacements])).items.find(i=>i.sourceRecord==='tracks6/data#0');
+      assert.ok(Math.abs(eRead.width-editedLine.width)<=unit*.51);
+      assert.throws(()=>AtriumPCBPatch.plan(gm,[{before:line,after:{...clone(line),layer:'Bottom'}}],{beforeDoc:gDoc,afterDoc:gDoc}),/Unsupported source edit/);
+      const newLine={...clone(line),id:'new-line',points:[[1,1],[4,1]]};delete newLine.sourceRecord;
+      const ap=AtriumPCBPatch.plan(gm,[],{beforeDoc:gDoc,afterDoc:{...gDoc,items:[...gDoc.items,newLine]},additions:[newLine]});
+      const aRead=read(new Map([...gm,...ap.replacements])).items.filter(i=>i.kind==='graphic');
+      assert.equal(aRead.length,2);
+    }
+    // 90° and 270° turns of a footprint owning an opposite-parity Fills6 rectangle keep exact integer corners and round-trip.
+    {
+      const fill=Buffer.alloc(50,0);fill[0]=1;fill[1]=12;fill.writeUInt16LE(0xffff,3);fill.writeUInt16LE(0xffff,5);fill.writeUInt16LE(0,7);
+      fill.writeInt32LE(100000,13);fill.writeInt32LE(200000,17);fill.writeInt32LE(200001,21);fill.writeInt32LE(400000,25);
+      const fm=new Map(streams);
+      fm.set('components6/data',props('X=0mil|Y=0mil|ROTATION= 0.00000000000000E+0000|SOURCEDESIGNATOR=U1|PATTERN=P|LOCKED=FALSE'));
+      fm.set('fills6/data',frame(6,fill));
+      const fDoc=read(fm),part=fDoc.items.find(i=>i.kind==='part');
+      for(const turn of [90,270]){
+        const p=AtriumPCBPatch.plan(fm,[{before:part,after:{...part,angle:turn}}],{beforeDoc:fDoc,afterDoc:fDoc});
+        const turnedMap=new Map([...fm,...p.replacements]),tRead=AtriumPCB.read('test.PcbDoc',turnedMap,null),tDoc=tRead.documents[0],tPart=tDoc.items.find(i=>i.kind==='part');
+        assert.equal(((tPart.angle-turn)%360+360)%360,0);
+        const shape=tRead.library.find(d=>d.id===tPart.def).footprint.shapes.find(s=>s.fill);
+        const xs=shape.points.slice(0,4).map(q=>q[0]),ys=shape.points.slice(0,4).map(q=>q[1]);
+        const spanX=Math.max(...xs)-Math.min(...xs),spanY=Math.max(...ys)-Math.min(...ys);
+        assert.ok(Math.abs(spanX-100001*unit)<1e-6&&Math.abs(spanY-200000*unit)<1e-6,String(turn));
+        const back=AtriumPCBPatch.plan(turnedMap,[{before:tPart,after:{...tPart,angle:0}}],{beforeDoc:tDoc,afterDoc:tDoc});
+        assert.deepEqual(Buffer.from(back.replacements.get('fills6/data')),frame(6,fill));
+      }
+    }
   }
   return {tracks:tracks.length,vias:original.items.filter(i=>i.kind==='via').length,changed:plan.changes.length};
 }
