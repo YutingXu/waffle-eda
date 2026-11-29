@@ -913,7 +913,7 @@ globalThis.AtriumLazy = (() => {
     AtriumDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, scope: "pcb"}], ["tools", "drc-clear", "Clear DRC Markers", {after: "drc-online"}],
       ["tools", "drc-waivers", "DRC Waivers…", {after: "drc-clear", scope: "pcb"}], ["tools", "drc-next", "Next Violation", {after: "drc-waivers", scope: "pcb"}],
       ["tools", "drc-prev", "Previous Violation", {after: "drc-next", scope: "pcb"}]],
-    AtriumPalette: [["view", "command-palette", "Command Palette…", {after: null}], ["edit", "goto-object", "Jump to Object…", {after: "select-all"}],
+    AtriumPalette: [["edit", "goto-object", "Jump to Object…", {after: "select-all"}],
       ["edit", "goto-location", "Jump to Location…", {after: "goto-object"}]],
     AtriumMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update Board from Channels", {separator: true}],
       ["design", "room-replicate", "Rooms: Copy Room Formats…", {after: "mc-sync", scope: "pcb"}]],

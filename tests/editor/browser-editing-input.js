@@ -757,7 +757,7 @@ async function fitDocument(page) {
   assert.deepEqual(await read(), expected);
   await reset();
   await page.evaluate(() => AtriumNavHost.act("command-palette"));
-  const palette = page.getByRole("dialog", {name: "Command palette"});
+  const palette = page.getByRole("dialog", {name: "Quick Search"});
   await palette.getByRole("combobox").fill("Fit Document");
   await palette.getByRole("option").filter({hasText: "Fit Document"}).click();
   await palette.waitFor({state: "hidden"});

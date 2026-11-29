@@ -432,7 +432,13 @@ globalThis.AtriumPalette = (() => {
   }
   function sources(mode, q) {
     if (mode === ">") return commandEntries();
-    if (mode === "@") return host ? objectEntries(host.project(), host.defs(), host.currentId(), q).map(e => (e.run = () => gotoObject(e.target), e)) : [];
+    if (mode === "@") return host ? objectEntries(host.project(), host.defs(), host.currentId(), q).map(e => {
+      e.run = () => gotoObject(e.target);
+      e.preview = () => buildObjectPreview(e);
+      const d = host.project()?.documents?.find(x => x.id === e.target?.docId);
+      if (d?.kind === "pcb") e.badge = "Board"; else if (d?.kind === "schematic") e.badge = "Schematic";
+      return e;
+    }) : [];
     if (mode === ":") return locationEntries(q);
     return [...commandEntries(), ...documentEntries(), ...fileEntries(), ...settingEntries()];
   }
@@ -447,7 +453,8 @@ globalThis.AtriumPalette = (() => {
     return aliases?.length ? {...e,aliases,keywords:[...aliases,e.keywords || ""].join(" ")} : e;
   }
   const KINDS = {">":new Set(["command"]), "@":new Set(["component","net","netclass","port","pin","document"]),
-    find:new Set(["component","net","port","pin","notebook"]), files:new Set(["document","file"]), library:new Set(["library"])};
+    find:new Set(["component","net","port","pin","notebook"]), files:new Set(["document","file"]), library:new Set(["library"]),
+    insert:new Set(["insert","library"])};
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const section = r => r.kind === "insert" || r.kind === "library" ? "Insert" : r.kind === "command" || r.kind === "setting" ? "Commands" : "Jumps";
   const sourceNames = {library:"Library",component:"Components",pin:"Pins and pads",net:"Nets",netclass:"Nets",
@@ -457,7 +464,7 @@ globalThis.AtriumPalette = (() => {
     if (entry.provider === "extensions") return "ext\u0000" + (entry.source || "Extensions");
     return sources && sourceNames[r.kind] || section(r);
   }
-  const legacyGroup = {command:"Commands", document:"Documents", component:"Components", pin:"Components", net:"Nets", netclass:"Nets", port:"Ports and labels", library:"Library", file:"Files", setting:"Settings", help:"Help"};
+  const legacyGroup = {command:"Commands", document:"Documents", component:"Components", pin:"Pins and pads", net:"Nets", netclass:"Nets", port:"Ports and labels", library:"Library", file:"Files", setting:"Settings", help:"Help"};
   function registerProvider(id, provider) {
     if (!id || !provider) throw Error("A palette provider needs an ID and a source.");
     const record = typeof provider === "function" ? {entries:provider} : provider;
@@ -592,22 +599,131 @@ globalThis.AtriumPalette = (() => {
   function definition(rec) {
     return rec.def?.stub && rec.library ? globalThis.AtriumLibrarySources?.load(rec.library, rec.def.id) : rec.def;
   }
+  function buildObjectPreview(entry) {
+    const t = entry?.target;
+    if (!t || !host) return null;
+    const project = host.project(), defs = host.defs(), U = globalThis.Atrium?.units, unit = host.units?.() || "mm";
+    if (!project) return null;
+    let docId = t.docId;
+    if (t.type === "net" && !docId) {
+      const docs = IX?.state.netDocs.get(t.net), cur = host.currentId();
+      docId = docs?.has(cur) || !docs?.size ? cur : [...docs][0];
+    }
+    const doc = project.documents.find(d => d.id === docId);
+    if (!doc) return null;
+    const isPcb = doc.kind === "pcb", isSch = doc.kind === "schematic";
+    const ownerId = t.ownerId || t.id;
+    const item = ownerId ? doc.items?.find(i => i.id === ownerId) : null;
+    const def = item?.kind === "part" ? defs.get(item.def) : null;
+    const rows = [];
+    const netColor = name => doc.netColors?.[name] || "";
+    let badge = isPcb ? "Board" : isSch ? "Schematic" : doc.kind === "drawing" ? "Drawing" : "";
+    let subtitle = "";
+    if (item?.kind === "part") {
+      if (isPcb) badge = (item.layer === "Bottom" || item.side === "bottom" || item.flipped) ? "Bottom Layer" : "Top Layer";
+      subtitle = [item.value, def?.name && def.name !== item.ref ? def.name : "", def?.footprint?.name && isPcb && def.footprint.name !== def?.name ? def.footprint.name : ""].filter(Boolean).join(" · ");
+      if (Number.isFinite(item.x) && Number.isFinite(item.y) && U) {
+        const ang = Number.isFinite(item.angle) ? " · " + Math.round(((item.angle % 360) + 360) % 360) + "°" : "";
+        rows.push({label:"Position", value:U.format(item.x, unit) + ", " + U.format(item.y, unit) + ang});
+      }
+      rows.push({label:"Document", value:doc.name});
+      // Pin → Net connections (up to 4)
+      let pinMap = null;
+      if (isSch) {
+        try {
+          const conn = globalThis.Atrium.connectivity(doc, defs);
+          if (conn?.byPin) pinMap = conn.byPin;
+        } catch {}
+      }
+      const pins = [];
+      if (item.pinNets) {
+        for (const [num, net] of Object.entries(item.pinNets)) if (net) pins.push([num, net]);
+      } else if (pinMap) {
+        const geom = globalThis.Atrium.pins(item, def, "schematic") || [];
+        for (const p of geom) {
+          const n = pinMap.get(item.id + "/" + p.number);
+          if (n) pins.push([p.number, n]);
+        }
+      }
+      if (t.pad != null) {
+        const net = t.net || item.pinNets?.[t.pad] || pinMap?.get(item.id + "/" + t.pad) || "";
+        rows.unshift({label:"Component", value:item.ref || ownerId});
+        if (net) rows.push({label:"Net", value:net, swatch:netColor(net), dot:true});
+      } else {
+        for (const [num, net] of pins.slice(0, 4)) rows.push({label:"Pin " + num, value:net, swatch:netColor(net), dot:true});
+        if (pins.length > 4) rows.push({label:"More pins", value:"+" + (pins.length - 4) + " connected"});
+      }
+    } else if (t.type === "net" && t.net) {
+      badge = isPcb ? "Board Net" : "Schematic Net";
+      const found = globalThis.AtriumCrossProbe?.netObjects?.(doc, defs, t.net);
+      rows.push({label:"Net", value:t.net, swatch:netColor(t.net), dot:true});
+      rows.push({label:"Document", value:doc.name});
+      if (found?.ids?.length) rows.push({label:"Objects", value:String(found.ids.length)});
+    } else if (item) {
+      if (Number.isFinite(item.x) && Number.isFinite(item.y) && U)
+        rows.push({label:"Position", value:U.format(item.x, unit) + ", " + U.format(item.y, unit)});
+      rows.push({label:"Document", value:doc.name});
+      if (item.net || item.text) rows.push({label:"Net", value:item.net || item.text, swatch:netColor(item.net || item.text), dot:true});
+    } else {
+      return null;
+    }
+    const actions = [];
+    if (entry.run) actions.push({label:"Go to " + entry.label, primary:true, run:() => runEntry(entry)});
+    const X = globalThis.AtriumCrossProbe;
+    const cpTarget = item ? X?.targetAt?.(doc, defs, item) : t.type === "net" ? {type:"net", net:t.net} : null;
+    if (cpTarget && X?.resolve?.(project, defs, doc.id, cpTarget)) {
+      actions.push({label:isPcb ? "Show in Schematic" : "Show on Board", run:() => {close(false); X.probe(cpTarget);}});
+    }
+    const hasScene = (isPcb || isSch) && (item || t.type === "net");
+    return {
+      kind:hasScene ? (isPcb ? "scene-pcb" : "scene-schematic") : "text",
+      title:entry.label,
+      subtitle,
+      badge,
+      badgeTone:"accent",
+      scene:hasScene ? {doc, defs, item, def, target:t} : null,
+      rows,
+      actions
+    };
+  }
   function entryOf(rec) {
     if (rec.e) return rec.e;
     if (rec.entry) return rec.entry;
     const e = {key:rec.key, kind:rec.kind, label:rec.label, detail:rec.detail, target:rec.target};
+    if (rec.target?.docId && host) {
+      const d = host.project()?.documents?.find(x => x.id === rec.target.docId);
+      if (d?.kind === "pcb") e.badge = "Board";
+      else if (d?.kind === "schematic") e.badge = "Schematic";
+      else if (d?.kind === "drawing") e.badge = "Drawing";
+    }
     if (rec.kind === "library") {
       if (rec.family) e.family = rec.family;
       e.preview = async req => {
         const def = await definition(rec);
-        return req.signal?.aborted || !def ? null : {kind:req.context.kind === "pcb" ? "footprint" : "symbol",def};
+        if (req.signal?.aborted || !def) return null;
+        const rows = [];
+        if (def.footprint?.name) rows.push({label:"Package", value:def.footprint.name});
+        const pinCount = def.symbol?.pins?.length || def.footprint?.pads?.length || 0;
+        if (pinCount) rows.push({label:req.context.kind === "pcb" ? "Pads" : "Pins", value:String(pinCount)});
+        if (rec.library?.name) rows.push({label:"Library", value:rec.library.name});
+        return {
+          kind:req.context.kind === "pcb" ? "footprint" : "symbol",
+          def,
+          badge:req.context.kind === "pcb" ? "Footprint" : "Symbol",
+          badgeTone:"accent",
+          rows,
+          actions:[{label:"Place", primary:true, run:() => runEntry(e)}]
+        };
       };
       e.run = async req => {
         const def = await definition(rec);
         if (!def || req.signal?.aborted || req.context.labsSignal?.aborted || req.context.docId !== host.currentId()) return;
         return req.context.enhanced && globalThis.AtriumPaletteActions?.placeLibrary ? AtriumPaletteActions.placeLibrary(def,{...req,library:rec.library}) : placeLibrary(def.id);
       };
-    } else e.run = () => gotoObject(rec.target);
+    } else {
+      e.run = () => gotoObject(rec.target);
+      if (["component","pin","port","net","object"].includes(rec.kind)) e.preview = () => buildObjectPreview(e);
+    }
     return rec.entry = e;
   }
   const requestOf = (e, values = {}) => ({context:session,scope,providerId:scopedProvider,library:e?.kind === "library" ? IX?.get(e.key)?.library : null,query:query?.text || "",queryId:query?.id,argument:e?.argument || "",values,signal:query?.controller.signal});
@@ -688,7 +804,9 @@ globalThis.AtriumPalette = (() => {
     const pin = pinRef && AtriumSearchIndex.norm(qualified[2]);
     if (pinRef) text = [pinRef,pin].filter(Boolean).join(" ");
     const narrow = !mode && !scope ? entryScope() : "";
-    const kinds = pinRef ? new Set(["pin"]) : KINDS[mode] || (scope && scope !== "provider" ? new Set([scope]) : KINDS[narrow] || null);
+    const notebook = enhanced();
+    const insertClassic = narrow === "insert" && !notebook;
+    const kinds = pinRef ? new Set(["pin"]) : KINDS[mode] || (scope && scope !== "provider" ? new Set([scope]) : insertClassic ? new Set(["command","library"]) : KINDS[narrow] || null);
     const bySource = !!ctx && ctx.mode !== "insert" && !mode && !!prefix;
     const localGroup = ctx ? r => displayGroup(r,bySource) : r => legacyGroup[r.kind] || section(r);
     let facet = null;
@@ -701,17 +819,16 @@ globalThis.AtriumPalette = (() => {
       usage.size ? key => usage.get(key) || 0 : null;
     const exactText = ctx && !mode ? AtriumSearchIndex.norm(text) : "";
     const exactKind = ctx?.mode === "insert" ? "Insert" : ctx?.mode === "command" ? "Commands" : null;
-    const notebook = enhanced();
     const libraryView = !facet && scope !== "provider" && !ctx?.surface ?
       !ctx ? 3 : ctx.kind === "pcb" ? 2 : ctx.kind === "schematic" ? 1 : 0 : 0;
     // Indexed project parts have no provider, document or command-context boost.
     // Give the index their fixed group and the exact-title and usage boosts directly.
     const libraryRanking = ctx && libraryView && (!kinds || kinds.has("library")) && indexedAt === indexChanges ?
       {group:bySource ? "Library" : "Insert",exact:exactKind === "Insert" ? exactText : null,usage} : null;
-    const hits = IX.search(text,{kinds,families:notebook,usage:usageBoost,currentDoc:ctx?.docId || host.currentId(),limit:mode || narrow === "library" ? LIMIT : 24,
+    const hits = IX.search(text,{kinds,families:notebook,usage:usageBoost,currentDoc:ctx?.docId || host.currentId(),limit:mode || narrow === "library" || narrow === "insert" ? LIMIT : 24,
       libraryView,libraryRanking,
       group:localGroup,bonus:r => pinRef && (r.pinNumber === pin || r.pinName === pin) ? 500 : exactKind && r.ln === exactText && section(r) === exactKind ? 35 : 0,
-      filter:r => scope !== "provider" && (!pinRef || r.pinRef === pinRef && (r.pinNumber.startsWith(pin) || r.pinName.startsWith(pin))) && recordAllowed(r,ctx,notebook) && (!facet || r.kind === "library" && AtriumCatalogue.matches(r.def,facet)),
+      filter:r => scope !== "provider" && (!insertClassic || r.kind === "library" || r.e?.category === "place") && (!pinRef || r.pinRef === pinRef && (r.pinNumber.startsWith(pin) || r.pinName.startsWith(pin))) && recordAllowed(r,ctx,notebook) && (!facet || r.kind === "library" && AtriumCatalogue.matches(r.def,facet)),
       browse:!text,recent:ctx ? usage.keys() : Object.keys(usageMap()).concat(recent)});
     const rows = [], seen = new Map();
     for (const h of hits) {
@@ -745,23 +862,86 @@ globalThis.AtriumPalette = (() => {
     return out;
   }
 
+  const SUGGESTED = {
+    pcb:["route","rules","stackup","polygon-pour","drc","output-jobs"],
+    schematic:["library","route","label","eco","compile","bom"]
+  };
+  function emptyBrowse() {
+    const cmds = commandEntries(), docs = documentEntries(), byKey = new Map();
+    for (const e of cmds) byKey.set(e.key, e);
+    for (const e of docs) byKey.set(e.key, e);
+    const used = new Set(), recentRows = [];
+    for (const k of recent) {
+      let e = byKey.get(k);
+      if (!e && IX?.has(k)) {const rec = IX.get(k); if (rec && recordAllowed(rec, session, enhanced())) e = entryOf(rec);}
+      if (e && !used.has(e.key)) {used.add(e.key); recentRows.push(e); if (recentRows.length >= 4) break;}
+    }
+    const k = kind(), picks = SUGGESTED[k] || [];
+    const byAction = new Map();
+    for (const e of cmds) if (e.action && !byAction.has(e.action)) byAction.set(e.action, e);
+    const suggested = [];
+    for (const a of picks) {
+      const e = byAction.get(a);
+      if (e && !used.has(e.key)) {used.add(e.key); suggested.push(e);}
+    }
+    const docRows = docs.filter(e => !used.has(e.key)).slice(0, 5);
+    const groups = [];
+    if (recentRows.length) groups.push(["Recent", recentRows]);
+    if (suggested.length) groups.push([k === "pcb" ? "Suggested for PCB" : "Suggested for Schematic", suggested]);
+    if (docRows.length) groups.push(["Documents", docRows]);
+    if (!groups.length) return search(cmds, "", {recent});
+    return groupEntries(groups, null, recentRows.length + suggested.length + docRows.length);
+  }
+
   const commandScope = () => dialog.hasAttribute("data-palette-commands");
-  // Find (the project's objects) and Quick Open (documents) narrow the one palette; the chip or Backspace widens it.
+  // Find (the project's objects), Quick Open (documents), Insert and Library narrow the one dialog; the scope strip or Backspace widens it.
   const entryScope = () => dialog?.dataset.paletteScope || "";
+  function activeScopeId() {
+    if (commandScope()) return "commands";
+    const s = entryScope();
+    if (s) return s;
+    const p = parse(input?.value || "");
+    if (p.mode === ">") return "commands";
+    if (p.mode === "@") return "find";
+    return session?.mode === "insert" ? "insert" : "";
+  }
+  function syncScopes() {
+    if (!dialog) return;
+    const id = activeScopeId();
+    for (const tab of dialog.querySelectorAll(".nav-palette-scopes [data-palette-filter]")) {
+      tab.setAttribute("aria-pressed", String(tab.dataset.paletteFilter === id));
+    }
+    const clearBtn = dialog.querySelector(".nav-palette-clear");
+    if (clearBtn) clearBtn.hidden = !input?.value;
+  }
   function setCommandScope(enabled) {
     dialog.toggleAttribute("data-palette-commands",enabled);
     if (!enabled) delete dialog.dataset.paletteScope;
     if (!enabled && session?.mode === "command") session = Object.freeze({...session,mode:"search"});
+    if (!enabled && session?.mode === "insert") session = Object.freeze({...session,mode:"search"});
+    syncScopes();
+  }
+  function setActiveScope(next) {
+    if (!dialog) return;
+    nextChord = null; scope = ""; scopedProvider = null;
+    if (input?.value && /^[@>:]/.test(input.value)) input.value = input.value.slice(1).trimStart();
+    dialog.toggleAttribute("data-palette-commands", next === "commands");
+    if (next && next !== "commands") dialog.dataset.paletteScope = next; else delete dialog.dataset.paletteScope;
+    const mode = next === "commands" ? "command" : next === "insert" ? "insert" : "search";
+    dialog.dataset.mode = mode;
+    if (session) session = Object.freeze({...session, mode});
+    syncScopes();
   }
   function absorbPrefix() {
     if (input.value.startsWith(">")) {
       const {selectionStart, selectionEnd, selectionDirection} = input;
       input.value = input.value.slice(1);
       input.setSelectionRange(Math.max(0,selectionStart-1),Math.max(0,selectionEnd-1),selectionDirection);
-      setCommandScope(true);
+      setActiveScope("commands");
     } else if (commandScope() && (/^[@:]/.test(input.value) || session?.enhanced && input.value.startsWith("/"))) {
       setCommandScope(false);
     }
+    syncScopes();
   }
   function currentSearch() {
     const parsed = parse(input.value);
@@ -775,11 +955,38 @@ globalThis.AtriumPalette = (() => {
     for (const name of streamGroups) IX?.setGroup(name,[]);
     streamGroups.clear(); query = null;
   }
+  function computeWiden(mode, q) {
+    const narrow = entryScope();
+    if (!q || !IX || (!mode && !narrow) || mode === ":") return null;
+    const savedCmd = commandScope(), savedScope = narrow;
+    dialog.removeAttribute("data-palette-commands"); delete dialog.dataset.paletteScope;
+    let broad;
+    try {broad = ranked("", q, session?.enhanced ? session : null, false);}
+    finally {
+      dialog.toggleAttribute("data-palette-commands", savedCmd);
+      if (savedScope) dialog.dataset.paletteScope = savedScope;
+    }
+    if (!broad?.length) return null;
+    const groups = [...new Set((broad.groups || []).map(g => g.name).filter(n => n && n !== "Top hit"))].slice(0, 3);
+    return {
+      count:broad.total || broad.length,
+      groups,
+      query:q,
+      run:() => {
+        setActiveScope("");
+        input.value = q;
+        input.focus({preventScroll:true});
+        update();
+      }
+    };
+  }
   function render(instant = false) {
     if (!query || !view) return;
     const {mode,q} = currentSearch();
     const loading = query.designQuery ? query.designQuery === "loading" : query.catalogue === "loading" || !IX || mode !== ">" && indexedAt !== indexChanges;
-    view.results(results,{q,mode,entryMode:session.mode,active,instant,recent,loading,
+    const widen = !results.length && !loading && !query.diagnostic ? computeWiden(mode, q) : null;
+    syncScopes();
+    view.results(results,{q,mode,scopeId:activeScopeId(),entryMode:session.mode,active,instant,recent,loading,widen,
       counting:query.designQuery === "loading",diagnostic:query.diagnostic,total:results.total});
     lastSearch = {q,mode,total:results.total,ms:results.ms ?? null,groups:[...new Set(results.groups.map(g => g.name).filter(Boolean))]};
   }
@@ -999,7 +1206,10 @@ globalThis.AtriumPalette = (() => {
     const timing = globalThis.AtriumDiagnostics?.performance?.begin("search", "search");
     let next;
     try {
-      next = !rich && !q && mode !== ":" && entryScope() !== "library" ? search(sources(mode,q),"",{recent}) : ranked(mode,q,rich ? session : null,true);
+      const narrow = entryScope();
+      if (!rich && !q && !mode && !narrow) next = emptyBrowse();
+      else if (!rich && !q && mode !== ":" && narrow !== "library" && narrow !== "insert" && narrow !== "find" && narrow !== "files") next = search(sources(mode,q),"",{recent});
+      else next = ranked(mode,q,rich ? session : null,true);
       timing?.end("completed");
     } catch (error) {
       timing?.end("failed");
@@ -1133,8 +1343,15 @@ globalThis.AtriumPalette = (() => {
     };
     input.addEventListener("input",event => {if (!event.isComposing) typed();});
     input.addEventListener("compositionend",typed);
-    d.querySelector(".nav-palette-scope-chip").addEventListener("click",() => {
-      nextChord = null; setCommandScope(false); input.focus({preventScroll:true}); update();
+    d.querySelector(".nav-palette-clear")?.addEventListener("click",() => {
+      nextChord = null; input.value = ""; syncScopes(); input.focus({preventScroll:true}); update();
+    });
+    d.querySelector(".nav-palette-scopes")?.addEventListener("click",event => {
+      const tab = event.target.closest?.("[data-palette-filter]");
+      if (!tab) return;
+      setActiveScope(tab.dataset.paletteFilter);
+      input.focus({preventScroll:true});
+      update();
     });
     input.addEventListener("keydown",keys);
     dialog.addEventListener("cancel",e => {if (!e.defaultPrevented) {e.preventDefault(); close();}});

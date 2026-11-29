@@ -100,6 +100,12 @@ globalThis.AtriumNavCommon = (() => {
     old.replaceWith(paletteTemplate.cloneNode(true));
     if (trigger?.isConnected && document.activeElement === document.body) trigger.focus({preventScroll:true});
   });
+  function syncPaletteScopes(d) {
+    const scope = d.hasAttribute("data-palette-commands") ? "commands" : d.dataset.paletteScope || (d.dataset.mode === "insert" ? "insert" : "");
+    for (const tab of d.querySelectorAll(".nav-palette-scopes [data-palette-filter]")) {
+      tab.setAttribute("aria-pressed", String(tab.dataset.paletteFilter === scope));
+    }
+  }
   // Capture placement before the dialog takes focus.
   function openPalette(entrance = "", continuation = null, at = {}) {
     const enhanced = notebookEnabled();
@@ -117,10 +123,10 @@ globalThis.AtriumNavCommon = (() => {
     const entryMode = insert ? "insert" : entrance === ">" || entrance === "command" ? "command" : "search";
     d.dataset.mode = entryMode;
     d.toggleAttribute("data-palette-commands",entryMode === "command");
-    // Scoped entrances (find, files): index.html names the chips.
-    const chip = d.querySelector(".nav-palette-scope-chip"), scoped = chip.dataset[entrance], name = scoped || chip.dataset.commands;
-    if (scoped) d.dataset.paletteScope = entrance; else delete d.dataset.paletteScope;
-    chip.firstElementChild.textContent = name; chip.ariaLabel = "Remove " + name + " scope";
+    const scopes = new Set(["find", "files", "library", "insert"]);
+    const scoped = scopes.has(entrance) ? entrance : insert ? "insert" : "";
+    if (scoped) d.dataset.paletteScope = scoped; else delete d.dataset.paletteScope;
+    syncPaletteScopes(d);
     const v = globalThis.visualViewport;
     if (v && !d.fitPaletteViewport) {
       d.fitPaletteViewport = e => {
@@ -134,6 +140,8 @@ globalThis.AtriumNavCommon = (() => {
     }
     d.fitPaletteViewport?.();
     input.value = insert || scoped || entryMode === "command" ? "" : entrance;
+    const clearBtn = d.querySelector(".nav-palette-clear");
+    if (clearBtn) clearBtn.hidden = !input.value;
     if (!d.open) d.showModal();
     else input.focus({preventScroll:true});
     input.setSelectionRange(input.value.length, input.value.length);
@@ -147,7 +155,8 @@ globalThis.AtriumNavCommon = (() => {
           if (!d.open || d.paletteRequest !== request || !d.hasAttribute("data-palette-commands") && !d.dataset.paletteScope) return;
           if (event.type === "keydown" && (event.key !== "Backspace" || event.isComposing || input.value)) return;
           event.preventDefault();
-          d.removeAttribute("data-palette-commands"); delete d.dataset.paletteScope; request.continuation = null;
+          d.removeAttribute("data-palette-commands"); delete d.dataset.paletteScope; d.dataset.mode = "search"; request.continuation = null;
+          syncPaletteScopes(d);
           input.focus({preventScroll:true});
         };
         const options = {signal:earlyScope.signal};
@@ -158,7 +167,15 @@ globalThis.AtriumNavCommon = (() => {
           })) event.stopPropagation();
           else clear(event);
         }, options);
-        d.querySelector(".nav-palette-scope-chip").addEventListener("click", clear, options);
+        d.querySelector(".nav-palette-scopes")?.addEventListener("click", event => {
+          const tab = event.target.closest?.("[data-palette-filter]");
+          if (!tab || !d.open || d.paletteRequest !== request) return;
+          const next = tab.dataset.paletteFilter;
+          d.toggleAttribute("data-palette-commands", next === "commands");
+          if (next && next !== "commands") d.dataset.paletteScope = next; else delete d.dataset.paletteScope;
+          d.dataset.mode = next === "commands" ? "command" : next === "insert" ? "insert" : "search";
+          request.continuation = null; syncPaletteScopes(d); input.focus({preventScroll:true});
+        }, options);
       }
       globalThis.AtriumLazy.need("AtriumPalette").then(P => {
         earlyScope?.abort(); begin(P);

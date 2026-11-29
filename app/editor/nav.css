@@ -7,14 +7,14 @@
 .msg-hint {color:var(--faint);overflow:hidden;text-overflow:ellipsis}
 @media(max-width:700px){.msg-hint {display:none}}
 
-/* ---------------------------------------------------------------- command palette */
+/* ---------------------------------------------------------------- Quick Search */
 /* Keep the input and dialog measurable before the search module loads. */
 .nav-palette.ui-dialog {
-  --ui-dialog-width:min(744px,calc(var(--palette-w,100vw) - 28px));
+  --ui-dialog-width:min(760px,calc(var(--palette-w,100vw) - 28px));
   --ui-dialog-padding:0;
-  --palette-top:clamp(12px,calc(var(--palette-h,100dvh) * .2),148px);
+  --palette-top:clamp(12px,calc(var(--palette-h,100dvh) * .16),132px);
   --palette-available:calc(var(--palette-h,100dvh) - var(--palette-top) - 12px);
-  --ui-dialog-max-height:min(376px,var(--palette-available));
+  --ui-dialog-max-height:min(468px,var(--palette-available));
   position:fixed;inset:auto;margin:0;display:flex;flex-direction:column;overflow:hidden;
   left:calc(var(--palette-x,0px) + var(--palette-w,100vw)/2);
   top:calc(var(--palette-y,0px) + var(--palette-top));
@@ -26,12 +26,12 @@
   translate:round(down,-50%,1px);
 }
 .nav-palette.ui-dialog:is([data-palette-pointer=touch],[data-palette-stacked]) {
-  --ui-dialog-max-height:min(452px,var(--palette-available));
+  --ui-dialog-max-height:min(496px,var(--palette-available));
   height:var(--ui-dialog-max-height);height:round(down,var(--ui-dialog-max-height),1px);
 }
 @media(any-pointer:coarse) {
   .nav-palette.ui-dialog {
-    --ui-dialog-max-height:min(452px,var(--palette-available));
+    --ui-dialog-max-height:min(496px,var(--palette-available));
     --palette-query-height:48px;
     height:var(--ui-dialog-max-height);height:round(down,var(--ui-dialog-max-height),1px);
   }
@@ -41,26 +41,28 @@
 .nav-palette.ui-dialog:not([open]),.nav-palette [hidden] {display:none}
 .nav-palette.ui-dialog::backdrop {background:transparent;animation:none}
 .nav-palette-query {
-  display:flex;align-items:center;gap:var(--s-8);padding:var(--s-4) var(--s-12);
+  display:flex;align-items:center;gap:var(--s-8);padding:var(--s-2) var(--s-12);
   box-shadow:var(--chrome-rule-bottom) var(--line);flex:none;
 }
-.nav-palette-query>.nav-palette-search-icon {width:18px;height:18px;color:var(--muted)}
-.nav-palette-scope-chip {
-  display:inline-flex;align-items:center;gap:var(--s-4);white-space:nowrap;
-  --ui-button-fill:var(--field);--ui-button-border:var(--line);
-}
-.nav-palette-scope-chip .icon {width:12px;height:12px;color:var(--muted)}
-.nav-palette:not([data-palette-commands],[data-palette-scope]) .nav-palette-scope-chip,
-.nav-palette-query:has(>.nav-palette-search-icon[hidden]) .nav-palette-scope-chip {display:none}
-.nav-palette[data-palette-pointer=touch] .nav-palette-scope-chip {min-height:var(--ctl-h-touch)}
+.nav-palette-query>.nav-palette-search-icon {width:16px;height:16px;flex:none;color:var(--muted)}
 .nav-palette-query input {
-  flex:1;min-width:0;min-height:var(--palette-query-height,42px);padding:0;border:0;border-radius:0;background:transparent;
-  color:var(--ink);font-size:var(--fs-20);caret-color:var(--ink);
+  flex:1;min-width:0;min-height:var(--palette-query-height,40px);padding:0;border:0;border-radius:0;background:transparent;
+  color:var(--ink);font-size:var(--fs-14);line-height:var(--lh);caret-color:var(--ink);
 }
 .nav-palette-query input:focus {outline:none}
 .nav-palette-query input::placeholder {color:var(--muted)}
+.nav-palette-clear {flex:none}
+.nav-palette-brand {flex:none;color:var(--faint);font-size:var(--fs-11);font-weight:var(--fw-medium);line-height:1;white-space:nowrap;user-select:none}
+.nav-palette-query:has(>input:not(:placeholder-shown))>.nav-palette-brand,
+.nav-palette-query:has(>.nav-palette-search-icon[hidden])>.nav-palette-brand,
+.nav-palette-query:has(>.nav-palette-search-icon[hidden])>.nav-palette-clear {display:none}
+.nav-palette-scopes {padding-inline:var(--s-8);gap:var(--s-2)}
+.nav-palette-scopes>.ui-tab {display:inline-flex;align-items:center;gap:var(--s-4)}
+.nav-palette-scopes>.ui-tab::after {animation:none}
+.nav-palette-pfx {font-family:var(--mono);font-size:var(--fs-10);line-height:1;color:var(--faint)}
+.nav-palette:has(>.nav-palette-query>.nav-palette-search-icon[hidden])>.nav-palette-scopes {display:none}
 .nav-palette-body {flex:1 1 auto;min-height:0}
-.nav-palette-foot {padding:var(--s-2) var(--s-8);box-shadow:var(--chrome-rule-top) var(--line);color:var(--muted);font-size:var(--fs-11)}
+.nav-palette-foot {padding:var(--s-4) var(--s-12);box-shadow:var(--chrome-rule-top) var(--line);color:var(--muted);font-size:var(--fs-11)}
 
 /* The existing canvas tool remains reachable without a hardware keyboard. */
 .palette-insert-launch {position:absolute;inset-inline-end:var(--s-12);inset-block-end:var(--s-12);z-index:2;min-width:var(--ctl-h-touch);min-height:var(--ctl-h-touch);display:none;place-items:center;padding:0;border-radius:var(--r-pill);font-size:var(--fs-20);box-shadow:var(--elev-1)}

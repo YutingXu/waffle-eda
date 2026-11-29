@@ -426,7 +426,7 @@ globalThis.AtriumPrefs = (() => {
     c.append(el("p", "prf-note", "API keys stay with each integration and never appear in a preferences export."));
     links(c, [["Extensions…", "extensions", "Install, enable and configure extensions."], ["AI integration…", "mcp", "Connect an AI client through MCP or the built-in assistant."], ["Scripting console", "scripting-console"]]);
   }});
-  registerPage({id: "search", title: "Command palette", order: 4.5, keywords: "palette aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
+  registerPage({id: "search", title: "Quick Search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
     resetKeys: ["search.commandAliases", "search.quicklinks"], render(c) {
     const P = globalThis.AtriumPalettePersonal;
     if (P) {P.renderPreferences(c,api); return;}

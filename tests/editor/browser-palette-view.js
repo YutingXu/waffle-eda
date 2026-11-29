@@ -127,7 +127,7 @@ async function testDesktop(browser, theme, capture) {
         edge:result.borderTopColor, shadow:result.boxShadow, weight:mark.fontWeight, decoration:mark.textDecorationLine};
     });
     assert.ok(style.y > 0 && style.y < style.height / 3);
-    assert.equal(style.size, "20px"); assert.equal(style.border, "0px"); assert.equal(style.close, false);
+    assert.equal(style.size, "14px"); assert.equal(style.border, "0px"); assert.equal(style.close, false);
     assert.equal(style.fill, style.edge); assert.equal(style.shadow, "none");
     assert.equal(style.weight, "700"); assert.equal(style.decoration, "none");
     assert.deepEqual(style.shortcutLabels, style.mac ? ["⏎", "⌘", "K"] : ["Enter", "Ctrl", "K"]);
@@ -166,7 +166,7 @@ async function testDesktop(browser, theme, capture) {
     if (theme === "light") await testScreens(page, dialog, input, capture);
     await input.fill(">waffle-palette-view-no-command");
     await dialog.getByText("No matching commands.", {exact:true}).last().waitFor();
-    const close = dialog.getByRole("button", {name:"Close palette", exact:true});
+    const close = dialog.getByRole("button", {name:"Close", exact:true});
     await page.keyboard.press("Tab");
     assert.ok(await focused(close), "Tab from an empty result set reaches Close");
     await input.fill(">Fit Document");
@@ -326,7 +326,7 @@ async function testTouch(browser, capture) {
     await page.waitForFunction(() => document.querySelector("#palette").hasAttribute("data-palette-short"));
     const [panel, list, preview, action] = await Promise.all([
       dialog.boundingBox(), dialog.getByRole("listbox").boundingBox(), dialog.locator(".nav-palette-preview").boundingBox(),
-      dialog.getByRole("button", {name:"Insert", exact:true}).boundingBox()
+      dialog.locator(".nav-palette-foot").getByRole("button", {name:"Insert", exact:true}).boundingBox()
     ]);
     assert.ok(panel.y >= 21 && panel.y + panel.height <= 337, "palette stays above the simulated keyboard");
     assert.ok(preview.y >= list.y + list.height - tolerance, "narrow preview sits below results");
@@ -384,7 +384,7 @@ async function testNativeShortcutBridge(browser) {
       }}}};
     });
     await page.addScriptTag({path:path.join(__dirname,"../../native/bridge.js")});
-    await page.evaluate(() => AtriumKeymap.setBindings("command-palette", ["Mod+Alt+P"]));
+    await page.evaluate(() => AtriumKeymap.setBindings("search", ["Mod+Alt+P"]));
     assert.deepEqual(await page.evaluate(() => window.nativeShortcutRequests), []);
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     const dialog = page.locator("#palette"), input = dialog.getByRole("combobox");
@@ -410,10 +410,10 @@ async function testNativeShortcutBridge(browser) {
     await page.keyboard.press("Escape");
     assert.ok(await focused(input));
     await input.press("Escape");
-    // The command palette's key on its View menu item (the app bar has no Search field since 2026-11-23).
+    // Quick Search's key on its View menu item (the app bar has no Search field since 2026-11-23).
     const viewMenu = page.locator('.work-menu[data-menu=view]');
     await viewMenu.locator("summary").click();
-    const centre = viewMenu.locator('[data-action="command-palette"]');
+    const centre = viewMenu.locator('[data-action="search"]');
     assert.equal(await centre.getAttribute("data-hint"), await page.evaluate(() => AtriumKeymap.display("Mod+Alt+P")));
     assert.equal(await centre.getAttribute("aria-description"), await page.evaluate(() => AtriumKeymap.display("Mod+Alt+P",true)));
     await page.keyboard.press("Escape");
@@ -504,7 +504,7 @@ async function testMotion(browser) {
     assert.equal(await dialog.evaluate(node=>node.getAnimations().length),0,"keyboard opening is immediate");
     assert.equal(await focused(input),true);
     await input.fill("no such palette command fixture");
-    await dialog.getByRole("button",{name:"Close palette",exact:true}).click();
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
     assert.deepEqual(await dialog.evaluate(node=>({open:node.open,display:getComputedStyle(node).display,
       animations:node.getAnimations().length})),{open:false,display:"none",animations:0});
   } finally {await page.close();}
