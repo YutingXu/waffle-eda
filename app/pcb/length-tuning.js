@@ -1551,9 +1551,10 @@ globalThis.AtriumLength = (() => {
       } else {
         const items = meanderItems(board, def);
         const ids = def.source?.itemIds || [];
-        if ((ids.length && items.length !== ids.length) || !items.length) stale = true;
+        const isAltium = def.source?.origin === "altium";
+        if ((ids.length && items.length !== ids.length) || (!isAltium && !items.length)) stale = true;
         else if (def.source?.itemHash != null && meanderItemHash(board, def) !== def.source.itemHash) stale = true;
-        else if (def.params?.target != null && def.net) {
+        else if (!isAltium && def.params?.target != null && def.net) {
           const r = netLength(board, defs, def.net, o);
           if (!r.unrouted && Math.abs(r.length - def.params.target) > (def.params.tolerance ?? 0.05) + 1e-4) stale = true;
         }
@@ -2511,12 +2512,14 @@ globalThis.AtriumLength = (() => {
     const stripped = opts.preStripped || stripMeanderOnShadow(shadow, def, byId, index, trackers);
     if (!stripped.ok) return {ok: false, added: 0, reason: stripped.reason};
     const merged = {...(def.params || {}), ...cleanMeanderParams(opts)};
-    const tol = merged.tolerance ?? opts.tolerance ?? 0.01;
+    // Cap inherited rule-wide tolerances (e.g. Altium TOLERANCE=500mil) so pattern solver & collapse checks stay accurate.
+    const tol = opts.tolerance ?? Math.min(merged.tolerance ?? 0.01, 0.05);
     const byDelay = Number.isFinite(opts.extraDelay);
+    const untouchedAltium = def.source?.origin === "altium" && def.sig == null;
     let need;
     if (opts.needOverride != null) need = opts.needOverride;
     else if (byDelay) need = opts.extraDelay;
-    else if (opts.target != null || (opts.extra == null && merged.target != null)) {
+    else if (opts.target != null || (!untouchedAltium && opts.extra == null && merged.target != null)) {
       const target = opts.target ?? merged.target;
       const cur = def.kind === "pair" && def.partner
         ? (netLength(shadow, defs, def.net, opts).length + netLength(shadow, defs, def.partner, opts).length) / 2
@@ -2553,7 +2556,7 @@ globalThis.AtriumLength = (() => {
       const check = index.checker({net: def.net, partner: def.partner, pairGap: Number.isFinite(pairGap) ? pairGap : 0, layer: tr.layer,
         clearance: clearanceRule(shadow, def.net, "", tr.layer), gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2),
         skip, near, clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer)});
-      const r = tunePair({...seg, length: 0}, {...pSeg, length: 0}, {...merged, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
+      const r = tunePair({...seg, length: 0}, {...pSeg, length: 0}, {...merged, tolerance: tol, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
       if (!r.ok || (r.addedP + r.addedN) / 2 <= 1e-6) return {ok: false, added: 0, reason: r.reason || "No room to tune pair meander"};
       putPoints(tr, trackPlan(tr, k, r.p).set.points);
       putPoints(pTr, trackPlan(pTr, pk, r.n).set.points);
@@ -2570,7 +2573,7 @@ globalThis.AtriumLength = (() => {
       const check = index.checker({net: def.net, partner: def.partner, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer),
         gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2), skip, near, clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer)});
       const partnerSide = merged.side ? -merged.side : 1;
-      const r = tuneSkew({...seg, length: 0}, partnerSide, {...merged, extra: need, target: undefined, clearanceFn: check});
+      const r = tuneSkew({...seg, length: 0}, partnerSide, {...merged, tolerance: tol, extra: need, target: undefined, clearanceFn: check});
       if (r.added <= 1e-6) return {ok: false, added: 0, reason: ("reason" in r && r.reason) || "No room for skew bumps"};
       putPoints(tr, trackPlan(tr, k, r.points).set.points);
       const updated = buildMeanderDef({
@@ -2584,9 +2587,9 @@ globalThis.AtriumLength = (() => {
     }
     const check = index.checker({net: def.net, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer),
       gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2), skip, near, clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer)});
-    let res = tune({...seg, length: 0}, {...merged, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
+    let res = tune({...seg, length: 0}, {...merged, tolerance: tol, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
     if (!res.reached && opts.side == null && merged.side == null) {
-      const other = tune({...seg, length: 0}, {...merged, side: -1, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
+      const other = tune({...seg, length: 0}, {...merged, tolerance: tol, side: -1, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
       if (other.added > res.added + 1e-6) res = other;
     }
     if (res.added <= 1e-6) return {ok: false, added: 0, reason: "No room to regenerate meander on baseline segment"};

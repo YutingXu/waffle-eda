@@ -436,4 +436,76 @@ try {
   else globalThis.AtriumNavCommon = prevNavCommon;
 }
 
+// 7. Regression: Real Altium UNIONTYPE=4 (MITTERRADIUSRATIO, PINPAIR TARGETLENGTH != copper length, TOLERANCE=500mil) & UNIONTYPE=2 GND Via Stitching rejection
+{
+  const sigSegs = [
+    [[0, 0], [4, 0]], [[4, 0], [4, -1.2]], [[4, -1.2], [5, -1.2]], [[5, -1.2], [5, 1.2]],
+    [[5, 1.2], [6, 1.2]], [[6, 1.2], [6, 0]], [[6, 0], [20, 0]]
+  ];
+  const tracks = sigSegs.map(([a, b]) => makeTrack(a[0], a[1], b[0], b[1], 0.15, 0, 181));
+  const pads = [makePad(0, 0, 0, 0, "1"), makePad(20, 0, 0, 1, "1")];
+  const realSmartUnions = Buffer.concat([
+    // Real Altium UNIONTYPE=4 Interactive Length Tuning (MITTERRADIUSRATIO, TOLERANCE=500mil, TARGETLENGTH=35mm vs 24.8mm copper)
+    propBlock([
+      "SELECTION=FALSE", "LAYER=TOP", "LOCKED=TRUE", "UNIONINDEX=181", "UNIONTYPE=4", "FUNIONINDEX=181",
+      "X1=0mil", "Y1=0mil", "X2=0.0001mil", "Y2=0.0001mil",
+      "SX=0mil", "SY=0mil", "EX=787.4016mil", "EY=0mil",
+      "TRACETUNINGVALID=TRUE", "GAP=13.7795mil", "STYLE=1", "AMPLITUDE=47.2441mil", "MINAMPLITUDE=0mil",
+      "TOLERANCE=500mil", "MITTERRADIUSRATIO=0.250000", "TUNEDOBJECT=SIG",
+      "TARGETLENGTH=" + ticks(35.0), "MODE=0", "SINGLESIDE=FALSE",
+      "PINPAIR0=SIG_PP1", "PINPAIR1=SIG_PP2", "ACCORDIONLENGTH=380mil", "NETNAME=SIG"
+    ].join("|")),
+    // Real Altium UNIONTYPE=2 GND Via Stitching (must NOT become an accordion)
+    propBlock([
+      "SELECTION=FALSE", "LAYER=MULTILAYER", "LOCKED=FALSE", "UNIONINDEX=1048578", "UNIONTYPE=2", "FUNIONINDEX=1048578",
+      "STEP=39.3701mil", "STAGGER=TRUE", "NETNAME=GND", "VIAPADCLEARANCE=5mil", "PULLBACK=0mil",
+      "DIAMETER=18mil", "HOLESIZE=8mil", "STARTLAYER=TOP", "ENDLAYER=BOTTOM", "ISCONSTRAINAREA=TRUE"
+    ].join("|")),
+  ]);
+  const realStreams = new Map([
+    ["board6/data", propBlock("VX0=-100mil|VY0=-1000mil|VX1=1000mil|VY1=-1000mil|VX2=1000mil|VY2=1000mil|VX3=-100mil|VY3=1000mil|KIND0=0|KIND1=0|KIND2=0|KIND3=0")],
+    ["nets6/data", Buffer.concat([propBlock("NAME=SIG"), propBlock("NAME=GND")])],
+    ["nets6/header", countHeader(2)],
+    ["components6/data", Buffer.concat([propBlock("SOURCEDESIGNATOR=U1|PATTERN=HDR|X=0mil|Y=0mil"), propBlock("SOURCEDESIGNATOR=U2|PATTERN=HDR|X=787.4016mil|Y=0mil")])],
+    ["components6/header", countHeader(2)],
+    ["pads6/data", Buffer.concat(pads)],
+    ["pads6/header", countHeader(pads.length)],
+    ["tracks6/data", Buffer.concat(tracks)],
+    ["tracks6/header", countHeader(tracks.length)],
+    ["unionnames/data", makeUnionNames([[181, "Interactive Length Tunings 50"]])],
+    ["unionnames/header", countHeader(1)],
+    ["smartunions/data", realSmartUnions],
+    ["smartunions/header", countHeader(2)],
+  ]);
+  const realBytes = buildCfb(realStreams);
+  const realImp = AtriumIO.read("SensorHubLike.PcbDoc", realBytes);
+  const realDoc = realImp.documents[0];
+  const realDefs = new Map(realImp.library.map(d => [d.id, d]));
+
+  assert.equal(L.meanders(realDoc).length, 1, "rejects UNIONTYPE=2 via stitching and imports only UNIONTYPE=4");
+  const m4 = L.meanders(realDoc)[0];
+  assert.equal(m4.source.unionType, 4);
+  assert.equal(m4.name, "Interactive Length Tunings 50");
+  close(m4.params.miter, 0.25, 1e-6);
+  assert.equal(m4.params.sides, 2);
+  assert.ok(realDoc.notes.some(n => /Omitted 1 unsupported SmartUnion record/.test(n)), "via stitching reported as unsupported SmartUnion");
+
+  // Untouched Altium accordion remains stale: false despite TARGETLENGTH=35mm != copper-only netLength=24.8mm
+  assert.equal(L.meanderStatus(realDoc, realDefs)[0].stale, false);
+
+  // Default retune() preserves copper added length (24.8mm), does NOT jump to pinpair 35mm
+  const dDefault = JSON.parse(JSON.stringify(realDoc));
+  const rDef = L.retune(dDefault, realDefs, [m4.id]);
+  assert.equal(rDef.failed.length, 0, JSON.stringify(rDef.failed));
+  L.applyPlan(dDefault, rDef);
+  close(L.netLength(dDefault, realDefs, "SIG").length, 24.8, 0.05);
+
+  // Explicit retune() target=26mm succeeds instead of collapsing under TOLERANCE=500mil (12.7mm)
+  const dExplicit = JSON.parse(JSON.stringify(realDoc));
+  const rExp = L.retune(dExplicit, realDefs, [m4.id], {target: 26.0});
+  assert.equal(rExp.failed.length, 0, JSON.stringify(rExp.failed));
+  L.applyPlan(dExplicit, rExp);
+  close(L.netLength(dExplicit, realDefs, "SIG").length, 26.0, 0.05);
+}
+
 console.log("PASS Altium SmartUnion accordion import, parametric storage, retune, and pcb-patch/source-copy checks");

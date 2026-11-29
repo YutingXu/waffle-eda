@@ -782,9 +782,13 @@ globalThis.AtriumPCB = (() => {
   function isAccordionSmartUnion(p){
     const ut=/^\d+$/.test(String(p.UNIONTYPE??"").trim())?Number(p.UNIONTYPE):null;
     if(ut===9||p.CHAMFERFILLETSIZE!=null||p.HOLDASPECTRATIO!=null)return false;
-    if(ut===1||ut===2)return true;
+    if(p.VIAPADCLEARANCE!=null||p.STAGGER!=null||p.ISCONSTRAINAREA!=null||p.STEP!=null||
+      (p.DIAMETER!=null&&p.HOLESIZE!=null&&p.STARTLAYER!=null))return false;
+    if(ut===4||ut===1)return true;
     if(/^(?:accordion|meander|lengthtun)/i.test(String(p.OBJECTKIND||p.OBJECTID||p.TYPE||"")))return true;
-    return p.AMPLITUDE!=null||p.MAXAMPLITUDE!=null||p.SINGLEENDEDMAXAMPLITUDE!=null||p.DIFFPAIRMAXAMPLITUDE!=null||p.TARGETLENGTH!=null||p.CLIPSTYLE!=null;
+    return p.TRACETUNINGVALID!=null||p.ACCORDIONLENGTH!=null||p.ACCLIST0!=null||p.TUNEDOBJECT!=null||
+      p.AMPLITUDE!=null||p.MAXAMPLITUDE!=null||p.SINGLEENDEDMAXAMPLITUDE!=null||p.DIFFPAIRMAXAMPLITUDE!=null||
+      p.TARGETLENGTH!=null||p.CLIPSTYLE!=null||p.MITTERRADIUSRATIO!=null;
   }
   function hashSmartItems(items){
     let h1=2166136261,h2=5381;
@@ -849,6 +853,12 @@ globalThis.AtriumPCB = (() => {
       const partnerItems=partner&&byNet.has(partner)?byNet.get(partner):[];
       const c1=chainEndpoints(netItems),c2=kind==="pair"?chainEndpoints(partnerItems):null;
       let a=c1.a,b1=c1.b;
+      if((!a||!b1)&&p.SX!=null&&p.SY!=null&&p.EX!=null&&p.EY!=null){
+        try{
+          const sx=mm(p.SX),sy=-mm(p.SY),ex=mm(p.EX),ey=-mm(p.EY);
+          if(Math.hypot(ex-sx,ey-sy)>1e-6){a=[sx,sy];b1=[ex,ey];}
+        }catch{/* ignore unreadable endpoints */}
+      }
       if((!a||!b1)&&p.X1!=null&&p.Y1!=null&&p.X2!=null&&p.Y2!=null){
         try{a=[mm(p.X1),-mm(p.Y1)];b1=[mm(p.X2),-mm(p.Y2)];}catch{/* ignore unreadable box */}
       }
@@ -860,7 +870,7 @@ globalThis.AtriumPCB = (() => {
       const baseLen2=pa&&pb?Math.hypot(pb[0]-pa[0],pb[1]-pa[1]):0;
       const added=kind==="pair"&&pa&&pb?((c1.copperLen-baseLen1)+(c2.copperLen-baseLen2))/2:Math.max(0,c1.copperLen-baseLen1);
       // Detect one- vs two-sided excursions from member vertices across baseline a..b.
-      let sides=p.SIDES==="2"||/^double|both/i.test(p.SIDES||"")?2:1;
+      let sides=p.SIDES==="2"||/^double|both/i.test(p.SIDES||"")||(p.SINGLESIDE!=null&&!truth(p.SINGLESIDE))?2:1;
       if(sides===1&&a&&b1&&baseLen1>1e-6){
         const ux=(b1[0]-a[0])/baseLen1,uy=(b1[1]-a[1])/baseLen1,thr=(width||0.15)/2+0.01;
         let pos=false,neg=false;
@@ -875,7 +885,7 @@ globalThis.AtriumPCB = (() => {
       const maxAmplitude=smartDim(p.MAXAMPLITUDE??(isPair?p.DIFFPAIRMAXAMPLITUDE:p.SINGLEENDEDMAXAMPLITUDE));
       const minAmplitude=smartDim(p.MINAMPLITUDE);
       const gap=smartDim(p.GAP??p.SPACE??p.MINSPACE??p.GAPWIDTH??(isPair?p.DIFFPAIRMINSPACE:p.SINGLEENDEDMINSPACE));
-      const miterRaw=p.MITER??p.MITERPERCENT;
+      const miterRaw=p.MITER??p.MITERPERCENT??p.MITTERRADIUSRATIO??p.MITERRADIUSRATIO;
       const miter=miterRaw!=null&&Number.isFinite(Number(miterRaw))?Math.max(0,Math.min(1,Number(miterRaw)>1?Number(miterRaw)/100:Number(miterRaw))):(corner==="square"?0:0.5);
       const target=smartDim(p.TARGETLENGTH??p.TARGET);
       const tolerance=smartDim(p.TOLERANCE);
@@ -2193,6 +2203,15 @@ globalThis.AtriumPCB = (() => {
       if(Object.keys(stack.keys).length)notes.push("Mid layers were renumbered to their stack order: "+Object.entries(stack.keys).map(([a,b])=>a+" → "+b).join(", ")+".");
     }
     if(!isLib){layerNames(doc,library,mechNames,notes);highMechanical(doc,library,mechNames,notes);}
+    if(!isLib&&doc.lengthTuning?.meanders?.length){
+      const byId=new Map(doc.items.map(i=>[i.id,i]));
+      for(const def of doc.lengthTuning.meanders){
+        const members=(def.source?.itemIds||[]).map(id=>byId.get(id)).filter(Boolean);
+        const lyr=members.find(m=>m.layer)?.layer;
+        if(lyr)def.layer=lyr;
+        def.source.itemHash=hashSmartItems(members);
+      }
+    }
     // An Altium hatch can be stored entirely as source-owned tracks and arcs.
     if(!isLib&&appearance&&globalThis.AtriumPCBPours&&doc.items.some(i=>i.sourcePour!=null)){
       (doc.pcbDrawing||={annotations:{}}).sourceFill=true;
