@@ -920,7 +920,9 @@
       for(const [kind,n] of counts)row(s,propLabel[kind]||kind,String(n));
       // A whole via fence is selected (clicking one fence via selects its group): fence properties.
       const fenceId=pcb()&&globalThis.AtriumViaFence?AtriumViaFence.fenceOfSelection(d,selectedIds):null;
+      const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.AtriumLength?AtriumLength.meanderOfSelection(d,selectedIds):null;
       if(fenceId)AtriumViaFence.inspector(panel,{...fenceCtx(),fenceId});
+      else if(meanderId)AtriumLength.inspector(panel,{doc:d,defs,project,edit,info,meanderId});
       else pcbEdit?.inspectMulti(panel,s);
       return;
     }
@@ -973,6 +975,7 @@
       }
       if(pcb())globalThis.AtriumPCBDraw?.inspectItem(s,item);
       pcbEdit?.inspectItem(s,item,group);
+      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.AtriumLength){const meanderId=AtriumLength.meanderOfSelection(d,[item.id]);if(meanderId)AtriumLength.inspector(panel,{doc:d,defs,project,edit,info,meanderId});}
       if(item.kind==="part"){
         const extend=(inspector,target)=>inspector.extend(target,item,def,{pcb:pcb(),unit:unit(),edit:editItem,info,group});
         if(globalThis.AtriumPartInspector)extend(AtriumPartInspector,s);else globalThis.AtriumLazy?.appendOnLoad("AtriumPartInspector",s,extend,info);
@@ -1977,7 +1980,7 @@
     const items=drag.resize?drag.resize.affected||[drag.item]:drag.segment?[drag.item,...(drag.segment.followers||[]).map(f=>f.wire)]:[...drag.translation.affected];
     return {doc:doc(),items:[...items,...(drag.mirrorItems||[]),...planItems(plan),...follow],library:!!(drag.flipLibrary||r?.mirrors?.length)};
   }
-  function planItems(plan){const ids=new Set((plan?.modify||[]).map(m=>m.id));return ids.size?doc().items.filter(i=>ids.has(i.id)):[];}
+  function planItems(plan){const ids=new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])]);return ids.size?doc().items.filter(i=>ids.has(i.id)):[];}
   function endDrag(cancel){
     // A stationary right press never changed the camera or its canvas cursor.
     if(drag?.right&&!drag.moved){drag=null;return;}

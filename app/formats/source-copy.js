@@ -345,6 +345,29 @@ globalThis.AtriumSourceCopy = (() => {
     for(const r of source.pcbDrawing?.pours||[])if(ids.has(r.polygon))r.polygon=ids.get(r.polygon);
     return legacyRecords;
   }
+  function alignMeanders(source,doc) {
+    const srcMeanders=source.lengthTuning?.meanders, docMeanders=doc.lengthTuning?.meanders;
+    if(!srcMeanders?.length||!docMeanders?.length)return source;
+    const docBySrc=new Map(doc.items.filter(i=>i.sourceRecord).map(i=>[i.sourceRecord,i]));
+    const srcById=new Map(source.items.filter(i=>i.sourceRecord).map(i=>[i.id,i.sourceRecord]));
+    const byUnionIdx=new Map(docMeanders.filter(m=>m.source?.unionIndex!=null).map(m=>[m.source.unionIndex,m]));
+    const remap=id=>{const sr=srcById.get(id);return (sr&&docBySrc.get(sr)?.id)||id;};
+    const meanders=srcMeanders.map(sm=>{
+      const dm=sm.source?.unionIndex!=null?byUnionIdx.get(sm.source.unionIndex):null;
+      const next={...sm};
+      if(dm&&dm.source?.origin==="altium")next.id=dm.id;
+      if(sm.source){
+        const nextSrc={...sm.source};
+        if(dm&&dm.source?.origin==="altium"&&dm.source.unionId&&nextSrc.unionId)nextSrc.unionId=dm.source.unionId;
+        if(Array.isArray(nextSrc.itemIds))nextSrc.itemIds=nextSrc.itemIds.map(remap);
+        if(nextSrc.trackId)nextSrc.trackId=remap(nextSrc.trackId);
+        if(nextSrc.partnerTrackId)nextSrc.partnerTrackId=remap(nextSrc.partnerTrackId);
+        next.source=nextSrc;
+      }
+      return next;
+    });
+    return {...source,lengthTuning:{...source.lengthTuning,meanders}};
+  }
   const baseCache = new Map();
   const MAX_BASE_CACHE = 2;
   function readOptions(doc) {
@@ -358,6 +381,7 @@ globalThis.AtriumSourceCopy = (() => {
       legacyArcPaths:doc.sourceArcVersion!==1,
       locks:doc.sourceLockVersion===1,
       unions:doc.sourceUnionVersion===1,
+      smartUnions:doc.sourceMeanderVersion===1,
       bodyGeometry:!!doc.bodyModelVersion,
       hasOrigin:kind!=="pcb"||Object.hasOwn(doc,"origin")
     };
@@ -395,10 +419,12 @@ globalThis.AtriumSourceCopy = (() => {
         if(baseCache.size>MAX_BASE_CACHE)baseCache.delete(baseCache.keys().next().value);
       }
     }
-    const source=cache?Atrium.clone(entry.doc):entry.doc;
+    let source=cache?Atrium.clone(entry.doc):entry.doc;
     const defs=cache?cloneDefs(entry.defs):entry.defs;
     const streams=cache?new Map(entry.streams):entry.streams;
-    return {file:entry.file, streams, doc:source, defs, legacyRecords:kind==="pcb"?alignPolygons(source,doc):null};
+    const legacyRecords=kind==="pcb"?alignPolygons(source,doc):null;
+    if(kind==="pcb")source=alignMeanders(source,doc);
+    return {file:entry.file, streams, doc:source, defs, legacyRecords};
   }
   function verifiedNativeRepours(project, id) {
     const doc=project?.documents.find(d=>d.id===id), drawing=doc?.pcbDrawing, engine=globalThis.AtriumPolygonPour;
@@ -746,7 +772,8 @@ globalThis.AtriumSourceCopy = (() => {
       let legacyDoc = doc, legacyLib = normalizedLib;
       if (provenance) ({doc:legacyDoc,library:legacyLib}=nativeSourceProjection(base,doc,normalizedLib,digest,provenance,storedRepours));
       const currentDefs=refs(legacyLib);
-      verifyDocument(base.doc,legacyDoc.sourceRules===undefined?{...legacyDoc,sourceRules:base.doc.sourceRules}:legacyDoc);
+      const legacyBase = legacyDoc.kind==="pcb" ? alignMeanders(base.doc,legacyDoc) : base.doc;
+      verifyDocument(legacyBase,legacyDoc.sourceRules===undefined?{...legacyDoc,sourceRules:legacyBase.sourceRules}:legacyDoc);
       const binding = bindLegacy(legacyDoc,currentDefs,base,digest);
       binding.documentFingerprint = bindingFingerprint(doc);
       return {binding};
@@ -762,7 +789,8 @@ globalThis.AtriumSourceCopy = (() => {
       }
       const currentDefs=refs(activeLib);
       if(base.legacyRecords?.size)activeDoc={...activeDoc,items:activeDoc.items.map(i=>base.legacyRecords.has(i.id)?{...i,sourceRecord:base.legacyRecords.get(i.id)}:i)};
-      const before=index(base.doc), diagnostics=[];
+      const beforeDoc = activeDoc.kind==="pcb" ? alignMeanders(base.doc,activeDoc) : base.doc;
+      const before=index(beforeDoc), diagnostics=[];
       if(activeDoc.kind==="schematic" && activeDoc.items.some(i=>Atrium.isOffsheet(i) && i.io!==undefined || i.kind==="offsheet" && i.schPaint?.offSheet)){
         // A direction edit can promote an older painted net label. Project only this
         // field back to its verified source representation; compare all other fields.
@@ -871,11 +899,11 @@ globalThis.AtriumSourceCopy = (() => {
       if (blockers.length) return {ok:false,blockers};
       // An authored polygon edit can invalidate its fill as well. Report the edit
       // that the source adapter cannot represent before its derived copper mismatch.
-      verifyDocument(base.doc,activeDoc,storedRepours,flippedParts,null,removedParts);
+      verifyDocument(beforeDoc,activeDoc,storedRepours,flippedParts,null,removedParts);
       const bytes=base.file.write(plan.replacements);
       if(written){
         const reopened=readSource(fileName,activeDoc,bytes);
-        verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,base.doc);
+        verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,beforeDoc);
         verifyFill(reopened,refill);
         if(activeDoc.kind==="pcb"){
           if(refill.owners.size)diagnostics.push("The edited board’s pour fill was written for "+refill.owners.size+" polygon"+(refill.owners.size===1?"":"s")+", as Waffle pours it.");

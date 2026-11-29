@@ -4721,6 +4721,8 @@
   "tuning.pattern": "Pattern",
   "tuning.pattern_style": "Pattern style",
   "tuning.phase_match_pairs": "Phase match pairs",
+  "tuning.regenerate": "Regenerate",
+  "tuning.remove_meander": "Remove meander",
   "tuning.rounded": "Rounded",
   "tuning.rounding": "Rounding",
   "tuning.sawtooth": "Sawtooth",

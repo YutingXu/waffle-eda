@@ -551,4 +551,115 @@ test("tuning uses a placed copper row for contact and clearance", () => {
   probe(pad,[.57,.3],mirroredTopRow,false,"track electrical allowance ends",true);
 });
 
+test("parametric meanders: store, detect staleness, retune up/down/collapse, and remove", () => {
+  const b = board([
+    part("U1", "pad1", 0, 0, {"1": "SIG"}), part("U2", "pad1", 30, 0, {"1": "SIG"}),
+    track("SIG", "Top", [[0, 0], [30, 0]])
+  ]);
+  const tr = b.items[2];
+  const r1 = L.tuneNet(b, defs, "SIG", {target: 36, style: "accordion", amplitude: 1.0, gap: 0.3});
+  assert.ok(r1.ok && r1.plan.meanders.set.length === 1);
+  L.applyPlan(b, r1.plan);
+  assert.equal(L.meanders(b).length, 1);
+  const m0 = L.meanders(b)[0];
+  assert.equal(m0.kind, "single");
+  assert.equal(m0.source.origin, "waffle");
+  assert.equal(m0.source.trackId, tr.id);
+  assert.deepEqual(m0.source.a, [0, 0]);
+  assert.deepEqual(m0.source.b, [30, 0]);
+  assert.equal(L.meanderOfItem(b, tr), m0.id);
+  assert.equal(L.meanderOfSelection(b, [tr.id]), m0.id);
+  assert.equal(L.meanderStatus(b, defs)[0].stale, false);
+  close(L.netLength(b, defs, "SIG").length, 36, .02);
+
+  // Manual edit to the track marks the meander stale.
+  const savedPts = tr.points.map(p => [...p]);
+  tr.points[2][1] += 0.5;
+  assert.equal(L.meanderStatus(b, defs)[0].stale, true);
+  tr.points = savedPts;
+  assert.equal(L.meanderStatus(b, defs)[0].stale, false);
+
+  // Retune to a larger target and different style/sides without stacking meanders.
+  const r2 = L.retune(b, defs, [m0.id], {target: 40, style: "accordion", sides: 2, amplitude: 1.2, gap: 0.35});
+  assert.equal(r2.failed.length, 0);
+  L.applyPlan(b, r2);
+  assert.equal(L.meanders(b).length, 1, "reuses existing meander definition");
+  assert.equal(L.meanders(b)[0].id, m0.id);
+  assert.equal(L.meanders(b)[0].params.sides, 2);
+  assert.equal(L.meanderStatus(b, defs)[0].stale, false);
+  close(L.netLength(b, defs, "SIG").length, 40, .02);
+
+  // Shrink target from 40 mm down to 33 mm cleanly.
+  const r3 = L.retune(b, defs, [m0.id], {target: 33});
+  assert.equal(r3.failed.length, 0);
+  L.applyPlan(b, r3);
+  close(L.netLength(b, defs, "SIG").length, 33, .02);
+
+  // Collapse target below baseline (28 mm < 30 mm) restores straight baseline and removes definition.
+  const r4 = L.retune(b, defs, [m0.id], {target: 28});
+  assert.equal(r4.failed.length, 0);
+  assert.deepEqual(r4.meanders.remove, [m0.id]);
+  L.applyPlan(b, r4);
+  assert.equal(L.meanders(b).length, 0);
+  assert.deepEqual(tr.points, [[0, 0], [30, 0]]);
+
+  // Interactive begin() stores meander and re-editing it updates in-place.
+  const s1 = L.begin(b, defs, {trackId: tr.id, at: [2, .5], target: 35, style: "accordion", amplitude: 1.5});
+  s1.move([28, 1]);
+  L.applyPlan(b, s1.commit());
+  assert.equal(L.meanders(b).length, 1);
+  const mid = L.meanders(b)[0].id;
+  close(L.netLength(b, defs, "SIG").length, 35, .05);
+  const s2 = L.begin(b, defs, {trackId: tr.id, at: tr.points[2], target: 38});
+  s2.move([28, 1]);
+  L.applyPlan(b, s2.commit());
+  assert.equal(L.meanders(b).length, 1);
+  assert.equal(L.meanders(b)[0].id, mid);
+  close(L.netLength(b, defs, "SIG").length, 38, .05);
+
+  // Explicit removal restores straight baseline.
+  L.applyPlan(b, L.removeMeanderPlan(b, [mid]));
+  assert.equal(L.meanders(b).length, 0);
+  assert.deepEqual(tr.points, [[0, 0], [30, 0]]);
+});
+
+test("autoTune stores and retunes group meanders on target raise and shrink", () => {
+  const d = .35;
+  const b = board([
+    part("A0", "pad1", 0, 0, {"1": "D0"}), part("B0", "pad1", 20, 0, {"1": "D0"}), track("D0", "Top", [[0, 0], [20, 0]]),
+    part("A1", "pad1", 0, 8, {"1": "D1"}), part("B1", "pad1", 30, 8, {"1": "D1"}), track("D1", "Top", [[0, 8], [30, 8]]),
+    part("P1", "pad1", 0, 16, {"1": "CLK_P"}), part("P2", "pad1", 24, 16, {"1": "CLK_P"}), track("CLK_P", "Top", [[0, 16], [24, 16]]),
+    part("N1", "pad1", 0, 16 + d, {"1": "CLK_N"}), part("N2", "pad1", 24, 16 + d, {"1": "CLK_N"}), track("CLK_N", "Top", [[0, 16 + d], [24, 16 + d]])
+  ]);
+  b.lengthTuning = {version: 1, groups: [{name: "Bus", members: ["D0", "D1", "CLK_P", "CLK_N"], tolerance: .1, pairTolerance: .02}], targets: {}};
+
+  const first = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(first.failed.length, 0, JSON.stringify(first.failed));
+  L.applyPlan(b, first.plan);
+  assert.ok(L.meanders(b).some(m => m.kind === "single" && m.net === "D0"));
+  assert.ok(L.meanders(b).some(m => m.kind === "pair" && m.net === "CLK_P"));
+  close(L.netLength(b, defs, "D0").length, 30, .1);
+  close(L.netLength(b, defs, "CLK_P").length, 30, .1);
+
+  // Raise explicit target to 33 mm -> retunes both D0 and pair CLK_P/N without stacking.
+  b.lengthTuning.targets["group:Bus"] = 33;
+  const raised = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(raised.failed.length, 0, JSON.stringify(raised.failed));
+  L.applyPlan(b, raised.plan);
+  close(L.netLength(b, defs, "D0").length, 33, .1);
+  close(L.netLength(b, defs, "CLK_P").length, 33, .1);
+  close(L.netLength(b, defs, "CLK_N").length, 33, .1);
+
+  // Shrink explicit target to 26 mm -> D0 shrinks from 33 to 26 cleanly; CLK_P/N shrinks to 26 cleanly!
+  b.lengthTuning.targets["group:Bus"] = 26;
+  b.items.find(i => i.net === "D1" && i.kind === "track").points = [[0, 8], [26, 8]];
+  b.items.find(i => i.ref === "B1").x = 26;
+  L.invalidate(b);
+  const shrunk = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, maxAmplitude: 2.5, gap: .3});
+  assert.equal(shrunk.failed.length, 0, JSON.stringify(shrunk.failed));
+  L.applyPlan(b, shrunk.plan);
+  close(L.netLength(b, defs, "D0").length, 26, .1);
+  close(L.netLength(b, defs, "CLK_P").length, 26, .1);
+});
+
 console.log("PASS " + passed + " length-tuning tests");
