@@ -20,7 +20,7 @@ from folder_design import FolderProject
 from folder_files import FolderFiles, is_folder_selection
 
 MODULES.setdefault("waivers", (APP / "checks/waivers.js", ("headless",), False))  # waivers: the "waivers" diff category
-MODULES.setdefault("diff", (APP / "history/diff.js", ("headless", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "notebook"), False))  # signals: model-level signal and tag diffs (format 1.4)
+MODULES.setdefault("diff", (APP / "history/diff.js", ("headless", "base64", "geometry", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "notebook"), False))  # signals: model-level signal and tag diffs (format 1.4)
 MODULES.setdefault("diff-runner", (HERE / "diff-runner.js", ("diff",), False))
 
 EMPTY = b'{"format":"atrium","version":1,"name":"(none)","library":[],"documents":[]}'

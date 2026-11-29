@@ -185,7 +185,7 @@ globalThis.AtriumExtensionPalette = (() => {
     if (!Number.isFinite(result?.value) || result.dimension !== def.returns) throw Error("The calculation returned an invalid quantity.");
     return {value: result.value, dimension: result.dimension, ...(bounded(result.display, 160) ? {display: result.display} : {})};
   }
-  globalThis.AtriumLazy?.register("AtriumExtensionPaletteView", {scripts:["extension-host/extension-palette-view.js"]});
+  globalThis.AtriumLazy?.register("AtriumExtensionPaletteView", {scripts:["extension-host/extension-palette-view.js"], deps:["AtriumBase64"]});
   globalThis.addEventListener?.("waffle-palette-ready", connect);
   return Object.freeze({connect, ready:demandViews, validate, declared, validateMathPackage, add, remove, invalidate, shortcutId, surfaceShortcut, mathFunctions, onMathFunctionsChanged, evaluateMath, attach(h) { host = h; connect(); }});
 })();

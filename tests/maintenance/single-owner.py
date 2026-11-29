@@ -229,7 +229,8 @@ ADAPTERS = {
            app/notebook/calculation-sheet.js app/project/variants.js app/schematic/eco.js"""),
     "UI03": adapter_sites("AtriumUI.nativeButton(", r'\bfunction\s+button\s*\(',
         """app/analysis/pdn-view.js app/analysis/si.js app/analysis/stress.js app/analysis/thermal-view.js
-           app/formats/fab-profiles.js app/formats/release-ui.js app/pcb/stackup.js"""),
+           app/editor/start-page.js app/editor/welcome.js app/formats/fab-profiles.js
+           app/formats/release-ui.js app/pcb/board-shape-ui.js app/pcb/stackup.js"""),
 }
 
 ADAPTERS["BR03"].update(adapter_sites("_frame_header(", r"""struct\.(?:unpack|pack)\(\s*["']<3I["']""", "mcp/board_runner.py"))
@@ -389,6 +390,25 @@ ADAPTERS.update({
         "app/pcb/polygon-pour.js"),
     "PK02": adapter_sites("materialize_choices(", r'\bchoices\.append\(\{"name":\s*name,\s*"selectedPath"',
         "scripts/format-2-qa/archive.py scripts/format-2-qa/sidecars.py"),
+    "CR01": adapter_sites("AtriumSHA256", r'\b0x6a09e667\b|\bfunction\s+sha256\s*\(',
+        "app/extension-host/extensions.js app/extension-host/extension-registry.js"),
+    "CR02": {
+        **adapter_sites("AtriumBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
+            "app/extension-host/extensions.js app/native-bridge/external-tools.js app/history/diff.js app/notebook/datasheet-commands.js app/notebook/math-font.js app/notebook/notebook-fonts.js"
+            " app/formats/pdf-fonts.js app/formats/sexpr.js app/formats/format-2-model.js app/pcb/pcb-pours.js app/notebook/notebook-media.js"),
+        **adapter_sites("AtriumBase64.pngDataUri", r'0x49484452|IHDR',
+            "app/editor/palette-view.js app/editor/start-page.js app/extension-host/extension-palette-view.js"),
+    },
+    "M2Geom": {
+        **adapter_sites("AtriumGeometry", r'\bfunction\s+(?:inside|inPoly|insidePoly|insidePolygon|segDist|segSeg|segSeg2)\s*\(',
+            "app/analysis/return-path.js app/checks/query.js app/checks/drc-fixes.js app/checks/drc-pours.js app/checks/z-clearance.js app/formats/drawing-views.js app/formats/drawing.js app/history/diff.js app/history/review-annotate.js app/pcb/designator-plan.js app/pcb/teardrops.js app/pcb/via-stubs.js app/pcb/arrange.js app/pcb/autoplace.js app/pcb/route-suggest-engine.js"),
+        **adapter_sites("AtriumGeometry", r'\bfunction\s+inside\s*\(', "app/analysis/si.js"),
+        **adapter_sites("AtriumGeometry", r'\bfunction\s+segSeg\s*\(', "app/checks/insights.js"),
+        **adapter_sites("AtriumGeometry", r'\bfunction\s+ptSeg\s*\(|\bconst\s+segSeg\s*=', "app/schematic/altium-tools.js"),
+        **adapter_sites("AtriumGeometry", r'\bfunction\s+segSegDist\s*\(', "app/pcb/rigid-flex.js"),
+    },
+    "UI07": adapter_sites("AtriumUIKit.adoptStepper(", r'\bfunction\s+stepNumber\s*\(',
+        "app/editor/prefs-controls.js"),
 })
 
 ROWS.update({row: dict.fromkeys(sites, "") for row, sites in ADAPTERS.items()})

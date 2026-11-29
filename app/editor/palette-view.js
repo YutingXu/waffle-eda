@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 // The view for the shared Command Centre and Insert palette. Search, ranking,
 // placement, and extension dispatch belong to palette.js and its providers.
 globalThis.AtriumPaletteView = (() => {
@@ -125,18 +126,7 @@ globalThis.AtriumPaletteView = (() => {
     return b;
   }
   // Clipboard thumbnails are small, host-generated PNGs. Do not load remote artwork or SVG here.
-  function thumbnail(url) {
-    const prefix = "data:image/png;base64,";
-    if (typeof url !== "string" || url.length > 1000000 || !url.startsWith(prefix)) return null;
-    const data = url.slice(prefix.length);
-    if (!/^[a-z0-9+/]+={0,2}$/i.test(data)) return null;
-    try {
-      const header = atob(data.slice(0, 32));
-      if (!header.startsWith("\x89PNG\r\n\x1a\n") || header.slice(12, 16) !== "IHDR") return null;
-      const int = at => [0, 1, 2, 3].reduce((n, k) => n * 256 + header.charCodeAt(at + k), 0);
-      return [int(16), int(20)].every(n => n > 0 && n <= 512) ? url : null;
-    } catch {return null;}
-  }
+  const thumbnail = url => globalThis.AtriumBase64.pngDataUri(url, {maxLength: 1000000, maxSide: 512});
   function picture(url, alt) {
     const src = thumbnail(url);
     if (!src) return null;

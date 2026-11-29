@@ -324,7 +324,6 @@ def read_regular(path, cap, *, cancelled=None):
     return payload, info.st_mtime
 
 
-# ---- format upgrade backup (app/compat.js, docs/format-versioning.md) --------------------------
 def private_atomic_write(destination, payload):
     """Write a fresh 0600 temporary file beside destination, fsync it, then rename it into place.
     rename(2) replaces a symlink rather than following it, so nothing is written elsewhere."""

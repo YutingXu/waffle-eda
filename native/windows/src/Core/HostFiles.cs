@@ -291,10 +291,6 @@ namespace Waffle.Windows
         }
     }
 
-    /// The one-time copy of a project file before its first save after a major format migration
-    /// (app/compat.js, docs/format-versioning.md): "<file>.v<major.minor>.bak" beside it, holding the
-    /// bytes on disk. The page names only the version; the host knows the file. An existing backup
-    /// is never replaced.
     /// Runs jobs one at a time, in order, away from the UI thread.
     public sealed class SerialQueue
     {

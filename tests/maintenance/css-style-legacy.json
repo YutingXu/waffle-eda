@@ -141,9 +141,6 @@
     [".rn-editor", "border-radius", "2px"],
     [".rn-more", "border-radius", "7px"]
   ],
-  "app/checks/rules-editor.css": [
-
-  ],
   "app/notebook/sheet-widgets.css": [
     [".sw-body fieldset", "border-radius", "5px"]
   ],

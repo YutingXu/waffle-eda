@@ -8,10 +8,12 @@
   "mcpAdapter": true,
   "modules": {
     "editor": [
+      "AtriumBase64",
       "AtriumDatasheetRecord",
       "AtriumLinkRecord"
     ],
     "mcp": [
+      "base64",
       "datasheet-record",
       "link-record"
     ]

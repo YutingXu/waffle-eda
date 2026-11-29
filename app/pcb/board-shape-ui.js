@@ -8,18 +8,9 @@ globalThis.AtriumBoardShapeUI = (() => {
   const {CHAIN_TOL, apply, area, pointAt:at, bounds, contourBounds, current, fromUser, head, holes, line, originPoint, setOrigin, svgPath, toUser} = Shape;
   const editing = () => globalThis.AtriumBoardShapeEditing;
   const SVGNS = "http://www.w3.org/2000/svg";
-  function el(tag, text, cls, attrs) {
-    const n = document.createElement(tag);
-    if (text != null) n.textContent = text;
-    if (cls) n.className = cls;
-    for (const [k, v] of Object.entries(attrs || {})) if (v != null && v !== false) n.setAttribute(k, v === true ? "" : v);
-    return n;
-  }
+  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {booleanAttrs: true}); }
   function sv(tag, attrs) { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; }
-  function button(text, act, cls, title) {
-    const b = el("button", text, cls, {type: "button", title}); b.onclick = act;
-    return !b.classList.contains("ui-tab") ? (globalThis.AtriumUI?.button(b) ?? b) : b;
-  }
+  const button = (text, act, cls, title) => AtriumUI.nativeButton(text, act, cls, title);
   function unitsOf(ctx) {
     const U = globalThis.Atrium?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     return {unit, show: mm => U ? String(U.value(mm, unit)) : String(+(+mm).toFixed(4)), parse: t => U ? U.parse(t, unit) : parseFloat(t),

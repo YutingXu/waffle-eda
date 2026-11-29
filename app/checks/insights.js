@@ -61,12 +61,7 @@ globalThis.AtriumInsights = (() => {
     const u = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;
     return {d: Math.hypot(a[0] + u * dx - p[0], a[1] + u * dy - p[1]), t: u, at: [a[0] + u * dx, a[1] + u * dy]};
   }
-  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  function segSeg(p, q, r, s) {
-    const o1 = cross(p, q, r), o2 = cross(p, q, s), o3 = cross(r, s, p), o4 = cross(r, s, q);
-    if ((o1 > 0) !== (o2 > 0) && (o3 > 0) !== (o4 > 0) && o1 && o2 && o3 && o4) return 0;
-    return Math.min(segDist(p, r, s).d, segDist(q, r, s).d, segDist(r, p, q).d, segDist(s, p, q).d);
-  }
+  const segSeg = globalThis.AtriumGeometry.segmentDistance;
   const inside = globalThis.AtriumGeometry.inRing;
   const union = (a, b) => !a ? b && b.slice() : !b ? a.slice() : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const grow = (b, m) => b && [b[0] - m, b[1] - m, b[2] + m, b[3] + m];

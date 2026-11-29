@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.AtriumLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Suggested DRC fixes (KiCad 10 style) and two extra checks.
 //
 // For common violations the Violation inspector (drc-inspector.js; click a marker) lists the
@@ -77,14 +78,7 @@ globalThis.AtriumDRCFixes = (() => {
     const pads = PCB.readDefinition(defs, item.def, doc)?.footprint?.pads || [];
     return pads.flatMap(p => C.placedCopper(p, item, copper).map(q => ({...q,net:PCB.padNet(p,item) || ""})));
   }
-  function inPoly(poly, p) {
-    let inside = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
-    }
-    return inside;
-  }
+  const inPoly = (poly, p) => globalThis.AtriumGeometry.inRing(p, poly);
   const onLayer = (l, layer) => l === "Multi" || layer === "Multi" || l === layer;
 
   // ------------------------------------------------------------------ extra checks

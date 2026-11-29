@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Return Path rule: reference plane continuity under high-speed tracks, as DRC violations that
 // are navigable on the board, each with a suggested fix. The analysis is si.js (AtriumSI):
 // copper on the reference layers under the centre line and both edges of every track piece, and
@@ -23,11 +24,7 @@ globalThis.AtriumReturnPath = (() => {
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
   const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
-  function segDist(p, a, b) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
-    const t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;
-    return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
-  }
+  const segDist = globalThis.AtriumGeometry.pointSegmentDistance;
   // A stitching via site near `at`: free of other nets' tracks and holes by `clear`.
   function suggest(ctx, row, o = {}) {
     const via = ctx.vias.find(v => v.id === row.via), r = via?.r ?? .3, size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
@@ -45,14 +42,7 @@ globalThis.AtriumReturnPath = (() => {
     }
     return null;
   }
-  function inside(p, poly) {
-    let c = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
-    }
-    return c;
-  }
+  const inside = globalThis.AtriumGeometry.inRing;
   // Add the suggested through via (the caller wraps this in an undo step).
   function apply(doc, fix, o = {}) {
     if (!fix || fix.kind !== "via") throw Error("No stitching via to add.");

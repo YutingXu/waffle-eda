@@ -90,28 +90,6 @@ globalThis.AtriumPrefsControls = (() => {
     return keys;
   }
 
-  function stepNumber(input, direction) {
-    if (input.disabled || input.readOnly) return;
-    const editing = input.type !== "number", N = globalThis.AtriumNumericFields;
-    if (editing && N?.draft(input) && !Number.isFinite(Number(input.value))) {
-      N.commitField(input).then(ok => {if (ok && input.isConnected) stepNumber(input,direction);});
-      return;
-    }
-    const native = editing ? Object.assign(doc.createElement("input"), {
-      type:"number", min:input.min, max:input.max, step:input.step, value:input.value
-    }) : input;
-    const current = native.valueAsNumber, fallback = Number(input.dataset.defaultValue ?? 0);
-    if (!Number.isFinite(current)) native.value = String(fallback);
-    if (native.step === "any") {
-      const increment = Number(input.dataset.increment) || 1;
-      const lo = input.min === "" ? -Infinity : Number(input.min), hi = input.max === "" ? Infinity : Number(input.max);
-      const next = Number((native.valueAsNumber + direction * increment).toPrecision(12));
-      native.value = String(Math.max(lo, Math.min(hi, next)));
-    } else if (direction > 0) native.stepUp();
-    else native.stepDown();
-    if (editing) input.value = native.value;
-    input.dispatchEvent(new Event("change", {bubbles:true}));
-  }
   function enhance(container) {
     refreshKeyHelp(container);
     for (const input of container.querySelectorAll('.prf-control > input[type="number"]')) {
@@ -121,47 +99,31 @@ globalThis.AtriumPrefsControls = (() => {
       }
       const control = input.parentElement, unit = control.querySelector(".prf-unit");
       const label = (input.labels?.[0] || control.closest(".prf-row")?.querySelector("label"))?.textContent.trim() || input.getAttribute("aria-label");
-      const box = doc.createElement("span"), value = doc.createElement("span");
-      box.className = "ui-stepper prf-stepper"; value.className = "ui-stepper-value prf-step-value";
       if (input.placeholder && input.dataset.defaultValue) {
         input.title = input.placeholder;
         input.placeholder = input.dataset.defaultValue;
       }
-      value.append(input);
-      if (unit) {
-        let description = unit;
-        if (unit.textContent === "connections") {
-          description = doc.createElement("span");
-          description.className = "visually-hidden";
-          description.textContent = unit.textContent;
-          unit.title = unit.textContent;
-          unit.textContent = "conn.";
-          unit.setAttribute("aria-hidden", "true");
-          value.append(description);
-        }
-        description.id = input.id + "-unit";
-        input.setAttribute("aria-describedby", [description.id, input.getAttribute("aria-describedby")].filter(Boolean).join(" "));
-        value.append(unit);
-      }
-      box.append(value);
-      for (const [direction, iconName, action] of [[-1, "minus", "Decrease"], [1, "plus", "Increase"]]) {
-        const step = AtriumUI.nativeButton(null, () => stepNumber(input, direction), "prf-step-button ui-stepper-button", null, {
-          variant:"quiet", ariaLabel:label ? action + " " + label : action, disabled:input.disabled || input.readOnly
-        });
-        step.append(AtriumNavCommon.icon(iconName));
-        box.append(step);
-      }
-      input.addEventListener("keydown", event => {
-        if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || input.disabled || input.readOnly) return;
-        if (event.key === "Enter") { input.dispatchEvent(new Event("change", {bubbles:true})); return; }
-        const direction = {"+":1, "-":-1, ArrowUp:1, ArrowDown:-1}[event.key];
-        const operator = event.key === "+" || event.key === "-";
-        const allowsNegative = input.min === "" || Number(input.min) < 0;
-        if (!direction || operator && globalThis.AtriumNumericFields?.draft(input) ||
-            event.key === "-" && allowsNegative) return;
-        event.preventDefault(); stepNumber(input, direction);
+      const abbreviate = unit?.textContent === "connections";
+      const box = AtriumUIKit.adoptStepper(input, {
+        unit: abbreviate ? null : unit,
+        label,
+        boxClass: "prf-stepper",
+        valueClass: "prf-step-value",
+        buttonClass: "prf-step-button"
       });
-      control.prepend(box);
+      if (abbreviate) {
+        const description = doc.createElement("span");
+        description.className = "visually-hidden";
+        description.textContent = unit.textContent;
+        description.id = input.id + "-unit";
+        unit.title = unit.textContent;
+        unit.textContent = "conn.";
+        unit.setAttribute("aria-hidden", "true");
+        unit.classList.add("ui-field-unit");
+        const described = (input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+        if (!described.includes(description.id)) input.setAttribute("aria-describedby", [description.id, ...described].join(" "));
+        box.querySelector(".ui-stepper-value").append(description, unit);
+      }
     }
   }
   function makeMovable(dialog, handle) {
