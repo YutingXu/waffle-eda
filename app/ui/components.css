@@ -180,7 +180,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 .ui-search[data-size=compact] > input {min-block-size:0;block-size:var(--ui-search-height,var(--ctl-h-sm))}
 :is(.ui-search) > input.ui-field {flex:1 1 auto;min-inline-size:0;inline-size:100%;padding-inline-start:calc(var(--s-8) + var(--s-16) + var(--s-4))}
 :is(.ui-search) > input.ui-field:not(:placeholder-shown) {padding-inline-end:calc(var(--s-4) + var(--s-16) + var(--s-4))}
-:is(.ui-search) > :where(.icon) {position:absolute;z-index:1;inset-inline-start:var(--s-8);inline-size:var(--s-16);block-size:var(--s-16);color:var(--muted);pointer-events:none}
+:is(.ui-search) > :where(.icon) {position:absolute;z-index:1;inset-inline-start:var(--s-8);inline-size:var(--s-16);block-size:var(--s-16);color:var(--muted);pointer-events:none;transform:translateY(.5px)}
 :is(.ui-search-clear) {position:absolute;inset-inline-end:var(--s-4);--ui-control-height:var(--s-16)}
 :is(.ui-search) > :where(input:placeholder-shown) ~ :is(.ui-search-clear) {display:none}
 :is(.ui-search) > :where(input)::-webkit-search-cancel-button {display:none}
@@ -189,6 +189,9 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-search) > :where(input:placeholder-shown) ~ :is(.ui-search-count) {inset-inline-end:var(--s-8)}
 /* The query never runs under the count: the field's end inset grows by the count's width (set by the kit). */
 :is(.ui-search):has(> .ui-search-count:not(:empty)) > input.ui-field {padding-inline-end:calc(var(--s-4) + var(--s-16) + var(--s-6) + var(--ui-search-count-w,6ch) + var(--s-4))}
+@supports (text-box: trim-both cap alphabetic) {
+  :is(.ui-chip,.ui-badge:where(:not([data-outline])),.ui-count,.ui-search-count) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
+}
 
 /* ---- Section header: a heading with its actions on the same row and a hairline under it ---------- */
 :is(.ui-section) {min-inline-size:0}
