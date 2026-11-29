@@ -921,13 +921,6 @@ globalThis.AtriumSI = (() => {
     for (const p of prof) s("line", {x1: X(p.d0), x2: X(p.d1), y1: Y(p.z), y2: Y(p.z), class: "si-step si-" + p.status}).append(Object.assign(document.createElementNS(NS, "title"), {textContent: p.layer + " · " + p.z + " Ω · " + r2(p.d0) + "–" + r2(p.d1) + " mm"}));
     return svg;
   }
-  function dockIcon() {
-    const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg");
-    s.setAttribute("width", "14"); s.setAttribute("height", "14"); s.setAttribute("viewBox", "0 0 14 14"); s.setAttribute("fill", "none"); s.setAttribute("aria-hidden", "true");
-    const r = document.createElementNS(NS, "rect"); r.setAttribute("x", "1.25"); r.setAttribute("y", "2"); r.setAttribute("width", "11.5"); r.setAttribute("height", "10"); r.setAttribute("rx", "1.5"); r.setAttribute("stroke", "currentColor"); r.setAttribute("stroke-width", "1.2");
-    const l = document.createElementNS(NS, "line"); l.setAttribute("x1", "8.5"); l.setAttribute("y1", "2"); l.setAttribute("x2", "8.5"); l.setAttribute("y2", "12"); l.setAttribute("stroke", "currentColor"); l.setAttribute("stroke-width", "1.2");
-    s.append(r, l); return s;
-  }
   function open(host) {
     H = host;
     const doc = host.doc();
@@ -951,7 +944,7 @@ globalThis.AtriumSI = (() => {
     const headText = el("div", null, "si-head-text"); headText.append(titleRow, summary);
 
     const dockBtn = el("button", null, "ui-icon-button", {type: "button", "aria-label": "Dock Signal Integrity to side", "aria-pressed": "false", title: "Dock to side"});
-    dockBtn.append(dockIcon());
+    dockBtn.append(AtriumNavCommon.icon("right"));
     dockBtn.onclick = () => {
       const docked = d.dataset.docked === "true";
       d.dataset.docked = docked ? "false" : "true";
@@ -990,7 +983,7 @@ globalThis.AtriumSI = (() => {
       makeField("diffTarget", "Zdiff target", "Ω", 100),
       makeField("tolerance", "Tolerance", "%", 10)
     );
-    const fallbackBtn = button("Fallback defaults", () => {
+    const fallbackBtn = button("Fallback defaults…", () => {
       const open = fallbackRow.hidden;
       fallbackRow.hidden = !open;
       fallbackBtn.setAttribute("aria-expanded", String(open));
@@ -1014,7 +1007,7 @@ globalThis.AtriumSI = (() => {
         if (profs.length > 6) targetsInfo.append(el("span", "+" + (profs.length - 6) + " more", "ui-badge"));
       } else {
         const z = inputs.target.value || "50", zd = inputs.diffTarget.value || "100", tol = inputs.tolerance.value || "10";
-        targetsInfo.append(el("span", "Layer Stack has no profiles — fallback " + z + " Ω / " + zd + " Ω ±" + tol + " %", "ui-badge"));
+        targetsInfo.append(el("span", "No Layer Stack profiles — using fallback", "si-targets-muted"), el("span", z + " / " + zd + " Ω ±" + tol + " %", "ui-badge"));
       }
     }
     refreshTargetBadges();
@@ -1035,7 +1028,7 @@ globalThis.AtriumSI = (() => {
     const topStrip = el("div", null, "si-top");
     topStrip.append(physics, targetsBar, fallbackRow, overlaysBar);
 
-    // Tab strip with live counts.
+    // Tab strip with live counts + keyboard roving tabindex.
     const tabs = el("div", null, "si-tabs ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Analysis results"});
     const TABS = [["nets", "Nets"], ["reference", "Reference"], ["return", "Return path"], ["crosstalk", "Crosstalk"], ["pairs", "Diff pairs"]];
     let tab = "nets";
@@ -1047,6 +1040,15 @@ globalThis.AtriumSI = (() => {
       b.onclick = () => { tab = k; paint(); };
       tabButtons[k] = b; tabCounts[k] = cnt; tabs.append(b);
     }
+    tabs.addEventListener("keydown", e => {
+      const keys = TABS.map(x => x[0]), idx = keys.indexOf(tab);
+      let next = -1;
+      if (e.key === "ArrowRight") next = (idx + 1) % keys.length;
+      else if (e.key === "ArrowLeft") next = (idx - 1 + keys.length) % keys.length;
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = keys.length - 1;
+      if (next >= 0) { e.preventDefault(); tab = keys[next]; paint(); tabButtons[tab].focus(); }
+    });
 
     // 2-pane Master-Detail workspace.
     const mainPane = el("div", null, "si-main", {role: "tabpanel", id: "si-tab-panel"});
@@ -1134,14 +1136,17 @@ globalThis.AtriumSI = (() => {
     function table(cols, rows, onRow, emptyMsg) {
       if (!rows.length) {
         const ew = el("div", null, "si-empty-wrap"), eb = el("div", null, "ui-empty", {"data-centred": ""});
-        eb.append(el("strong", emptyMsg || "Nothing to report"), el("p", "No findings in this category for the current board."));
+        eb.append(el("p", emptyMsg || "Nothing to report", "ui-empty-title"), el("p", "No findings in this category for the current board."));
         ew.append(eb); return ew;
       }
       const wrap = el("div", null, "si-table-wrap"), t = el("table", null, "ui-table si-table"), th = el("thead"), hr = el("tr"), tb = el("tbody");
-      for (const c of cols) hr.append(el("th", c));
+      for (const c of cols) {
+        const numCol = Array.isArray(c) && c[1] === "num";
+        hr.append(el("th", Array.isArray(c) ? c[0] : c, numCol ? "is-number" : null));
+      }
       th.append(hr);
       for (const row of rows.slice(0, 2000)) {
-        const tr = el("tr", null, "si-row si-" + (row.status || "ok") + (row.selected ? " is-selected" : "")); tr.tabIndex = 0;
+        const tr = el("tr", null, "si-row si-" + (row.status || "ok"), row.selected ? {"aria-selected": "true"} : null); tr.tabIndex = 0;
         for (const v of row.cells) tr.append(v instanceof HTMLElement ? v : el("td", v == null ? "—" : String(v)));
         tr.onclick = () => onRow(row);
         tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRow(row); } };
@@ -1150,7 +1155,7 @@ globalThis.AtriumSI = (() => {
       t.append(th, tb); wrap.append(t); return wrap;
     }
     const pct = v => v == null ? "—" : (v > 0 ? "+" : "") + v + " %";
-    const numTd = v => el("td", v == null ? "—" : String(v), "si-num");
+    const numTd = v => el("td", v == null ? "—" : String(v), "si-num is-number");
     function worstFindingFor(n, R) {
       const v = R.violations.find(x => x.net === n.net);
       if (v) return v;
@@ -1162,7 +1167,7 @@ globalThis.AtriumSI = (() => {
       const n = (focusNet && R?.nets.find(x => x.net === focusNet)) || sortedNets(R || {nets: []})[0];
       if (!n) {
         const eb = el("div", null, "ui-empty", {"data-centred": ""});
-        eb.append(el("strong", "No net selected"), el("p", "Select a net row to inspect its impedance profile along the routed trace."));
+        eb.append(el("p", "No net selected", "ui-empty-title"), el("p", "Select a net row to inspect its impedance profile along the routed trace."));
         detailPane.append(eb); return;
       }
       const dHead = el("div", null, "si-detail-head"), dName = el("div", null, "si-detail-name");
@@ -1184,7 +1189,7 @@ globalThis.AtriumSI = (() => {
       metrics.append(
         mRow("Impedance", n.zMin != null ? n.zMin + "–" + n.zMax + " Ω" : "No model"),
         mRow("Target", n.target ? n.target + " Ω ±" + n.tolerance + " %" + (n.profileName ? " (" + n.profileName + ")" : n.source === "default" ? " (fallback)" : "") : "None"),
-        mRow("Worst Δ", pct(n.worstDev), n.status === "fail" ? "fail" : n.status === "warn" ? "warn" : "ok"),
+        mRow("Worst Δ", pct(n.worstDev), n.worstDev != null ? (n.status === "fail" ? "fail" : n.status === "warn" ? "warn" : "ok") : null),
         mRow("Length", fmt(n.length) + (n.outside > 0 ? " · " + fmt(n.outside) + " outside" : "")),
         mRow("Findings", "Ref " + n.events.length + " · Ret " + n.counts.ret + " · Xtalk " + n.counts.xt)
       );
@@ -1194,9 +1199,13 @@ globalThis.AtriumSI = (() => {
 
       const wf = worstFindingFor(n, R);
       if (wf?.detail) {
+        const tone = wf.severity === "Error" ? "danger" : "warning";
         const note = el("div", null, "ui-notice si-finding-note");
-        note.dataset.tone = wf.severity === "Error" ? "danger" : "warning";
-        note.append(el("span", (wf.title ? wf.title + ": " : "") + wf.detail));
+        note.dataset.tone = tone;
+        const dot = el("span", null, "ui-dot", {"aria-hidden": "true"}); dot.dataset.tone = tone;
+        const bodyTxt = el("div", null, "ui-notice-text");
+        bodyTxt.append(el("p", (wf.title ? wf.title + ": " : "") + wf.detail));
+        note.append(dot, bodyTxt);
         detailPane.append(note);
       }
       if (wf) {
@@ -1215,7 +1224,7 @@ globalThis.AtriumSI = (() => {
       mainPane.replaceChildren();
       if (!last) {
         const ew = el("div", null, "si-empty-wrap"), eb = el("div", null, "ui-empty", {"data-centred": ""});
-        eb.append(el("strong", "Ready to analyse"), el("p", "Run board analysis or select a track to inspect its net."));
+        eb.append(el("p", "Ready to analyse", "ui-empty-title"), el("p", "Run board analysis or select a track to inspect its net."));
         ew.append(eb); mainPane.append(ew); paintDetail(null); return;
       }
       const R = last;
@@ -1230,22 +1239,22 @@ globalThis.AtriumSI = (() => {
       setCount("crosstalk", xtIssues || R.crosstalk.length, xtIssues ? "warning" : "");
       setCount("pairs", R.pairs.length, pairFails ? "danger" : "");
 
-      if (tab === "nets") mainPane.append(table(["Net", "Length", "Z min–max (Ω)", "Target", "Worst Δ", "Ref", "Ret", "Status"],
+      if (tab === "nets") mainPane.append(table(["Net", ["Length", "num"], ["Z min–max (Ω)", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Ref", "num"], ["Ret", "num"], "Status"],
         sortedNets(R).map(n => ({status: n.status, selected: n.net === focusNet, n,
           cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax : "—"),
             numTd(n.target ? n.target + " ±" + n.tolerance + " %" + (n.source === "default" ? " *" : "") : "—"),
             numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret), statusPill(n.status)]})),
         r => { locate(r.n.results.keys().next().value?.id, null, r.n.net); paint(); }, "No signal nets routed"));
-      if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", "Length", "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e.net === focusNet, e,
+      if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", ["Length", "num"], "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e.net === focusNet, e,
         cells: [e.net, e.kind, e.layer, e.ref || "—", numTd(e.length != null ? fmt(e.length) : "—"), el("td", e.detail, "si-detail-col")]})),
         r => { locate(r.e.id, r.e.at, r.e.net); paint(); }, "No reference plane discontinuities"));
-      if (tab === "return") mainPane.append(table(["Net", "Layers", "Kind", "Distance", "By", "Status"], R.returns.map(x => ({status: x.status, selected: x.net === focusNet, x,
+      if (tab === "return") mainPane.append(table(["Net", "Layers", "Kind", ["Distance", "num"], "By", "Status"], R.returns.map(x => ({status: x.status, selected: x.net === focusNet, x,
         cells: [x.net, x.from + " → " + x.to, x.kind, numTd(x.distance != null ? fmt(x.distance) : "—"), x.by || "—", statusPill(x.status)]})),
         r => { locate(r.x.via, r.x.at, r.x.net); paint(); }, "No return path issues"));
-      if (tab === "crosstalk") mainPane.append(table(["Victim", "Aggressor", "Relation", "Coupled", "Min gap", "NEXT (est.)", "FEXT (est.)", "Status"], R.crosstalk.map(x => ({status: x.status, selected: x.victim === focusNet, x,
+      if (tab === "crosstalk") mainPane.append(table(["Victim", "Aggressor", "Relation", ["Coupled", "num"], ["Min gap", "num"], ["NEXT (est.)", "num"], ["FEXT (est.)", "num"], "Status"], R.crosstalk.map(x => ({status: x.status, selected: x.victim === focusNet, x,
         cells: [x.victim, x.aggressor, x.relation, numTd(fmt(x.length)), numTd(fmt(x.minGap)), numTd(x.nextPct + " %"), numTd(x.fextPct + " %"), statusPill(x.status)]})),
         r => { locate(null, r.x.stretches[0]?.a, r.x.victim); paint(); }, "No coupled crosstalk runs"));
-      if (tab === "pairs") mainPane.append(table(["Pair", "Length +", "Length −", "Skew", "Delay skew", "Uncoupled", "Status"], R.pairs.map(p => ({status: p.status, selected: p.positive === focusNet || p.negative === focusNet, p,
+      if (tab === "pairs") mainPane.append(table(["Pair", ["Length +", "num"], ["Length −", "num"], ["Skew", "num"], ["Delay skew", "num"], ["Uncoupled", "num"], "Status"], R.pairs.map(p => ({status: p.status, selected: p.positive === focusNet || p.negative === focusNet, p,
         cells: [p.name, numTd(fmt(p.lengthP)), numTd(fmt(p.lengthN)), numTd(fmt(p.skew)), numTd(p.delaySkew + " ps"), numTd(fmt(p.uncoupled)), statusPill(p.status)]})),
         r => { locate(null, r.p.runs[0]?.a, r.p.positive); paint(); }, "No differential pairs defined"));
       if (tab === "crosstalk") mainPane.append(el("p", "Crosstalk estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)), FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|. Broadside ±50 %.", "si-hint"));
@@ -1254,7 +1263,6 @@ globalThis.AtriumSI = (() => {
     }
     globalThis.AtriumShell.adoptDialog(d, {title, body: [workspace], actions: footer, modeless: true, order: "provided", defaultAction: false});
     document.body.append(d); d.show(); paint();
-    inputs.rise.focus({preventScroll: true});
     const sel = selectedNet();
     if (sel) quick(sel); else run();
     return d;

@@ -1,6 +1,6 @@
 /* Tools › Signal Integrity… (si.js). Non-modal 2-pane workspace with live impedance profile and dock toggle. */
-.si-dialog {position:fixed;inset:52px auto auto 50%;transform:translateX(-50%);margin:0;width:min(960px,calc(100vw - 32px));height:min(700px,calc(100vh - 84px));max-height:calc(100vh - 84px);padding:0;display:flex;flex-direction:column;overflow:hidden;z-index:var(--z-popover)}
-.si-dialog[data-docked="true"] {inset:44px 0 24px auto;transform:none;width:min(500px,100vw);height:auto;max-height:none;border-radius:0;border-right:0;border-top:0;border-bottom:0}
+.si-dialog {width:min(960px,var(--dialog-avail-w));height:min(700px,var(--dialog-avail-h));max-height:var(--dialog-avail-h);padding:0;display:flex;flex-direction:column;overflow:hidden;z-index:var(--z-popover)}
+.si-dialog[data-docked="true"] {position:fixed;inset:var(--window-safe-top) 0 calc(24px + var(--d-bar)) auto;margin:0;translate:none;transform:none;width:min(500px,100vw);height:auto;max-height:none;border-radius:0;border-right:0;border-top:0;border-bottom:0}
 .si-dialog:not([open]) {display:none}
 
 /* Header */
@@ -8,36 +8,36 @@
 .si-head-text {display:flex;flex-direction:column;gap:var(--s-4);min-width:0}
 .si-title-row {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap}
 .si-dialog .si-title-row h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold);line-height:var(--lh-tight)}
-.si-summary {margin:0;font-family:var(--mono);font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.si-summary {margin:0;font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .si-head-tools {display:flex;align-items:center;gap:var(--s-4);flex:0 0 auto}
 
 /* Top physics, deduplicated impedance targets & overlay chips strip */
 .si-top {display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);border-bottom:1px solid var(--line);background:var(--soft);flex:0 0 auto}
 .si-physics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-8) var(--s-16);align-items:center}
-.si-dialog[data-docked="true"] .si-physics {grid-template-columns:1fr;gap:var(--s-6)}
-@media (max-width:780px) {
-  .si-physics {grid-template-columns:1fr;gap:var(--s-6)}
-}
-.si-physics .ui-prop-row,.si-fallback .ui-prop-row {display:grid;grid-template-columns:100px minmax(0,1fr);align-items:center;gap:var(--s-8);min-height:var(--ctl-h)}
+.si-physics .ui-prop-row,.si-fallback .ui-prop-row {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--s-8);min-height:var(--ctl-h)}
 .si-physics .ui-prop-row > :first-child,.si-fallback .ui-prop-row > :first-child {font-size:var(--fs-12);color:var(--ink);white-space:nowrap}
+.si-dialog[data-docked="true"] .si-physics,.si-dialog[data-docked="true"] .si-fallback {grid-template-columns:1fr;gap:var(--s-6)}
+.si-dialog[data-docked="true"] .si-physics .ui-prop-row,.si-dialog[data-docked="true"] .si-fallback .ui-prop-row {grid-template-columns:104px minmax(0,1fr)}
+@media (max-width:780px) {
+  .si-physics,.si-fallback {grid-template-columns:1fr;gap:var(--s-6)}
+  .si-physics .ui-prop-row,.si-fallback .ui-prop-row {grid-template-columns:104px minmax(0,1fr)}
+}
 
 .si-targets-bar {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-6) var(--s-12);padding-top:var(--s-6);border-top:1px solid var(--line)}
 .si-targets-info {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-6);min-width:0}
 .si-bar-label {font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+.si-targets-muted {font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums}
 .si-targets-actions {display:flex;align-items:center;gap:var(--s-4);flex:0 0 auto}
+.si-fallback-btn {display:inline-flex;align-items:center;gap:var(--s-4)}
 
 .si-fallback {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-8) var(--s-16);align-items:center;padding-top:var(--s-6);border-top:1px solid var(--line)}
 .si-fallback[hidden] {display:none}
-.si-dialog[data-docked="true"] .si-fallback {grid-template-columns:1fr;gap:var(--s-6)}
-@media (max-width:780px) {
-  .si-fallback {grid-template-columns:1fr;gap:var(--s-6)}
-}
 
 .si-overlays-bar {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-6) var(--s-8);padding-top:var(--s-6);border-top:1px solid var(--line)}
 .si-overlays-bar .ui-chips {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4)}
 
-/* Tabs strip */
-.si-tabs {padding:0 var(--s-16);flex:0 0 auto}
+/* Tabs strip (aligns first tab text optically with 16 px header rail) */
+.si-tabs {padding:0 var(--s-8);flex:0 0 auto}
 .si-tabs .ui-tab {display:inline-flex;align-items:center;gap:var(--s-6)}
 
 /* 2-pane Master-Detail workspace */
@@ -52,17 +52,19 @@
 .si-dialog[data-docked="true"] .si-main {flex:1 0 220px;min-height:220px}
 .si-table-wrap {flex:1 1 0;overflow:auto;min-height:0}
 .si-table {width:100%;border-collapse:collapse;font-size:var(--fs-12);font-variant-numeric:tabular-nums}
-.si-table th {position:sticky;top:0;z-index:var(--z-sticky);background:var(--panel-head);color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-medium);text-align:left;padding:var(--s-6) var(--s-8);border-bottom:1px solid var(--line);white-space:nowrap}
+.si-table th {position:sticky;top:0;z-index:var(--z-sticky);padding:var(--s-6) var(--s-8);white-space:nowrap}
 .si-table td {padding:var(--s-6) var(--s-8);border-bottom:1px solid var(--line);color:var(--ink);white-space:nowrap;vertical-align:middle}
+.si-table :is(th,td):first-child {padding-inline-start:var(--s-16)}
+.si-table :is(th,td).is-number {text-align:right}
 .si-row {cursor:default}
 .si-row:hover td {background:var(--hover)}
-.si-row.is-selected td {background:var(--selection);color:var(--selection-ink)}
-.si-row.is-selected td:first-child {border-left:2px solid var(--accent)}
+.si-row[aria-selected="true"] td {background:color-mix(in srgb,var(--selection) 42%,var(--field));color:var(--ink)}
+.si-row[aria-selected="true"] td:first-child {border-inline-start:2px solid var(--accent);padding-inline-start:calc(var(--s-16) - 2px)}
 .si-row:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 .si-num {font-family:var(--mono);font-size:var(--fs-11)}
 .si-detail-col {white-space:normal;min-width:180px;color:var(--muted)}
 .si-empty-wrap {flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:var(--s-24)}
-.si-hint {margin:0;padding:var(--s-6) var(--s-12);font-size:var(--fs-11);color:var(--muted);border-top:1px solid var(--line);background:var(--panel);flex:0 0 auto;line-height:var(--lh)}
+.si-hint {margin:0;padding:var(--s-6) var(--s-16);font-size:var(--fs-11);color:var(--muted);border-top:1px solid var(--line);background:var(--panel);flex:0 0 auto;line-height:var(--lh)}
 
 /* Right pane: live impedance profile & net inspector */
 .si-detail {display:flex;flex-direction:column;gap:var(--s-12);padding:var(--s-12) var(--s-16);border-left:1px solid var(--line);background:var(--soft);min-height:0;overflow-y:auto}
