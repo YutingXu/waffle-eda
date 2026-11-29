@@ -2376,8 +2376,9 @@ globalThis.AtriumRules = (() => {
       if(p.IMPEDANCEPROFILEDRIVEN!=null&&impedance==null)return notMapped("The impedance-profile setting is unrecognised.");
       if(impedance){
         const pid=String(p.IMPEDANCEPROFILEID||"").trim().toLowerCase();
+        const allowed=t.fields.find(f=>f.key==="impedanceProfile")?.profileTypes||[];
         const profiles=board?.stackup?.impedanceProfiles;
-        const matched=pid&&Array.isArray(profiles)?profiles.find(x=>typeof x?.id==="string"&&x.id.toLowerCase()===pid):null;
+        const matched=pid&&Array.isArray(profiles)?profiles.find(x=>typeof x?.id==="string"&&x.id.toLowerCase()===pid&&allowed.includes(x.type)):null;
         if(matched)props.impedanceProfile=matched.id;
         else warnings.push("Uses the saved dimensions. The linked Altium impedance profile and target constraints are retained in the source rule.");
       }

@@ -119,10 +119,14 @@ globalThis.AtriumAltiumStackup = (() => {
     if (/surface\s*finish|\b(?:enig|immersion\s*(?:gold|silver|tin)|hasl|osp)\b/i.test(name)) return {type: "Surface Finish"};
     if (/solder\s*(?:mask|resist)|\b(?:top|bottom)\s*solder\b/i.test(name) || dielType === "3" || lid === 0x0103000a || lid === 0x0103000b) return {type: "Solder Mask"};
     if (/overlay|silkscreen|\bsilk\b/i.test(name) || lid === 0x01030006 || lid === 0x01030007) return {type: "Overlay"};
-    if ((lid >= 0x01010001 && lid <= 0x0101ffff) || (lid >= 39 && lid <= 54) || /\bplane\b/i.test(name)) return {type: "Plane"};
-    if ((lid >= 0x01000001 && lid <= 0x0100ffff) || (lid >= 1 && lid <= 32) || layer.COPTHICK != null || layer.COMPONENTPLACEMENT != null) return {type: "Signal"};
-    if (dielType === "2" || /pre-?preg/i.test(mat) || /pre-?preg/i.test(name)) return {type: "Dielectric", dielectric: "Prepreg"};
-    if (dielType === "1" || (lid >= 0x01040000 && lid <= 0x0104ffff) || layer.DIELHEIGHT != null || layer.DIELCONST != null) return {type: "Dielectric", dielectric: "Core"};
+    if ((lid >= 0x01010001 && lid <= 0x0101ffff) || (lid >= 39 && lid <= 54)) return {type: "Plane"};
+    if ((lid >= 0x01000001 && lid <= 0x0100ffff) || (lid >= 1 && lid <= 32)) return {type: "Signal"};
+    if (dielType === "2" || (layer.COPTHICK == null && /pre-?preg/i.test(mat + " " + name))) return {type: "Dielectric", dielectric: "Prepreg"};
+    if (dielType === "1" || (lid >= 0x01040000 && lid <= 0x0104ffff) || (parseLengthMm(layer.DIELHEIGHT) ?? 0) > 0 || layer.DIELCONST != null) {
+      return {type: "Dielectric", dielectric: "Core"};
+    }
+    if (/\bplane\b/i.test(name)) return {type: "Plane"};
+    if (layer.COPTHICK != null || layer.COMPONENTPLACEMENT != null) return {type: "Signal"};
 
     warnings.push("Unrecognised Altium layer type for \"" + (name || "Layer") + "\"; treated as Core dielectric.");
     return {type: "Dielectric", dielectric: "Core"};

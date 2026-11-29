@@ -1456,9 +1456,9 @@
         if(!board){info("Open a PCB document to import "+file.name+".");return false;}
         if(board.id!==current)selectDocument(board.id);
         const action=isStackup?"import-stackup":"import-rules";
-        const wf=globalThis.AtriumEditorWorkflows&&(isStackup?globalThis.AtriumAltiumStackup&&globalThis.AtriumStackup:globalThis.AtriumRules)
+        const wf=globalThis.AtriumEditorWorkflows&&(isStackup?globalThis.AtriumAltiumStackup&&globalThis.AtriumStackup&&globalThis.AtriumImpedance&&globalThis.AtriumRigidFlex:globalThis.AtriumRules)
           ? AtriumEditorWorkflows
-          : await AtriumLazy.need(isStackup?["AtriumEditorWorkflows","AtriumAltiumStackup","AtriumStackup"]:["AtriumEditorWorkflows","AtriumRules"]).then(()=>AtriumEditorWorkflows);
+          : await AtriumLazy.need(isStackup?["AtriumEditorWorkflows","AtriumAltiumStackup","AtriumStackup","AtriumImpedance","AtriumRigidFlex"]:["AtriumEditorWorkflows","AtriumRules"]).then(()=>AtriumEditorWorkflows);
         await (isStackup?wf.importStackup(workflowContext(action),file):wf.importRules(workflowContext(action),file));
         return true;
       }

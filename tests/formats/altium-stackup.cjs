@@ -198,11 +198,13 @@ const sample6L = [
   const rulBytes = Buffer.from([
     `RULEKIND=Width|NAME=Width_Imp|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=InNet('CLK')|SCOPE2EXPRESSION=All|PRIORITY=1|MINLIMIT=5.6102mil|PREFEREDWIDTH=6.1614mil|MAXLIMIT=6.1614mil|MIDLAYER1_MAXWIDTH=5.6102mil|MIDLAYER2_MINWIDTH=5.6102mil|IMPEDANCEPROFILEDRIVEN=TRUE|IMPEDANCEPROFILEID=${GUID_S50.toLowerCase()}`,
     `RULEKIND=DiffPairsRouting|NAME=Diff_USB|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|PRIORITY=1|MINWIDTH=5.0984mil|PREFEREDWIDTH=5.0984mil|MAXWIDTH=5.0984mil|MINGAP=5mil|PREFEREDGAP=5mil|MAXGAP=5mil|IMPEDANCEPROFILEDRIVEN=TRUE|IMPEDANCEPROFILEID=${GUID_D90}`,
-    "RULEKIND=Width|NAME=Width_MissingProf|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|PRIORITY=2|MINLIMIT=6mil|MAXLIMIT=20mil|IMPEDANCEPROFILEDRIVEN=TRUE|IMPEDANCEPROFILEID={00000000-0000-0000-0000-000000000000}"
+    `RULEKIND=Width|NAME=Width_WrongType|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=InNet('DPLUS')|SCOPE2EXPRESSION=All|PRIORITY=2|MINLIMIT=5mil|MAXLIMIT=10mil|IMPEDANCEPROFILEDRIVEN=TRUE|IMPEDANCEPROFILEID=${GUID_D90}`,
+    `RULEKIND=DiffPairsRouting|NAME=Diff_WrongType|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=InNetClass('USB')|SCOPE2EXPRESSION=All|PRIORITY=2|MINWIDTH=5mil|MAXWIDTH=10mil|MINGAP=5mil|MAXGAP=10mil|IMPEDANCEPROFILEDRIVEN=TRUE|IMPEDANCEPROFILEID=${GUID_S50}`,
+    "RULEKIND=Width|NAME=Width_MissingProf|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|PRIORITY=3|MINLIMIT=6mil|MAXLIMIT=20mil|IMPEDANCEPROFILEDRIVEN=TRUE|IMPEDANCEPROFILEID={00000000-0000-0000-0000-000000000000}"
   ].join("\r\n"), "latin1");
   const lines = D.read(rulBytes);
   const conv = R.replaceWithSource(R.migrate(R.defaults()), lines, board);
-  assert.equal(conv.converted, 3);
+  assert.equal(conv.converted, 5);
   const wImp = conv.set.list.find(r => r.name === "Width_Imp");
   assert.equal(wImp.impedanceProfile, GUID_S50, "case-insensitive GUID match links profile");
   assert.ok(wImp.layers["Inner 2"], "MIDLAYER1 resolves to physical Inner 2");
@@ -213,9 +215,42 @@ const sample6L = [
   const dRep = conv.report.find(r => r.name === "Diff_USB");
   assert.equal(dRep.status, "supported");
   assert.equal(conv.set.list.find(r => r.name === "Diff_USB").impedanceProfile, GUID_D90);
+  // Incompatible profile types fall back cleanly to saved dimensions with warning.
+  const wWrong = conv.set.list.find(r => r.name === "Width_WrongType");
+  assert.equal(wWrong.impedanceProfile, null, "Width rule must not link to a diff profile");
+  assert.equal(conv.report.find(r => r.name === "Width_WrongType").status, "partial");
+  assert.match(conv.report.find(r => r.name === "Width_WrongType").reason, /saved dimensions/i);
+  const dWrong = conv.set.list.find(r => r.name === "Diff_WrongType");
+  assert.equal(dWrong.impedanceProfile, null, "DiffPairsRouting rule must not link to a single-ended profile");
+  assert.equal(conv.report.find(r => r.name === "Diff_WrongType").status, "partial");
   const missRep = conv.report.find(r => r.name === "Width_MissingProf");
   assert.equal(missRep.status, "partial");
   assert.match(missRep.reason, /saved dimensions/i);
+}
+
+// 1b. 4-layer all-signal .stackup has empty ruleLayers and dielectric named "Plane Core" is not misclassified as Plane.
+{
+  const allSig4L = [
+    "STACKUPVERSION=1",
+    "LAYER_V8_0NAME=Top Layer|LAYER_V8_0LAYERID=16777217|LAYER_V8_0COPTHICK=1.4mil",
+    "LAYER_V8_1NAME=Plane Prepreg|LAYER_V8_1DIELTYPE=2|LAYER_V8_1DIELHEIGHT=4mil|LAYER_V8_1DIELCONST=4.2",
+    "LAYER_V8_2NAME=Mid1|LAYER_V8_2LAYERID=16777218|LAYER_V8_2COPTHICK=0.7mil",
+    "LAYER_V8_3NAME=Plane Core|LAYER_V8_3DIELHEIGHT=40mil|LAYER_V8_3DIELCONST=4.6",
+    "LAYER_V8_4NAME=Mid2|LAYER_V8_4LAYERID=16777219|LAYER_V8_4COPTHICK=0.7mil",
+    "LAYER_V8_5NAME=Plane Prepreg 2|LAYER_V8_5DIELTYPE=2|LAYER_V8_5DIELHEIGHT=4mil|LAYER_V8_5DIELCONST=4.2",
+    "LAYER_V8_6NAME=Bottom Layer|LAYER_V8_6LAYERID=16842751|LAYER_V8_6COPTHICK=1.4mil"
+  ].join("|");
+  const parsed4 = P.parse(allSig4L);
+  assert.deepEqual(parsed4.ruleLayers, {}, "4-layer all-signal stackup needs no mid-layer renumbering");
+  assert.deepEqual(parsed4.stackup.layers.map(l => l.type), ["Signal", "Dielectric", "Signal", "Dielectric", "Signal", "Dielectric", "Signal"]);
+  assert.equal(parsed4.stackup.layers[1].dielectric, "Prepreg");
+  assert.equal(parsed4.stackup.layers[3].dielectric, "Core");
+  const b4 = Atrium.sheet("pcb", "Sig4");
+  b4.stackup = parsed4.stackup;
+  const r4 = R.replaceWithSource(R.migrate(R.defaults()), D.read(Buffer.from(
+    "RULEKIND=Width|NAME=W4|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|PRIORITY=1|MINLIMIT=5mil|MAXLIMIT=10mil|MIDLAYER1_MAXWIDTH=6mil"
+  )), b4);
+  assert.ok(r4.set.list.find(r => r.name === "W4").layers["Inner 1"], "MIDLAYER1 resolves to Inner 1 when ruleLayers is absent");
 }
 
 // 2. Multi-substack rigid-flex .stackup with Coverlay, Adhesive, Stiffener, Surface Finish, CPW.

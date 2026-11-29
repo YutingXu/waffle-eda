@@ -869,7 +869,7 @@ globalThis.AtriumStackup = (() => {
     const byKey = key => rows.find(r => r.orig === key);
     let pairs = (start.drillPairs || []).map(p => ({a:byKey(p.from), b:byKey(p.to)})).filter(p => p.a && p.b);
     let moves = new Map(), selected = rows.find(r => isCopper(r.layer)) || rows[0], dirty = false, tab = "stackup";
-    let stackSource = start.source || null, pendingRuleLayers = null;
+    let stackSource = start.source || null, pendingRuleLayers = undefined;
     let editingCell = null; // {uid, field} when inline-editing a cell in the flat grid
     // Substacks: their copper rows point at the main-stack row they share (ref),
     // so they follow it when the main stack is reordered or renumbered.
@@ -1759,9 +1759,11 @@ globalThis.AtriumStackup = (() => {
       profile = profiles[0] || null; profileRow = null;
       stackSource = impStack.source || null;
       pendingRuleLayers = impRuleLayers && Object.keys(impRuleLayers).length ? {...impRuleLayers} : null;
+      regionsState = JSON.parse(JSON.stringify(impStack.regions || []));
+      bendsState = JSON.parse(JSON.stringify(impStack.bends || []));
       rows = next; selected = nextCu[0] || rows[0]; editingCell = null;
       if (initial) dirty = true;
-      else {changed(); paintSubBar(); paintRows(); paintVias(); if (tab === "impedance") paintImpedance();}
+      else {changed(); paintSubBar(); paintRows(); paintVias(); if (tab === "impedance") paintImpedance(); if (tab === "regions") paintRegions();}
       const title = parsed?.summary?.name || impStack.main?.name || "stackup";
       say("Imported " + title + " (" + nextCu.length + " copper layers" + (profiles.length ? ", " + profiles.length + " impedance profile" + (profiles.length === 1 ? "" : "s") : "") + ")." + (impWarnings.length ? " " + impWarnings[0] : "") + " Click OK to apply.", "");
       return true;
@@ -2121,7 +2123,20 @@ globalThis.AtriumStackup = (() => {
       try {
         ctx.edit(() => {
           moved = apply(doc, defs, result);
-          if (pendingRuleLayers) doc.sourceRuleLayers = JSON.parse(JSON.stringify(pendingRuleLayers));
+          if (pendingRuleLayers !== undefined) {
+            if (pendingRuleLayers && Object.keys(pendingRuleLayers).length) doc.sourceRuleLayers = JSON.parse(JSON.stringify(pendingRuleLayers));
+            else delete doc.sourceRuleLayers;
+          } else if (doc.sourceRuleLayers) {
+            const keptOrig = new Set(rows.filter(r => isCopper(r.layer) && r.orig).map(r => r.orig));
+            const remapped = [...result.map].some(([a, b]) => a !== b) || Object.values(doc.sourceRuleLayers).some(v => v != null && !keptOrig.has(v));
+            if (remapped) {
+              const nextMap = {};
+              for (const [k, v] of Object.entries(doc.sourceRuleLayers)) {
+                nextMap[k] = v != null && keptOrig.has(v) ? (result.map.get(v) ?? v) : null;
+              }
+              doc.sourceRuleLayers = nextMap;
+            }
+          }
         });
       }
       catch (error) {say(error.message, "error"); return;}
