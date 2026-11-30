@@ -409,6 +409,19 @@ async function eco(page, cdp) {
     const h = AtriumNavHost, sheet = h.project().documents.find(d => d.kind === "schematic");
     h.edit(() => { sheet.items.push({...sheet.items.find(i => i.id === "s-R1"), id:"s-R901", ref:"R901", x:230, link:"link-R901"}); }, "Place part");
   }));
+  // A record the journal commits without an editor revision still moves the worker mirror.
+  const recorded = await page.evaluate(async () => {
+    const h = AtriumNavHost, p = h.project(), U = AtriumUndoStore, board = p.documents.find(d => d.kind === "pcb");
+    const revision = h.revision(), before = U.recordedVersion();
+    p.library.find(d => d.id === "worker-board-resistor").footprint.name = "Recorded footprint";
+    U.touch(p); U.sync(p);
+    const {findings} = await AtriumDesignWorker.run(h, "eco-compare", {boardId:board.id});
+    const plan = AtriumECO.plan(p, {board:board.id, scope:"*", direction:"pcb", layout:false});
+    return {revision:h.revision() === revision, moved:U.recordedVersion() !== before, findings, expected:AtriumECOFindings.forBoard(p, board, plan)};
+  });
+  assert.deepEqual([recorded.revision, recorded.moved], [true, true], "The definition edit was recorded without a revision");
+  assert.ok(recorded.expected.some(f => f.text.includes("Recorded footprint")), "The recorded definition is compared");
+  assert.deepEqual(recorded.findings, recorded.expected, "The worker mirror includes the recorded definition edit");
   await page.evaluate(async () => {
     const h = AtriumNavHost;
     await h.replaceProject(Atrium.project("Empty replacement"), {force:true});
