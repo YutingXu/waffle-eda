@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "net-ties", "parts", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "rules", "project-rules", "viastack", "polygon-pour", "zip", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "fab-outputs", "diagnostics", "drc-pours", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "design-query-record", "rules", "project-rules", "viastack", "polygon-pour", "zip", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "fab-outputs", "diagnostics", "drc-pours", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Atrium, P = AtriumDRCPours, PP = AtriumPolygonPour, R = AtriumRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -38,6 +38,25 @@ test("a polygon poured with its own clearance below the rule is reported, settin
   assert.ok(near.length >= 1 && near.every(v => v.otherId === "sig" && v.id === "pour"), "its fill comes too close to the SIG track");
   assert.ok(Math.abs(near[0].actual - .1) < .02, "about 0.1 mm: " + near[0].actual);
   assert.equal(near[0].type, "pourClearance");
+});
+
+test("only rule scopes read by pour clearance invalidate its incremental index", () => {
+  const scope = AtriumDesignQueryRecord.selector("componentclass", "All Components");
+  for (const [type, expected] of [["matchedLengths", "incremental"], ["clearance", "full"]]) {
+    const doc = pour(board(.1), .2), defs = new Map(), book = R.migrate(rules(.2));
+    book.list.push({id:"class-scope",name:"Components",type,enabled:true,priority:1,scope,
+      ...(type === "clearance" ? {scope2:AtriumDesignQueryRecord.selector("all"),gap:.5} : {tolerance:.5})});
+    const track = doc.items.find(item => item.id === "sig"), session = P.session();
+    for (let seq = 0; seq < 3; seq++) {
+      track.width += .02;
+      const changes = {ids:new Set([track.id]),items:new Map([[track.id,track]])};
+      const it = session.steps(doc,defs,book,{key:"same board",seq,changes});
+      let step = it.next();
+      while (!step.done) step = it.next();
+      if (seq === 2) assert.equal(step.value.mode, expected, type);
+      assert.deepEqual(step.value.violations,P.verify(doc,defs,book).violations);
+    }
+  }
 });
 
 test("batch tallies regular and poured copper under the same rule and cap", () => {

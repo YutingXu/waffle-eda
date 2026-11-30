@@ -142,6 +142,10 @@ try {
     id,kind:"track",layer:"Top",width:.2,points:[[id+offset,0],[id+offset+.5,0]]
   }))});
   const a = board(0), b = board(2000), viewport = AtriumCanvas.create(canvas);
+  const unprepared = a.items.at(-1);
+  const unbounded = {id:"unbounded",kind:"track",layer:"Top",width:Infinity,points:[[0,0],[1,1]]};
+  const partial = {id:"partial",kind:"track",layer:"Top",width:.2,points:[[Infinity,0],[400,3],[401,3]]};
+  a.items.push(unbounded,partial);
   viewport.onRepaint(()=>{});
   viewport.fit(a,defs);viewport.render(a,defs,{grid:false,origin:false});
   const I = viewport.internals(), first = I.cache;
@@ -154,6 +158,19 @@ try {
   assert.equal(first.index,null);
   runSlice();
   assert.ok(first.preparation.next > 0 && first.preparation.next < a.items.length);
+  assert.ok(!first.boxes.has(unbounded),"non-finite item bounds are excluded from the searchable scene");
+  assert.deepEqual(viewport.query(a,defs,[399,2,402,4]),[partial],"the finite bounds of a partially invalid row remain searchable");
+  const outside = [1300,-1,1301,1], get = first.boxes.get;
+  let outsideReads = 0;
+  first.boxes.get = function(item) { outsideReads++; return get.call(this,item); };
+  try { assert.deepEqual(viewport.query(a,defs,outside),[]); }
+  finally { first.boxes.get = get; }
+  assert.equal(outsideReads,0,"an exterior pan strip needs no per-item bounds while the grid is pending");
+  unprepared.points = [[1300,0],[1301,0]];
+  viewport.invalidate(a,[unprepared]);
+  assert.deepEqual(viewport.query(a,defs,outside),[unprepared],"a changed unprepared row can expand the scene into the old exterior");
+  const edge = first.boxes.get(unprepared)[2];
+  assert.deepEqual(viewport.query(a,defs,[edge,-1,edge,1]),[unprepared],"a query touching the scene edge still tests exact items");
   a.items[0].points = [[-10,0],[-9.5,0]];
   viewport.invalidate(a,[a.items[0]]);
   const before = viewport.query(a,defs,area);

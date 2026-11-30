@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["model", "source-file", "sexpr", "revisions", "translator-provenance", "format-2-codec", "format-2-units",
   "format-2-values", "format-2-model", "format-2-closure", "format-2-worker",
-  "zip", "vendor/zipjs-deflate", "format-2-models", "folder-project-engine", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  "zip", "vendor/zipjs-deflate", "format-2-models", "folder-project-engine", "import-sidecars", "project-archive"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const F = AtriumFormat2, M = AtriumFormat2Model, C = AtriumFormat2Closure;
 const utf8 = value => new TextEncoder().encode(value);
 const text = file => new TextDecoder().decode(F.serialize(file));
@@ -335,7 +335,7 @@ async function main() {
     const gzipFiles = new Map(files);
     for (const model of root.models) gzipFiles.set(model.path, AtriumFormat2Models.encode(model.raw));
     const record = {path:"Print.waffle",bytes:F.serialize(root.manifest)}, boot = () => AtriumFolderProjectEngine.create();
-    const readFile = path => ({path,bytes:gzipFiles.get(path)});
+    const readFile = path => gzipFiles.has(path) ? {path,bytes:gzipFiles.get(path)} : undefined;
     const calls = [];
     const readBatch = paths => {
       calls.push(paths);
@@ -356,9 +356,15 @@ async function main() {
     }
     assert.ok(calls.some(paths => paths.length>1) && calls.every(paths => paths.length<=8));
     const modelPath = root.models[0].path;
+    const archive = () => boot().run({op:"archiveSaved",record,read:readFile,readBatch,strictModels:true});
+    const zipped = AtriumProjectArchive.zipDirectory((await archive()).bytes);
+    const archived = await AtriumProjectArchive.extract(zipped,(await zipped.projects())[0],AtriumProjectArchive.verifyClosure);
+    assert.equal(archived.version,oracle.sha256);
+    assert.deepEqual(archived.files.get(modelPath),gzipFiles.get(modelPath));
     const corrupt = gzipFiles.get(modelPath).slice(); corrupt[corrupt.length-8] ^= 1;
     gzipFiles.set(modelPath, corrupt);
     await assert.rejects(boot().run({op:"closure",record,full:true,read:readFile,readBatch}), /CRC32/);
+    await assert.rejects(archive(), /CRC32/);
   }
   {
     const sheetPath = M.manifest(root.manifest).members.find(ref => ref.id === "sheet").path;

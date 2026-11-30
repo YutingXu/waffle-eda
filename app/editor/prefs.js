@@ -43,7 +43,7 @@ globalThis.AtriumPrefs = (() => {
   // Butter features ("butter.<feature>") start in beta, off by default. A feature comes out of beta by
   // joining this list: its key then defaults to true, and a stored false still turns it off. AtriumLabs
   // reads through get() once bound, and the MCP server mirrors the list (GRADUATED_BUTTER in mcp/server.py).
-  const GRADUATED = Object.freeze(["links", "tables", "slides"]);
+  const GRADUATED = Object.freeze(["links", "query", "tables", "slides"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
     "schematic.titleBlock": ["standard", "ansi", "none"], "schematic.afterUpdatePcb": ["show", "stay"],
     "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],

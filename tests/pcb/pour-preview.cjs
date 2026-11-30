@@ -114,6 +114,8 @@ for(const n of [24,48]){
     wellFormed(PV.solve(t.task,{core:CORE,pixel:px,smooth:0}),0,label+" staircase");
     assert.equal(bytes(PV.solve(t.task,{core:CORE,pixel:px})),bytes(res),label+": same bytes twice");
     assert.equal(bytes(isolated.solve(t.task,{core:CORE,pixel:px})),bytes(res),label+": same bytes from the source text");
+    const packed=CORE.pack(t.task).task;
+    assert.equal(bytes(isolated.solve(packed,{core:CORE,pixel:px})),bytes(res),label+": packed worker raster");
     // Deviation on the preview's own grid, and the mean boundary error.
     const st=res.stats,a=sample(t.exact.islands,st),b=sample(res.islands,st);
     let diff=0,cu=0;for(let i=0;i<a.length;i++){if(a[i]!==b[i])diff++;if(a[i]|b[i])cu++;}
@@ -123,9 +125,11 @@ for(const n of [24,48]){
     assert.ok(mean<.5,label+": mean boundary error "+mean.toFixed(3)+" px");
     // The view limits the copper to the view (plus a pixel).
     const v=[-5*t.S,-5*t.S,4*t.S,3*t.S],rv=PV.solve(t.task,{core:CORE,pixel:px,view:v});
+    assert.equal(bytes(isolated.solve(packed,{core:CORE,pixel:px,view:v})),bytes(rv),label+": packed viewport raster");
     for(const r of ringsOf(rv.islands))for(let i=0;i<r.length;i+=2)assert.ok(r[i]>=v[0]-px&&r[i]<=v[2]+px&&r[i+1]>=v[1]-px&&r[i+1]<=v[3]+px,label+": copper outside the view");
     // Method "reduce": exact core on the reduced task.
     const rr=PV.solve(t.task,{core:CORE,pixel:px,method:"reduce",tolPx:.5});
+    assert.equal(bytes(isolated.solve(packed,{core:CORE,pixel:px,method:"reduce",tolPx:.5})),bytes(rr),label+": packed reduced preview");
     wellFormed(rr,px,label+" reduce");
     const mr=per?xorArea(t.exact.islands,rr.islands)/per/px:0;worstReduce=Math.max(worstReduce,mr);
     assert.ok(mr<.4,label+" reduce: mean boundary error "+mr.toFixed(3)+" px");

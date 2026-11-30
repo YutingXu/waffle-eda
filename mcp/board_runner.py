@@ -254,6 +254,7 @@ MODULES = {
     "translator-manufacturing": _app("formats/translator-manufacturing"),
     "translators": _app("formats/translators", "translator-registry", "translator-provenance"),
     "viastack": _app("pcb/viastack", "stackup", optional=True),
+    "via-fence": _app("pcb/via-fence", "geometry", "rules", "stackup", optional=True),
     "via-stubs": _app("pcb/via-stubs", "rules", "stackup", "viastack", optional=True),
     "si": _app("analysis/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", optional=True),
     "pdn": _app("analysis/pdn", "model", "land-contours", "stackup", "pcb-pours", "electrical-material", optional=True),
@@ -274,7 +275,7 @@ MODULES = {
     "collision-3d": _app("canvas/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
     # Creepage and clearance by voltage (app/checks/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
     "creepage": _app("checks/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
-    "drc": _app("checks/drc", "rules", "connectivity", "length", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
+    "drc": _app("checks/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("checks/drc-fixes", "rules"),
     "waivers": _app("checks/waivers", "model", optional=True),

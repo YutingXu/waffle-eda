@@ -210,6 +210,7 @@ globalThis.AtriumLazy = (() => {
     AtriumLiveSchematic: {scripts: ["schematic/schematic-wire.js", "schematic/live-schematic.js"], deps: ["AtriumDesignWorker", "AtriumDesignQueryRecord"]},
     AtriumDesignWorker: {scripts:["workers/design-worker-client.js"],deps:["AtriumWorkerPool","AtriumUndoStore"]},
     AtriumDesignWorkerSource: {scripts:["design-worker-source.js"]},
+    AtriumDRCWorkerSource: {scripts:["drc-worker-source.js"]},
     AtriumLivePourClient: {scripts: ["workers/live-pour-client.js"], deps: ["AtriumWorkerPool"]},
     // Repour All's progress animation, fetched with the worker pool.
     AtriumPourAnim: {scripts: ["pcb/pour-anim.js"], deps: ["AtriumMotion"]},
@@ -309,7 +310,7 @@ globalThis.AtriumLazy = (() => {
     AtriumFabOutputs: {scripts: ["formats/fab-outputs.js"], css: ["formats/fab-outputs.css"], deps: ["AtriumBoardShapeSources", "AtriumZip", "AtriumVariants", "AtriumBOM", "AtriumRigidFlex", "AtriumSTEP", "AtriumResolvedGeometry"]},
     AtriumLogo: {scripts: ["editor/logo-creator.js"], deps: ["AtriumVectorize"]},
     AtriumMessages: {scripts: ["editor/messages.js"], css: ["checks/erc.css"], deps: ["AtriumSpatialMotion"]},
-    AtriumChecks: {scripts: ["checks/problem-marks.js", "checks/checks.js", "schematic/sch-markers.js", "checks/checks-cross.js", "checks/problem-hover.js"], deps: ["AtriumCanvasHover"]},
+    AtriumChecks: {scripts: ["checks/problem-marks.js", "checks/checks.js", "schematic/sch-markers.js", "checks/eco-findings.js", "checks/checks-cross.js", "checks/problem-hover.js"], deps: ["AtriumCanvasHover"]},
     AtriumERC: {scripts: ["checks/erc.js"], deps: ["AtriumMessages", "AtriumMultichannel"]},
     AtriumNoteFields: {scripts: ["notebook/note-fields.js"]},
     AtriumMentions: {scripts: ["notebook/mentions.js"], css: ["notebook/mentions.css"], deps: ["AtriumNoteFields", "AtriumLinkRecord"]},
@@ -410,8 +411,8 @@ globalThis.AtriumLazy = (() => {
   on(["AtriumDesignReview"], "connectivity", "export");
   on(["AtriumRouter"], "diffpair-gloss", "diffpair-retrace", "route-tabs", "route-tabs-trapezoid", "route-diffpair");
   on({pcb: ["AtriumRouter"]}, "route");
-  register("AtriumDRCView", {scripts: ["checks/drc-view.js", "checks/drc-certs.js"], deps: ["AtriumChecks"]}, ["drc-online", "drc-clear", "drc-waivers"]);
-  on(["AtriumDRCView", "AtriumDRC", "AtriumViaStubs", "AtriumRuleSets", "AtriumDFA", "AtriumLength", "AtriumDRCMarkers", "AtriumCollision3D", "AtriumXSignals", "AtriumTopology", "AtriumParallelSegment", "AtriumReturnPath", "AtriumImpedanceChecks", "AtriumIPC2152"], "drc");
+  register("AtriumDRCView", {scripts: ["checks/drc-online.js", "checks/drc-view.js", "checks/drc-certs.js"], deps: ["AtriumChecks"]}, ["drc-online", "drc-clear", "drc-waivers"]);
+  on(["AtriumDRCView", "AtriumDRC", "AtriumRuleSets"], "drc");
   on(["AtriumRuleSets"], "rule-sets");
   on(["AtriumViaStubs"], "via-stubs");
   register("AtriumFabPresets", {scripts: ["formats/fab-presets.js"], css: ["formats/fab-presets.css"], deps: ["AtriumRules"]}, ["fab-preset"]); // fab-presets: + data, dfm.js

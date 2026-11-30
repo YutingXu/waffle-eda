@@ -43,6 +43,7 @@ globalThis.AtriumDock = (() => {
     {id: "pcb-list", title: "List", match: ".pl-panel", area: "right", action: "pcb-list"},
     {id: "navigator", title: "Navigator", match: ".panel-navp", area: "left", action: "navigator-panel"},
     {id: "filter", title: "Filter", match: ".panel-query", area: "right", action: "query-panel"},
+    {id: "design-query", title: "Query", match: ".panel-design-query", area: "right", action: "design-query-panel"},
     {id: "comments", title: "Comments", match: '.ui-dock-panel[data-dock="comments"]', area: "right", action: "comments-panel"},
     {id: "library", title: "Library", match: ".panel-library", area: "right", action: "library-panel"},
     {id: "nets", title: "Nets", match: ".panel-nets", area: "right", action: "nets-panel"},
@@ -338,9 +339,9 @@ globalThis.AtriumDock = (() => {
   }
   // Window › Panels' order with Projects first, then any other panel that can open (extensions).
   function panelChoices() {
-    const ids = ["projects", ...[...D.querySelectorAll(".menubar [data-dock-target]")].map(b => b.dataset.dockTarget)];
+    const ids = ["projects", ...[...D.querySelectorAll(".menubar [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)];
     for (const [id, p] of reg) if (!ids.includes(id) && (isOpen(p) || p.action)) ids.push(id);
-    return [...new Set(ids)].filter(id => reg.get(id) || known(id));
+    return [...new Set(ids)].filter(id => (reg.get(id) || known(id)) && (id !== "design-query" || globalThis.AtriumPrefs?.get?.("butter.query") !== false));
   }
   // A closed panel joins the group as a tab, then opens; a panel whose module is not loaded yet joins on arrival.
   function openInto(id, key) {
@@ -577,7 +578,7 @@ globalThis.AtriumDock = (() => {
   // A layout from Import Settings (or another window) applies at once.
   function prefChanged({key, value}) {
     if (key === PREF && value && JSON.stringify(value) !== lastSaved) apply(value, {quiet: true});
-    if (key === NAMED || key === AUTO) syncMenus();
+    if (key === NAMED || key === AUTO || key === "butter.query") syncMenus();
   }
 
   // ---- applying layouts
@@ -652,7 +653,9 @@ globalThis.AtriumDock = (() => {
     // Window › Panels: a check on each open panel (a core panel: when it is the one in front).
     for (const b of D.querySelectorAll(".menu-items [data-dock-target]")) {
       const id = b.dataset.dockTarget, at = locate(L, id), p = reg.get(id);
-      const on = !!at && isOpen(p) && (!p.core || at.group.active === id) && !D.body.classList.contains("hide-" + at.where);
+      const allowed = id !== "design-query" || globalThis.AtriumPrefs?.get?.("butter.query") !== false;
+      b.hidden = !allowed; b.disabled = !allowed;
+      const on = allowed && !!at && isOpen(p) && (!p.core || at.group.active === id) && !D.body.classList.contains("hide-" + at.where);
       b.setAttribute("role", "menuitemcheckbox"); b.setAttribute("aria-checked", String(on)); b.dataset.checked = String(on);
     }
     for (const [key, action] of Object.entries(BUILTIN_ACTION)) for (const b of D.querySelectorAll('[data-action="' + action + '"]'))

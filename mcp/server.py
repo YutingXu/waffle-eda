@@ -31,6 +31,8 @@ INSTRUCTIONS = (
     "list_components, inspect_component, list_notebook, notebook_widgets(action=\"list\"|\"get\"|\"types\"), list_extensions, "
     "read_netlist, list_rules, get_rule, stackup_get, pour_polygons(action=\"list\"), "
     "constraints(action=\"list\"), signals(action=\"list\"), and run_command read commands with mode \"read\". "
+    "Design queries: butter.query.* (plan, search, count, list-saved, get-saved, rule-applicability, and save-query/delete-saved in edit mode) "
+    "is available via run_command in every workspace using Waffle's Design Query Language v1. "
     "Editing & extensions: mode \"proposal\" (default, writes a reviewable .waffle-ai file), mode \"write\" (requires --allow-write), "
     "mode \"plan\" (dry-run), pipeline to batch edits atomically using $ref, run_command edit_components for multi-field component edits, "
     "and run_extension_command for built-in, --extension, or --trust-extension pinned commands. "
@@ -212,7 +214,7 @@ def proposal_v1_token():
 
 # Butter features out of beta are on for every workspace; --enable-butter adds the others.
 # Mirrors GRADUATED in app/editor/prefs.js (tests/automation/butter-acceptance.py checks they agree).
-GRADUATED_BUTTER = frozenset({"links", "tables", "slides"})
+GRADUATED_BUTTER = frozenset({"links", "query", "tables", "slides"})
 
 
 class Server:

@@ -86,7 +86,9 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const QUIET=new Set(["open","close-dialog","copy","cut","duplicate","delete","paste","rotate","redo","undo","fit","fit-objects","fit-document",
   "align-left","align-right","align-top","align-bottom","align-hcenter","align-vcenter","distribute-h","distribute-v","align-grid","make-row","make-column",
   "lock","unlock","union-create","union-break","union-add","flip-side","select-all","snap-options","save","zoom-in","zoom-out","theme-dark","split-close",
-  "drc-clear"]); // drc-clear with no markers is a valid no-op
+  "drc-clear", // drc-clear with no markers is a valid no-op
+  // View-only camera commands: turning the view changes no DOM, and Zoom to Selected Object keeps a fitted view.
+  "camera-zoom-selection","camera-turn-left","camera-turn-right","camera-turn-reset"]);
 // A module that failed to load, or a feature reported missing, is a failure even with a status.
 const MISSING=/unavailable in this build|Couldn.t load|did not load|is not loaded|not available in this build|support is not loaded|on the way/i;
 // Board-only actions do nothing on a schematic, and schematic-only ones nothing on a board.

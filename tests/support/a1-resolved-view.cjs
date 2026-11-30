@@ -325,7 +325,8 @@ async function exerciseResolvedView(request) {
       check(view.camera().scale !== before.scale,"real camera zoom changed");
       equal(host.selection(),["wire"],"real selection changed");
       check(take(project,board) === first,"view and selection changes reuse the same geometry");
-      equal(first.changes(token),{kind:"incremental",owners:[],layers:[],bounds:[]},"same revision delta");
+      const emptyDamage = {layers:[],bounds:[]};
+      equal(first.changes(token),{kind:"incremental",owners:[],...emptyDamage,items:emptyDamage},"same revision delta");
       const cameraResolutions = resolved.length + trackResolutions.length;
       equal(cameraResolutions,0,"camera and selection resolve no owners");
 
@@ -335,6 +336,7 @@ async function exerciseResolvedView(request) {
       equal(keys(damage.owners),["wire@"],"only edited owner changes");
       equal(set(damage.layers),["Bottom","Top"],"old and new layers are invalidated");
       equal(damage.bounds,[oldBox,newBox],"both extents are invalidated");
+      equal(damage.items,{layers:damage.layers,bounds:damage.bounds},"an item edit's own extents are its whole damage");
       equal(trackResolutions,["wire"],"one edited track resolved");
       check(await pending===moved,"pending preparation returns the now-current revision");
       check(moved.owner(owner(board,"idle"))===neighbor,"unchanged owner identity");

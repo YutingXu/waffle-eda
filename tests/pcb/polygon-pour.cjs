@@ -27,6 +27,29 @@ const via=(x,y,net,d=.6)=>({id:id(),kind:"via",x,y,diameter:d,drill:.3,layer:"Mu
 const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,width,layer,net});
 
 // ---- cases
+{
+  const p=PP.make(rect(0,0,30,20),{id:"ground",layer:"Top",removeDeadCopper:false});
+  const invalid={id:"void",kind:"polygon",layer:"Top",cutout:true,points:[[5,5],[10,5],[10,NaN],[5,10]]};
+  const shapes=(d,options)=>PP._internal.prepare(d,new Map(),p,options).task.shapes.map(s=>Array.from(s.ring));
+  for(const options of [{},{keyed:true,frame:{ox:15,oy:10,S:100000,extent:160}}])
+    assert.deepEqual(shapes(board([p,invalid]),options),shapes(board([p]),options),"a non-finite cutout cannot turn into copper geometry at zero");
+}
+{
+  // The outline alone fits the finest frame. A cutout that overlaps the pour
+  // can extend well beyond it, even far enough to require a larger clearance margin.
+  const p=PP.make(rect(0,0,30,20),{id:"plane",layer:"Top",removeDeadCopper:false});
+  for(const reach of [180,500]){
+    const cutout=PP.make(rect(5,5,reach,10),{id:"void",layer:"Top",cutout:true});
+    const doc=board([p,cutout,via(3,3,"SIG")]);
+    const prepare=opts=>PP._internal.prepare(doc,new Map(),p,opts);
+    const eager=prepare({clearance:.2}),deferred=prepare({clearanceFor:()=>.2});
+    assert.ok(eager.S<100000);
+    assert.equal(eager.S,deferred.S);
+    assert.deepEqual(eager.task,deferred.task,"all rings use the final verified scale");
+    assert.deepEqual(eager.arcs,deferred.arcs);
+  }
+}
+
 // 1. simple full-board pour, one anchor
 {
   const p=PP.make(rect(-5,-5,55,45),{net:"GND",layer:"Top"});
@@ -260,6 +283,26 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   const x=PP.intersection([rect(0,0,2,2)],[rect(1,1,3,3)]);ok(x.length===1&&Math.abs(Math.abs(ringArea(x[0].outline.flat()))-1)<1e-9,"intersection");
   const s=PP.union([rect(0,0,2,2),rect(0,0,2,2),rect(2,0,4,2)]);ok(s.length===1&&s[0].outline.length===4,"coincident edges merge: "+s[0]?.outline.length);
 }
+// Rounded crossings between these two triangles require a snap round. The
+// points (5,6) and (5,7) are shared by both paths. Each fragment must retain
+// its original class, winding and arc tag, including custom overlay metadata.
+{
+  const core=PP._internal.core;
+  const rings=[[5,8,3,4,7,0],[8,2,10,0,5,7]];
+  const paths=[
+    [[5,8],[5,7],[3,4],[7,0],[5,6],[5,7],[5,8]],
+    [[8,2],[10,0],[8,2],[5,6],[5,7],[5,6],[8,2]]
+  ];
+  for(const [classes,signs] of [[[2,3],[1,-1]],[[258,0],[0.5,-1]]]){
+    const shapes=rings.map((ring,i)=>({ring,cls:classes[i],sign:signs[i],tags:[4097+i,4097+i,4097+i]}));
+    const stats={},edges=core.planarize(core.edgeList(shapes),stats);
+    const expected=paths.flatMap((points,i)=>points.slice(1).map((end,j)=>
+      [...points[j],...end,classes[i],signs[i],4097+i]));
+    const rows=Array.from(edges.X1,(_,i)=>[edges.X1[i],edges.Y1[i],edges.X2[i],edges.Y2[i],edges.C[i],edges.S[i],edges.T[i]]);
+    assert.equal(stats.passes,13);
+    assert.deepEqual(rows,expected);
+  }
+}
 // Merge uses fixed-width winding storage on large integer inputs. Coincidence
 // can cancel one class and leave another while vertex IDs and arc tags stay ordered.
 {
@@ -440,5 +483,27 @@ ok(!st.brokenRings&&!st.unresolved,"dense: clean arrangement");
   const closed=new Set(seed);
   PP._internal.forwardMarkPrerequisites(list,deps,()=>true,i=>closed.has(ids[i]),p=>closed.add(p.id));
   ok([...closed].join(",")===[...full].join(",")&&closed.has("chain2")&&closed.has("fan")&&!closed.has("sibling")&&!closed.has("clearChild"),"chain, fan-in and unrelated pour match the full traversal");
+}
+// A reduced AFC inner-layer failure. Changing clearance edges around the track
+// at x=6 used to move the exposed edge of the independent graphic at x=18.
+{
+  const layer="Top",net="SIGNAL";
+  const pour={id:"zone",kind:"polygon",layer,net:"GND",arcApproximation:.00254,removeDeadCopper:false,
+    points:[[18.649999,-18.350002],[18.649999,20.500007],[-5.9,20.500007]]};
+  const graphic=(id,points)=>({id,kind:"graphic",layer,net,closed:true,fill:true,points});
+  const doc={kind:"pcb",outline:[[-105,-50],[75,-50],[-105,110]],items:[pour,
+    {id:"trace",kind:"track",layer,net,width:.08001,points:[[6.156399,-9.332799],[6.65,-8.839198]]},
+    graphic("exposed",[[17.984814,-9.273122],[17.974809,-9.277396],[17.963826,-9.280721]]),
+    graphic("near-trace",[[6.351527,-9.081095],[6.340036,-9.091174],[6.398025,-9.149162],[6.408103,-9.137671]])]};
+  const regions=PP.pour(doc,null,pour);
+  assert.equal(regions.length,1);
+  const rings=PP.rings(regions[0]);
+  assert.deepEqual(rings.map(r=>r.length/2),[4,125]);
+  const hole=rings[1],edges=[];
+  for(let i=0,j=hole.length-2;i<hole.length;j=i,i+=2)edges.push([hole[j],hole[j+1],hole[i],hole[i+1]]);
+  for(const expected of [[18.0919895,-9.4448475,18.0872295,-9.4468775],
+                         [18.0630895,-9.4596575,18.0432595,-9.4656575]]){
+    ok(edges.some(e=>e.every((v,i)=>v===expected[i])),"snap rounding preserves the exposed clearance segment");
+  }
 }
 console.log("polygon-pour: ok");

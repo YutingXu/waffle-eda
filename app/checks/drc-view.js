@@ -8,22 +8,22 @@
 // marker writes one line in the status bar; clicking it opens the Violation inspector
 // (drc-inspector.js) in the Properties pane. Nothing pops up over the board.
 //
-// Online DRC (Tools → Online DRC, on by default) re-checks only the objects an edit
-// touched and their neighbourhood, within a time budget. It is a client of the one check
-// scheduler (checks.js): the work runs in the edit pipeline's "rules" phase right after the
-// edit's first frame (a large edit continues in idle slices), and a newer edit abandons it.
+// Online DRC (Tools → Online DRC, on by default) rechecks the objects an edit touched and
+// their neighbours. The check scheduler sends committed edits to the board worker before
+// the next paint. An edit or project replacement supersedes an older result.
 // Every visible board's result is published to the check store (Problems, F8, MCP check).
 //
 // Headless API (pure):
 //   AtriumDRCView.toMessages(result, {doc, unit})     → Messages rows
 //   AtriumDRCView.online({budget})                    → {update(doc, defs, rules, hint?) → {violations, mode, ms, dirty}}
 //     An editor hint includes the current resolved board view. Standalone callers use the
-//     same physical bounds from a detached board snapshot.
+//     same physical owner bounds in a synchronous board scan.
 //   AtriumDRCView.signature(item)                     → change signature of an object
 //   AtriumDRCView.retype(type)                        → add or drop one extra check's findings after its preference changes
 //
 // Waivers (drc-waivers.js, lazy): violations waived with the board (doc.drcWaivers) leave the
 // markers and counts; Messages lists them in a collapsible "Waived (N)" group, reports keep them.
+if (!globalThis.AtriumDRCOnline && typeof require === "function") require("./drc-online.js");
 globalThis.AtriumDRCView = (() => {
   const C = globalThis.AtriumNavCommon;
   const R = () => globalThis.AtriumRules;
@@ -33,12 +33,7 @@ globalThis.AtriumDRCView = (() => {
   const extrasSelected = d => nativeExtras.some(type => R()?.checkSelected(d, type, onlineMode));
   const extrasFor = d => extrasSelected(d) ? globalThis.AtriumDRCFixes : undefined;
   const homeOpen = () => globalThis.AtriumStartPage?.isOpen?.() === true;
-  // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
-  const NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays"]);
-  // Checks that read poured copper (pcbDrawing.pours): a refill re-runs only these. Creepage Distance
-  // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
-  // shows its marker without another edit.
-  const COPPER_TYPES = new Set(["polygonConnect", "returnPath", "creepage"]);
+  const {create:online,signature,reachOf,pick,NET_WIDE} = globalThis.AtriumDRCOnline;
   const rulesOf = (doc, project) => R().stored(doc, project) || R().defaults();
 
   // ------------------------------------------------------------------ messages
@@ -96,7 +91,7 @@ globalThis.AtriumDRCView = (() => {
     const state = stateFor(d), key = stamp(d), held = holdsBatch(state, key);
     state.published = list;
     state.publishedAt = key;
-    if (!batch && needsPourCheck(d) && state.poursAt !== key) {
+    if (!batch && state.poursAt !== key && needsPourCheck(d)) {
       if (!held) pending(d);
       // The findings wait for poured copper, so its check must be on its way. The view attaches (and plans
       // "drc") after the board opened, and nothing else plans pour clearance until the next edit.
@@ -130,6 +125,19 @@ globalThis.AtriumDRCView = (() => {
   // The check store (checks.js): this board's active and waived online results, and the net-wide
   // ones from the last batch run. Conversion to the shared violation shape is lazy there.
   const adapters = new Map(), EMPTY = Object.freeze([]), netWide = new WeakMap();
+  // A worker reply is a copy. Each finding the worker kept since its previous reply has the same
+  // number, so the editor keeps its earlier copy and that copy's shared form above.
+  const identities = new WeakMap();
+  function adopt(d, checked, lists) {
+    const held = identities.get(d), before = checked.worker != null && held?.worker === checked.worker ? held.byNumber : null, byNumber = new Map();
+    const out = lists.map(([list, numbers]) => !list || !numbers ? list : list.map((v, k) => {
+      const kept = before?.get(numbers[k]) ?? v;
+      byNumber.set(numbers[k], kept);
+      return kept;
+    }));
+    identities.set(d, {worker:checked.worker, byNumber});
+    return out;
+  }
   function clearPublished(id) {
     for (const source of ["drc", "drc-waived", "drc-net"]) globalThis.AtriumChecks?.clear?.(id, source);
   }
@@ -156,364 +164,6 @@ globalThis.AtriumDRCView = (() => {
     K.publish(d.id, "drc-net", netWide.get(d).list, a, {batch:!!netWide.get(d).key});
   }
 
-  // ------------------------------------------------------------------ online engine
-  // Standalone object signature includes every authored field read by rule scopes.
-  function signature(i) {return JSON.stringify(i) ?? "";}
-  function reachOf(rules) {
-    let gap = 0, maskExpansion = 0;
-    const silk = rules?.list?.some(r => r.type === "silkToMask" && r.enabled !== false);
-    for (const r of rules?.list || []) if (r.enabled !== false) {
-      for (const k of ["gap", "clearance", "distance"]) if (Number.isFinite(r[k])) gap = Math.max(gap, r[k]);
-      if (silk && r.type === "solderMask" && Number.isFinite(r.expansion)) maskExpansion = Math.max(maskExpansion, r.expansion);
-      // Clearance object-kind matrix cells (rules.js) can exceed the rule's own gap.
-      if (r.objects && typeof r.objects === "object") for (const v of Object.values(r.objects)) if (Number.isFinite(v)) gap = Math.max(gap, v);
-      // Creepage Distance (creepage.js): the largest distance its voltages ask.
-      if (r.type === "creepage") gap = Math.max(gap, globalThis.AtriumCreepage?.reach?.(r) || 0);
-    }
-    return Math.max(gap, .25) + Math.max(.5, maskExpansion);
-  }
-  function dependencies(doc, defs, rules, hint) {
-    // The undo journal tracks edits outside items. Headless callers without a journal can
-    // change the outline, stackup or a footprint in place, so compare their content instead.
-    const geometry = hint?.outer ?? JSON.stringify([doc.outline, doc.boardShape, doc.stackup, doc.thickness, doc.layers,
-      doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
-      doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets, hint?.project?.parameters,
-      [...(defs?.values?.() || [])].map(def => [def.id, def.footprint])]);
-    const polygons = globalThis.AtriumPolygonPour, paths = globalThis.AtriumReturnPath, creepage = globalThis.AtriumCreepage;
-    const readsCopper = rules?.list?.some(r => r.enabled !== false &&
-      ((polygons && r.type === "polygonConnect") || (paths && r.type === "returnPath") || (creepage && r.type === "creepage")));
-    const copper = readsCopper ? (hint?.pours ?? JSON.stringify(doc.pcbDrawing?.pours)) : undefined;
-    return {doc, project:hint?.project, defs:hint?.library ?? defs, geometry, copper, polygons, paths};
-  }
-  // What DRC reads outside the items and the rules: the board's own fields (outline, stackup, rooms …) and
-  // the project's signal model, classes and variants. The journal's outer revision moves with any project
-  // edit, a rule edit too; a rule edit that leaves this unchanged keeps the online state (rulesChange).
-  const PROJECT_DRC = ["signals", "classes", "viaTemplates", "multichannel", "variants", "activeVariant", "variantApplied", "assignments", "units", "layoutBlocks", "ruleSets", "parameters"];
-  function outerPrint(doc, project) {
-    const p = {};
-    if (project) for (const k of PROJECT_DRC) if (project[k] !== undefined) p[k] = project[k];
-    return JSON.stringify([doc.outline, doc.boardShape, doc.stackup, doc.thickness, doc.layers, doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.netClasses,
-      doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection, doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets, p]); // the board fields dependencies() signs without a journal
-
-  }
-  function online({budget = 30, maxDirty = 400} = {}) {
-    let state = null, partMs = 8;
-    const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !NET_WIDE.has(t) && R().checkSelected(doc,t,onlineMode));
-    const ownerBounds = (geometry, doc, id) => AtriumGeometryReceipts.ownerBounds(geometry,
-      {documentId:doc.id,instancePath:[],kind:"item",id});
-    function detachedBoard(doc, defs, project) {
-      if (!doc.items.length) return null;
-      const resolver = globalThis.AtriumResolvedGeometry;
-      if (!resolver || !globalThis.AtriumGeometryMaterial || !globalThis.AtriumMaskOpenings) return null;
-      const context = project ?? globalThis.AtriumSignals?.projectOf?.(doc);
-      const documents = context?.documents ?? [];
-      const source = {...context,id:context?.id ?? "drc",library:[...defs.values()],
-        documents:documents.includes(doc) ? documents : [doc,...documents.filter(d => d.id !== doc.id)]};
-      try {
-        return resolver.read({kind:"snapshot",project:source,root:doc,
-          revision:{kind:"snapshot",projectId:source.id,rootId:doc.id,generation:"drc"}});
-      } catch (error) {
-        if (error.code === "STALE_GEOMETRY") return null;
-        throw error;
-      }
-    }
-    function indexBoard(doc, view, tracked) {
-      return {
-        sigs:tracked ? null : new Map(doc.items.map(i => [i.id,signature(i)])),
-        boxes:view ? new Map(doc.items.map(i => [i.id,ownerBounds(view,doc,i.id)])) : null
-      };
-    }
-    // The XY candidate index spans every affected layer, including through-holes.
-    function indexedChanges(doc, hint, delta, known, physical) {
-      const geometry = hint?.geometry, {sigs, boxes} = state, regions = new Map(), dirty = new Set();
-      let items = known ? hint.items : null;
-      if (geometry) {
-        for (const owner of delta?.owners ?? [])
-          if (owner.kind === "item" && owner.documentId === doc.id && !owner.instancePath.length) dirty.add(owner.id);
-        if ([...dirty].some(id => !known || !hint.ids.has(id)))
-          items = new Map(doc.items.filter(item => dirty.has(item.id)).map(item => [item.id,item]));
-      } else {
-        // A standalone snapshot has no journal of its own. Detect authored record
-        // edits before doing any detached geometry work, including on rule-only updates.
-        items ??= new Map(doc.items.map(item => [item.id,item]));
-        for (const id of known ? hint.ids : new Set([...sigs.keys(),...items.keys()])) {
-          const item = items.get(id), next = item && signature(item);
-          if (sigs.get(id) === next) continue;
-          dirty.add(id);
-          if (item) sigs.set(id,next);
-          else sigs.delete(id);
-        }
-      }
-      const view = dirty.size && boxes ? physical() : null;
-      if (dirty.size && !view) return null;
-      const extents = delta && new Map((delta.items ?? delta).bounds.map(box => [box.join(","),box]));
-      for (const id of dirty) {
-        const old = boxes.get(id), item = items.get(id);
-        const current = item && ownerBounds(view,doc,id);
-        // Pair the canonical old and new extents with their owner for idle slicing.
-        regions.set(id,[old,current].map(box => !box || !extents ? box : extents.get(box.join(","))).filter(Boolean));
-        if (item) boxes.set(id,current);
-        else boxes.delete(id);
-      }
-      return {dirty,regions,items};
-    }
-    // A large edit is re-checked in parts (CHUNK changed objects each, split at the median along the
-    // longer side of their spread), so each idle slice runs one or a few parts; the parts not yet
-    // re-checked stay pending (state.pending) and the next update takes them up with its own changes.
-    // Each part is an incremental re-check of its own neighbourhood, so the result is the same set of
-    // violations as one pass over every change (the incremental check's locality).
-    const CHUNK = 512;
-    function partsOf(regions) {
-      const all = [...regions].map(([id, bs], k) => {const b = bs.reduce((u, x) => C.union(u, x), null); return {id, bs, k, x:b ? (b[0] + b[2]) / 2 : 0, y:b ? (b[1] + b[3]) / 2 : 0};});
-      const out = [];
-      const split = list => {
-        if (list.length <= CHUNK) {out.push(list); return;}
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const e of list) {x0 = Math.min(x0, e.x); x1 = Math.max(x1, e.x); y0 = Math.min(y0, e.y); y1 = Math.max(y1, e.y);}
-        const key = x1 - x0 >= y1 - y0 ? "x" : "y", sorted = [...list].sort((a, b) => a[key] - b[key] || a.k - b.k), m = sorted.length >> 1;
-        split(sorted.slice(0, m)); split(sorted.slice(m));
-      };
-      split(all);
-      return out;
-    }
-    // Shorts on the whole board: the editor's incremental connectivity (connectivity-live.js) through the
-    // undo journal, the cache the ratsnest keeps, so a check after the airwires were drawn reuses it.
-    const connections = (doc, defs, hint) => hint?.journal && globalThis.AtriumConnectivityLive && globalThis.AtriumConnectivity ? () => AtriumConnectivity.inspect(doc, defs, hint.journal) : undefined;
-    function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, view) {
-      const compiled = hint?.compiled ?? R().compiled(doc,{rules,defs,project:hint?.project});
-      const c = hint?.connections ?? connections(doc, defs, hint), r = R().drc(doc, defs, rules, {compiled,project:hint?.project,types:types(doc), limit:5000, ...(c ? {connections:c} : null)});
-      const geometry = hint?.geometry;
-      state = {rulesSig, rulesObj:rules, lib:defs, ...deps, compiled, ...indexBoard(doc, view, !!geometry), revision:geometry?.revision, floor:hint?.floor,
-        violations:r.violations, at, certs:null, print:hint ? outerPrint(doc, hint.project) : null,
-        content:hint?.library == null ? (({geometry, copper}) => ({geometry, copper}))(hint?.outer != null ? dependencies(doc, defs, rules, null) : deps) : null};
-      return {violations:r.violations, complete:r.complete, mode:"full", why, ms:now() - t0, dirty:doc.items.length};
-    }
-    // Clearance between copper of different nets from margin certificates (drc-certs.js), when the
-    // store is built (idle, after the first check: buildStore): a rule edit is answered by arithmetic on
-    // the stored distances and an edit re-measures only the pairs it can have brought too close; the
-    // sub-board re-check skips Clearance unless it holds a keep-out or a teardrop (the rest of Clearance).
-    const CERTS = () => globalThis.AtriumDRCCerts;
-    const isKeepout = i => !!globalThis.AtriumPCBDraw?.isKeepout?.(i);
-    // A rule-only change: only the checks whose rules changed run
-    // again, Clearance from the store; these per-object checks read no other type's rules. Any other
-    // change (rule set fields, other rule types) is a full check.
-    const SELF = new Set(["clearance", "width", "routingLayers", "viaStyle", "holeSize", "annularRing"]);
-    function rulesChange(doc, defs, rules, project) {
-      const X = R().kit;
-      if (!X || state.pending?.length) return null;
-      let a, b;
-      try {a = X.migrate(JSON.parse(state.rulesSig)); b = X.migrate(rules);} catch {return null;}
-      // defaults and nets mirror the list (rules.js normalize); every other field counts.
-      const rest = s => JSON.stringify({...s, list:null, defaults:null, nets:null});
-      if (rest(a) !== rest(b)) return null;
-      const group = s => {const m = new Map(); for (const r of s.list || []) m.set(r.type, (m.get(r.type) || "") + JSON.stringify(r) + "\n"); return m;};
-      const ga = group(a), gb = group(b), changed = new Set();
-      for (const t of new Set([...ga.keys(), ...gb.keys()])) if (ga.get(t) !== gb.get(t)) changed.add(t);
-      const compiled = R().compiled(doc,{rules,defs,project});
-      // A winning width/stack rule is an input to every rule using rule(MinWidth).
-      if (changed.has("width")) for (const view of [compiled,state.compiled].filter(Boolean)) {
-        for (const [type,rs] of Object.entries(view.byType)) if (rs.some(r=>[r.scopePlan,r.scope2Plan].some(p=>p?.dependencies.includes("rule:MinWidth")))) changed.add(type);
-      }
-      for (const t of changed) if (!SELF.has(t)) return null;
-      const local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
-      let list = state.violations, store = state.certs, fromStore = null;
-      if (run.has("clearance") && store && !compiled.diagnostics.some(d=>d.type==="clearance")) {
-        const s = store.setRules(rules), kept = !s.rebuild && store.relabel(list.filter(v => v.type === "clearance" && !CERTS().isPair(v)));
-        if (kept) {fromStore = store.violations().concat(kept); run.delete("clearance");} else state.certs = store = null;
-      }
-      if (run.size) {
-        const r = R().drc(doc, defs, rules, {compiled,project,types:[...run], limit:5000});
-        list = list.filter(v => !run.has(v.type)).concat(r.violations);
-      }
-      if (fromStore) list = list.filter(v => v.type !== "clearance").concat(fromStore);
-      state.violations = list; state.rulesObj = rules; state.compiled = compiled;
-      if (compiled.diagnostics.some(d=>d.type==="clearance")) state.certs = null;
-      return {types:[...changed], store:!!fromStore};
-    }
-    const now = () => globalThis.performance?.now?.() ?? Date.now();
-    // hint (optional): {from, to, ids, items, outer}, the items and outer revision from the journal;
-    // used when from is where the last check left off, else every object is re-signed.
-    // opts.timeRemaining (optional, an idle deadline's): a large edit is re-checked in parts until it
-    // runs low (at least one part); the result is then mode "partial" with `pending` parts left, and the
-    // next update continues. Without it every part runs.
-    function update(doc, defs, rules, hint, opts) {
-      const t0 = now(), rulesSig = JSON.stringify(rules), at = hint?.to;
-      const deps = dependencies(doc, defs, rules, hint), geometry = hint?.geometry;
-      let view = geometry ?? undefined;
-      const physical = () => {
-        if (view === undefined) view = detachedBoard(doc, defs, hint?.project);
-        return view;
-      };
-      const rebuild = why => full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, physical());
-      const known = !!hint?.ids && hint.from != null && state?.at === hint.from;
-      // A first check made before the journal knew the project (a board just opened) signed the board's
-      // content; when the content is still the same, the journal's versions take over (the first edit
-      // after opening is incremental, not a full check).
-      if (state && state.doc === doc && state.content && hint?.library != null && hint.outer != null && (state.geometry !== deps.geometry || state.defs !== deps.defs || state.copper !== deps.copper)) {
-        const now = dependencies(doc, defs, rules, null);
-        if (now.geometry === state.content.geometry) {
-          state.geometry = deps.geometry; state.defs = deps.defs;
-          if (now.copper === state.content.copper) state.copper = deps.copper;
-        }
-        state.content = null;
-      }
-      // The outer journal counts both relevant changes (outline, rules, etc.)
-      // and unrelated metadata. Only the board's check inputs need a rebuild.
-      const bridge = state && state.doc === doc && state.geometry !== deps.geometry &&
-        (state.rulesSig !== rulesSig || geometry) && state.print != null && hint?.outer != null &&
-        outerPrint(doc, hint.project) === state.print;
-      if (bridge) state.geometry = deps.geometry;
-      if (!state || state.doc !== doc || !!state.revision !== !!geometry ||
-          state.geometry !== deps.geometry || state.polygons !== deps.polygons || state.paths !== deps.paths) {
-        return rebuild(state ? "board dependencies changed" : "first check");
-      }
-      const metadataOnly = bridge && known && !hint.ids.size && state.floor === hint.floor &&
-        state.defs === deps.defs && state.copper === deps.copper;
-      const delta = geometry && !metadataOnly ? geometry.changes(state.revision) : null;
-      if (delta?.kind === "cold")
-        return rebuild("geometry history unavailable");
-      if (state.defs !== deps.defs && (!geometry || delta?.owners.some(o => o.kind === "item")))
-        return rebuild("board dependencies changed");
-      let rulesRun = null;
-      if (state.rulesSig !== rulesSig) {
-        rulesRun = rulesChange(doc, defs, rules, hint?.project);
-        if (!rulesRun) return rebuild("rules changed");
-        state.rulesSig = rulesSig; state.lib = defs;
-      }
-      // A refill refreshes the board-wide checks that read poured copper.
-      // Local edit slices leave those findings to the final whole-board pass.
-      const copperChanged = state.copper !== deps.copper;
-      const refreshCopper = violations => {
-        const T = types().filter(t => COPPER_TYPES.has(t));
-        // Polygon Connect and Return Path read the copper and the items themselves, not the extracted
-        // board features (only Creepage Distance does): an empty extraction spares a pass over the board.
-        const geo = T.includes("creepage") && state.compiled.byType.creepage?.length || !R().kit?.extract ? null : {geo:R().kit.extract({...doc, items:[]}, defs)};
-        const r = T.length ? R().drc(doc, defs, rules, {compiled:state.compiled,project:hint?.project,types:T, limit:5000, ...geo}) : {violations:[]};
-        return violations.filter(v => !COPPER_TYPES.has(v.type)).concat(r.violations);
-      };
-      const changes = indexedChanges(doc,hint,delta,known,physical);
-      if (!changes) return rebuild("geometry unavailable");
-      const {dirty,regions,items:changedItems} = changes, {boxes} = state;
-      // An anchor, signal path or broken reference may affect an object outside
-      // the edited copper's neighborhood. Rebuild the scope against the full board
-      // before reusing geometric certificates or publishing an incremental result.
-      if (dirty.size) {
-        // Only the scopes of the rules online DRC runs (rules.js recheckFor): net-wide rules stay in batch DRC.
-        const prior=state.compiled, dep=prior.recheckFor?.(types(doc)) ?? prior.recheckBoardItems;
-        const scoped=dep.dependencies ?? prior.dependencies, changesGeometry=scoped.has("geometry:body") || scoped.has("geometry:origin");
-        if (prior.diagnostics.length || prior.measurementIssues.size || dep.length)
-          return rebuild("rule scope dependencies changed");
-        if(dep.bound || dep.usesParts || changesGeometry) {
-          for(const id of dirty) {
-            const item=changedItems.get(id);
-            if(dep.anchors.has(id) || dep.names.has(item?.ref) || dep.names.has(item?.name) ||
-                dep.usesParts && (!item || item.kind==="part"))
-              return rebuild("referenced object changed");
-          }
-          // The anchor is unchanged. Bind the current revision for the local
-          // candidates; a previous revision's prepared predicate cannot be reused.
-          state.compiled=R().compiled(doc,{rules,defs,project:hint?.project});
-        }
-      }
-      const pending = state.pending;
-      if (!dirty.size && !pending?.length) {
-        if (copperChanged) state.violations = refreshCopper(state.violations);
-        Object.assign(state, deps, {at, lib:defs, revision:geometry?.revision, floor:hint?.floor});
-        return {violations:state.violations, mode:rulesRun ? "rules" : copperChanged ? "copper" : "none", ms:now()-t0,
-          dirty:0, tracked:known, ...(rulesRun ? {rules:rulesRun} : null)};
-      }
-      if (!known && dirty.size > Math.max(maxDirty, doc.items.length * .25)) return rebuild("large edit");
-      // This edit's parts first, then those still pending from earlier ones (kept as they were split, so
-      // each stays compact).
-      const reach = reachOf(rules), parts = (!dirty.size ? [] : dirty.size > CHUNK ? partsOf(regions) : [[...regions].map(([id, bs]) => ({id, bs}))]).concat(pending || []);
-      let violations = state.violations, checked = 0, k = 0;
-      const store = state.certs, all = types(), local = copperChanged ? all.filter(t => !COPPER_TYPES.has(t)) : all;
-      const noClear = store ? local.filter(t => t !== "clearance") : local;
-      if (store && dirty.size) store.update(dirty, changedItems);
-      const time = typeof opts?.timeRemaining === "function" ? opts.timeRemaining : null;
-      for (; k < parts.length; k++) {
-        const tp = now();
-        if (k && time && time() < 2 * partMs) break;
-        const part = new Set(parts[k].map(e => e.id));
-        // Merge many small regions into their union to keep the overlap tests cheap.
-        let near = parts[k].flatMap(e => e.bs);
-        if (near.length > 16) near = [near.reduce((u, b) => C.union(u, b), null)];
-        const drop = near.map(b => C.grow(b, reach)), pick = near.map(b => C.grow(b, 2 * reach));
-        const inDrop = p => !!p && drop.some(b => C.inside(p, b));
-        // Spatial index over item boxes (drc-markers.js) when loaded; the first part passes the objects whose boxes changed.
-        let items = globalThis.AtriumDRCMarkers?.pick ? AtriumDRCMarkers.pick(doc, boxes, pick, k ? new Set() : dirty) :
-          doc.items.filter(i => {const b = boxes.get(i.id); return b && pick.some(q => C.overlaps(b, q));});
-        // Authored checks (for example component height) also have subjects that
-        // emit no physical geometry. Include them by id with no spatial neighbours.
-        if ([...part].some(id => boxes.has(id) && !boxes.get(id))) {
-          const nearby = new Set(items.map(i => i.id));
-          items = doc.items.filter(i => part.has(i.id) || nearby.has(i.id));
-        }
-        const sub = {...doc, items};
-        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
-        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
-        const r = R().drc(sub, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:skip ? noClear : local, limit:5000});
-        const touches = v => part.has(v.id) || part.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
-        violations = violations.filter(v => !touches(v) || (copperChanged && COPPER_TYPES.has(v.type)) ||
-          (skip && v.type === "clearance")).concat(r.violations.filter(touches));
-        checked += items.length;
-        partMs = Math.max(partMs * .5, now() - tp);
-      }
-      if (store && all.includes("clearance")) {
-        // Copper Clearance from the store: the results of the changed objects' pairs (all of them when net
-        // ties changed); everything else the store holds is unchanged.
-        const isPair = CERTS().isPair, mine = dirty.size ? store.violationsFor(dirty) : [];
-        violations = mine ? violations.filter(v => !isPair(v) || !dirty.has(v.id) && !dirty.has(v.otherId)).concat(mine)
-          : violations.filter(v => !isPair(v)).concat(store.violations());
-      }
-      const left = k < parts.length ? parts.slice(k) : null;
-      if (copperChanged && !left) violations = refreshCopper(violations);
-      state = {...state, ...deps, rulesSig, rulesObj:rules, lib:defs, violations, at,
-        copper:left ? state.copper : deps.copper, pending:left, certs:store, revision:geometry?.revision, floor:hint?.floor};
-      const ms = now() - t0;
-      return {violations, mode:left ? "partial" : "incremental", ms, dirty:parts.reduce((n, p) => n + p.length, 0),
-        checked, layers:(delta?.items ?? delta)?.layers, overBudget:ms > budget, tracked:known, ...(left ? {pending:parts.length-k} : null)};
-    }
-    // Seed from a batch run so online results match it until the next edit.
-    function seed(doc, defs, rules, violations, at, outer, library, pours, project, batchOptions, geometry, floor) {
-      const keep = new Set(types(doc)), local = violations.filter(v => keep.has(v.type));
-      // A batch can omit online-only checks. The next online pass must check the whole board.
-      if (geometry === null || [...keep].some(t=>!R().checkSelected(doc,t,batchOptions))) {state = null;return local;}
-      const compiled = R().compiled(doc,{rules,defs,project});
-      const index = indexBoard(doc, geometry ?? detachedBoard(doc, defs, project), !!geometry);
-      state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...dependencies(doc, defs, rules, {outer,library,pours,project}),
-        ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project)};
-      return state.violations;
-    }
-    // The certificate store: wanted once a board is checked (idle work, buildStore), not for rule sets
-    // it does not cover (clearance matrix hole cells) or a board where it disagreed with the check.
-    function wantsStore() {
-      return !!state && !state.certs && state.noCerts !== state.rulesSig && !!CERTS() && !!R()?.kit && !state.pending?.length && types().includes("clearance");
-    }
-    // Builds the store in steps (an iterator; each next() one step of drc-certs.js building()). It is
-    // dropped when the board, its rules or the engine's state changed meanwhile (stamp(): the board's
-    // journal version), and kept only when it gives exactly the copper Clearance results the engine
-    // holds (a full check's; more than 5,000 results per rule are capped there, and are not kept).
-    function* buildStore(stamp) {
-      const st = state, sig = st?.rulesSig, v0 = stamp?.();
-      if (!wantsStore()) return null;
-      const C = CERTS(), gone = () => state !== st || st.rulesSig !== sig || JSON.stringify(st.rulesObj) !== sig || (stamp && stamp() !== v0);
-      if (!C.supports(st.doc, st.rulesObj, st.project, st.lib)) {st.noCerts = sig; return null;}
-      const it = C.building(st.doc, st.lib, st.rulesObj, {project:st.project});
-      let store = null;
-      for (;;) {const r = it.next(); if (r.done) {store = r.value; break;} yield; if (gone()) return null;}
-      yield;
-      if (gone()) return null;
-      const key = v => v.id + "|" + v.otherId + "|" + v.ruleId + "|" + v.title + "|" + v.actual + "|" + v.required;
-      const mine = store.violations().map(key).sort(), held = st.violations.filter(C.isPair).map(key).sort();
-      if (mine.length !== held.length || mine.some((x, k) => x !== held[k])) {st.noCerts = sig; return null;}
-      st.certs = store;
-      return store;
-    }
-    return {update, seed, seeded:()=>state !== null, readsLength:()=>state?.compiled?.dependencies.has("field:length"), reset() {state = null;}, violations:() => state?.violations || [], types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
-      wantsStore, buildStore, store:() => state?.certs || null};
-  }
-
   // ------------------------------------------------------------------ UI state
   let host = null, enabled = true, budget = 30, last = null, manual = null;
   let checks = new WeakMap(), checkedProject, fixesLoad = null;
@@ -525,10 +175,59 @@ globalThis.AtriumDRCView = (() => {
     const s = JSON.parse(globalThis.localStorage?.getItem("atrium-online-drc") || "null");
     if (s) {enabled = s.enabled !== false; if (s.budget > 0) budget = s.budget;}
   } catch {}
+  // A page whose board worker cannot start checks on the editor thread, as headless callers do.
+  let workerless = false;
+  const hosted = () => typeof window !== "undefined" && !!window.document && !workerless;
+  // Each board's worker mirror outlives check jobs and check-state resets. It stays warm while
+  // Online DRC is on and the board is visible; otherwise its idle timer retires it.
+  let sessions = new Map();
+  function sessionFor(d) {
+    let session = sessions.get(d);
+    if (!session) {
+      const project = checkedProject;
+      sessions.set(d, session = {keep:() => sessions.get(d) === session && checkedProject === project &&
+        enabled && !homeOpen() && visibleBoards().includes(d)});
+    }
+    return session;
+  }
+  function closeSessions(keep = () => false) {
+    for (const [d, session] of sessions) if (!keep(d)) {sessions.delete(d); session.worker?.close();}
+  }
+  // A superseded job is cancelled, not terminated: the worker skips it if it has not started and
+  // applies the edits queued behind it, so its mirror stays current.
+  function stopJob(d, state = checks.get(d)) {
+    if (state?.job) {state.job = null; sessions.get(d)?.worker?.cancel();}
+  }
+  function useEditorThread() {
+    if (workerless) return;
+    workerless = true;
+    closeSessions(); checks = new WeakMap();
+    pourClient();
+  }
+  // Both commands use this board's journal-backed mirror. A newer command cancels the
+  // older request; a late reply cannot publish to a replacement board.
+  function workerCheck(d, operation, options = {}, eligible = () => true) {
+    const project = host.project(), state = stateFor(d), key = stamp(d);
+    stopJob(d, state);
+    const job = state.job = {operation,key};
+    const still = () => state.job === job && checkedProject === project && checks.get(d) === state &&
+      project.documents.includes(d) && key === stamp(d) && eligible();
+    const run = async () => {
+      const modules = ["AtriumLivePourClient","AtriumRules",
+        ...(d.drcWaivers?.length ? ["AtriumDRCWaivers"] : [])].filter(name => !globalThis[name]);
+      if (modules.length) await AtriumLazy.need(modules);
+      const version = boardVersion(d), session = sessionFor(d);
+      return AtriumLivePourClient.check(d,host.defs(),project,still,
+        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,...options},session);
+    };
+    return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
+  }
   function bindProject() {
     const project = host.project();
     if (project !== checkedProject) {
+      closeSessions();
       fixesLoad?.clear(); clearPublished(null);
+      manual?.cancel?.();
       checkedProject = project; checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = manual = null; focused = hover = null; adapters.clear();
     }
   }
@@ -536,7 +235,7 @@ globalThis.AtriumDRCView = (() => {
     bindProject();
     let state = checks.get(d);
     if (!state) {
-      state = {engine: online({budget}), extra:null, version:null};
+      state = {engine:hosted() ? null : online({budget}), extra:null, version:null};
       checks.set(d, state); shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id); clearPublished(d.id);
     }
     return state;
@@ -552,7 +251,8 @@ globalThis.AtriumDRCView = (() => {
   function redrawBoard(d) {
     if (host.invalidateDocument) host.invalidateDocument(d.id); else host.invalidate();
   }
-  const boardVersion = d => globalThis.AtriumUndoStore?.documentVersions?.(d, host.project(), true);
+  const boardVersion = d => globalThis.AtriumUndoStore?.documentVersions?.(d, host.project(), true) ??
+    globalThis.AtriumUndoStore?.verifiedDocumentVersions?.(d, host.project());
   const boardOuter = (v, fallback) => v ? [v.floor, v.outer, v.project, v.parameters, v.library].join("/") : fallback;
   function stamp(d) {
     const v = boardVersion(d);
@@ -567,7 +267,7 @@ globalThis.AtriumDRCView = (() => {
     for (const d of host.project().documents) {
       const state = previous.get(d);
       if (!state?.heldBatch || !holdsBatch(state, stamp(d))) continue;
-      state.engine.reset();
+      state.engine?.reset();
       state.version = state.extra = state.errorAt = null;
       state.published = state.heldBatch;
       checks.set(d, state);
@@ -577,18 +277,38 @@ globalThis.AtriumDRCView = (() => {
   const batchCurrent = d => last?.doc === d && last.stamp === stamp(d);
   const needsPourCheck = d => R()?.checkSelected(d,"clearance",onlineMode) &&
     (d.pcbDrawing?.pours?.length || d.items.some(i => i.kind === "polygon"));
+  // A board whose check is on its way keeps its previous findings until the new result publishes;
+  // the check store marks them pending. Without a coming check they are withdrawn.
+  const checkComing = d => manual?.doc === d || enabled && !homeOpen() && visibleBoards().includes(d);
+  const showing = d => current(d) || !!d && checks.get(d)?.pendingAt === stamp(d) && checks.get(d).errorAt !== stamp(d);
   function pending(d) {
     const state = stateFor(d), key = stamp(d);
     if (state.pendingAt === key) return;
     state.readyAt = state.errorAt = state.heldBatch = null;
     state.pendingAt = key;
+    if (checkComing(d)) release(d); else withdraw(d);
+    publish(d, true);
+  }
+  // Markers are not interactive until the board's result is current.
+  function release(d) {
     const active = shown.get(d.id) || EMPTY, waived = waivedShown.get(d.id) || EMPTY;
-    shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id);
     if (active.includes(focused) || waived.includes(focused)) focused = null;
     if (active.includes(hover) || waived.includes(hover)) hover = null;
     if (host.doc() === d && (active.length || waived.length)) globalThis.AtriumDRCMarkers?.clickedEmpty?.(host);
+    return active.length || waived.length;
+  }
+  function withdraw(d) {
+    const had = release(d);
+    shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id);
+    if (had) redrawBoard(d);
+  }
+  // Findings kept for a check that will no longer come (the board left the view, or a superseded
+  // Manual DRC with Online DRC off) are withdrawn, as an edit without a coming check withdraws them.
+  function settle(d) {
+    const state = checks.get(d);
+    if (state?.pendingAt == null || state.pendingAt !== stamp(d) || !shown.has(d.id) && !waivedShown.has(d.id) || checkComing(d)) return;
+    withdraw(d);
     publish(d, true);
-    if (active.length || waived.length) redrawBoard(d);
   }
   function status() {
     if (!host || homeOpen()) return null;
@@ -600,12 +320,15 @@ globalThis.AtriumDRCView = (() => {
   function unavailable(d, error) {
     const state = stateFor(d);
     state.errorAt = stamp(d);
+    if (state.pendingAt === state.errorAt) withdraw(d);
     host.info?.(error.message);
     publish(d, true, String(error.message));
   }
   function needsCheck(d) {
-    const s = stateFor(d), a = s.version, b = boardVersion(d);
-    if (s.errorAt === stamp(d)) return false;
+    const s = stateFor(d), key = stamp(d);
+    if (s.errorAt === key) return false;
+    if (hosted()) return s.onlineAt !== key && !(manual?.doc === d && manual.stays()) && !(s.job?.operation === "online" && s.job.key === key);
+    const a = s.version, b = boardVersion(d);
     // A batch that omitted an online check leaves the engine unseeded at the same document version.
     return s.engine.at() == null || !a || !b || a.seq < b.floor || a.seq > b.seq || a.items !== b.items || a.outer !== b.outer ||
       a.project !== b.project || a.parameters !== b.parameters || a.library !== b.library || a.pours !== b.pours || s.engine.pending() ||
@@ -631,6 +354,8 @@ globalThis.AtriumDRCView = (() => {
     }
     const revision = owner.authoredRevision || owner.revision, authored = revision?.();
     const stays = () => host === owner && owner.project() === project && owner.doc() === d && revision?.() === authored;
+    manual?.cancel?.();
+    stopJob(d);
     const request = manual = {doc:d, stays};
     const active = () => manual === request && stays();
     const panel = () => globalThis.AtriumMessages;
@@ -643,6 +368,7 @@ globalThis.AtriumDRCView = (() => {
     const finish = (error = null) => {
       if (manual !== request) return null;
       manual = null;
+      settle(d);
       if (stays()) {
         const status = error ? "Could not run Design Rule Check. " + error.message : "Run DRC to check this revision.";
         owner.info(status);
@@ -652,6 +378,7 @@ globalThis.AtriumDRCView = (() => {
       } else if (owner.project() === project && panel()?.detail() === "DRC") {
         showPanel([], "Run DRC to check this revision.");
       }
+      if (!error && enabled && owner.project() === project && visibleBoards().includes(d)) schedule();
       return null;
     };
     pending(d);
@@ -660,67 +387,89 @@ globalThis.AtriumDRCView = (() => {
     const L = globalThis.AtriumLazy;
     const later = (wait, resume) => Promise.resolve(wait).then(() => active() ? resume() : finish(), finish);
     const options = {checkMode:ctx.checkMode, project};
+    // The editor-thread engine needs the rule modules the worker carries.
+    const editorModules = () => ["AtriumViaStubs","AtriumDRCFixes"].filter(n => !globalThis[n] && L?.modules?.().includes(n));
     function complete() {
       if (!active()) return finish();
+      // Record a just-opened or just-edited board first, as the check scheduler does: its stamp then
+      // keeps one form for the whole run instead of changing from the editor revision to the journal version.
+      const U = globalThis.AtriumUndoStore;
+      if (!boardVersion(d)) U?.sync?.();
+      const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
+      if (hosted()) {
+        request.cancel = () => stopJob(d, state);
+        return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult, e => {
+          if (!e.unavailable) return finish(e.cancelled ? null : e);
+          useEditorThread();
+          const modules = editorModules();
+          return modules.length ? later(L.need(modules), complete) : complete();
+        });
+      }
       const rules = rulesOf(d, project), api = globalThis.AtriumDRC, prepared = api.prepare(rules);
       if (prepared) return later(prepared, complete);
-      const U = globalThis.AtriumUndoStore, entry = U?.changed?.(d), v = boardVersion(d);
-      const versionAtStart = stamp(d), state = stateFor(d);
-      let result, pours;
+      const entry = U?.changed?.(d), defs = owner.defs();
       try {
-        result = api.batch(d, owner.defs(), rules, {...options, connections:() => owner.connections(), onPours:v => {pours = v;}});
-        globalThis.AtriumDRCFixes?.augment?.(result, d, owner.defs(), options);
+        let pours;
+        const result = api.batch(d,defs,rules,{...options,connections:() => owner.connections(),onPours:rows => {pours=rows;}});
+        globalThis.AtriumDRCFixes?.augment?.(result,d,defs,options);
+        const local = state.engine.seed(d, defs, rules, result.violations, entry?.seq,
+          boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, {...options,seedOnline:enabled}, owner.boardGeometry?.(d), v?.floor);
+        return publishResult({result,pours,list:extraChecks(d,local),seeded:state.engine.seeded()});
       } catch (error) {return finish(error);}
-      if (!active() || versionAtStart !== stamp(d)) return finish();
-      manual = null;
-      last = {doc:d, result, stamp:versionAtStart, options};
-      state.pours = pours;
-      state.poursAt = R().checkSelected(d,"clearance",options) ? stamp(d) : null;
-      const geometry = owner.boardGeometry?.(d);
-      const local = state.engine.seed(d, owner.defs(), rules, result.violations, entry?.seq,
-        boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, options, geometry, v?.floor);
-      state.version = v; state.waivers = globalThis.AtriumDRCWaivers;
-      state.polygons = globalThis.AtriumPolygonPour; state.paths = globalThis.AtriumReturnPath;
-      const list = extraChecks(d, local);
-      state.heldBatch = result.complete !== false && !state.engine.seeded() ? list : null;
-      show(d, list, true);
-      if (result.complete === false) unavailable(d, Error("Design Rule Check is incomplete."));
-      if (enabled && state.engine.at()==null) schedule();
-      owner.invalidate();
-      let expanded = false, unit = owner.units();
-      const messages = () => toMessages(result, {doc:d, unit, expanded, waivedOpen});
-      const activate = m => {
-        if (!batchCurrent(d)) return false;
-        if (m?.ruleSummary) expanded = !expanded;
-        else if (m?.waivedSummary) waivedOpen = !waivedOpen;
-        else return false;
-        panel()?.update("DRC", messages(), {animate:false});
-        return true;
-      };
-      const view = () => showPanel(messages(), result.complete === false ? "Design Rule Check is incomplete." : null, [
-        {label:"Units: " + unit, run:() => {unit = unit === "mm" ? "mil" : "mm"; R().units.remember(unit); view();}},
-        {label:"Locate other object", enabled:m => batchCurrent(d) && !!m?.drc?.id && !!m.drc.otherId && m.drc.id !== m.drc.otherId,
-          run:m => {if (batchCurrent(d)) panel()?.locate({...m, objectId:m.drc.otherId, point:m.drc.otherAt}, true);}},
-        {label:"Report…", title:"Export an HTML report", run:() => {if (batchCurrent(d)) return report(d, result, unit);}}
-      ], false, activate);
-      last.view = view;
-      if (panel()?.detail() === "DRC") view();
-      const total = waivers(d) ? AtriumDRCWaivers.apply(d, result).result.total : result.total;
-      if (result.complete === false) owner.info(d.name + ": Design Rule Check is incomplete.");
-      else {
-        owner.info(d.name + ": " + (total ? total + " rule violation" + (total === 1 ? "" : "s") : "no rule violations") + " · " + result.stats.ms + " ms");
-        C.toast(total ? "DRC: " + total + " violation" + (total === 1 ? "" : "s") : "DRC passed · 0 violations", {kind:total ? "warn" : "ok"});
+      function publishResult(checked) {
+        const {result,seeded,wantsStore} = checked;
+        if (!active() || versionAtStart !== stamp(d)) return finish();
+        const [list, pours] = adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
+        manual = null;
+        last = {doc:d, result, stamp:versionAtStart, options};
+        state.pours = pours;
+        state.poursAt = R().checkSelected(d,"clearance",options) ? stamp(d) : null;
+        state.onlineAt = seeded ? versionAtStart : null;
+        state.wantsStore = wantsStore;
+        state.version = v; state.waivers = globalThis.AtriumDRCWaivers;
+        state.polygons = globalThis.AtriumPolygonPour; state.paths = globalThis.AtriumReturnPath;
+        state.heldBatch = result.complete !== false && !seeded ? list : null;
+        show(d, list, true);
+        if (result.complete === false) unavailable(d, Error("Design Rule Check is incomplete."));
+        if (enabled && (hosted() ? !seeded : state.engine.at()==null)) schedule();
+        else if (enabled && wantsStore) S()?.plan?.("drc-certs");
+        owner.invalidate();
+        let expanded = false, unit = owner.units();
+        const messages = () => toMessages(result, {doc:d, unit, expanded, waivedOpen});
+        const activate = m => {
+          if (!batchCurrent(d)) return false;
+          if (m?.ruleSummary) expanded = !expanded;
+          else if (m?.waivedSummary) waivedOpen = !waivedOpen;
+          else return false;
+          panel()?.update("DRC", messages(), {animate:false});
+          return true;
+        };
+        const view = () => showPanel(messages(), result.complete === false ? "Design Rule Check is incomplete." : null, [
+          {label:"Units: " + unit, run:() => {unit = unit === "mm" ? "mil" : "mm"; R().units.remember(unit); view();}},
+          {label:"Locate other object", enabled:m => batchCurrent(d) && !!m?.drc?.id && !!m.drc.otherId && m.drc.id !== m.drc.otherId,
+            run:m => {if (batchCurrent(d)) panel()?.locate({...m, objectId:m.drc.otherId, point:m.drc.otherAt}, true);}},
+          {label:"Report…", title:"Export an HTML report", run:() => {if (batchCurrent(d)) return report(d, result, unit);}}
+        ], false, activate);
+        last.view = view;
+        if (panel()?.detail() === "DRC") view();
+        const total = waivers(d) ? AtriumDRCWaivers.apply(d, result).result.total : result.total;
+        if (result.complete === false) owner.info(d.name + ": Design Rule Check is incomplete.");
+        else {
+          owner.info(d.name + ": " + (total ? total + " rule violation" + (total === 1 ? "" : "s") : "no rule violations") + " · " + result.stats.ms + " ms");
+          C.toast(total ? "DRC: " + total + " violation" + (total === 1 ? "" : "s") : "DRC passed · 0 violations", {kind:total ? "warn" : "ok"});
+        }
+        globalThis.AtriumMacros?.recordCurrent("butter.macros.check-design-rules", {}, {total, complete:result.complete}, "read");
+        return result;
       }
-      globalThis.AtriumMacros?.recordCurrent("butter.macros.check-design-rules", {}, {total, complete:result.complete}, "read");
-      return result;
     }
     function prepare() {
       const copper = globalThis.AtriumPolygonPour?.live?.prepare?.(d, owner.defs());
       return copper ? later(copper, complete) : complete();
     }
-    const missing = ["AtriumMessages", "AtriumDRC", "AtriumViaStubs", "AtriumRuleSets", "AtriumDRCFixes", ...(d.drcWaivers?.length ? ["AtriumDRCWaivers"] : [])]
-      .filter(n => !globalThis[n] && L?.modules?.().includes(n));
-    return missing.length ? later(L.need(missing), () => {showPanel([], checkingText, [], true); return prepare();}) : prepare();
+    const read = () => hosted() && globalThis.AtriumPolygonPour?.live?.readStored ? AtriumPolygonPour.live.readStored(d,prepare) : prepare();
+    const missing = ["AtriumMessages", "AtriumDRC", "AtriumRuleSets", ...(d.drcWaivers?.length ? ["AtriumDRCWaivers"] : [])]
+      .filter(n => !globalThis[n] && L?.modules?.().includes(n)).concat(hosted() ? [] : editorModules());
+    return missing.length ? later(L.need(missing), () => {showPanel([], checkingText, [], true); return read();}) : read();
   }
   async function report(d, result, unit) {
     // Waived violations stay in the report, in their own section marked waived.
@@ -736,33 +485,40 @@ globalThis.AtriumDRCView = (() => {
   // continues in idle slices (engine.update mode "partial"), and a newer edit abandons it.
   const S = () => globalThis.AtriumChecks?.scheduler;
   function schedule() {S()?.plan?.("drc");}
-  function cancelChecks() {fixesLoad?.clear(); S()?.cancel?.("drc");}
+  function cancelChecks() {
+    for (const d of checkedProject?.documents || []) if (manual?.doc !== d) stopJob(d);
+    fixesLoad?.clear(); S()?.cancel?.("drc");
+  }
   function client(h) {
     globalThis.AtriumChecks?.attach?.(h);
     // The first check of a board records the journal first (unrecorded "sync"): checked against the
     // journal's versions, the first edit after opening is incremental (unrecorded, it was a full check).
     S()?.client?.({id:"drc", key:d => "online-drc:" + d.id, unrecorded:"sync",
-      // The first check of a board waits for idle; later ones run right after the edit's frame
-      // (Efficiency mode keeps a short debounce).
-      phase:d => stateFor(d).engine.at() == null ? "idle" : "rules",
+      // A cold board waits for idle. A committed journal edit can reach the worker before the next paint.
+      dispatch:phase => hosted() && phase === "rules" && !globalThis.AtriumUndoStore?.unrecorded?.(),
+      phase:d => (hosted() ? stateFor(d).onlineAt : stateFor(d).engine.at()) == null ? "idle" : "rules",
       delay:() => globalThis.AtriumPower?.efficient?.() ? (globalThis.AtriumPower.delay?.(150) ?? 300) : 0,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => needsCheck(d),
       onDocument:bindProject,
-      start(d, slice) {
-        return (function* () {
-          const work = {};
-          try {
-            for (;;) {
-              const r = check(slice, d, true, work);
-              if (r?.mode === "connectivity") {yield r.wait ? S().WAIT : undefined; continue;}
-              if (r?.mode !== "partial") return r;
-              yield;
-            }
-          } finally {work.connections?.return();}
-        })();
+      *start(d, slice) {
+        if (hosted()) return yield check(slice,d,true);
+        const work = {};
+        try {
+          for (;;) {
+            const r = check(slice, d, true, work);
+            if (r?.mode === "connectivity") {yield r.wait ? S().WAIT : undefined; continue;}
+            if (r?.mode !== "partial") return r;
+            yield;
+          }
+        } finally {work.connections?.return();}
       }});
-    // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
-    // a rule change, in short steps (drc-pours.js). Outputs verify it again before they are made.
+    if (!hosted()) pourClient();
+    certsClient();
+  }
+  // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
+  // a rule change, in short steps (drc-pours.js). Outputs verify it again before they are made.
+  // The board worker checks it with the online rules; the editor thread checks it on its own.
+  function pourClient() {
     S()?.client?.({id:"pour-drc", key:d => "pour-drc:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.AtriumPower?.efficient?.() ? 2000 : 300,
       enabled:() => enabled, docs:() => visibleBoards(),
@@ -780,12 +536,8 @@ globalThis.AtriumDRCView = (() => {
         // its last completed run, it re-checks what the edit and the refill changed.
         const revision = stamp(d), project = host.project(), first = stateFor(d), U = globalThis.AtriumUndoStore, v = boardVersion(d);
         const session = AtriumDRCPours.session ? (first.poursSession ??= AtriumDRCPours.session()) : null;
-        const ch = session && v && U?.changed ? U.changed(d, session.since()) : null;
-        const it = session ? session.steps(d, host.defs(), rulesOf(d, project), {project, changes:ch?.ids ? ch : null, seq:ch?.seq,
-          // The board inputs a check reads outside its items (outerPrint, as online DRC compares them), not
-          // the outer version: view state and other metadata written to the board leave it unchanged.
-          key:v ? v.floor + "/" + v.library + "/" + outerPrint(d, project) : null}) :
-          AtriumDRCPours.steps(d, host.defs(), rulesOf(d, project), {project});
+        const from = session?.since(), changes = session && v && U?.changed?.(d,from);
+        const it = AtriumDRCOnline.pourSteps(session,d,host.defs(),rulesOf(d,project),project,v,from,changes);
         return (function* () {
           let r = it.next();
           while (!r.done) {yield; r = it.next();}
@@ -797,15 +549,19 @@ globalThis.AtriumDRCView = (() => {
           return r.value;
         })();
       }});
-    certsClient();
   }
   // The certificate store for Clearance (drc-certs.js), built in idle slices once a board is checked
   // and again after anything that dropped it (a full check, a rule change beyond its band).
   function certsClient() {
     S()?.client?.({id:"drc-certs", key:d => "drc-certs:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.AtriumPower?.efficient?.() ? 3000 : 400,
-      enabled:() => enabled, docs:() => visibleBoards(), due:d => stateFor(d).engine.wantsStore(),
-      start:d => stateFor(d).engine.buildStore(() => certsStamp(d))});
+      enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual : stateFor(d).engine.wantsStore(),
+      *start(d) {
+        const state = stateFor(d);
+        if (!hosted()) return yield* state.engine.buildStore(() => certsStamp(d));
+        state.wantsStore = false;
+        return yield workerCheck(d,"certificates",{},() => enabled && current(d)).catch(() => null);
+      }});
   }
   function certsStamp(d) {
     const v = boardVersion(d);
@@ -858,8 +614,31 @@ globalThis.AtriumDRCView = (() => {
     if (d?.kind !== "pcb" || !boards.includes(d)) return null;
     const state = stateFor(d), engine = state.engine;
     if (manual?.doc === d && manual.stays()) return null;
-    const key = stamp(d), reportFailure = error => {if (key === stamp(d) && visibleBoards().includes(d)) unavailable(d, error);};
+    const key = stamp(d), reportFailure = error => {if (checks.get(d) === state && key === stamp(d) && visibleBoards().includes(d)) unavailable(d, error);};
     if (!holdsBatch(state, key) && (!current(d) || needsCheck(d))) pending(d);
+    if (hosted()) {
+      if (state.job?.operation === "online" && state.job.key === key) return state.job.promise;
+      if (state.onlineAt === key) return scheduled ? null : {mode:"none",violations:state.published,complete:state.errorAt !== key,dirty:0,ms:0};
+      const running = workerCheck(d,"online",{checkPours:state.poursAt !== key},
+        () => enabled && !homeOpen() && visibleBoards().includes(d) && manual?.doc !== d);
+      return state.job.promise = running.then(checked => {
+        if (checks.get(d) !== state || stamp(d) !== key || !enabled || manual?.doc === d || !visibleBoards().includes(d)) return null;
+        const [violations, pours] = adopt(d, checked, [[checked.violations, checked.serials], [checked.pours, checked.pourSerials]]);
+        state.onlineAt = key; state.wantsStore = checked.wantsStore;
+        if (pours) state.pours = pours;
+        state.poursAt = key;
+        if (checked.complete || !holdsBatch(state,key)) show(d,violations);
+        if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
+        redrawBoard(d); refreshMessages(d);
+        if (checked.wantsStore) S()?.plan?.("drc-certs");
+        return checked;
+      }, e => {
+        if (e.unavailable) {useEditorThread(); schedule();}
+        else if (!e.cancelled) reportFailure(e);
+        else if (checks.get(d) === state && enabled && !homeOpen() && visibleBoards().includes(d) && needsCheck(d)) schedule();
+        return null;
+      });
+    }
     if (!R()) {
       if (!rulesLoad && globalThis.AtriumLazy?.need) {
         rulesLoad = AtriumLazy.need("AtriumRules").then(() => { rulesLoad = null; if (R()) schedule(); }, e => {rulesLoad = null; reportFailure(e);});
@@ -879,6 +658,13 @@ globalThis.AtriumDRCView = (() => {
     const L=globalThis.AtriumLazy;
     if (!globalThis.AtriumDesignQuery && L?.needsRuleQuery?.(rules,"pcb")) {
       if (!rulesLoad) rulesLoad=L.need("AtriumDesignQuery").then(()=>{rulesLoad=null;schedule();},e=>{rulesLoad=null;reportFailure(e);});
+      return null;
+    }
+    // The optional modules these rules are checked with (the board worker has them all).
+    if (rulesLoad) return null;
+    const ruleModules = globalThis.AtriumDRC?.prepare?.(rules);
+    if (ruleModules) {
+      rulesLoad = ruleModules.then(() => {rulesLoad = null; resetCheckDependencies(); schedule();}, e => {rulesLoad = null; reportFailure(e);});
       return null;
     }
     // An empty board still validates its rules and clears previously published findings.
@@ -971,16 +757,15 @@ globalThis.AtriumDRCView = (() => {
   function retype(type) {
     if (!host || !nativeExtras.includes(type)) return;
     const F = globalThis.AtriumDRCFixes, L = globalThis.AtriumLazy;
-    const boards = host.project().documents.filter(d => d?.kind === "pcb" && (checks.get(d)?.published || batchCurrent(d)));
+    const boards = host.project().documents.filter(d => d?.kind === "pcb" && (checks.get(d)?.published || checks.get(d)?.job || batchCurrent(d)));
     if (!boards.length) return;
     if (!F) {
       if (L?.modules?.().includes("AtriumDRCFixes")) L.need("AtriumDRCFixes").then(() => retype(type), () => {});
       return;
     }
     const defs = host.defs(), inspector = globalThis.AtriumDRCInspector;
-    for (const d of boards) {
-      let found = null;
-      const findings = () => found ??= F.checks(d, defs, [type]).filter(v => v.type === type);
+    function apply(d, found) {
+      const findings = () => found ??= F.checks(d, defs, [type]);
       const swap = (list, on) => {
         const kept = list.filter(v => v.type !== type);
         return on ? kept.concat(findings()) : kept;
@@ -1005,10 +790,26 @@ globalThis.AtriumDRCView = (() => {
         r.rules = r.rules.filter(x => x.id !== id);
         r.violations = r.violations.filter(v => v.type !== type);
         r.total -= dropped.reduce((n, x) => n + (x.count || 0), 0);
-        if (R().checkSelected(d, type, options)) F.augment(r, d, defs, {...options, types:[type]});
+        if (R().checkSelected(d, type, options)) F.augment(r, d, defs, {...options, types:[type]}, findings());
         refreshMessages(d);
       }
       redrawBoard(d);
+    }
+    for (const d of boards) {
+      if (!hosted()) {apply(d); continue;}
+      const state = stateFor(d), key = stamp(d), ticket = state.preference = {};
+      const still = () => state.preference === ticket && checks.get(d) === state && stamp(d) === key;
+      // A run already in flight can have captured the previous preference.
+      // Apply the new selection to its published result as soon as it finishes.
+      Promise.resolve(state.job?.promise).catch(() => {}).then(async () => {
+        if (!still()) return;
+        const on = R().checkSelected(d,type,onlineMode) || (batchCurrent(d) && R().checkSelected(d,type,last.options));
+        const findings = on ? (await workerCheck(d,"extra",{extra:type},still)).findings : [];
+        if (still()) apply(d,findings);
+      }).catch(error => {
+        if (error.unavailable) {useEditorThread(); apply(d); schedule();}
+        else if (!error.cancelled && still()) unavailable(d,error);
+      });
     }
     host.invalidate?.();
   }
@@ -1024,8 +825,21 @@ globalThis.AtriumDRCView = (() => {
       adapters.delete(id); shown.delete(id); waivedShown.delete(id); markerPublications.delete(id); clearPublished(id);
     }
     for (const d of boards.values()) if (!current(d) && (shown.has(d.id) || enabled && visible.has(d))) pending(d);
+    for (const d of checkedProject?.documents || []) {
+      const state = checks.get(d), job = state?.job;
+      if (job && (job.key !== stamp(d) || job.operation === "online" && !visible.has(d))) stopJob(d, state);
+    }
+    // A board that left the view keeps its mirror only until its idle timer runs out.
+    // A board that left the view keeps its mirror only until its idle timer runs out; a board that
+    // left the project closes it.
+    const documents = new Set(host.project().documents);
+    for (const [d, session] of sessions) {
+      if (!documents.has(d)) {sessions.delete(d); session.worker?.close();}
+      else if (!visible.has(d)) session.worker?.idle();
+    }
     const superseded = !!manual && !manual.stays(), stale = !!last && !batchCurrent(last.doc);
-    if (superseded) manual = null;
+    if (superseded) {manual.cancel?.(); manual = null; if (enabled) schedule();}
+    for (const d of boards.values()) settle(d);
     if (stale) last = null;
     const M = globalThis.AtriumMessages;
     if ((superseded || stale) && M?.detail() === "DRC" && !manual) M.show(host.messageContext(), {group:"DRC", detail:true, focus:false, preserve:true,
@@ -1054,9 +868,9 @@ globalThis.AtriumDRCView = (() => {
   function netWideOf(d) {return batchCurrent(d) ? unwaived(d, (last.result.violations || []).filter(x => NET_WIDE.has(x.type))) : [];}
   function setEnabled(on) {
     enabled = !!on; save(); C.setChecked("drc-online", enabled);
-    if (enabled) {checks = new WeakMap(); invalidateResults(); schedule();}
+    if (enabled) {cancelChecks(); checks = new WeakMap(); invalidateResults(); schedule();}
     else {
-      cancelChecks();
+      cancelChecks(); closeSessions(d => manual?.doc === d);
       for (const d of visibleBoards()) {
         if (batchCurrent(d)) continue;
         shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id);
@@ -1100,6 +914,7 @@ globalThis.AtriumDRCView = (() => {
     host.on?.("replace", bindProject);
     host.registerAction("drc-online", () => setEnabled(!enabled));
     host.registerAction("drc-clear", () => {
+      manual?.cancel?.();
       cancelChecks(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = manual = focused = hover = null;
       checks = new WeakMap(); host.invalidate(); clearPublished(null); globalThis.AtriumMessages?.clear?.("DRC");
     });
@@ -1111,7 +926,7 @@ globalThis.AtriumDRCView = (() => {
       if (d.kind !== "pcb") return null;
       bindProject();
       const publication = markerPublications.get(d.id);
-      if (!publication || !current(d) || homeOpen()) return null;
+      if (!publication || !showing(d) || homeOpen()) return null;
       return markerModule(d)?.renderFor(host, d, shown.get(d.id), {focused, hover, waived:waivedShown.get(d.id), publication}) || null;
     });
     client(host);
@@ -1143,12 +958,17 @@ globalThis.AtriumDRCView = (() => {
   }
   C?.ready(attach);
 
-  return {toMessages, online, signature, reachOf, run, check, refresh, setEnabled, enabled:() => enabled, budget:() => budget,
-    setBudget(ms) {budget = Math.max(5, Number(ms) || 30); checks = new WeakMap(); save(); if (host) schedule();},
+  return {toMessages, online, signature, reachOf, pick, run, check, refresh, setEnabled, enabled:() => enabled, budget:() => budget,
+    setBudget(ms) {budget = Math.max(5, Number(ms) || 30); cancelChecks(); closeSessions(d => manual?.doc === d); save(); if (host) {checks = new WeakMap(); schedule();}},
     // The checks selected changed outside the board (Preferences › Design Checks): check again, and
     // the last batch result no longer answers for the board.
     retype,
     violations:docId => findCurrent(docId) ? shown.get(docId) || EMPTY : EMPTY,
+    // The last published findings, current or not (the PCB HUD): nothing is checked for them.
+    published(docId) {
+      const d = host?.docById?.(docId) || visibleBoards().find(x => x.id === docId);
+      return shown.get(docId) || (d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY);
+    },
     waived:docId => findCurrent(docId) ? waivedShown.get(docId) || EMPTY : EMPTY, focused:() => focused,
     focus(v) {focused = v || null; host?.invalidate();}, markerAt, groupAt, status, NET_WIDE, attach};
 })();

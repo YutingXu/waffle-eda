@@ -484,10 +484,52 @@ async function rejectedResult() {
     capture.stop();
   }
 }
+
+async function drcCopperDelta() {
+  require(resolve(app,"drc-worker-source.js"));
+  require(appFileFrom(app,"drc-pours.js"));
+  const p = Atrium.project("Stored copper"), doc = p.documents.find(d => d.kind === "pcb");
+  const defs = new Map(p.library.map(d => [d.id,d])), book = doc.rules = AtriumRules.defaults();
+  const region = (id,points) => AtriumPCBPours.region([points],"Top","GND",{polygon:id});
+  const kept = region("right",rect(25,2,30,8)), old = region("left",rect(2,8,15,12));
+  doc.outline = rect(0,0,40,20);
+  const signal = {...track,points:[[3,5],[16,5]]};
+  doc.items = [signal,...[old,kept].map(r => ({...P.make(doc.outline,{net:"GND",layer:"Top"}),id:r.polygon}))];
+  doc.pcbDrawing = {pours:[old,kept]};
+  U.reset(); U.mark(p);
+  const wire = [];
+  const worker = new Worker(`
+    const {parentPort,workerData} = require("node:worker_threads");
+    globalThis.postMessage = msg => parentPort.postMessage(msg);
+    new Function("require","module",workerData)();
+    parentPort.on("message",data => globalThis.onmessage({data}));
+  `, {eval:true,workerData:AtriumDRCWorkerSource});
+  const port = {postMessage(data) {wire.push(data);worker.postMessage(data);},terminate:() => worker.terminate()};
+  worker.on("message",data => port.onmessage?.({data}));
+  worker.on("error",error => port.onerror?.(error));
+  const client = AtriumLivePourClient.create(() => port);
+  async function check() {
+    const version = U.documentVersions(doc,p,true);
+    const r = await client.check(doc,defs,p,U,() => true,{operation:"online",version,outer:version.outer,preferences:{},checkPours:true});
+    assert.deepEqual(r.pours,AtriumDRCPours.verify(doc,defs,book,{project:p}).violations);
+    return r.pours.some(v => v.otherId === signal.id);
+  }
+  try {
+    assert.equal(await check(),false);
+    const changed = region("left",rect(2,4,15,6));
+    doc.pcbDrawing.pours = [kept,changed]; U.record(p);
+    wire.length = 0;
+    assert.equal(await check(),true);
+    assert.ok(!wire.some(m => m.type === "reset"));
+    assert.deepEqual(wire.filter(m => m.type === "copper").flatMap(m => m.rows),[1,changed]);
+    doc.pcbDrawing.pours = [old,kept]; U.record(p);
+    assert.equal(await check(),false);
+  } finally {client.close();}
+}
 const cases = [
   [main], [dormantScope],
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
-  [rejectedResult]
+  [rejectedResult], [drcCopperDelta]
 ];
 globalThis.__testDone = (async () => {
   for (const [check, fixture] of cases) await check(fixture);

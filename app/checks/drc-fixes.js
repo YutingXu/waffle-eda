@@ -347,14 +347,14 @@ globalThis.AtriumDRCFixes = (() => {
     }
     return {update, advance(from, to) {if (st && st.at === from) st.at = to;}, reset() { st = null; }};
   }
-  function augment(result, doc, defs, options = {}) {
+  function augment(result, doc, defs, options = {}, findings) {
     if (!result || doc?.kind !== "pcb") return result;
     const {limit = Infinity} = options;
     const selected = Object.keys(EXTRA).filter(type =>
       !result.rules.some(r => r.id === "atrium-" + type) &&
       (globalThis.AtriumRules?.checkSelected(doc, type, options) ?? (options.types ? options.types.includes(type) : type !== "courtyard")));
     if (!selected.length) return result;
-    const extra = checks(doc, defs, selected);
+    const extra = findings ?? checks(doc, defs, selected);
     for (const [type, info] of Object.entries(EXTRA)) {
       if (!selected.includes(type)) continue;
       const id = "atrium-" + type;

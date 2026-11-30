@@ -32,17 +32,17 @@ async function walk(browser, profile, shots) {
   const panel = page.locator(".panel-design-query");
   const status = () => panel.locator(".ui-status-line").first().textContent();
   try {
-    // AtriumIntelUI is already loaded for the graduated Links feature; Query stays off until its flag.
-    assert.equal(await page.evaluate(() => !!AtriumKeymap.command("assist.design-query") || !!document.querySelector(".panel-design-query")), false);
+    // Query has graduated: a fresh profile registers assist.design-query without setting butter.query.
+    assert.equal(await page.evaluate(() => AtriumPrefs.changed()["butter.query"]), undefined);
+    await page.waitForFunction(() => AtriumKeymap.command("assist.design-query"));
+    assert.equal(await page.evaluate(() => !!document.querySelector(".panel-design-query")), false);
     await page.evaluate(async () => {
-      AtriumPrefs.set("butter.query", true);
       await AtriumLazy.need("AtriumButterEditor");
       const service = await AtriumLazy.need("AtriumQueryService");
       const mainSearch = () => { throw Error("The Query panel ran a search on the editor thread."); };
       globalThis.AtriumQueryService = {...service,search:mainSearch,searchInWorker:mainSearch,selection:mainSearch,plan:mainSearch};
       globalThis.AtriumQueryFields = {...AtriumQueryFields,complete:mainSearch};
     });
-    await page.waitForFunction(() => AtriumKeymap.command("assist.design-query"));
     await page.evaluate(() => AtriumKeymap.command("assist.design-query").run());
     await panel.locator(".ui-empty").waitFor();
     await shot(page, "1-empty");
@@ -128,10 +128,20 @@ async function walk(browser, profile, shots) {
     await page.waitForFunction(() => AtriumQueryUI.state().source === "resistor where value < 100000 Ω" && AtriumQueryUI.state().kind === "complete");
     await shot(page, "4-matches");
     const probed = await page.evaluate(() => {
+      const list = document.querySelector(".panel-design-query .ui-list");
       const row = AtriumQueryUI.rows()[2];
-      document.querySelectorAll(".panel-design-query .ui-list .ui-row")[2].click();
-      return {want:row.id, doc:row.documentId};
+      const rows = list.querySelectorAll(".ui-row");
+      rows[2].click();
+      return {
+        want:row.id, doc:row.documentId,
+        layout:list.dataset.layout,
+        activeId:list.getAttribute("aria-activedescendant"),
+        rowId:rows[2].id,
+        uniqueIds:new Set([...rows].map(r => r.id).filter(Boolean)).size === rows.length
+      };
     });
+    assert.equal(probed.layout, "flush");
+    assert.ok(probed.uniqueIds && probed.rowId && probed.activeId === probed.rowId, JSON.stringify(probed));
     await page.waitForFunction(({want,doc}) => AtriumNavHost.currentId() === doc &&
       AtriumNavHost.selection().length === 1 && AtriumNavHost.selection()[0] === want, probed);
     const documentScope = panel.getByRole("button", {name:"Document"});
@@ -198,7 +208,10 @@ async function walk(browser, profile, shots) {
     assert.equal(await firstMatch.evaluate(row => row.isConnected && document.activeElement === row.parentElement), true,
       "The final count keeps streamed rows and list focus.");
     await shot(page, "6-paged");
-    await panel.getByRole("button", {name:/^Show \d+ more$/}).click();
+    const moreBtn = panel.getByRole("button", {name:/^Show \d+ more$/});
+    const moreBox = await moreBtn.evaluate(b => ({w:b.getBoundingClientRect().width, listW:b.closest(".intel-query-results").querySelector(".ui-list").getBoundingClientRect().width, js:getComputedStyle(b).justifySelf}));
+    assert.ok(moreBox.js === "start" && moreBox.w < moreBox.listW, JSON.stringify(moreBox));
+    await moreBtn.click();
     await panel.locator(".ui-status-line", {hasText:/Showing 10 of \d+/}).waitFor();
     assert.equal(await firstMatch.evaluate(row => row.isConnected), true, "Paging keeps the first page's rows.");
     await firstMatch.dispose();
@@ -277,10 +290,18 @@ async function walk(browser, profile, shots) {
     assert.equal(await page.evaluate(() => window.heldQuerySignal.aborted), true);
     await page.evaluate(() => { window.restoreQueryFixture(); return AtriumQueryUI.open(); });
 
-    // Save, then a duplicate name, rename and delete; a deleted group reads as missing.
+    // Save, validation error styling + clearing, then a duplicate name, rename and delete; a deleted group reads as missing.
     await panel.getByRole("button", {name:"Save…"}).click();
     let dialog = page.locator("dialog[open]");
+    await dialog.getByRole("button", {name:"Save", exact:true}).click();
+    const saveErr = await dialog.evaluate(d => {
+      const name = d.querySelector('input[aria-label="Name"]'), err = d.querySelector(".ui-prop-row > .ui-prop-error[role=alert]");
+      return {invalid:name?.getAttribute("aria-invalid"), text:err?.textContent, color:err && getComputedStyle(err).color};
+    });
+    assert.equal(saveErr.invalid, "true");
+    assert.equal(saveErr.text, "Enter a name.");
     await dialog.getByLabel("Name").fill("Low resistors");
+    assert.equal(await dialog.getByLabel("Name").getAttribute("aria-invalid"), null);
     await shot(page, "7-save", "dialog[open]");
     await dialog.getByRole("button", {name:"Save", exact:true}).click();
     await dialog.waitFor({state:"detached"}).catch(() => {});
@@ -355,10 +376,36 @@ async function walk(browser, profile, shots) {
     await panel.getByRole("option",{name:/OCC1_CH2/}).waitFor();
     assert.equal(await page.evaluate(() => AtriumQueryUI.rows()[0]?.instanceId),"query-root/repeat#1");
 
+    // Undeclared parameter hint in Search offers inline Declare unit… and opens the UI library declaration popover.
+    await page.evaluate(async () => {
+      const h = AtriumNavHost, r = h.project().library.find(d => d.items || d.prefix === "R") || h.project().library[0];
+      const part = h.project().documents.find(d => d.kind === "schematic").items.find(i => i.kind === "part");
+      h.edit(() => { part.def = r.id; (r.parameters ||= {}).Ripple = 10; }, "Add Ripple parameter");
+    });
+    await input.fill("part where Ripple < 10");
+    const declareBtn = panel.getByRole("button", {name:"Declare unit for Ripple"});
+    await declareBtn.waitFor();
+    await declareBtn.click();
+    const fixInput = page.getByLabel("Library parameter Ripple unit");
+    await fixInput.waitFor();
+    const popWidth = await page.locator(".query-field-declaration.ui-popover").evaluate(el => el.getBoundingClientRect().width);
+    assert.ok(popWidth >= 180, "declaration popover has uncrushed width: " + popWidth);
+    await fixInput.fill("mV");
+    await fixInput.press("Enter");
+    await page.waitForFunction(() => AtriumNavHost.project().library.some(d => d.parameters?.Ripple?.unit === "mV"));
+    await page.waitForFunction(() => !document.querySelector(".query-field-declaration"));
+
+    // Window › Panels › Query & Dock toggle reopenability.
+    await page.evaluate(() => AtriumDock.toggle("design-query"));
+    await panel.waitFor({state:"hidden"});
+    await page.evaluate(() => AtriumNavHost.act("design-query-panel"));
+    await panel.waitFor({state:"visible"});
+
     await page.evaluate(() => AtriumPrefs.set("butter.query", false));
     await page.waitForFunction(() => !document.querySelector(".panel-design-query") && !AtriumKeymap.command("assist.design-query"));
+    assert.equal(await page.evaluate(() => AtriumQueryUI.open()), null);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
 
-H.runWalk(walk, "SKIP Query panel walk: Playwright Core unavailable.", "PASS Query panel: off, empty, completion, located unit error, cross-probing matches, scope, exact zero, paging, refresh on edit, save, duplicate, rename, delete, missing, read-only, rule coverage.");
+H.runWalk(walk, "SKIP Query panel walk: Playwright Core unavailable.", "PASS Query panel: default-on, empty, completion, located unit error, cross-probing matches, scope, exact zero, paging, refresh on edit, save, duplicate, rename, delete, missing, read-only, rule coverage, declare-unit, dock reopen, opt-out.");

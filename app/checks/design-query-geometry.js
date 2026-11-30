@@ -260,20 +260,30 @@ globalThis.AtriumDesignQueryGeometry = (() => {
       return features.length ? {basis:"clearance", features} : null;
     }
 
+    // A filled outline the convex decomposition cannot cover (cutouts, self-touching
+    // rings): its edges plus the filled area, so a point inside measures 0 (pieceGap).
+    function filledOutline(span, r, outer, holes = []) {
+      const pieces = [];
+      for (const ring of [outer, ...holes]) {
+        for (let i = 0; i < ring.length; i++) pieces.push(K().feature({span}, [ring[i], ring[(i + 1) % ring.length]], ring === outer ? r : 0));
+      }
+      const valid = pieces.filter(isFeature);
+      if (!valid.length) return null;
+      const box = featureBounds(valid);
+      return {basis:"clearance", features:[{...valid[0], box, pieces:valid, regions:[{outer, holes}]}]};
+    }
+
     function regionFeatures(item) {
       const S = globalThis.AtriumBoardShape, exact = item.regionShape && S?.regionOf?.(item);
       const span = spanOf(item), r = Math.max(0, (item.width || 0) / 2);
       if (exact?.contour) {
         const outer = S.flattenContour(exact.contour, .001), holes = (exact.cutouts || []).map(loop => S.flattenContour(loop, .001));
+        if (outer.length < 3 || !outer.every(finitePoint)) return null;
         if (!holes.length) {
           const pieces = globalThis.AtriumRules?.fillPieces?.(outer);
           if (pieces?.length) return {basis:"clearance", features:pieces.map(piece => K().feature({span}, piece, r))};
         }
-        const features = [];
-        for (const ring of [outer, ...holes]) {
-          for (let i = 0; i < ring.length; i++) features.push(K().feature({span}, [ring[i], ring[(i + 1) % ring.length]], i === 0 || ring === outer ? r : 0));
-        }
-        return features.length ? {basis:"clearance", features} : null;
+        return filledOutline(span, r, outer, holes.filter(ring => ring.length >= 3 && ring.every(finitePoint)));
       }
       let pts = item.points || item.outline;
       if (!pts && (item.fillRect || item.kind === "keepout" || item.kind === "fill") &&
@@ -287,9 +297,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
       if (!Array.isArray(pts) || pts.length < 3 || !pts.every(finitePoint)) return null;
       const pieces = globalThis.AtriumRules?.fillPieces?.(pts);
       if (pieces?.length) return {basis:"clearance", features:pieces.map(piece => K().feature({span}, piece, r))};
-      const features = [];
-      for (let i = 0; i < pts.length; i++) features.push(K().feature({span}, [pts[i], pts[(i + 1) % pts.length]], r));
-      return features.length ? {basis:"clearance", features} : null;
+      return filledOutline(span, r, pts);
     }
 
     function shapeFeatures(item) {
