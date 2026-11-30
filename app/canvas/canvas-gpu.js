@@ -3177,7 +3177,9 @@ void main(){
             st.stats.textUpload += uploadBandRegions(gl, tex, g.canvas, regions, null, tx, H - ty);
             return;
           }
-          if (!ink || bounds.allOutside) return;
+          // Null: nothing reached this piece, which the clear left empty. Undefined
+          // (unknown bounds) falls through to read the whole piece.
+          if (!ink || rect === null) return;
         }
         let x = tx, y = ty, width = w, height = h;
         if (ink) {
