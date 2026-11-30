@@ -89,13 +89,13 @@ globalThis.AtriumDropUI = (() => {
     if (offer.count > 1) return {state:onCanvas ? "over" : "ready", text:"Drop to open " + plural(offer.count, "file")};
     const k = fileKind(offer.mimes[0] ?? "");
     if (!onCanvas) return {state:"ready", text:k === "other" ? "Drop to open the file" : "Drop on the canvas to use the file"};
-    const notebook = G.AtriumLabs?.notebookEnabled?.() !== false, datasheets = G.AtriumPrefs?.get("butter.datasheets") === true;
+    const datasheets = G.AtriumPrefs?.get("butter.datasheets") === true;
     if (k === "csv") return kind === "schematic" && item?.widget?.type === "table" ? {state:"over", text:"Drop to add rows to " + name(item)}
       : {state:"denied", text:"CSV files go into a schematic table"};
-    if (k === "pdf") return kind === "schematic" && (datasheets || notebook)
+    if (k === "pdf") return kind === "schematic"
       ? {state:"over", text:datasheets ? "Drop to reference the datasheet" : "Drop to add the PDF to the sheet"}
       : {state:"denied", text:"PDFs go on schematic sheets"};
-    if (k === "image") return kind === "schematic" && notebook ? {state:"over", text:"Drop to add the image to the sheet"}
+    if (k === "image") return kind === "schematic" ? {state:"over", text:"Drop to add the image to the sheet"}
       : {state:"denied", text:"Images go on schematic sheets"};
     if (kind === "pcb" && item?.kind === "part") return {state:"over", text:"Drop a STEP model to attach it to " + name(item)};
     return {state:"over", text:"Drop to open designs and libraries, or a library part to place it"};

@@ -8,7 +8,6 @@ const {execFileSync} = require("node:child_process");
 const arg = name => { const at = process.argv.indexOf(name); return at < 0 ? null : process.argv[at + 1]; };
 
 async function nativeDetail(P, files) {
-  (await AtriumLazy.need("AtriumPrefs")).set("labs.notebook",true);
   const post = (op, options = {}) => webkit.messageHandlers.harness.postMessage({op, ...options});
   const find = async (f, error) => { const result = await P.until(10000, f); if (!result) throw Error(error); return result; };
   const click = el => { const r = el.getBoundingClientRect(); return P.mouse(r.left + r.width / 2, r.top + r.height / 2); };

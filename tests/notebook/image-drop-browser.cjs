@@ -19,8 +19,6 @@ async function main() {
     await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc());
     const result = await page.evaluate(async()=>{
       const h=globalThis.AtriumNavHost, real=globalThis.AtriumLazy;
-      await real.need("AtriumPrefs");
-      AtriumPrefs.set("labs.notebook",true);
       const a=Atrium.sheet("schematic","First"), b=Atrium.sheet("schematic","Second");
       const project=Atrium.project("Drop test",[]);
       project.documents=[a,b];

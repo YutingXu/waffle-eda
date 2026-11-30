@@ -62,7 +62,6 @@ const main=()=>require("../support/standalone-chromium.cjs")(
     let requested,release;
     const entered=new Promise(done=>{requested=done;}),delayed=new Promise(done=>{release=done;});
     await page.route("**/sketch-shapes.js",async route=>{requested();await delayed;await route.continue();});
-    await require("../fixtures/notebook-labs.cjs").profile(page);
     await page.clock.install();
     await page.goto(pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();

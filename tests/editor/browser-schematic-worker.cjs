@@ -7,7 +7,6 @@ const path = require("node:path");
 const {parseArgs} = require("node:util");
 const {startTrace, summarizeFile} = require("../../scripts/ci/interaction_trace.cjs");
 const serveApp = require("../support/browser-app-server.cjs");
-const {profile} = require("../fixtures/notebook-labs.cjs");
 const {installProbe, rendererProbes, rendererSourceProbes, observed} = require("./support/worker-probe.cjs");
 const {git} = require("./support/result-search.cjs");
 
@@ -431,7 +430,7 @@ module.exports = async function run(browser, {suite = "search,schematic,git", tr
       const file = trace && path.join(trace, name + ".trace.json.gz");
       let stop;
       try {
-        await profile(page, {"butter.query":true});
+        await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"butter.query":true}})));
         await page.addInitScript(installProbe);
         await page.goto(server.url);
         await page.waitForFunction(() => globalThis.AtriumNavHost && document.readyState === "complete");

@@ -377,10 +377,9 @@ async function openDemo(page) {
 }
 
 module.exports = async function touchScheme(browser) {
-  for (const labs of [false, true]) for (const theme of ["light", "dark"]) {
-    const label = `${theme}${labs ? " with Labs" : ""}`;
+  for (const theme of ["light", "dark"]) {
+    const label = theme;
     const page = await browser.newPage({viewport:{width:1280, height:860}, hasTouch:true}), errors = [];
-    if (labs) await require("../fixtures/notebook-labs.cjs").profile(page);
     page.on("pageerror", error => errors.push(error.message));
     try {
       await openDemo(page);

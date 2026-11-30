@@ -98,15 +98,14 @@ globalThis.AtriumActiveBarMenu = (() => {
     G.AtriumSurfaceMotion?.popover(fly, true, {instant:switching});
     items[0]?.focus();
   }
-  // A flyout closes when a click or focus lands elsewhere, or when its button goes away (the
-  // notebook switched off under the Widgets flyout, a kind change, a re-drawn bar).
+  // A flyout closes when a click or focus lands elsewhere, or when its button goes away (a kind
+  // change, a re-drawn bar).
   D.addEventListener("keydown", e => {
     if (fly && !fly.isConnected && ["Escape", "Tab", "ArrowLeft"].includes(e.key)) {e.preventDefault(); e.stopPropagation(); close();}
   }, true);
   const outside = e => {if (fly && !fly.contains(e.target) && !owner?.contains(e.target)) close(false);};
   for (const t of ["pointerdown", "focusin"]) D.addEventListener(t, outside, true);
   const gone = () => {if (fly && (!owner?.isConnected || !owner.getClientRects().length)) close(false);};
-  G.AtriumLabs?.onChange?.(() => setTimeout(gone));
   new MutationObserver(() => setTimeout(gone)).observe(D.body, {attributes:true, attributeFilter:["data-kind"]});
   return {open, close, show, rows, GROUPS, isOpen: () => !!fly, owner: () => owner};
 })();

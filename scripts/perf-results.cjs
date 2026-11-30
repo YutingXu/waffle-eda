@@ -11,7 +11,6 @@ const {chromium} = require("../tests/support/playwright.cjs");
 const serveApp = require("../tests/support/browser-app-server.cjs");
 const {startTrace} = require("./ci/interaction_trace.cjs");
 const {prepareProject} = require("../tests/editor/support/trace-interactions.cjs");
-const {profile} = require("../tests/fixtures/notebook-labs.cjs");
 const suites = {...require("../tests/editor/support/result-search.cjs"),
   ...require("../tests/editor/support/result-design.cjs"), ...require("../tests/editor/support/result-schematic.cjs"), ...require("../tests/editor/support/result-drawing.cjs"), ...require("../tests/editor/support/result-notebook.cjs")};
 
@@ -85,7 +84,9 @@ async function record(browser, url, name, out, repeat, trace) {
   let stop;
   try {
     await page.context().grantPermissions(["clipboard-read","clipboard-write"]);
-    await profile(page, {"butter.query":true,"butter.datasheets":true,"butter.tables":true});
+    await page.addInitScript(() => {
+      localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs",version:1,values:{"butter.query":true,"butter.datasheets":true,"butter.tables":true}}));
+    });
     await page.goto(url);
     await page.waitForFunction(() => globalThis.AtriumNavHost && document.readyState === "complete");
     await page.addScriptTag({path:path.resolve(__dirname,"../tests/schematic/sch-bench-project.js")});

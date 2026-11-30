@@ -1,16 +1,13 @@
 "use strict";
 
 const assert=require("node:assert/strict"), path=require("node:path"), {pathToFileURL}=require("node:url");
-const {profile}=require("../fixtures/notebook-labs.cjs");
 async function coldContact(browser){
   const page=await browser.newPage({viewport:{width:1200,height:820},hasTouch:true});
-  await profile(page);
   let release;const waiting=new Promise(resolve=>{release=resolve;});
   try{
     await page.route("**/canvas-input.js",async route=>{await waiting;await route.continue();});
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href,{waitUntil:"domcontentloaded"});
     await page.waitForFunction(()=>globalThis.AtriumNavHost?.canvas());
-    assert.equal(await page.evaluate(()=>AtriumLabs.notebookEnabled()),true);
     const demanded=page.waitForRequest("**/canvas-input.js");
     const before=await page.evaluate(()=>{
       const h=AtriumNavHost,v=h.view(),c=h.canvas(),r=c.getBoundingClientRect(),x=r.left+55,y=r.top+65;
@@ -31,7 +28,6 @@ async function coldContact(browser){
 module.exports=async function inputFoundation(browser){
   await coldContact(browser);
   const ink=await browser.newPage({viewport:{width:1200,height:820},hasTouch:true});
-  await profile(ink);
   let releaseGrip;const loadingGrip=new Promise(resolve=>{releaseGrip=resolve;});
   try{
     await ink.route("**/touch-precision.js",async route=>{await loadingGrip;await route.continue();});
@@ -53,7 +49,6 @@ module.exports=async function inputFoundation(browser){
     console.log("PASS palms and active ink keep their event order while touch grips are cold");
   }finally{releaseGrip();await ink.close();}
   const page=await browser.newPage({viewport:{width:1400,height:900},hasTouch:true}),errors=[];
-  await profile(page);
   page.on("pageerror",e=>errors.push(e.message));
   try{
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);

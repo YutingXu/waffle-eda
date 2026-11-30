@@ -31,7 +31,6 @@ globalThis.AtriumLazy = (() => {
     AtriumUIGallery: {scripts:["ui/gallery.js"],css:["ui/gallery.css","ui/analysis-panels.css"],deps:["AtriumUIKit"]},
     AtriumPlacement: {scripts:["pcb/placement.js"]},
     AtriumPastePlan: {scripts:["editor/paste-plan.js"],deps:["AtriumPlacement"]},
-    AtriumNotebookCompat: {scripts:["notebook/notebook-compat.js"],deps:["AtriumLinkRecord"]},
     AtriumNotebook: {scripts:["notebook/notebook.js"],deps:["AtriumNoteFields","AtriumLinkRecord"]},
     AtriumNotebookFonts: {scripts:["vendor/notebook-fonts/faces.js","notebook/notebook-fonts.js"],deps:["AtriumBase64"]},
     AtriumRichTextView: {scripts:["notebook/rich-text-view.js"],deps:["AtriumNotebookFonts","AtriumNoteFields"]},
@@ -782,7 +781,6 @@ globalThis.AtriumLazy = (() => {
     return stop;
   }
   function forAction(action, kind) {
-    if (globalThis.AtriumLabs?.allowsAction(action) === false) return null;
     const v = ACTIONS[action];
     if (!v) return null;
     const names = Array.isArray(v) ? v : v[kind];
@@ -824,13 +822,11 @@ globalThis.AtriumLazy = (() => {
     return out;
   }
   function validatorsFor(project) {
-    const documents = Array.isArray(project?.documents) ? project.documents : [], notebook = globalThis.AtriumLabs?.notebookEnabled() !== false;
+    const documents = Array.isArray(project?.documents) ? project.documents : [];
     const out = [];
-    if (!notebook && documents.some(d => d?.kind === "schematic" && d.items?.some(i => globalThis.Atrium?.notebookItemKind?.(i))))
-      out.push("AtriumNotebookCompat");
-    if (notebook && documents.some(d=>d?.items?.some?.(i=>i?.widget))) out.push("AtriumWidgetCatalogue");
-    if (notebook && documents.some(d=>d?.kind==="schematic" && d.items?.some?.(i=>i?.sticky || i?.callout || i?.ink))) out.push("AtriumReviewNotes");
-    if (notebook && documents.some(d=>d?.items?.some?.(i=>i?.widget?.state?.tableVersion===1))) out.push("AtriumTableData","AtriumNotebook");
+    if (documents.some(d=>d?.items?.some?.(i=>i?.widget))) out.push("AtriumWidgetCatalogue");
+    if (documents.some(d=>d?.kind==="schematic" && d.items?.some?.(i=>i?.sticky || i?.callout || i?.ink))) out.push("AtriumReviewNotes");
+    if (documents.some(d=>d?.items?.some?.(i=>i?.widget?.state?.tableVersion===1))) out.push("AtriumTableData","AtriumNotebook");
     if (project?.bomViews != null) out.push("AtriumBOM");
     if (project?.layoutBlocks != null) out.push("AtriumBlocks");
     if (project?.library?.some?.(d => d?.dynamic)) out.push("AtriumDynamicSymbol");
@@ -838,7 +834,7 @@ globalThis.AtriumLazy = (() => {
     if (documents.some(d => d?.kind === "panel")) out.push("AtriumPanel");
     if (documents.some(d => d?.kind === "drawing")) out.push("AtriumDrawing");
     if (project?.variants != null) out.push("AtriumVariants");
-    if (notebook && documents.some(d => d.kind === "schematic" &&
+    if (documents.some(d => d.kind === "schematic" &&
         d.items?.some?.(i => i?.kind === "calculation" || i?.kind === "textframe" && i.calculation != null))) out.push("AtriumCalculationRecords");
     if (project?.revision != null || project?.revisions != null || project?.revisionStore != null) out.push("AtriumRevisions");
     if (project?.multichannel != null || hierarchical(project)) out.push("AtriumMultichannel");
@@ -847,12 +843,10 @@ globalThis.AtriumLazy = (() => {
     if (AtriumRuleScopeDemand(project?.rules) || documents.some(d=>AtriumRuleScopeDemand(d?.rules))) out.push("AtriumDesignQuery");
     if (project?.signals != null) out.push("AtriumSignals");
     if (documents.some(d => d?.items?.some?.(i => i?.url))) out.push("AtriumSchObjectInspector");
-    if (notebook) {
-      if (documents.some(d => d?.kind === "schematic" && d.items?.some?.(i => i?.kind === "textframe" && i.math === true))) out.push("AtriumMath");
-      if (documents.some(d => d.items?.some(i => i.richText))) out.push("AtriumNotebook");
-      if (documents.some(d => d.items?.some(i => i.kind === "imageMarkup"))) out.push("AtriumSchNoteMarkup", "AtriumNotebookImages");
-      else if (documents.some(d => d.items?.some(i => i.kind === "image" && i.asset))) out.push("AtriumNotebookImages");
-    }
+    if (documents.some(d => d?.kind === "schematic" && d.items?.some?.(i => i?.kind === "textframe" && i.math === true))) out.push("AtriumMath");
+    if (documents.some(d => d.items?.some(i => i.richText))) out.push("AtriumNotebook");
+    if (documents.some(d => d.items?.some(i => i.kind === "imageMarkup"))) out.push("AtriumSchNoteMarkup", "AtriumNotebookImages");
+    else if (documents.some(d => d.items?.some(i => i.kind === "image" && i.asset))) out.push("AtriumNotebookImages");
     return out.concat(boardRenderers(project));
   }
   function register(name, spec, actions = []) {

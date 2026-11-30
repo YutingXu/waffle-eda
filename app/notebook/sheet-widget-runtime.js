@@ -55,7 +55,6 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
     return response && W.bodeResult(response,b.probe,b.channel || "both");
   }
   async function prepare(project,doc,item,context={}) {
-    if(G.AtriumLabs?.notebookEnabled()===false)return W.storedFallback(item);
     const ctx={...context},type=item.widget.type;
     const external=type.startsWith("ext.");
     if (type==="table" && item.widget.state.tableVersion===1) {
@@ -117,7 +116,6 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
     return entry?.item===item && entry.revision===revision ? entry.view : null;
   }
   async function interact(host,doc,item,event) {
-    if(G.AtriumLabs?.notebookEnabled()===false)return false;
     const project=host.project(),revision=host.revision();
     if (host.doc()!==doc || !doc.items.includes(item)) return false;
     let queue=interactions.get(item);
@@ -130,7 +128,7 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
     queue.pending++;
     const run=queue.tail.then(async()=>{
       const revision=queue.revision;
-      const active=()=>G.AtriumLabs?.notebookEnabled()!==false && current(host,project,revision) &&
+      const active=()=>current(host,project,revision) &&
         host.doc()===doc && doc.items.includes(item);
       if(!active())return false;
       const ext=await optional("AtriumExtensionWidgets");
@@ -204,7 +202,7 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
       }}));
   }
   function activateRow(h,doc,item,point,pointerType) {
-    if (G.AtriumLabs?.notebookEnabled()===false || h?.tool?.()!=="select" || !W.isWidget(item) || !doc || !point) return false;
+    if (h?.tool?.()!=="select" || !W.isWidget(item) || !doc || !point) return false;
     const markup=G.AtriumMarkup, kind=markup?.kind(item);
     if (kind && !markup.policy(doc).hit({kind,id:item.id})) return false;
     const x=point[0]-item.x,y=point[1]-item.y;
@@ -247,7 +245,7 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
       activateRow(h,hit?.doc,hit?.item,hit?.point,at[3]);
     },true);
     document.addEventListener("keydown",e=>{
-      if (G.AtriumLabs?.notebookEnabled()===false || e.key!=="Enter" || e.target.tagName!=="CANVAS" || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
+      if (e.key!=="Enter" || e.target.tagName!=="CANVAS" || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
       const h=G.AtriumNavHost,ids=h?.selection?.(),item=ids?.length===1 && h.doc().items.find(i=>i.id===ids[0]);
       if(W.isWidget(item)) {e.preventDefault();optional("AtriumSheetWidgetEditor").then(ui=>ui?.open(item.id));}
     },true);

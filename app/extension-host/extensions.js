@@ -16,7 +16,6 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
 // are never trusted.
 globalThis.AtriumExtensions = (() => {
   const doc = globalThis.document?.createElement ? globalThis.document : null;
-  const notebookEnabled = () => globalThis.AtriumLabs?.notebookEnabled() === true;
   const paletteKeys = ["insertItems","paletteCommands","searchProviders","mathFunctions"];
   const paletteDeclared = c => paletteKeys.some(k => c?.[k] !== undefined);
   const notebookDeclared = c => paletteDeclared(c) || c?.widgets !== undefined;
@@ -36,7 +35,7 @@ globalThis.AtriumExtensions = (() => {
     if (!doc && typeof require === "function") {require("./" + file + ".js"); return globalThis[name];}
     return globalThis.AtriumLazy.need(name);
   }
-  if (!doc && notebookEnabled() && typeof require === "function") {
+  if (!doc && typeof require === "function") {
     require("./extension-palette-declarations.js");
     require("./extension-widget-declarations.js");
   }
@@ -139,8 +138,8 @@ globalThis.AtriumExtensions = (() => {
     const c = m.contributes ?? {};
     if (typeof c !== "object" || Array.isArray(c)) fail("contributes must be an object.");
     validateAIProviders(c.aiProviders, perms, files, fail);
-    if (!opts.parked && notebookEnabled() && paletteDeclared(c) && globalThis.AtriumExtensionPaletteDeclarations) AtriumExtensionPaletteDeclarations.validate(m, files, fail);
-    if (!opts.parked && notebookEnabled() && c.widgets !== undefined && globalThis.AtriumExtensionWidgetDeclarations) {
+    if (!opts.parked && paletteDeclared(c) && globalThis.AtriumExtensionPaletteDeclarations) AtriumExtensionPaletteDeclarations.validate(m, files, fail);
+    if (!opts.parked && c.widgets !== undefined && globalThis.AtriumExtensionWidgetDeclarations) {
       AtriumExtensionWidgetDeclarations.validate(m);
     }
     for (const cmd of c.commands || []) if (typeof cmd?.command !== "string" || !/^[\w.-]+$/.test(cmd.command) || typeof cmd.title !== "string") fail("each contributed command needs command and title.");
@@ -1181,20 +1180,19 @@ globalThis.AtriumExtensions = (() => {
     const e = exts.get(id);
     if (!e) return Promise.reject(Error("Unknown extension " + id + "."));
     const optional=notebookOnly(e.manifest);
-    if (!e.enabled || optional && !notebookEnabled()) return Promise.reject(Error(e.manifest.name + " is disabled."));
+    if (!e.enabled) return Promise.reject(Error(e.manifest.name + " is disabled."));
     if (e.status === "blocked") return Promise.reject(Error(e.manifest.name + " is waiting for you to trust this project's extensions."));
     if (safeMode()) return Promise.reject(Error("Extensions are paused. Resume them in Tools › Extensions."));
-    const policy=optional ? globalThis.AtriumLabs.notebookSignal() : null;
     if (optional && !notebookRuntime?.isReady(e))
       return admitNotebook(e).then(() => {
-        if (policy.aborted || !notebookRuntime?.isReady(e)) throw Error("Notebook extension unavailable.");
+        if (!notebookRuntime?.isReady(e)) throw Error("Notebook extension unavailable.");
         return activate(id,reason);
       });
     if (e.status === "active") return Promise.resolve();
     if (e.activation) return e.activation;
     e.status = "activating"; touch(e);
     const epoch = activationEpoch;
-    const canStart = () => epoch === activationEpoch && e.enabled && exts.get(id) === e && !safeMode() && !policy?.aborted;
+    const canStart = () => epoch === activationEpoch && e.enabled && exts.get(id) === e && !safeMode();
     const checkEnabled = () => {
       if (!canStart()) throw Error(e.manifest.name + " was stopped before it could start.");
     };
@@ -1290,7 +1288,6 @@ globalThis.AtriumExtensions = (() => {
     }
     const e = exts.get(c.owner);
     if (e && notebookCommand(e.manifest.contributes,id)) {
-      if (!notebookEnabled()) throw Error("Notebook extensions are disabled.");
       await admitNotebook(e);
       if (!notebookRuntime?.isReady(e)) throw Error("Notebook extension unavailable.");
     }
@@ -1305,7 +1302,7 @@ globalThis.AtriumExtensions = (() => {
 
   // Ordinary extension packages never request the notebook worker bridge.
   let notebookRuntime;
-  const paletteAvailable = (e, ui) => notebookEnabled() && exts.get(e.id) === e && e.enabled && e.status !== "blocked" && !safeMode() && (!ui || e.perms["ui:command"] === true);
+  const paletteAvailable = (e, ui) => exts.get(e.id) === e && e.enabled && e.status !== "blocked" && !safeMode() && (!ui || e.perms["ui:command"] === true);
   globalThis.AtriumLazy?.register("AtriumExtensionNotebookHost",{scripts:["extension-host/extension-notebook-host.js"]});
   async function notebookHost() {
     if (notebookRuntime) return notebookRuntime;
@@ -1315,30 +1312,20 @@ globalThis.AtriumExtensions = (() => {
       packageOf,bundleDigest,timeoutOf,hostsOf,pools,pool,start,stop,flush,request,sizeOf});
   }
   async function checkNotebook(manifest,files,record) {
-    if (!notebookEnabled() || !notebookDeclared(manifest?.contributes)) return;
-    const epoch=globalThis.AtriumLabs.notebookSignal();
-    await (await notebookHost()).check(manifest,files,record,epoch);
+    if (!notebookDeclared(manifest?.contributes)) return;
+    await (await notebookHost()).check(manifest,files,record);
   }
   async function admitNotebook(e) {
-    if (!notebookEnabled() || !notebookDeclared(e.manifest.contributes) || !paletteAvailable(e,false)) return;
-    const epoch=globalThis.AtriumLabs.notebookSignal();
-    await (await notebookHost()).admit(e,epoch);
+    if (!notebookDeclared(e.manifest.contributes) || !paletteAvailable(e,false)) return;
+    await (await notebookHost()).admit(e);
   }
   function readyNotebook() {
-    if (!notebookEnabled()) return Promise.resolve();
     return Promise.all([...exts.values()].filter(e=>notebookDeclared(e.manifest.contributes))
       .map(e=>admitNotebook(e).catch(error=>log(e,"error",error.message))));
   }
-  globalThis.AtriumLabs?.onChange?.(enabled=>{
-    if (enabled) {if (host) readyNotebook();return;}
-    for (const e of exts.values()) {
-      if (!notebookDeclared(e.manifest.contributes)) continue;
-      notebookRuntime?.remove(e,notebookOnly(e.manifest));
-    }
-  });
   function registerContributions(e) {
     const c = e.manifest.contributes || {};
-    if (notebookEnabled() && notebookDeclared(c)) admitNotebook(e).catch(error=>log(e,"error",error.message));
+    if (notebookDeclared(c)) admitNotebook(e).catch(error=>log(e,"error",error.message));
     for (const cmd of c.commands || []) {
       const prior = registry.commands.get(cmd.command);
       if (prior && prior.owner !== e.id) { log(e, "error", "Command " + cmd.command + " is already provided by " + prior.owner + "."); continue; }
@@ -1354,7 +1341,7 @@ globalThis.AtriumExtensions = (() => {
       if (e.id === "waffle.calculators") continue; // Legacy bindings migrate to the native command.
       try {
         const keys = (c.keybindings || []).filter(k => k.command === cmd.command).map(k => ({key: k.key, when: k.when || ""}));
-        e.keymap.push(KM.registerCommand({id: cmd.command, title: cmd.title, notebook:widgetCommand(c,cmd.command), category: "Extensions", when: cmd.when || "", run: () => run(cmd.command), defaultKeys: keys}));
+        e.keymap.push(KM.registerCommand({id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "", run: () => run(cmd.command), defaultKeys: keys}));
       } catch (err) { log(e, "warn", "Keyboard shortcut for " + cmd.command + ": " + err.message); }
     }
     installKeys();
@@ -2389,7 +2376,7 @@ globalThis.AtriumExtensions = (() => {
 
   // ---------------------------------------------------------------- events
   function startupCheck(e) {
-    if (!e.enabled || e.status === "blocked" || !host || !notebookEnabled() && notebookOnly(e.manifest)) return;
+    if (!e.enabled || e.status === "blocked" || !host) return;
     const events = e.manifest.activationEvents || [];
     if (events.includes("*") || events.includes("onStartup")) later(() => activate(e.id, "onStartup").catch(() => {}));
     const kind = host.project().documents.find(d => d.id === host.documentId())?.kind;
@@ -2430,7 +2417,7 @@ globalThis.AtriumExtensions = (() => {
   function attach(h, opts = {}) {
     host = h; options = opts || {};
     registry = AtriumAPI.createRegistry();
-    if (notebookEnabled() && globalThis.AtriumExtensionPalette) notebookHost().then(h=>h.connect());
+    if (globalThis.AtriumExtensionPalette) notebookHost().then(h=>h.connect());
     loadBuiltins();
     loadIndex();
     reportSkipped();

@@ -30,7 +30,6 @@ async function run() {
     await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc());
     await page.evaluate(async({state,row,otherRow,columns,model,formulas})=>{
       const H=AtriumNavHost;
-      AtriumPref.set("labs.notebook",true);
       // These are the real table modules. The paths can come from either feature branch.
       AtriumLazy.register("AtriumTableData",{scripts:[model],deps:["AtriumSourceFile"]});
       AtriumLazy.register("AtriumTableFormulas",{scripts:[formulas],deps:["AtriumCalculationIntent","AtriumCalculationDesign","AtriumTableData"]});

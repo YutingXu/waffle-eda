@@ -437,7 +437,6 @@ async function run() {
       await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc());
       await page.evaluate(async theme=>{
         await AtriumLazy.need(["AtriumUndoStore","AtriumTheme","AtriumConnectionPreview","AtriumInsightsUI"]);AtriumTheme.setPreset(theme);
-        AtriumPref.set("labs.notebook",true);
         const resistor={id:"res",name:"Resistor",category:"Resistors",prefix:"R",symbol:{pins:[],shapes:[]}};
         const project=Atrium.project("Numeric fields",[resistor]),sheet=project.documents[0];sheet.id="s";sheet.grid=1;
         sheet.items=[{id:"r5",kind:"part",def:"res",ref:"R5",value:"10k",x:2,y:3},

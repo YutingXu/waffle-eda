@@ -27,12 +27,11 @@ const {pathToFileURL} = require("node:url");
 const APP = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const frames = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 
-async function demo(browser, {touch = false, notebook = false} = {}) {
+async function demo(browser, {touch = false} = {}) {
   const page = await browser.newPage({viewport:{width:1400, height:900}, reducedMotion:"reduce", hasTouch:touch});
   page.errors = [];
   page.on("pageerror", e => page.errors.push(e.message));
   page.setDefaultTimeout(15000);
-  if (notebook) await require("../fixtures/notebook-labs.cjs").profile(page);
   await page.goto(APP);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.kind === "pcb" && !!globalThis.AtriumDock?.current?.() && !document.querySelector("dialog.sp-dialog[open]"));

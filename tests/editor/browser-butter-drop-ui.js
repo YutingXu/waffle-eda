@@ -11,7 +11,7 @@ const notes = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "drop-ui-")), "not
 fs.writeFileSync(notes, "Not a design file.\n");
 
 run("drop", async ({browser, profile, shot}) => {
-  const {page, errors} = await boot(browser, profile, {"butter.drop":true, "labs.notebook":true});
+  const {page, errors} = await boot(browser, profile, {"butter.drop":true});
   const client = await page.context().newCDPSession(page);
   const status = page.locator(".statusbar .drop-status");
   const bar = page.locator(".statusbar");

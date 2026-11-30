@@ -1365,7 +1365,7 @@ globalThis.AtriumLibrary = (() => {
         ...Object.fromEntries(Object.entries(actions).filter(([name]) => !["commands", "pins", "select"].includes(name)))
       };
       dialog.addEventListener("keydown", e => {
-        if (e.isComposing || e.repeat || e.defaultPrevented || !globalThis.AtriumLabs?.notebookEnabled()) return;
+        if (e.isComposing || e.repeat || e.defaultPrevented) return;
         const field = e.target.isContentEditable || e.target.closest?.("input, textarea, select, [role=textbox]");
         const slash = !field && e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
         if (!slash && e.key !== "F1" && !(e.key.toLowerCase() === "p" && e.shiftKey && (e.metaKey || e.ctrlKey))) {

@@ -6,23 +6,15 @@ globalThis.AtriumExtensionNotebookHost = {create({
   packageOf, bundleDigest, timeoutOf, hostsOf, pools, pool, start, stop, flush, request, sizeOf
 }) {
   async function invokeContribution(e, command, event, protocol = "invoke", permission = "ui:command", signal) {
-    const epoch = globalThis.AtriumLabs.notebookSignal();
-    const current = () => !epoch.aborted && !signal?.aborted && paletteAvailable(e, false) && e.perms[permission] === true;
+    const current = () => !signal?.aborted && paletteAvailable(e, false) && e.perms[permission] === true;
     if (!current()) throw Error("This extension is unavailable.");
     await activate(e.id, "onCommand:" + command);
     if (!current()) throw Error("This extension is unavailable.");
     const owner = commandPool(e.id);
     const budget = protocol === "widgetInvoke" ? Math.min(timeoutOf(e), AtriumExtensionWidgetDeclarations.limits.timeout) : timeoutOf(e);
-    const worker = owner.worker;
-    // A mixed package may also run ordinary commands. Reclaim its worker only if
-    // a notebook invocation is still executing when the user switches Labs off.
-    const cancel = () => {if (owner.worker === worker) stop(owner,"Notebook turned off.","cancelled");};
-    epoch.addEventListener("abort",cancel,{once:true});
-    try {
-      const result = await request(owner, {t: protocol, ext: e.id, command, args: [event]}, budget, e.id);
-      if (!current()) throw Error("This extension is unavailable.");
-      return result;
-    } finally {epoch.removeEventListener("abort",cancel);}
+    const result = await request(owner, {t: protocol, ext: e.id, command, args: [event]}, budget, e.id);
+    if (!current()) throw Error("This extension is unavailable.");
+    return result;
   }
   let searchSeq = 0;
   function cancelSearches(e) {
@@ -60,46 +52,43 @@ globalThis.AtriumExtensionNotebookHost = {create({
   }
 
   // Notebook declarations can be parked in an installed or project package. They
-  // gain no live capability until the package, permission and current Labs epoch agree.
+  // gain no live capability until the package and permission agree.
   const admitted = new WeakMap(), checkedMath = new WeakMap();
   function bindPalette(P) {
     P?.attach({available:paletteAvailable,invoke:(r,command,event,signal)=>invokeContribution(r,command,event,"paletteInvoke","ui:command",signal),search:paletteSearch,info});
   }
-  async function checkNotebook(manifest,files,record,epoch) {
+  async function checkNotebook(manifest,files,record) {
     const c=manifest.contributes;
-    if (epoch.aborted) return;
     const fail=message=>{throw Error(message);};
     if (paletteDeclared(c)) {
       const D=await notebookModule("AtriumExtensionPaletteDeclarations","extension-palette-declarations");
       D.validate(manifest,files,fail);
     }
-    if (!epoch.aborted && c.widgets!==undefined) {
+    if (c.widgets!==undefined) {
       const W=await notebookModule("AtriumExtensionWidgetDeclarations","extension-widget-declarations");
       W.validate(manifest);
     }
-    if (record && c.mathFunctions?.length && !epoch.aborted) {
-      const old=checkedMath.get(manifest);
-      if (old?.epoch===epoch && old.hash===record.hash) return;
+    if (record && c.mathFunctions?.length) {
+      if (checkedMath.get(manifest)===record.hash) return;
       const P=await notebookModule("AtriumExtensionPalette","extension-palette");
-      if (epoch.aborted) return;
       await P.validateMathPackage(record);
-      if (!epoch.aborted) checkedMath.set(manifest,{epoch,hash:record.hash});
+      checkedMath.set(manifest,record.hash);
     }
   }
-  function admitNotebook(e,epoch) {
-    if (epoch.aborted || !paletteAvailable(e,false)) return;
+  function admitNotebook(e) {
+    if (!paletteAvailable(e,false)) return;
     const prior=admitted.get(e);
-    if (prior?.epoch===epoch) return prior.job;
-    const admission={epoch,ready:false};
+    if (prior) return prior.job;
+    const admission={ready:false};
     const job=(async()=>{
       const files=await packageOf(e);
-      if (!files || epoch.aborted || !paletteAvailable(e,false)) return;
+      if (!files || !paletteAvailable(e,false)) return;
       if (e.manifest.contributes.mathFunctions?.length && !e.hash) e.hash=bundleDigest(e.manifest,files);
-      await checkNotebook(e.manifest,files,e,epoch);
-      if (epoch.aborted || !paletteAvailable(e,false) || !attached()) return;
+      await checkNotebook(e.manifest,files,e);
+      if (!paletteAvailable(e,false) || !attached()) return;
       const c=e.manifest.contributes;
       const P=paletteDeclared(c) ? await notebookModule("AtriumExtensionPalette","extension-palette") : null;
-      if (epoch.aborted || !paletteAvailable(e,false) || !attached()) return;
+      if (!paletteAvailable(e,false) || !attached()) return;
       bindPalette(P);
       admission.ready=true;
       P?.add(e);
@@ -131,7 +120,7 @@ globalThis.AtriumExtensionNotebookHost = {create({
       globalThis.AtriumExtensionPalette?.invalidate(e);
     }
   }
-  if (globalThis.AtriumLabs.notebookEnabled()) bindPalette(globalThis.AtriumExtensionPalette);
+  bindPalette(globalThis.AtriumExtensionPalette);
   return {admit:admitNotebook, check:checkNotebook, isReady:e=>admitted.get(e)?.ready === true,
     connect:()=>bindPalette(globalThis.AtriumExtensionPalette), remove, permissionChanged};
 }};

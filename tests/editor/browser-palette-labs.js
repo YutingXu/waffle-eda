@@ -57,17 +57,12 @@ module.exports=async function paletteLabs(browser) {
   try {
     await page.goto(server.url);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
-    assert.equal(await page.evaluate(()=>AtriumLabs.notebookEnabled()),false);
     const canvas=page.locator("#canvas"), dialog=page.locator("#palette"), box=dialog.getByRole("combobox");
     const place=page.locator('.work-menu[data-menu="place"]'), insert=place.locator('[data-action="insert-palette"]');
     const placeSummary=place.locator(":scope > summary");
     await placeSummary.click();
-    assert.equal(await insert.isVisible(),false,"Preview hides the Insert placement when Labs is off");
+    assert.equal(await insert.isVisible(),true,"Place shows Insert or Search…");
     await placeSummary.click();
-    assert.equal(await page.evaluate(()=>{
-      window.dispatchEvent(new CustomEvent("atrium-command",{detail:"insert-palette"}));
-      return document.getElementById("palette").open;
-    }),false,"native editor dispatch still checks Labs");
     const scope=dialog.getByRole("button",{name:"Remove Commands scope",exact:true});
     const selected=dialog.locator('[role=option][aria-selected=true]'), labels=dialog.locator(".nav-palette-label");
     const redraws=await dialog.locator('[role="listbox"]').evaluateHandle(list=>{
@@ -76,8 +71,6 @@ module.exports=async function paletteLabs(browser) {
       observer.observe(list,{childList:true});
       return probe;
     });
-    // / now searches everything with Labs off too (tests/editor/browser-search-keys.js); this cold check leaves the palette unloaded.
-    assert.equal(await page.locator(".palette-insert-launch:visible").count(),0);
     for (const script of ["palette.js","search-index.js","palette-view.js","palette-actions.js","palette-personal.js","extension-notebook-host.js","extension-palette.js","extension-palette-declarations.js"]) assert.ok(!scripts.has(script),script+" stayed off cold Home and the ordinary canvas");
     try {
       const requested=once(requests,"palette",{signal:AbortSignal.timeout(timeout)}).catch(error=>{
@@ -120,10 +113,8 @@ module.exports=async function paletteLabs(browser) {
     assert.equal(await scope.isVisible(),false);
     assert.equal(await box.evaluate(node=>node===document.activeElement),true);
     await box.fill(":10,20"); await selected.filter({hasText:/10.*20/}).waitFor();
-    for (const script of ["palette-actions.js","palette-personal.js","extension-notebook-host.js","extension-palette.js","calculation-intent.js"]) assert.ok(!scripts.has(script),script+" stayed unloaded for search with Labs off");
+    for (const script of ["palette-actions.js","palette-personal.js","extension-notebook-host.js","extension-palette.js","calculation-intent.js"]) assert.ok(!scripts.has(script),script+" stayed unloaded for coordinate lookup");
     await box.press("Escape");
-    // Install a real, locally packaged provider while off. It can emit a selected
-    // row only after opt-in and its worker remains alive until the query is cancelled.
     await page.waitForFunction(()=>globalThis.AtriumExtensions?.attached);
     const installing = page.evaluate(()=>{
       const manifest={id:"test.labs-stream",name:"Labs stream fixture",apiVersion:1,version:"1.0.0",main:"main.js",
@@ -142,21 +133,6 @@ module.exports=async function paletteLabs(browser) {
     await page.waitForFunction(()=>globalThis.AtriumExtensions?.attached && AtriumExtensions.list().some(e=>e.id==="test.labs-stream"));
     const demo=page.locator("dialog.sp-dialog[open] [data-start-action=demo]");
     if (await demo.isVisible()) await demo.click();
-    assert.ok(!scripts.has("extension-notebook-host.js"));
-    assert.ok(!scripts.has("extension-palette-declarations.js"));
-    const file = page.locator('.menubar [data-menu="file"]');
-    await file.locator(":scope > summary").click();
-    await file.locator('[data-action="preferences"]').click();
-    const prefs = page.getByRole("dialog",{name:"Preferences"});
-    await prefs.getByRole("button",{name:"Experimental features",exact:true}).click();
-    const toggle = prefs.getByRole("switch",{name:"Enable notebook features",exact:true});
-    assert.equal(await toggle.isChecked(),false);
-    await toggle.click();
-    await page.waitForFunction(()=>AtriumLabs.notebookEnabled() &&
-      JSON.parse(localStorage.getItem("atrium.prefs"))?.values["labs.notebook"]===true);
-    assert.equal(await toggle.isChecked(),true);
-    await page.keyboard.press("Escape");
-    await prefs.waitFor({state:"hidden"});
     await page.evaluate(async()=>{
       await AtriumLazy.need("AtriumKeymapPresets");
       AtriumKeymap.setPreset("classic");
@@ -192,7 +168,7 @@ module.exports=async function paletteLabs(browser) {
     await canvas.focus(); await page.keyboard.press("/"); await selected.waitFor();
     await box.fill("res 10k"); await selected.filter({hasText:/10 kΩ/i}).waitFor();
     const saved=await page.evaluate(()=>{
-      window.labsRace={index:AtriumPalette.index(),epoch:AtriumLabs.notebookSignal(),calls:0};
+      window.labsRace={index:AtriumPalette.index(),calls:0};
       AtriumPrefs.set("search.commandAliases",{"cmd:drc":["my clearance shortcut"]});
       AtriumPalette.registerProvider("labs-race",{stream(req,emit){
         if (req.query!=="pending result") return;
@@ -204,20 +180,19 @@ module.exports=async function paletteLabs(browser) {
     await box.fill("pending result"); await page.waitForFunction(()=>!!window.labsRace.finish);
     await labels.filter({hasText:"Notebook worker started"}).waitFor();
     assert.ok(await page.evaluate(()=>AtriumExtensions.workers.some(w=>w.pool.startsWith("search:"))));
+    await box.press("Escape");
     const state=await page.evaluate(()=>{
-      AtriumPrefs.set("labs.notebook",false); labsRace.finish();
-      return [labsRace.epoch.aborted,labsRace.signal.aborted,!document.getElementById("palette").open,labsRace.index===AtriumPalette.index()];
+      labsRace.finish();
+      return [labsRace.signal.aborted,!document.getElementById("palette").open,labsRace.index===AtriumPalette.index()];
     });
-    assert.deepEqual(state,[true,true,true,true]);
-    await page.waitForFunction(()=>!AtriumExtensions.workers.some(w=>w.pool.startsWith("search:")));
+    assert.deepEqual(state,[true,true,true]);
     await canvas.focus(); await page.keyboard.press("F1"); await selected.waitFor();
-    assert.equal(await box.inputValue(),""); assert.ok(await scope.isVisible()); assert.equal(await dialog.locator(".nav-palette-config:visible").count(),0);
+    assert.equal(await box.inputValue(),""); assert.ok(await scope.isVisible());
     assert.deepEqual(await page.evaluate(()=>[JSON.stringify(AtriumPrefs.get("search.commandAliases")),AtriumKeymap.exportJSON(),JSON.stringify(AtriumPrefs.get("search.usage"))]),saved);
     assert.equal(await page.evaluate(()=>labsRace.calls),0);
     await box.press("Escape");
     await page.reload();
     await page.waitForFunction(()=>globalThis.AtriumNavHost?.doc?.());
-    assert.equal(await page.evaluate(()=>AtriumLabs.notebookEnabled()),false);
     assert.deepEqual(errors,[]);
     await emptyStockBrowse(browser,server.url);
   } finally {held.resolve(); searchData.resolve(); await page.close(); await server.close();}

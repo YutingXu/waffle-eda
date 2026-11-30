@@ -7,7 +7,6 @@ const serveApp = require("../support/browser-app-server.cjs");
 async function standaloneMath(browser) {
   const page=await browser.newPage(), requested=new Set();
   page.on("request",r=>requested.add(new URL(r.url()).pathname.split("/").pop()));
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   try {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
@@ -33,7 +32,6 @@ module.exports = async function paletteEngine(browser) {
   const paletteModule = Promise.withResolvers(), paletteView = Promise.withResolvers();
   const held = new Map([["/editor/palette.js",paletteModule.promise],["/editor/palette-view.js",paletteView.promise]]);
   const server = await serveApp({cacheControl:"no-store",beforeRead:pathname => held.get(pathname)});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(6000);

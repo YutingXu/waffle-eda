@@ -21,7 +21,6 @@ async function run() {
       const page = await context.newPage(); page.setDefaultTimeout(12000);
       await page.addInitScript(()=>{globalThis.ATRIUM_UNDO_VERIFY="throw";});
       const errors=[]; page.on("pageerror",e=>errors.push(e.message));
-      await require("../fixtures/notebook-labs.cjs").profile(page);
       await page.clock.install();
       await page.goto(origin+"/app/index.html");
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();

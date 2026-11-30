@@ -17,7 +17,6 @@ async function run(browser, root, shots) {
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     try {
-      await require("../fixtures/notebook-labs.cjs").profile(page);
       await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
       await page.waitForFunction(() => globalThis.AtriumStartPage?.isOpen());
       await page.evaluate(async theme => {

@@ -11,7 +11,6 @@ const PROMPTS = {tab: "Discard the probe tab?", note: "Discard the unfinished re
 async function boot(browser) {
   const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
   page.errors = []; page.on("pageerror", e => page.errors.push(e.message)); page.setDefaultTimeout(10000);
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   await page.goto(url);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();

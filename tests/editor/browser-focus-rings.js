@@ -72,16 +72,8 @@ module.exports = async function focusRings(browser) {
       await page.waitForFunction(() => !document.getElementById("palette").open && document.activeElement?.id === "canvas");
       await noRing(page, label);
     };
-    // Labs off: / opens the palette with no filter (2026-11-23); closing it leaves no stray ring on the canvas.
-    assert.equal(await page.evaluate(() => AtriumLabs.notebookEnabled()), false);
+    // / opens the insert palette at the pointer, and Escape returns focus without a stray ring.
     await canvas.click({position:{x:520, y:360}});
-    await page.keyboard.press("/");
-    await page.waitForFunction(() => document.getElementById("palette").open);
-    await closePalette("Escape after / with Labs off");
-
-    // Labs on: / opens the palette at the pointer, and Escape returns focus without a ring.
-    await page.evaluate(async () => { await AtriumLazy.need("AtriumPrefs"); AtriumPrefs.set("labs.notebook", true); });
-    await page.waitForFunction(() => AtriumLabs.notebookEnabled());
     await page.mouse.move(520, 360);
     await page.keyboard.press("/");
     await page.waitForFunction(() => document.getElementById("palette").open);

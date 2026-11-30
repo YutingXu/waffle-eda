@@ -556,12 +556,6 @@ globalThis.AtriumCanvas = (() => {
     const accent=pcb ? PCB.system.selection : SCH?.select||color.select;
     const schBox=(b)=>SCH?SCH.selection(ctx,b,scale):selectionBox(ctx,b,scale,false);
     const schObj=!pcb&&globalThis.AtriumSchObjects;
-    if(!pcb && globalThis.AtriumLabs?.notebookEnabled()===false && A.notebookItemKind(i)){
-      const compat=globalThis.AtriumNotebookCompat;
-      if(compat)compat.draw(ctx,i,doc,{...opts,scale,selected,schBox});
-      else if(!globalThis.AtriumLazy?.pending?.("AtriumNotebookCompat"))globalThis.AtriumLazy?.need?.("AtriumNotebookCompat").then(()=>globalThis.AtriumNavHost?.invalidate?.(),()=>{});
-      return;
-    }
     const markup=pcb?null:globalThis.AtriumMarkup;
     if(markup?.kind(i)){
       if(opts.notesDeferred)return;
@@ -822,7 +816,7 @@ globalThis.AtriumCanvas = (() => {
   let bodyHit=false;
   function hitDistance(i, p, defs, doc, tol, scale, opts) {
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
-    if(doc.kind==="schematic" && globalThis.AtriumLabs?.notebookEnabled()!==false && globalThis.AtriumMarkup?.kind(i))return AtriumMarkup.hit(i,doc,p,tol,opts);
+    if(doc.kind==="schematic" && globalThis.AtriumMarkup?.kind(i))return AtriumMarkup.hit(i,doc,p,tol,opts);
     if(i.dimension && doc.kind==="pcb" && globalThis.AtriumPCBDraw)return AtriumPCBDraw.dimensionHit(i,p);
     if(doc.kind!=="pcb"&&globalThis.AtriumSchObjects?.KINDS.has(i.kind))return AtriumSchObjects.hit(i,p,tol);
     if (i.points) {
@@ -2057,7 +2051,7 @@ globalThis.AtriumCanvas = (() => {
       else{
         if(!area){lodUsed=false;orderUsed=null;}
         opts={...opts,imageViewport:viewport};
-        if(!opts.notesDeferred && globalThis.AtriumLabs?.notebookEnabled()!==false && globalThis.AtriumMarkup && doc.kind==="schematic"){
+        if(!opts.notesDeferred && globalThis.AtriumMarkup && doc.kind==="schematic"){
           opts={...opts,leaderDrawn:true,noteIndexes:new Map(),drawnGestures:new Set(),notesPolicy:AtriumMarkup.policy(doc,opts),notesDark:AtriumMarkup.darkPaper(opts)};
           AtriumMarkup.drawLeaders(ctx,doc,defs,opts,viewport);
         }
@@ -2289,7 +2283,7 @@ globalThis.AtriumCanvas = (() => {
       return best || q;
     }
     function selectable(item,doc,opts,defs){
-      const kind=doc.kind==="schematic" && globalThis.AtriumLabs?.notebookEnabled()!==false && globalThis.AtriumMarkup?.kind(item);
+      const kind=doc.kind==="schematic" && globalThis.AtriumMarkup?.kind(item);
       if(kind && !AtriumMarkup.policy(doc,opts).hit({kind,id:item.id}))return false;
       if(doc.kind!=="pcb")return visible(item,opts.hidden);
       if(item.kind!=="part")return boardVisible(item,opts) || PCB.traceOpenings(item,boardLayer(item)).some(o=>boardVisible(o,opts));

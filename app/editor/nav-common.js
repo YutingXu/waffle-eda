@@ -84,35 +84,16 @@ globalThis.AtriumNavCommon = (() => {
     const occ = globalThis.AtriumConnectionPreview?.location()?.occurrence;
     return host?.instanceId?.() || (occ?.docId === docId ? occ?.instanceId : undefined);
   }
-  const notebookEnabled = () => globalThis.AtriumLabs?.notebookEnabled() === true;
-  let paletteTemplate;
-  globalThis.AtriumLabs?.onChange?.(() => {
-    const old = hasDOM() && document.getElementById("palette");
-    if (!old || !paletteTemplate) return;
-    const trigger = old.paletteRequest?.previous;
-    globalThis.AtriumPalette?.resetMode?.();
-    old.paletteRequest = null;
-    if (old.open) old.close();
-    if (old.fitPaletteViewport) {
-      globalThis.visualViewport?.removeEventListener("resize",old.fitPaletteViewport);
-      globalThis.visualViewport?.removeEventListener("scroll",old.fitPaletteViewport);
-    }
-    old.replaceWith(paletteTemplate.cloneNode(true));
-    if (trigger?.isConnected && document.activeElement === document.body) trigger.focus({preventScroll:true});
-  });
   // Capture placement before the dialog takes focus.
   function openPalette(entrance = "", continuation = null, at = {}) {
-    const enhanced = notebookEnabled();
     const insert = entrance === "insert" || entrance === "/";
-    if (!enhanced && (insert || at.entryKey)) return null;
     const d = document.getElementById("palette"), input = d.querySelector("[role=combobox]");
-    paletteTemplate ??= d.cloneNode(true);
     const h = globalThis.AtriumNavHost, previous = d.open ? d.paletteRequest?.previous : at.trigger || document.activeElement;
     const target = at.target || at.canvas || previous;
     const surface = target?.closest?.("dialog")?.paletteSurface || null;
     const point = at.point || at.world || surface?.point?.() || h?.palettePoint?.() || h?.pointer?.();
     const docId = at.docId || h?.currentId?.(), instanceId = at.instanceId || paletteInstance(h,docId);
-    const request = {enhanced, entrance, continuation, previous, surface, target, entryKey:at.entryKey, source:at.source, docId, instanceId, point:point && [...point], pointerType:at.pointerType || "keyboard", selection:h?.selection?.() || [], tool:h?.tool?.()};
+    const request = {enhanced:true, entrance, continuation, previous, surface, target, entryKey:at.entryKey, source:at.source, docId, instanceId, point:point && [...point], pointerType:at.pointerType || "keyboard", selection:h?.selection?.() || [], tool:h?.tool?.()};
     d.paletteRequest = request;
     const entryMode = insert ? "insert" : entrance === ">" || entrance === "command" ? "command" : "search";
     d.dataset.mode = entryMode;
@@ -172,20 +153,20 @@ globalThis.AtriumNavCommon = (() => {
   function openPaletteAction(action, continuation, at) {
     const entrance = globalThis.AtriumKeymap?.command?.(action)?.palette;
     if (entrance === undefined) return false;
-    if (globalThis.AtriumLabs?.allowsAction(action) !== false) openPalette(entrance,continuation,at);
+    openPalette(entrance,continuation,at);
     return true;
   }
   if (hasDOM()) {
     document.addEventListener("click", e => {
       const button = e.target.closest?.(".palette-insert-launch");
-      if (!button || !notebookEnabled()) return;
+      if (!button) return;
       const h = globalThis.AtriumNavHost, surface = button.closest("dialog")?.paletteSurface;
       const canvas = surface?.canvas || h?.canvas?.(), rect = canvas?.getBoundingClientRect();
       const point = e.detail && rect ? surface ? surface.toWorld(e.clientX,e.clientY) : h.view().screenToWorld([e.clientX-rect.left,e.clientY-rect.top]) : null;
       openPaletteAction("insert-palette",null,{target:button,trigger:button,point,pointerType:e.pointerType || (e.detail ? "mouse" : "keyboard"),source:"button"});
     });
     document.addEventListener("waffle-insert-request", e => {
-      if (e.defaultPrevented || !notebookEnabled()) return;
+      if (e.defaultPrevented) return;
       e.preventDefault(); openPaletteAction("insert-palette", null, {...e.detail, target:e.target});
     });
   }

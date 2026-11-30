@@ -291,7 +291,7 @@ globalThis.AtriumKeymap = (() => {
     ["layer-controls","Layer controls","View",{when:"pcb"}],["view-config","View configuration…","View",{when:"pcb"}],["view-planning","Board planning mode","View",{when:"pcb"}],["view-2d","2D layout mode","View",{when:"pcb"}],["view-3d","3D layout mode","View",{when:"pcb"}],
     ["view3d-top","3D: view from top","View",{when:"pcb"}],["view3d-bottom","3D: view from bottom","View",{when:"pcb"}],["view3d-flip","3D: flip board","View",{when:"pcb"}],
     ["layer-mode","Cycle single-layer view","View",{when:"pcb"}],["unrouted","Show unrouted connections","View"],
-    ["insert-palette","Insert or Search…","Place",{notebook:true,palette:"insert"}],
+    ["insert-palette","Insert or Search…","Place",{palette:"insert"}],
     ["command-palette","Show all commands (command palette)","View",{inForms:true,short:"Command palette",palette:"command"}],
     ["goto-object","Jump to object…","View",{short:"Object",palette:"@"}],["goto-location","Jump to location…","View",{short:"Location",palette:":"}],
     ["net-colours","Net colour override","View",{when:"pcb"}],
@@ -366,7 +366,7 @@ globalThis.AtriumKeymap = (() => {
     const when=[focus&&"focus == "+focus,spec.when&&(focus&&/\|\|/.test(spec.when)?"("+spec.when+")":spec.when)].filter(Boolean).join(" && ");
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,inForms:!!spec.inForms,short:spec.short,
-      titles:spec.titles||null,icon:spec.icon,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,notebook:!!spec.notebook,palette:builtin?spec.palette:undefined,builtin,order:commandOrder++};
+      titles:spec.titles||null,icon:spec.icon,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,palette:builtin?spec.palette:undefined,builtin,order:commandOrder++};
     cmd.whenTest=compileWhen(cmd.when);
     commands.set(cmd.id,cmd);return cmd;
   }
@@ -611,11 +611,9 @@ globalThis.AtriumKeymap = (() => {
     return out;
   }
   function node(chord,depth,path){return {chord,depth,path,kids:[],children:null,bindings:[],any:[],desc:[]};}
-  const available=cmd=>(!cmd.notebook||globalThis.AtriumLabs?.notebookEnabled()===true)&&globalThis.AtriumLabs?.allowsAction?.(cmd.action)!==false;
   function build(){
     const all=[],errors=[],byCommand=new Map(),byAction=new Map();
     for(const cmd of commands.values()){
-      if(!available(cmd))continue;
       const {source,list}=effective(cmd.id),out=[];byCommand.set(cmd.id,out);
       list.forEach((x,i)=>{
         let spec,bw;
@@ -850,7 +848,7 @@ globalThis.AtriumKeymap = (() => {
   function unregisterCommand(id){const c=commands.get(id);if(!c||c.builtin)return false;commands.delete(id);defaults.delete(id);changed(false);return true;}
   // Run a resolved binding: extension commands run themselves; editor commands go through
   // the editor's action switch.
-  function invoke(rec,run){const c=rec.command;if(!available(c))return;if(c.run)c.run(c.param);else run(c.action,c.param);}
+  function invoke(rec,run){const c=rec.command;if(c.run)c.run(c.param);else run(c.action,c.param);}
 
   // Load the shortcut recorder on first use.
   let openDialog=null;
@@ -864,7 +862,6 @@ globalThis.AtriumKeymap = (() => {
   }
 
   load();
-  globalThis.AtriumLabs?.onChange?.(()=>changed(false));
 
   // The native host reads the same command projection once its editor page is loaded.
   function documentFitRegistration(){
@@ -878,7 +875,7 @@ globalThis.AtriumKeymap = (() => {
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     eventKey,eventMask,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,
-    commands:()=>[...commands.values()].filter(available).sort(byCategory),command:id=>commands.get(id)||null,categories:()=>CATEGORIES.slice(),
+    commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,categories:()=>CATEGORIES.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,
     registerCommand,unregisterCommand,
     bindingsFor,setBindings,addBinding,replaceBinding,removeBinding,setWhen,resetCommand:id=>setBindings(id,null),

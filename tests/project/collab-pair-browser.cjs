@@ -41,7 +41,7 @@ function relay() {
     p.on("exit", c => reject(Error("relay exited " + c + ": " + out)));
   });
 }
-// prefs adds profile values, such as {"labs.notebook": true} for a suite that covers notebook features.
+// prefs adds profile values for a suite that covers optional features.
 // setup(page) runs before the page loads, for routes that must see the app's first WebSocket.
 async function editor(browser, port, name, relayUrl, {prefs = {}, setup} = {}) {
   const ctx = await browser.newContext({viewport: {width: 1280, height: 860}});
