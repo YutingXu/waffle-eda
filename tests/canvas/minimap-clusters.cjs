@@ -155,4 +155,91 @@ const richHeading = (id, x, y, w, h, style, text) => ({
   assert.ok(names.includes("U4 · 5 parts"), "designator summary fallback: " + JSON.stringify(names));
 }
 
-console.log("PASS minimap-clusters: multi-island clustering, GND/VCC isolation, trunk/graphic exclusion, explicit frames, naming priority, and 1-wire noise filtering.");
+// 6. Pass-1 physical wire connectivity across > 18 mm gap (including diagonal T-junction).
+{
+  const doc = A.sheet("schematic", "Physical Wire Gap > 18mm");
+  doc.sheet = {infinite: true};
+  // R1 right pin at (12, 10), R2 left pin at (62, 40) -> distance > 58 mm (> 18 mm spatial margin),
+  // connected physically by a diagonal wire (12, 10)->(62, 40) (length ~58 mm <= 120 mm) and a T-junction stub.
+  const r1 = part("pw1", "res", "R1", 10, 10);
+  const r2 = part("pw2", "res", "R2", 64, 40);
+  const diag = wire("wdiag", [12, 10], [62, 40]);
+  const r3 = part("pw3", "res", "R3", 39, 55); // left pin at (37, 55)
+  const tap = wire("wtap", [37, 55], [37, 25]); // T-junction lands on diag midpoint (37, 25)!
+  doc.items.push(r1, r2, diag, r3, tap);
+  const clusters = C.cluster(doc, defs);
+  assert.equal(clusters.length, 1, "parts >18mm apart bridged by physical wire & diagonal T-junction merge into 1 cluster");
+  assert.equal(clusters[0].count, 5);
+}
+
+// 7. imageMarkup normalized coords exclusion.
+{
+  const doc = A.sheet("schematic", "imageMarkup exclusion");
+  doc.sheet = {infinite: true};
+  const r1 = part("im_r1", "res", "R1", 10, 10);
+  const r2 = part("im_r2", "res", "R2", 24, 10);
+  const w1 = wire("im_w1", [12, 10], [22, 10]);
+  const markup = {id: "mk1", kind: "imageMarkup", owner: "img1", shape: "rect", points: [[0, 0], [1000000, 1000000]]};
+  doc.items.push(r1, r2, w1, markup);
+  const clusters = C.cluster(doc, defs);
+  assert.equal(clusters.length, 1);
+  assert.ok(clusters[0].bounds[2] < 100, "imageMarkup [0..1e6] coords must not inflate cluster bounds");
+  assert.ok(!clusters[0].itemIds.includes("mk1"), "imageMarkup is excluded from clusters");
+}
+
+// 8. sticky / callout / ink textframes are not treated as headings.
+{
+  const doc = A.sheet("schematic", "Markup notes not headings");
+  doc.sheet = {infinite: true};
+  const r1 = part("st_r1", "res", "R1", 10, 10);
+  const r2 = part("st_r2", "res", "R2", 24, 10);
+  const w1 = wire("st_w1", [12, 10], [22, 10]);
+  const sticky = {id: "st1", kind: "textframe", x: 10, y: 0, w: 20, h: 6, text: "TODO Sticky", sticky: {}};
+  const callout = {id: "ca1", kind: "textframe", x: 10, y: -8, w: 20, h: 6, text: "Review Callout", callout: {}};
+  const ink = {id: "in1", kind: "textframe", x: 10, y: -15, w: 20, h: 6, text: "Ink Label", ink: {}};
+  doc.items.push(r1, r2, w1, sticky, callout, ink);
+  const clusters = C.cluster(doc, defs);
+  assert.equal(clusters.length, 1);
+  assert.equal(clusters[0].name, "R1 · 2 parts", "sticky/callout/ink must not override cluster name");
+}
+
+// 9. Cross-cluster non-stealing heading ownership.
+{
+  const doc = A.sheet("schematic", "Exclusive headings");
+  doc.sheet = {infinite: true};
+  // Cluster A at y=0..10 owns "Shared-Area Heading" inside it (y=2..8).
+  // Cluster B sits 22 mm below (y=30..40) so the heading is within 25 mm above B's top edge,
+  // yet B must NOT steal A's heading and must fall back to its own name.
+  const a1 = part("ex_a1", "ic", "U1", 10, 5);
+  const a2 = part("ex_a2", "res", "R1", 22, 5);
+  const ha = richHeading("ex_ha", 5, 2, 30, 6, "h2", "Analog Front End");
+  const b1 = part("ex_b1", "ic", "U2", 10, 35);
+  const b2 = part("ex_b2", "res", "R2", 22, 35);
+  doc.items.push(a1, a2, ha, b1, b2);
+  const clusters = C.cluster(doc, defs);
+  assert.equal(clusters.length, 2);
+  assert.deepEqual(clusters.map(c => c.name), ["Analog Front End", "U2 · 2 parts"]);
+}
+
+// 10. localDecor array-order independence.
+{
+  const doc1 = A.sheet("schematic", "Order A");
+  doc1.sheet = {infinite: true};
+  const items = [
+    part("od_u1", "ic", "U1", 10, 10),
+    part("od_r1", "res", "R1", 22, 10),
+    {id: "od_g1", kind: "graphic", points: [[38, 8], [42, 12]]}, // within 18mm of cluster 1, >18mm from cluster 2
+    {id: "od_t1", kind: "textframe", x: 35, y: 12, w: 12, h: 6, text: "Note A", note: true},
+    part("od_u2", "ic", "U2", 80, 10),
+    part("od_r2", "res", "R2", 92, 10)
+  ];
+  doc1.items = items.slice();
+  const doc2 = A.sheet("schematic", "Order B");
+  doc2.sheet = {infinite: true};
+  doc2.items = items.slice().reverse();
+  const c1 = C.cluster(doc1, defs);
+  const c2 = C.cluster(doc2, defs);
+  assert.deepEqual(c2, c1, "cluster output must be invariant to doc.items array order");
+}
+
+console.log("PASS minimap-clusters: multi-island clustering, GND/VCC isolation, trunk/graphic/imageMarkup exclusion, explicit frames, naming priority, heading ownership, order independence, and 1-wire noise filtering.");

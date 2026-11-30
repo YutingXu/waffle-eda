@@ -15,7 +15,7 @@ globalThis.AtriumSchClusters = (() => {
   const HEADING_GAP = 25;
   const CONTACT_TOL = 0.00011;
 
-  const POWER_NET_RE = /^(?:[A-Z]?GND|EARTH|VSS|VCC|VDD[A-Z0-9_]*|[+-]\d+(?:[._V]\d+)?V?|\d+(?:[._]\d+)?V\d*|V(?:CC|DD|SS)[_-]?[0-9A-Z]*)$/i;
+  const POWER_NET_RE = /^(?:[ADPSCE]?GND(?:[_A-Z0-9]*)|GND(?:[_A-Z0-9]*)|ISO_GND|EARTH|CHASSIS|SHIELD|GROUND|VSS(?:[_A-Z0-9]*)|VEE(?:[_A-Z0-9]*)|[ADPI]?V(?:CC|DD)(?:[_A-Z0-9]*)|IOVDD(?:[_A-Z0-9]*)|V(?:BAT|BATT|BUS|SYS|MAIN|CORE|REF|PP|TT)(?:[_A-Z0-9]*)|PWR(?:[_A-Z0-9]*)|[+-]\d+(?:[._V]\d+)?V?|\d+(?:[._]\d+)?V\d*|P\d+V\d+)$/i;
   const PREFIX_RANK = new Map([["U", 0], ["IC", 0], ["J", 1], ["P", 1], ["CN", 1], ["Q", 2], ["M", 2], ["K", 2], ["T", 2], ["L", 2], ["D", 2], ["X", 2], ["Y", 2], ["R", 3], ["C", 3], ["FB", 3]]);
 
   function unionBox(a, b) {
@@ -29,9 +29,12 @@ globalThis.AtriumSchClusters = (() => {
   }
 
   function itemBox(item, defs) {
+    if (!item || item.kind === "imageMarkup") return null;
     const a = A(), s = OBJ();
-    if (!item) return null;
     if (s?.isFrame?.(item)) return normBox(s.frameBounds(item));
+    if (item.kind === "image" && item.asset && globalThis.AtriumNotebookImages?.bounds) {
+      return normBox(AtriumNotebookImages.bounds(item));
+    }
     if (item.kind === "textframe" || item.kind === "image" || item.kind === "sheetsymbol") {
       if (Number.isFinite(item.x) && Number.isFinite(item.y) && Number.isFinite(item.w) && Number.isFinite(item.h)) {
         return normBox([item.x, item.y, item.x + item.w, item.y + item.h]);
@@ -88,7 +91,8 @@ globalThis.AtriumSchClusters = (() => {
 
   function headingInfo(item) {
     if (!item || item.kind !== "textframe" || item.role === "frame") return null;
-    if (item.note === true || item.math === true || item.widget != null || item.calculation != null) return null;
+    if (item.note === true || item.math === true || item.widget != null || item.calculation != null ||
+        item.sticky != null || item.callout != null || item.ink != null) return null;
     if (item.richText?.blocks) {
       let best = null;
       for (const b of item.richText.blocks) {
@@ -115,7 +119,11 @@ globalThis.AtriumSchClusters = (() => {
   }
 
   function isPowerNetName(name) {
-    return !name || POWER_NET_RE.test(String(name).trim());
+    const clean = String(name || "").trim();
+    if (!clean) return true;
+    if (POWER_NET_RE.test(clean)) return true;
+    const role = globalThis.AtriumNetIntent?.classify?.(clean)?.role;
+    return role === "ground" || role === "rail";
   }
 
   function trimLabel(text, max = 48) {
@@ -123,20 +131,42 @@ globalThis.AtriumSchClusters = (() => {
     return clean.length > max ? clean.slice(0, max - 1) + "…" : clean;
   }
 
-  function nameCluster(members, bounds, headings, memberSet) {
-    const [cx0, cy0, cx1, cy1] = bounds;
-    let bestHeading = null;
-    for (const h of headings) {
-      const [hx0, hy0, hx1, hy1] = h.box;
-      const inside = memberSet.has(h.item) || (hx0 >= cx0 - 2 && hx1 <= cx1 + 2 && hy0 >= cy0 - 2 && hy1 <= cy1 + 2);
-      const above = !inside && hx1 >= cx0 - 12 && hx0 <= cx1 + 12 && hy1 >= cy0 - HEADING_GAP && hy1 <= cy0 + 4 && hy0 <= cy0 + 2;
-      if (!inside && !above) continue;
-      const gap = inside ? 0 : Math.max(0, cy0 - hy1);
-      const overlap = Math.max(0, Math.min(cx1, hx1) - Math.max(cx0, hx0));
-      const score = h.rank * 1000 + (inside ? 0 : 100 + gap) - overlap * 0.01;
-      if (!bestHeading || score < bestHeading.score) bestHeading = {text: h.text, score};
+  function assignHeadings(kept, headings) {
+    const owned = new Map();
+    for (let ci = 0; ci < kept.length; ci++) {
+      for (const h of headings) {
+        if (kept[ci].memberSet.has(h.item)) owned.set(h, ci);
+      }
     }
-    if (bestHeading) return trimLabel(bestHeading.text);
+    const candidates = [];
+    for (let ci = 0; ci < kept.length; ci++) {
+      const [cx0, cy0, cx1, cy1] = kept[ci].bounds;
+      for (const h of headings) {
+        const owner = owned.get(h);
+        if (owner !== undefined && owner !== ci) continue;
+        const [hx0, hy0, hx1, hy1] = h.box;
+        const inside = owner === ci || (hx0 >= cx0 - 2 && hx1 <= cx1 + 2 && hy0 >= cy0 - 2 && hy1 <= cy1 + 2);
+        const above = !inside && hx1 >= cx0 - 12 && hx0 <= cx1 + 12 && hy1 >= cy0 - HEADING_GAP && hy1 <= cy0 + 4 && hy0 <= cy0 + 2;
+        if (!inside && !above) continue;
+        const gap = inside ? 0 : Math.max(0, cy0 - hy1);
+        const overlap = Math.max(0, Math.min(cx1, hx1) - Math.max(cx0, hx0));
+        const score = (inside ? 0 : 10000) + h.rank * 1000 + gap - overlap * 0.01;
+        candidates.push({ci, h, score});
+      }
+    }
+    candidates.sort((a, b) => a.score - b.score || a.ci - b.ci);
+    const assigned = new Map();
+    const claimed = new Set();
+    for (const {ci, h} of candidates) {
+      if (assigned.has(ci) || claimed.has(h)) continue;
+      assigned.set(ci, h.text);
+      claimed.add(h);
+    }
+    return assigned;
+  }
+
+  function nameCluster(members, headingName) {
+    if (headingName) return trimLabel(headingName);
 
     for (const i of members) {
       if (i.kind === "sheetsymbol" && i.name?.trim()) return trimLabel(i.name);
@@ -204,6 +234,7 @@ globalThis.AtriumSchClusters = (() => {
     const headings = [];
 
     for (const item of unframed) {
+      if (item?.kind === "imageMarkup") continue;
       const b = itemBox(item, defs);
       if (!b) continue;
       boxes.set(item, b);
@@ -238,12 +269,6 @@ globalThis.AtriumSchClusters = (() => {
     // Pass 1: physical wire/pin geometric contact (never across global net names).
     const pointMap = new Map();
     const coords = [];
-    const rows = new Map(), cols = new Map();
-    const addAxis = (map, key, val) => {
-      let arr = map.get(key);
-      if (!arr) map.set(key, arr = []);
-      arr.push(val);
-    };
     const wireSegs = [];
 
     for (let idx = 0; idx < n; idx++) {
@@ -255,26 +280,36 @@ globalThis.AtriumSchClusters = (() => {
         if (pointMap.has(pk)) unite(idx, pointMap.get(pk));
         else {
           pointMap.set(pk, idx);
-          const rec = [idx, p];
-          coords.push(rec);
-          addAxis(rows, Math.round(p[1] * 10000), rec);
-          addAxis(cols, Math.round(p[0] * 10000), rec);
+          coords.push([idx, p]);
         }
       }
       if ((item.kind === "wire" || item.kind === "bus") && item.points?.length > 1) {
-        wireSegs.push([idx, item.points]);
+        for (let k = 1; k < item.points.length; k++) {
+          const p0 = item.points[k - 1], p1 = item.points[k];
+          if (!p0 || !p1 || !Number.isFinite(p0[0]) || !Number.isFinite(p0[1]) || !Number.isFinite(p1[0]) || !Number.isFinite(p1[1])) continue;
+          wireSegs.push({
+            idx,
+            p0,
+            p1,
+            box: [Math.min(p0[0], p1[0]) - CONTACT_TOL, Math.min(p0[1], p1[1]) - CONTACT_TOL, Math.max(p0[0], p1[0]) + CONTACT_TOL, Math.max(p0[1], p1[1]) + CONTACT_TOL]
+          });
+        }
       }
     }
 
-    if (a?.nearSegment) {
-      for (const [idx, pts] of wireSegs) {
-        for (let k = 1; k < pts.length; k++) {
-          const p0 = pts[k - 1], p1 = pts[k];
-          const candidates = p0[1] === p1[1] ? rows.get(Math.round(p0[1] * 10000))
-            : p0[0] === p1[0] ? cols.get(Math.round(p0[0] * 10000))
-            : coords;
-          for (const [j, pt] of candidates || []) {
-            if (j !== idx && a.nearSegment(pt, p0, p1) < CONTACT_TOL) unite(idx, j);
+    if (a?.nearSegment && wireSegs.length && coords.length) {
+      if (globalThis.AtriumSpatial?.create) {
+        const segIndex = AtriumSpatial.create(wireSegs, seg => seg.box, 8);
+        for (const [j, pt] of coords) {
+          const hits = segIndex.query([pt[0] - CONTACT_TOL, pt[1] - CONTACT_TOL, pt[0] + CONTACT_TOL, pt[1] + CONTACT_TOL]);
+          for (const seg of hits) {
+            if (seg.idx !== j && a.nearSegment(pt, seg.p0, seg.p1) < CONTACT_TOL) unite(seg.idx, j);
+          }
+        }
+      } else {
+        for (const seg of wireSegs) {
+          for (const [j, pt] of coords) {
+            if (j !== seg.idx && a.nearSegment(pt, seg.p0, seg.p1) < CONTACT_TOL) unite(seg.idx, j);
           }
         }
       }
@@ -330,15 +365,16 @@ globalThis.AtriumSchClusters = (() => {
       kept.push({members, memberSet: new Set(members), bounds});
     }
 
-    // Pass 4: attach local non-bridging annotations (headings, labels, small graphics) when adjacent to a single cluster.
+    // Pass 4: attach local non-bridging annotations against initial cluster bounds (order-independent).
+    const baseBounds = kept.map(c => c.bounds.slice());
     for (const decor of localDecor) {
       const dbBox = boxes.get(decor);
       let match = null, count = 0;
-      for (const c of kept) {
-        const cb = c.bounds;
+      for (let ci = 0; ci < kept.length; ci++) {
+        const cb = baseBounds[ci];
         if (dbBox[0] <= cb[2] + SPATIAL_MARGIN && dbBox[2] >= cb[0] - SPATIAL_MARGIN &&
             dbBox[1] <= cb[3] + SPATIAL_MARGIN && dbBox[3] >= cb[1] - SPATIAL_MARGIN) {
-          match = c;
+          match = kept[ci];
           if (++count > 1) break;
         }
       }
@@ -349,16 +385,19 @@ globalThis.AtriumSchClusters = (() => {
       }
     }
 
+    const assignedHeadings = assignHeadings(kept, headings);
     let autoSeq = 0;
-    for (const c of kept) {
-      const firstId = c.members.find(m => m.id)?.id || String(autoSeq++);
+    for (let ci = 0; ci < kept.length; ci++) {
+      const c = kept[ci];
+      const itemIds = c.members.map(m => m.id).filter(Boolean).sort();
+      const firstId = itemIds[0] || String(autoSeq++);
       sections.push({
         id: "auto:" + firstId,
         kind: "auto",
-        name: nameCluster(c.members, c.bounds, headings, c.memberSet),
+        name: nameCluster(c.members, assignedHeadings.get(ci)),
         bounds: c.bounds,
         count: c.members.length,
-        itemIds: c.members.map(m => m.id).filter(Boolean)
+        itemIds
       });
     }
 

@@ -1,6 +1,7 @@
 "use strict";
 // Browser integration test for auto-clustered minimap sections on an infinite schematic:
-// hover highlight + name/item count readout, one-click zoom-to-section, drag-pan > 4 px,
+// hover highlight + name/item count readout (no duplicate #waffle-tooltip),
+// one-click zoom-to-section, drag-pan > 4 px (clears/updates hover on release),
 // and immediate pan when clicking outside sections.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -50,8 +51,7 @@ function buildInfiniteFixture() {
   return A.validate(project);
 }
 
-async function run() {
-  const browser = await chromium.launch({channel: "chrome"});
+async function run(browser) {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
   const errors = [];
   page.on("pageerror", err => errors.push(err.message));
@@ -69,7 +69,6 @@ async function run() {
     });
     await page.waitForFunction(() => document.querySelector(".cam-minimap-view")?.getClientRects().length && AtriumMinimap.clusters().length === 2);
 
-    // Check cursor stays crosshair (never pointer) and verify section rects in page pixels.
     const info = await page.evaluate(() => {
       const over = document.querySelector(".cam-minimap-view");
       const r = over.getBoundingClientRect();
@@ -82,6 +81,7 @@ async function run() {
       });
       return {
         cursor: getComputedStyle(over).cursor,
+        tipClass: document.querySelector(".cam-minimap-tip").className,
         rect: {left: r.left, top: r.top, width: r.width, height: r.height},
         clusters,
         overBefore: over.toDataURL(),
@@ -90,6 +90,7 @@ async function run() {
     });
 
     assert.equal(info.cursor, "crosshair", "minimap view keeps crosshair cursor");
+    assert.ok(info.tipClass.includes("ui-overlay-label"), "minimap tip uses ui-overlay-label library face");
     assert.equal(info.clusters.length, 2);
     const rf = info.clusters.find(c => c.name === "RF Stage");
     const pf = info.clusters.find(c => c.name === "Power Frame");
@@ -97,17 +98,25 @@ async function run() {
     assert.equal(rf.kind, "auto");
     assert.equal(pf.kind, "frame");
 
-    // 1. Hover over RF Stage -> verify overlay canvas updates & tip displays name + item count.
+    // 1. Hover over RF Stage (> 500ms) -> overlay canvas updates, tip displays name + item count,
+    //    and no duplicate #waffle-tooltip spawns with the dynamic section name.
     await page.mouse.move(rf.pageX, rf.pageY);
     await page.waitForFunction(() => !document.querySelector(".cam-minimap-tip")?.hidden);
-    const hovered = await page.evaluate(() => ({
-      tip: document.querySelector(".cam-minimap-tip").textContent,
-      hoverId: document.querySelector(".cam-minimap-view").dataset.hoverCluster,
-      overAfter: document.querySelector(".cam-minimap-view").toDataURL()
-    }));
+    await page.waitForTimeout(600);
+    const hovered = await page.evaluate(() => {
+      const tip = document.querySelector(".cam-minimap-tip");
+      const waffleTip = document.getElementById("waffle-tooltip");
+      return {
+        tip: tip.textContent,
+        hoverId: document.querySelector(".cam-minimap-view").dataset.hoverCluster,
+        overAfter: document.querySelector(".cam-minimap-view").toDataURL(),
+        waffleTipShown: !!waffleTip && !waffleTip.hidden && (waffleTip.textContent || "").includes("RF Stage")
+      };
+    });
     assert.match(hovered.tip, /RF Stage · \d+ items?/);
     assert.equal(hovered.hoverId, rf.id);
     assert.notEqual(hovered.overAfter, info.overBefore, "hover highlight repaints over canvas");
+    assert.equal(hovered.waffleTipShown, false, "hovering does not trigger a duplicate #waffle-tooltip");
 
     // Leaving clears hover tip.
     await page.mouse.move(info.rect.left - 20, info.rect.top - 20);
@@ -125,7 +134,7 @@ async function run() {
     assert.ok(Math.abs(afterZoom.cy - rfCy) < 5, `camera cy (${afterZoom.cy}) should frame RF Stage (${rfCy})`);
     assert.ok(afterZoom.scale > info.camBefore.scale, "clicking a section zooms in to frame it");
 
-    // 3. Drag-pan (> 4 px movement) starting inside RF Stage moves camera to dragged world point.
+    // 3. Drag-pan (> 4 px movement) starting inside RF Stage moves camera and clears hover state on release outside.
     await page.mouse.move(rf.pageX, rf.pageY);
     await page.mouse.down();
     const dragTargetX = info.rect.left + info.rect.width * 0.5;
@@ -138,11 +147,15 @@ async function run() {
       const r = document.querySelector(".cam-minimap-view").getBoundingClientRect();
       return {
         cam: AtriumNavHost.view().camera(),
-        expected: m.from([r.width * 0.5, r.height * 0.5])
+        expected: m.from([r.width * 0.5, r.height * 0.5]),
+        tipHidden: document.querySelector(".cam-minimap-tip").hidden,
+        hoverId: document.querySelector(".cam-minimap-view").dataset.hoverCluster || null
       };
     });
     assert.ok(Math.abs(afterDrag.cam.cx - afterDrag.expected[0]) < 3, "drag-pan starting on a section moves camera to dragged center X");
     assert.ok(Math.abs(afterDrag.cam.cy - afterDrag.expected[1]) < 3, "drag-pan starting on a section moves camera to dragged center Y");
+    assert.equal(afterDrag.tipHidden, true, "hover tip clears after drag-pan ends outside cluster");
+    assert.equal(afterDrag.hoverId, null, "hover id clears after drag-pan ends outside cluster");
 
     // 4. Clicking outside any cluster pans immediately on pointerdown (without waiting for pointerup).
     const emptyX = info.rect.left + info.rect.width * 0.5;
@@ -163,11 +176,14 @@ async function run() {
     assert.deepEqual(errors, [], "no page errors");
     console.log("PASS browser-minimap-clusters: hover highlight & readout, one-click zoom-to-section, >4px drag-pan, outside immediate pan.");
   } finally {
-    await browser.close();
+    await page.close();
   }
 }
 
-run().catch(err => {
-  console.error(err);
-  process.exitCode = 1;
-});
+module.exports = run;
+if (require.main === module) {
+  (async () => {
+    const browser = await chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"});
+    try { await run(browser); } finally { await browser.close(); }
+  })().catch(err => { console.error(err); process.exitCode = 1; });
+}

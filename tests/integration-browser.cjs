@@ -876,6 +876,7 @@ async function main(){
     await require("./checks/browser-drc-messages.js")(browser);
     await require("./checks/browser-show-in-messages.js")(browser);
     await require("./canvas/browser-schematic-net-navigation.js")(browser);
+    await require("./canvas/browser-minimap-clusters.js")(browser);
     await require("./editor/browser-schematic-worker.cjs")(browser);
     await require("./canvas/browser-view3d-open.js")(browser,["navigation","open","folder"]);
     await require("./editor/browser-editing-input.js")(browser);

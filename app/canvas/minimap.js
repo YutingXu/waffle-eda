@@ -119,15 +119,12 @@ globalThis.AtriumMinimap = (() => {
     if (!hotCluster) {
       tip.hidden = true;
       tip.textContent = "";
-      if (box) box.title = "Minimap: click or drag to move the view";
       if (over) delete over.dataset.hoverCluster;
       return;
     }
-    const label = hotCluster.name + " · " + hotCluster.count + (hotCluster.count === 1 ? " item" : " items");
-    tip.textContent = label;
+    tip.textContent = hotCluster.name + " · " + hotCluster.count + (hotCluster.count === 1 ? " item" : " items");
     tip.hidden = false;
     if (over) over.dataset.hoverCluster = hotCluster.id;
-    if (box) box.title = label + " — click to zoom, drag to pan";
   }
   function fullPaint(d, pcb, hidden, dpr, fixed, outline, journal, Hs) {
     const raw = fixed || itemsBounds(d), m = transform(paddedBounds(raw)), entries = new Map();
@@ -301,6 +298,7 @@ globalThis.AtriumMinimap = (() => {
     const r = over.getBoundingClientRect();
     if (!r.width || !r.height) return null;
     const mx = (e.clientX - r.left) * (W / r.width), my = (e.clientY - r.top) * (H / r.height), hitPad = 2;
+    if (mx < 0 || mx > W || my < 0 || my > H) return null;
     let best = null, bestArea = Infinity;
     for (const cl of cache.clusters) {
       const [rx, ry, rw, rh] = clusterScreenRect(cl, cache.m);
@@ -327,7 +325,9 @@ globalThis.AtriumMinimap = (() => {
     if (!clusters?.length) return;
     ctx.save();
     ctx.font = "500 10px -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif";
+    ctx.textAlign = "left";
     ctx.textBaseline = "middle";
+    ctx.direction = "ltr";
     const items = clusters.map(cl => {
       const r = clusterScreenRect(cl, m);
       return {cl, r, area: r[2] * r[3], hot: hot?.id === cl.id};
@@ -418,7 +418,7 @@ globalThis.AtriumMinimap = (() => {
     if (!v || !c || !cl?.bounds || !cache || cache.doc !== Hs?.doc?.()) return;
     const cam = v.camera();
     const next = globalThis.AtriumNavCommon?.cameraFor
-      ? AtriumNavCommon.cameraFor(cl.bounds, c.clientWidth || 800, c.clientHeight || 600, cam, {margin: .18, maxFactor: 16})
+      ? AtriumNavCommon.cameraFor(cl.bounds, c.clientWidth || 800, c.clientHeight || 600, cam, {margin: .18, maxFactor: Infinity})
       : null;
     if (!next) return;
     const target = {...cam, ...next};
@@ -434,26 +434,27 @@ globalThis.AtriumMinimap = (() => {
     globalThis.AtriumCamera?.stopFly?.();
     v.restoreCamera({...v.camera(), cx: w[0], cy: w[1]}); Hs.redraw(); v.moving?.(); requestOverlay();
   }
+  function updateHover(e) {
+    const next = e && e.pointerType !== "touch" ? clusterAt(e) : null;
+    if ((next?.id || null) !== (hotCluster?.id || null)) {
+      hotCluster = next;
+      syncTip();
+      requestOverlay();
+    }
+  }
   function build() {
     box = AtriumNavCommon.el("aside", null, "cam-minimap"); box.setAttribute("aria-label", "Minimap"); box.title = "Minimap: click or drag to move the view";
     base = AtriumNavCommon.el("canvas", null, "cam-minimap-base"); over = AtriumNavCommon.el("canvas", null, "cam-minimap-view");
     for (const c of [base, over]) { c.style.width = W + "px"; c.style.height = H + "px"; }
-    tip = AtriumNavCommon.el("div", null, "cam-minimap-tip"); tip.hidden = true; tip.setAttribute("role", "status"); tip.setAttribute("aria-live", "polite");
+    tip = AtriumNavCommon.el("span", null, "ui-overlay-label cam-minimap-tip"); tip.hidden = true; tip.setAttribute("role", "status"); tip.setAttribute("aria-live", "polite");
     const close = AtriumNavCommon.el("button", "×", "cam-close ui-close vc-close cam-minimap-close"); close.dataset.fill = "overlay"; close.type = "button"; close.title = "Hide the minimap"; close.setAttribute("aria-label", "Hide the minimap");
     close.onclick = () => show(false);
     box.append(base, over, tip, close);
     over.addEventListener("pointermove", e => {
       if (dragging || e.pointerType === "touch") return;
-      const next = clusterAt(e);
-      if ((next?.id || null) !== (hotCluster?.id || null)) {
-        hotCluster = next;
-        syncTip();
-        requestOverlay();
-      }
+      updateHover(e);
     });
-    over.addEventListener("pointerleave", () => {
-      if (hotCluster) { hotCluster = null; syncTip(); requestOverlay(); }
-    });
+    over.addEventListener("pointerleave", () => updateHover(null));
     over.addEventListener("pointerdown", e => {
       if (e.button !== 0) return;
       e.preventDefault(); dragging = true;
@@ -471,12 +472,17 @@ globalThis.AtriumMinimap = (() => {
             if (ev?.type === "pointerup") {
               if (!moved) zoomToCluster(target);
               else globalThis.AtriumCamera?.settle?.();
-            }
+              updateHover(ev);
+            } else updateHover(null);
           }
         });
         return;
       }
-      globalThis.AtriumPointerDrag.follow(over, e, {move: jump, end: ev => { dragging = false; if (ev?.type === "pointerup") globalThis.AtriumCamera?.settle?.(); }});
+      globalThis.AtriumPointerDrag.follow(over, e, {move: jump, end: ev => {
+        dragging = false;
+        if (ev?.type === "pointerup") { globalThis.AtriumCamera?.settle?.(); updateHover(ev); }
+        else updateHover(null);
+      }});
       jump(e);
     });
     over.addEventListener("wheel", e => { e.preventDefault(); const Hs = host(), v = Hs?.view?.(); if (!v) return; v.zoom(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * .008)); Hs.redraw(); v.moving?.(); }, {passive: false});
