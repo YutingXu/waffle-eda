@@ -18,7 +18,6 @@ async function holdPalette(page) {
 }
 
 async function loadDemo(page, theme) {
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   await page.goto(app, {waitUntil:"domcontentloaded"});
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.locator('#document-tabs [data-kind="schematic"]').click();

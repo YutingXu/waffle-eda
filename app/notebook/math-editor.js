@@ -52,8 +52,6 @@ globalThis.AtriumMathEditor = (() => {
     container.replaceChildren(document.importNode(parsed, true));
   }
   function open(request) {
-    const labsSignal = globalThis.AtriumLabs?.notebookSignal();
-    if (labsSignal?.aborted) return;
     const context = request?.context || {},
       host = context.host,
       original = host?.doc?.(),
@@ -77,7 +75,7 @@ globalThis.AtriumMathEditor = (() => {
       initialSize = existing?.size,
       size = existing?.size ?? M.DEFAULT_SIZE;
     const stale = () =>
-      labsSignal?.aborted || host.project() !== project ||
+      host.project() !== project ||
       host.doc() !== original ||
       !project.documents.includes(original) ||
       (!!existing &&

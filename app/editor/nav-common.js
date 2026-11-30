@@ -84,22 +84,6 @@ globalThis.AtriumNavCommon = (() => {
     const occ = globalThis.AtriumConnectionPreview?.location()?.occurrence;
     return host?.instanceId?.() || (occ?.docId === docId ? occ?.instanceId : undefined);
   }
-  const notebookEnabled = () => globalThis.AtriumLabs?.notebookEnabled() === true;
-  let paletteTemplate;
-  globalThis.AtriumLabs?.onChange?.(() => {
-    const old = hasDOM() && document.getElementById("palette");
-    if (!old || !paletteTemplate) return;
-    const trigger = old.paletteRequest?.previous;
-    globalThis.AtriumPalette?.resetMode?.();
-    old.paletteRequest = null;
-    if (old.open) old.close();
-    if (old.fitPaletteViewport) {
-      globalThis.visualViewport?.removeEventListener("resize",old.fitPaletteViewport);
-      globalThis.visualViewport?.removeEventListener("scroll",old.fitPaletteViewport);
-    }
-    old.replaceWith(paletteTemplate.cloneNode(true));
-    if (trigger?.isConnected && document.activeElement === document.body) trigger.focus({preventScroll:true});
-  });
   function syncPaletteScopes(d) {
     const scope = d.hasAttribute("data-palette-commands") ? "commands" : d.dataset.paletteScope || (d.dataset.mode === "insert" ? "insert" : "");
     for (const tab of d.querySelectorAll(".nav-palette-scopes [data-palette-filter]")) {
@@ -108,23 +92,20 @@ globalThis.AtriumNavCommon = (() => {
   }
   // Capture placement before the dialog takes focus.
   function openPalette(entrance = "", continuation = null, at = {}) {
-    const enhanced = notebookEnabled();
     const insert = entrance === "insert" || entrance === "/";
-    if (!enhanced && (insert || at.entryKey)) return null;
     const d = document.getElementById("palette"), input = d.querySelector("[role=combobox]");
-    paletteTemplate ??= d.cloneNode(true);
     const h = globalThis.AtriumNavHost, previous = d.open ? d.paletteRequest?.previous : at.trigger || document.activeElement;
     const target = at.target || at.canvas || previous;
     const surface = target?.closest?.("dialog")?.paletteSurface || null;
     const point = at.point || at.world || surface?.point?.() || h?.palettePoint?.() || h?.pointer?.();
     const docId = at.docId || h?.currentId?.(), instanceId = at.instanceId || paletteInstance(h,docId);
-    const request = {enhanced, entrance, continuation, previous, surface, target, entryKey:at.entryKey, source:at.source, docId, instanceId, point:point && [...point], pointerType:at.pointerType || "keyboard", selection:h?.selection?.() || [], tool:h?.tool?.()};
+    const request = {enhanced:true, entrance, continuation, previous, surface, target, entryKey:at.entryKey, source:at.source, docId, instanceId, point:point && [...point], pointerType:at.pointerType || "keyboard", selection:h?.selection?.() || [], tool:h?.tool?.()};
     d.paletteRequest = request;
     const entryMode = insert ? "insert" : entrance === ">" || entrance === "command" ? "command" : "search";
     d.dataset.mode = entryMode;
     d.toggleAttribute("data-palette-commands",entryMode === "command");
-    const scopes = new Set(["find", "files", "library", "insert"]);
-    const scoped = scopes.has(entrance) ? entrance : insert ? "insert" : "";
+    const scopes = new Set(["find", "files", "library"]);
+    const scoped = scopes.has(entrance) ? entrance : "";
     if (scoped) d.dataset.paletteScope = scoped; else delete d.dataset.paletteScope;
     syncPaletteScopes(d);
     const v = globalThis.visualViewport;
@@ -149,38 +130,36 @@ globalThis.AtriumNavCommon = (() => {
     const P = globalThis.AtriumPalette;
     if (P) begin(P);
     else {
-      const earlyScope = entryMode === "command" || scoped ? new AbortController() : null;
-      if (earlyScope) {
-        const clear = event => {
-          if (!d.open || d.paletteRequest !== request || !d.hasAttribute("data-palette-commands") && !d.dataset.paletteScope) return;
-          if (event.type === "keydown" && (event.key !== "Backspace" || event.isComposing || input.value)) return;
-          event.preventDefault();
-          d.removeAttribute("data-palette-commands"); delete d.dataset.paletteScope; d.dataset.mode = "search"; request.continuation = null;
-          syncPaletteScopes(d);
-          input.focus({preventScroll:true});
-        };
-        const options = {signal:earlyScope.signal};
-        input.addEventListener("keydown", event => {
-          if (d.open && d.paletteRequest === request && request.continuation?.(event, rec => {
-            d.close();
-            globalThis.AtriumKeymap.invoke(rec, (a, p) => h?.executeKey?.(a, p));
-          })) event.stopPropagation();
-          else clear(event);
-        }, options);
-        d.querySelector(".nav-palette-scopes")?.addEventListener("click", event => {
-          const tab = event.target.closest?.("[data-palette-filter]");
-          if (!tab || !d.open || d.paletteRequest !== request) return;
-          const next = tab.dataset.paletteFilter;
-          d.toggleAttribute("data-palette-commands", next === "commands");
-          if (next && next !== "commands") d.dataset.paletteScope = next; else delete d.dataset.paletteScope;
-          d.dataset.mode = next === "commands" ? "command" : next === "insert" ? "insert" : "search";
-          request.continuation = null; syncPaletteScopes(d); input.focus({preventScroll:true});
-        }, options);
-      }
+      const earlyScope = new AbortController();
+      const clear = event => {
+        if (!d.open || d.paletteRequest !== request || !d.hasAttribute("data-palette-commands") && !d.dataset.paletteScope && d.dataset.mode !== "insert") return;
+        if (event.type === "keydown" && (event.key !== "Backspace" || event.isComposing || input.value)) return;
+        event.preventDefault();
+        d.removeAttribute("data-palette-commands"); delete d.dataset.paletteScope; d.dataset.mode = "search"; request.continuation = null;
+        syncPaletteScopes(d);
+        input.focus({preventScroll:true});
+      };
+      const options = {signal:earlyScope.signal};
+      input.addEventListener("keydown", event => {
+        if (d.open && d.paletteRequest === request && request.continuation?.(event, rec => {
+          d.close();
+          globalThis.AtriumKeymap.invoke(rec, (a, p) => h?.executeKey?.(a, p));
+        })) event.stopPropagation();
+        else clear(event);
+      }, options);
+      d.querySelector(".nav-palette-scopes")?.addEventListener("click", event => {
+        const tab = event.target.closest?.("[data-palette-filter]");
+        if (!tab || !d.open || d.paletteRequest !== request) return;
+        const next = tab.dataset.paletteFilter;
+        d.toggleAttribute("data-palette-commands", next === "commands");
+        if (next && next !== "commands") d.dataset.paletteScope = next; else delete d.dataset.paletteScope;
+        d.dataset.mode = next === "commands" ? "command" : next === "insert" ? "insert" : "search";
+        request.continuation = null; syncPaletteScopes(d); input.focus({preventScroll:true});
+      }, options);
       globalThis.AtriumLazy.need("AtriumPalette").then(P => {
-        earlyScope?.abort(); begin(P);
+        earlyScope.abort(); begin(P);
       }, error => {
-        earlyScope?.abort();
+        earlyScope.abort();
         if (d.open && d.paletteRequest === request) {d.close(); h?.info?.(error.message);}
       });
     }
@@ -189,20 +168,20 @@ globalThis.AtriumNavCommon = (() => {
   function openPaletteAction(action, continuation, at) {
     const entrance = globalThis.AtriumKeymap?.command?.(action)?.palette;
     if (entrance === undefined) return false;
-    if (globalThis.AtriumLabs?.allowsAction(action) !== false) openPalette(entrance,continuation,at);
+    openPalette(entrance,continuation,at);
     return true;
   }
   if (hasDOM()) {
     document.addEventListener("click", e => {
       const button = e.target.closest?.(".palette-insert-launch");
-      if (!button || !notebookEnabled()) return;
+      if (!button) return;
       const h = globalThis.AtriumNavHost, surface = button.closest("dialog")?.paletteSurface;
       const canvas = surface?.canvas || h?.canvas?.(), rect = canvas?.getBoundingClientRect();
       const point = e.detail && rect ? surface ? surface.toWorld(e.clientX,e.clientY) : h.view().screenToWorld([e.clientX-rect.left,e.clientY-rect.top]) : null;
       openPaletteAction("insert-palette",null,{target:button,trigger:button,point,pointerType:e.pointerType || (e.detail ? "mouse" : "keyboard"),source:"button"});
     });
     document.addEventListener("waffle-insert-request", e => {
-      if (e.defaultPrevented || !notebookEnabled()) return;
+      if (e.defaultPrevented) return;
       e.preventDefault(); openPaletteAction("insert-palette", null, {...e.detail, target:e.target});
     });
   }

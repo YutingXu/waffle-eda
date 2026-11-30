@@ -25,10 +25,10 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+P` | Print… | Always | macOS: Print stays standard. Quick open moves to ⇧⌘O. |
 | `Mod+W` | Close document tab | Always | Tabbed Mac apps (Safari, Xcode): ⌘W closes the tab, in every context (a placement is cancelled first), so it never reaches the window's Close and quits. |
 | `Mod+Shift+T` | Reopen closed document tab | Always | Safari and browsers: reopen the closed tab. |
-| `Mod+K` | Show all commands (command palette) | Always | Linear, Raycast, Figma, Slack: ⌘K is the command palette. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
-| `Mod+Shift+P` | Show all commands (command palette) | Always | VS Code alias for the palette. |
-| `F1` | Show all commands (command palette) | Always | Open the command palette. |
-| `/` | Search everything… | Always | Search everything (commands, objects, documents). |
+| `Mod+K` | Show all commands (Quick Search) | Always | Linear, Raycast, Figma, Slack: ⌘K is Quick Search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style). (Lead of the ⌘K chords.) |
+| `Mod+Shift+P` | Show all commands (Quick Search) | Always | VS Code alias for Quick Search. |
+| `F1` | Show all commands (Quick Search) | Always | Open Quick Search. |
+| `/` | Quick Search… | Always | Search everything (commands, objects, documents). |
 | `Mod+Shift+O` | Quick open (documents and recent files)… | Always | Xcode: Open Quickly. |
 | `Mod+Z` | Undo | Always | macOS: Undo. |
 | `Mod+Shift+Z` | Redo | Always | macOS: Redo. |

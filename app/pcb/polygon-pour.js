@@ -7150,7 +7150,7 @@ globalThis.AtriumPolygonPour=(()=>{
           if(d.hint)why.append(el("small",{text:d.hint}));
           why.append(el("small",{class:"pp-source",text:{auto:"Auto",rule:"Rule",polygon:"Polygon",override:"Override"}[d.source]}));
           const tr=el("tr",{},el("td",{class:"pp-pad",text:d.label}),el("td",{text:{th:"TH pad",smd:"SMD pad",via:"Via"}[d.kind]}),why,
-            el("td",{class:"pp-num",text:d.style==="relief"?d.entries+" × "+fmt(d.spokeWidth)+" "+unit:"—"}),el("td",{},sel));
+            el("td",{class:"pp-num",text:d.style==="relief"?d.entries+" × "+fmt(d.spokeWidth)+" "+unit:"—"}),el("td",{},el("label",{class:"ui-field-row"},sel)));
           if(d.source==="override")tr.dataset.override="";
           tbody.append(tr);
         }

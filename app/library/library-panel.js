@@ -199,7 +199,7 @@ globalThis.AtriumLibrary = (() => {
   // Infer a pin's orientation and length from its drawn line when the model lacks them.
   function pinGeometry(p, shapes) {
     if (p.orientation && DIRS[p.orientation]) return {dir: DIRS[p.orientation], length: p.length ?? 2 * GRID};
-    const line = (shapes || []).find(s => s.kind === "path" && s.points?.length === 2 && A.same(s.points[0], [p.x, p.y]));
+    const line = (shapes || []).find(s => s.kind === "path" && s.points?.length === 2 && A.same(s.points[0], [p.x, p.y]) && (p.alt == null || s.alt == null || !!s.alt === !!p.alt));
     if (line) {
       const [t, b] = line.points, dx = t[0] - b[0], dy = t[1] - b[1], l = Math.hypot(dx, dy) || 1;
       return {dir: Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx) || 1, 0] : [0, Math.sign(dy) || 1], length: r6(l), line};
@@ -215,7 +215,7 @@ globalThis.AtriumLibrary = (() => {
     for (const p of model.pins) {
       const {dir, length} = pinGeometry(p, model.shapes);
       const tip = [r6(p.x), r6(p.y)], base = [r6(p.x - dir[0] * length), r6(p.y - dir[1] * length)];
-      const tag = p.part > 0 ? {part: p.part} : {};
+      const tag = {...(p.part > 0 ? {part: p.part} : {}), ...(p.alt != null ? {alt: !!p.alt} : {})};
       // p.extra: fields a newer Waffle stored on the pin (symbolModel), kept as they are.
       const pin = {...(p.extra && typeof p.extra === "object" ? p.extra : {}), number: String(p.number), name: String(p.name ?? ""), x: tip[0], y: tip[1], electrical: p.electrical ?? 4, length: r6(length), orientation: orientationOf(dir), ...tag};
       for (const k of ["id", "nativeId", "nativeIdOwner"]) if (p[k] != null) pin[k] = p[k];
@@ -223,7 +223,7 @@ globalThis.AtriumLibrary = (() => {
       pins.push(pin);
       if (p.hidden) continue;
       art.push(...A.pinArt(p, dir, length, tag));
-      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0});
+      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0, ...(p.alt != null ? {alt: !!p.alt} : {})});
     }
     const symbol = {...(model.extra && typeof model.extra === "object" ? model.extra : {}), pins, shapes: [...body, ...art]};
     if (parts > 1) symbol.parts = parts;
@@ -232,14 +232,14 @@ globalThis.AtriumLibrary = (() => {
     // Several gates: pin text becomes gate-tagged text shapes so each gate shows its own.
     for (const t of text) {
       const vertical = Math.abs(t.direction[1]) > .5, sign = vertical ? -Math.sign(t.direction[1]) : Math.sign(t.direction[0]);
-      const tag = t.part > 0 ? {part: t.part} : {};
+      const tag = {...(t.part > 0 ? {part: t.part} : {}), ...(t.alt != null ? {alt: !!t.alt} : {})};
       if (t.name) symbol.shapes.push({kind: "text", text: t.name, x: r6(t.start[0] - t.direction[0] * .6), y: r6(t.start[1] - t.direction[1] * .6 + (vertical ? 0 : .7)), size: 2.032, align: sign > 0 ? "right" : "left", angle: vertical ? -90 : 0, pinArt: true, ...tag});
       if (t.number) symbol.shapes.push({kind: "text", text: t.number, x: r6((t.start[0] + t.end[0]) / 2 - (vertical ? .25 : 0)), y: r6((t.start[1] + t.end[1]) / 2 - (vertical ? 0 : .25)), size: 1.8, align: "center", angle: vertical ? -90 : 0, pinArt: true, ...tag});
     }
     return {symbol, schDrawing: null};
   }
   // Editor model from a stored symbol (any source: native, imported, catalogue).
-  const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
+  const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "alt", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
   function symbolModel(symbol) {
     const shapes = symbol?.shapes || [];
     const pinLines = new Set();
@@ -467,13 +467,13 @@ globalThis.AtriumLibrary = (() => {
       for (const p of sym.pins || []) {
         if (Number.isInteger(p.electrical) && p.electrical > 7 && p.electrical < 64) warnings.push("Pin " + p.number + " has an electrical type from a newer version of Waffle; it is kept and ERC does not check it here.");
         else if (p.electrical != null && !(Number.isInteger(p.electrical) && p.electrical >= 0 && p.electrical <= 7)) errors.push("Pin " + p.number + " has an unknown electrical type.");
-        const k = String(p.number) + "|" + (p.part || 0);
-        if (seen.has(k)) errors.push("Pin number " + p.number + " appears twice" + (p.part ? " in gate " + p.part : "") + ".");
-        seen.set(k, p);
+        const k = String(p.number) + "|" + (p.part || 0), views = p.alt === true ? ["a"] : p.alt === false ? ["n"] : ["n", "a"];
+        if (views.some(v => seen.has(k + "|" + v))) errors.push("Pin number " + p.number + " appears twice" + (p.part ? " in gate " + p.part : "") + ".");
+        for (const v of views) seen.set(k + "|" + v, p);
       }
       const tips = new Map();
       for (const p of sym.pins || []) {
-        const k = A.pointKey([p.x, p.y]) + "|" + (p.part || 0);
+        const k = A.pointKey([p.x, p.y]) + "|" + (p.part || 0) + "|" + (p.alt == null ? "" : p.alt ? "a" : "n");
         if (tips.has(k) && !p.hidden && !tips.get(k).hidden) warnings.push("Pins " + tips.get(k).number + " and " + p.number + " share a connection point.");
         tips.set(k, p);
       }
@@ -482,7 +482,7 @@ globalThis.AtriumLibrary = (() => {
     if (fp) for (const x of checkFootprint(fp, o)) if (x.level === "error") errors.push(x.message); else if (x.level === "warning" && o.footprintWarnings !== false) warnings.push(x.message);
     if (sym && fp) {
       const pads = new Set((fp.pads || []).map(p => String(p.number))), pins = new Set((sym.pins || []).map(p => String(p.number)));
-      const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(pins, pads);
+      const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(pins, pads, def.pinMap);
       if (noPad.length) warnings.push("Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
       if (noPin.length) warnings.push("Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
     }
@@ -975,7 +975,7 @@ globalThis.AtriumLibrary = (() => {
     const sa = a?.symbol, sb = b?.symbol;
     if (!!sa !== !!sb) out.push(sb ? "symbol added" : "symbol removed");
     else if (sa) {
-      const ma = new Map((sa.pins || []).map(p => [String(p.number) + "|" + (p.part || 0), p])), mb = new Map((sb.pins || []).map(p => [String(p.number) + "|" + (p.part || 0), p]));
+      const ma = new Map((sa.pins || []).map(p => [String(p.number) + "|" + (p.part || 0) + "|" + (p.alt == null ? "" : p.alt ? "a" : "n"), p])), mb = new Map((sb.pins || []).map(p => [String(p.number) + "|" + (p.part || 0) + "|" + (p.alt == null ? "" : p.alt ? "a" : "n"), p]));
       for (const [k, p] of mb) {
         const q = ma.get(k), label = "pin " + p.number + (p.part ? " (gate " + gateLetter(p.part) + ")" : "");
         if (!q) { out.push(label + " added (" + (p.name || "") + ")"); continue; }
@@ -1003,6 +1003,7 @@ globalThis.AtriumLibrary = (() => {
     }
     const m3 = modelChange(a, b);
     if (m3) out.push("3D model " + m3);
+    if (stable(a?.pinMap || null) !== stable(b?.pinMap || null)) out.push("pin map changed");
     for (const f of sourceChanges(a, b)) out.push(f.key + " " + fmt(f.before) + " → " + fmt(f.after));
     return out;
   }
@@ -1365,7 +1366,7 @@ globalThis.AtriumLibrary = (() => {
         ...Object.fromEntries(Object.entries(actions).filter(([name]) => !["commands", "pins", "select"].includes(name)))
       };
       dialog.addEventListener("keydown", e => {
-        if (e.isComposing || e.repeat || e.defaultPrevented || !globalThis.AtriumLabs?.notebookEnabled()) return;
+        if (e.isComposing || e.repeat || e.defaultPrevented) return;
         const field = e.target.isContentEditable || e.target.closest?.("input, textarea, select, [role=textbox]");
         const slash = !field && e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
         if (!slash && e.key !== "F1" && !(e.key.toLowerCase() === "p" && e.shiftKey && (e.metaKey || e.ctrlKey))) {

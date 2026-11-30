@@ -162,6 +162,21 @@ globalThis.AtriumCollabPresence = (() => {
         (p.app && p.app !== appVersion() ? " · Waffle " + p.app : "")
     })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
+  function people() {
+    const out = [], seen = new Set();
+    const add = (name, detail = "") => {
+      const clean = String(name || "").replace(/\s+/g, " ").trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({name: clean, detail});
+    };
+    for (const p of Live.peers()) add(p.name, p.act || (p.doc ? "Live session" : "Collaborator"));
+    for (const p of L()?.manager()?.people() || []) add(p.name, p.editing?.length ? "Editing" : p.viewing?.length ? "Viewing" : "Collaborator");
+    add(pref(PREF_NAME, ""), "You");
+    return out;
+  }
   function initials(name) {
     const words = name.trim().split(/\s+/u);
     return initial(words[0]) + (words.length > 1 ? initial(words[words.length - 1]) : "");
@@ -588,7 +603,7 @@ globalThis.AtriumCollabPresence = (() => {
       setSessionNotice(null);
       try {
         // A peer can introduce a full table even while this project has no widgets.
-        const widgets = G.AtriumLabs?.notebookEnabled() !== false ? ["AtriumWidgetCatalogue", "AtriumTableData", "AtriumNotebook"] : [];
+        const widgets = ["AtriumWidgetCatalogue", "AtriumTableData", "AtriumNotebook"];
         await G.AtriumLazy?.need?.(["AtriumCollabCRDT", "AtriumCollabTransport", "AtriumCollabCursors", "AtriumCollabObjectMotion", "AtriumUndoStore", ...widgets, ...(url === "pair" ? ["AtriumCollabPair"] : [])]);
         if (S !== session) return;
         session.cursors = G.AtriumCollabCursors.create(host, peers, COLOURS);
@@ -1307,18 +1322,6 @@ globalThis.AtriumCollabPresence = (() => {
         return true;
       }
       commitNow();
-      if(G.AtriumLabs?.notebookEnabled()===false && S.r.historyTouches(redo,(item,key,after,before)=>{
-        if(!item){
-          if(key!=="rules")return false;
-          const clauses=book=>JSON.stringify(book?.list?.filter(r=>r.origin?.kind==="calculation") || []);
-          return clauses(after)!==clauses(before);
-        }
-        if(item.kind==="schematic")return key==="notesLayer" || (key==null && item.notesLayer!=null);
-        const kind=G.Atrium.notebookItemKind;
-        return !!(kind(item) || key && (kind({...item,[key]:before}) || kind({...item,[key]:after})));
-      })){
-        host.info?.("Notebook items are read-only while notebook features are off.");return true;
-      }
       const b = redo ? S.r.redo() : S.r.undo();
       if (!b) { say(redo ? "Nothing of yours to redo" : "Nothing of yours to undo"); return true; }
       patchHost(S, S.r.touches(b));
@@ -2140,5 +2143,5 @@ globalThis.AtriumCollabPresence = (() => {
     start: (url, key, o) => Live.begin("start", url, key, o), join: async (a, b, c) => Live.begin("join", ...await joinArgs(a, b, c)),
     leave: () => Live.leave(), peers: () => Live.peers(), follow: id => Live.follow(id), session: () => Live.session(), dialog: o => Live.dialog(o), joinFromLink: h => Live.joinFromLink(h),
     recognise: t => Live.recognise(t), testConnection: url => Live.testRelay(url)});
-  return Object.freeze({paintBadges, paintBar, statusDialog, live: G.AtriumCollabLive});
+  return Object.freeze({paintBadges, paintBar, statusDialog, people, live: G.AtriumCollabLive});
 })();

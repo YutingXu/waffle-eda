@@ -1,7 +1,7 @@
-.palette-personal-groups {display:grid;gap:var(--prf-section-gap,var(--s-24))}
+.palette-personal-groups {display:grid;grid-template-columns:minmax(0,1fr)}
 .palette-personal-groups .prf-group {min-width:0}
 .palette-personal-controls {display:flex;flex-wrap:wrap;gap:var(--s-8);margin-block-start:var(--s-8)}
-.palette-personal-link-form {display:grid}
+.palette-personal-link-form {display:grid;grid-template-columns:minmax(0,1fr)}
 .palette-personal-link-form > .prf-button {margin-block-start:var(--s-8)}
 .palette-personal-list {margin-block-start:var(--s-8)}
 .palette-personal-list:empty {display:none}

@@ -21,7 +21,6 @@ function localPDF() {
 
 async function check(browser, origin) {
   const page = await browser.newPage({viewport:{width:1300,height:880},hasTouch:true});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   page.setDefaultTimeout(7000);
   const errors = []; page.on("pageerror",error => errors.push(error.message));
   const palette = page.locator("#palette[open]"), input = palette.getByRole("combobox");

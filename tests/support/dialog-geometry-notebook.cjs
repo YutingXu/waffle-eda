@@ -17,9 +17,7 @@ async function openNotebook(page) {
   ]));
   await page.evaluate(async ({manifest, sheet, members}) => {
     const host = AtriumNavHost;
-    const [browser, prefs] = await AtriumLazy.need(["AtriumBrowserProject", "AtriumPrefs"]);
-    prefs.set("labs.notebook", true);
-    if (!AtriumLabs.notebookEnabled()) throw Error("The notebook fixture requires the Labs preference.");
+    const [browser] = await AtriumLazy.need(["AtriumBrowserProject"]);
     const files = new Map(members.map(([name, data]) => [name, Uint8Array.from(atob(data), char => char.charCodeAt(0))]));
     const folder = browser.create(manifest, files, {temporary:false});
     if (!await host.openFiles([{name:manifest, folderProject:folder}])) throw Error("The saved notebook did not open.");

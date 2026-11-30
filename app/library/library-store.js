@@ -175,14 +175,20 @@ globalThis.AtriumLibraryStore = (() => {
       else if (typeof m3.stepText !== "string" && !m3.sha256 && !m3.file) add("warning", "no-3d", "The 3D model has no data.");
     }
     if (sym && fp) {
-      const pins = pinNumbers(def), pads = padNumbers(def), {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(pins, pads);
-      if (pins.length !== pads.length) add("warning", "count", pins.length + " pins but " + pads.length + " pads.");
+      const pins = pinNumbers(def), pads = padNumbers(def), {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(pins, pads, def.pinMap);
+      const A = globalThis.Atrium;
+      const expected = def.pinMap ? new Set(pins.flatMap(n => A?.padsForPin ? A.padsForPin(def, n) : Object.hasOwn(def.pinMap, n) ? (def.pinMap[n] || []) : [n])).size : pins.length;
+      if (expected !== pads.length && (!def.pinMap || noPad.length || noPin.length)) add("warning", "count", pins.length + " pins but " + pads.length + " pads.");
       if (noPad.length) add("error", "unmapped-pin", "Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
       if (noPin.length) add(noPin.every(n => /^(EP|PAD|TAB|MH|MP|M\d*|0)$/i.test(n)) ? "warning" : "error", "unmapped-pad", "Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
     }
     if (sym) {
       const seen = new Set();
-      for (const p of sym.pins || []) { const k = String(p.number) + "|" + (p.part || 0); if (seen.has(k)) { add("error", "duplicate-pin", "Pin number " + p.number + " appears twice" + (p.part ? " in gate " + p.part : "") + "."); break; } seen.add(k); }
+      for (const p of sym.pins || []) {
+        const k = String(p.number) + "|" + (p.part || 0), views = p.alt === true ? ["a"] : p.alt === false ? ["n"] : ["n", "a"];
+        if (views.some(v => seen.has(k + "|" + v))) { add("error", "duplicate-pin", "Pin number " + p.number + " appears twice" + (p.part ? " in gate " + p.part : "") + "."); break; }
+        for (const v of views) seen.add(k + "|" + v);
+      }
     }
     const L = globalThis.AtriumLibrary;
     if (fp && L?.checkFootprint) for (const x of L.checkFootprint(fp)) if (x.level === "error") add("error", "footprint-" + x.code, x.message);

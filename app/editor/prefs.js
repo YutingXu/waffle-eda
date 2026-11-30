@@ -37,7 +37,7 @@ globalThis.AtriumPrefs = (() => {
     "routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
     "routing.cornerStyle": "last", "routing.neckDown": true, "routing.jitterTolerance": 100,
     "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
-    "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false, "labs.notebook": false
+    "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
   });
   // Butter features ("butter.<feature>") start in beta, off by default. A feature comes out of beta by
   // joining this list: its key then defaults to true, and a stored false still turns it off. AtriumLabs
@@ -94,14 +94,13 @@ globalThis.AtriumPrefs = (() => {
     if (typeof key !== "string" || !key) throw Error("A preference needs a key.");
     const v = clean(key, json(value)), old = get(key);
     if (JSON.stringify(v) === JSON.stringify(old) && !(key in foreign)) return v;
-    if (globalThis.AtriumLabs?.permits(key, v) === false) throw Error("Finish editing before changing Experimental features.");
     delete foreign[key];
     if (key in DEFAULTS && JSON.stringify(v) === JSON.stringify(DEFAULTS[key])) delete values[key]; else values[key] = v;
     save(); emit(key, v, old);
     return v;
   }
   function reset(keys) {
-    for (const k of keys || Object.keys(values)) if (k in values && globalThis.AtriumLabs?.permits(k, DEFAULTS[k]) !== false) { const old = values[k]; delete values[k]; save(); emit(k, get(k), old); }
+    for (const k of keys || Object.keys(values)) if (k in values) { const old = values[k]; delete values[k]; save(); emit(k, get(k), old); }
   }
   function on(prefix, fn) {
     const l = typeof prefix === "function" ? {fn: prefix, prefix: ""} : {fn, prefix: String(prefix || "")};
@@ -201,7 +200,7 @@ globalThis.AtriumPrefs = (() => {
     "routing.spaceCyclesCorner": ["pcb/route-feel.js"], "routing.padEntry": ["pcb/route-feel.js"], "routing.snapLabels": ["pcb/route-feel.js"], "routing.cornerGlyph": ["pcb/route-feel.js"],
     "routing.cornerStyle": ["pcb/route-feel.js"], "routing.neckDown": ["pcb/route-feel.js"], "routing.jitterTolerance": ["pcb/route-feel.js"],
     "routing.dragReroute": ["pcb/drag-reroute.js"], "routing.dragRerouteCap": ["pcb/drag-reroute.js"], "routing.dragRerouteDepth": ["pcb/drag-reroute.js"],
-    "checks.courtyard": ["checks/rules.js"], "library.starterInNewProjects": ["editor/start-page.js"], "general.layoutByKind": ["editor/dock.js"], "keyboard.peekCheatsheet": ["editor/vscode-keys.js"], "labs.notebook": ["editor/labs.js"]
+    "checks.courtyard": ["checks/rules.js"], "library.starterInNewProjects": ["editor/start-page.js"], "general.layoutByKind": ["editor/dock.js"], "keyboard.peekCheatsheet": ["editor/vscode-keys.js"]
   });
   // Auto-junctions: a junction where a new wire ends on the inside of another wire, or another
   // wire ends on the inside of the new one (a T), as Altium places them. Returns the junctions added.
@@ -231,13 +230,13 @@ globalThis.AtriumPrefs = (() => {
   // Older routes lead to their section on the parent page.
   const parents = {search:"keyboard", "route-suggestions":"routing", clipboard:"general", history:"general",
     energy:"display", "external-tools":"extensions", "extension-dev":"extensions"};
-  const childPages = id => pages.filter(p => parents[p.id] === id && (p.id !== "search" || globalThis.AtriumLabs?.notebookEnabled()));
+  const childPages = id => pages.filter(p => parents[p.id] === id);
   const catalog = () => pages.filter(p => !Object.hasOwn(parents, p.id));
   const sections = [
     ["App", {general:"settings", appearance:"layers", display:"drawing", keyboard:"command", mouse:"pan", toolbars:"select"}],
     ["Design", {schematic:"schematic", pcb:"board", routing:"route", checks:"select", insights:"chip", library:"book"}],
     ["Connect", {extensions:"chip", collaboration:"comment"}],
-    ["Advanced", {labs:"grid"}]
+    ["Advanced", {}]
   ];
   function registerPage(spec) {
     if (!spec?.id || typeof spec.render !== "function") throw Error("A preferences page needs an id and render().");
@@ -310,7 +309,7 @@ globalThis.AtriumPrefs = (() => {
   }
   let groupId = 0;
   function group(container, title) {
-    const section = el("section", "prf-group"), heading = el("h3", "prf-heading", title), card = el("div", "prf-card");
+    const section = el("section", "prf-group ui-settings-group"), heading = el("h3", "prf-heading ui-settings-group-title", title), card = el("div", "prf-card");
     heading.id = "prf-group-" + ++groupId;
     section.setAttribute("aria-labelledby", heading.id);
     section.append(heading, card); container.append(section); return card;
@@ -436,7 +435,10 @@ globalThis.AtriumPrefs = (() => {
       if (!c.isConnected) return;
       c.setAttribute("aria-busy","true");
       globalThis.AtriumLazy.need("AtriumPalettePersonal").then(personal => {
-        if (c.isConnected && globalThis.AtriumLabs?.notebookEnabled()) personal.renderPreferences(c,api);
+        if (c.isConnected) {
+          personal.renderPreferences(c,api);
+          prepareFields(c);
+        }
       }, error => {note.textContent = error.message;}).finally(() => c.removeAttribute("aria-busy"));
     });
   }});
@@ -755,7 +757,7 @@ globalThis.AtriumPrefs = (() => {
     const initialFocus = doc.activeElement;
     const modules = ["AtriumCanvasGPUPref", "AtriumExtensionDev", "AtriumCollabPresence", "AtriumCamera",
       "AtriumChecks", "AtriumInsightsUI", "AtriumExternalTools", "AtriumClipHistory", "AtriumHistoryPanel", "AtriumRouteSuggest"];
-    if (page === "search" && globalThis.AtriumLabs?.notebookEnabled()) modules.push("AtriumPalettePersonal");
+    if (page === "search") modules.push("AtriumPalettePersonal");
     const missing = modules.filter(name => !globalThis[name]);
     if (missing.length && globalThis.AtriumLazy) Promise.allSettled(missing.map(name => globalThis.AtriumLazy.need(name))).then(() => {
       if (!dialog.open || request !== opening) return;
@@ -781,12 +783,6 @@ globalThis.AtriumPrefs = (() => {
   }
   // File › New from Template…: the start page on its templates.
   function newProject() { openStartPage({focus: "templates"}); return true; }
-
-  if (globalThis.AtriumLabs?.preview !== false) registerPage({id: "labs", title: "Experimental features", order:95,
-    keywords:"labs experimental preview notebook rich text math widgets images review notes palette touch pen", render(c) {
-      const g = group(c, "Butter");
-      row(g, "labs.notebook", "Enable notebook features", "Try notebooks, the new palettes and touch or pen tools.");
-    }});
 
   // ------------------------------------------------------------------ boot
   const api = {get, set, on, reset, changed, row, group, links, el, button, act};

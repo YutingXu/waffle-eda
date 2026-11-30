@@ -485,8 +485,9 @@ globalThis.AtriumEagleExport = (() => {
     return {content:out,catalogue,layers:[...new Set([...usedLayers,...Object.keys(palette).map(Number).filter(l=>l>16&&l<91)])].sort((a,b)=>a-b)};
   }
   const direction = ["in","io","out","oc","pas","hiz","pas","pwr"];
-  function pinSymbols(geo,pkg,gate,doc,id,sink) {
+  function pinSymbols(geo,pkg,gate,doc,id,sink,def) {
     const reserve = names(), groups = new Map(), byNumber = new Map(), nodes = [], connects = [];
+    const mapped = number => globalThis.Atrium?.padsForPin && def ? Atrium.padsForPin(def, number) : [number];
     for (const pin of geo.pins || []) {
       const number = String(pin.number ?? ""), label = String(pin.name || number || "Pin");
       const key = JSON.stringify([label,pin.x,pin.y,pin.electrical]);
@@ -494,7 +495,7 @@ globalThis.AtriumEagleExport = (() => {
       groups.get(key).numbers.push(number);
     }
     for (const [index,{pin,label,numbers}] of [...groups.values()].entries()) {
-      const pads = [...new Set(numbers.flatMap(number=>pkg?.pads.get(number) || []))];
+      const pads = [...new Set(numbers.flatMap(number=>mapped(number).flatMap(padNum=>pkg?.pads.get(padNum) || [])))];
       const name = reserve(pads.length ? label : numbers[0] || label,"Pin");
       for (const number of numbers) if (!byNumber.has(number)) byNumber.set(number,name);
       nodes.push(el("pin",{name,...pos(pin.x,pin.y),visible:"off",length:"point",direction:direction[pin.electrical] || "pas"}));
@@ -582,9 +583,9 @@ globalThis.AtriumEagleExport = (() => {
       const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map();
       for (let unit=1;unit<=Math.max(1,def.symbol.parts || 1);unit++) {
         const gate = "G$"+unit, symbol = reserveSymbol(def.name+"-"+unit,"Symbol");
-        const ofUnit = row => !row.part || row.part === unit;
-        const geo = {pins:(def.symbol.pins || []).filter(ofUnit),shapes:(def.symbol.shapes || []).filter(row=>ofUnit(row) && (row.alt == null || !!row.alt === alternate))};
-        const {nodes,byNumber,connects:links} = pinSymbols(geo,pkg,gate,doc,def.id,sink);
+        const ofView = row => (!row.part || row.part === unit) && (row.alt == null || !!row.alt === alternate);
+        const geo = {pins:(def.symbol.pins || []).filter(ofView),shapes:(def.symbol.shapes || []).filter(ofView)};
+        const {nodes,byNumber,connects:links} = pinSymbols(geo,pkg,gate,doc,def.id,sink,def);
         connects.push(...links);
         const shapes = geo.shapes.flatMap((shape,index)=>{
           const output = art(shape.kind === "text" && /^\.designator$/i.test(shape.text) ? {...shape,text:">NAME"} :

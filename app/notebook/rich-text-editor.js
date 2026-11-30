@@ -157,14 +157,23 @@ globalThis.AtriumRichTextEditor = (() => {
     s.list.hidden=true;s.root.removeAttribute("aria-activedescendant");
   }
   function suggestions(s) {
-    const t=currentTextRange(s),m=t && /\{([^{}\n]*)$/.exec(t.before);
+    const t=currentTextRange(s);
     s.list.replaceChildren();s.rows=[];s.choice=0;hideSuggestions(s);
-    if(!m || insideMath(t.before))return;
-    const rows=Fields.complete(s.project,s.doc,m[1],8);
+    if(!t || insideMath(t.before))return;
+    const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && /(?:^|[^\w@])@([\p{L}\p{N}._-]*)$/u.exec(t.before);
+    if(!field && !at)return;
+    const rows=field ? Fields.complete(s.project,s.doc,field[1],8) : (globalThis.AtriumMentions?.complete(s.project,s.doc,at[1],{limit:10,host:s.host}) || []);
+    const replaceLen=field ? field[0].length : at[1].length+1;
     function pick(i){const row=rows[i];if(!row)return;s.root.focus({preventScroll:true});const source=currentTextRange(s) || t;
-      replaceSuffix(source,m[0].length,atom({type:"field",expression:row.expression,binding:row.binding}),s);hideSuggestions(s);}
+      let node;
+      if(field) node=atom({type:"field",expression:row.expression,binding:row.binding});
+      else if(row.binding) node=atom({type:"field",expression:row.insert,binding:row.binding});
+      else if((row.kind==="view"||row.kind==="slide")&&row.href) node=atom({type:"text",text:row.insert,href:row.href});
+      else node=el("span",row.insert,"ui-mention");
+      replaceSuffix(source,replaceLen,node,s);hideSuggestions(s);}
     for(const [i,row] of rows.entries()) {
-      const b=button(row.expression,()=>pick(i),"ui-select-option",row.expression,row.expression);b.id="rn-field-"+i;b.setAttribute("role","option");b.tabIndex=-1;
+      const text=row.expression || row.label;
+      const b=button(text,()=>pick(i),"ui-select-option",text,text);b.id="rn-field-"+i;b.setAttribute("role","option");b.tabIndex=-1;
       if(row.detail)b.append(el("small",row.detail));b.onpointerdown=e=>e.preventDefault();s.list.append(b);
     }
     s.rows=rows;s.pick=pick;s.list.hidden=!rows.length;if(rows.length){s.list.firstElementChild.setAttribute("aria-selected","true");s.root.setAttribute("aria-activedescendant","rn-field-0");}
@@ -246,13 +255,12 @@ globalThis.AtriumRichTextEditor = (() => {
     session=null;s.abort.abort();s.unsub?.();s.root.remove();s.tools.remove();s.list.remove();s.host.redraw();s.host.canvas()?.focus?.({preventScroll:true});
   }
   async function open(host,item) {
-    if(globalThis.AtriumLabs?.notebookEnabled()===false)return false;
     if(session?.item===item){session.root.focus();return true;}
     if(session && close(true)===false)return false;
     const doc=host.doc(),project=host.project();
     if(!doc.items.includes(item) || !N.validate(item.richText))return false;
     const [kit] = await Promise.all([globalThis.AtriumUIKit || AtriumLazy.need("AtriumUIKit"),F.ready(),F.prepareItem(item)]);
-    if(globalThis.AtriumLabs?.notebookEnabled()===false || host.doc()!==doc || !doc.items.includes(item))return false;
+    if(host.doc()!==doc || !doc.items.includes(item))return false;
     const s={host,doc,project,item,font:item.richText.font||"sans",abort:new AbortController(),root:el("div",null,"rn-editor"),
       tools:kit.toolbar([],{label:"Note formatting",floating:"editing"}),list:elWithAttributes("div",null,"ui-select-list rn-field-list",{id:"rn-field-options",role:"listbox","aria-label":"Design fields","data-completion":"",hidden:""}),
       bar:el("div",null,"ui-popover rn-more"),url:kit.field({type:"url",label:"Link URL",placeholder:"https://"}),rows:[],choice:0,range:null};

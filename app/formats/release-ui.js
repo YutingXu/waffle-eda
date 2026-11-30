@@ -424,6 +424,8 @@ globalThis.AtriumReleaseUI = (() => {
       const filesSec = el("section", null, "ui-section rel-insp-files");
       const filesHead = el("div", null, "ui-section-head");
       filesHead.append(el("h4", "Output files", "ui-section-title"));
+      const filesActions = el("div", null, "ui-section-actions");
+      filesHead.append(filesActions);
       const files = el("ul", null, "rel-files", {"aria-label": "Files"});
       filesSec.append(filesHead, files);
 
@@ -439,7 +441,7 @@ globalThis.AtriumReleaseUI = (() => {
 
       art.append(top, thumb, summary, filesSec, setSec);
       inspHost.append(art);
-      inspEntry = {id: out.id, node: art, thumb, files, summary, chip};
+      inspEntry = {id: out.id, node: art, thumb, files, filesActions, summary, chip};
 
       const cached = lastRun?.byId.get(out.id);
       if (cached && out.enabled) fillInspector(inspEntry, out, cached.row, cached.files);
@@ -475,8 +477,43 @@ globalThis.AtriumReleaseUI = (() => {
         entry.file.textContent = "";
       }
     }
+    function camPayload(files, isCamJob) {
+      const list = files instanceof Map ? [...files.entries()].map(([name, data]) => ({name, data})) :
+        Array.isArray(files) ? files.map(f => ({name: f.name || f.path || "", data: f.data ?? f.content ?? f.text})) : [];
+      return list.filter(f => {
+        const base = String(f.name || "").split("/").pop();
+        if (!base || base.startsWith(".") || /__MACOSX/.test(f.name)) return false;
+        if (/\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i.test(base)) return true;
+        if (isCamJob && /\.zip$/i.test(base)) return true;
+        if (/(?:report|readme|notes|summary|manifest)/i.test(base)) return false;
+        return /(?:^|[-_])(?:roundholes|slotholes|rectholes|plated|non[-_]?plated)\.txt$/i.test(base)
+          || /(?:round|slot|rect)holes\.txt$/i.test(base)
+          || /^drill(?:[-_]?(?:pth|npth|plated|non[-_]?plated))?\.txt$/i.test(base);
+      });
+    }
+
     function fillInspector(entry, out, row, files) {
       entry.thumb.replaceChildren(P().thumb(out.kind, files, row, {project: live(), out}));
+      const isCamJob = out.kind === "gerber" || out.kind === "gerbers" || out.kind === "drill" || out.kind === "fabrication";
+      const camFiles = camPayload(files, isCamJob);
+      if (entry.filesActions) {
+        if (camFiles.length) {
+          const launch = async (modName, fn) => {
+            const proj = live();
+            const board = proj?.documents?.find(doc => doc.kind === "pcb") || null;
+            d.close();
+            const mod = await globalThis.AtriumLazy?.need?.(modName);
+            fn(mod, proj, board);
+          };
+          entry.filesActions.replaceChildren(
+            button("Inspect in Viewer…", () => void launch("AtriumGerberViewer", (v, project, doc) => v.open({files: camFiles, project, doc, title: out.label || "Gerber Output"})), null, "Open generated CAM layers in the Gerber Viewer", {size: "sm"}),
+            button("Overlay on PCB", () => void launch("AtriumGerberOverlay", (ov, project, doc) => ov.open({files: camFiles, project, doc})), null, "Overlay generated CAM layers over the live PCB layout", {size: "sm"}),
+            button("Diff vs PCB…", () => void launch("AtriumGerberDiff", (df, project, doc) => df.open({afterFiles: camFiles, afterLabel: out.label || "Output Job", vsPcb: true, project, doc})), null, "Visual diff between output files and live PCB", {size: "sm"})
+          );
+        } else {
+          entry.filesActions.replaceChildren();
+        }
+      }
       entry.files.replaceChildren(...(row.files || []).slice(0, 8).map(f => {
         const li = el("li");
         li.append(el("code", typeof f === "string" ? f : f.name));
@@ -499,7 +536,7 @@ globalThis.AtriumReleaseUI = (() => {
       if (out.kind === "odb") odbCard(C => {
         if (inspEntry !== entry) return;
         C.fill(entry, row, {project: live(), retry: schedule,
-          act: action => { if (action === "labs") globalThis.AtriumPrefs?.open?.("labs"); else { d.close(); globalThis.AtriumNavHost?.act(action); } }});
+          act: action => { d.close(); globalThis.AtriumNavHost?.act(action); }});
       });
     }
     function fill(out, row, files) {

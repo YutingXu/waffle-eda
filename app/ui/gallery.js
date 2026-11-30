@@ -350,6 +350,14 @@ globalThis.AtriumUIGallery = (() => {
           {title: "Run DRC", state: "skipped", result: "Condition false"}, {title: "Export Gerber", state: "failed", result: "No outline"}, {title: "Save"}]))),
       family("diff", "Before and after", "Proposed and previewed changes.",
         specimen("Values", k.diff("0.15 mm", "0.20 mm"), k.diff("10 kΩ", "12 kΩ")), specimen("Error span", (() => { const p = k.el("span", "ui-code"); p.append("width > ", k.el("span", "ui-error-span", "3 apples")); return p; })())),
+      family("mention", "Mentions", "Inline @reference jump chips and plain collaborator handles.",
+        specimen("Design target", (() => {
+          const b = k.el("button", "ui-mention", "@R1");
+          b.type = "button";
+          b.dataset.galleryFocus = "";
+          return b;
+        })()),
+        specimen("Person or unresolved", k.el("span", "ui-mention", "@alice"))),
       family("transcript", "Transcript", "AI requests, answers with citations and tool evidence.",
         specimen("Turns", k.el("div", "ui-transcript ui-gallery-transcript"))),
       family("recording", "Recording indicator", "A dot with a halo while a macro records.", specimen("Recording", k.recording("Recording · 4 steps"))),

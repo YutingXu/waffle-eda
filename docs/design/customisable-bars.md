@@ -153,8 +153,7 @@ markup like every other default button.
   catalogue the "/" insert palette shows (`palette-actions.js` insert rows and the `sheet-widgets`
   provider in `widget-catalogue.js`), the way `AtriumDrawing.toolGroups` already supplies groups for
   drawings. Choosing an entry runs the palette entry's own `run`, at the point Insert at pointer uses
-  from the keyboard (the canvas centre). The button is hidden while the notebook is off, through the
-  existing `data-notebook-action` attribute. Until a face is chosen, a plain click on Widgets opens
+  from the keyboard (the canvas centre). Until a face is chosen, a plain click on Widgets opens
   the "/" insert palette (`insert-palette`). With sticky flyouts, choosing Widgets › Text block turns
   the button into Text block.
 - **GND** and **VDD** power ports, on schematic sheets. They use the existing `power:<net>` key that

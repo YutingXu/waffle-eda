@@ -40,7 +40,7 @@ VS Code habits that apply to a schematic and PCB editor. The policy, per key: th
 
 | Key | In VS Code | Altium-style (default) | VS Code-like preset | Notes |
 | --- | --- | --- | --- | --- |
-| Mod+Shift+P / F1 | Command palette | Command palette | Command palette | Same meaning everywhere. |
+| Mod+Shift+P / F1 | Quick Search | Quick Search | Quick Search | Same meaning everywhere. |
 | Mod+P | Quick open | Quick open | Quick open | Quick open lists the project's documents and recent files (2026-11-23; was Print, as in Altium). Print stays on File › Print…. |
 | Mod+E | Quick open (Windows) | — | Quick open |  |
 | Mod+Shift+O | Go to symbol in editor | Jump to object | Jump to object | Free in Altium: added to the default. |
@@ -100,7 +100,7 @@ The *Allegro-like* preset builds on the Altium-style default and adds the functi
 | Right-click › Done / Oops / Cancel | finish, undo a pick, abort | F6 / F7 / F8 | Done / Oops / Cancel | Waffle's right-click ends the current stage, as in Altium; the Allegro pop-up menu is not reproduced. |
 | Right-click › Next | next candidate under the pointer | — | — | No equivalent: click again to cycle overlapping objects. |
 | Strokes (right-drag gestures) | stroke commands (copy, move, zoom, undo…) | — | — | Right-drag pans in Waffle; there is no stroke recogniser. |
-| Typed commands (add connect, slide, move, delete, show element, zoom fit…) | the command console | X, then the command | The command line maps the common ones | add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: the command palette. |
+| Typed commands (add connect, slide, move, delete, show element, zoom fit…) | the command console | X, then the command | The command line maps the common ones | add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: Quick Search. |
 | Environment aliases / funckey | user key bindings in the env file | — | Tools › Keyboard Shortcuts… | Waffle imports VS Code keybindings, not Allegro env files. |
 | Design Workflow / Options, Find and Visibility panes | the right-hand panes | — | Properties, Filter and View Configuration panels | Not key bindings. |
 
@@ -110,7 +110,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-319 of 481 commands have a default key.
+319 of 485 commands have a default key.
 
 ### File
 
@@ -379,7 +379,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Search everything… | `/` | Always |
+| Quick Search… | `/` | Always |
 | Flip board view | `V` `B` | On boards |
 | Toggle heads-up display | `Shift+H` | On boards |
 | Toggle object snap | `Shift+E` | On boards |
@@ -419,7 +419,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | 3D: flip board | `F` | On boards, view3d |
 | Cycle single-layer view | `Shift+S` | On boards |
 | Show unrouted connections | `N` | On boards, not placing |
-| Show all commands (command palette) | `Mod+Shift+P` | Always |
+| Show all commands (Quick Search) | `Mod+Shift+P` | Always |
 |  | `F1` | Always |
 | Jump to object… | `J` `C` | Always |
 |  | `Mod+Shift+O` | Always |
@@ -569,7 +569,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (166). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (167). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -661,6 +661,7 @@ Only the commands this preset changes are listed (166). Everything else is as in
 |  | `W` | Not routing |
 | Start wire at cursor | — | |
 | Interactive differential pair routing | `P` `I` | On boards |
+| Insert or Search… | `/` | Always |
 
 ### Routing (Waffle Classic)
 
@@ -701,7 +702,7 @@ Only the commands this preset changes are listed (166). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Search everything… | — | |
+| Quick Search… | — | |
 | Flip board view | `V` `B` | On boards |
 |  | `Ctrl+F` | On boards, canvas focused |
 | Zoom in | `+` | Always |
@@ -799,7 +800,7 @@ Only the commands this preset changes are listed (166). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (180). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (181). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -906,6 +907,7 @@ Only the commands this preset changes are listed (180). Everything else is as in
 | Place junction | `J` | On schematics, not placing |
 |  | `P` `J` | On schematics |
 | Interactive differential pair routing | `P` `I` | On boards |
+| Insert or Search… | `/` | Always |
 
 ### Routing (KiCad-like)
 
@@ -946,7 +948,7 @@ Only the commands this preset changes are listed (180). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Search everything… | — | |
+| Quick Search… | — | |
 | Flip board view | `V` `B` | On boards |
 |  | `Ctrl+F` | On boards, canvas focused |
 | Fit design | `Home` | Always |
@@ -1409,7 +1411,7 @@ Only the commands this preset changes are listed (253). Everything else is as in
 | Measure distance | `M` | Not placing |
 | View configuration… | `L` | On boards, not placing |
 | Cycle single-layer view | — | |
-| Show all commands (command palette) | `Mod+K` | Always |
+| Show all commands (Quick Search) | `Mod+K` | Always |
 |  | `Mod+Shift+P` | Always |
 |  | `F1` | Always |
 | Jump to object… | — | |

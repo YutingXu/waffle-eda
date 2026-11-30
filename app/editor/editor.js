@@ -10,21 +10,6 @@
   function inspectorButton(text,act,cls) {const n=btn(text,act,cls);return globalThis.AtriumUI?.button(n,"secondary")??n;}
   function info(text) {const node=$("status");if(node&&node.textContent!==text)node.textContent=text;}
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
-  const notebookOff=()=>globalThis.AtriumLabs?.notebookEnabled()===false;
-  const notebookLocked=i=>notebookOff() && !!A.notebookItemKind(i);
-  const notebookNotice="Notebook items are read-only while notebook features are off.";
-  // Compare just authored notebook data. Never invoke a provider or load user assets.
-  // An edit may target another sheet or change an item's kind, so hints alone are insufficient.
-  function notebookState(p){
-    const rows=[];
-    for(const d of p.documents){
-      if(d.kind!=="schematic")continue;
-      if(d.notesLayer!==undefined)rows.push([d.id,"layer",d.notesLayer]);
-      for(const i of d.items)if(A.notebookItemKind(i))rows.push([d.id,i]);
-    }
-    for(const r of p.rules?.list||[])if(r.origin?.kind==="calculation")rows.push(["rule",r]);
-    return JSON.stringify(rows);
-  }
   const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.AtriumI18n?.text?.("Loading…","status");};
   let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,chain=[],routeNet="",routeWidth=globalThis.AtriumPref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.AtriumPref?.get("pcb.showRatsnest",true)!==false,focusedPart=null,swapFootprint=null;
   let revision=0,authoredRevision=0,pointer=null,dirty=false,history=[],future=[],frame=0,openBusy=false,libraryTarget=null;
@@ -329,7 +314,7 @@
     const d=doc();
     if(d.kind!=="schematic"&&d.kind!=="pcb")return null;
     if(!SF())globalThis.AtriumLazy?.need?.("AtriumSchFields").catch(()=>{});
-    return tool==="select"?SF()?.pick(view,d,defs,p,{...lineOpts(),selectable:i=>selectable(i)&&!notebookLocked(i)}):null;
+    return tool==="select"?SF()?.pick(view,d,defs,p,{...lineOpts(),selectable:i=>selectable(i)}):null;
   }
   const routing=()=>tool==="route"||tool==="route-diffpair";
   const useRouter=()=>pcb()&&routing()&&!!globalThis.AtriumRouter;
@@ -527,22 +512,6 @@
     if(tree)navEmit("replace",{sameProject:true,reason:"branch"});/* a private branch of this project */
     const source=n>0?future:history,target=n>0?history:future;
     if(!tree&&!source.length)return;
-    if(notebookOff()){
-      const count=Math.min(Math.abs(n)||1,source.length),destination=tree||source[source.length-count];
-      if(destination && destination.fileSession===fileSession){
-        let inspectState=!!tree || !!destination.project || !UNDO;
-        if(!inspectState){
-          const ranges=n<0?[UNDO.changes(destination,UNDO.live())]:source.slice(-count).map(step=>UNDO.changes(null,step));
-          inspectState=ranges.some(rows=>rows.some(row=>row.replaced || row.docAdded || row.docRemoved ||
-            row.keys?.some(k=>k==="notesLayer" || k==="rules") ||
-            [...row.added||[],...row.removed||[],...(row.modified||[]).flat()].some(i=>A.notebookItemKind(i) || i?.origin?.kind==="calculation")));
-        }
-        if(inspectState){
-          const dest=destination.project?JSON.parse(destination.project):UNDO.project(destination);
-          if(dest && notebookState(dest)!==notebookState(project)){info(notebookNotice);return;}
-        }
-      }
-    }
     const units0=project.units,here=snapshot(),saved=!UNDO?(target.push(here),source.pop()):tree?UNDO.adopt(history,future,here,tree):UNDO.jump(history,future,here,n),switching=current!==saved?.current;if(!saved)return;
     if(switching)rememberDocumentView();
     const restored=UNDO?UNDO.root():JSON.parse(saved.project);
@@ -855,7 +824,7 @@
     if(targets.some(id=>globalThis.AtriumCollabLock?.guard(id)))return false;
     const live=globalThis.AtriumCollabLive;
     if(scope&&live?.guardObjects?.(scope.items))return false;
-    const before=snapshot(),d0=doc(),blocked={},protectedState=notebookOff()?notebookState(project):null;let settle;
+    const before=snapshot(),d0=doc(),blocked={};let settle;
     const apply=()=>{
       fn();
       globalThis.AtriumNumericFields?.capture(project);
@@ -868,7 +837,6 @@
           if(settle!==null)settle=s&&{library:!!(s.library||settle?.library)};
         }
       }
-      if(protectedState!==null && notebookState(project)!==protectedState){info(notebookNotice);throw blocked;}
     };
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
     catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;globalThis.AtriumDiagnostics?.failed(error);throw error;}
@@ -944,14 +912,7 @@
     }
     panel.replaceChildren();const item=active(), d=doc();if(d.kind==="panel"){globalThis.AtriumPanel?.inspect(panel,navHost);return;}if(d.kind==="drawing"&&globalThis.AtriumDrawing){AtriumDrawing.inspect(panel,navHost);return;}pcbEdit?.filterBar(panel);if(pcb()&&globalThis.AtriumPCBDraw?.inspectTool(panel))return;
     if(fieldSel&&d.kind==="schematic"&&SF()?.inspect(panel,{doc,defs:()=>defs,edit:(fn,touched)=>edit(fn,undefined,touched),field,section,row,select:id=>{choose(id);inspect();syncTools();draw();}},fieldSel))return;
-    if(d.kind==="schematic" && selectedIds.size===1 && notebookLocked(item)){
-      const compat=globalThis.AtriumNotebookCompat,sectionNode=section(panel,"Notebook · Read-only");
-      const summary=el("p",compat?.description(item,project) || item.text || item.alt || "");summary.style.whiteSpace="pre-wrap";
-      sectionNode.append(el("p",compat?.label(item) || "Notebook item"),summary);
-      for(const link of compat?.navigation(item,project) || [])sectionNode.append(inspectorButton(link.text,()=>compat.follow(link,navHost).catch(e=>info(e.message))));
-      return;
-    }
-    if(d.kind==="schematic" && !notebookOff() && selectedIds.size===1 && globalThis.AtriumReviewNotes?.inspect(panel,item,navHost))return;
+    if(d.kind==="schematic" && selectedIds.size===1 && globalThis.AtriumReviewNotes?.inspect(panel,item,navHost))return;
     const availableCopper=()=>currentLayers();
     if(selectedIds.size>1){
       const s=section(panel,selectedIds.size+" objects selected"),counts=new Map();
@@ -1186,7 +1147,7 @@
       {frameOnly,query:b=>view.query(doc(),defs,b)});
   }
   function nudgeSelection(dx,dy){
-    if(!selectedIds.size || !doc().items.some(i=>selectedIds.has(i.id) && !notebookLocked(i)))return;
+    if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Nudge",()=>nudgeSelection(dx,dy)))return;
     let moved=[];edit(()=>{const t=makeTranslation();t.apply(dx,dy);t.finish();moved=[...t.affected,...followDesignators(t.affected.filter(i=>i.kind==="part").map(i=>i.id))];},undefined,()=>moved);
   }
@@ -1198,21 +1159,20 @@
   function alignCommand(a){
     const guides=globalThis.AtriumGuides;
     if(!guides){info("This feature is unavailable in this build.");return;}
-    guides.command(a,{doc,defs:()=>defs,selection:selectedIds,excluded:notebookLocked,unit,info,promptValue,edit,
+    guides.command(a,{doc,defs:()=>defs,selection:selectedIds,unit,info,promptValue,edit,
       guard:(ids,retry)=>!pcbEdit||pcbEdit.guardLocked(ids,"Move",retry),wires:part=>view.connectedWires(doc(),defs,part),followDesignators});
   }
   function deleteSelection(){
     if(!selectedIds.size)return;
     if(pcbEdit&&!pcbEdit.guardLocked(selectedIds,"Delete",()=>deleteSelection()))return;
-    const targets=doc().items.filter(i=>selectedIds.has(i.id) && !notebookLocked(i));
-    if(!targets.length){info(notebookNotice);return;}
+    const targets=doc().items.filter(i=>selectedIds.has(i.id));
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
-    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.AtriumCalculations.syncRules(project);assignSelection(left);},undefined,[]);
+    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.AtriumCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
   }
   function storeSelection(copy,cut){
     if(!copy)return;
-    if(cut && (copy.doc!==current || doc().items.filter(i=>selectedIds.has(i.id)&&!notebookLocked(i)).length!==copy.items.length || copy.items.some(item=>!selectedIds.has(item.id))))
+    if(cut && (copy.doc!==current || doc().items.filter(i=>selectedIds.has(i.id)).length!==copy.items.length || copy.items.some(item=>!selectedIds.has(item.id))))
       throw Error("Selection changed. Cut again to remove the selected objects.");
     clipboard=copy;if(cut)deleteSelection();syncTools();
     info(copy.items.length+(copy.items.length===1?" object":" objects")+(cut?" cut":" copied"));return copy;
@@ -1226,20 +1186,13 @@
   }
   async function beginPaste(clip){
     if(!clip)return;
-    if(notebookOff()){
-      const items=clip.items.filter(i=>!notebookLocked(i));
-      if(!items.length){info(notebookNotice);return;}
-      if(items.length!==clip.items.length)clip={...clip,items,origin:AtriumEditSelection.originOf(items[0]).slice()};
-    }
-    const signal=clip.items.some(i=>A.notebookItemKind?.(i))?globalThis.AtriumLabs?.notebookSignal():null;
-    if(signal?.aborted){info(notebookNotice);return;}
     if(clip.items.some(i=>i.calculation)&&!globalThis.AtriumCalculations){
       const owner=project,sheet=doc(),rev=revision;
-      globalThis.AtriumLazy.need("AtriumCalculations").then(()=>{if(!signal?.aborted&&owner===project&&sheet===doc()&&rev===revision)beginPaste(clip);},e=>{if(!signal?.aborted)info(e.message);});return;
+      globalThis.AtriumLazy.need("AtriumCalculations").then(()=>{if(owner===project&&sheet===doc()&&rev===revision)beginPaste(clip);},e=>info(e.message));return;
     }
     try{
       const target=doc(), pending=AtriumEditSelection.demand(clip);
-      if(pending){await pending;if(signal?.aborted||doc()!==target)return;}
+      if(pending){await pending;if(doc()!==target)return;}
       const plan=AtriumEditSelection.prepare(project,target,clip,defs);
       placePlan(plan);
       info("Click to place "+plan.items.length+(plan.items.length===1?" object.":" objects."));
@@ -1328,7 +1281,7 @@
     }
     if(tool==="move-object"){
       if(!movingObject){
-        const item=view.hit(doc(),defs,pointer||p,lineOpts());if(!item)return;if(notebookLocked(item)){choose(item.id);info(notebookNotice);return;}
+        const item=view.hit(doc(),defs,pointer||p,lineOpts());if(!item)return;
         if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move",()=>{movingObject={item,anchor:p};ghostAngle=item.angle||0;choose(item.id);draw();}))return;
         movingObject={item,anchor:p};ghostAngle=item.angle||0;choose(item.id);
         info("Click to place. Escape cancels the move.");draw();return;
@@ -1629,8 +1582,6 @@
   async function newFab(p){const id=globalThis.AtriumPref?.get("start.fabPreset","");if(!id)return null;try{const S=globalThis.AtriumStartPage||await globalThis.AtriumLazy.need("AtriumStartPage");return await S.withFab(p);}catch(e){info(e.message);return null;}}
   function cancel3DIntent(){opening3D?.release?.();opening3D=null;}
   function lazyGate(a,run,nextChord){
-    const labs=globalThis.AtriumLabs;
-    if(labs?.allowsAction(a)===false){info("Enable notebook features in Preferences › Experimental features to use this command.");return true;}
     if(a==="view-2d"||a==="escape")cancel3DIntent();
     if(a==="view-3d"&&!viewportVisible)return true;
     if(AtriumNavCommon.openPaletteAction(a,nextChord))return true;
@@ -1640,16 +1591,16 @@
     if(a==="view-3d"&&(!opening3D||opening3D.pane!==activePane||opening3D.board!==doc())){
       cancel3DIntent();opening3D={pane:activePane,board:doc(),release:editPipeline?.holdIdle(250)};
     }
-    if(lazyWaiting.has(a)&&!lazyWaiting.get(a)?.aborted)return true;
-    const was=$("status")?.textContent,signal=labs?.notebookAction(a)?labs.notebookSignal():null;
-    lazyWaiting.set(a,signal);info("Loading…");
+    if(lazyWaiting.has(a))return true;
+    const was=$("status")?.textContent,token={};
+    lazyWaiting.set(a,token);info("Loading…");
     const loaded=L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names);
     loaded.then(()=>{
-      if(lazyWaiting.get(a)!==signal)return;
-      lazyWaiting.delete(a);if(loadingStatus())info(was||"Ready");if(signal?.aborted)return;attachExtensions();
+      if(lazyWaiting.get(a)!==token)return;
+      lazyWaiting.delete(a);if(loadingStatus())info(was||"Ready");attachExtensions();
       if(a==="view-3d"){const open=opening3D?.pane===activePane&&opening3D?.board===doc()&&viewportVisible;cancel3DIntent();if(!open)return;}
       run(a);
-    },e=>{if(lazyWaiting.get(a)!==signal)return;lazyWaiting.delete(a);if(a==="view-3d")cancel3DIntent();if(!signal?.aborted)info(e.message);});
+    },e=>{if(lazyWaiting.get(a)!==token)return;lazyWaiting.delete(a);if(a==="view-3d")cancel3DIntent();info(e.message);});
     return true;
   }
   let extensionHost=null;
@@ -1671,7 +1622,7 @@
     const on={"drag-reroute-toggle":dragPrefs.enabled,"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
       grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.AtriumMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.querySelector('[data-action="scripting-console"]')?.getAttribute("aria-pressed")==="true",
       "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.AtriumStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.AtriumStackup?.isPlanning?.(),/* integ-checks */
-      hud:!!pcbEdit?.state?.hud,"snap-object":!!pcbEdit?.snapPrefs?.objects,unrouted:showUnrouted,"sch-auto-increment":auto};
+      hud:!!pcbEdit?.state?.hud,"snap-object":!!pcbEdit?.snapPrefs?.objects,unrouted:showUnrouted,"gerber-overlay":!!globalThis.AtriumGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
     checkedMenuControls??=".menu-items :is("+actionSelector(Object.keys(on))+")";
     for(const n of document.querySelectorAll(checkedMenuControls)){chromeAttribute(n,"role","menuitemcheckbox");chromeAttribute(n,"aria-checked",String(!!on[n.dataset.action]));}
   }catch{}}
@@ -1815,7 +1766,6 @@
   function clearHighlight(){const had=!!highlight;if(had)setHighlight("");return had;}
   // Move Selection / Drag (M S, M D, altium-keys.js): the objects follow the pointer until a click.
   function beginStickyMove(item,p){
-    if(notebookLocked(item)){info(notebookNotice);return;}
     globalThis.AtriumCollabLive?.flush?.();
     const wire=item.kind==="wire"&&selectedIds.size===1,segment=wire?AtriumWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b)):null;
     drag={kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:AtriumEditSelection.originOf(item).slice(),segment,before:null,sticky:true};navEmit("move-intent",drag);draw();
@@ -1859,7 +1809,7 @@
     if(frameOnly && selectedIds.size>1)choose(hit.id);
     // Schematic: a grip of the selected rectangle resizes it.
     const resize=!pcb()&&selectedIds.size===1&&selectedIds.has(hit.id)&&globalThis.AtriumSchObjects?.resizeAt?.(hit,p,6/view.scale(),doc(),defs);
-    const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.AtriumLabs?.notebookEnabled()!==false&&globalThis.AtriumTouchPrecision;
+    const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.AtriumTouchPrecision;
     if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null};info("Drag to size. Escape cancels.");return;}
     if(e.shiftKey){
       const ids=new Set(selectedIds);if(ids.has(hit.id))ids.delete(hit.id);else ids.add(hit.id);
@@ -1870,7 +1820,6 @@
       else choose(hit.id);
     }
     else {selected=hit.id;syncTools();if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
-    if(notebookLocked(hit)){info(notebookNotice);return;}
     if(copy){drag={kind:"copy",id:e.pointerId,start:s,copy:copy.duplicate(navHost,p)};return;}
     const wire=hit.kind==="wire" && selectedIds.size===1;
     const segment=wire?AtriumWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),{
@@ -2064,16 +2013,14 @@
   let precisionLoad=null;
   // One contact recogniser for every profile. Taps select and cycle, drags pan or move the selection, and
   // a hold picks up the object or opens the context menu on release. Two fingers pan and pinch.
-  // Precision editing and the additional camera controls depend on notebook features.
   const createInput=()=>globalThis.AtriumCamera&&globalThis.AtriumCanvasInput?.create(inputOps);
   function inputEvent(e){
     if(globalThis.AtriumCanvasInput?.isReplay(e))return;
     if(e.type==="pointerdown"&&e.pointerType==="touch"&&fieldHover){fieldHover=null;drawPointer();}
-    const notebook=globalThis.AtriumLabs?.notebookEnabled()!==false;
     const p=inputOps.find(e.target)||globalThis.AtriumCanvasInput?.surface(e.target)||coldContacts.get(e.pointerId);
     if(p?.covered){e.preventDefault();e.stopImmediatePropagation();return;}
     if(!canvasInput&&!inputLoad)canvasInput=createInput();
-    const firstTouch=notebook&&p?.view&&e.type==="pointerdown"&&e.pointerType==="touch"&&!globalThis.AtriumTouchPrecision&&(!canvasInput||canvasInput.needsTouchPrecision(p.canvas));
+    const firstTouch=p?.view&&e.type==="pointerdown"&&e.pointerType==="touch"&&!globalThis.AtriumTouchPrecision&&(!canvasInput||canvasInput.needsTouchPrecision(p.canvas));
     if(firstTouch) {
       precisionLoad??=AtriumLazy.need("AtriumTouchPrecision").catch(error=>info(error.message)).finally(()=>{precisionLoad=null;});
     }
@@ -2093,7 +2040,7 @@
       if(pendingInput.length>=128&&e.type==="pointermove"&&last?.e.type===e.type&&last.e.pointerId===e.pointerId)last.e=e;
       else pendingInput.push({e,p,id:inputOps.docId(p)});
       if(!inputLoad){
-        const load=inputLoad=AtriumLazy.need(["AtriumCamera","AtriumCanvasInput"]).then(()=>notebook&&precisionLoad).then(()=>{
+        const load=inputLoad=AtriumLazy.need(["AtriumCamera","AtriumCanvasInput"]).then(()=>precisionLoad).then(()=>{
           if(inputLoad!==load)return;
           canvasInput??=createInput();
           const waiting=pendingInput;pendingInput=[];coldContacts.clear();inputLoad=null;
@@ -2134,12 +2081,6 @@
     return taken;
   };
   function cancelInput(){pendingInput=[];coldContacts.clear();canvasInput?.clear();}
-  globalThis.AtriumLabs?.onChange(enabled=>{
-    cancelInput();canvasInput=null;inputLoad=null;
-    if(enabled)return;
-    if(tool==="paste"&&paste?.items.some(i=>A.notebookItemKind?.(i)))setTool("select");
-    for(const p of panes){const rad=p.view?.camera().rotation;if(rad){globalThis.AtriumCamera?.takeCamera(p.view);p.view.rotate(-rad);cameraFrame(p);}}
-  });
   addEventListener("blur",()=>{cancelInput();rightPress=null;if(drag?.kind==="pan")endDrag(true);});
   document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelInput();});
   function bindCanvas(c){
@@ -2296,17 +2237,15 @@
     }
   }
   function captureImageHost(host){
-    const doc=host.doc(),session=host.folderProject?.(),op=new AbortController(),labs=globalThis.AtriumLabs?.notebookSignal();
-    const abort=()=>op.abort();
-    if(labs?.aborted)abort();else labs?.addEventListener("abort",abort,{once:true});
+    const doc=host.doc(),session=host.folderProject?.(),op=new AbortController();
     const current=()=>!op.signal.aborted&&host.doc()===doc&&host.folderProject?.()===session;
     const offDoc=host.on("document",()=>{if(!current())op.abort();});
     const offProject=host.on("replace",()=>op.abort());
-    return {doc,session,signal:op.signal,current,close(){offDoc();offProject();labs?.removeEventListener("abort",abort);}};
+    return {doc,session,signal:op.signal,current,close(){offDoc();offProject();}};
   }
   globalThis.AtriumNotebookImageDrop={capture:captureImageHost};
   function placeAttachment(file,point,source){
-    if(notebookOff() || !file || !globalThis.AtriumNavHost?.folderProject?.() || doc().kind!=="schematic" ||
+    if(!file || !globalThis.AtriumNavHost?.folderProject?.() || doc().kind!=="schematic" ||
        !/^(image\/(heic|heif|png|jpeg|webp|svg\+xml)|application\/pdf)$/.test(file.type) && !/\.(heic|heif|png|jpe?g|webp|svg|pdf)$/i.test(file.name))return false;
     const scope=captureImageHost(navHost);
     AtriumLazy.need("AtriumNotebookImageUI").then(ui=>scope.current()&&ui.insert({host:navHost,file,point,source,signal:scope.signal}))
@@ -2397,7 +2336,7 @@
     if(e.isTrusted && files.length && !directories.length && globalThis.AtriumPrefs?.get("butter.drop")===true){
       const target={isTrusted:e.isTrusted,target:e.target,clientX:e.clientX,clientY:e.clientY,files};
       const source=doc(), stamp=revision, start=drop=>doc()===source&&revision===stamp
-        ? drop.handle(target,navHost,()=>!notebookOff()) : true;
+        ? drop.handle(target,navHost,()=>true) : true;
       (receiver ? Promise.resolve(start(receiver)) : AtriumLazy.need("AtriumDropEditor").then(start))
         .then(handled=>{if(!handled)fallback();}).catch(error=>info(error.message));
     }else fallback();
@@ -2638,24 +2577,6 @@
   globalThis.AtriumNavCommon?.hostReady(navHost);
   // The empty Home canvas can take its first fit from layout, before its first painted frame.
   if(starter&&!globalThis.__atriumOpeningProject&&globalThis.AtriumPref?.get("general.startPage","auto")!=="never")homeFit=doc();
-  globalThis.AtriumLabs?.beforeChange?.(enabled=>{
-    if(enabled)return;
-    if(globalThis.AtriumReviewNotes?.hasPending?.() || globalThis.AtriumNotebookImageUI?.hasPending?.())return false;
-    if(globalThis.AtriumLeaveProject.notebookDialogs().length)return false;
-    const rich=globalThis.AtriumRichTextEditor;
-    if(rich?.current?.() && rich.close(true)===false)return false;
-    if(drag?.before)endDrag(false);
-    return true;
-  });
-  globalThis.AtriumLabs?.onChange?.(enabled=>{
-    if(!enabled){globalThis.AtriumReviewNotes?.close?.(false);if(paste?.items?.some(i=>notebookLocked(i)) || notebookLocked(movingObject?.item))setTool("select");}
-    for(const pane of panes){
-      pane.version++;
-      const sheet=pane===activePane?doc():docById(pane.docId);
-      if(sheet)pane.view?.invalidate?.(sheet);
-    }
-    navVersion++;inspectInBackground();draw();
-  });
   refreshDefs();refresh();if(!homeFit)fit();bindCanvas(canvas);paneObserver.observe(canvas);restoreSplit();
   if(!homeFit&&!globalThis.__atriumOpeningProject)prepareWorkbench().then(()=>{inspectInBackground();syncTools();},e=>info(e.message));
   extensionHost=({

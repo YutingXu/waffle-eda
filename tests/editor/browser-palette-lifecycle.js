@@ -1,7 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
 const serveApp = require("../support/browser-app-server.cjs");
-const {profile} = require("../fixtures/notebook-labs.cjs");
 
 const owner = "test.fable", peer = "test.cinder";
 const heldQuery = "lifecycle-pending";
@@ -90,7 +89,7 @@ module.exports = async function paletteLifecycle(browser) {
     const url = route.request().url();
     return url.startsWith(origin) || /^(data|blob):/.test(url) ? route.continue() : route.abort();
   });
-  await profile(page, {"general.startPage": "never"});
+  await page.addInitScript(() => { if (window === top) localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never"}})); });
   await page.addInitScript(observeSandbox);
   const palette = page.locator("#palette"), screen = palette.locator(".nav-palette-screen:not([hidden])");
   const manager = page.getByRole("dialog", {name: "Extensions", exact: true});

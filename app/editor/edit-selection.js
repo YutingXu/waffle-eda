@@ -2,7 +2,6 @@
 
 globalThis.AtriumEditSelection = (() => {
   const A=Atrium;
-  const locked=i=>globalThis.AtriumLabs?.notebookEnabled()===false && !!A.notebookItemKind(i);
   function originOf(item,doc){
     if(item.kind==="imageMarkup"){
       const image=doc?.items.find(i=>i.kind==="image"&&i.id===item.imageId);
@@ -12,7 +11,7 @@ globalThis.AtriumEditSelection = (() => {
   }
   // blobs: project.blobs; the 3D models the copied parts use travel with them.
   function capture(doc,defs,ids,cut=false,blobs=null,project=globalThis.AtriumNavHost?.project?.()){
-    const items=doc.items.filter(i=>ids.has(i.id) && !locked(i)).map(i=>A.clone(i));
+    const items=doc.items.filter(i=>ids.has(i.id)).map(i=>A.clone(i));
     if(!items.length)return null;
     const PCB=doc.kind==="pcb" && globalThis.AtriumPCBAppearance;
     const used=new Set(items.filter(i=>i.kind==="part").map(i=>i.def)),library=[...used].map(id=>A.clone(PCB?PCB.readDefinition(defs,id,doc):defs.get(id))),b={};
@@ -29,7 +28,7 @@ globalThis.AtriumEditSelection = (() => {
   function demand(clip) {
     const needed=[];
     if(!planner())needed.push("AtriumPastePlan");
-    if(globalThis.AtriumLabs?.notebookEnabled()!==false && !globalThis.AtriumNotebook && clip.items.some(i=>i.richText))needed.push("AtriumNotebook");
+    if(!globalThis.AtriumNotebook && clip.items.some(i=>i.richText))needed.push("AtriumNotebook");
     return needed.length?globalThis.AtriumLazy?.need(needed):null;
   }
   const prepare=(project,doc,clip,defs)=>planner().prepare(project,doc,clip,defs);
@@ -43,7 +42,6 @@ globalThis.AtriumEditSelection = (() => {
       }
       objects=[...moved];
     }
-    if(globalThis.AtriumLabs?.notebookEnabled()===false)objects=objects.filter(i=>!locked(i));
     const owned=objects.map(item=>({item,points:item.points,arc:item.arc,x:item.x,y:item.y,regionShape:item.regionShape}));
     const attachments=doc.kind==="schematic" ? A.schematicAttachments(doc,defs,
       objects.flatMap(item=>{

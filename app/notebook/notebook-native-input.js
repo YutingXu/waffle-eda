@@ -15,7 +15,7 @@ globalThis.AtriumNotebookNativeInput = Object.freeze({create(protocol) {
       function changed(event) {
         activeDrop?.close();
         const doc = host.doc(), session = host.folderProject?.();
-        watch.ownerId = globalThis.AtriumLabs?.notebookEnabled() !== false && event?.type !== "pagehide" && !document.hidden && session?.grant === grant && !session.readOnly &&
+        watch.ownerId = event?.type !== "pagehide" && !document.hidden && session?.grant === grant && !session.readOnly &&
           doc?.kind === "schematic" && session.canEdit?.(doc.id) !== false ? doc.id : null;
         watch.epoch = ++dropEpoch;
         protocol.target({grant, ownerId:watch.ownerId, epoch:watch.epoch}).catch(()=>{});
@@ -33,7 +33,7 @@ globalThis.AtriumNotebookNativeInput = Object.freeze({create(protocol) {
     }
     async function receiveDrop(message) {
       const {grant, ownerId, epoch, dropToken, x, y} = message, watch = dropWatch;
-      if (globalThis.AtriumLabs?.notebookEnabled() === false || !watch || watch.grant !== grant || watch.ownerId !== ownerId || watch.epoch !== epoch ||
+      if (!watch || watch.grant !== grant || watch.ownerId !== ownerId || watch.epoch !== epoch ||
           !document.hasFocus() || !globalThis.AtriumNotebookImageDrop) {
         releaseDrop(grant, dropToken); return;
       }

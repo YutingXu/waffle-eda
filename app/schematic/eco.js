@@ -53,19 +53,23 @@ globalThis.AtriumECO = (() => {
         if((boardRefs.get(sp.ref.toUpperCase())||[]).some(i=>i.id!==bp.id))issues.add(sp.ref+" is already in use on the board. Review related renames together.");
       }
       add("value",bp.value,sp.value);
-      const pins=new Map(),pads=new Map();
-      for(const p of sd?.symbol?.pins||[])if(p.number!=="")groupInto(pins,p.number,p);
-      for(const p of bd?.footprint?.pads||[])if(p.number!=="")groupInto(pads,p.number,p);
-      for(const number of pins.keys())if(!pads.has(number))issues.add(sp.ref+" pin "+number+" has no matching footprint pad.");
+      const pins=pinTable(sd),pads=padTable(bd?.footprint),padOwner=new Map();
+      for(const [number,pinGroup] of pins){
+        if(pinGroup.length!==1){issues.add(sp.ref+" pin "+number+" is ambiguous.");continue;}
+        for(const padNum of padsFor(sd,number)){
+          if(!pads.has(padNum))issues.add(sp.ref+" pin "+number+" has no matching footprint pad"+(padNum!==number?" "+padNum:"")+".");
+          else padOwner.set(padNum,{pinNum:number,pin:pinGroup[0]});
+        }
+      }
       for(const [number,padGroup] of pads){
-        if(!pins.has(number)){issues.add(bp.ref+" pad "+number+" has no matching schematic pin.");continue;}
-        if(pins.get(number).length!==1){issues.add(sp.ref+" pin "+number+" is ambiguous.");continue;}
+        const owner=padOwner.get(number);
+        if(!owner){issues.add(bp.ref+" pad "+number+" has no matching schematic pin.");continue;}
         const assigned=bp.pinNets&&Object.prototype.hasOwnProperty.call(bp.pinNets,number);
         const oldNets=assigned?[bp.pinNets[number]]:[...new Set(padGroup.map(p=>p.net||""))];
         if(oldNets.length!==1){issues.add(bp.ref+" pad "+number+" has inconsistent footprint net assignments.");continue;}
-        const net=c.net(number).net;
-        if(ctx.bad.has(net)){issues.add(sp.ref+" pin "+number+" has conflicting schematic net names.");continue;}
-        if(pins.get(number)[0].hidden && !net){issues.add(sp.ref+" pin "+number+" is hidden and its net is unresolved.");continue;}
+        const net=c.net(owner.pinNum).net;
+        if(ctx.bad.has(net)){issues.add(sp.ref+" pin "+owner.pinNum+" has conflicting schematic net names.");continue;}
+        if(owner.pin.hidden && !net){issues.add(sp.ref+" pin "+owner.pinNum+" is hidden and its net is unresolved.");continue;}
         add("net",oldNets[0],net,number);
       }
     }
@@ -161,7 +165,16 @@ globalThis.AtriumECO = (() => {
     const w=up(wanted(sd));if(!w)return null;
     return project.library.find(d=>d.footprint&&up(d.footprint.name)===w)||null;
   }
-  function pinTable(sd){const m=new Map();for(const p of sd?.symbol?.pins||[])if(p.number!==""&&p.number!=null)groupInto(m,String(p.number),p);return m;}
+  const padsFor=(def,pinNum)=>A.padsForPin?A.padsForPin(def,pinNum):[String(pinNum??"")];
+  function pinTable(sd){
+    const m=new Map(),list=sd?.symbol?.pins||[];
+    for(const p of list){
+      if(p.number===""||p.number==null)continue;
+      if(p.alt===true&&list.some(q=>q!==p&&!q.alt&&String(q.number)===String(p.number)&&(q.part||0)===(p.part||0)))continue;
+      groupInto(m,String(p.number),p);
+    }
+    return m;
+  }
   function padTable(fp){const m=new Map();for(const p of fp?.pads||[])if(p.number!==""&&p.number!=null&&!p.thermalVia)groupInto(m,String(p.number),p);return m;}
 
   // ------------------------------------------------------------------ comparison context
@@ -264,7 +277,7 @@ globalThis.AtriumECO = (() => {
         channel,room:up(p.mcInstance?.suffix?.slice(1)||g.sheet.name),plane:g.sheet.id,
         footprint:up(c.fd?.footprint?.name||wanted(c.sd)),pins(){
           const m=new Map();
-          for(const n of pinTable(c.sd).keys()){const r=c.net(n);if(r.net&&!r.bad)m.set(n,r.net);}
+          for(const n of pinTable(c.sd).keys()){const r=c.net(n);if(r.net&&!r.bad)for(const padNum of padsFor(c.sd,n))m.set(padNum,r.net);}
           return m;
         }}));
     }
@@ -480,16 +493,22 @@ globalThis.AtriumECO = (() => {
     const {board,defs,issues}=cx,changes=[],pinRows=[],fresh=[];
     const add=c=>{c.group=GROUP_OF[c.action];if(c.selected===undefined)c.selected=true;changes.push(c);return c;};
     function pads(c,bp,fp,addId,partId,fpId){
-      const pins=pinTable(c.sd),table=padTable(fp);
-      for(const n of pins.keys())if(!table.has(n))issues.add(c.ref+" pin "+n+" has no matching footprint pad.");
+      const pins=pinTable(c.sd),table=padTable(fp),padOwner=new Map();
+      for(const [n,group] of pins){
+        if(group.length!==1){issues.add(c.ref+" pin "+n+" is ambiguous.");continue;}
+        for(const padNum of padsFor(c.sd,n)){
+          if(!table.has(padNum))issues.add(c.ref+" pin "+n+" has no matching footprint pad"+(padNum!==n?" "+padNum:"")+".");
+          else padOwner.set(padNum,{pinNum:n,pin:group[0]});
+        }
+      }
       for(const [n,group] of table){
-        if(!pins.has(n)){issues.add(c.ref+" pad "+n+" has no matching schematic pin.");continue;}
-        if(pins.get(n).length!==1){issues.add(c.ref+" pin "+n+" is ambiguous.");continue;}
+        const owner=padOwner.get(n);
+        if(!owner){issues.add(c.ref+" pad "+n+" has no matching schematic pin.");continue;}
         const before=bp&&own(bp.pinNets,n)?[bp.pinNets[n]]:[...new Set(group.map(p=>p.net||""))];
         if(before.length!==1){issues.add(c.ref+" pad "+n+" has inconsistent footprint net assignments.");continue;}
-        const {net,bad}=c.net(n);
-        if(bad){issues.add(c.ref+" pin "+n+" has conflicting schematic net names.");continue;}
-        if(pins.get(n)[0].hidden&&!net){issues.add(c.ref+" pin "+n+" is hidden and its net is unresolved.");continue;}
+        const {net,bad}=c.net(owner.pinNum);
+        if(bad){issues.add(c.ref+" pin "+owner.pinNum+" has conflicting schematic net names.");continue;}
+        if(owner.pin.hidden&&!net){issues.add(c.ref+" pin "+owner.pinNum+" is hidden and its net is unresolved.");continue;}
         pinRows.push({c,partId,existing:!!bp,n,before:bp?before[0]:"",after:net,addId,fpId});
       }
     }
@@ -646,7 +665,8 @@ globalThis.AtriumECO = (() => {
       }
       if(consistent(p=>p.value??"","comment")&&(bp.value??"")!==c.value)add({...t,action:"value",id:changeId("value",c.key),object:c.ref,before:c.value,after:bp.value??""});
       if(consistent(p=>up(defs.get(p.def)?.footprint?.name),"footprint")&&bd?.footprint&&up(bd.footprint.name)!==up(wanted(c.sd))){
-        const pins=[...pinTable(c.sd).keys()].sort(cmp).join(),compatible=bd.symbol&&!bd.mirrorOf&&[...pinTable(bd).keys()].sort(cmp).join()===pins;
+        const pinKey=def=>[...pinTable(def).keys()].flatMap(n=>padsFor(def,n)).sort(cmp).join();
+        const pins=pinKey(c.sd),compatible=bd.symbol&&!bd.mirrorOf&&pinKey(bd)===pins&&JSON.stringify(c.sd?.pinMap||null)===JSON.stringify(bd.pinMap||null);
         const name=(c.sd?.name||"Component")+" ("+bd.footprint.name+")",reuse=project.library.find(d=>d.name===name&&d.symbol&&up(d.footprint?.name)===up(bd.footprint.name));
         add({...t,action:"footprint",id:changeId("footprint",c.key),object:c.ref,before:wanted(c.sd)||"(none)",after:bd.footprint.name,beforeDef:c.def,
           def:compatible?bd.id:reuse?reuse.id:A.id(),...(compatible||reuse?{}:{cloneOf:c.def,boardDef:bd.mirrorOf||bd.id,name})});

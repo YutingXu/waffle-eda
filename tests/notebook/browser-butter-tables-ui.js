@@ -7,7 +7,6 @@ const assert = require("node:assert/strict"), path = require("node:path"), {path
 async function open(browser, touch) {
   const page = await browser.newPage({viewport:{width:1250, height:900}, hasTouch:touch, reducedMotion:"reduce"});
   page.errors = []; page.on("pageerror", e => page.errors.push(e.message)); page.setDefaultTimeout(10000);
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.getByRole("button", {name:/^(Try the Demo|Load a demo)$/i}).click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();

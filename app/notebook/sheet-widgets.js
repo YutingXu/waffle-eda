@@ -61,9 +61,20 @@ globalThis.AtriumSheetWidgets = (() => {
     const t=api?api.thread(project,r.threadId):project.review?.records?.[r.threadId];
     return t ? t.status === "resolved" : null;
   }
-  function todoRows(project,s,ctx) {
+  function todoCell(project,doc,text,ctx) {
+    const M=ctx.mentions || G.AtriumMentions;
+    if (!M?.segments || !project) return textCell(text);
+    const spans=[];
+    for (const seg of M.segments(text)) {
+      if (!seg.mention) { spans.push({text:seg.text}); continue; }
+      const target=M.resolveTarget?.(project,doc,seg.mention,ctx.host);
+      spans.push(target ? {text:seg.text,token:"accent",target} : {text:seg.text});
+    }
+    return spans.some(sp=>sp.target) ? {...textCell(text),spans} : textCell(text);
+  }
+  function todoRows(project,doc,s,ctx) {
     return s.rows.map(r=>{
-      const done=checked(project,r,ctx), out=row(r.text,r.assignee || "",r.due || "");
+      const done=checked(project,r,ctx), out=row(todoCell(project,doc,r.text,ctx),r.assignee || "",r.due || "");
       return {...out,id:r.id,checked:done,action:"toggle",...(done===null?{error:"Review thread unavailable"}:{}),...(r.link?{link:{...r.link}}:{})};
     });
   }
@@ -158,7 +169,7 @@ globalThis.AtriumSheetWidgets = (() => {
     if (!valid(item,{cacheTable:true})) return frozen({title:"Widget unavailable",width:item.w,height:item.h,rows:[row(textCell(item.text || "Invalid widget","broken"))],fallback:{type:"text",text:item.text || "Invalid widget"}});
     if(type==="table" && s.tableVersion===1) return G.AtriumTableVisual?.view(project,doc,item,ctx) || storedFallback(item);
     let rows=[],plot=null;
-    if (type==="todo") rows=todoRows(project,s,ctx);
+    if (type==="todo") rows=todoRows(project,doc,s,ctx);
     else if (type==="table") rows=tableRows(project,doc,s,ctx);
     else if (type==="pin-map") rows=pinRows(project,s,ctx);
     else if (type==="power-budget") rows=budget(project,doc,s,ctx);
@@ -204,8 +215,20 @@ globalThis.AtriumSheetWidgets = (() => {
       for (let j=0;j<count;j++) {
         const c=r.cells[j]; if (!c) continue;
         ctx.save();ctx.beginPath();ctx.rect(pad+j*col,top,col-.15,line);ctx.clip();
-        ctx.font=(r.header?"600 ":"")+font+"px system-ui";ctx.fillStyle=t[c.token==="link"?"accent":c.token] || (r.header?t.muted:t.ink);
-        ctx.fillText((j===0?mark:"")+c.text,pad+j*col,top);
+        ctx.font=(r.header?"600 ":"")+font+"px system-ui";
+        if (j===0 && c.spans?.length) {
+          let dx=pad+j*col;
+          const widthOf=s=>ctx.measureText ? ctx.measureText(s).width : s.length*font*.55;
+          if (mark) { ctx.fillStyle=t.ink; ctx.fillText(mark,dx,top); dx+=widthOf(mark); }
+          for (const sp of c.spans) {
+            ctx.fillStyle=sp.token ? (t[sp.token] || t.accent) : t.ink;
+            ctx.fillText(sp.text,dx,top);
+            dx+=widthOf(sp.text);
+          }
+        } else {
+          ctx.fillStyle=t[c.token==="link"?"accent":c.token] || (r.header?t.muted:t.ink);
+          ctx.fillText((j===0?mark:"")+c.text,pad+j*col,top);
+        }
         ctx.restore();
       }
       top+=line;

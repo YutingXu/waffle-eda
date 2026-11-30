@@ -77,18 +77,71 @@ globalThis.AtriumAltiumIO = (() => {
       return {manifest:{name:name.replace(/\.[^.]+$/,""),paths,...(drillPlots?.length?{drillPlots}:{}),
         ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(Object.keys(parameters).length?{parameters}:{})},documents:[],library:[],notes:[]};
     }
-    if(!["schdoc","pcbdoc","schlib","pcblib"].includes(ext))throw Error("Choose a Waffle project, SchDoc, PcbDoc, SchLib or PcbLib.");
-    const binary=signature.every((n,i)=>bytes[i]===n);
-    const ascii=binary?null:new TextDecoder("windows-1252").decode(bytes);
-    if(ascii!==null&&!/(?:^|\|)(?:HEADER|RECORD)=/im.test(ascii))throw Error("Unrecognised Altium file header.");
-    const importer=ext.startsWith("sch")?AtriumSCH:AtriumPCB;
-    const parsed=importer.read(name,binary?streams(bytes,ext==="pcbdoc"||ext==="pcblib"):null,ascii,options);
-    globalThis.AtriumImportFormats?.scrub?.(parsed,options.fidelity);
-    if(!binary)for(const doc of parsed.documents)doc.sourceEncoding="ascii";
-    if(binary && parsed.documents.length && globalThis.AtriumSourceFile){
-      const digest=AtriumSourceFile.sha256(bytes);
-      for(const doc of parsed.documents)doc.sourceSha256=digest;
+    function unpackIntLibStream(raw) {
+      if (raw.length >= 8 && signature.every((n, i) => raw[i] === n)) return raw;
+      const inflator = globalThis.AtriumImportFormats?.inflateZlib;
+      const isZlibAt = i => raw.length >= i + 6 && (raw[i] & 15) === 8 && (raw[i] >> 4) <= 7 && !((raw[i] * 256 + raw[i + 1]) % 31) && !(raw[i + 1] & 32);
+      if (raw[0] === 2 && isZlibAt(1)) {
+        if (!inflator) throw Error("Compressed IntLib streams require AtriumImportFormats.");
+        return inflator(raw.subarray(1), 256 * 1048576, false, "IntLib stream");
+      }
+      if (raw[0] === 0 && raw.length >= 9) return raw.subarray(1);
+      if (isZlibAt(0)) {
+        if (!inflator) throw Error("Compressed IntLib streams require AtriumImportFormats.");
+        return inflator(raw, 256 * 1048576, false, "IntLib stream");
+      }
+      return raw;
     }
+    function readAltiumMember(memberName, memberBytes, memberExt) {
+      const binary=signature.every((n,i)=>memberBytes[i]===n);
+      const ascii=binary?null:new TextDecoder("windows-1252").decode(memberBytes);
+      if(ascii!==null&&!/(?:^|\|)(?:HEADER|RECORD)=/im.test(ascii))throw Error("Unrecognised Altium file header.");
+      const importer=memberExt.startsWith("sch")?AtriumSCH:AtriumPCB;
+      const parsed=importer.read(memberName,binary?streams(memberBytes,memberExt==="pcbdoc"||memberExt==="pcblib"):null,ascii,options);
+      globalThis.AtriumImportFormats?.scrub?.(parsed,options.fidelity);
+      if(!binary)for(const doc of parsed.documents)doc.sourceEncoding="ascii";
+      if(binary && parsed.documents.length && globalThis.AtriumSourceFile){
+        const digest=AtriumSourceFile.sha256(memberBytes);
+        for(const doc of parsed.documents)doc.sourceSha256=digest;
+      }
+      return parsed;
+    }
+    if(ext==="intlib"){
+      if(!signature.every((n,i)=>bytes[i]===n))throw Error("The Altium integrated library is not a compound file.");
+      const container=streams(bytes,false);
+      const digest=globalThis.AtriumSourceFile?.sha256?AtriumSourceFile.sha256(bytes):(options.sha256||null);
+      const pairInputs=[],spiceStreams=[];
+      for(const [path,raw] of container.entries()){
+        if(/\.(schlib|pcblib)$/i.test(path)){
+          const subExt=path.split(".").pop().toLowerCase();
+          const parsed=readAltiumMember(path,unpackIntLibStream(raw),subExt);
+          pairInputs.push({name:path,sha256:digest,library:parsed.library||[],sourceKind:"altium-intlib",sourceFile:name});
+        }else if(/\.(mdl|ckt)$/i.test(path)){
+          const unpacked=unpackIntLibStream(raw);
+          const file=path.split("/").pop(),stem=file.replace(/\.[^.]+$/,"");
+          spiceStreams.push({path,name:file,stem,kind:path.split(".").pop().toLowerCase(),text:new TextDecoder("windows-1252").decode(unpacked)});
+        }
+      }
+      if(!pairInputs.length)throw Error("No supported SchLib or PcbLib entries were found inside the IntLib.");
+      const paired=globalThis.AtriumLibraryImportAltium?.pair
+        ? globalThis.AtriumLibraryImportAltium.pair(pairInputs,{existing:options.existing})
+        : (()=>{const all=[];for(const f of pairInputs)for(const d of f.library){const copy=JSON.parse(JSON.stringify(d));copy.source={kind:"altium-intlib",file:name,...(digest?{sha256:digest}:{}),entry:String(d.name||"")};all.push(copy);}return {library:all,report:null};})();
+      if(spiceStreams.length){
+        const norm=s=>String(s||"").trim().toLowerCase();
+        const usedSpice=new Set();
+        for(const def of paired.library)for(const m of def.models||[]){
+          const hit=spiceStreams.find(sp=>(m.dataFiles||[]).some(df=>norm(df.entity)===norm(sp.name)||norm(df.entity)===norm(sp.stem))||norm(m.name)===norm(sp.stem)||norm(m.name)===norm(sp.name));
+          if(hit){m.text=hit.text;m.stream=hit.path;usedSpice.add(hit);}
+        }
+        if(paired.report)paired.report.spiceModels=spiceStreams.length;
+      }
+      const notes=[...(paired.report?.notes||[])];
+      if(spiceStreams.length)notes.push(`Captured ${spiceStreams.length} embedded SPICE model stream${spiceStreams.length===1?"":"s"} (.mdl/.ckt).`);
+      if(!paired.library.length&&!paired.report?.skipped)throw Error("No supported documents or library entries were found.");
+      return {documents:[],library:paired.library,notes,...(paired.report?{pairing:paired.report}:{}),...(spiceStreams.length?{spiceModels:spiceStreams}:{})};
+    }
+    if(!["schdoc","pcbdoc","schlib","pcblib"].includes(ext))throw Error("Choose a Waffle project, SchDoc, PcbDoc, SchLib, PcbLib or IntLib.");
+    const parsed=readAltiumMember(name,bytes,ext);
     if(!parsed.documents.length&&!parsed.library.length)throw Error("No supported documents or library entries were found.");
     return parsed;
   }
