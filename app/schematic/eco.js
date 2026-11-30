@@ -1200,7 +1200,8 @@ globalThis.AtriumECO = (() => {
       return b;
     };
     const check=(label,value,title)=>{const l=node("label",null,"ui-checkbox-row eco-opt"),c=node("input",null,"ui-checkbox");c.type="checkbox";c.checked=value;l.append(c,node("span",label));if(title)l.title=title;return [l,c];};
-    const dialog=node("dialog",null,"work-dialog eco-dialog");dialog.setAttribute("aria-label","Engineering change order");
+    const dialog=node("dialog",null,"work-dialog ui-dialog ui-split-dialog eco-dialog");dialog.setAttribute("aria-label","Engineering change order");
+    dialog.dataset.docked="true";
     let direction=o.reverse||o.direction==="sch"?"sch":"pcb";
     // Altium updates from the whole project; a single sheet stays one choice away.
     let scope="*",boardId=ctx.doc?.kind==="pcb"?ctx.doc.id:(globalThis.Atrium?.preferredDocument?.(project,"pcb",ctx.doc?.id)?.id||boards[0].id);
@@ -1208,20 +1209,20 @@ globalThis.AtriumECO = (() => {
     const startDoc=H?.currentId?.(),startSel=H?.selection?.()||[];
     const collapsed=new Set();
     let matchDecisions=[],planToken=0,closed=false,matchPage=0,planScope="";
-    const head=node("div",null,"eco-head"),headMain=node("div",null,"eco-head-main"),title=node("h2"),sub=node("span","Comparing…","ui-badge eco-sub");
+    const head=node("div",null,"ui-split-head"),headMain=node("div",null,"ui-split-head-main"),title=node("h2",null,"ui-dialog-title"),sub=node("span","Comparing…","ui-badge eco-sub");
     headMain.append(title,sub);
     const gear=button("",()=>{settings=!settings;render();},"Never-sync rules, defaults for new parts and the sync history","eco-gear","secondary");
     gear.dataset.size="sm";gear.append(AtriumNavCommon.icon("settings"),node("span","Sync Settings"));
-    const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Center ECO dialog");dockBtn.setAttribute("aria-pressed","false");dockBtn.title="Center dialog";dockBtn.append(AtriumNavCommon.icon("right"));
+    const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Float ECO dialog");dockBtn.setAttribute("aria-pressed","true");dockBtn.title="Float dialog";dockBtn.append(AtriumNavCommon.icon("right"));
     dockBtn.onclick=()=>{
-      const fl=dialog.dataset.floating==="true";
-      dialog.dataset.floating=fl?"false":"true";
-      dockBtn.setAttribute("aria-pressed",fl?"false":"true");
-      dockBtn.title=fl?"Center dialog":"Dock to side";
-      dockBtn.setAttribute("aria-label",fl?"Center ECO dialog":"Dock ECO dialog to side");
+      const docked=dialog.dataset.docked==="true";
+      if(docked)delete dialog.dataset.docked; else dialog.dataset.docked="true";
+      dockBtn.setAttribute("aria-pressed",docked?"false":"true");
+      dockBtn.title=docked?"Dock to side":"Float dialog";
+      dockBtn.setAttribute("aria-label",docked?"Dock ECO dialog to side":"Float ECO dialog");
     };
-    const closeX=node("button","×","ui-close");closeX.type="button";closeX.setAttribute("aria-label","Close Engineering Change Order");closeX.onclick=()=>dialog.close();
-    const headTools=node("div",null,"eco-head-tools");headTools.append(gear,dockBtn,closeX);
+    const closeX=node("button","","ui-close");closeX.type="button";closeX.setAttribute("aria-label","Close Engineering Change Order");closeX.onclick=()=>dialog.close();
+    const headTools=node("div",null,"ui-split-head-actions");headTools.append(gear,dockBtn,closeX);
     head.append(headMain,headTools);
     const dir=node("select",null,"ui-field");dir.setAttribute("aria-label","Direction");
     dir.add(new Option("Update PCB from schematics","pcb"));dir.add(new Option("Update schematics from PCB","sch"));dir.value=direction;
@@ -1244,9 +1245,11 @@ globalThis.AtriumECO = (() => {
     const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes (R12, GND, footprint…)";search.setAttribute("aria-label","Search changes");
     const chips=node("div",null,"ui-chips eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
     tools.append(AtriumUI.searchField(search),chips);
+    globalThis.AtriumUIKit?.adoptSearch?.(search);
     const controls=node("div",null,"eco-controls");controls.append(bar,opts,tools);
     const body=node("div",null,"eco-body");
     const wrap=node("div",null,"eco-table-wrap"),table=node("table",null,"ui-table eco-table"),thead=node("thead"),tbody=node("tbody");
+    table.dataset.flush="";
     const all=node("input");all.type="checkbox";all.setAttribute("aria-label","Include all changes");
     const hr=node("tr"),th0=node("th",null,"eco-enable");th0.append(all);hr.append(th0);
     for(const [t,c] of [["Change","eco-what"],["Where","eco-doc"],["Check","eco-state"],["Done","eco-state"],["Message","eco-msg"],["",""]])hr.append(node("th",t,c));
@@ -1265,7 +1268,9 @@ globalThis.AtriumECO = (() => {
     const notes=node("details",null,"eco-notes"),notesSum=node("summary"),notesList=node("ul");notes.append(notesSum,notesList);
     const status=node("span",null,"eco-status");status.setAttribute("role","status");
     const say=t=>{status.textContent=t;};
-    const footer=node("div",null,"work-actions eco-actions");
+    const footer=node("footer",null,"ui-split-foot eco-actions");
+    const footStart=node("div",null,"ui-split-foot-start");
+    const footEnd=node("div",null,"ui-split-foot-end work-actions");
     const doOpenFile=async()=>{
       try{
         const f=await ctx.pickFile([".waffle-eco"]);if(!f)return;
@@ -1389,7 +1394,9 @@ globalThis.AtriumECO = (() => {
         if(p.direction!=="sch"&&r.applied&&afterUpdate()!=="stay")showBoard(p.board,msg);
       }catch(e){say(e.message);}
     },"Apply the ticked changes (one undo step)","is-primary","primary");
-    footer.append(ecoFileBtn,status,button("Close",()=>dialog.close(),null,null,"secondary"),validate,run2);
+    footStart.append(ecoFileBtn,status);
+    footEnd.append(button("Close",()=>dialog.close(),null,null,"secondary"),validate,run2);
+    footer.append(footStart,footEnd);
     dialog.append(head,controls,matchBox,body,detail,warnBox,diffBox,reportBox,notes,footer);
     const memo=()=>loadMemo(memoKey(boardId,direction)),saveMemoNow=()=>saveMemo(memoKey(boardId,direction),memo());
     async function compare(){
@@ -1692,7 +1699,7 @@ globalThis.AtriumECO = (() => {
       dialog.remove();
     };
     run2.dataset.uiDefault="false";
-    globalThis.AtriumShell?.adoptDialog?.(dialog, {title, body, actions:footer, sheet:true, order:"provided", defaultAction:false});
+    globalThis.AtriumShell?.adoptDialog?.(dialog, {title, body, actions:footEnd, sheet:true, order:"provided", defaultAction:false});
     dialog.showModal();compare();
     // Net class and pair directives need the rules module, which the editor loads on demand.
     if(!globalThis.AtriumRules&&globalThis.AtriumLazy?.need)AtriumLazy.need("AtriumRules").then(()=>{if(dialog.open&&!executed&&!checked)compare();},()=>{});

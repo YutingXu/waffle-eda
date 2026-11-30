@@ -1,16 +1,13 @@
-/* Engineering change order (Update PCB / Update Schematics, Sync Settings). Builds on .work-dialog.
+/* Engineering change order (Update PCB / Update Schematics, Sync Settings). Uses shared .ui-split-dialog shell.
    Loaded with eco.js (lazy.js). Docked to the right by default so the canvas stays visible for linked preview. */
-.eco-dialog {width:min(880px,var(--dialog-avail-w));height:var(--dialog-avail-h);max-height:var(--dialog-avail-h);margin:0 0 0 auto;padding:0;display:flex;flex-direction:column;overflow:hidden}
-.eco-dialog[data-floating="true"] {margin:auto;height:min(760px,var(--dialog-avail-h))}
-.eco-dialog:not([open]) {display:none}
+.eco-dialog.ui-dialog {
+  --ui-dialog-width:min(880px,var(--dialog-avail-w));
+  --ui-dialog-max-height:min(760px,var(--dialog-avail-h));
+  --ui-dock-width:min(880px,var(--dialog-avail-w));
+}
+.eco-dialog.ui-dialog[data-docked=true] {translate:none}
 .eco-dialog .is-hidden {display:none}
-
-/* Header */
-.eco-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);padding:var(--s-12) var(--s-16);border-bottom:1px solid var(--line);flex:0 0 auto}
-.eco-head-main {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap;min-width:0}
-.eco-dialog .eco-head h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold);line-height:var(--lh-tight)}
 .eco-sub {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.eco-head-tools {display:flex;align-items:center;gap:var(--s-4);flex:0 0 auto}
 .eco-gear {flex:none;display:inline-flex;align-items:center;gap:var(--s-6)}
 
 /* Compact control strip */
@@ -98,9 +95,8 @@
 .eco-notes summary {color:var(--warn-ink);cursor:default}
 .eco-notes ul {margin:var(--s-4) 0 0;padding-left:var(--s-16);max-height:16vh;overflow:auto;color:var(--muted)}
 
-/* Single-row footer */
-.eco-actions {display:flex;align-items:center;gap:var(--s-8);margin:0;padding:var(--s-12) var(--s-16);border-top:1px solid var(--line);background:var(--panel);flex:0 0 auto;flex-wrap:nowrap}
-.eco-status {margin:0 auto 0 var(--s-4);font-size:var(--fs-11);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* Single-row footer (layout from .ui-split-foot) */
+.eco-status {margin:0;font-size:var(--fs-11);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 
 /* Sync Settings page */
 .eco-settings {flex:1 1 0;overflow:auto;padding:var(--s-16)}
