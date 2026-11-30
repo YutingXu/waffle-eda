@@ -252,9 +252,9 @@ globalThis.AtriumAltiumExport = (() => {
           const rot = len ? (Math.abs(d[0]) >= Math.abs(d[1]) ? (d[0] > 0 ? 0 : 2) : (d[1] < 0 ? 1 : 3)) : 0;
           const flags = rot | (pin.hidden ? 4 : 0) | 8 | 16;
           const swap = pin.swapGroup ?? pin.pinGroup;
-          const swapId = swap == null ? "" : String(swap).trim();
+          const swapId = swap == null ? "" : text(swap).trim();
           owned(owner, gate, [["RECORD", 2], ["OWNERPARTDISPLAYMODE", 0], ["ELECTRICAL", Math.min(ELECTRICAL_MAX, Math.max(0, pin.electrical ?? 4))], ["PINCONGLOMERATE", flags],
-            ...dxp("PINLENGTH", len), ...at("LOCATION", wb), ["NAME", text(pin.name || "")], ["DESIGNATOR", text(pin.number || "")], ...(swapId ? [["SWAPIDPIN", text(swapId)]] : [])]);
+            ...dxp("PINLENGTH", len), ...at("LOCATION", wb), ["NAME", text(pin.name || "")], ["DESIGNATOR", text(pin.number || "")], ...(swapId && swapId !== "0" ? [["SWAPIDPIN", swapId]] : [])]);
           counts.pins++;
         }
         view.shapes.forEach((s, k) => { if (!used.has(k)) shapeRecords(owner, gate, s, world); });

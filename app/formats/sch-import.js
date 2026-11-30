@@ -453,7 +453,7 @@ globalThis.AtriumSCH = (() => {
           const hidden=Boolean(flags&4), s0=c.symbol.shapes.length, x0=c.pinText.length;
           if(hidden)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
           const swap=r.SWAPIDPIN!=null?String(r.SWAPIDPIN).trim():"";
-          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap?{swapGroup:swap}:{})});
+          c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4),...(swap&&swap!=="0"?{swapGroup:swap}:{})});
           kept(c.symbol.pins.at(-1));if(hidden)approximated("Implicit hidden-pin net assignment requires review.");
           if(!hidden){
             // A pin record has no width. Altium draws the pin line with the Small pen, the same as a Small wire.
