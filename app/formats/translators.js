@@ -168,8 +168,10 @@ globalThis.AtriumTranslators = (() => {
   function importFiles(input, options = {}) {
     const files = readFiles(input);
     const selectedSheet=files.some(f=>/\.schdoc$/i.test(f.name));
+    const selectedDbLib=files.some(f=>/\.(dblib|svndblib)$/i.test(f.name)) || options.translator==="altium-dblib";
     const detected = files.map(file => {
       if(selectedSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name))return format("altium","import");
+      if(selectedDbLib && /\.(csv|xlsx)$/i.test(file.name))return format("altium-dblib","import");
       const descriptor = R.detect(file.name, file.bytes);
       if (descriptor) return descriptor;
       const named = R.forName(file.name, null);
@@ -179,7 +181,7 @@ globalThis.AtriumTranslators = (() => {
     const explicit = options.translator == null ? null : format(options.translator, "import");
     const members = [...new Set(detected)], designs = members.filter(row => row.group === "design");
     const companionOwner = designs.find(row => members.some(member => row.companions?.includes(member.id)));
-    const main = explicit || companionOwner || designs[0] || members[0], hasMain = members.includes(main);
+    const main = explicit || members.find(row => row.id === "altium-dblib") || companionOwner || designs[0] || members[0], hasMain = members.includes(main);
     const allowed = row => row === main || main.group && (row.group === main.group ||
       members.some(member => member.group === main.group && member.companions?.includes(row.id)));
     if (!hasMain || !members.every(allowed)) throw Error("The selected files cannot be opened together by the " + main.label + " translator.");

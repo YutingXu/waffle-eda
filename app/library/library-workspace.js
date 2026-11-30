@@ -223,6 +223,7 @@ globalThis.AtriumLibraryView = (() => {
       {label: "Open library file…", run: () => api.openLibraryFile(ctx).then(lib => { if (lib) selectSource(lib.id); })},
       {label: "Add library folder…", run: () => api.folderUI(u => u.addFolder(ctx, {started: selectSource, done: () => render()}))},
       {label: "Import library files…", run: () => api.folderUI(u => u.importFiles(ctx, {started: selectSource, done: selectSource}))},
+      {label: "Import Altium DbLib…", run: () => globalThis.AtriumLazy?.need?.("AtriumLibraryImportDbLib")?.then(d => d?.openDialog?.(ctx, {done: () => render()}))},
       {label: "Group library…", run: () => api.groupUI(u => u.dialog(ctx, S.lib?.kind === "group" ? S.lib.id : null, {onChoose: id => { if (id) selectSource(id); else render(); }}))},
       "-",
       {label: "Get KiCad libraries…", run: () => api.folderUI(u => u.getKiCad(ctx, {started: selectSource, done: () => render()}))},

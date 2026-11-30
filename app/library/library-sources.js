@@ -26,7 +26,7 @@ globalThis.AtriumLibrarySources = (() => {
   const Store = () => globalThis.AtriumLibraryStore, Lib = () => globalThis.AtriumLibrary;
   const KI = () => globalThis.AtriumLibraryImportKiCad, SX = () => globalThis.AtriumSexpr;
   const INDEX_VERSION = 3;
-  const LIMITS = Object.freeze({files: 200000, depth: 24, component: 4 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
+  const LIMITS = Object.freeze({files: 200000, depth: 24, component: 4 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, intlib: 128 << 20, lbr: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
   const sha = s => Store().sha256(s);
   const hid = (...parts) => "lib-" + sha(parts.join("\u0001")).slice(0, 24);
   const base = p => String(p).split("/").pop();
@@ -49,6 +49,8 @@ globalThis.AtriumLibrarySources = (() => {
     if (lower.endsWith(".kicad_mod")) return "kicad-mod";
     if (lower.endsWith(".schlib")) return "schlib";
     if (lower.endsWith(".pcblib")) return "pcblib";
+    if (lower.endsWith(".intlib")) return "intlib";
+    if (lower.endsWith(".lbr")) return "lbr";
     if (lower.endsWith(".atrlib")) return "atrlib";
     if (lower === "library.json" && parts.length === 1) return "atrium-library";
     if (lower.endsWith(".json") && parts.length >= 2 && parts[parts.length - 2] === "components") return "component";
@@ -58,14 +60,16 @@ globalThis.AtriumLibrarySources = (() => {
   const asBytes = v => typeof v === "string" ? new TextEncoder().encode(v) : v instanceof Uint8Array ? v : new Uint8Array(v);
 
   // ------------------------------------------------------------------ rows (parse once per file)
-  const pinRows = pins => (pins || []).slice(0, LIMITS.pins).map(p => [str(p.number, 32), str(p.name, 64)]);
+  const pinRows = pins => (pins || []).slice(0, LIMITS.pins).map(p => [str(p.number, 32), str(p.name, 64), ...(p.alt != null ? [p.alt ? 1 : 0] : [])]);
   const padRows = pads => (pads || []).filter(p => !p.thermalVia).slice(0, LIMITS.pads).map(p => [str(p.number ?? "", 32), p.drill > 0 && p.plated !== false ? 1 : 0]);
   function defRow(def) {
     const L = Lib(), params = obj(def.parameters) ? Object.fromEntries(Object.entries(def.parameters).filter(([, v]) => typeof v !== "object").slice(0, 40).map(([k, v]) => [str(k, 64), str(v)])) : {};
     return {t: "def", id: str(def.id, 128), n: str(def.name), rev: Number.isInteger(def.rev) ? def.rev : 1, hash: L ? L.defHash(def) : null,
       ref: str(def.prefix, 16), val: str(def.value), cat: str(def.category, 128), d: str(def.description, 1024), params,
       ...(def.package ? {pkg: str(def.package)} : {}), ...heightFields(def.height), ...heightFields(def.footprint?.height, "fpHeight"),
-      ...(def.symbol ? {pins: pinRows(def.symbol.pins), parts: def.symbol.parts || 1} : {}), ...(def.footprint ? {pads: padRows(def.footprint.pads), fpn: str(def.footprint.name)} : {}),
+      ...(def.symbol ? {pins: pinRows(def.symbol.pins), parts: def.symbol.parts || 1, ...(def.symbol.alternate ? {alt: 1} : {})} : {}),
+      ...(def.pinMap ? {pinMap: def.pinMap} : {}),
+      ...(def.footprint ? {pads: padRows(def.footprint.pads), fpn: str(def.footprint.name)} : {}),
       ...(def.model3d || def.footprint?.model3d || def.footprint?.bodies3d?.length ? {m3: 1} : {})};
   }
   // KiCad: pins straight from the tree (no geometry), so a library of 20,000 symbols indexes quickly.
@@ -74,11 +78,11 @@ globalThis.AtriumLibrarySources = (() => {
     return r.entries.map(e => {
       const props = KI().properties(e.node);
       const pins = [], seen = new Set();
-      let parts = 1;
+      let parts = 1, alt = 0;
       for (const sub of S.all(e.node, "symbol")) {
         const m = /_(\d+)_(\d+)$/.exec(String(sub[1] ?? "")), unit = m ? +m[1] : 0, style = m ? +m[2] : 0;
         if (unit > parts) parts = Math.min(64, unit);
-        if (style === 2) continue;
+        if (style === 2) { alt = 1; continue; }
         for (const pin of S.all(sub, "pin")) {
           const number = str(S.val(pin, "number"), 32), name = str(S.val(pin, "name"), 64);
           const k = number + "|" + unit;
@@ -88,7 +92,7 @@ globalThis.AtriumLibrarySources = (() => {
       }
       return {t: "sym", n: e.name, asset: sha(JSON.stringify(e.node)), x: e.extends, lib: r.library, props, power: !!S.one(e.node, "power"), ref: props.Reference || "", val: props.Value || "",
         fp: props.Footprint || "", d: props.Description || props.ki_description || "", kw: props.ki_keywords || "", ds: props.Datasheet && props.Datasheet !== "~" ? props.Datasheet : "",
-        ...(e.extends ? {} : {pins, parts})};
+        ...(e.extends ? {} : {pins, parts, ...(alt ? {alt: 1} : {})})};
     });
   }
   function kicadFootprintRows(text, path) {
@@ -144,7 +148,7 @@ globalThis.AtriumLibrarySources = (() => {
     if (!IO?.read) throw Error("Altium library reading is not loaded.");
     const lib = IO.read(base(path), bytes).library || [];
     if (kind === "schlib") return lib.filter(d => d.symbol).map(d => ({t: "sym", n: str(d.name), asset: Lib().defHash(d), params: d.parameters, fpn: str(d.footprintName), ref: str(d.prefix, 16), val: str(d.value), cat: str(d.category, 128), d: str(d.description, 1024),
-      pins: pinRows(d.symbol.pins), parts: d.symbol.parts || 1}));
+      pins: pinRows(d.symbol.pins), parts: d.symbol.parts || 1, ...(d.symbol.alternate ? {alt: 1} : {}), ...(d.pinMap ? {pinMap: d.pinMap} : {})}));
     const geo = globalThis.AtriumLibraryImportAltium?.geometry;
     return lib.filter(d => d.footprint).map(d => {
       const fp = d.footprint;
@@ -177,6 +181,25 @@ globalThis.AtriumLibrarySources = (() => {
     if (!v.ok) throw Error(base(path) + ": " + v.errors[0]);
     return [defRow(def)];
   }
+  function integratedRows(kind, bytes, path) {
+    let parsed;
+    if (kind === "intlib") {
+      if (!globalThis.AtriumIO?.read) throw Error("Altium library reading is not loaded.");
+      parsed = AtriumIO.read(base(path), bytes);
+    } else {
+      const E = globalThis.AtriumEagleImport;
+      if (!E?.readLibrary) throw Error("Eagle library reading is not loaded.");
+      parsed = E.readLibrary(base(path), bytes);
+    }
+    const fam = parsed.componentFamilies?.length ? [{t: "library-file", scope: base(path), families: parsed.componentFamilies}] : [];
+    const defs = (parsed.library || []).map((d, i) => ({
+      ...defRow(d),
+      id: d.id || String(i),
+      entry: str(d.source?.entry || d.name),
+      ...(d.source?.footprint?.entry ? {fpEntry: str(d.source.footprint.entry)} : {})
+    }));
+    return [...fam, ...defs];
+  }
   function rowsOf(kind, bytes, path) {
     if (bytes.length > (LIMITS[kind] || LIMITS.component)) throw Error(base(path) + " is too large for a library file.");
     globalThis.AtriumImportFormats?.resetBudget?.();
@@ -190,6 +213,7 @@ globalThis.AtriumLibrarySources = (() => {
     if (kind === "kicad-mod") return kicadFootprintRows(bytes, path);
     if (kind === "kicad-table") return tableRows(decode(bytes), path);
     if (kind === "schlib" || kind === "pcblib") return altiumRows(kind, bytes, path);
+    if (kind === "intlib" || kind === "lbr") return integratedRows(kind, bytes, path);
     return atriumRows(kind, bytes, path);
   }
 
@@ -238,7 +262,7 @@ globalThis.AtriumLibrarySources = (() => {
   const mergeFiles = (base, patch, removed) => removeFiles({...base, ...patch}, removed);
 
   // ------------------------------------------------------------------ assembly (rows -> stub definitions)
-  const stubSymbol = (pins, parts) => ({pins: (pins || []).map(([number, name]) => ({number, name, x: 0, y: 0})), shapes: [], ...(parts > 1 ? {parts} : {})});
+  const stubSymbol = (pins, parts, alt) => ({pins: (pins || []).map(([number, name, a]) => ({number, name, x: 0, y: 0, ...(a != null ? {alt: !!a} : {})})), shapes: [], ...(parts > 1 ? {parts} : {}), ...(alt ? {alternate: true} : {})});
   const stubFootprint = (name, pads, m3, height) => ({name, pads: (pads || []).map(([number, th]) => ({number, x: 0, y: 0, w: 1, h: 1, drill: th ? .5 : 0})),
     shapes: [], ...(m3 ? {model3d: {}} : {}), ...heightFields(height)});
   const kicadPrefix = ref => String(ref || "U").replace(/[?\d]+$/, "").replace(/[^A-Za-z#_]/g, "") || "U";
@@ -287,8 +311,12 @@ globalThis.AtriumLibrarySources = (() => {
         if (r.t === "meta") meta = r;
         else if (r.t === "library-file") nested.set(path, r);
         else if (r.t === "def") {
-          const def = atriumStub(r, path); defs.push(def);
+          const def = f.kind === "intlib" || f.kind === "lbr" ? integratedStub(r, path, f.kind) : atriumStub(r, path);
+          defs.push(def);
           if (nested.has(path)) nestedRefs.push([def, path, nested.get(path).scope]);
+          if (f.kind === "intlib" || f.kind === "lbr") {
+            if (def.symbol && def.footprint) report.paired++; else if (def.symbol) report.symbolOnly++; else report.footprintOnly++;
+          }
         }
         else if (f.kind === "kicad-sym") {
           const lib = alias(path) || r.lib;
@@ -341,7 +369,7 @@ globalThis.AtriumLibrarySources = (() => {
       const props = Object.assign(Object.create(null), ...chain.slice().reverse().map(c => c.row.props));
       const params = KI().searchParameters(props);
       defs.push({id: hid(libId, "kicad", lib + ":" + r.n), name: r.n, prefix: kicadPrefix(pick("ref")), value: props.Value || r.n, category: categoryOf(lib), description: pick("d"), parameters: params,
-        state: "draft", symbol: stubSymbol(root.pins, root.parts), ...(fp ? {footprint: stubFootprint(fp.n, fp.pads, fp.m3), footprintName: fp.n} : want ? {footprintName: fpName} : {}),
+        state: "draft", symbol: stubSymbol(root.pins, root.parts, root.alt || r.alt), ...(fp ? {footprint: stubFootprint(fp.n, fp.pads, fp.m3), footprintName: fp.n} : want ? {footprintName: fpName} : {}),
         stub: {kind: "kicad", entry: lib + ":" + r.n, assets: chain.map(c => c.row.asset), files: [...new Set(chain.map(c => c.row.path))], ...(fp ? {footprint: fp.path, footprintLibrary: fp.lib} : {})}});
     }
     for (const group of kicadFps.values()) for (const fp of group) {
@@ -362,7 +390,7 @@ globalThis.AtriumLibrarySources = (() => {
       else if (r.fpn) report.unmatched.push({symbol: r.n, footprint: r.fpn});
       if (fp) { hits.forEach(h => altUsed.add(h)); report.paired++; } else report.symbolOnly++;
       defs.push({id: hid(libId, "altium", r.path + ":" + r.n), name: r.n, prefix: r.ref || "U", value: r.val || r.n, category: r.cat === "Imported symbols" ? "Imported components" : r.cat || "Imported components",
-        description: r.d, parameters: r.params || {}, state: "draft", symbol: stubSymbol(r.pins, r.parts), ...(fp ? {footprint: stubFootprint(fp.n, fp.pads, fp.m3, fp.height)} : {}), ...(r.fpn ? {footprintName: r.fpn} : {}),
+        description: r.d, parameters: r.params || {}, state: "draft", symbol: stubSymbol(r.pins, r.parts, r.alt), ...(r.pinMap ? {pinMap: r.pinMap} : {}), ...(fp ? {footprint: stubFootprint(fp.n, fp.pads, fp.m3, fp.height)} : {}), ...(r.fpn ? {footprintName: r.fpn} : {}),
         stub: {kind: "altium", entry: r.n, assets: [r.asset, fp?.asset], files: [r.path], ...(fp ? {footprint: fp.path, footprintEntry: fp.n} : {})}});
     }
     for (const list of altFps.values()) for (const fp of list) {
@@ -379,8 +407,12 @@ globalThis.AtriumLibrarySources = (() => {
   function atriumStub(r, path) {
     return {id: r.id, rev: r.rev, name: r.n, prefix: r.ref || "U", value: r.val, category: r.cat, description: r.d, parameters: r.params || {},
       ...(r.pkg ? {package: r.pkg} : {}), ...heightFields(r.height),
-      ...(r.pins ? {symbol: stubSymbol(r.pins, r.parts)} : {}), ...(r.pads ? {footprint: stubFootprint(r.fpn, r.pads, r.m3, r.fpHeight)} : {}),
+      ...(r.pins ? {symbol: stubSymbol(r.pins, r.parts, r.alt)} : {}), ...(r.pinMap ? {pinMap: r.pinMap} : {}), ...(r.pads ? {footprint: stubFootprint(r.fpn, r.pads, r.m3, r.fpHeight)} : {}),
       stub: {kind: "atrium", entry: r.id, files: [path], hash: r.hash}};
+  }
+  function integratedStub(r, path, kind) {
+    return {...atriumStub(r, path), state: "draft",
+      stub: {kind, entry: r.entry || r.n, files: [path], hash: r.hash, ...(r.fpEntry ? {footprintEntry: r.fpEntry} : {})}};
   }
 
   // ------------------------------------------------------------------ materialise (stub -> complete definition)
@@ -393,6 +425,12 @@ globalThis.AtriumLibrarySources = (() => {
     if (kind === "schlib" || kind === "pcblib") {
       const defs = globalThis.AtriumIO.read(base(path), bytes).library || [];
       data = new Map(defs.map(d => [kind === "pcblib" ? d.footprint?.name || d.name : d.name, d]));
+    } else if (kind === "intlib") {
+      const defs = globalThis.AtriumIO.read(base(path), bytes).library || [];
+      data = new Map(defs.map((d, i) => [d.source?.entry || d.name || String(i), d]));
+    } else if (kind === "lbr") {
+      const defs = globalThis.AtriumEagleImport.readLibrary(base(path), bytes).library || [];
+      data = new Map(defs.map((d, i) => [d.source?.entry || d.name || String(i), d]));
     } else if (kind === "atrlib") {
       data = new Map(Lib().readLibraryFile(decode(bytes), base(path)).defs.map(d => [d.id, d]));
     } else if (kind === "component") {
@@ -425,7 +463,13 @@ globalThis.AtriumLibrarySources = (() => {
   }
   function matchesProvenance(lib, def, row) {
     const s = row.stub, src = def.source;
-    if (!src || !lib.digests || !["altium", "kicad"].includes(s.kind) || s.files.length > 1) return false;
+    if (!src || !lib.digests) return false;
+    if (s.kind === "intlib" || s.kind === "lbr") {
+      const f = s.files[0];
+      return src.kind === (s.kind === "intlib" ? "altium-intlib" : "eagle-lbr") &&
+        src.file === base(f) && src.sha256 === lib.digests[f] && src.entry === s.entry;
+    }
+    if (!["altium", "kicad"].includes(s.kind) || s.files.length > 1) return false;
     const sym = s.files[0], fp = s.footprint, primary = sym || fp;
     const symKind = s.kind === "altium" ? "altium-schlib" : "kicad-symbol";
     const fpKind = s.kind === "altium" ? "altium-pcblib" : "kicad-footprint";
@@ -484,6 +528,9 @@ globalThis.AtriumLibrarySources = (() => {
       });
       const {library} = P.pair(input);
       def = s.entry ? library.find(d => d.source?.entry === s.entry && d.symbol) : library.find(d => d.footprint && !d.symbol && (d.footprint.name || d.name) === s.footprintEntry);
+      if (!def) throw Error("The component " + stub.name + " could not be read.");
+    } else if (s.kind === "intlib" || s.kind === "lbr") {
+      def = get(s.files[0]).get(s.entry);
       if (!def) throw Error("The component " + stub.name + " could not be read.");
     }
     if (!def) throw Error("The component " + stub.name + " could not be read.");
@@ -675,9 +722,13 @@ globalThis.AtriumLibrarySources = (() => {
       const first = new Set(tables);
       p.read = tables.concat(p.read.filter(x => !first.has(x)));
     }
-    if (p.read.some(x => /\.(schlib|pcblib)$/i.test(x))) {
+    if (p.read.some(x => /\.(schlib|pcblib|intlib)$/i.test(x))) {
       if (o.loadAltium) o.loadAltium();
       else if (!globalThis.AtriumLibraryImportAltium && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImport");
+    }
+    if (p.read.some(x => /\.lbr$/i.test(x))) {
+      if (o.loadEagle) o.loadEagle();
+      else if (!globalThis.AtriumEagleImport && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImportFormats");
     }
     const total = p.read.length;
     o.progress?.({phase: "read", done: 0, total});
@@ -1235,7 +1286,7 @@ globalThis.AtriumLibrarySources = (() => {
     if (op === "library_import") {
       const files = JSON.parse(body || "[]");
       if (!Array.isArray(files) || !files.length) throw Error("Pass the library files to import.");
-      const p = host.mutable(), kicad = [], altium = [], credits = new Map();
+      const p = host.mutable(), kicad = [], altium = [], direct = [], credits = new Map();
       for (const f of files) {
         const name = String(f.name), bytes = b64(f.data);
         if (/\.kicad_(sym|mod)$/i.test(name)) {
@@ -1244,6 +1295,22 @@ globalThis.AtriumLibrarySources = (() => {
           if (credit) credits.set(digest, credit);
           kicad.push({name, path: String(f.path || name), sha256: digest, text: decode(bytes)});
         }
+        else if (/\.intlib$/i.test(name)) {
+          if (!globalThis.AtriumIO?.read) throw Error("Altium library reading is unavailable in this build.");
+          const r = AtriumIO.read(name, bytes, {existing: p.library});
+          direct.push({library: r.library || [], report: r.pairing || {paired: (r.library || []).filter(d => d.symbol && d.footprint).length,
+            symbolOnly: (r.library || []).filter(d => d.symbol && !d.footprint).length, footprintOnly: (r.library || []).filter(d => !d.symbol && d.footprint).length,
+            mismatches: [], unmatched: [], ambiguous: [], notes: r.notes || []}});
+        }
+        else if (/\.lbr$/i.test(name)) {
+          const E = globalThis.AtriumEagleImport;
+          if (!E?.readLibrary) throw Error("Eagle library reading is unavailable in this build.");
+          const r = E.readLibrary(name, bytes, {sha256: sha(bytes)});
+          const lib = r.library || [];
+          direct.push({library: lib, componentFamilies: r.componentFamilies, report: {paired: lib.filter(d => d.symbol && d.footprint).length,
+            symbolOnly: lib.filter(d => d.symbol && !d.footprint).length, footprintOnly: lib.filter(d => !d.symbol && d.footprint).length,
+            mismatches: [], unmatched: [], ambiguous: [], notes: r.notes || []}});
+        }
         else if (/\.(schlib|pcblib)$/i.test(name)) {
           if (!globalThis.AtriumIO?.read) throw Error("Altium library reading is unavailable in this build.");
           altium.push({name, sha256: sha(bytes), library: AtriumIO.read(name, bytes).library || []});
@@ -1251,14 +1318,21 @@ globalThis.AtriumLibrarySources = (() => {
       }
       const reports = [], added = [];
       const want = Array.isArray(a.components) && a.components.length ? new Set(a.components.map(String)) : null;
-      for (const r of [kicad.length && KI().pair(kicad, {existing: p.library}), altium.length && globalThis.AtriumLibraryImportAltium.pair(altium, {existing: p.library})].filter(Boolean)) {
+      for (const r of [kicad.length && KI().pair(kicad, {existing: p.library}), altium.length && globalThis.AtriumLibraryImportAltium.pair(altium, {existing: p.library}), ...direct].filter(Boolean)) {
         reports.push(r.report);
+        const keptIds = new Set();
         for (const def of r.library) if (!want || want.has(def.name)) {
           const src = def.source, fp = src?.kind === "kicad-footprint" ? src : src?.footprint;
           if (src?.kind.startsWith("kicad-")) def.source = Lib().portableSource(def, {
             symbols: credits.get(src.sha256), footprints: credits.get(fp?.sha256)
           });
-          p.library.push(def); Store()?.hoist(p, def); added.push(def);
+          p.library.push(def); Store()?.hoist(p, def); added.push(def); keptIds.add(def.id);
+        }
+        if (r.componentFamilies?.length && globalThis.AtriumComponentFamilies) {
+          for (const fam of r.componentFamilies) {
+            const members = fam.members.filter(m => keptIds.has(m.defId));
+            if (members.length > 1) AtriumComponentFamilies.create(p, fam.name, members);
+          }
         }
       }
       host.touched();

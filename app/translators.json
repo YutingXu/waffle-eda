@@ -2,10 +2,17 @@
   {
     "id": "altium", "label": "Altium Designer", "import": true, "export": true,
     "adapter": {"import": "design", "export": "exchange"},
-    "extensions": [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib"],
-    "projectExtensions": [".prjpcb"], "libraryExtensions": [".schlib", ".pcblib"],
+    "extensions": [".prjpcb", ".schdoc", ".pcbdoc", ".schlib", ".pcblib", ".intlib"],
+    "projectExtensions": [".prjpcb"], "libraryExtensions": [".schlib", ".pcblib", ".intlib"],
     "group": "design", "companions": ["step"],
     "modules": {"import": ["import-formats", "import-rules"], "export": ["translator-precision", "altium-export", "library-store", "polygon-pour"]}
+  },
+  {
+    "id": "altium-dblib", "label": "Altium Database Library", "import": true, "export": false,
+    "adapter": {"import": "design"},
+    "extensions": [".dblib", ".svndblib"], "libraryExtensions": [".dblib", ".svndblib"],
+    "group": "design",
+    "modules": {"import": ["import-formats", "library-import-dblib"]}
   },
   {
     "id": "altium-source-copy", "label": "Altium binary source copy", "requiresOriginal": true, "import": false, "export": true,
@@ -22,7 +29,7 @@
   {
     "id": "eagle", "label": "Eagle XML", "import": true, "export": true,
     "adapter": {"import": "design", "export": "exchange"},
-    "extensions": [".sch", ".brd"], "group": "design",
+    "extensions": [".sch", ".brd", ".lbr"], "libraryExtensions": [".lbr"], "group": "design",
     "modules": {"import": ["import-formats"], "export": ["export-eagle"]}
   },
   {

@@ -10,9 +10,23 @@
 globalThis.AtriumLibraryPairing = (() => {
   const pinsOf = def => [...new Set((def.symbol?.pins || []).map(p => String(p.number)).filter(Boolean))];
   const padsOf = fp => [...new Set((fp?.pads || []).filter(p => !p.thermalVia).map(p => String(p.number ?? "")).filter(Boolean))];
-  function difference(pins, pads) {
-    const pinList = [...pins], padList = [...pads], padSet = new Set(padList), pinSet = new Set(pinList);
-    return {noPad: pinList.filter(n => !padSet.has(n)), noPin: padList.filter(n => n && !pinSet.has(n))};
+  function difference(pins, pads, pinMap) {
+    const pinList = [...pins], padList = [...pads], padSet = new Set(padList);
+    if (!pinMap || typeof pinMap !== "object") {
+      const pinSet = new Set(pinList);
+      return {noPad: pinList.filter(n => !padSet.has(n)), noPin: padList.filter(n => n && !pinSet.has(n))};
+    }
+    const padsFor = pin => {
+      const k = String(pin ?? "");
+      if (!k || !Object.hasOwn(pinMap, k)) return [k];
+      const m = pinMap[k];
+      return Array.isArray(m) ? m.map(x => String(x ?? "")).filter(Boolean) : m != null && m !== "" ? [String(m)] : [];
+    };
+    const covered = new Set(pinList.flatMap(padsFor));
+    return {
+      noPad: pinList.filter(n => { const t = padsFor(n); return t.length > 0 && !t.every(p => padSet.has(p)); }),
+      noPin: padList.filter(n => n && !covered.has(n))
+    };
   }
   return Object.freeze({pinsOf, padsOf, difference});
 })();
