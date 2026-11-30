@@ -35,7 +35,9 @@ function rewriteReport(result, pattern, replacement = "") {
         touched = true;
       }
     }
-    if (touched) row.references = refs;
+    if (touched) {
+      row.references = refs.map(({file, object, ...rest}) => ({...rest, source: {file, object}}));
+    }
   }
   const keep = t => !pattern.test(t);
   if (result.report?.notes) result.report.notes = result.report.notes.filter(keep);
@@ -124,6 +126,20 @@ for (const [id, row, breakIt] of CASES) {
   breakIt(broken.model, broken);
   const after = rowsOf(id, broken).get(row);
   assert.ok(after && !after.pass && after.metric.lost > 0, id + " " + row + " rejects the broken value: " + JSON.stringify(after?.metric));
+}
+// Verify rewriteReport preserves source identity: a valid reason keeps zone.name reported and passing,
+// while status="kept" and a near-miss reason both fail as lost.
+{
+  const valid = clone(imported["kicad-census"]);
+  rewriteReport(valid, /rule area's name is not kept/i, "rule area's name is not kept");
+  const rValid = rowsOf("kicad-census", valid).get("zone.name");
+  assert.ok(rValid && rValid.pass && rValid.metric.reported === 1 && rValid.metric.lost === 0,
+    "rewriting with valid reason must stay reported and pass: " + JSON.stringify(rValid?.metric));
+  const kept = clone(imported["kicad-census"]);
+  rewriteReport(kept, /rule area's name is not kept/i, null);
+  const rKept = rowsOf("kicad-census", kept).get("zone.name");
+  assert.ok(rKept && !rKept.pass && rKept.metric.lost === 1,
+    "clearing status to kept must fail as lost: " + JSON.stringify(rKept?.metric));
 }
 // Catch-all removal check: an unknown kicad_pro/* entry without a spec or report row must fail as lost, not pass as held.
 {

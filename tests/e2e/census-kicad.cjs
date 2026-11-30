@@ -752,7 +752,10 @@ const PROJECT = {
   "kicad_pro/pcbnew/last_paths":{outside:UI}, "kicad_pro/libraries":{outside:UI},
   "kicad_pro/board":{locate:() => ({}), fields:{layer_presets:{outside:UI}, viewports:{outside:UI}}},
   "kicad_pro/board/design_settings":{locate:() => ({})},
-  "kicad_pro/net_settings":{locate:() => ({})},
+  "kicad_pro/net_settings":{locate:() => ({}), fields:{
+    netclass_assignments:{held:v => v == null || typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length},
+    netclass_patterns:{held:v => Array.isArray(v) && !v.length}
+  }},
   "kicad_pro/net_settings/classes":{
     locate:(e, ctx) => ({members:classMembers(e.fields.name, ctx), name:e.fields.name}),
     fields:{

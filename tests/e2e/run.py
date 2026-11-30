@@ -80,7 +80,7 @@ def _is_excellon_text(path):
         return False
     if re.search(r"^(?:%FS|%MO(?:MM|IN)\*%)|%TF\.FileFunction", head, re.M):
         return False
-    return bool(re.search(r"^\s*M48\b|^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?|^T\d+.*C[\d.]+", head, re.M))
+    return bool(re.search(r"^\s*M48\b|^[ \t]*(?:METRIC|INCH)(?:,(?:LZ|TZ))?[ \t\r]*$|^T\d+.*C[\d.]+", head, re.M))
 
 
 def classify(name, path=None):
@@ -103,7 +103,7 @@ def classify(name, path=None):
         return "gerber:" + ("G" + inner.group(1) if inner else GERBER_KEYS[key])
     if ext in ("DRL", "XLN", "NCD"):
         return "drill"
-    if ext == "TXT" and not re.search(r"report|readme|license|notes|summary|manifest|pick|bom|netlist", low):
+    if ext == "TXT" and not re.search(r"report|readme|license|notes|summary|manifest|pick|bom|netlist|(?<![a-z])cpl(?![a-z])", low):
         if (path and _is_excellon_text(path)) or re.search(r"(?:^|[-_.\s])(?:drill|roundholes|slotholes|rectholes|plated|non[-_]?plated|pth|npth)(?:$|[-_.\s])", low):
             return "drill"
     if ext in ("CSV", "TXT", "POS", "MNT", "MNB", "XLSX") and re.search(r"pick.?place|-pos\.csv$|\.pos$|(?<![a-z])cpl(?![a-z])", low):
