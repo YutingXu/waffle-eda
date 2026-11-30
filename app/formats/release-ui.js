@@ -424,6 +424,8 @@ globalThis.AtriumReleaseUI = (() => {
       const filesSec = el("section", null, "ui-section rel-insp-files");
       const filesHead = el("div", null, "ui-section-head");
       filesHead.append(el("h4", "Output files", "ui-section-title"));
+      const filesActions = el("div", null, "ui-section-actions");
+      filesHead.append(filesActions);
       const files = el("ul", null, "rel-files", {"aria-label": "Files"});
       filesSec.append(filesHead, files);
 
@@ -439,7 +441,7 @@ globalThis.AtriumReleaseUI = (() => {
 
       art.append(top, thumb, summary, filesSec, setSec);
       inspHost.append(art);
-      inspEntry = {id: out.id, node: art, thumb, files, summary, chip};
+      inspEntry = {id: out.id, node: art, thumb, files, filesActions, summary, chip};
 
       const cached = lastRun?.byId.get(out.id);
       if (cached && out.enabled) fillInspector(inspEntry, out, cached.row, cached.files);
@@ -475,8 +477,34 @@ globalThis.AtriumReleaseUI = (() => {
         entry.file.textContent = "";
       }
     }
+    function camPayload(files) {
+      const list = files instanceof Map ? [...files.entries()].map(([name, data]) => ({name, data})) :
+        Array.isArray(files) ? files.map(f => ({name: f.name || f.path || "", data: f.data ?? f.content ?? f.text})) : [];
+      return list.filter(f => /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd|txt|zip)$/i.test(f.name));
+    }
+
     function fillInspector(entry, out, row, files) {
       entry.thumb.replaceChildren(P().thumb(out.kind, files, row, {project: live(), out}));
+      const camFiles = camPayload(files);
+      const isCamJob = out.kind === "gerbers" || out.kind === "drill" || out.kind === "fabrication" || camFiles.length > 0;
+      if (entry.filesActions) {
+        if (isCamJob && camFiles.length) {
+          const launch = async (modName, fn) => {
+            const proj = live();
+            const board = proj?.documents?.find(doc => doc.kind === "pcb") || null;
+            d.close();
+            const mod = await globalThis.AtriumLazy?.need?.(modName);
+            fn(mod, proj, board);
+          };
+          entry.filesActions.replaceChildren(
+            button("Inspect in Viewer…", () => void launch("AtriumGerberViewer", (v, project, doc) => v.open({files: camFiles, project, doc, title: out.label || "Gerber Output"})), null, "Open generated CAM layers in the Gerber Viewer", {size: "sm"}),
+            button("Overlay on PCB", () => void launch("AtriumGerberOverlay", (ov, project, doc) => ov.open({files: camFiles, project, doc})), null, "Overlay generated CAM layers over the live PCB layout", {size: "sm"}),
+            button("Diff vs PCB…", () => void launch("AtriumGerberDiff", (df, project, doc) => df.open({afterFiles: camFiles, afterLabel: out.label || "Output Job", vsPcb: true, project, doc})), null, "Visual diff between output files and live PCB", {size: "sm"})
+          );
+        } else {
+          entry.filesActions.replaceChildren();
+        }
+      }
       entry.files.replaceChildren(...(row.files || []).slice(0, 8).map(f => {
         const li = el("li");
         li.append(el("code", typeof f === "string" ? f : f.name));
