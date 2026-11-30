@@ -491,7 +491,7 @@ globalThis.AtriumVariants = (() => {
     const heading = el("h2", "Variant Management", "ui-dialog-title"); heading.id = "variants-heading";
     const activeBadge = el("span", "Active: Base design", "ui-badge"); activeBadge.dataset.tone = "accent";
     headMain.append(heading, activeBadge);
-    const closeX = btn("×", () => d.close(), "ui-close"); closeX.setAttribute("aria-label", "Close Variant Management");
+    const closeX = btn("", () => d.close(), "ui-close"); closeX.setAttribute("aria-label", "Close Variant Management");
     head.append(headMain, closeX);
 
     const state = {
@@ -564,6 +564,7 @@ globalThis.AtriumVariants = (() => {
     const search = el("input", null, "ui-field");
     search.type = "search"; search.placeholder = "Filter designators…"; search.setAttribute("aria-label", "Filter designators");
     const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(search, {cls: "vr-search"}) : search;
+    globalThis.AtriumUIKit?.adoptSearch?.(search);
     const modChip = el("button", "Modified 0", "ui-chip"); modChip.type = "button"; modChip.setAttribute("aria-pressed", "false");
     modChip.onclick = () => { state.modOnly = !state.modOnly; state.selRows.clear(); paint_(); };
     const makeActiveBtn = btn("Make active", () => { activate(c, state.selectedId); paint_(); });
@@ -574,7 +575,7 @@ globalThis.AtriumVariants = (() => {
       if (!v) return [];
       const isAct = p.activeVariant === v.id;
       return [
-        {label: isAct ? "Active variant" : "Make active", disabled: isAct, run: () => { activate(c, v.id); paint_(); }},
+        {label: isAct ? "Active variant" : "Make active", enabled: !isAct, run: () => { activate(c, v.id); paint_(); }},
         {label: "Duplicate", run: () => run(pr => { const copy = duplicate(pr, v.id); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
         {label: "Rename…", run: () => showPanel("rename")},
         {label: "Delete", danger: true, run: () => showPanel("delete")},
@@ -759,6 +760,7 @@ globalThis.AtriumVariants = (() => {
       const n = state.selRows.size, isBase = !state.selectedId;
       selInfo.textContent = n ? n + " selected" : "Select rows";
       for (const b of [aFit, aNot, aReset]) b.disabled = !n;
+      aAlt.hidden = aPar.hidden = isBase;
       aAlt.disabled = aPar.disabled = !n || isBase;
       for (const tr of tableWrap.querySelectorAll("tbody tr[data-id]")) {
         const on = state.selRows.has(tr.dataset.id);
@@ -790,9 +792,12 @@ globalThis.AtriumVariants = (() => {
       if (state.tab === "compare") { paintCompare(); return; }
 
       // Sidebar list: Base design + separator + assembly variants
+      const hadSideFocus = sideList.contains(document.activeElement);
       sideList.replaceChildren();
+      const sideIds = [null, ...model.variants.map(v => v.id)];
       const baseBtn = el("button", null, "ui-row vr-row"); baseBtn.type = "button";
       baseBtn.setAttribute("role", "option"); baseBtn.setAttribute("aria-selected", String(state.selectedId === null));
+      baseBtn.tabIndex = state.selectedId === null ? 0 : -1;
       baseBtn.onclick = () => { state.selectedId = null; state.modOnly = false; state.selRows.clear(); paint_(); };
       baseBtn.append(el("span", "Base design", "vr-row-name"));
       if (!active) { const ab = el("span", "Active", "ui-badge"); ab.dataset.tone = "accent"; baseBtn.append(ab); }
@@ -804,12 +809,27 @@ globalThis.AtriumVariants = (() => {
         const st = variantStats(v);
         const b = el("button", null, "ui-row vr-row"); b.type = "button";
         b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(state.selectedId === v.id));
+        b.tabIndex = state.selectedId === v.id ? 0 : -1;
         b.onclick = () => { state.selectedId = v.id; state.selRows.clear(); paint_(); };
         b.append(el("span", v.name, "vr-row-name"));
         if (active?.id === v.id) { const ab = el("span", "Active", "ui-badge"); ab.dataset.tone = "accent"; b.append(ab); }
         b.append(el("span", String(st.mods), "ui-row-meta"));
         sideList.append(b);
       }
+      sideList.onkeydown = e => {
+        const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
+        const edge = e.key === "Home" ? 0 : e.key === "End" ? sideIds.length - 1 : -1;
+        if (!step && edge < 0) return;
+        e.preventDefault();
+        const idx = sideIds.indexOf(state.selectedId);
+        const next = edge >= 0 ? edge : Math.max(0, Math.min(sideIds.length - 1, idx + step));
+        state.selectedId = sideIds[next];
+        if (state.selectedId === null) state.modOnly = false;
+        state.selRows.clear();
+        paint_();
+        sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
+      };
+      if (hadSideFocus) sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
 
       // Right detail bar
       const curVar = state.selectedId ? find(p, state.selectedId) : null;
