@@ -379,7 +379,44 @@ globalThis.AtriumUIGallery = (() => {
         })())),
       family("panel", "Panels and list-detail", "A panel: heading with actions, scrolling body, footer. Detail panes reuse sections and property rows.",
         specimen("Inspector", detailPane()),
-        specimen("Overlay drawers", ...["workspace", "sheet"].map(edge => Object.assign(k.el("aside", "ui-drawer ui-gallery-static", edge === "sheet" ? "Columns" : "Workspace"), {style: `--ui-drawer-shadow:var(--elev-${edge}-drawer);background:var(--surface);padding:var(--s-8)`})))),
+        specimen("Overlay drawers", ...["workspace", "sheet"].map(edge => Object.assign(k.el("aside", "ui-drawer ui-gallery-static", edge === "sheet" ? "Columns" : "Workspace"), {style: `--ui-drawer-shadow:var(--elev-${edge}-drawer);background:var(--surface);padding:var(--s-8)`}))),
+        specimen("Master-detail manager", (() => {
+          const split = k.el("div", "ui-split-manager ui-gallery-split-demo");
+          split.style.setProperty("--ui-manager-side", "144px");
+          const side = k.el("div", "ui-manager-side"), list = k.el("div", "ui-manager-side-list");
+          list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "Specimen groups");
+          list.append(k.row({title: "Base", meta: "7"}), k.el("div", "ui-manager-side-sep"), k.row({title: "Low-cost", meta: "2", selected: true}));
+          const foot = k.el("div", "ui-manager-side-foot");
+          foot.append(k.field({placeholder: "New…", label: "New group"}), b("New"));
+          side.append(list, foot);
+          const main = k.el("div", "ui-manager-main"), bar = k.el("div", "ui-manager-bar");
+          bar.append(k.el("span", "ui-section-title", "Low-cost"), k.badge("Active", "accent"));
+          const wrap = k.el("div", "ui-manager-table-wrap"), tbl = table();
+          tbl.dataset.flush = ""; wrap.append(tbl);
+          main.append(bar, wrap);
+          split.append(side, main);
+          return split;
+        })()),
+        specimen("Live PCB workspace", (() => {
+          const split = k.el("div", "ui-split-workspace ui-gallery-split-demo");
+          split.style.setProperty("--ui-workspace-side", "168px");
+          const ctrl = k.el("div", "ui-workspace-controls"), sec = k.el("div", "ui-workspace-sec"), hd = k.el("div", "ui-workspace-sec-hd");
+          hd.append(k.el("span", null, "Setup"));
+          sec.append(hd, k.propRow("Pitch", k.field({type: "number", value: "1.0", unit: "mm", label: "Pitch"})));
+          ctrl.append(sec);
+          const stage = k.el("div", "ui-workspace-stage"), shd = k.el("div", "ui-workspace-stage-hd");
+          shd.append(k.el("span", null, "Preview"), k.badge("28 vias", "success"));
+          const well = k.el("div", "ui-cad-well ui-gallery-cad");
+          const stats = k.el("div", "ui-stat-grid");
+          for (const [l, v, tone] of [["Placed", "28 vias", "success"], ["Max gap", "1.00 mm", null]]) {
+            const c = k.el("div", "ui-stat-cell"), val = k.el("span", "ui-stat-value", v);
+            if (tone) val.dataset.tone = tone;
+            c.append(k.el("span", "ui-stat-label", l), val); stats.append(c);
+          }
+          stage.append(shd, well, stats);
+          split.append(ctrl, stage);
+          return split;
+        })())),
     ];
   }
 

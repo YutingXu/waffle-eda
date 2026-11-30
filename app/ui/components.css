@@ -379,6 +379,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 .ui-project-row > .tree-icon {grid-column:2;width:var(--s-16);height:var(--s-16);color:var(--icon-sch)}
 :is(.ui-row,.ui-project-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) {background:var(--ui-row-selected-fill,var(--selection));color:var(--ui-row-selected-ink,var(--selection-ink))}
 :is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-row-detail,.ui-row-subtitle,.ui-row-meta,.ui-row-icon) {color:var(--ui-row-selected-meta,inherit)}
+:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-badge):where(:not([data-outline])) {background:color-mix(in srgb,var(--selection-ink) 18%,transparent);color:var(--selection-ink)}
 :is(.ui-row):is(:disabled,[aria-disabled=true]) {color:var(--ui-row-disabled-ink,var(--muted))}
 :is(.ui-row)[data-state=broken] :is(.ui-row-title) {color:var(--error);text-decoration:line-through var(--error)}
 :is(.ui-row)[data-state=pending] {color:var(--muted)}
@@ -512,6 +513,115 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-split) > :is(.ui-splitter) {block-size:auto}
 :is(.ui-split)[data-orientation=vertical] {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(120px,1fr) 1px minmax(120px,var(--ui-split-detail,42%))}
 :is(.ui-split)[data-orientation=vertical] > :is(.ui-splitter) {inline-size:auto;block-size:1px}
+
+/* ---- Standardized 2-column split dialogs (Master-Detail Manager & Live PCB Workspace) ------------
+   Shared shell for full-bleed 2-column dialogs: compact header, unified --panel footer, optional
+   dock-to-side mode respecting --window-safe-top, flush edge-to-edge tables and compact stat grids. */
+:is(.ui-split-dialog).ui-dialog {--ui-dialog-padding:0;display:flex;flex-direction:column;overflow:hidden}
+:is(.ui-split-dialog):not([open]) {display:none}
+:is(.ui-split-dialog).ui-dialog[data-docked=true] {
+  position:fixed;inset:var(--window-safe-top,0px) 0 calc(24px + var(--d-bar,0px)) auto;margin:0;
+  inline-size:var(--ui-dock-width,420px);max-inline-size:calc(100vw - var(--s-16));
+  block-size:auto;max-block-size:none;
+  border-radius:0;border-inline-end:0;border-block:0;box-shadow:var(--elev-workspace-drawer);
+}
+:is(.ui-split-head) {
+  display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);flex:none;
+  padding:var(--s-12) var(--s-16);border-block-end:1px solid var(--line);
+}
+:is(.ui-split-head-main) {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap;min-inline-size:0}
+:is(.ui-split-head-main) > :where(h2,.ui-dialog-title) {margin:0;min-inline-size:0}
+:is(.ui-split-head-actions) {display:flex;align-items:center;gap:var(--s-4);flex:none}
+:is(.ui-split-meta) {color:var(--muted);font-size:var(--fs-11);font-variant-numeric:tabular-nums}
+:is(.ui-split-foot) {
+  display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex:none;
+  padding:var(--s-12) var(--s-16);border-block-start:1px solid var(--line);background:var(--panel);
+}
+:is(.ui-split-foot-start,.ui-split-foot-end) {display:flex;align-items:center;gap:var(--s-8);min-inline-size:0;margin:0}
+:is(.ui-split-dialog) > :is(.ui-tabs)[data-strip] {flex:none;padding-inline:var(--s-8)}
+
+/* Archetype A: Master-Detail Manager (Rule Sets, Component Classes, Variant Management). */
+:is(.ui-split-manager) {
+  display:grid;grid-template-columns:var(--ui-manager-side,240px) minmax(0,1fr);
+  flex:1 1 auto;min-block-size:0;overflow:hidden;
+}
+:is(.ui-manager-side) {
+  display:flex;flex-direction:column;min-inline-size:0;min-block-size:0;overflow:hidden;
+  background:var(--chrome);border-inline-end:1px solid var(--line);
+}
+:is(.ui-manager-side-list) {
+  display:flex;flex-direction:column;gap:var(--s-2);flex:1 1 auto;min-block-size:0;
+  overflow:auto;overscroll-behavior:contain;padding:var(--s-8) var(--s-6);
+}
+:is(.ui-manager-side-sep) {flex:none;block-size:1px;margin:var(--s-4) var(--s-6);background:var(--line)}
+:is(.ui-manager-side-foot) {
+  display:flex;align-items:center;gap:var(--s-6);flex:none;padding:var(--s-8);
+  border-block-start:1px solid var(--line);
+}
+:is(.ui-manager-side-foot) > :where(input.ui-field) {flex:1 1 auto;min-inline-size:0}
+:is(.ui-manager-side-foot) > :where(.ui-button) {min-block-size:var(--field-height);flex:none}
+:is(.ui-manager-main) {display:flex;flex-direction:column;min-inline-size:0;min-block-size:0;overflow:hidden;background:var(--surface)}
+:is(.ui-manager-bar) {
+  display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex-wrap:wrap;flex:none;
+  padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);
+}
+:is(.ui-manager-bar) :where(.ui-button:not([data-size=sm])) {min-block-size:var(--field-height)}
+:is(.ui-manager-table-wrap) {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;background:var(--field)}
+:is(.ui-table)[data-flush] {inline-size:100%;border-collapse:separate;border-spacing:0}
+:is(.ui-table)[data-flush] :where(th,td):first-child {padding-inline-start:var(--s-16)}
+:is(.ui-table)[data-flush] :where(th,td):last-child {padding-inline-end:var(--s-16)}
+
+/* Archetype B: Live PCB & Analysis Workspace (Via Fencing, PDN, Thermal, Board Shape, Panelize, SI). */
+:is(.ui-split-workspace) {
+  display:grid;grid-template-columns:var(--ui-workspace-side,420px) minmax(0,1fr);
+  flex:1 1 auto;min-block-size:0;overflow:hidden;
+}
+:is(.ui-workspace-controls) {
+  display:flex;flex-direction:column;gap:var(--s-12);padding:var(--s-12) var(--s-16);
+  border-inline-end:1px solid var(--line);overflow:auto;overscroll-behavior:contain;background:var(--surface);
+}
+:is(.ui-workspace-sec) {display:flex;flex-direction:column;gap:var(--s-6);padding-block-end:var(--s-12);border-block-end:1px solid var(--soft)}
+:is(.ui-workspace-sec):last-child {border-block-end:0;padding-block-end:0}
+:is(.ui-workspace-sec-hd) {
+  display:flex;align-items:center;justify-content:space-between;gap:var(--s-6);
+  min-block-size:var(--ctl-h-sm);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);
+}
+:is(.ui-workspace-sec-hd) > :where(span:first-child) {text-transform:uppercase;letter-spacing:.04em;display:inline-flex;align-items:center;gap:var(--s-6)}
+:is(.ui-workspace-stage) {
+  display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);
+  min-inline-size:0;min-block-size:0;overflow:auto;overscroll-behavior:contain;background:var(--soft);
+}
+:is(.ui-workspace-stage-hd) {
+  display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex:none;
+  min-block-size:var(--ctl-h-sm);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);
+}
+:is(.ui-workspace-stage-hd) > :where(span:first-child) {text-transform:uppercase;letter-spacing:.04em}
+:is(.ui-cad-well) {flex:none;overflow:hidden;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
+:is(.ui-cad-well) > :where(canvas,svg) {display:block;inline-size:100%;block-size:auto}
+
+/* Compact hairline-divided metric strip under a live preview or analysis map (no boxes inside boxes). */
+:is(.ui-stat-grid) {
+  display:grid;grid-template-columns:repeat(var(--ui-stat-cols,2),minmax(0,1fr));gap:1px;flex:none;
+  border-block:1px solid var(--line);background:var(--line);
+}
+:is(.ui-stat-cell) {
+  display:flex;flex-direction:column;gap:var(--s-2);min-inline-size:0;padding:var(--s-6) var(--s-8);
+  background:var(--ui-stat-bg,var(--soft));
+}
+:is(.ui-stat-label) {font-size:var(--fs-10);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(.ui-stat-value) {font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(.ui-stat-value)[data-tone=success] {color:var(--success)}
+:is(.ui-stat-value)[data-tone=warning] {color:var(--warning)}
+:is(.ui-stat-value)[data-tone=danger] {color:var(--error)}
+
+:is(.ui-split-dialog)[data-docked=true] :is(.ui-split-manager,.ui-split-workspace) {grid-template-columns:minmax(0,1fr);overflow:auto}
+:is(.ui-split-dialog)[data-docked=true] :is(.ui-manager-side,.ui-workspace-controls) {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
+:is(.ui-split-dialog)[data-docked=true] :is(.ui-manager-main,.ui-workspace-stage) {overflow:visible}
+@media (max-width:720px) {
+  :is(.ui-split-manager,.ui-split-workspace) {grid-template-columns:minmax(0,1fr);overflow:auto}
+  :is(.ui-manager-side,.ui-workspace-controls) {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
+  :is(.ui-manager-main,.ui-workspace-stage) {overflow:visible}
+}
 
 /* ---- Splitter: a 1 px divider with a 4 px hit area that lights on hover, drag and keyboard focus - */
 :is(.ui-splitter) {position:relative;flex:none;inline-size:1px;align-self:stretch;background:var(--divider);touch-action:none;cursor:ew-resize}
