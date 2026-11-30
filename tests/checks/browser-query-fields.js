@@ -10,7 +10,7 @@ async function main() {
       await page.goto(pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href);
       assert.equal(await page.evaluate(()=>!!globalThis.AtriumQueryFields || !!globalThis.AtriumCalculationCore),false);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-      await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc());
+      await page.waitForFunction(()=>!document.querySelector("dialog.sp-dialog[open]") && !!globalThis.AtriumNavHost?.doc());
       const longName="Manufacturer Package Compliance Threshold";
       await page.evaluate(async ({theme,longName})=>{
         await AtriumLazy.need(["AtriumUndoStore","AtriumTheme"]);AtriumTheme.setPreset(theme);
