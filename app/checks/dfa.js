@@ -147,7 +147,7 @@ globalThis.AtriumDFA = (() => {
   }
   // Local outlines of a definition: {body, courtyard} boxes [x0, y0, x1, y1] in mm.
   function outlineEvidence(def, geoCache) {
-    if (def && geoCache?.has(def)) return geoCache.get(def);
+    if (def && typeof geoCache?.has === "function" && geoCache.has(def)) return geoCache.get(def);
     const fp = def?.footprint || {}, shapes = fp.shapes || [];
     let body = empty(), court = empty();
     for (const s of shapes) {
@@ -165,7 +165,7 @@ globalThis.AtriumDFA = (() => {
       courtyardSource = bodySource ? "expanded-body" : null;
     }
     const out = {boxes: {body, courtyard: court}, bodySource, courtyardSource};
-    if (def) geoCache?.set(def, out);
+    if (def && typeof geoCache?.set === "function") geoCache.set(def, out);
     return out;
   }
   const outlines = (def,geoCache) => outlineEvidence(def,geoCache).boxes;

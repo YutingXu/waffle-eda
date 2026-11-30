@@ -6,7 +6,6 @@
   --ui-dock-width:410px;
   z-index:var(--z-popover);
 }
-.via-fence-panel.ui-dialog:not([data-docked=true]) {position:fixed;inset:0;margin:auto;box-shadow:var(--elev-3)}
 .via-fence-panel .vf-form .ui-prop-row {
   grid-template-columns:100px minmax(0,1fr);align-items:center;min-block-size:var(--field-height);padding-block:0;
 }

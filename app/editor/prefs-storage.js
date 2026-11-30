@@ -33,7 +33,7 @@ globalThis.AtriumPrefsStorage = (() => {
   add("state", ["atrium.busRoute.hint", "atrium.routing.spaceHint", "atrium.hint.ecoClusters", "atrium-split-follow-hint-v1", "atrium.diff.recent.v1",
     "atrium-palette-recent", "atrium.query.history.v1", "atrium.query.favourites.v1", "atrium.vscode-themes", "atrium.git.seen.v2", "atrium.genericParts.v1",
     "atrium.comments.v1", "atrium.routing.habits", "atrium.tutorial.v1", "atrium.welcome.v1", "atrium.script.draft", "atrium.script.height", "atrium.script.history",
-    "atrium-calculators", "atrium.update", "atrium.selectionFilter.v1", "atrium-eco-unticked:", "atrium.bom.dismissed:",
+    "atrium-calculators", "atrium.update", "atrium.selectionFilter.v1", "atrium-eco-unticked:", "atrium.bom.dismissed:", "atrium.rules.treeWidth",
     // Exported with the panel layout by prefs.js; Reset all clears them here.
     "atrium.collapsed-sections", "atrium.collapsed-panels", "atrium.pcbView.v1",
     // Review notes: which note kinds each sheet shows or hides.

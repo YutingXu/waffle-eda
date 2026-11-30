@@ -3,10 +3,11 @@
 // this kernel once it is installed. Standalone profile and format code can
 // already share it without depending on editor, journal or document state.
 globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
-  const D = Math.PI / 180, MAX_POINTS = 20001;
+  const D = Math.PI / 180, MAX_POINTS = 20001, CHAIN_TOL = 0.01;
   const point = p => p?.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
   const same = (a, b) => a[0] === b[0] && a[1] === b[1];
-  const joint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <=
+  const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const joint = (a, b) => gap(a, b) <=
     16 * Number.EPSILON * Math.max(1, Math.abs(a[0]), Math.abs(a[1]), Math.abs(b[0]), Math.abs(b[1]));
 
   const line = (a, b) => ({kind: "line", a, b});
@@ -190,7 +191,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
 
   // Legacy formats and conservative clearance envelopes can additionally
   // constrain the angular spacing or bound their projection before allocation.
-  function project(edges, toleranceMm, {minSegments = 1, maxSegments = Infinity, minStep = 0, maxStep = 90, legacyRadians = false, legacyDegrees = false, interval = null} = {}) {
+  function project(edges, toleranceMm, {minSegments = 1, maxSegments = Infinity, minStep = 0, maxStep = 90, legacyRadians = false, legacyDegrees = false, interval = null, closed = false} = {}) {
     checkTolerance(toleranceMm);
     const out = [];
     function append(p) {
@@ -201,7 +202,10 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
     }
     function startAt(p) {
       if (!out.length) append(p);
-      else if (!point(p) || !joint(out.at(-1), p)) throw new RangeError("Discontinuous edge chain.");
+      else if (!point(p)) throw new RangeError("Discontinuous edge chain.");
+      else if (joint(out.at(-1), p)) return;
+      else if (gap(out.at(-1), p) <= CHAIN_TOL) append(p);
+      else throw new RangeError("Discontinuous edge chain.");
     }
     for (const edge of edges) {
       if (edge.kind === "line") {
@@ -239,8 +243,12 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
         append(closing ? a : at(legacyRadians || legacyDegrees ? sweep * i / n : sweep * (i / n)));
       }
     }
-    // Preserve the legacy writer's final quantized coordinate at rounding ties.
-    if (!legacyDegrees && out.length > 2 && joint(out[0], out.at(-1))) out[out.length - 1] = out[0];
+    // Preserve the legacy writer's final quantized coordinate at rounding ties,
+    // and close explicitly closed contours whose start/end residuals fall within CHAIN_TOL.
+    if (!legacyDegrees && out.length > 2) {
+      if (joint(out[0], out.at(-1))) out[out.length - 1] = out[0];
+      else if (closed && !interval && !legacyRadians && gap(out[0], out.at(-1)) <= CHAIN_TOL) append(out[0]);
+    }
     return out;
   }
 
@@ -300,7 +308,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
     if (!globalThis.AtriumPolygonPour && typeof require === "function") require("./polygon-pour.js");
     let count = 0;
     const rings = pieces.flatMap(({outer, holes}) => [outer, ...holes]).map(loop => {
-      const points = flatten(loop, toleranceMm / 4);
+      const points = project(loop, toleranceMm / 4, {closed: true});
       if ((count += points.length) > MAX_POINTS) throw new RangeError("Stroke point budget exceeded.");
       return points.slice(0, -1);
     });

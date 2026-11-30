@@ -50,6 +50,16 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
     }
     static concat(list){const n=list.reduce((s,b)=>s+b.length,0),b=new Buffer(n);let o=0;for(const x of list){b.set(x,o);o+=x.length;}return b;}
     static isBuffer(b){return b instanceof Buffer;}
+    static compare(a,b){
+      const bytes=x=>{
+        if(x instanceof Uint8Array)return x;
+        if(ArrayBuffer.isView(x))return new Uint8Array(x.buffer,x.byteOffset,x.byteLength);
+        throw new TypeError('The "buf1" and "buf2" arguments must be instances of Buffer or Uint8Array');
+      };
+      const u=bytes(a),v=bytes(b),n=Math.min(u.length,v.length);
+      for(let i=0;i<n;i++)if(u[i]!==v[i])return u[i]<v[i]?-1:1;
+      return u.length===v.length?0:u.length<v.length?-1:1;
+    }
     dv(){return new DataView(this.buffer,this.byteOffset,this.byteLength);}
     writeUInt32LE(v,o=0){this.dv().setUint32(o,v>>>0,true);return o+4;}
     writeInt32LE(v,o=0){this.dv().setInt32(o,v,true);return o+4;}
@@ -63,6 +73,14 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
     readInt16LE(o=0){return this.dv().getInt16(o,true);}
     readDoubleLE(o=0){return this.dv().getFloat64(o,true);}
     readUInt8(o=0){return this[o];}
+    write(string, offset = 0, length = this.length - offset, encoding = "utf8") {
+      if (typeof offset === "string") { encoding = offset; offset = 0; length = this.length; }
+      else if (typeof length === "string") { encoding = length; length = this.length - offset; }
+      const src = Buffer.from(String(string), encoding);
+      const count = Math.max(0, Math.min(src.length, length, this.length - offset));
+      if (count > 0) this.set(src.subarray(0, count), offset);
+      return count;
+    }
     copy(target, targetStart = 0, sourceStart = 0, sourceEnd = this.length) {
       if (targetStart < 0 || sourceStart < 0 || sourceStart > this.length || sourceEnd < 0)
         throw new RangeError("Buffer.copy offset out of range");
@@ -243,7 +261,148 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
   const vm={createContext(o={}){if(typeof $262==="undefined"||!$262.createRealm)throw Error("vm.createContext unavailable in this jsc");const r=$262.createRealm();for(const k of Object.keys(o))r.global[k]=o[k];Object.defineProperty(r.global,"__jscRealm",{value:r});return r.global;},
     runInContext(code,g){if(!g||!g.__jscRealm)throw Error("vm.runInContext: not a context");return g.__jscRealm.evalScript(String(code));},
     runInThisContext(code){return (0,eval)(String(code));},isContext:g=>!!(g&&g.__jscRealm)};
-  const builtins={assert,"assert/strict":assert,fs,path,os:{tmpdir:()=>"/tmp"},crypto,child_process:{spawnSync(){throw Error("unavailable");}},vm,url,perf_hooks:perf,buffer:{Buffer}};
+  const zlib = (() => {
+    const LBASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+    const LEXT = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+    const DBASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+    const DEXT = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+    const ORDER = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+    const toBytes = x => {
+      if (typeof x === "string") return Buffer.from(x);
+      if (x instanceof Uint8Array) return x;
+      if (ArrayBuffer.isView(x)) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength);
+      if (x instanceof ArrayBuffer) return new Uint8Array(x);
+      throw new TypeError("zlib input must be a string, Buffer, TypedArray, DataView, or ArrayBuffer");
+    };
+    const adler32 = bytes => {
+      let a = 1, b = 0;
+      for (let i = 0; i < bytes.length; i++) { a = (a + bytes[i]) % 65521; b = (b + a) % 65521; }
+      return ((b << 16) | a) >>> 0;
+    };
+    function huffman(lengths) {
+      const count = new Uint16Array(16), offs = new Uint16Array(16), sym = new Uint16Array(lengths.length);
+      for (const l of lengths) count[l]++;
+      count[0] = 0;
+      for (let l = 1; l < 15; l++) offs[l + 1] = offs[l] + count[l];
+      for (let s = 0; s < lengths.length; s++) if (lengths[s]) sym[offs[lengths[s]]++] = s;
+      return {count, sym};
+    }
+    let fixed = null;
+    function inflateRawBytes(data) {
+      let pos = 0, bitbuf = 0, bitcnt = 0, out = new Uint8Array(Math.max(1024, data.length * 2)), len = 0;
+      const need = n => {
+        if (len + n > out.length) {
+          const grown = new Uint8Array(Math.max(out.length * 2, len + n));
+          grown.set(out.subarray(0, len));
+          out = grown;
+        }
+      };
+      const bits = n => {
+        while (bitcnt < n) { if (pos >= data.length) throw Error("unexpected end of file"); bitbuf |= data[pos++] << bitcnt; bitcnt += 8; }
+        const v = bitbuf & ((1 << n) - 1); bitbuf >>>= n; bitcnt -= n; return v;
+      };
+      const decode = h => {
+        let code = 0, first = 0, index = 0;
+        for (let l = 1; l <= 15; l++) {
+          code |= bits(1);
+          const c = h.count[l];
+          if (code - c < first) return h.sym[index + (code - first)];
+          index += c; first += c; first <<= 1; code <<= 1;
+        }
+        throw Error("invalid code lengths set");
+      };
+      if (!fixed) {
+        const l = new Uint8Array(288); l.fill(8, 0, 144); l.fill(9, 144, 256); l.fill(7, 256, 280); l.fill(8, 280, 288);
+        fixed = {lit: huffman(l), dist: huffman(new Uint8Array(32).fill(5))};
+      }
+      let last = 0;
+      while (!last) {
+        last = bits(1);
+        const type = bits(2);
+        if (type === 0) {
+          bitbuf = 0; bitcnt = 0;
+          if (pos + 4 > data.length) throw Error("unexpected end of file");
+          const n = data[pos] | (data[pos + 1] << 8);
+          if ((n ^ (data[pos + 2] | (data[pos + 3] << 8))) !== 0xffff) throw Error("invalid stored block lengths");
+          pos += 4;
+          if (pos + n > data.length) throw Error("unexpected end of file");
+          need(n); out.set(data.subarray(pos, pos + n), len); len += n; pos += n;
+          continue;
+        }
+        let lit, dist;
+        if (type === 1) ({lit, dist} = fixed);
+        else if (type === 2) {
+          const hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4, cl = new Uint8Array(19);
+          for (let i = 0; i < hclen; i++) cl[ORDER[i]] = bits(3);
+          const ch = huffman(cl), lengths = new Uint8Array(hlit + hdist);
+          for (let i = 0; i < hlit + hdist;) {
+            const s = decode(ch);
+            if (s < 16) lengths[i++] = s;
+            else {
+              let rep, v = 0;
+              if (s === 16) { if (!i) throw Error("invalid bit length repeat"); v = lengths[i - 1]; rep = 3 + bits(2); }
+              else rep = s === 17 ? 3 + bits(3) : 11 + bits(7);
+              if (i + rep > hlit + hdist) throw Error("invalid bit length repeat");
+              lengths.fill(v, i, i + rep); i += rep;
+            }
+          }
+          lit = huffman(lengths.subarray(0, hlit));
+          dist = huffman(lengths.subarray(hlit));
+        } else throw Error("invalid block type");
+        for (;;) {
+          const s = decode(lit);
+          if (s < 256) { need(1); out[len++] = s; continue; }
+          if (s === 256) break;
+          const k = s - 257;
+          if (k >= 29) throw Error("invalid literal/length code");
+          const n = LBASE[k] + bits(LEXT[k]), dk = decode(dist);
+          if (dk >= 30) throw Error("invalid distance code");
+          const d = DBASE[dk] + bits(DEXT[dk]);
+          if (d > len) throw Error("invalid distance too far back");
+          need(n);
+          for (let i = 0; i < n; i++, len++) out[len] = out[len - d];
+        }
+      }
+      return out.subarray(0, len);
+    }
+    function deflateRawBytes(raw) {
+      const blocks = Math.max(1, Math.ceil(raw.length / 65535));
+      const out = new Buffer(raw.length + blocks * 5);
+      let inPos = 0, outPos = 0;
+      for (let b = 0; b < blocks; b++) {
+        const len = Math.min(65535, raw.length - inPos);
+        out[outPos++] = b === blocks - 1 ? 1 : 0;
+        out[outPos++] = len & 0xff;
+        out[outPos++] = (len >> 8) & 0xff;
+        const nlen = (~len) & 0xffff;
+        out[outPos++] = nlen & 0xff;
+        out[outPos++] = (nlen >> 8) & 0xff;
+        if (len) { out.set(raw.subarray(inPos, inPos + len), outPos); inPos += len; outPos += len; }
+      }
+      return out;
+    }
+    function deflateRawSync(input) { return deflateRawBytes(toBytes(input)); }
+    function inflateRawSync(input) { return Buffer.from(inflateRawBytes(toBytes(input))); }
+    function deflateSync(input) {
+      const raw = toBytes(input), body = deflateRawBytes(raw);
+      const out = Buffer.alloc(2 + body.length + 4);
+      out[0] = 0x78; out[1] = 0x9c;
+      out.set(body, 2);
+      new DataView(out.buffer, out.byteOffset, out.byteLength).setUint32(out.length - 4, adler32(raw));
+      return out;
+    }
+    function inflateSync(input) {
+      const b = toBytes(input);
+      if (b.length < 6 || (b[0] & 0x0f) !== 8 || (b[0] >> 4) > 7 || ((b[0] * 256 + b[1]) % 31) || (b[1] & 0x20))
+        throw Error("incorrect header check");
+      const raw = inflateRawBytes(b.subarray(2, -4));
+      const expected = new DataView(b.buffer, b.byteOffset + b.length - 4, 4).getUint32(0);
+      if (expected !== adler32(raw)) throw Error("incorrect data check");
+      return Buffer.from(raw);
+    }
+    return {deflateSync, inflateSync, deflateRawSync, inflateRawSync, constants: {}};
+  })();
+  const builtins={assert,"assert/strict":assert,fs,path,os:{tmpdir:()=>"/tmp"},crypto,zlib,child_process:{spawnSync(){throw Error("unavailable");}},vm,url,perf_hooks:perf,buffer:{Buffer}};
   const cache=new Map();
   const requireCache={};
   let mainModule=null; // the test file itself, so `require.main===module` guards run their bodies
@@ -296,7 +455,63 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
     const tick=()=>{const now=Date.now();for(const [k,t] of [...live])if(t.at<=now&&live.delete(k))t.f(...t.a);if(live.size)native(tick,4);else ticking=false;};
     G.setTimeout=(f,ms,...a)=>{live.set(++seq,{f,a,at:Date.now()+(ms||0)});if(!ticking){ticking=true;native(tick,0);}return seq;};
     G.clearTimeout=k=>{live.delete(k);};}
-  G.structuredClone??=v=>JSON.parse(JSON.stringify(v));
+  function cloneValue(value, seen = new WeakMap()) {
+    if (value === null || typeof value !== "object") return value;
+    if (seen.has(value)) return seen.get(value);
+    if (value instanceof Date) {
+      const copy = new Date(value.getTime());
+      seen.set(value, copy);
+      return copy;
+    }
+    if (value instanceof RegExp) {
+      const copy = new RegExp(value.source, value.flags);
+      copy.lastIndex = value.lastIndex;
+      seen.set(value, copy);
+      return copy;
+    }
+    if (value instanceof ArrayBuffer) {
+      const copy = value.slice(0);
+      seen.set(value, copy);
+      return copy;
+    }
+    if (ArrayBuffer.isView(value)) {
+      const buf = cloneValue(value.buffer, seen);
+      if (value instanceof DataView) {
+        const copy = new DataView(buf, value.byteOffset, value.byteLength);
+        seen.set(value, copy);
+        return copy;
+      }
+      const Ctor = value instanceof Buffer ? Uint8Array : value.constructor;
+      const copy = new Ctor(buf, value.byteOffset, value.length);
+      seen.set(value, copy);
+      return copy;
+    }
+    if (value instanceof Map) {
+      const copy = new Map();
+      seen.set(value, copy);
+      for (const [k, v] of value) copy.set(cloneValue(k, seen), cloneValue(v, seen));
+      return copy;
+    }
+    if (value instanceof Set) {
+      const copy = new Set();
+      seen.set(value, copy);
+      for (const v of value) copy.add(cloneValue(v, seen));
+      return copy;
+    }
+    if (Array.isArray(value)) {
+      const copy = new Array(value.length);
+      seen.set(value, copy);
+      for (let i = 0; i < value.length; i++) {
+        if (i in value) copy[i] = cloneValue(value[i], seen);
+      }
+      return copy;
+    }
+    const copy = {};
+    seen.set(value, copy);
+    for (const k of Object.keys(value)) copy[k] = cloneValue(value[k], seen);
+    return copy;
+  }
+  G.structuredClone ??= v => cloneValue(v);
   // Any unhandled promise rejection fails the test (async test bodies would otherwise pass silently).
   let rejected=null;
   if(typeof setUnhandledRejectionCallback==="function")setUnhandledRejectionCallback((a,b)=>{const e=b??a;if(!rejected){rejected=e;print("SHIM-FAIL "+path.basename(testFile)+": unhandled rejection: "+(e&&e.message)+"\n"+(e&&e.stack||e));}});

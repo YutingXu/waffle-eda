@@ -241,7 +241,7 @@ globalThis.AtriumPCBEdit = (() => {
     switch (i?.kind) {
       case "track": return "tracks"; case "via": return "vias"; case "pad": return "pads"; case "part": return "parts";
       case "polygon": return "polygons"; case "label": return "text";
-      case "graphic": return i.fill && copperName(i.layer) ? (i.fillRect ? "fills" : "regions") : "other";
+      case "graphic": return i.fill ? (i.fillRect ? "fills" : "regions") : "other";
       default: return "other";
     }
   }

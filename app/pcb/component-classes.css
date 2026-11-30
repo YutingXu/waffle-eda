@@ -6,7 +6,6 @@
   --ui-dock-width:440px;
   z-index:var(--z-popover);
 }
-.cc-dialog.ui-dialog:not([data-docked=true]) {position:fixed;inset:0;margin:auto;box-shadow:var(--elev-3)}
 .cc-row {display:flex;align-items:center;gap:var(--s-6);min-inline-size:0}
 .cc-row-name {flex:1 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--fw-medium)}
 .cc-row .ui-badge,.cc-row .ui-row-meta {flex:none}
