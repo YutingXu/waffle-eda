@@ -509,6 +509,40 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad footprint identity, attributes, text style, technical-layer drawings and keep-out restrictions round trip");
 }
 
+// Altium-imported rule bounds exceeding KiCad's +-2147.483647 mm range (e.g. 2540 mm = 100,000 mil)
+// omit out-of-range bounds or skip rules cleanly with diagnostics rather than throwing.
+{
+  const p = AtriumParts.example(), d = p.documents.find(x => x.kind === "pcb"), rset = R.create();
+  rset.list.push(
+    {id: "len-default", type: "length", name: "DefaultLength", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, min: 0, max: 2540},
+    {id: "len-min", type: "length", name: "MinLength", comment: "", enabled: true, priority: 2, scope: {kind: "net", value: "VDD"}, min: 10, max: 2540},
+    {id: "w-unbounded", type: "width", name: "WideCap", comment: "", enabled: true, priority: 3, scope: {kind: "net", value: "GND"}, min: 0.2, preferred: 0.25, max: 3000}
+  );
+  R.store(d, p, rset);
+  const seen = [];
+  const observer = {
+    observed(doc, item, kind, status, reason) { seen.push({id: item.id, kind, status, reason}); },
+    items: (_, list) => list,
+    diagnostics: fn => fn
+  };
+  const out = K.exportBoard(p, d, observer);
+  const dru = out.files.find(f => f.name.endsWith(".kicad_dru")).content;
+  const druRules = kids(parse("(dru " + dru + ")"), "rule");
+  const byName = name => druRules.find(r => r[1] === name);
+  assert.ok(!byName("DefaultLength"), "rule with only out-of-range bound is omitted");
+  assert.deepEqual(kids(byName("MinLength"), "constraint")[0].slice(1).map(x => Array.isArray(x) ? x.join(" ") : x), ["length", "min 10mm"]);
+  assert.deepEqual(kids(byName("WideCap"), "constraint")[0].slice(1).map(x => Array.isArray(x) ? x.join(" ") : x), ["track_width", "min 0.2mm", "opt 0.25mm"]);
+  assert.equal(seen.find(s => s.id === "len-default")?.status, "dropped");
+  assert.match(seen.find(s => s.id === "len-default")?.reason || "", /2147\.483647/);
+  assert.equal(seen.find(s => s.id === "len-min")?.status, "approximated");
+  assert.equal(seen.find(s => s.id === "w-unbounded")?.status, "approximated");
+  assert.ok(out.diagnostics.some(m => /1 design rule not transferred: constraint bounds exceed KiCad's ±2147\.483647 mm range\./.test(m)));
+  assert.ok(out.diagnostics.some(m => /Constraint bounds exceeding KiCad's ±2147\.483647 mm range were omitted\./.test(m)));
+  const imported = reimport(out);
+  assert.ok(imported.board, "re-imports and validates cleanly");
+  console.log("PASS KiCad rule bounds exceeding ±2147.483647 mm omit/skip cleanly and re-import");
+}
+
 // ------------------------------------------------------------------ 4. real designs (optional)
 const at = process.argv.indexOf("--real");
 if (at >= 0) {

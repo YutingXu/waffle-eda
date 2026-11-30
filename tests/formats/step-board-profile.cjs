@@ -170,6 +170,20 @@ const curves = AtriumGeometryCurves;
 assertFlatten(curves.flatten);
 assert.throws(() => curves.flatten([C1.arc], 1e-15), /point budget/);
 
+// Small CAD rounding residuals (KiCad 1 nm, Altium ~5.2 um) bridge and close cleanly,
+// while genuinely disconnected chains (e.g. 0.5 mm) still throw Discontinuous edge chain.
+for (const [label, gapMm] of [["KiCad 1 nm", 1e-6], ["Altium 5.2 um", 0.0052]]) {
+  const loop = [
+    {kind: "arc", center: [0, 0], radius: 6, start: 0, sweep: 180},
+    {kind: "line", a: [-6, gapMm], b: [6, gapMm]}
+  ];
+  const pts = curves.flatten(loop, 0.005);
+  assert.ok(pts.length > 3, label + " produces closed polyline");
+  assert.deepEqual(pts[0], pts.at(-1), label + " closes cleanly back to start");
+}
+assert.throws(() => curves.flatten([C1.arc, {kind: "line", a: [-6.5, 0], b: [6, 0]}], 0.01),
+  /Discontinuous edge chain/);
+
 {
   const {native, board} = openProfile(S.rect({x:-18, y:12, width:36, height:24}));
   const layers = AtriumStackup.build(["Signal","Signal","Signal","Signal"]).layers;

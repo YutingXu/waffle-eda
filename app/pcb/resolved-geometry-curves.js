@@ -3,10 +3,11 @@
 // this kernel once it is installed. Standalone profile and format code can
 // already share it without depending on editor, journal or document state.
 globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
-  const D = Math.PI / 180, MAX_POINTS = 20001;
+  const D = Math.PI / 180, MAX_POINTS = 20001, CHAIN_TOL = 0.01;
   const point = p => p?.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
   const same = (a, b) => a[0] === b[0] && a[1] === b[1];
-  const joint = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <=
+  const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const joint = (a, b) => gap(a, b) <=
     16 * Number.EPSILON * Math.max(1, Math.abs(a[0]), Math.abs(a[1]), Math.abs(b[0]), Math.abs(b[1]));
 
   const line = (a, b) => ({kind: "line", a, b});
@@ -201,7 +202,10 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
     }
     function startAt(p) {
       if (!out.length) append(p);
-      else if (!point(p) || !joint(out.at(-1), p)) throw new RangeError("Discontinuous edge chain.");
+      else if (!point(p)) throw new RangeError("Discontinuous edge chain.");
+      else if (joint(out.at(-1), p)) return;
+      else if (gap(out.at(-1), p) <= CHAIN_TOL) append(p);
+      else throw new RangeError("Discontinuous edge chain.");
     }
     for (const edge of edges) {
       if (edge.kind === "line") {
@@ -239,8 +243,12 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
         append(closing ? a : at(legacyRadians || legacyDegrees ? sweep * i / n : sweep * (i / n)));
       }
     }
-    // Preserve the legacy writer's final quantized coordinate at rounding ties.
-    if (!legacyDegrees && out.length > 2 && joint(out[0], out.at(-1))) out[out.length - 1] = out[0];
+    // Preserve the legacy writer's final quantized coordinate at rounding ties,
+    // and close multi-edge CAD contours whose start/end residuals fall within CHAIN_TOL.
+    if (!legacyDegrees && out.length > 2) {
+      if (joint(out[0], out.at(-1))) out[out.length - 1] = out[0];
+      else if (!interval && !legacyRadians && edges.length > 1 && gap(out[0], out.at(-1)) <= CHAIN_TOL) append(out[0]);
+    }
     return out;
   }
 
