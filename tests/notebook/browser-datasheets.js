@@ -3,12 +3,13 @@ const assert = require("node:assert/strict");
 const {mkdtemp,writeFile,readFile,rm} = require("node:fs/promises");
 const os = require("node:os"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {appFile} = require("../support/app-source-paths.cjs");
 const {fixture} = require("../support/datasheet-pdf.cjs");
 
 module.exports = async function datasheets(browser) {
   const stage = await mkdtemp(path.join(os.tmpdir(),"waffle-datasheet-browser-"));
   // The trailing slash makes the base the app folder itself, not its parent.
-  const app = pathToFileURL(path.join(__dirname,"../../app/")).href;
+  const app = pathToFileURL(path.dirname(appFile("index.html")) + path.sep).href;
   const entry = path.join(stage,"reader.html");
   const probe = await readFile(path.join(__dirname,"../support/datasheet-probe.js"),"utf8");
   await writeFile(entry, '<!doctype html><meta charset="utf-8"><base href="'+app+
@@ -32,6 +33,35 @@ module.exports = async function datasheets(browser) {
     assert.deepEqual(data.ended,{parseRequests:2,liveReaders:0});
     assert.equal(data.warmMs.length,10);
     assert.ok(data.warmMs.every((time,i)=>Number.isFinite(time) && time>0 && time<=data.presentedMs[i]));
+
+    const uxData = await page.evaluate(async ({plainB64, outlinedB64}) => {
+      const S = AtriumDatasheets;
+      const from64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+      const r1 = await S.createReaderFromBytes(from64(plainB64));
+      const info1 = await r1.info();
+      const emptyOutline = await r1.outline();
+      r1.close();
+      const r2 = await S.createReaderFromBytes(from64(outlinedB64));
+      const info2 = await r2.info();
+      const outline2 = await r2.outline();
+      const found = await r2.search({query: "VREF", start: 1, maxPages: 4});
+      r2.close();
+      return {info1, emptyOutline, info2, outline2, found};
+    }, {
+      plainB64: fixture(2).toString("base64"),
+      outlinedB64: fixture(4, {outline: true, multiMatch: true}).toString("base64")
+    });
+    assert.equal(uxData.info1.pageWidthPt, 320);
+    assert.equal(uxData.info1.pageHeightPt, 220);
+    assert.deepEqual(uxData.emptyOutline, {items: [], truncated: false});
+    assert.equal(uxData.outline2.truncated, false);
+    assert.deepEqual(uxData.outline2.items, [
+      {title: "Overview", page: 1, items: [{title: "Ratings", page: 2, items: []}]},
+      {title: "Pinout", page: 3, items: []}
+    ]);
+    assert.equal(uxData.found.matches.length, 2, "multi-match returns both occurrences on page 1");
+    assert.ok(uxData.found.matches.every(m => m.page === 1 && Array.isArray(m.rects) && m.rects.length === 1 && m.rects[0].length === 4));
+    assert.ok(uxData.found.matches[0].rects[0][0] < uxData.found.matches[1].rects[0][0]);
     const lifecycle = await page.evaluate(async ({regular,annotated})=>{
       const service = AtriumDatasheets, bytes = Uint8Array.from(atob(regular),c=>c.charCodeAt(0));
       const raster = Uint8Array.from(atob(annotated),c=>c.charCodeAt(0));

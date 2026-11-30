@@ -106,6 +106,9 @@ globalThis.AtriumLazy = (() => {
     AtriumNotebookMedia: {scripts:["notebook/notebook-image-format.js","notebook/notebook-media.js"], deps:["AtriumBase64","AtriumWorkerPool"]},
     AtriumDatasheetWorkerSource: {scripts:["datasheet-worker-source.js"]},
     AtriumDatasheets: {scripts:["notebook/datasheets.js"], deps:["AtriumDatasheetRecord"]},
+    AtriumDocsFamily: {scripts:["project/docs-family.js"], css:["project/docs-family.css"], deps:["AtriumHistoryArtwork"]},
+    // The Datasheet reader: opened from Window › Panels, the inspector row, PDF drops and notebook images.
+    AtriumDatasheetReader: {scripts:["notebook/datasheet-reader.js"], deps:["AtriumDocsFamily","AtriumDatasheets"]},
     AtriumNotebookImageUI: {scripts:["notebook/notebook-image-ui.js"], css:["notebook/notebook-image.css"], deps:["AtriumNotebookImages","AtriumNotebookMedia","AtriumSchNoteMarkup"]},
     AtriumNotebookNativeInput: {scripts:["notebook/notebook-native-input.js"]},
     AtriumSchObjectInspector: {scripts: ["schematic/sch-object-inspector.js"]},
@@ -989,7 +992,7 @@ globalThis.AtriumLazy = (() => {
   }
   function numericFocus(event) {
     const input=event.target;
-    if (input?.tagName!=="INPUT" || input.disabled || input.readOnly ||
+    if (input?.tagName!=="INPUT" || input.disabled || input.readOnly || input.classList.contains("ui-pager-input") ||
         !(input.type==="number" || input.waffleNumeric || input.dataset?.numericUnit!=null || input.inputMode==="decimal")) return;
     // An ordinary unbound spinner keeps the browser's original synchronous commit.
     if(input.type==="number" && !input.waffleNumeric && input.dataset.unit==null && !input.waffleNativeNumber){

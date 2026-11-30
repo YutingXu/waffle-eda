@@ -214,7 +214,7 @@ def proposal_v1_token():
 
 # Butter features out of beta are on for every workspace; --enable-butter adds the others.
 # Mirrors GRADUATED in app/editor/prefs.js (tests/automation/butter-acceptance.py checks they agree).
-GRADUATED_BUTTER = frozenset({"links", "query", "tables", "slides"})
+GRADUATED_BUTTER = frozenset({"links", "query", "tables", "slides", "datasheets"})
 
 
 class Server:

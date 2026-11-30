@@ -568,27 +568,82 @@ globalThis.AtriumUIKit = (() => {
     t.append(box, el("span", "ui-thumb-label", label));
     return t;
   }
-  /** A pager: previous, "3 of 12", next. One way to step pages, slides, views, matches and history.
-   *  onStep(delta) runs for the buttons and for ←/→, PageUp/PageDown inside the group; Home/End pass
-   *  -Infinity/Infinity. Returns the group with set(index, count, text) (index is 0-based). */
-  function pager({index = 0, count = 0, unit = "page", label, onStep, size = "sm"} = {}) {
+  /** A pager: previous, "3 of 12" (or editable "[ 3 ] / 12"), next. One way to step pages, slides,
+   *  views, matches and history. onStep(delta) runs for the buttons and for ←/→, PageUp/PageDown inside
+   *  the group; Home/End pass -Infinity/Infinity. With editable:true, renders a numeric input that calls
+   *  onJump(index) (0-based) on Enter or valid blur. Returns the group with set(index, count, text). */
+  function pager({index = 0, count = 0, unit = "page", label, onStep, onJump, editable = false, size = "sm"} = {}) {
     const p = el("div", "ui-pager"); p.setAttribute("role", "group"); p.setAttribute("aria-label", label || "Step " + unit + "s");
     const prev = iconButton("chevron", "Previous " + unit, {size, run: () => onStep?.(-1)});
     const next = iconButton("chevron", "Next " + unit, {size, run: () => onStep?.(1)});
     const out = el("output", "ui-pager-position"); out.setAttribute("aria-live", "polite");
-    p.append(prev, out, next);
+    let input = null, curIndex = 0, curCount = 0;
+    if (editable) {
+      p.dataset.editable = "";
+      input = el("input", "ui-field ui-pager-input");
+      input.type = "number"; input.min = "1"; input.step = "1"; input.inputMode = "numeric";
+      input.setAttribute("aria-label", unit.charAt(0).toUpperCase() + unit.slice(1) + " number");
+      const parse = () => {
+        const raw = input.value.trim(), n = Number(raw);
+        return raw !== "" && Number.isInteger(n) && n >= 1 && n <= curCount ? n : null;
+      };
+      const commit = revertOnInvalid => {
+        if (!curCount) return;
+        const n = parse();
+        if (n != null) {
+          input.value = String(n);
+          input.removeAttribute("aria-invalid");
+          if (n - 1 !== curIndex) onJump?.(n - 1);
+        } else if (revertOnInvalid) {
+          input.value = String(curIndex + 1);
+          input.removeAttribute("aria-invalid");
+        } else {
+          input.setAttribute("aria-invalid", "true");
+        }
+      };
+      input.addEventListener("input", () => {
+        if (!input.value.trim()) { input.removeAttribute("aria-invalid"); return; }
+        if (parse() == null) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid");
+      });
+      input.addEventListener("keydown", event => {
+        if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); commit(false); }
+        else if (event.key === "Escape") {
+          event.preventDefault(); event.stopPropagation();
+          input.value = curCount ? String(curIndex + 1) : "";
+          input.removeAttribute("aria-invalid");
+          input.blur();
+        }
+      });
+      input.addEventListener("blur", () => commit(true));
+      p.append(prev, input, out, next);
+    } else {
+      p.append(prev, out, next);
+    }
     const set = (i, n, text) => {
-      out.textContent = text ?? (n ? (i + 1) + " of " + n : "–");
+      curIndex = i; curCount = n;
+      if (input) {
+        input.max = n > 0 ? String(n) : "1";
+        input.disabled = !n;
+        p.style.setProperty("--ui-pager-digits", Math.max(2, String(n || 1).length) + "ch");
+        if (doc.activeElement !== input) {
+          input.value = n ? String(i + 1) : "";
+          input.removeAttribute("aria-invalid");
+        }
+        out.textContent = text ?? (n ? "/ " + n : "–");
+      } else {
+        out.textContent = text ?? (n ? (i + 1) + " of " + n : "–");
+      }
       prev.disabled = !n || i <= 0; next.disabled = !n || i >= n - 1;
       if (n && i >= n - 1) p.dataset.state = "end"; else delete p.dataset.state;
     };
     p.addEventListener("keydown", event => {
+      if (input && event.target === input) return;
       const d = {ArrowLeft: -1, ArrowRight: 1, PageUp: -1, PageDown: 1, Home: -Infinity, End: Infinity}[event.key];
       if (!d || event.altKey || event.metaKey || event.ctrlKey) return;
       event.preventDefault(); onStep?.(globalThis.getComputedStyle?.(p).direction === "rtl" && Math.abs(d) === 1 && event.key.startsWith("Arrow") ? -d : d);
     });
     set(index, count);
-    return Object.assign(p, {set, prev, next, position: out});
+    return Object.assign(p, {set, prev, next, position: out, ...(input ? {input} : {})});
   }
   /** Ordered steps. Each: {title, state: pending|running|done|skipped|failed, result}. */
   function steps(items) {

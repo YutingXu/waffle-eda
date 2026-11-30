@@ -1614,7 +1614,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(preview["inputSchema"]["properties"]["mode"]["enum"], ["preview"])
         with self.assertRaisesRegex(ValueError, "read-only"):
             server.call("import_design", {"paths":[self.path.name], "mode":"save-as"})
-        # Graduated Butter features (links, query, tables, slides) are on by default. A read-only run_command
+        # Graduated Butter features (links, query, tables, slides, datasheets) are on by default. A read-only run_command
         # advertises PURE_READ_COMMANDS plus their read and state commands (state ones only in plan mode,
         # as the mode enum below allows), and refuses their edit and output commands and export_dxf.
         from commands import PURE_READ_COMMANDS
