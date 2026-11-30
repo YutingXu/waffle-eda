@@ -123,6 +123,25 @@
   }
   // Keep the legacy wall clock available to analysis and script code, but never measure with it.
   if (!g.performance) g.performance = {now: () => Date.now(), __waffleDiagnosticsNow: null};
+  if (typeof g.URL !== "function") {
+    g.URL = class URL {
+      constructor(raw) {
+        const s = String(raw);
+        const m = /^([a-z][a-z0-9+.-]*:)\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?([a-z0-9.-]+|\[[0-9a-f:]+\])(?::(\d{1,5}))?([/?#][^\s]*)?$/i.exec(s) ||
+          /^([a-z][a-z0-9+.-]*:)([^\s]*)$/i.exec(s);
+        if (!m) throw TypeError("Invalid URL");
+        this.protocol = m[1].toLowerCase();
+        if (m.length > 3) {
+          this.username = m[2] || "";
+          this.password = m[3] || "";
+          this.host = (m[4] || "").toLowerCase() + (m[5] ? ":" + m[5] : "");
+          this.href = this.protocol + "//" + (this.username ? this.username + (this.password ? ":" + this.password : "") + "@" : "") + this.host + (m[6] || "/");
+        } else {
+          this.username = ""; this.password = ""; this.host = ""; this.href = this.protocol + (m[2] || "");
+        }
+      }
+    };
+  }
 })();
 
 globalThis.AtriumHeadless = (() => {
@@ -967,7 +986,7 @@ globalThis.AtriumHeadless = (() => {
   // Strings that come from the design file (designators, values, net, pin and sheet names,
   // notes) are returned under untrusted_design_text: data for the client, never instructions.
   const AUTHOR_KEYS = {net_class: "netClass", diff_pair: "diffPair", document_id: "board", allow_join: "allowJoin",
-    replace_cutouts: "replaceCutouts", all_documents: "allDocuments"};
+    replace_cutouts: "replaceCutouts", all_documents: "allDocuments", ref_at: "refAt", value_at: "valueAt"};
   const UNTRUSTED = {
     place_part: ({ref, label, def_name, value, pins, ...r}) => ({...r, pins: pins.map(x => ({number: x.number, at: x.at})),
       untrusted_design_text: {ref, label, def_name, value, pin_names: Object.fromEntries(pins.map(x => [x.number, x.name]))}}),
@@ -1302,6 +1321,241 @@ globalThis.AtriumHeadless = (() => {
       copies: sources.length};
   }
 
+  function notebookWidgets(a) {
+    const SW = need("AtriumSheetWidgets", "notebook/sheet-widgets.js");
+    const WC = need("AtriumWidgetCatalogue", "notebook/widget-catalogue.js");
+    const action = a.action;
+    const ctxFor = (p, doc) => {
+      const defs = defsOf(p);
+      const calcRecs = globalThis.AtriumCalculationRecords?.forOutput?.(p);
+      return {
+        defs,
+        calculationRecords: calcRecs?.sheet(doc) || new Map(),
+        calculation: calcRecs?.lookup,
+        calculators: globalThis.AtriumCalc,
+        fields: globalThis.AtriumNoteFields,
+        reviews: globalThis.AtriumReviewComments,
+      };
+    };
+    const findWidget = (p, docRef, widgetId) => {
+      if (!widgetId) fail("Give widget_id.");
+      if (docRef != null) {
+        const doc = documentFor(p, docRef, "schematic");
+        const item = doc.items.find(i => i.id === widgetId && SW.isWidget(i));
+        if (!item) fail("Document " + doc.name + " has no widget " + widgetId + ".");
+        return {doc, item};
+      }
+      for (const doc of p.documents) {
+        if (doc.kind !== "schematic") continue;
+        const item = doc.items.find(i => i.id === widgetId && SW.isWidget(i));
+        if (item) return {doc, item};
+      }
+      fail("Widget " + widgetId + " not found.");
+    };
+    if (action === "types") {
+      return {
+        types: {...WC.types},
+        calculator_presets: WC.calculatorPresets.map(([id, title]) => ({id, title})),
+        limits: {...WC.limits},
+      };
+    }
+    if (action === "list") {
+      const p = project();
+      const docs = a.document_id != null ? [documentFor(p, a.document_id, "schematic")] : p.documents.filter(d => d.kind === "schematic");
+      const rows = [];
+      for (const doc of docs) {
+        const ctx = ctxFor(p, doc);
+        for (const item of doc.items) {
+          if (!SW.isWidget(item)) continue;
+          rows.push({
+            id: item.id, document_id: doc.id, document_name: doc.name,
+            x: item.x, y: item.y, w: item.w, h: item.h,
+            ...(item.locked ? {locked: true} : {}),
+            type: item.widget.type, state: item.widget.state, fallback: item.widget.fallback,
+            view: SW.view(p, doc, item, ctx),
+          });
+        }
+      }
+      const paged = page(rows, a);
+      const extItems = paged.items.filter(r => String(r.type).startsWith("ext.")).map(r => ({doc_id: r.document_id, widget_id: r.id}));
+      return {...paged, ext_items: extItems};
+    }
+    if (action === "get") {
+      const p = project(), {doc, item} = findWidget(p, a.document_id, a.widget_id);
+      return {
+        id: item.id, document_id: doc.id, document_name: doc.name,
+        x: item.x, y: item.y, w: item.w, h: item.h,
+        ...(item.locked ? {locked: true} : {}),
+        text: item.text || "",
+        type: item.widget.type, state: item.widget.state, fallback: item.widget.fallback,
+        view: SW.view(p, doc, item, ctxFor(p, doc)),
+      };
+    }
+    const work = JSON.parse(JSON.stringify(project()));
+    if (action === "add") {
+      if (!a.type) fail("Give widget type.");
+      if (typeof a.x !== "number" || !Number.isFinite(a.x) || typeof a.y !== "number" || !Number.isFinite(a.y))
+        fail("Give x and y coordinates in mm.");
+      const doc = documentFor(work, a.document_id ?? null, "schematic");
+      const extDef = a.ext_defaults || null;
+      const opts = {
+        w: a.w ?? extDef?.w,
+        h: a.h ?? extDef?.h,
+        title: a.title ?? extDef?.title,
+        fallback: a.fallback ?? extDef?.fallback,
+        state: a.state ? {...(extDef?.state || {}), ...JSON.parse(JSON.stringify(a.state))} : (extDef?.state ? JSON.parse(JSON.stringify(extDef.state)) : undefined),
+      };
+      let item;
+      if (a.type === "todo") {
+        item = SW.make("todo", [a.x, a.y], opts);
+        if (Array.isArray(a.items)) {
+          item.widget.state.rows = a.items.map(r => typeof r === "string"
+            ? {id: Atrium.id(), text: r, done: false}
+            : {id: r.id || Atrium.id(), text: String(r.text ?? ""), done: !!r.done,
+              ...(r.assignee != null ? {assignee: String(r.assignee)} : {}),
+              ...(r.due != null ? {due: String(r.due)} : {})});
+        } else if (a.state && typeof a.state === "object") {
+          Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+        }
+      } else if (a.type === "table") {
+        if (a.state?.tableVersion === 1) {
+          item = SW.make("table", [a.x, a.y], opts);
+          item.widget.state = JSON.parse(JSON.stringify(a.state));
+          const cellId = globalThis.AtriumTableData?.cellId;
+          if (cellId && Array.isArray(item.widget.state.cells)) {
+            for (const c of item.widget.state.cells) {
+              if (c && !c.id && c.rowId && c.columnId) c.id = cellId(c.rowId, c.columnId);
+            }
+          }
+        } else {
+          item = SW.make("table", [a.x, a.y], opts);
+          if (Array.isArray(a.columns)) {
+            item.widget.state.columns = a.columns.map((c, idx) => {
+              const rawId = typeof c === "object" && c?.id ? String(c.id).replace(/[^A-Za-z0-9]/g, "") : "col" + (idx + 1);
+              const id = /^[A-Za-z0-9]{1,40}$/.test(rawId) ? rawId : "col" + (idx + 1);
+              const title = typeof c === "object" ? String(c?.title ?? "") : String(c ?? "");
+              return {id, title};
+            });
+          }
+          const cols = item.widget.state.columns;
+          if (Array.isArray(a.rows)) {
+            const toCell = v => (v && typeof v === "object" && v.kind) ? v : {kind: "literal", text: String(v ?? "")};
+            item.widget.state.rows = a.rows.map(r => {
+              const out = {id: (!Array.isArray(r) && r?.id) ? String(r.id) : Atrium.id()};
+              if (Array.isArray(r)) {
+                cols.forEach((c, idx) => { if (idx < r.length) out[WC.keyFor(c.id)] = toCell(r[idx]); });
+              } else if (r && typeof r === "object") {
+                for (const c of cols) {
+                  const k = WC.keyFor(c.id);
+                  if (k in r) out[k] = toCell(r[k]);
+                  else if (c.id in r) out[k] = toCell(r[c.id]);
+                  else if (c.title in r) out[k] = toCell(r[c.title]);
+                }
+              }
+              return out;
+            });
+          } else if (a.state && typeof a.state === "object" && !Array.isArray(a.columns)) {
+            Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+          }
+        }
+      } else if (a.type === "pin-map") {
+        let partHit = a.state?.part || null;
+        if (a.part != null) {
+          for (const d of [doc, ...work.documents.filter(x => x.kind === "schematic" && x !== doc)]) {
+            const hit = d.items.find(i => i.kind === "part" && (i.id === a.part || String(i.ref).toUpperCase() === String(a.part).toUpperCase()));
+            if (hit) { partHit = {docId: d.id, itemId: hit.id}; break; }
+          }
+          if (!partHit) fail("Part " + a.part + " not found on schematic.");
+        }
+        item = SW.make("pin-map", [a.x, a.y], {...opts, part: partHit});
+      } else if (a.type === "calculator") {
+        item = SW.make("calculator", [a.x, a.y], {...opts, calculator: a.calculator || a.state?.calculator || "voltage_divider"});
+        if (a.inputs && typeof a.inputs === "object") Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.inputs)));
+        if (a.state && typeof a.state === "object") Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+      } else if (a.type === "link") {
+        item = SW.make("link", [a.x, a.y], opts);
+        if (a.url != null) item.widget.state.url = String(a.url);
+        if (a.caption != null) item.widget.state.caption = String(a.caption);
+        if (a.state && typeof a.state === "object") Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+      } else if (a.type === "power-budget") {
+        item = SW.make("power-budget", [a.x, a.y], opts);
+        if (Array.isArray(a.sources)) {
+          item.widget.state.sources = a.sources.map(s => ({
+            id: s.id || Atrium.id(),
+            rail: String(s.rail ?? ""),
+            use: s.use || "load",
+            input: (s.input && typeof s.input === "object" && s.input.kind) ? s.input : {kind: "literal", text: String(s.input ?? "")},
+          }));
+        } else if (a.state && typeof a.state === "object") {
+          Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+        }
+      } else if (a.type === "bode") {
+        item = SW.make("bode", [a.x, a.y], opts);
+        if (a.bench != null) item.widget.state.bench = String(a.bench);
+        if (a.probe != null) item.widget.state.probe = String(a.probe);
+        if (a.channel != null) item.widget.state.channel = a.channel;
+        if (a.state && typeof a.state === "object") Object.assign(item.widget.state, JSON.parse(JSON.stringify(a.state)));
+      } else {
+        item = SW.make(a.type, [a.x, a.y], opts);
+      }
+      if (!SW.valid(item, {cacheTable: true})) fail("Invalid widget configuration for type " + a.type + ".");
+      const view = SW.view(work, doc, item, ctxFor(work, doc));
+      if (item.widget.fallback?.type === "text" && view?.fallback?.type === "text") item.text = view.fallback.text;
+      doc.items.push(item);
+      Atrium.validate(work, {normalize: false});
+      if (a.plan) return {widget_id: item.id, document_id: doc.id, type: item.widget.type, view, mode: "plan", changes: 1};
+      S.work = work; touched();
+      return {widget_id: item.id, document_id: doc.id, type: item.widget.type, view};
+    }
+    if (action === "update") {
+      const {doc, item} = findWidget(work, a.document_id, a.widget_id);
+      if (item.locked === true) fail("Widget " + item.id + " is locked.");
+      if (a.x != null) item.x = a.x;
+      if (a.y != null) item.y = a.y;
+      if (a.w != null) item.w = a.w;
+      if (a.h != null) item.h = a.h;
+      if (a.fallback !== undefined) item.widget.fallback = JSON.parse(JSON.stringify(a.fallback));
+      if (a.state !== undefined) {
+        const next = JSON.parse(JSON.stringify(a.state));
+        item.widget.state = a.replace_state ? next : {...item.widget.state, ...next};
+      }
+      if (!SW.valid(item, {cacheTable: true})) fail("Updated widget is invalid.");
+      const view = SW.view(work, doc, item, ctxFor(work, doc));
+      if (item.widget.fallback?.type === "text" && view?.fallback?.type === "text") item.text = view.fallback.text;
+      Atrium.validate(work, {normalize: false});
+      if (a.plan) return {widget_id: item.id, document_id: doc.id, type: item.widget.type, view, mode: "plan", changes: 1};
+      S.work = work; touched();
+      return {widget_id: item.id, document_id: doc.id, type: item.widget.type, view};
+    }
+    if (action === "toggle_todo") {
+      const {doc, item} = findWidget(work, a.document_id, a.widget_id);
+      if (item.locked === true) fail("Widget " + item.id + " is locked.");
+      if (item.widget.type !== "todo") fail("toggle_todo applies only to todo widgets.");
+      const rows = item.widget.state.rows || [];
+      const row = a.row_id != null ? rows.find(r => r.id === a.row_id) : (a.row_index != null ? rows[a.row_index] : null);
+      if (!row) fail("Todo row not found.");
+      const ctx = ctxFor(work, doc);
+      const done = a.done != null ? !!a.done : !SW.checked(work, row, ctx);
+      SW.setDone(work, item, row.id, done, ctx);
+      const view = SW.view(work, doc, item, ctx);
+      if (item.widget.fallback?.type === "text" && view?.fallback?.type === "text") item.text = view.fallback.text;
+      Atrium.validate(work, {normalize: false});
+      if (a.plan) return {widget_id: item.id, document_id: doc.id, row_id: row.id, done, view, mode: "plan", changes: 1};
+      S.work = work; touched();
+      return {widget_id: item.id, document_id: doc.id, row_id: row.id, done, view};
+    }
+    if (action === "remove") {
+      const {doc, item} = findWidget(work, a.document_id, a.widget_id);
+      if (item.locked === true) fail("Widget " + item.id + " is locked.");
+      doc.items = doc.items.filter(i => i !== item);
+      Atrium.validate(work, {normalize: false});
+      if (a.plan) return {widget_id: item.id, document_id: doc.id, removed: true, mode: "plan", changes: 1};
+      S.work = work; touched();
+      return {widget_id: item.id, document_id: doc.id, removed: true};
+    }
+    fail("Unknown notebook_widgets action: " + action);
+  }
+
   const OPS = {load, notebook_output_modules: notebookOutputModules, folder_project: (a, body) => need("AtriumMCPFolder", "project/folder-project.js").run(a, body),
     constraints: a => need("AtriumConstraints", "checks/constraints.js").headless(a, {project, mutable, board, defsOf, touched, page}), via_stubs: viaStubs, drc_waivers: drcWaivers, rule_sets: ruleSets, library_create_footprint: libraryCreateFootprint, library_create_symbol: libraryCreateSymbol,
     library_validate: libraryValidate, library_update_parts: libraryUpdateParts, info, erc, drc, rules_list: rulesList, rule_get: ruleGet, rule_change: ruleChange,
@@ -1310,7 +1564,7 @@ globalThis.AtriumHeadless = (() => {
     route, autoroute, fanout, replicate_layout: replicateLayout, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
     ...AUTHOR_OPS, notebook_modules:a=>({names:AtriumNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
-    list_notebook:a=>AtriumNotebook.read(project(),{docId:a.document_id,itemId:a.item_id,offset:a.offset||0,limit:Math.min(500,a.limit||100)}), translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
+    list_notebook:a=>AtriumNotebook.read(project(),{docId:a.document_id,itemId:a.item_id,offset:a.offset||0,limit:Math.min(500,a.limit||100)}), notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
 
   const calculationReads=new Map();
   let nextCalculation=0;
