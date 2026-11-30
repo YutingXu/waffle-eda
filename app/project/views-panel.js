@@ -524,7 +524,7 @@ globalThis.AtriumViewsPanel = (() => {
     return viewProblem(s);
   }
   function presenterBlock() {
-    if (G.AtriumPrefs?.get("butter.windows") !== true) return "Presenter window requires multi-window support to be enabled";
+    if (G.AtriumPrefs?.get("butter.windows") !== true) return "Turn on project windows to present in a second window: import a settings file that sets butter.windows to true (Preferences › General › Import all settings…)";
     if (!host.folderProject?.()) return "Save the project as a folder to use a second window";
     return "";
   }
