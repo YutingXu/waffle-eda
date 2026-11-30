@@ -17,6 +17,13 @@ globalThis.AtriumRouteSuggest = (() => {
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const pref = (k, d) => { try { const v = (globalThis.AtriumPref || globalThis.AtriumPrefs)?.get?.(k); return v === undefined ? d : v; } catch { return d; } };
   const PREFS = {on: "routing.suggest", tab: "routing.suggestTab", trigger: "routing.suggestOn", next: "routing.suggestNext"};
+  // Suggestions start on the current layer when it is copper, else on the first copper layer that is shown.
+  const startLayer = H => {
+    const l = H?.activeLayer?.();
+    if (!globalThis.AtriumPCBAppearance?.index || AtriumPCBAppearance.index(l) >= 0) return l;
+    const copper = H?.copperLayers?.() || [], hidden = H?.hiddenLayers?.();
+    return copper.find(k => !hidden?.has?.(k)) || copper[0] || "Top";
+  };
   const DEBOUNCE = 12, HOVER_PX = 7, IDLE_STOP = 300000;
   // State: the current query key, the result (alternatives), the chosen one, the remaining part
   // after partial accepts, and the accept flash.
@@ -200,7 +207,7 @@ globalThis.AtriumRouteSuggest = (() => {
       const w = airwireAt(p, tol);
       if (w) {
         const near = dist(p, w.from) <= dist(p, w.to);
-        const from = near ? w.from : w.to, to = near ? w.to : w.from, layer = H.activeLayer?.();
+        const from = near ? w.from : w.to, to = near ? w.to : w.from, layer = startLayer(H);
         want = {key: "a|" + w.net + "|" + from.map(x => x.toFixed(4)) + "|" + to.map(x => x.toFixed(4)) + "|" + layer, net: w.net, from, to, fromLayer: layer};
       }
     }
@@ -492,7 +499,8 @@ globalThis.AtriumRouteSuggest = (() => {
     if (!best) { host()?.info?.("No unrouted connection nearby."); return; }
     if (connKey({net: best.w.net, from: best.from, to: best.to}) === S.dismissed) return;
     S.key = "n|" + best.w.net + "|" + best.from.map(x => x.toFixed(4)); S.pinned = true; S.trigger = now();
-    S.query = {...boardStamp(), key: S.key, net: best.w.net, from: best.from, to: best.to, fromLayer: host().activeLayer?.()};
+    const fromLayer = startLayer(host());
+    S.query = {...boardStamp(), key: S.key, net: best.w.net, from: best.from, to: best.to, fromLayer};
     S.result = null; S.index = 0; request();
   }
   function cycle(step = 1) {

@@ -1562,9 +1562,10 @@ globalThis.AtriumBusRoute = (() => {
   // editor needs no bus-specific code: pin swaps join the plan as pad-net changes (same undo step), the schematic is
   // back-annotated right after, the status line gets the bus's own message, and the bus is remembered for Re-route Bus.
   let current = null;
+  const copperActive = () => { const l = host.activeLayer?.(); return !globalThis.AtriumPCBAppearance?.index || AtriumPCBAppearance.index(l) >= 0 ? l : undefined; };
   function startSession(d, members, o = {}) {
     const defs = host.defs();
-    const s = begin(d, defs, {members, layer: host.activeLayer?.() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), ...o.opts});
+    const s = begin(d, defs, {members, layer: copperActive() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), ...o.opts});
     lastNets = members.map(m => m.net);
     ensureRenderer();
     if (!host.startRoute) return false;
@@ -1761,7 +1762,7 @@ globalThis.AtriumBusRoute = (() => {
     const at = await host.pickPoint?.("Bus " + pick.nets.length + " nets: click near the source end (the pads or fanout to start from). Escape cancels.");
     if (!at) return;
     if (host.doc?.() !== d) { host.info("The board changed. Run Interactive Bus Routing again."); return; }
-    const members = membersNear(d, host.defs(), pick.nets, at, {...options, layer:host.activeLayer?.()});
+    const members = membersNear(d, host.defs(), pick.nets, at, {...options, layer:copperActive()});
     if (members.length < 2) { host.info("Fewer than two of these nets have copper near there."); return; }
     try { startSession(d, members, {at, opts: {order: pick.order}}); } catch (e) { host.info(e.message); }
   }
@@ -1820,7 +1821,7 @@ globalThis.AtriumBusRoute = (() => {
   function restart(p) {
     if (!host || !lastNets) { host?.info?.("Run Route › Interactive Bus Routing to pick a bus."); return; }
     const d = host.doc?.(); if (d?.kind !== "pcb") return;
-    const members = membersNear(d, host.defs(), lastNets, p, {project:host.project(), revision:host.revision?.(), layer:host.activeLayer?.()});
+    const members = membersNear(d, host.defs(), lastNets, p, {project:host.project(), revision:host.revision?.(), layer:copperActive()});
     if (members.length < 2) { host.info("No copper of the last bus near there."); return; }
     try { startSession(d, members, {at: p}); } catch (e) { host.info(e.message); }
   }
