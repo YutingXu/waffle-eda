@@ -4716,6 +4716,9 @@ globalThis.AtriumPolygonPour=(()=>{
   const solveVersion=()=>(globalThis.AtriumEngine?.variant||"js")+(globalThis.AtriumPourPreview?.source?":preview":":plain");
   // A crashed solve is retried once in a fresh worker, then fails (the pour keeps its copper); only
   // where no worker can start does a solve run here, in idle time with its budget (mainSolve).
+  // Partitioned solves in progress on each pool (repourParallel run): planning is sliced, so the
+  // pool looks idle until its first pieces are posted. One large pour partitions at a time.
+  const PARTITIONING=new WeakMap();
   const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return globalThis.AtriumWorkerPool?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),crash:"fail",sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
   // ---- a pour solve on the editor's thread (no worker can run it)
   // It runs only in idle time, through the cooperative check scheduler (checks.js, client "pour-solve")
@@ -4879,24 +4882,35 @@ globalThis.AtriumPolygonPour=(()=>{
         return pool.run(pk.task,pk.transfer,progress,move?()=>({...t,componentData:t.rebuild()}):t);
       };
       const workers=Math.min(pool.size,options.concurrency??Infinity,options.limit?.()??Infinity);
-      if(!pool.available||pool.busy||workers<2)return post(task,progress);
+      if(!pool.available||pool.busy||PARTITIONING.get(pool)||workers<2)return post(task,progress);
       const plan=CORE.partitionSteps(task,workers);
       if(plan.next().done)return post(task,progress);
+      PARTITIONING.set(pool,(PARTITIONING.get(pool)||0)+1);
       const jobs=new Set();let stopped=false;
       const send=(t,p)=>{
         if(stopped)throw Object.assign(Error("cancelled"),{cancelled:true});
         const job=post(t,p);jobs.add(job);
-        return job.finally(()=>jobs.delete(job));
+        return Object.assign(job.finally(()=>jobs.delete(job)),{cancel:job.cancel});
       };
+      // One step's pieces, in order. A piece that answers null (no exact component result) ends
+      // the step at once: its siblings are cancelled and the whole task solves in one job.
+      const gather=tasks=>new Promise((ok,no)=>{
+        const out=new Array(tasks.length),mine=tasks.map(t=>send(t));let left=tasks.length;
+        mine.forEach((job,i)=>job.then(v=>{
+          if(v){out[i]=v;if(!--left)ok(out);return;}
+          for(const other of mine)if(other!==job)other.cancel?.();
+          ok(out.fill(null));
+        },no));
+      });
       const promise=(async()=>{
         const planned=await driveSlices(plan,()=>!stopped);
         const batches=planned?.value;
         if(!batches)return send({...task,unpartitioned:true},progress);
         if(progress&&task.previewOpts)send({...task,previewOnly:true},progress).catch(()=>{});
         const steps=CORE.componentSteps(task,batches);let r=steps.next();
-        while(!r.done)r=steps.next(await Promise.all(r.value.map(t=>send(t))));
+        while(!r.done)r=steps.next(await gather(r.value));
         return r.value||await send({...task,unpartitioned:true,previewOpts:undefined});
-      })().finally(()=>{for(const job of jobs)job.cancel?.();});
+      })().finally(()=>{for(const job of jobs)job.cancel?.();PARTITIONING.set(pool,PARTITIONING.get(pool)-1);});
       return Object.assign(promise,{cancel(){stopped=true;for(const job of jobs)job.cancel?.();}});
     };
     const requested=Math.max(1,options.concurrency||Infinity),concurrency=()=>Math.max(1,Math.min(requested,pool?.size||1,options.limit?.()??Infinity));
