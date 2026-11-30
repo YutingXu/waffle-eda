@@ -129,9 +129,7 @@
   };
   function surfaces({feature, title, editorActions}, handles) {
     if (!editorActions?.length) return;
-    L.register("AtriumDocsFamily", {scripts:["project/docs-family.js"], css:["project/docs-family.css"], deps:["AtriumHistoryArtwork"]});
     L.register("AtriumViewsPanel", {scripts:["project/views-panel.js"], deps:["AtriumDocsFamily"]});
-    L.register("AtriumDatasheetReader", {scripts:["notebook/datasheet-reader.js"], deps:["AtriumDocsFamily","AtriumDatasheets"]});
     for (const action of editorActions) {
       const id = key(feature) + "." + action.id, handle = editorActionHandlers[id];
       if (!handle) unsupported("No editor handler for " + id + ".");
