@@ -35,6 +35,11 @@ const readFile = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(pa
   assert.equal(imported.model.variants.length, 1);
   const defVar = imported.model.variants[0];
   assert.equal(defVar.name, "Default");
+  assert.ok(imported.provenance.identityBindings.some(row => row[0].includes('"variant"') && row[1] === defVar.id));
+  const repeated = T.import(files, {identityBindings: imported.provenance.identityBindings});
+  assert.equal(repeated.model.variants[0].id, defVar.id);
+  const independent = T.import(files);
+  assert.notEqual(independent.model.variants[0].id, defVar.id);
   const resolved = V.resolve(imported.model, defVar.id);
   const unfittedRefs = Object.values(resolved).filter(r => !r.fitted).map(r => r.ref).sort();
   assert.deepEqual(unfittedRefs, ["A0", "A1", "A2", "J2", "R2", "R3"]);
@@ -183,6 +188,23 @@ const readFile = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(pa
   assert.equal(sinkRows[0].s, "approximated");
   assert.match(sinkRows[0].reason, /MISSING99/);
   V.validate(multiProj.variants);
+
+  // Empty/null-only manifest.variants with AtriumVariants loaded does not throw
+  const nullVarProj = A.project("Test");
+  const nullRes = AtriumImportLink.applyVariants(nullVarProj, {name: "Test", variants: [null]});
+  assert.equal(nullRes.variants, 0);
+  assert.equal(nullVarProj.variants, undefined);
+
+  // Mixed-case parameter precedence in =Param resolution (item.parameters overrides def.parameters regardless of case)
+  const caseDef = {id: "case-def", name: "CaseR", parameters: {Resistance: "10k"}, symbol: {pins: [], shapes: []}};
+  const caseProj = A.project("CasePrecedence", [caseDef]);
+  const caseItem = {id: "case-r1", kind: "part", def: caseDef.id, ref: "R1", value: "10k", x: 0, y: 0, parameters: {resistance: "4.7k"}};
+  caseProj.documents[0].items.push(caseItem);
+  AtriumImportLink.applyVariants(caseProj, {
+    name: "CasePrecedence",
+    variants: [{name: "MixedCase", variations: [{designator: "R1", uniqueId: "", kind: 2, alternatePart: "=RESISTANCE"}], paramVariations: []}]
+  });
+  assert.deepEqual(caseProj.variants[0].parts["case-r1"], {alternate: {value: "4.7k"}});
 }
 
 // ---------------------------------------------------------------- 3. AtriumImport.assemble & adoptIdentities

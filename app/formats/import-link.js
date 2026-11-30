@@ -153,10 +153,6 @@ globalThis.AtriumImportLink=(()=>{
     return s&&s.length<=VARIANT_LIMIT.name&&!UNSAFE_PARAM_KEY.test(s)?s:"";
   };
   const cleanParamVal=v=>String(v??"").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"").slice(0,VARIANT_LIMIT.text);
-  const lookupParamCI=(map,targetLower)=>{
-    for(const [k,v] of Object.entries(map))if(k.toLowerCase()===targetLower)return v;
-    return undefined;
-  };
   function applyVariants(project,manifest,fidelity,fileName){
     if(!project||!Array.isArray(manifest?.variants)||!manifest.variants.length)return {variants:0,matched:0,unmatched:0,notes:[]};
     // @ts-ignore: CommonJS (tests, tools); the browser/worker loads it first
@@ -198,13 +194,13 @@ globalThis.AtriumImportLink=(()=>{
     const baseParamsOf=k=>{
       const recs=itemsByKey.get(k)||[];
       const ordered=[...recs.filter(r=>r.doc.kind==="schematic"),...recs.filter(r=>r.doc.kind!=="schematic")];
-      const out={};
+      const out=new Map();
       for(const r of ordered.slice().reverse()){
         const def=defs.get(r.item.def);
         for(const src of [def?.parameters,r.item.parameters]){
           if(src&&typeof src==="object")for(const [pk,pv] of Object.entries(src)){
             const ck=cleanParamKey(pk);
-            if(ck&&pv!=null&&typeof pv!=="object")out[ck]=cleanParamVal(pv);
+            if(ck&&pv!=null&&typeof pv!=="object")out.set(ck.toLowerCase(),cleanParamVal(pv));
           }
         }
       }
@@ -269,13 +265,17 @@ globalThis.AtriumImportLink=(()=>{
         if(v?.kind===1){
           parts[k]={fitted:false};
         }else if(v?.kind===2){
-          const altParams={};
+          const altParams={},altParamsCI=new Map();
           let commentVal;
           for(const pv of pvs){
             const pk=cleanParamKey(pv.name);
             if(!pk)continue;
-            if(pk.toLowerCase()==="comment"){commentVal=cleanParamVal(pv.value);continue;}
-            if(Object.keys(altParams).length<VARIANT_LIMIT.params)altParams[pk]=cleanParamVal(pv.value);
+            const val=cleanParamVal(pv.value);
+            if(pk.toLowerCase()==="comment"){commentVal=val;continue;}
+            if(Object.keys(altParams).length<VARIANT_LIMIT.params||altParamsCI.has(pk.toLowerCase())){
+              altParams[pk]=val;
+              altParamsCI.set(pk.toLowerCase(),val);
+            }
           }
           const baseParams=baseParamsOf(k);
           const resolveExpr=expr=>{
@@ -284,7 +284,7 @@ globalThis.AtriumImportLink=(()=>{
             if(s.startsWith("=")){
               const target=s.slice(1).trim().toLowerCase();
               if(!target)return "";
-              const hit=lookupParamCI(altParams,target)??lookupParamCI(baseParams,target);
+              const hit=altParamsCI.has(target)?altParamsCI.get(target):baseParams.get(target);
               return hit!=null?cleanParamVal(hit):"";
             }
             return s;
@@ -318,7 +318,7 @@ globalThis.AtriumImportLink=(()=>{
       }
     }
     if(merged.length)project.variants=merged;
-    globalThis.AtriumVariants?.validate?.(project.variants);
+    if(project.variants!=null)globalThis.AtriumVariants?.validate?.(project.variants);
     return {variants:added,matched,unmatched:unmatchedTotal,notes};
   }
   return {placeholder,preferred:A.preferredDocument,reconcile,manifestScope,settleComponentClasses,applyVariants};
