@@ -517,7 +517,7 @@ globalThis.AtriumReviewComments = (() => {
         b.onclick = () => M.jump(host, target);
         p.append(b);
       } else {
-        p.append(el("span", s.text, "rc-mention"));
+        p.append(el("span", s.text, "ui-mention rc-mention"));
       }
     }
     return p;
@@ -574,10 +574,13 @@ globalThis.AtriumReviewComments = (() => {
     filter.query = query;
     if (!filterFrame) filterFrame = requestAnimationFrame(() => { filterFrame = 0; paint(); });
   }
+  let mentionCleanups = [];
+  function clearMentions() { while (mentionCleanups.length) try { mentionCleanups.pop()(); } catch {} }
   function paint() {
     if (filterFrame) { cancelAnimationFrame(filterFrame); filterFrame = 0; }
     if (changeTimer) { clearTimeout(changeTimer); changeTimer = 0; }
     if (!panel || panel.hidden || !host) return;
+    clearMentions();
     const doc = filter.scope === "doc" ? host.currentId?.() : null, query = line(filter.query, 200).toLowerCase();
     const groups = new Map();
     let openCount = 0;
@@ -630,7 +633,8 @@ globalThis.AtriumReviewComments = (() => {
       const text = box.value; if (!clean(text).trim()) { box.focus(); return; }
       host.edit(() => reply(host.project(), t.id, {text, author: author()})); host.info("Reply added"); paint();
     }, "is-primary");
-    globalThis.AtriumMentions?.attachInput?.(box, {host, project: () => host.project(), doc: () => host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc()});
+    const detach = globalThis.AtriumMentions?.attachInput?.(box, {host, project: () => host.project(), doc: () => host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc()});
+    if (detach) mentionCleanups.push(detach);
     box.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } };
     const status = btn(t.status === "resolved" ? "Reopen" : "Resolve", () => {
       host.edit(() => setStatus(host.project(), t.id, t.status === "resolved" ? "open" : "resolved", {author: author()}));
@@ -667,7 +671,7 @@ globalThis.AtriumReviewComments = (() => {
     if (on) document.body.classList.remove("hide-left");
     globalThis.AtriumNavCommon?.setChecked("comments-panel", on);
     if (on) { paint(); if (focusList) ui.list.focus?.({preventScroll: true}); }
-    else host?.canvas?.()?.focus?.();
+    else { clearMentions(); host?.canvas?.()?.focus?.(); }
     host?.invalidate?.();
   }
   function setVisible(on) {
@@ -736,9 +740,9 @@ globalThis.AtriumReviewComments = (() => {
     d.append(title, form, status, foot);
     const adoptDialog = globalThis.AtriumShell?.adoptDialog;
     adoptDialog?.(d, {title, body: form, actions: foot, initialFocus: text});
-    globalThis.AtriumMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => doc});
+    const detach = globalThis.AtriumMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => doc});
     for (const f of [text]) f.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.click(); } };
-    d.onclose = () => { d.remove(); host.canvas?.()?.focus?.(); };
+    d.onclose = () => { detach?.(); d.remove(); host.canvas?.()?.focus?.(); };
     document.body.append(d); d.showModal();
     if (!adoptDialog) text.focus();
     return d;

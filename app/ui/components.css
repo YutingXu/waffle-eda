@@ -711,8 +711,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 
 /* ---- Mentions (@part, @net, @person): interactive jump buttons and inert person spans ----------- */
 :is(.ui-mention) {color:var(--accent-text);font-weight:var(--fw-medium)}
-button:is(.ui-mention) {appearance:none;display:inline;border:0;border-radius:var(--r-sm);background:var(--tint-accent);color:var(--accent-text);font:inherit;line-height:inherit;padding-inline:var(--s-2);transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear}
-button:is(.ui-mention):hover {background:var(--selection);color:var(--selection-ink)}
+button:is(.ui-mention) {appearance:none;position:relative;display:inline;border:0;border-radius:var(--r-sm);background:transparent;color:var(--accent-text);font:inherit;font-weight:var(--fw-medium);line-height:inherit;padding-inline:var(--s-2);text-decoration:underline;text-underline-offset:var(--s-2);transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear}
+:where(:root:not([data-pointer=touch])) button:is(.ui-mention):hover {background:var(--selection);color:var(--selection-ink)}
+@media (any-pointer:coarse) {button:is(.ui-mention)::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2) calc(-1 * var(--s-4))}}
 
 /* ---- Transcript: AI requests and answers, tool evidence and citations --------------------------- */
 :is(.ui-transcript) {display:grid;gap:var(--s-12);align-content:start;min-inline-size:0}

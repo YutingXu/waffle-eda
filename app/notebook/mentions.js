@@ -505,12 +505,26 @@ globalThis.AtriumMentions = (() => {
     el.setAttribute("aria-autocomplete", "list");
     el.setAttribute("aria-controls", list.id);
 
-    let items = [], active = 0, match = null, blurTimer = 0, picking = false;
+    let items = [], active = 0, match = null, blurTimer = 0, picking = false, tracking = false;
     const resolveProject = () => typeof opts.project === "function" ? opts.project() : (opts.project || opts.host?.project?.() || G.AtriumNavHost?.project?.());
     const resolveDoc = () => typeof opts.doc === "function" ? opts.doc() : (opts.doc || opts.host?.doc?.() || G.AtriumNavHost?.doc?.());
 
+    const onViewport = () => {
+      if (list.hidden) return;
+      if (!el.isConnected || (el.checkVisibility && !el.checkVisibility())) { hide(); return; }
+      place();
+    };
+    const track = on => {
+      if (on === tracking) return;
+      tracking = on;
+      const fn = on ? "addEventListener" : "removeEventListener";
+      doc[fn]("scroll", onViewport, true);
+      G[fn]?.("resize", onViewport);
+    };
+
     function hide() {
       clearTimeout(blurTimer);
+      track(false);
       list.hidden = true;
       list.replaceChildren();
       items = [];
@@ -526,13 +540,18 @@ globalThis.AtriumMentions = (() => {
       if (!r) return;
       const vw = doc.documentElement?.clientWidth || G.innerWidth || 1200;
       const vh = doc.documentElement?.clientHeight || G.innerHeight || 800;
+      const safeTop = Math.max(8, parseFloat(G.getComputedStyle?.(doc.documentElement)?.getPropertyValue("--dialog-safe-top")) || 8);
+      if (r.bottom < safeTop || r.top > vh) { hide(); return; }
       list.style.minWidth = Math.min(260, Math.max(180, Math.round(r.width))) + "px";
+      const below = vh - r.bottom - 10, above = r.top - safeTop - 4;
+      const openBelow = 208 <= below || below >= above;
+      list.style.maxHeight = Math.max(84, Math.min(208, Math.floor(openBelow ? below : above))) + "px";
       const lw = list.offsetWidth || 240, lh = list.offsetHeight || 160;
       const x = Math.max(8, Math.min(r.left, vw - lw - 8));
-      const below = vh - r.bottom - 10, above = r.top - 10;
-      const y = (lh <= below || below >= above) ? r.bottom + 2 : Math.max(8, r.top - 2 - lh);
+      const y = openBelow ? r.bottom + 2 : Math.max(safeTop, r.top - 2 - lh);
       if (G.AtriumLayer?.at) G.AtriumLayer.at(list, Math.round(x), Math.round(y));
       else { list.style.left = Math.round(x) + "px"; list.style.top = Math.round(y) + "px"; }
+      track(true);
     }
 
     function setActive(i) {

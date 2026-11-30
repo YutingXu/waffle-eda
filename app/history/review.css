@@ -18,7 +18,6 @@
 .rc-meta {display:flex;gap:var(--s-6);align-items:baseline;margin-top:var(--s-4);color:var(--muted);font-size:var(--fs-11)}
 .rc-meta strong {color:var(--ink);font-weight:var(--fw-medium);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rc-text {margin:var(--s-2) 0 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:var(--lh);color:var(--ink)}
-.rc-mention {color:var(--accent-text);font-weight:var(--fw-medium)}
 .rc-replies-count,.rc-note {margin:var(--s-4) 0 0;color:var(--muted);font-size:var(--fs-11)}
 .rc-reply {margin-top:var(--s-6);padding-left:var(--s-8);border-left:2px solid var(--line)}
 .rc-input {display:block;width:100%;margin-top:var(--s-6);min-height:44px;resize:vertical}

@@ -225,9 +225,28 @@ globalThis.AtriumNoteFields = (() => {
   function resolve(project,doc,expression,prior,opts={}) {
     const q=parse(expression);
     if (prior) return read(project,doc,prior,q.text,opts);
-    if (q.text.startsWith("@") && globalThis.AtriumMentions?.resolveTarget) {
-      const hit=globalThis.AtriumMentions.resolveTarget(project,doc,q.text);
-      if (hit?.binding) return read(project,doc,hit.binding,q.text,opts);
+    if ((q.text.startsWith("@") || q.head.startsWith("@")) && globalThis.AtriumMentions?.resolveTarget) {
+      const targetDoc=q.sheet ? docsOf(project).find(d=>d.id===q.sheet || lower(d.name)===lower(q.sheet)) : doc;
+      if (q.sheet && !targetDoc) return {text:"⟦"+q.text+"⟧",broken:true,code:"missing",binding:null,sourceId:"",label:q.text,raw:null,kind:"parameter",authoredUnit:"",defaultUnit:"",tolerance:null,toleranceSource:null,provenance:null,field:q.field,candidates:[]};
+      const dotPart=/\.[^.]+$/.exec(q.text)?.[0] || "";
+      const token=q.sheet ? q.head+dotPart : q.text;
+      const hit=globalThis.AtriumMentions.resolveTarget(project,targetDoc,token);
+      if (hit?.binding && (!q.sheet || !hit.docId || hit.docId===targetDoc.id)) {
+        if (!q.sheet && (hit.kind==="part" || hit.kind==="pin") && hit.ref) {
+          const refKey=lower(hit.ref), all=[];
+          for (const d of docsOf(project)) for (const it of d.items || []) {
+            if (it.kind==="part" && lower(it.ref)===refKey) all.push({scope:"item",docId:d.id,itemId:it.id,field:hit.binding.field,...(hit.binding.pin!=null?{pin:hit.binding.pin}:{})});
+          }
+          const sch=all.filter(b=>docsOf(project).some(d=>d.id===b.docId&&d.kind==="schematic"));
+          const dup=sch.length ? sch : all;
+          if (dup.length>1) {
+            return {text:"⟦"+q.text+"⟧",broken:true,code:"ambiguous",binding:null,sourceId:"",label:q.text,
+              raw:null,kind:"parameter",authoredUnit:"",defaultUnit:"",tolerance:null,toleranceSource:null,provenance:null,field:q.field,
+              candidates:dup.map(b=>({...read(project,doc,b,q.text,opts),sheet:docsOf(project).find(d=>d.id===b.docId)?.name || ""}))};
+          }
+        }
+        return read(project,doc,hit.binding,q.text,opts);
+      }
     }
     const candidates=matches(project,doc,q,opts);
     if(candidates.length===1) return read(project,doc,candidates[0],q.text,opts);
@@ -266,26 +285,32 @@ globalThis.AtriumNoteFields = (() => {
   function follow(host,result) {
     if (!host || result?.broken) return false;
     const project=host.project?.();
+    let docId=result.docId, netHighlight=result.field==="net" && result.raw ? String(result.raw) : "";
     if (result.signalId) {
       const sig=project?.signals?.signals?.find(s=>s.id===result.signalId);
       if (!sig) return false;
       const netName=sig.legs?.[0]?.nets?.[0] || sig.name;
-      if (!result.docId) {
-        host.act?.("signals-panel");
-        if (netName) host.setHighlight?.(netName);
-        return true;
+      if (netName) netHighlight=netName;
+      if (!docId) {
+        const netDoc=project?.documents?.find(d=>d.items?.some(i=>i.net===netName || i.text===netName || i.name===netName));
+        if (netDoc) docId=netDoc.id;
+        else {
+          host.act?.("signals-panel");
+          if (netName) host.setHighlight?.(netName);
+          return true;
+        }
       }
     }
-    const doc=project?.documents?.find(d=>d.id===result.docId);
+    const doc=project?.documents?.find(d=>d.id===docId);
     if (!doc) return false;
     const move=()=>{
       if(host.currentId?.()!==doc.id) host.selectDocument?.(doc.id);
       if(result.instanceId) globalThis.AtriumConnectionPreview?.activateInstance?.(doc.id,result.instanceId);
-      const nav=globalThis.AtriumNavCommon,view=host.view?.(),canvas=host.canvas?.(),camera=/** @type {any} */ (globalThis.AtriumCamera);
+      const nav=globalThis.AtriumNavCommon,view=host.view?.(),canvas=host.canvas?.(),camera=/** @type {any} */ (globalThis.AtriumCamera),defs=host.defs?.();
       let pulseBox=null;
       if(result.itemId) {
         host.select?.([result.itemId]);
-        const item=doc.items.find(i=>i.id===result.itemId),defs=host.defs?.();
+        const item=doc.items.find(i=>i.id===result.itemId);
         if (item && (result.field==="pin" || result.binding?.field==="pin") && result.binding?.pin!=null) {
           const pinRef=String(result.binding.pin);
           const pins=globalThis.Atrium?.pins?.(item,defs?.get?.(item.def),doc.kind) || [];
@@ -296,17 +321,17 @@ globalThis.AtriumNoteFields = (() => {
           }
         }
         pulseBox ||= item && nav?.itemBox?.(doc,defs,item);
-        if (result.field==="net" && result.raw) host.setHighlight?.(String(result.raw));
-        if(pulseBox && view && canvas && nav) {
-          const target=nav.cameraFor(pulseBox,canvas.clientWidth,canvas.clientHeight,view.camera(),{maxFactor:4});
-          if (camera?.flyTo) camera.flyTo(target,{view,canvas}); else view.restoreCamera(target);
-        }
+      } else if (netHighlight) {
+        const netItem=doc.items?.find(i=>i.net===netHighlight || i.text===netHighlight || i.name===netHighlight);
+        pulseBox=globalThis.AtriumCrossProbe?.netObjects?.(doc,defs,netHighlight)?.box || (netItem && nav?.itemBox?.(doc,defs,netItem));
       } else {
-        const box=globalThis.Atrium?.docBounds?.(doc,host.defs?.());
-        if(box && view && canvas && nav) {
-          const target=nav.cameraFor(box,canvas.clientWidth,canvas.clientHeight,view.camera());
-          if (camera?.flyTo) camera.flyTo(target,{view,canvas}); else view.restoreCamera(target);
-        }
+        pulseBox=globalThis.Atrium?.docBounds?.(doc,defs);
+      }
+      if (netHighlight) host.setHighlight?.(netHighlight);
+      if(pulseBox && view && canvas && nav) {
+        const opts=result.itemId || netHighlight ? {maxFactor:4} : undefined;
+        const target=nav.cameraFor(pulseBox,canvas.clientWidth,canvas.clientHeight,view.camera(),opts);
+        if (camera?.flyTo) camera.flyTo(target,{view,canvas}); else view.restoreCamera(target);
       }
       host.redraw?.();
       if (pulseBox) globalThis.AtriumMentions?.pulse?.(host,doc.id,pulseBox);

@@ -19,12 +19,12 @@ globalThis.AtriumRichTextView = (() => {
   globalThis.addEventListener?.("atrium-theme",()=>{theme=null;});
   function textFace(font,run) {return F.face(font,run);}
   function resolved(project,doc,block,opts) {
-    const seg=globalThis.AtriumMentions?.segments;
+    const M=globalThis.AtriumMentions;
     return block.runs.flatMap(r=>{
       if(r.type==="field") {const f=Fields.resolve(project,doc,r.expression,r.binding,opts);return [{r,text:f.text,field:f}];}
       if(r.type==="math") {const math=globalThis.AtriumMath?.layout?.(r.tex,{display:false});return [{r,text:math?.plain || r.tex,math}];}
       const txt=r.text || "";
-      if(!r.href && txt.includes("@") && seg) return seg(txt).map(s=>({r,text:s.text,mention:!!s.mention}));
+      if(!r.href && txt.includes("@") && M?.segments) return M.segments(txt).map(s=>({r,text:s.text,mention:!!(s.mention && M.resolveTarget?.(project,doc,s.mention))}));
       return [{r,text:txt}];
     });
   }

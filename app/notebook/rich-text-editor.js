@@ -169,7 +169,7 @@ globalThis.AtriumRichTextEditor = (() => {
       if(field) node=atom({type:"field",expression:row.expression,binding:row.binding});
       else if(row.binding) node=atom({type:"field",expression:row.insert,binding:row.binding});
       else if((row.kind==="view"||row.kind==="slide")&&row.href) node=atom({type:"text",text:row.insert,href:row.href});
-      else node=el("span",row.insert,"rn-mention");
+      else node=el("span",row.insert,"ui-mention");
       replaceSuffix(source,replaceLen,node,s);hideSuggestions(s);}
     for(const [i,row] of rows.entries()) {
       const text=row.expression || row.label;

@@ -87,9 +87,13 @@ const { chromium } = require("../support/playwright.cjs");
 
     const described = await page.evaluate(id => {
       const h = AtriumNavHost, n = h.doc().items.find(i => i.id === id);
-      return AtriumNotebook.describe(h.project(), h.doc(), n);
+      const layout = AtriumRichTextView.layout(h.project(), h.doc(), n);
+      const runs = layout.blocks.flatMap(b => b.layout.lines.flatMap(l => l.runs));
+      const aliceRun = runs.find(r => r.text.includes("@Alice"));
+      return { desc: AtriumNotebook.describe(h.project(), h.doc(), n), aliceMention: !!aliceRun?.mention };
     }, setup.noteId);
-    assert.match(described.text, /@R42/, "rich note live updates @R1 -> @R42");
+    assert.match(described.desc.text, /@R42/, "rich note live updates @R1 -> @R42");
+    assert.equal(described.aliceMention, false, "unresolved/person @Alice is not highlighted on canvas");
 
     // Follow / Jump + --accent pulse ring (and skipped under reduced motion)
     await page.evaluate(async id => {
@@ -184,7 +188,10 @@ const { chromium } = require("../support/playwright.cjs");
     await itemField.fill("");
     await itemField.focus();
     await page.keyboard.type("Verify @R4");
-    await page.locator(".am-mention-list .ui-select-option", { hasText: "@R42" }).first().waitFor();
+    const swOpt = page.locator(".am-mention-list .ui-select-option", { hasText: "@R42" }).first();
+    await swOpt.waitFor();
+    const swOptBox = await swOpt.boundingBox();
+    assert.ok(swOptBox && swOptBox.height <= 30, "desktop mention option keeps compact height, got " + swOptBox?.height);
     await page.keyboard.press("Enter");
     assert.match(await itemField.inputValue(), /@R42/);
     const linkVal = await swDlg.getByLabel("Linked object").first().inputValue();
@@ -199,7 +206,7 @@ const { chromium } = require("../support/playwright.cjs");
     await page.keyboard.press("Tab");
     assert.match(await assigneeField.inputValue(), /@Alice/);
     await swDlg.getByRole("button", { name: "Done" }).click();
-    await swDlg.waitFor({ state: "detached" });
+    await page.locator("dialog.sw-editor").waitFor({ state: "detached" });
 
     // Verify todo canvas accent span, backlink edge, and canvas row jump
     const todoCheck = await page.evaluate(({ todoId, r1Id }) => {
@@ -222,6 +229,11 @@ const { chromium } = require("../support/playwright.cjs");
     assert.equal(todoCheck.hasBacklink, true, "todo @R42 indexed in backlinks");
     await page.mouse.click(todoCheck.clickX, todoCheck.clickY);
     assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), [setup.r1Id], "clicking todo canvas row jumps to @R42");
+
+    // Verify destroy() cleanup prevents leaked .am-mention-list nodes when panels/editors close & repaint
+    await page.evaluate(() => AtriumNavHost.act("comments-panel"));
+    const leaked = await page.evaluate(() => [...document.querySelectorAll(".am-mention-list")].filter(n => !n.closest(".ann-composer")).length);
+    assert.equal(leaked, 0, "zero leaked .am-mention-list nodes after closing comments panel and todo editor");
 
     assert.deepEqual(errors, []);
     console.log("PASS browser mentions: rich notes {@, @, live re-annotation, jump & pulse}, review/annotate {@, Esc/Enter, clickable vs inert @admin}, todo {Item/Assignee completion, auto-link, accent row, backlinks, jump}");

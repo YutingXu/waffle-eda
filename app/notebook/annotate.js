@@ -239,9 +239,15 @@ globalThis.AtriumAnnotate=(()=>{
    * boards: "*" (all), a board id, an array of ids, or null/false for none.
    */
   function prepare(project,result,options={}){
-    const docOfItem=new Map();
+    const docOfItem=new Map(), oldRefDocs=new Map();
+    const recordDocRef=(docId,ref)=>{
+      if(!ref)return;
+      const k=String(ref).toLowerCase();
+      if(!oldRefDocs.has(k))oldRefDocs.set(k,new Set());
+      oldRefDocs.get(k).add(docId);
+    };
     const items=new Map();
-    for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items)if(i.kind==="part"){items.set(i.id,i);docOfItem.set(i.id,d.id);}
+    for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items)if(i.kind==="part"){items.set(i.id,i);docOfItem.set(i.id,d.id);recordDocRef(d.id,i.ref);}
     for(const c of result.changes){
       const i=items.get(c.id);
       if(!i||i.ref!==c.current)throw Error("The schematic changed since these designators were proposed. Update the change list and try again.");
@@ -253,30 +259,49 @@ globalThis.AtriumAnnotate=(()=>{
     }
     const board=options.boards?backAnnotation(project,result.changes,options.boards):{rows:[],issues:[]};
     const boardParts=new Map();
-    for(const d of project.documents)if(d.kind==="pcb")for(const i of d.items)if(i.kind==="part"){boardParts.set(i.id,i);docOfItem.set(i.id,d.id);}
+    for(const d of project.documents)if(d.kind==="pcb")for(const i of d.items)if(i.kind==="part"){boardParts.set(i.id,i);docOfItem.set(i.id,d.id);recordDocRef(d.id,i.ref);}
     const rewriteMentions=()=>{
-      const byDoc=new Map(), globalMap=new Map();
+      const byDoc=new Map(), globalMap=new Map(), changedDocsByOld=new Map();
       const recordRename=(docId,oldRef,newRef)=>{
         if(!oldRef||!newRef||oldRef===newRef)return;
-        if(docId){if(!byDoc.has(docId))byDoc.set(docId,new Map());byDoc.get(docId).set(oldRef,newRef);}
-        if(!globalMap.has(oldRef))globalMap.set(oldRef,newRef);
-        else if(globalMap.get(oldRef)!==newRef)globalMap.set(oldRef,null);
+        const k=String(oldRef).toLowerCase();
+        if(docId){
+          if(!byDoc.has(docId))byDoc.set(docId,new Map());
+          byDoc.get(docId).set(k,newRef);
+          if(!changedDocsByOld.has(k))changedDocsByOld.set(k,new Set());
+          changedDocsByOld.get(k).add(docId);
+        }
+        if(!globalMap.has(k))globalMap.set(k,newRef);
+        else if(globalMap.get(k)!==newRef)globalMap.set(k,null);
       };
       for(const c of result.changes)recordRename(docOfItem.get(c.id),c.current,c.proposed);
       for(const r of board.rows)recordRename(docOfItem.get(r.targetId),r.before,r.after);
+      for(const [k,val] of globalMap){
+        if(!val)continue;
+        const owners=oldRefDocs.get(k), changed=changedDocsByOld.get(k);
+        if(owners && (!changed || [...owners].some(id=>!changed.has(id))))globalMap.set(k,null);
+      }
       if(!globalMap.size)return;
       const rx=/(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+      const lookupRename=(docId,token)=>{
+        const k=token.toLowerCase();
+        if(docId){
+          const local=byDoc.get(docId);
+          if(local?.has(k))return local.get(k);
+          if(oldRefDocs.get(k)?.has(docId))return null;
+        }
+        return globalMap.get(k) || null;
+      };
       const rewrite=(text,docId)=>{
         if(typeof text!=="string"||!text.includes("@"))return text;
-        const local=docId?byDoc.get(docId):null;
         return text.replace(rx,(full,pre,raw)=>{
           const token=raw.replace(/[._-]+$/,""), suffix=raw.slice(token.length);
-          const direct=local?.get(token) ?? globalMap.get(token);
+          const direct=lookupRename(docId,token);
           if(direct)return pre+"@"+direct+suffix;
           const dot=token.lastIndexOf(".");
           if(dot>0){
             const head=token.slice(0,dot), rest=token.slice(dot);
-            const mapped=local?.get(head) ?? globalMap.get(head);
+            const mapped=lookupRename(docId,head);
             if(mapped)return pre+"@"+mapped+rest+suffix;
           }
           return full;
@@ -290,10 +315,25 @@ globalThis.AtriumAnnotate=(()=>{
         if(next!==rec.text)rec.text=next;
       }
       for(const d of project.documents)for(const it of d.items||[]){
-        if(it?.widget?.type!=="todo")continue;
-        for(const row of it.widget.state?.rows||[]){
-          const next=rewrite(row?.text,d.id);
-          if(next!==row.text)row.text=next;
+        if(it?.widget?.type==="todo"){
+          for(const row of it.widget.state?.rows||[]){
+            const next=rewrite(row?.text,d.id);
+            if(next!==row.text)row.text=next;
+          }
+        }
+        if(it?.richText?.blocks){
+          let touched=false;
+          for(const block of it.richText.blocks)for(const run of block?.runs||[]){
+            if(run?.type!=="field"||run.binding?.scope!=="item"||!run.binding.itemId||typeof run.expression!=="string"||!run.expression.startsWith("@"))continue;
+            const part=items.get(run.binding.itemId) || boardParts.get(run.binding.itemId);
+            if(!part||(run.binding.field!=="designator"&&run.binding.field!=="pin"))continue;
+            const nextExpr="@"+part.ref+(run.binding.field==="pin"&&run.binding.pin!=null?"."+run.binding.pin:"");
+            if(nextExpr!==run.expression){run.expression=nextExpr;touched=true;}
+          }
+          if(touched||(typeof it.text==="string"&&it.text.includes("@"))){
+            if(globalThis.AtriumNotebook?.bodyText)it.text=globalThis.AtriumNotebook.bodyText(it.richText,project,d).text;
+            else if(typeof it.text==="string")it.text=rewrite(it.text,d.id);
+          }
         }
       }
     };

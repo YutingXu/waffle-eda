@@ -91,7 +91,7 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
     const fullTable=type==="table" && item.widget.state.tableVersion===1;
     const kinds=fullTable ? G.AtriumTableData.contentKinds(item.widget.state) : null;
     const inputs=fullTable && !kinds.has("field") && !kinds.has("calculation") ? [] : calculationInputs(item).filter(Boolean);
-    if (inputs.some(r=>r.kind==="field") && !ctx.fields) await optional("AtriumNoteFields");
+    if (inputs.some(r=>r.kind==="field")) await Promise.all([!ctx.fields && optional("AtriumNoteFields"), !G.AtriumMentions && optional("AtriumMentions")].filter(Boolean));
     if (inputs.some(r=>r.kind==="calculation") && !ctx.calculation && !ctx.calculationRecords && !ctx.evaluations && ctx.revision!=null) {
       const calc=await optional("AtriumCalculations"),seen=new Map();
       for (const r of inputs.filter(x=>x.kind==="calculation")) {
@@ -222,8 +222,8 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
         h.edit(()=>W.setDone(project,item,r.id,!done),"Check to-do",r.threadId?undefined:[item]);return true;
       }
       const M=G.AtriumMentions;
+      let picked=null, first=null;
       if (M) {
-        let picked=null, first=null;
         const viewRow=preparedView(project,doc,item,h.revision())?.rows[index] || W.view(project,doc,item,{host:h,mentions:M}).rows[index];
         const spans=viewRow?.cells?.[0]?.spans;
         if (spans?.length && typeof document!=="undefined") {
@@ -246,8 +246,16 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
           first=M.resolveTarget(project,doc,seg.mention,h);
           if (first) break;
         }
-        const target=picked || first || (r.link?.docId && r.link?.itemId ? {kind:"item",docId:r.link.docId,itemId:r.link.itemId} : null);
-        if (target) { M.jump(h,target); return true; }
+      }
+      const target=picked || first || (r.link?.docId && r.link?.itemId ? {kind:"item",docId:r.link.docId,itemId:r.link.itemId} : null);
+      if (target) {
+        if (M) M.jump(h,target);
+        else if (target.docId && target.itemId) {
+          if (h.currentId?.()!==target.docId) h.selectDocument?.(target.docId);
+          h.select?.([target.itemId]);
+          optional("AtriumMentions").then(m=>m?.jump?.(h,target));
+        }
+        return true;
       }
       return false;
     }

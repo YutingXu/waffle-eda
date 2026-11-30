@@ -21,6 +21,7 @@ for (const file of [
   "slides.js",
   "review-comments.js",
   "note-fields.js",
+  "notebook.js",
   "widget-catalogue.js",
   "sheet-widgets.js",
   "annotate.js",
@@ -215,4 +216,63 @@ function makeProject() {
   assert.equal(parsed.review.records[thread.id].text, "Check @R1 and @R2 plus @U1.1 and @admin");
 }
 
-console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation");
+// 6. Multi-sheet ambiguity ({@R1}), @net follow, non-contamination across sheets, lowercase @r1, and richText bodyText sync
+{
+  const { project, schMain, schSub, r1, resDef } = makeProject();
+  const r1Sub = A.instantiate(project, resDef, [40, 25]);
+  r1Sub.ref = "R1";
+  r1Sub.value = "1k";
+  schSub.items.push(r1Sub);
+
+  // Without saved prior binding, {@R1} is ambiguous when two sheets define R1
+  const amb = NF.resolve(project, schMain, "@R1");
+  assert.equal(amb.broken, true);
+  assert.equal(amb.code, "ambiguous");
+  assert.equal(amb.candidates.length, 2);
+
+  // Explicit sheet::@R1 and saved prior UUID binding both resolve cleanly
+  const qual = NF.resolve(project, schMain, "Sensors::@R1");
+  assert.equal(qual.broken, false);
+  assert.equal(qual.binding.itemId, r1Sub.id);
+  const saved = NF.resolve(project, schMain, "@R1", { scope: "item", docId: schMain.id, itemId: r1.id, field: "designator" });
+  assert.equal(saved.broken, false);
+  assert.equal(saved.text, "@R1");
+
+  // @net follow pans and highlights net geometry even when signalId has no docId
+  const netCalls = [];
+  const netHost = {
+    project: () => project, doc: () => schSub, currentId: () => schSub.id,
+    defs: () => new Map(project.library.map(d => [d.id, d])),
+    selectDocument: id => netCalls.push(["doc", id]),
+    setHighlight: n => netCalls.push(["hl", n]),
+    redraw: () => netCalls.push(["redraw"]),
+    view: () => ({ camera: () => ({ x: 0, y: 0, zoom: 1 }), restoreCamera: c => netCalls.push(["cam", c]) }),
+    canvas: () => ({ clientWidth: 800, clientHeight: 600 })
+  };
+  const vccField = NF.resolve(project, schMain, "@VCC_3V3");
+  assert.equal(NF.follow(netHost, vccField), true);
+  assert.ok(netCalls.some(c => c[0] === "doc" && c[1] === schMain.id), "net follow switches to schematic containing net");
+  assert.ok(netCalls.some(c => c[0] === "hl" && c[1] === "VCC_3V3"), "net follow highlights VCC_3V3");
+
+  // Comments & richText note on both sheets before renaming ONLY schMain R1 -> R99
+  const tMain = RC.add(project, { doc: schMain.id, anchor: { kind: "part", id: r1.id, at: [10, 10], label: "R1" }, text: "Check @r1 and @R1", author: "Alice" });
+  const tSub = RC.add(project, { doc: schSub.id, anchor: { kind: "part", id: r1Sub.id, at: [40, 25], label: "R1" }, text: "Keep @R1 untouched", author: "Bob" });
+  project.review.records["orphan-1"] = { id: "orphan-1", type: "reply", thread: "missing-thread", text: "Orphan @R1", author: "Eve", created: "2026-01-01T00:00:00Z" };
+  const richNote = {
+    id: A.id(), kind: "textframe", x: 1, y: 1, w: 40, h: 12, size: 1.5, text: "Check @R1",
+    richText: { font: "sans", blocks: [{ style: "paragraph", runs: [
+      { type: "text", text: "Check " },
+      { type: "field", expression: "@R1", binding: { scope: "item", docId: schMain.id, itemId: r1.id, field: "designator" } }
+    ] }] }
+  };
+  schMain.items.push(richNote);
+
+  AN.prepare(project, { changes: [{ id: r1.id, current: "R1", proposed: "R99" }] }, {}).execute();
+  assert.equal(project.review.records[tMain.id].text, "Check @R99 and @R99", "lowercase @r1 updates on target sheet");
+  assert.equal(project.review.records[tSub.id].text, "Keep @R1 untouched", "sibling sheet R1 not corrupted");
+  assert.equal(project.review.records["orphan-1"].text, "Orphan @R1", "ambiguous orphan record untouched");
+  assert.equal(richNote.richText.blocks[0].runs[1].expression, "@R99", "richText field expression updates");
+  assert.equal(richNote.text, "Check @R99", "item.text projection stays in sync");
+}
+
+console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation, multi-sheet isolation");

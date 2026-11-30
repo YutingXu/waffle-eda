@@ -32,7 +32,8 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
     done.classList.add("is-primary");actions.append(done);head.append(el("h2",W.types[found.widget.type] || found.text),actions);
     dlg.setAttribute("aria-label",head.firstChild.textContent);status.setAttribute("role","status");dlg.append(head,body,status);document.body.append(dlg);
     const get=()=>!signal?.aborted && h.project()===project && find(h,doc.id,itemId);
-    let detached=false, frame=0, authored=false, selfWriting=0;
+    let detached=false, frame=0, authored=false, selfWriting=0, mentionCleanups=[];
+    const clearMentions=()=>{while(mentionCleanups.length)try{mentionCleanups.pop()();}catch{}};
     const schedule=(force=false)=>{
       if(selfWriting && force!==true)return;
       authored ||= force===true;
@@ -100,7 +101,7 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
         const assigneeInput=input(box,"Assignee",r.assignee,v=>prop("assignee",v),{max:128});
         input(box,"Due",r.due,v=>prop("due",v),{type:"date"});
         const linkSelect=links(box,r.link,v=>prop("link",v));
-        G.AtriumMentions?.attachInput?.(itemInput,{host:h,project:()=>project,doc:()=>doc,onPick:picked=>{
+        const detachItem=G.AtriumMentions?.attachInput?.(itemInput,{host:h,project:()=>project,doc:()=>doc,onPick:picked=>{
           const refTarget=picked?.target || picked?.binding || picked;
           const nextLink=refTarget?.docId && refTarget?.itemId ? {docId:refTarget.docId,itemId:refTarget.itemId} : null;
           write("Edit checklist row",n=>{
@@ -114,7 +115,9 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
             linkSelect.value=val;
           }
         }});
-        G.AtriumMentions?.attachInput?.(assigneeInput,{host:h,project:()=>project,doc:()=>doc,kinds:["person"],onPick:()=>prop("assignee",assigneeInput.value)});
+        if(detachItem)mentionCleanups.push(detachItem);
+        const detachAssignee=G.AtriumMentions?.attachInput?.(assigneeInput,{host:h,project:()=>project,doc:()=>doc,kinds:["person"],onPick:()=>prop("assignee",assigneeInput.value)});
+        if(detachAssignee)mentionCleanups.push(detachAssignee);
         G.AtriumReviewNotes?.links(box,{project,doc,item,row:r,input,closeDialog:close,refresh:schedule,edit(fn){
           const live=get(),target=live?.widget.state.rows.find(v=>v.id===r.id);
           if(!target)throw Error("Checklist row unavailable.");
@@ -144,7 +147,7 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
       body.append(button("Add source",()=>write("Add power source",n=>n.sources.push({id:id(),rail:"VDD",use:"load",input:{kind:"literal",text:"0 mA"}}),true)));
     }
     function render() {
-      const item=get();if(!item){dlg.close();return;}const {type,state:s}=item.widget;body.replaceChildren();
+      const item=get();if(!item){dlg.close();return;}clearMentions();const {type,state:s}=item.widget;body.replaceChildren();
       const put=(k,v,r=false)=>write("Edit "+(W.types[type] || "widget"),n=>{n[k]=v;},r);
       if(type==="todo")todo(item,s);
       else if(type==="table"){
@@ -198,7 +201,7 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
     function close(){if(dlg.open)dlg.close();else cleanup();}
     const offChange=h.on?.("change",schedule);
     const off=h.on?.("document",()=>{if(h.project()!==project || h.doc().id!==doc.id)close();});
-    function cleanup(){detached=true;cancelAnimationFrame(frame);offChange?.();off?.();dlg.remove();if(session?.dialog===dlg)session=null;}
+    function cleanup(){detached=true;cancelAnimationFrame(frame);clearMentions();offChange?.();off?.();dlg.remove();if(session?.dialog===dlg)session=null;}
     globalThis.AtriumShell?.adoptDialog?.(dlg, {title:head.firstElementChild, body:[body,status], actions, defaultAction:false});
     dlg.addEventListener("close",cleanup,{once:true});session={dialog:dlg,close};dlg.showModal();render();
     Promise.all(["AtriumCalc","AtriumNoteFields","AtriumReviewComments","AtriumReviewNotes","AtriumMentions"].filter(n=>G.AtriumLazy.modules().includes(n) && !G[n] &&
