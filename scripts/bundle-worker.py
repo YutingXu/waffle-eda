@@ -88,7 +88,7 @@ def build():
     # The file chooser requires an accept filter synchronously inside a user click, before
     # any lazy scripts can run. Keep its HTML attribute a checked projection of the registry.
     html = (APP / "index.html").read_text(encoding="utf-8")
-    accepted = dict.fromkeys([*NATIVE_OPEN, *(ext for row in table if row["import"] for ext in row["extensions"])])
+    accepted = dict.fromkeys([*NATIVE_OPEN, *(ext for row in table if row["import"] for ext in row["extensions"]), ".stackup", ".rul"])
     accepted[".zip"] = None  # A project archive uses its verified extraction flow.
     accepts = ",".join(accepted)
     html, changes = re.subn(r'(<input\b(?=[^>]*\bid="file-input")[^>]*?\baccept=")[^"]*(")', r'\g<1>' + accepts + r'\2', html)

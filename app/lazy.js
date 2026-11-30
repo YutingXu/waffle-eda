@@ -129,6 +129,7 @@ globalThis.AtriumLazy = (() => {
     AtriumImportLink: {scripts: ["formats/import-link.js"], deps: ["AtriumRules"]},
     AtriumAltiumRecords: {scripts: ["formats/altium-records.js"]},
     AtriumAltiumRules: {scripts: ["checks/altium-rules.js"], deps: ["AtriumAltiumRecords"]},
+    AtriumAltiumStackup: {scripts: ["formats/altium-stackup.js"], deps: ["AtriumStackup"]},
     AtriumGeometry: {scripts: ["core/geometry.js"]},
     AtriumLandContours: {scripts: ["pcb/land-contours.js"], deps: ["AtriumGeometryCurves"]},
     AtriumGeometryMaterial: {scripts: ["pcb/geometry-material.js"], deps: ["AtriumGeometryCurves", "AtriumPolygonPour", "AtriumBoardShapeAuthoring", "AtriumStackup", "AtriumViaStack"]},
@@ -587,8 +588,9 @@ globalThis.AtriumLazy = (() => {
   on(["AtriumAI"], "mcp");
   on(["AtriumMessages"], "messages");
   on(["AtriumChecks", "AtriumMessages"], "show-problems");
-  on(["AtriumRules", "AtriumImpedance", "AtriumQuery"], "rules");
+  on(["AtriumRules", "AtriumImpedance", "AtriumQuery"], "rules", "import-rules");
   on(["AtriumStackup", "AtriumImpedance", "AtriumRigidFlex"], "stackup");
+  on(["AtriumAltiumStackup", "AtriumStackup", "AtriumImpedance", "AtriumRigidFlex"], "import-stackup");
   on(["AtriumViaStack"], "viaStack", "viaTemplates");
   on(["AtriumComponentClasses"], "component-classes");
   on(["AtriumQuery"], "query-panel", "query-clear");
@@ -629,7 +631,7 @@ globalThis.AtriumLazy = (() => {
   const commandFamilies = {
     "save":"save","save-all":"save","save-as":"save","save-project-zip":"save",
     "open":"project","new":"project","drc":"drc","erc":"erc","connectivity":"connectivity","review-changes":"history",
-    "import-altium":"import","import-dxf":"import","export-dxf":"export","export":"export",
+    "import-altium":"import","import-dxf":"import","import-stackup":"import","import-rules":"import","export-dxf":"export","export":"export",
     "repour":"pours","repour-selected":"pours","polygon-pour":"pours","undo":"history","redo":"history",
     "view-3d":"3d","view-2d":"3d","panelize":"panel","mcp":"automation","preferences":"settings","preferences-page":"settings"
   };
