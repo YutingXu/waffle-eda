@@ -984,37 +984,62 @@ globalThis.AtriumViaStack = (() => {
   // XML text and double-quoted attributes; control characters are not allowed in XML 1.0.
   const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", "\"":"&quot;"}[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
   // section(via, board, defs, {format, expansion}) -> SVG markup (string). Layer
-  // heights are scaled from the stack with a floor so thin copper stays visible.
+  // heights scale proportionally from the stack so thin copper stays visible and
+  // the via cross-section fills its vertical stage naturally.
   function section(via, source, defs, o = {}) {
     const fmt = o.format || (v => round(v) + ""), P = physical(source, defs), M = measure(via, source, defs);
     const rows = P.layers.filter(l => l.t > 0 && l.type !== "Overlay" && l.type !== "Surface Finish");
-    const W = 480, X0 = 66, X1 = 300, cx = (X0 + X1) / 2, RX = 308;
-    const hOf = l => l.copper ? 12 : l.type === "Solder Mask" ? 7 : Math.max(14, Math.min(56, l.t * 110));
-    let y = 8;
+    const W = 340, X0 = 42, X1 = 200, cx = (X0 + X1) / 2, RX = 208;
+    const dielTotal = rows.filter(l => !l.copper && l.type !== "Solder Mask").reduce((s, l) => s + l.t, 0) || 1;
+    const targetDiel = Math.max(120, Math.min(185, dielTotal * 120));
+    const hOf = l => l.copper ? 14 : l.type === "Solder Mask" ? 11 : Math.max(18, Math.min(176, (l.t / dielTotal) * targetDiel));
+    let y = 28;
     const Y = new Map();
     for (const l of rows) {Y.set(l, {y, h:hOf(l)}); y += hOf(l);}
-    const bodyEnd = y, spanD = Math.max(via.diameter || .5, ...Object.values(via.padStack || {}).map(r => r.diameter || 0), via.backdrill?.diameter || 0, (via.drill || 0) + BACKDRILL_OVERSIZE);
-    const k = 200 / spanD, half = d => d * k / 2, n = v => Math.round(v * 10) / 10;
+    const bodyTop = 28, bodyEnd = y;
+    const spanD = Math.max(via.diameter || .5, ...Object.values(via.padStack || {}).map(r => r.diameter || 0), via.backdrill?.diameter || 0, (via.drill || 0) + BACKDRILL_OVERSIZE);
+    const k = 114 / spanD, half = d => d * k / 2, n = v => Math.round(v * 10) / 10;
     const [a, b] = spanOf(via), A = P.copper.get(a), B = P.copper.get(b);
     const zy = z => {for (const l of rows) {const r = Y.get(l); if (z <= l.z + l.t + 1e-9) return r.y + r.h * Math.max(0, Math.min(1, (z - l.z) / (l.t || 1)));} return bodyEnd;};
     const yTop = A && Y.get(A) ? Y.get(A).y : zy(M.top), yBot = B && Y.get(B) ? Y.get(B).y + Y.get(B).h : zy(M.bottom);
-    const parts = [], drill = half(via.drill || 0), wall = Math.max(1.5, Math.min(3, drill * .18)), t = ipcOf(via);
+    const parts = [], drill = half(via.drill || 0), wall = Math.max(2, Math.min(5, drill * .2)), t = ipcOf(via);
     const rect = (x, y0, w, h, attrs) => parts.push("<rect x=\"" + n(x) + "\" y=\"" + n(y0) + "\" width=\"" + n(Math.max(0, w)) + "\" height=\"" + n(Math.max(0, h)) + "\" " + attrs + "/>");
-    const text = (x, y0, str, cls, anchor) => parts.push("<text x=\"" + n(x) + "\" y=\"" + n(y0) + "\" class=\"" + cls + "\"" + (anchor ? " text-anchor=\"" + anchor + "\"" : "") + ">" + esc(str) + "</text>");
-    // Board layers with their names on the right.
+    const lineEl = (x1, y1, x2, y2, attrs) => parts.push("<line x1=\"" + n(x1) + "\" y1=\"" + n(y1) + "\" x2=\"" + n(x2) + "\" y2=\"" + n(y2) + "\" " + attrs + "/>");
+    const text = (x, y0, str, cls, anchor, extra = "") => parts.push("<text x=\"" + n(x) + "\" y=\"" + n(y0) + "\" class=\"" + cls + "\"" + (anchor ? " text-anchor=\"" + anchor + "\"" : "") + (extra ? " " + extra : "") + ">" + esc(str) + "</text>");
+    // Top pad diameter callout
+    const topD = diameterOn(via, a) || via.diameter || 0;
+    if (topD > 0) {
+      const rTop = half(topD);
+      lineEl(cx - rTop, 16, cx + rTop, 16, "class=\"vs-guide\"");
+      lineEl(cx - rTop, 12, cx - rTop, 25, "class=\"vs-guide\"");
+      lineEl(cx + rTop, 12, cx + rTop, 25, "class=\"vs-guide\"");
+      text(cx, 11, "Pad ⌀ " + fmt(topD), "vs-dim", "middle");
+    }
+    // Board layers with their names and per-layer pad diameters on the right.
     for (const l of rows) {
       const r = Y.get(l), mid = r.y + r.h / 2 + 3.5;
       if (l.copper) {
         rect(X0, r.y, X1 - X0, r.h, "fill=\"" + COLORS.copper + "\" opacity=\".22\"");
-        const named = l.name && !new RegExp("^" + l.key + "( layer)?$", "i").test(l.name) ? " · " + l.name : "";
-        text(RX, mid, (l.key + named).slice(0, 26), "vs-lbl vs-cu");
-      } else if (l.type === "Solder Mask") rect(X0, r.y, X1 - X0, r.h, "fill=\"" + COLORS.mask + "\"");
-      else {
-        rect(X0, r.y, X1 - X0, r.h, "fill=\"" + (l.dielectric === "Prepreg" ? COLORS.prepreg : COLORS.core) + "\" opacity=\".55\"");
-        if (r.h >= 14) text(RX, mid, (l.dielectric || "Dielectric") + " " + fmt(l.t), "vs-lbl");
+        const d = diameterOn(via, l.key), cut = !d && backdrilled(via, l.key);
+        const showDia = d > 0 && (l.key !== a && l.key !== b || modeOf(via) !== "simple");
+        const named = !cut && !showDia && l.name && !new RegExp("^" + l.key + "( layer)?$", "i").test(l.name) ? " · " + l.name : "";
+        if (cut) parts.push("<text x=\"" + n(RX) + "\" y=\"" + n(mid) + "\" class=\"vs-lbl vs-cu\">" + esc(l.key) + " · <tspan class=\"vs-warn\">cut</tspan></text>");
+        else if (showDia) parts.push("<text x=\"" + n(RX) + "\" y=\"" + n(mid) + "\" class=\"vs-lbl vs-cu\">" + esc(l.key) + "<tspan class=\"vs-dim\"> · ⌀" + esc(fmt(d)) + "</tspan></text>");
+        else text(RX, mid, (l.key + named).slice(0, 14), "vs-lbl vs-cu");
+      } else if (l.type === "Solder Mask") {
+        rect(X0, r.y, X1 - X0, r.h, "fill=\"" + COLORS.mask + "\"");
+        text(RX, mid, "Mask", "vs-lbl");
+      } else {
+        rect(X0, r.y, X1 - X0, r.h, "fill=\"" + (l.dielectric === "Prepreg" ? COLORS.prepreg : "url(#vs-core)") + "\" opacity=\".65\"");
+        if (r.h >= 24) {
+          text(RX, mid - 5, l.dielectric || "Core", "vs-lbl");
+          text(RX, mid + 7, fmt(l.t), "vs-lbl");
+        } else if (r.h >= 14) text(RX, mid, fmt(l.t), "vs-lbl");
       }
     }
     // Drill hole, fill or plug, plating walls and caps.
+    const drillStr = "⌀ " + fmt(via.drill || 0), innerW = 2 * (drill - wall), lblW = drillStr.length * 6 + 8;
+    const fitsInside = drill > 0 && innerW >= lblW && yBot - yTop >= 36;
     if (drill > 0) {
       rect(cx - drill, yTop, 2 * drill, yBot - yTop, "fill=\"" + COLORS.hole + "\"");
       if (t.filled) rect(cx - drill + wall, yTop, 2 * drill - 2 * wall, yBot - yTop, "fill=\"url(#vs-hatch)\"");
@@ -1025,17 +1050,33 @@ globalThis.AtriumViaStack = (() => {
       }
       rect(cx - drill, yTop, wall, yBot - yTop, "fill=\"" + COLORS.copper + "\"");
       rect(cx + drill - wall, yTop, wall, yBot - yTop, "fill=\"" + COLORS.copper + "\"");
+      if (fitsInside) {
+        const my = (yTop + yBot) / 2;
+        if (t.filled || t.plugged) {
+          const pw = Math.min(innerW - 2, lblW), ph = 14;
+          rect(cx - pw / 2, my - ph / 2, pw, ph, "rx=\"3\" fill=\"" + COLORS.hole + "\"");
+          text(cx, my + 3.5, drillStr, "vs-hole-lbl", "middle", "fill=\"#ffffff\"");
+        } else {
+          lineEl(cx - drill + wall + 2, my + 2, cx + drill - wall - 2, my + 2, "stroke=\"#fff\" stroke-opacity=\".75\" stroke-width=\"1\"");
+          text(cx, my - 2, drillStr, "vs-hole-lbl", "middle", "fill=\"#ffffff\"");
+        }
+      }
     }
-    // Lands per copper layer; diameters on the left.
+    // Lands per copper layer.
     for (const l of rows) {
       if (!l.copper) continue;
-      const r = Y.get(l), d = diameterOn(via, l.key), mid = r.y + r.h / 2 + 3.5;
+      const r = Y.get(l), d = diameterOn(via, l.key);
       if (d > 0) {
         rect(cx - half(d), r.y, half(d) - drill, r.h, "fill=\"" + COLORS.copper + "\"");
         rect(cx + drill, r.y, half(d) - drill, r.h, "fill=\"" + COLORS.copper + "\"");
-        text(X0 - 6, mid, "⌀" + fmt(d), "vs-dim", "end");
-      } else if (backdrilled(via, l.key)) text(X0 - 6, mid, "cut", "vs-dim vs-warn", "end");
+      }
     }
+    // Total board thickness bracket on the left.
+    const bx = 20, bMid = (bodyTop + bodyEnd) / 2;
+    lineEl(bx, bodyTop, bx, bodyEnd, "class=\"vs-guide\"");
+    lineEl(bx - 4, bodyTop, bx + 4, bodyTop, "class=\"vs-guide\"");
+    lineEl(bx - 4, bodyEnd, bx + 4, bodyEnd, "class=\"vs-guide\"");
+    text(bx - 8, bMid, "Board " + fmt(P.total), "vs-lbl", "middle", "transform=\"rotate(-90 " + n(bx - 8) + " " + n(bMid) + ")\"");
     // Back-drill: the oversize tool path and the remaining stub.
     const bd = M.backdrill;
     if (bd) {
@@ -1061,22 +1102,46 @@ globalThis.AtriumViaStack = (() => {
       if (a === P.keys[0]) rect(cx - drill, yTop - 3, 2 * drill, 3.5, "fill=\"" + COLORS.cap + "\" stroke=\"#fff3\"");
       if (b === P.keys.at(-1)) rect(cx - drill, yBot - .5, 2 * drill, 3.5, "fill=\"" + COLORS.cap + "\" stroke=\"#fff3\"");
     }
-    // Legend.
-    const lines = [
+    let ly = bodyEnd + 18;
+    if (drill > 0 && !fitsInside) {
+      const dy = bodyEnd + 10;
+      lineEl(cx - drill, dy, cx + drill, dy, "class=\"vs-guide\"");
+      lineEl(cx - drill, dy - 4, cx - drill, dy + 4, "class=\"vs-guide\"");
+      lineEl(cx + drill, dy - 4, cx + drill, dy + 4, "class=\"vs-guide\"");
+      text(cx, dy + 13, "Drill " + drillStr, "vs-dim", "middle");
+      ly = dy + 31;
+    }
+    // Compact legend beneath the board, centred at W / 2 and wrapped before clipping.
+    const wrapLegend = (s, max = 50) => {
+      if (s.length <= max) return [s];
+      const out = [];
+      let cur = s;
+      while (cur.length > max) {
+        let split = cur.lastIndexOf(", ", max);
+        if (split < 12) split = cur.lastIndexOf(" · ", max);
+        if (split < 12) split = cur.lastIndexOf(" ", max);
+        if (split < 12) break;
+        const sep = cur.startsWith(", ", split) ? 2 : cur.startsWith(" · ", split) ? 3 : 1;
+        out.push(cur.slice(0, split));
+        cur = cur.slice(split + sep);
+      }
+      if (cur) out.push(cur);
+      return out;
+    };
+    const rawLines = [
       (t.id === "none" ? "No IPC-4761 type" : "IPC-4761 " + ipcCode(via) + " · " + t.label.replace(/^Type \S+ · /, "")) + (via.viaInPad ? " · via-in-pad" : ""),
-      (isMicrovia(via, P.keys) ? "Microvia · " : "") + "Aspect " + (Number.isFinite(M.aspect) ? M.aspect.toFixed(2) + ":1" : "—") + " · barrel " + fmt(M.depth) + " · board " + fmt(P.total),
       "Mask: " + maskWord(maskOpening(via, "top", 0)) + " top, " + maskWord(maskOpening(via, "bottom", 0)) + " bottom"
     ];
-    if (bd) lines.push("Back-drill ⌀" + fmt(bd.drill) + " from " + bd.side + ", " + fmt(bd.depth) + " deep, stub ≤ " + fmt(bd.stubMax));
-    let ly = bodyEnd + 18;
-    for (const line of lines) {text(8, ly, line, "vs-legend"); ly += 15;}
+    if (bd) rawLines.push("Back-drill ⌀" + fmt(bd.drill) + " from " + bd.side + ", " + fmt(bd.depth) + " deep, stub ≤ " + fmt(bd.stubMax));
+    for (const raw of rawLines) for (const line of wrapLegend(raw)) {text(W / 2, ly, line, "vs-legend", "middle"); ly += 14;}
     const H = ly - 4;
     parts.unshift("<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"vs-svg\" viewBox=\"0 0 " + W + " " + H + "\" role=\"img\" aria-label=\"Via cross-section\">",
-      "<defs><pattern id=\"vs-hatch\" width=\"5\" height=\"5\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\"><rect width=\"5\" height=\"5\" fill=\"" + COLORS.fill + "\"/><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"5\" stroke=\"#6c7177\" stroke-width=\"2\"/></pattern></defs>");
+      "<defs><pattern id=\"vs-hatch\" width=\"5\" height=\"5\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\"><rect width=\"5\" height=\"5\" fill=\"" + COLORS.fill + "\"/><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"5\" stroke=\"#6c7177\" stroke-width=\"2\"/></pattern>" +
+      "<pattern id=\"vs-core\" width=\"8\" height=\"8\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\"><rect width=\"8\" height=\"8\" fill=\"" + COLORS.core + "\"/><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"8\" stroke=\"#3e4a2d\" stroke-opacity=\".45\" stroke-width=\"1.4\"/></pattern></defs>");
     parts.push("</svg>");
     return parts.join("");
   }
-  const maskWord = m => m.diameter === 0 && m.source === "inner" ? "no mask" : m.open === null ? "mask per output" : m.open ? "mask open" : "tented";
+  const maskWord = m => m.diameter === 0 && m.source === "inner" ? "none" : m.open === null ? "per output" : m.open ? "open" : "tented";
 
   // ---------------------------------------------------------------- dialogs
   function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
@@ -1094,42 +1159,76 @@ globalThis.AtriumViaStack = (() => {
   // The editor panel shared by the Via Stack dialog and the template library.
   // state: a via-like object edited in place. Returns {node, paint}.
   function stackEditor(state, ctx, onChange, opt = {}) {
-    const doc = ctx.doc, defs = ctx.defs, u = unitsFor(ctx), keys = keysOf(doc, state, defs);
+    const doc = ctx.doc, defs = ctx.defs, u = unitsFor(ctx), keys = keysOf(doc, state, defs), readOnly = !!opt.readOnly;
     const root = el("div", null, "vs-editor"), form = el("div", null, "vs-form"), side = el("div", null, "vs-side");
-    const pic = el("div", null, "vs-section"), msgs = el("ul", null, "vs-msgs", {"aria-live":"polite"});
-    side.append(pic, msgs); root.append(form, side);
-    const changed = () => {onChange?.(); paint();};
-    const num = (label, get, set, o = {}) => {
-      const w = el("label", null, "vs-field vs-measure"), i = el("input", null, "vs-num ui-field ui-field-number", {type:"text", inputmode:"decimal", "aria-label":label});
+    const stageHead = el("div", null, "vs-stage-head"), stageChip = el("span", "", "ui-badge");
+    stageHead.append(el("h3", "Cross-Section"), stageChip);
+    const diagramWell = el("div", null, "vs-diagram-well");
+    const pic = el("div", null, "vs-section"), metrics = el("div", null, "vs-metrics");
+    diagramWell.append(pic, metrics);
+    const msgs = el("ul", null, "vs-msgs", {"aria-live":"polite"});
+    side.append(stageHead, diagramWell, msgs);
+    const formScroll = el("div", null, "vs-form-wrap");
+    if (opt.header) formScroll.append(opt.header);
+    formScroll.append(form);
+    root.append(formScroll, el("div", null, "vs-stage-sep"), side);
+    const changed = () => {if (readOnly) return; onChange?.(); paint();};
+    const propRow = (caption, control) => {
+      const r = el(control?.matches?.("input,select,textarea,.ui-field-measure") ? "label" : "div", null, "ui-prop-row vs-prop-row");
+      r.append(el("span", caption), control);
+      return r;
+    };
+    const numMeasure = (label, get, set, o = {}) => {
+      const i = el("input", null, "ui-field ui-field-number", {type:"text", inputmode:"decimal", "aria-label":label, ...(o.placeholder ? {placeholder:o.placeholder} : {})});
       i.dataset.unit = u.unit;
+      i.readOnly = readOnly;
       i.value = get() == null ? "" : u.show(get());
       i.onchange = () => {
+        if (readOnly) return;
         const t = i.value.trim();
         if (!t && o.optional) {set(null); changed(); return;}
         const v = u.parse(t);
         if (!Number.isFinite(v) || v < (o.min ?? 0)) {i.value = get() == null ? "" : u.show(get()); i.setCustomValidity?.("Enter a length"); return;}
         i.setCustomValidity?.(""); set(round(v)); changed(); i.value = u.show(get());
       };
-      const measurement = el("span", null, "ui-field-measure");
-      measurement.append(i, el("span", u.unit, "ui-field-unit"));
-      w.append(el("span", label, "vs-k"), measurement);
-      return w;
+      const m = el("span", null, "ui-field-measure");
+      m.append(i, el("span", u.unit, "ui-field-unit"));
+      return m;
     };
+    const sec = (title, ...rows) => {
+      const s = el("section", null, "ui-section vs-sec"), h = el("div", null, "ui-section-head"), b = el("div", null, "vs-sec-rows");
+      h.append(el("h3", title, "ui-section-title"));
+      b.append(...rows); s.append(h, b); return s;
+    };
+    const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
     function paint() {
       const r = validate(state, doc, {defs, project:ctx.project, rules:opt.rules});
+      const t = ipcOf(state);
+      stageChip.textContent = t.id === "none" ? cap(r.microvia ? "Microvia" : r.kind) : "IPC-4761 " + ipcCode(state) + " · " + t.label.replace(/^Type \S+ · /, "");
       pic.innerHTML = section(state, doc, defs, {format:u.fmt});
+      const minRing = r.rings.filter(x => x.ring != null).reduce((m, x) => Math.min(m, x.ring), Infinity);
+      const metric = (lbl, val, bad) => {
+        const box = el("div", null, "vs-metric");
+        box.append(el("span", lbl), el("strong", val, bad ? "vs-bad" : ""));
+        return box;
+      };
+      metrics.replaceChildren(
+        metric("Aspect Ratio", Number.isFinite(r.aspect) ? r.aspect.toFixed(2) + ":1" : "—", r.aspect > r.maxAspect + EPS),
+        metric("Annular Ring", Number.isFinite(minRing) ? u.fmt(minRing) : "—", r.messages.some(m => m.code === "ring" || m.code === "land")),
+        metric("Barrel", u.fmt(r.depth), false));
       msgs.replaceChildren();
       const vsTone = {error:"danger", warning:"warning", info:"info"};
-      const vsNotice = (text, level, cls) => { const li = el("li", null, "ui-notice vs-msg " + cls, {"data-tone": vsTone[level] || level}); li.append(el("span", null, "ui-dot", {"aria-hidden":"true"}), el("span", text, "ui-notice-text")); return li; };
-      for (const m of r.messages) msgs.append(vsNotice(m.text, m.level, "vs-" + m.level));
-      if (!r.messages.some(m => m.level !== "info")) msgs.prepend(vsNotice("No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1).", "success", "vs-ok"));
+      const vsNotice = (text, level) => { const li = el("li", null, "ui-notice vs-msg", {"data-tone": vsTone[level] || level}); li.append(el("span", null, "ui-dot", {"aria-hidden":"true"}), el("span", text, "ui-notice-text")); return li; };
+      for (const m of r.messages) msgs.append(vsNotice(m.text, m.level));
+      if (!r.messages.some(m => m.level !== "info")) msgs.prepend(vsNotice("No problems: rings " + (r.rings.filter(x => x.ring != null).map(x => u.fmt(x.ring)).join(", ") || "—") + "; aspect " + (Number.isFinite(r.aspect) ? r.aspect.toFixed(2) : "—") + ":1 (limit " + r.maxAspect + ":1).", "success"));
       table();
     }
-    // Span and drill.
-    const spanRow = el("div", null, "vs-row");
+    // Dimensions & Span section.
     const spanOpts = [...keys.map(k => [k, k]), ...spanOf(state).filter(k => !keys.includes(k)).map(k => [k, k + " (not in stack)"])];
     const from = selectOf(spanOpts, spanOf(state)[0], "Start layer"), to = selectOf(spanOpts, spanOf(state)[1], "End layer");
+    from.disabled = to.disabled = readOnly;
     const setSpan = () => {
+      if (readOnly) return;
       const a = from.value, b = to.value;
       if (a === b) {to.value = spanOf(state)[1]; from.value = spanOf(state)[0]; return;}
       if (a === keys[0] && b === keys.at(-1)) {delete state.fromLayer; delete state.toLayer;} else {state.fromLayer = a; state.toLayer = b;}
@@ -1137,38 +1236,43 @@ globalThis.AtriumViaStack = (() => {
       changed();
     };
     from.onchange = to.onchange = setSpan;
-    const micro = el("input", null, "ui-checkbox", {type:"checkbox", "aria-label":"Microvia"});
-    micro.checked = isMicrovia(state, keys);
-    micro.onchange = () => {state.microvia = micro.checked; changed();};
-    const ml = el("label", null, "vs-check"); ml.append(micro, el("span", "Laser µvia"));
-    spanRow.append(el("span", "Span", "vs-k"), from, el("span", "→"), to, ml);
-    form.append(spanRow);
-    const sizes = el("div", null, "vs-row");
-    sizes.append(num("Drill", () => state.drill, v => {state.drill = v;}, {min:.01}));
-    const diaField = num("Diameter", () => state.diameter, v => {state.diameter = v; if (modeOf(state) !== "simple") {for (const r of Object.values(state.padStack || {})) r.diameter = v;}}, {min:.01});
-    sizes.append(diaField);
-    form.append(sizes);
-    // Mode and per-layer table.
-    const modeRow = el("div", null, "vs-row vs-modes ui-segmented", {role:"radiogroup", "aria-label":"Pad stack mode"});
+    const spanBox = el("div", null, "vs-inline");
+    spanBox.append(from, el("span", "→", "vs-arrow"), to);
+    const drillM = numMeasure("Drill", () => state.drill, v => {state.drill = v;}, {min:.01, placeholder:"Drill"});
+    const diaM = numMeasure("Pad diameter", () => state.diameter, v => {state.diameter = v; if (modeOf(state) !== "simple") {for (const r of Object.values(state.padStack || {})) r.diameter = v;}}, {min:.01, placeholder:"Pad"});
+    const drillRow = propRow("Drill", drillM);
+    const diaRow = propRow("Pad diameter", diaM);
+    const simpleShape = selectOf(SHAPES, state.shape || "round", "Pad shape");
+    simpleShape.disabled = readOnly;
+    simpleShape.onchange = () => {if (readOnly) return; if (simpleShape.value === "round") delete state.shape; else state.shape = simpleShape.value; changed();};
+    const shapeRow = propRow("Pad shape", simpleShape);
+    const modeSeg = el("div", null, "ui-segmented vs-modes", {role:"radiogroup", "aria-label":"Pad stack mode"});
     const modeBtns = MODES.map(([m, label]) => {
-      const b = button(m === "tmb" ? "Top-Mid-Bottom" : m === "full" ? "Full Stack" : label, () => {setMode(state, m, keys); changed(); syncModes();}, "vs-mode ui-segment", label);
-      b.setAttribute("role", "radio"); return [m, b];
+      const b = button(m === "tmb" ? "Top-Mid-Bot" : m === "full" ? "Full Stack" : label, () => {if (readOnly) return; setMode(state, m, keys); changed(); syncModes();}, "vs-mode ui-segment", label);
+      b.setAttribute("role", "radio"); b.disabled = readOnly; return [m, b];
     });
+    modeSeg.append(...modeBtns.map(x => x[1]));
+    const tableWrap = el("div", null, "vs-table-wrap"), tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer"});
+    tableWrap.append(tbl);
     const syncModes = () => {
       const mode = modeOf(state);
       for (const [m, b] of modeBtns) {
         b.setAttribute("aria-checked", String(mode === m));
-        b.tabIndex = mode === m ? 0 : -1;
+        b.tabIndex = !readOnly && mode === m ? 0 : -1;
       }
-      diaField.hidden = mode !== "simple";
+      diaRow.hidden = mode !== "simple";
+      shapeRow.hidden = mode !== "simple";
+      tableWrap.hidden = mode === "simple";
     };
-    modeRow.append(el("span", "Stack", "vs-k"), ...modeBtns.map(x => x[1]));
-    form.append(modeRow);
-    const tableWrap = el("div", null, "vs-table-wrap"), tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer"});
-    tableWrap.append(tbl); form.append(tableWrap);
+    const micro = el("input", null, "ui-checkbox", {type:"checkbox", "aria-label":"Laser microvia"});
+    micro.checked = isMicrovia(state, keys); micro.disabled = readOnly;
+    micro.onchange = () => {if (readOnly) return; state.microvia = micro.checked; changed();};
+    const ml = el("label", null, "ui-checkbox-row vs-check"); ml.append(micro, el("span", "Laser microvia (single dielectric)"));
+    form.append(sec("Dimensions & Span", propRow("Layer span", spanBox), drillRow, diaRow, shapeRow, propRow("Pad stack", modeSeg), tableWrap, propRow("", ml)));
     function table() {
       const mode = modeOf(state), span = layersIn(state, keys);
-      const rows = mode === "simple" ? [["All layers", null]] : mode === "tmb" ? [["Top" + (span[0] !== "Top" ? " · " + span[0] : ""), "Top"], ["Middle", "Mid"], ["Bottom" + (span.at(-1) !== "Bottom" ? " · " + span.at(-1) : ""), "Bottom"]] : span.map(k => [k, k]);
+      if (mode === "simple") {tbl.replaceChildren(); return;}
+      const rows = mode === "tmb" ? [["Top" + (span[0] !== "Top" ? " · " + span[0] : ""), "Top"], ["Middle", "Mid"], ["Bottom" + (span.at(-1) !== "Bottom" ? " · " + span.at(-1) : ""), "Bottom"]] : span.map(k => [k, k]);
       tbl.replaceChildren();
       const h = el("tr");
       for (const t of ["Layer", "Diameter (" + u.unit + ")", "Shape", "Ring"]) h.append(el("th", t, null, {scope:"col"}));
@@ -1179,15 +1283,18 @@ globalThis.AtriumViaStack = (() => {
         const layerFor = key === "Top" && mode === "tmb" ? span[0] : key === "Bottom" && mode === "tmb" ? span.at(-1) : key === "Mid" ? span[1] : key;
         const cut = layerFor && backdrilled(state, layerFor);
         const inp = el("input", null, "vs-num ui-field ui-field-number", {type:"text", inputmode:"decimal", "aria-label":"Diameter on " + label});
-        inp.dataset.unit = u.unit; inp.value = u.show(d);
+        inp.dataset.unit = u.unit; inp.value = u.show(d); inp.readOnly = readOnly;
         inp.onchange = () => {
+          if (readOnly) return;
           const v = u.parse(inp.value);
           if (!(v > 0)) {inp.value = u.show(d); return;}
           if (!key) state.diameter = round(v); else {state.padStack[key] = {...state.padStack[key], diameter:round(v)}; sync(state, keys);}
           changed();
         };
         const shape = selectOf(SHAPES, (key ? row?.shape : state.shape) || "round", "Shape on " + label);
+        shape.disabled = readOnly;
         shape.onchange = () => {
+          if (readOnly) return;
           if (!key) {if (shape.value === "round") delete state.shape; else state.shape = shape.value;}
           else {const r = state.padStack[key]; if (shape.value === "round") delete r.shape; else r.shape = shape.value;}
           changed();
@@ -1198,52 +1305,53 @@ globalThis.AtriumViaStack = (() => {
       }
     }
     const wrapTd = n => {const td = el("td"); td.append(n); return td;};
-    // IPC-4761, tenting and via-in-pad.
-    const prot = el("fieldset", null, "vs-group"); prot.append(el("legend", "Protection (IPC-4761)"));
+    // Protection (IPC-4761), tenting and via-in-pad.
     const ipc = selectOf(IPC_IDS.map(id => [id, IPC[id].label]), ipcOf(state).id, "IPC-4761 type");
+    ipc.disabled = readOnly;
     const sidesSel = selectOf([["both", "Both sides (-b)"], ["top", "Top only (-a)"], ["bottom", "Bottom only (-a)"]], state.ipcSides || "both", "Sides the type applies to");
+    sidesSel.disabled = readOnly;
+    const sidesRow = propRow("Applied sides", sidesSel);
     const tents = {};
-    const tentRow = el("div", null, "vs-row");
-    for (const s of ["top", "bottom"]) {
-      const sel = selectOf([["", "Output default"], ["tented", "Tented"], ["open", "Open"]], typeof state.tent?.[s] === "boolean" ? (state.tent[s] ? "tented" : "open") : "", "Mask on " + s);
+    const maskRow = s => {
+      const sel = selectOf([["", "Follow output"], ["tented", "Tented"], ["open", "Open"]], typeof state.tent?.[s] === "boolean" ? (state.tent[s] ? "tented" : "open") : "", (s === "top" ? "Top" : "Bottom") + " mask");
       sel.onchange = () => {
+        if (readOnly) return;
         state.tent = {...(state.tent || {})};
         if (!sel.value) delete state.tent[s]; else state.tent[s] = sel.value === "tented";
         if (!Object.keys(state.tent).length) delete state.tent;
         changed();
       };
       tents[s] = sel;
-      const l = el("label", null, "vs-field"); l.append(el("span", s === "top" ? "Top mask" : "Bottom mask"), sel); tentRow.append(l);
-    }
+      return propRow(s === "top" ? "Top mask" : "Bottom mask", sel);
+    };
+    const topMaskRow = maskRow("top"), botMaskRow = maskRow("bottom");
     const syncIpc = () => {
       const t = ipcOf(state);
-      sidesSel.hidden = !t.sided;
-      for (const s of ["top", "bottom"]) tents[s].disabled = t.covered && ipcApplies(state, s);
+      sidesRow.hidden = !t.sided;
+      for (const s of ["top", "bottom"]) tents[s].disabled = readOnly || (t.covered && ipcApplies(state, s));
     };
-    ipc.onchange = () => {if (ipc.value === "none") {delete state.ipc4761; delete state.ipcSides;} else state.ipc4761 = ipc.value; syncIpc(); changed();};
-    sidesSel.onchange = () => {state.ipcSides = sidesSel.value; syncIpc(); changed();};
-    const vip = el("input", null, "ui-checkbox", {type:"checkbox"}); vip.checked = !!state.viaInPad;
-    vip.onchange = () => {if (vip.checked) state.viaInPad = true; else delete state.viaInPad; changed();};
-    const vipL = el("label", null, "vs-check"); vipL.append(vip, el("span", "Via-in-pad"));
-    const ipcRow = el("div", null, "vs-row"); ipcRow.append(ipc, sidesSel);
-    prot.append(ipcRow, tentRow, vipL);
-    form.append(prot);
+    ipc.onchange = () => {if (readOnly) return; if (ipc.value === "none") {delete state.ipc4761; delete state.ipcSides;} else state.ipc4761 = ipc.value; syncIpc(); changed();};
+    sidesSel.onchange = () => {if (readOnly) return; state.ipcSides = sidesSel.value; syncIpc(); changed();};
+    const vip = el("input", null, "ui-checkbox", {type:"checkbox"}); vip.checked = !!state.viaInPad; vip.disabled = readOnly;
+    vip.onchange = () => {if (readOnly) return; if (vip.checked) state.viaInPad = true; else delete state.viaInPad; changed();};
+    const vipL = el("label", null, "ui-checkbox-row vs-check"); vipL.append(vip, el("span", "Via-in-pad (requires Type VII)"));
+    form.append(sec("Protection (IPC-4761)", propRow("IPC-4761 type", ipc), sidesRow, topMaskRow, botMaskRow, propRow("", vipL)));
     // Back-drill.
-    const bdBox = el("fieldset", null, "vs-group"); bdBox.append(el("legend", "Back-drill"));
-    const bdOn = el("input", null, "ui-checkbox", {type:"checkbox"}); bdOn.checked = !!state.backdrill;
+    const bdOn = el("input", null, "ui-checkbox", {type:"checkbox"}); bdOn.checked = !!state.backdrill; bdOn.disabled = readOnly;
     const bdFrom = selectOf([["bottom", "From bottom"], ["top", "From top"]], state.backdrill?.from || "bottom", "Back-drill side");
     const bdStop = selectOf(keys.map(k => [k, "Keep " + k]), state.backdrill?.toLayer || keys[Math.max(0, keys.length - 3)] || keys[0], "Stop layer (stays connected)");
-    const bdFields = el("div", null, "vs-row");
-    const setBd = patch => {state.backdrill = {from:bdFrom.value, toLayer:bdStop.value, stubMax:state.backdrill?.stubMax ?? .2, ...(state.backdrill?.diameter ? {diameter:state.backdrill.diameter} : {}), ...patch}; changed();};
-    bdOn.onchange = () => {if (bdOn.checked) setBd({}); else {delete state.backdrill; changed();} bdFields.hidden = !bdOn.checked;};
+    bdFrom.disabled = bdStop.disabled = readOnly;
+    const bdSideBox = el("div", null, "vs-2col"); bdSideBox.append(bdFrom, bdStop);
+    const bdFields = el("div", null, "vs-sec-rows");
+    const setBd = patch => {if (readOnly) return; state.backdrill = {from:bdFrom.value, toLayer:bdStop.value, stubMax:state.backdrill?.stubMax ?? .2, ...(state.backdrill?.diameter ? {diameter:state.backdrill.diameter} : {}), ...patch}; changed();};
+    bdOn.onchange = () => {if (readOnly) return; if (bdOn.checked) setBd({}); else {delete state.backdrill; changed();} bdFields.hidden = !bdOn.checked;};
     bdFrom.onchange = bdStop.onchange = () => setBd({});
-    bdFields.append(bdFrom, bdStop,
-      num("Max stub", () => state.backdrill?.stubMax ?? .2, v => {state.backdrill = {...state.backdrill, stubMax:v};}),
-      num("Tool ⌀", () => state.backdrill?.diameter ?? null, v => {state.backdrill = {...state.backdrill}; if (v == null) delete state.backdrill.diameter; else state.backdrill.diameter = v;}, {optional:true}));
+    const stubM = numMeasure("Max stub", () => state.backdrill?.stubMax ?? .2, v => {state.backdrill = {...state.backdrill, stubMax:v};}, {placeholder:"Stub"});
+    const toolM = numMeasure("Tool ⌀", () => state.backdrill?.diameter ?? null, v => {state.backdrill = {...state.backdrill}; if (v == null) delete state.backdrill.diameter; else state.backdrill.diameter = v;}, {optional:true, placeholder:"Auto"});
+    bdFields.append(propRow("Side & stop layer", bdSideBox), propRow("Max stub", stubM), propRow("Tool ⌀", toolM));
     bdFields.hidden = !state.backdrill;
-    const bdL = el("label", null, "vs-check"); bdL.append(bdOn, el("span", "Back-drill this via (remove the unused barrel stub)"));
-    bdBox.append(bdL, bdFields);
-    form.append(bdBox);
+    const bdL = el("label", null, "ui-checkbox-row vs-check"); bdL.append(bdOn, el("span", "Back-drill unused barrel stub"));
+    form.append(sec("Back-Drill", propRow("", bdL), bdFields));
     syncModes(); syncIpc(); paint();
     return {node:root, paint};
   }
@@ -1306,91 +1414,17 @@ globalThis.AtriumViaStack = (() => {
   function templatesDialog(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to manage via templates."); return null;}
-    const u = unitsFor(ctx);
+    const u = unitsFor(ctx), P = physical(doc, ctx.defs);
     let lib = cleanLibrary(plain(doc.viaTemplates) ? doc.viaTemplates : null), dirty = false;
     const all = () => [...lib.list.map(t => Object.defineProperty({...t}, "source", {value:"board"})), ...templates(null, ctx.project).filter(t => !lib.list.some(x => x.id === t.id))];
-    let current = lib.list[0]?.id || BUILTIN[0].id;
+    let current = lib.list[0]?.id || BUILTIN[0].id, query = "";
+    const collapsed = new Set();
     const d = el("dialog", null, "ui-dialog work-dialog vs-dialog vs-lib", {"aria-label":"Via templates"});
-    const head = el("div", null, "vs-head"); head.append(el("h2", "Via Templates", "ui-dialog-title"), el("span", doc.name || "Board", "vs-sub"));
-    const left = el("div", null, "vs-list"), listBox = el("div", null, "ui-list vs-templates", {role:"listbox", "aria-label":"Via templates"});
-    const right = el("div", null, "vs-detail");
-    const tools = el("div", null, "vs-row vs-tools");
-    tools.append(button("New", () => {const t = cleanTemplate({name:uniqueName("New via"), diameter:.6, drill:.3}); lib.list.push(t); current = t.id; touch();}),
-      button("Duplicate", () => {const t = all().find(x => x.id === current); if (!t) return; const {builtin, ...rest} = t; const c = cleanTemplate({...rest, id:undefined, name:uniqueName(t.name + " copy")}); lib.list.push(c); current = c.id; touch();}),
-      button("Delete", () => {const before = lib.list.length; lib.list = lib.list.filter(t => t.id !== current); if (before === lib.list.length) {ctx.info?.("Stock templates cannot be deleted; duplicate them to change them."); return;}
-        for (const k of ["via", "diffPair"]) if (lib.defaults[k] === current) lib.defaults[k] = null;
-        for (const [c, id] of Object.entries(lib.defaults.netClasses)) if (id === current) delete lib.defaults.netClasses[c];
-        current = lib.list[0]?.id || BUILTIN[0].id; touch();}, "vs-danger"));
-    left.append(tools, listBox);
-    const defaultsBox = el("fieldset", null, "vs-group vs-defaults"); defaultsBox.append(el("legend", "Defaults"));
-    left.append(defaultsBox);
-    function uniqueName(base) {const names = new Set(all().map(t => t.name.toLowerCase())); let n = base, i = 2; while (names.has(n.toLowerCase())) n = base + " " + i++; return n;}
-    function touch() {dirty = true; paintList(); paintDetail(); paintDefaults();}
-    function paintList() {
-      listBox.replaceChildren();
-      let group = null;
-      for (const t of all()) {
-        if (t.source !== group) {group = t.source; listBox.append(el("div", {board:"On this board", project:"Project", builtin:"Stock"}[group], "vs-group-title"));}
-        // A library list row: the template, its geometry as the detail and any default it serves as a badge.
-        const item = el("div", null, "ui-row vs-template", {role:"option", tabindex:"0", "aria-selected":String(t.id === current)}), text = el("span", null, "ui-row-text");
-        text.append(el("span", t.name, "ui-row-title"), el("span", describe(t, u.fmt), "ui-row-detail")); item.append(text);
-        const marks = [lib.defaults.via === t.id ? "via tool" : "", lib.defaults.diffPair === t.id ? "diff pairs" : "", ...Object.entries(lib.defaults.netClasses).filter(([, id]) => id === t.id).map(([c]) => c)].filter(Boolean);
-        if (marks.length) item.append(el("span", "Default: " + marks.join(", "), "ui-badge vs-default", {"data-tone": "accent"}));
-        item.onclick = () => {current = t.id; paintList(); paintDetail();};
-        item.onkeydown = e => {if (e.key === "Enter" || e.key === " ") {current = t.id; paintList(); paintDetail(); e.preventDefault();}};
-        listBox.append(item);
-      }
-    }
-    function paintDetail() {
-      const t = all().find(x => x.id === current);
-      right.replaceChildren();
-      if (!t) return;
-      const editable = t.source === "board";
-      const nameRow = el("div", null, "vs-row");
-      const name = el("input", null, "vs-name", {type:"text", "aria-label":"Template name"}); name.value = t.name; name.disabled = !editable;
-      name.onchange = () => {const v = name.value.trim(); if (!v) {name.value = t.name; return;} const tt = lib.list.find(x => x.id === t.id); tt.name = v; dirty = true; paintList();};
-      nameRow.append(el("span", "Name", "vs-k"), name);
-      if (!editable) nameRow.append(el("span", t.source === "builtin" ? "Stock template · duplicate it to edit" : "Project template · duplicate it to edit", "vs-note"));
-      right.append(nameRow);
-      const state = {kind:"via", x:0, y:0, layer:"Multi", ...JSON.parse(JSON.stringify(t))};
-      const ed = stackEditor(state, ctx, () => {
-        if (!editable) return;
-        try {const i = lib.list.findIndex(x => x.id === t.id); const raw = {id:t.id, name:lib.list[i].name}; for (const k of FIELDS) if (state[k] !== undefined) raw[k] = copy(state[k]); lib.list[i] = cleanTemplate(raw); dirty = true; paintList();}
-        catch (e) {ctx.info?.(e.message);}
-      });
-      if (!editable) ed.node.classList.add("vs-readonly");
-      right.append(ed.node);
-      const sel = (ctx.selection?.() || []).map(id => doc.items.find(i => i.id === id)).filter(i => i?.kind === "via");
-      const applyRow = el("div", null, "vs-row");
-      const applyBtn = button("Apply to " + sel.length + " selected via" + (sel.length === 1 ? "" : "s"), () => {
-        try {const tt = all().find(x => x.id === current); commit(); ctx.edit(() => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
-        catch (e) {ctx.info?.(e.message);}
-      });
-      applyBtn.disabled = !sel.length;
-      applyRow.append(applyBtn);
-      right.append(applyRow);
-    }
-    function paintDefaults() {
-      defaultsBox.replaceChildren(el("legend", "Defaults"));
-      const opts = [["", "— None (rules / stock size) —"], ...all().map(t => [t.id, t.name])];
-      const row = (label, value, set) => {const l = el("label", null, "vs-field vs-wide"); const s = selectOf(opts, value || "", label); s.onchange = () => {set(s.value || null); dirty = true; paintList();}; l.append(el("span", label), s); defaultsBox.append(l);};
-      row("Via tool", lib.defaults.via, v => {lib.defaults.via = v;});
-      row("Differential pairs", lib.defaults.diffPair, v => {lib.defaults.diffPair = v;});
-      let classes = [];
-      try {classes = Object.keys(globalThis.AtriumRules?.netClasses(doc, {project:ctx.project}) || {});} catch {classes = [];}
-      for (const c of classes) row("Net class " + c, lib.defaults.netClasses[c], v => {if (v) lib.defaults.netClasses[c] = v; else delete lib.defaults.netClasses[c];});
-      if (!classes.length) defaultsBox.append(el("small", "Net classes defined in Design › Rules get their own default here."));
-    }
-    function commit() {
-      if (!dirty) return;
-      const next = cleanLibrary(lib);
-      ctx.edit(() => {doc.viaTemplates = next;});
-      dirty = false;
-    }
-    const io = el("div", null, "vs-row vs-io");
-    io.append(button("Export…", () => {
-      saveText(ctx, (doc.name || "board").replace(/[\\/:*?"<>|]/g, "-") + ".waffle-vias", JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(lib)}, null, 2)).catch(e => ctx.info?.(e.message));
-    }), button("Import…", async () => {
+    const head = el("div", null, "vs-head");
+    const headSpacer = el("span", null, "vs-spacer");
+    const newBtn = button("New template", () => {const t = cleanTemplate({name:uniqueName("New via"), diameter:.6, drill:.3}); lib.list.push(t); current = t.id; touch();}, "", "Create a new board via template");
+    newBtn.dataset.size = "sm";
+    const importBtn = button("Import…", async () => {
       try {
         const text = await loadText(ctx, [".waffle-vias", ".json"]); if (text == null) return;
         const raw = JSON.parse(text); if (raw?.format !== "atrium-via-templates") throw Error("Choose a Waffle via template file.");
@@ -1398,17 +1432,240 @@ globalThis.AtriumViaStack = (() => {
         for (const t of inc.list) {lib.list = lib.list.filter(x => x.id !== t.id); lib.list.push(t);}
         touch(); ctx.info?.(inc.list.length + " via templates imported");
       } catch (e) {ctx.info?.(e.message);}
-    }));
-    left.append(io);
-    const body = el("div", null, "vs-lib-body ui-dialog-body"); body.append(left, right);
+    }); importBtn.dataset.size = "sm";
+    const exportBtn = button("Export…", () => {
+      saveText(ctx, (doc.name || "board").replace(/[\\/:*?"<>|]/g, "-") + ".waffle-vias", JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(lib)}, null, 2)).catch(e => ctx.info?.(e.message));
+    }); exportBtn.dataset.size = "sm";
+    head.append(el("h2", "Via Templates", "ui-dialog-title"), el("span", doc.name || "Board", "vs-sub"), headSpacer, newBtn, importBtn, exportBtn, el("span", P.keys.length + "-layer · " + u.fmt(P.total), "ui-badge"));
+    // Rules-style left tree column (resizable with .ui-splitter, no dividers around defaults).
+    const left = el("div", null, "vs-nav"), findWrap = el("div", null, "vs-tree-find"), tree = el("div", null, "ui-list vs-tree", {role:"tree", "aria-label":"Via templates"});
+    const search = el("input", null, "ui-field", {type:"search", placeholder:"Filter templates…", "aria-label":"Filter via templates"});
+    const countNode = el("span", "", "ui-search-count");
+    const searchWrap = globalThis.AtriumUI?.searchField ? globalThis.AtriumUI.searchField(search, {cls:"vs-search", type:true, accessory:countNode}) : search;
+    const setSearchCount = text => {
+      if (searchWrap.setCount) searchWrap.setCount(text);
+      else {
+        countNode.textContent = text == null ? "" : String(text);
+        searchWrap.style?.setProperty?.("--ui-search-count-w", countNode.textContent.length + "ch");
+      }
+    };
+    search.oninput = () => {query = search.value.trim().toLowerCase(); paintList();};
+    findWrap.append(searchWrap);
+    left.append(findWrap, tree);
+    const splitter = el("div", null, "ui-splitter vs-splitter", {role:"separator", "aria-orientation":"vertical", "aria-label":"Resize templates list", tabindex:"0"});
+    const right = el("div", null, "vs-detail");
+    const body = el("div", null, "vs-lib-body ui-dialog-body"); body.append(left, splitter, right);
+    let navW = 244;
+    const clampW = w => Math.round(Math.max(180, Math.min(380, w)));
+    const applyW = w => {navW = clampW(w); body.style.setProperty("--vs-nav-w", navW + "px"); splitter.setAttribute("aria-valuenow", String(navW));};
+    splitter.setAttribute("aria-valuemin", "180"); splitter.setAttribute("aria-valuemax", "380"); applyW(navW);
+    splitter.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      e.preventDefault(); splitter.classList.add("is-dragging");
+      const startX = e.clientX, startW = left.getBoundingClientRect().width || navW;
+      globalThis.AtriumPointerDrag?.follow(splitter, e, {move: ev => applyW(startW + (ev.clientX - startX)), end: () => splitter.classList.remove("is-dragging")});
+    });
+    splitter.addEventListener("dblclick", () => applyW(244));
+    splitter.addEventListener("keydown", e => {
+      if (e.key === "ArrowLeft") {e.preventDefault(); applyW(navW - 16);}
+      else if (e.key === "ArrowRight") {e.preventDefault(); applyW(navW + 16);}
+    });
+    function uniqueName(base) {const names = new Set(all().map(t => t.name.toLowerCase())); let n = base, i = 2; while (names.has(n.toLowerCase())) n = base + " " + i++; return n;}
+    function touch() {dirty = true; paintList(); paintDetail();}
+    function shortMeta(t) {
+      if (t.ipc4761 && t.ipc4761 !== "none") return "IPC " + ipcCode(t);
+      return round(t.diameter) + "/" + round(t.drill);
+    }
+    const sel = (ctx.selection?.() || []).map(id => doc.items.find(i => i.id === id)).filter(i => i?.kind === "via");
+    let applyBtn = null;
+    const syncApply = () => {
+      if (applyBtn) applyBtn.disabled = !sel.length || current === "__defaults__" || !all().some(x => x.id === current);
+    };
+    const treeRows = () => [...tree.querySelectorAll(".ui-tree-row")];
+    const focusNode = id => {
+      const rows = treeRows(), target = rows.find(r => r.dataset.nodeId === id) || rows[0];
+      if (!target) return;
+      for (const r of rows) r.tabIndex = r === target ? 0 : -1;
+      target.focus();
+    };
+    function paintList() {
+      const prevFocusId = tree.contains(document.activeElement) ? document.activeElement.closest?.(".ui-tree-row")?.dataset.nodeId : null;
+      tree.replaceChildren();
+      const allItems = all();
+      const items = allItems.filter(t => !query || t.name.toLowerCase().includes(query) || describe(t, u.fmt).toLowerCase().includes(query));
+      setSearchCount(query ? items.length + " of " + allItems.length : "");
+      if (query && !items.length) {
+        const empty = el("div", null, "ui-empty", {"data-centred":""});
+        empty.append(el("p", "No matching templates", "ui-empty-title"), el("p", "Try a different name, drill size, or type."));
+        const acts = el("div", null, "ui-empty-actions");
+        const clr = button("Clear filter", () => {search.value = ""; query = ""; paintList(); search.focus();});
+        clr.dataset.size = "sm";
+        acts.append(clr); empty.append(acts);
+        tree.append(empty);
+        return;
+      }
+      const makeRow = ({nodeId, parentId, depth = 0, title, meta, count, expanded, selected, cls = "", onSelect}) => {
+        const r = el("div", null, "ui-row ui-tree-row" + (cls ? " " + cls : ""), {role:"treeitem", tabindex:"-1"});
+        r.dataset.nodeId = nodeId;
+        if (parentId) r.dataset.parent = parentId;
+        r.style.setProperty("--ui-depth", String(depth));
+        if (expanded != null) r.setAttribute("aria-expanded", String(!!expanded));
+        if (selected != null) r.setAttribute("aria-selected", String(!!selected));
+        r.append(el("span", null, "ui-disclosure", {"aria-hidden":"true"}));
+        const textWrap = el("span", null, "ui-row-text");
+        textWrap.append(el("span", title, "ui-row-title"));
+        r.append(textWrap);
+        if (count != null) {
+          const mw = el("span", null, "ui-row-meta");
+          mw.append(el("span", String(count), "ui-count"));
+          r.append(mw);
+        } else if (meta != null) r.append(el("span", meta, "ui-row-meta"));
+        r.onclick = onSelect;
+        return r;
+      };
+      const groups = [
+        ["board", "Board Templates", items.filter(t => t.source === "board")],
+        ["project", "Project Templates", items.filter(t => t.source === "project")],
+        ["builtin", "Standard Library", items.filter(t => t.source === "builtin")]
+      ];
+      for (const [gid, title, list] of groups) {
+        if (!list.length && gid !== "board") continue;
+        const isClosed = collapsed.has(gid) && !query;
+        const hdr = makeRow({nodeId:"cat:" + gid, depth:0, title, count:list.length, expanded:!isClosed, cls:"vs-tree-cat",
+          onSelect:() => {if (collapsed.has(gid)) collapsed.delete(gid); else collapsed.add(gid); paintList();}});
+        tree.append(hdr);
+        if (isClosed) continue;
+        for (const t of list) {
+          const row = makeRow({nodeId:"tpl:" + t.id, parentId:"cat:" + gid, depth:1, title:t.name, meta:shortMeta(t), selected:t.id === current, cls:"vs-template",
+            onSelect:() => {current = t.id; paintList(); paintDetail();}});
+          row.dataset.pick = t.id;
+          tree.append(row);
+        }
+      }
+      // Board Defaults group (clean tree node, no horizontal dividers).
+      const defHdr = makeRow({nodeId:"defaults", depth:0, title:"Board Defaults", selected:current === "__defaults__", cls:"vs-tree-cat vs-def-cat",
+        onSelect:() => {current = "__defaults__"; paintList(); paintDetail();}});
+      defHdr.dataset.pick = "__defaults__";
+      tree.append(defHdr);
+      const nameOf = id => allItems.find(t => t.id === id)?.name || "Rules";
+      for (const [key, lbl, id] of [["via", "Via tool", lib.defaults.via], ["diffPair", "Diff pairs", lib.defaults.diffPair]]) {
+        const sub = makeRow({nodeId:"def:" + key, parentId:"defaults", depth:1, title:lbl, meta:nameOf(id), cls:"vs-def-sub",
+          onSelect:() => {current = "__defaults__"; paintList(); paintDetail();}});
+        sub.dataset.pick = "__defaults__";
+        tree.append(sub);
+      }
+      const rows = treeRows(), active = rows.find(r => r.dataset.nodeId === prevFocusId) || rows.find(r => r.getAttribute("aria-selected") === "true") || rows[0];
+      if (active) active.tabIndex = 0;
+      if (prevFocusId) focusNode(active?.dataset.nodeId);
+    }
+    tree.onkeydown = e => {
+      const rows = treeRows(), row = document.activeElement?.closest?.(".ui-tree-row"), i = rows.indexOf(row);
+      if (i < 0) return;
+      const moveTo = target => {
+        if (!target) return;
+        e.preventDefault();
+        if (target.dataset.pick && target.dataset.pick !== current) {current = target.dataset.pick; paintList(); paintDetail();}
+        focusNode(target.dataset.nodeId);
+      };
+      if (e.key === "ArrowDown") moveTo(rows[Math.min(rows.length - 1, i + 1)]);
+      else if (e.key === "ArrowUp") moveTo(rows[Math.max(0, i - 1)]);
+      else if (e.key === "Home") moveTo(rows[0]);
+      else if (e.key === "End") moveTo(rows.at(-1));
+      else if (e.key === "ArrowRight" && row.hasAttribute("aria-expanded")) {
+        e.preventDefault();
+        if (row.getAttribute("aria-expanded") === "false") {const gid = row.dataset.nodeId.slice(4); collapsed.delete(gid); paintList(); focusNode(row.dataset.nodeId);}
+        else if (rows[i + 1]?.dataset.parent === row.dataset.nodeId) moveTo(rows[i + 1]);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (row.getAttribute("aria-expanded") === "true") {const gid = row.dataset.nodeId.slice(4); collapsed.add(gid); paintList(); focusNode(row.dataset.nodeId);}
+        else if (row.dataset.parent) focusNode(row.dataset.parent);
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        const nid = row.dataset.nodeId;
+        row.click();
+        focusNode(nid);
+      }
+    };
+    function duplicateCurrent() {
+      const t = all().find(x => x.id === current); if (!t) return;
+      const {builtin, ...rest} = t;
+      const c = cleanTemplate({...rest, id:undefined, name:uniqueName(t.name + " copy")});
+      lib.list.push(c); current = c.id; touch();
+    }
+    function deleteCurrent() {
+      const before = lib.list.length;
+      lib.list = lib.list.filter(x => x.id !== current);
+      if (before === lib.list.length) {ctx.info?.("Standard templates cannot be deleted; duplicate them to edit."); return;}
+      for (const k of ["via", "diffPair"]) if (lib.defaults[k] === current) lib.defaults[k] = null;
+      for (const [c, id] of Object.entries(lib.defaults.netClasses)) if (id === current) delete lib.defaults.netClasses[c];
+      current = lib.list[0]?.id || BUILTIN[0].id; touch();
+    }
+    function paintDefaultsPane() {
+      const wrap = el("div", null, "vs-defaults-pane");
+      const sec = el("section", null, "ui-section vs-sec"), h = el("div", null, "ui-section-head"), rows = el("div", null, "vs-sec-rows");
+      h.append(el("h3", "Board Defaults", "ui-section-title"));
+      const opts = [["", "— None (rules / stock size) —"], ...all().map(t => [t.id, t.name])];
+      const addRow = (label, value, set) => {
+        const r = el("div", null, "ui-prop-row vs-prop-row"), s = selectOf(opts, value || "", label);
+        s.onchange = () => {set(s.value || null); dirty = true; paintList();};
+        r.append(el("span", label), s); rows.append(r);
+      };
+      addRow("Via tool", lib.defaults.via, v => {lib.defaults.via = v;});
+      addRow("Differential pairs", lib.defaults.diffPair, v => {lib.defaults.diffPair = v;});
+      let classes = [];
+      try {classes = Object.keys(globalThis.AtriumRules?.netClasses(doc, {project:ctx.project}) || {});} catch {classes = [];}
+      for (const c of classes) addRow("Net class " + c, lib.defaults.netClasses[c], v => {if (v) lib.defaults.netClasses[c] = v; else delete lib.defaults.netClasses[c];});
+      sec.append(h, rows);
+      wrap.append(sec);
+      if (!classes.length) wrap.append(el("p", "Net classes defined in Design › Rules get their own default here.", "vs-note"));
+      right.append(wrap);
+    }
+    function paintDetail() {
+      right.replaceChildren();
+      syncApply();
+      if (current === "__defaults__") {paintDefaultsPane(); return;}
+      const t = all().find(x => x.id === current);
+      if (!t) return;
+      const editable = t.source === "board";
+      const header = el("div", null, "vs-title-row");
+      if (editable) {
+        const name = el("input", null, "ui-field vs-name", {type:"text", "aria-label":"Template name"}); name.value = t.name;
+        name.onchange = () => {const v = name.value.trim(); if (!v) {name.value = t.name; return;} const tt = lib.list.find(x => x.id === t.id); tt.name = v; dirty = true; paintList();};
+        const dup = button("Duplicate", duplicateCurrent); dup.dataset.size = "sm";
+        const del = button("Delete", deleteCurrent); del.dataset.size = "sm"; del.dataset.variant = "danger";
+        header.append(name, dup, del);
+      } else {
+        const dup = button("Duplicate to edit", duplicateCurrent); dup.dataset.size = "sm";
+        header.append(el("h3", t.name), el("span", t.source === "builtin" ? "Standard · Read-only" : "Project · Read-only", "ui-badge"), el("span", null, "vs-spacer"), dup);
+      }
+      const state = {kind:"via", x:0, y:0, layer:"Multi", ...JSON.parse(JSON.stringify(t))};
+      const ed = stackEditor(state, ctx, () => {
+        if (!editable) return;
+        try {const i = lib.list.findIndex(x => x.id === t.id); const raw = {id:t.id, name:lib.list[i].name}; for (const k of FIELDS) if (state[k] !== undefined) raw[k] = copy(state[k]); lib.list[i] = cleanTemplate(raw); dirty = true; paintList();}
+        catch (e) {ctx.info?.(e.message);}
+      }, {header, readOnly:!editable});
+      if (!editable) ed.node.classList.add("vs-readonly");
+      right.append(ed.node);
+    }
+    function commit() {
+      if (!dirty) return;
+      const next = cleanLibrary(lib);
+      ctx.edit(() => {doc.viaTemplates = next;});
+      dirty = false;
+    }
+    applyBtn = button("Apply to " + sel.length + " selected via" + (sel.length === 1 ? "" : "s"), () => {
+      try {const tt = all().find(x => x.id === current); if (!tt) return; commit(); ctx.edit(() => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
+      catch (e) {ctx.info?.(e.message);}
+    });
+    syncApply();
     const actions = el("div", null, "work-actions ui-dialog-actions");
     const save = button("Save", () => {try {commit(); ctx.info?.("Via templates saved"); d.close();} catch (e) {ctx.info?.(e.message);}});
     save.dataset.variant = "primary";
-    actions.append(button("Close", async () => {if (dirty && globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Discard template changes?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) return; d.close();}), save);
+    actions.append(applyBtn, el("span", null, "vs-spacer"), button("Close", async () => {if (dirty && globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Discard template changes?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) return; d.close();}), save);
     d.append(head, body, actions);
     d.addEventListener("close", () => d.remove(), {once:true});
     document.body.append(d);
-    paintList(); paintDetail(); paintDefaults(); globalThis.AtriumShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal();
+    paintList(); paintDetail(); globalThis.AtriumShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal();
     return d;
   }
   // File helpers: the host's exportFile / pickFile when the editor passes them.

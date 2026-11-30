@@ -377,7 +377,8 @@ globalThis.Atrium = (() => {
     let v = views.get(key);
     if (!v) {
       const inGate = x => !(x.part > 0) || x.part === part;
-      v = {...g, pins:(g.pins || []).filter(inGate), shapes:(g.shapes || []).filter(s => inGate(s) && (s.alt == null || !!s.alt === alt))};
+      const inView = x => x.alt == null || !!x.alt === alt;
+      v = {...g, pins:(g.pins || []).filter(p => inGate(p) && inView(p)), shapes:(g.shapes || []).filter(s => inGate(s) && inView(s))};
       views.set(key, v);
     }
     return v;
@@ -388,6 +389,29 @@ globalThis.Atrium = (() => {
     if (!(def?.symbol?.parts > 1 || Number.isInteger(sourceUnit) && sourceUnit > 0) || !item?.ref || String(item.ref).includes("?")) return item;
     const u = item.unit || item.part || sourceUnit || 1;
     return {...item, ref: item.ref + (u <= 26 ? String.fromCharCode(64 + u) : "#" + u)};
+  }
+  function padsForPin(def, pinNum) {
+    const k = String(pinNum ?? "");
+    if (!k) return [];
+    const map = def?.pinMap;
+    if (!map || typeof map !== "object" || !Object.hasOwn(map, k)) return [k];
+    const mapped = map[k];
+    if (Array.isArray(mapped)) return mapped.map(x => String(x ?? "")).filter(Boolean);
+    return mapped != null && mapped !== "" ? [String(mapped)] : [];
+  }
+  function pinForPad(def, padNum) {
+    const p = String(padNum ?? "");
+    if (!p) return null;
+    const map = def?.pinMap;
+    if (map && typeof map === "object") {
+      for (const pin of Object.keys(map)) {
+        if (padsForPin(def, pin).includes(p)) return pin;
+      }
+      if (Object.hasOwn(map, p)) return null;
+    }
+    const pins = def?.symbol?.pins;
+    if (Array.isArray(pins) && !pins.some(q => String(q?.number ?? "") === p)) return null;
+    return p;
   }
   // Library text ".Designator" and ".Comment" shows the placed part's designator and value.
   function special(s, item) {
@@ -1297,7 +1321,7 @@ globalThis.Atrium = (() => {
       if(obj(v.padStack))for(const land of Object.values(v.padStack))cornerRatio(land?.roundrectRadiusRatio);
       if(v.tent!=null&&(!obj(v.tent)||[v.tent.top,v.tent.bottom].some(x=>x!=null&&typeof x!=="boolean")))invalid();
     }
-    function shape(s){if(!obj(s))invalid();if(s.schPaint!=null)schPaint(s.schPaint);if(s.width!=null&&(!xy(s.width)||s.width<0))invalid();if(s.kind==="path"){points(s.points);if(!s.points.length)invalid();}
+    function shape(s){if(!obj(s))invalid();if(s.schPaint!=null)schPaint(s.schPaint);if(s.width!=null&&(!xy(s.width)||s.width<0))invalid();if(s.alt!=null&&typeof s.alt!=="boolean")invalid();if(s.kind==="path"){points(s.points);if(!s.points.length)invalid();}
       else if(s.kind==="circle"){pos(s);if(!xy(s.r)||s.r<=0)invalid();}
       else if(s.kind==="text"){pos(s);if(!str(s.text))invalid();}else invalid();}
     if(scoped){
@@ -1306,11 +1330,13 @@ globalThis.Atrium = (() => {
       if(needed.size)for(const d of p.library){if(needed.delete(d.id))defs.set(d.id,d);if(!needed.size)break;}
     }
     for(const d of scoped?[]:p.library){identity(d);defs.set(d.id,d);if(!str(d.name)||(!d.symbol&&!d.footprint))invalid();if(d.mirrorOf!=null&&!str(d.mirrorOf))invalid();
+      if(d.pinMap!=null){if(!obj(d.pinMap)||Array.isArray(d.pinMap))invalid();for(const [k,v] of Object.entries(d.pinMap)){if(!str(k)||!Array.isArray(v)||v.some(x=>!str(x)))invalid();}}
+      if(d.models!=null&&(!Array.isArray(d.models)||d.models.some(m=>!obj(m))))invalid();
       for(const g of [d.symbol,d.footprint].filter(Boolean)){
         if(!Array.isArray(g.shapes))invalid();g.shapes.forEach(shape);
       }
       if(d.schDrawing!=null){if(!obj(d.schDrawing))invalid();pinAnnotations(d.schDrawing.pins);if(d.schDrawing.pinFont!=null)schPaint(d.schDrawing.pinFont);}
-      if(d.symbol){if(!Array.isArray(d.symbol.pins))invalid();d.symbol.pins.forEach(v=>{pos(v);if(!str(v.number))invalid();});}
+      if(d.symbol){if(d.symbol.alternate!=null&&typeof d.symbol.alternate!=="boolean")invalid();if(!Array.isArray(d.symbol.pins))invalid();d.symbol.pins.forEach(v=>{pos(v);if(!str(v.number))invalid();if(v.alt!=null&&typeof v.alt!=="boolean")invalid();});}
       if(d.footprint){
         yield* bodyGeometry(d.footprint);
         for(const s of d.footprint.shapes){
@@ -1368,6 +1394,7 @@ globalThis.Atrium = (() => {
       if(d.sourceArcVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceArcVersion);}
       if(d.sourceLockVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceLockVersion);}
       if(d.sourceUnionVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceUnionVersion);}
+      if(d.sourceMeanderVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceMeanderVersion);}
       if(d.kind==="pcb")yield* bodyGeometry(d);
       else if(d.bodyModelVersion!=null||d.bodyModels!=null||d.bodies3d!=null)invalid();
       }
@@ -1423,5 +1450,5 @@ globalThis.Atrium = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,special,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireTaps,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,padsForPin,pinForPad,special,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireTaps,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
 })();

@@ -135,19 +135,51 @@ COMMANDS = {
     "duplicate": cmd("Duplicate objects (Paste Array): count copies offset by dx, dy mm each, with new designators.", "edit", ("edit-selection",),
                      dict(SEL, dx=MM(-1000), dy=MM(-1000), count={"type": "integer", "minimum": 1, "maximum": 100})),
     # objects
-    "add_items": cmd("Add primitives (pads, fills, regions, lines, arcs, keepouts, dimensions, vias, text, schematic graphics, ...) in the "
-                     "model's item format. The model validator refuses malformed items.", "edit", (),
+    "add_items": cmd("Add primitives in the model's item format (lengths in mm). Shapes by kind: "
+                     "track {kind:'track', points:[[x,y],...] or arc:{kind:'arc',c:[cx,cy],r,start,end,ccw}, layer, width, net?}; "
+                     "via {kind:'via', x, y, diameter, drill, net?, fromLayer?, toLayer?, maskExpansion?, shape?, ipcSides?}; "
+                     "pad {kind:'pad', x, y, w, h, shape?, drill?, plated?, holeOnly?, slotLength?, slotAngle?, layer?, net?, number?, maskExpansion?, pasteExpansion?}; "
+                     "label {kind:'label', x, y, text, layer?, size?, width?, angle?, justify?, mirrored?} (size=height, width=stroke); "
+                     "graphic {kind:'graphic', points:[[x,y],...] or arc:{kind:'arc',...}, layer?, width?, fill?, closed?, keepout?, keepoutRestrictions?}; "
+                     "polygon {kind:'polygon', points:[[x,y],...], layer, net?, name?, priority?, connectStyle?, viaConnectStyle?, pourOverSameNet?, clearance?, fillMode? ('solid'|'hatched'|'outline'), keepout?, keepoutRestrictions?}; "
+                     "part {kind:'part', def, x, y, ref, value, angle?, layer?, pinNets?, link?, refAt?, valueAt?, boardLabels?, model3d?}; "
+                     "wire {kind:'wire', points:[[x,y],...]}; junction {kind:'junction', x, y}; "
+                     "netlabel {kind:'netlabel', x, y, text, angle?, size?}; power {kind:'power', x, y, text, style?, direction?}; "
+                     "port {kind:'port', x, y, text, io?, angle?}. Canonical layers: Top, Bottom, Inner 1, Silk, Bottom silk, Keepout, Multi.",
+                     "edit", (),
                      dict(document_id=DOC, items={"type": "array", "minItems": 1, "maxItems": 500, "items": {
                          "type": "object", "required": ["kind"], "maxProperties": 64, "properties": {"kind": {"enum": sorted(set(ITEM_KINDS))}, "id": S()}}}),
                      ["items"]),
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
                               dict(document_id=DOC, id=S()), ["id"]),
+    "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt). Refuses locked parts unless include_locked is true.",
+                           "edit", ("pcb-edit",),
+                           dict(document_id=DOC, include_locked=LOCKED, changes={
+                               "type": "array", "minItems": 1, "maxItems": 500,
+                               "items": {
+                                   "type": "object", "additionalProperties": False, "minProperties": 2,
+                                   "properties": {
+                                       "component_id": S(), "designator": S(64),
+                                       "ref": S(64, minLength=1), "value": S(512),
+                                       "x": MM(-10000, 10000), "y": MM(-10000, 10000),
+                                       "angle": {"type": "number", "minimum": -360, "maximum": 360},
+                                       "mirror": BOOL, "layer": {"enum": ["Top", "Bottom"]},
+                                       "link": S(256), "dnp": BOOL,
+                                       "parameters": {"type": ["object", "null"], "maxProperties": 200,
+                                                      "additionalProperties": {"type": ["string", "null"], "maxLength": 1000}},
+                                       "refAt": {"type": ["array", "null"], "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2},
+                                       "valueAt": {"type": ["array", "null"], "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2},
+                                   },
+                               },
+                           }), ["changes"]),
     # document settings
     "set_grid": cmd("Set a document's snap grid (mm).", "edit", (), dict(document_id=DOC, grid={"type": "number", "minimum": 0.001, "maximum": 100}), ["grid"]),
     "set_units": cmd("Set the project's display units.", "edit", (), dict(units={"enum": ["mm", "mil"]}), ["units"]),
     "set_hop_overs": cmd("Turn hop-over wire crossings on or off for a schematic.", "edit", (), dict(document_id=DOC, on=BOOL), ["on"]),
     "add_document": cmd("Add a schematic sheet or PCB layout.", "edit", (), dict(kind={"enum": ["schematic", "pcb"]}, name=S(200, minLength=1)), ["kind", "name"]),
     "rename_document": cmd("Rename a document.", "edit", (), dict(document_id=DOC, name=S(200, minLength=1)), ["document_id", "name"]),
+    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", (), dict(document_id=DOC), ["document_id"]),
+    "rename_project": cmd("Rename the project.", "edit", (), dict(name=S(200, minLength=1)), ["name"]),
     "list_variants": cmd("List assembly variants and the active one.", "read", (), {}),
     "set_variant": cmd("Switch the active assembly variant (null: the base design).", "edit", (),
                        dict(variant={"type": ["string", "null"], "maxLength": 300}), ["variant"], allows_locked_revision=True),
@@ -298,6 +330,8 @@ COVERAGE = {
     "reveal-project": I("shows the project file in the desktop file manager, which only the desktop host has."),
     "add-existing": I("adds files through the editor's file panel; headless, import_design converts a design file."),
     "import-dxf": (T, "set_board_outline"), "export-dxf": (C, "export_dxf"), "import-altium": (T, "import_design"),
+    "import-rules": I("picks an external Altium .RUL file in the editor; headless rule changes use propose_rule_change."),
+    "import-stackup": I("picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose."),
     "import-report": (T, "import_design"),
     "panelize": (T, "panelize"),
     # drawings (draftsman): created and edited with edit_drawing, exported with export_drawing (and export_pdf)
@@ -481,7 +515,10 @@ COVERAGE.update({"clipboard-panel": I(VIEW + " The clipboard history is per-user
                  "clipboard-picker": I("pastes an earlier copy from the per-user clipboard history; covered by duplicate and add_items.")})
 COVERAGE.update({"comments-panel": (T, "list_comments"), "comment-add": (T, "add_comment"), "comment-add-area": (T, "add_comment"),
                  "comments-show": I(VIEW + " Comment pins are an editor overlay; list_comments returns their locations."),
-                 "review-changes": (T, "diff_designs"), "diff-compare": (T, "diff_designs"), "diff-compare-with": (T, "diff_designs"), "compare-pick": (T, "diff_designs"), "compare-branches": (T, "diff_designs"), "changes-since-opened": (T, "diff_designs"), "comment-mode": (T, "add_comment")})
+                 "review-changes": (T, "diff_designs"), "diff-compare": (T, "diff_designs"), "diff-compare-with": (T, "diff_designs"), "compare-pick": (T, "diff_designs"), "compare-branches": (T, "diff_designs"), "changes-since-opened": (T, "diff_designs"), "comment-mode": (T, "add_comment"),
+                 "gerber-viewer": I(VIEW + " Displays Gerber/Excellon CAM layers interactively; fabrication packages are generated by generate_fabrication and checked via AtriumGerberParser."),
+                 "gerber-overlay": I(VIEW + " Live Gerber-over-PCB overlay is editor viewport state; generate_fabrication produces the matching CAM outputs."),
+                 "gerber-diff": I(VIEW + " Visual Gerber/Excellon diff runs in the interactive viewer; headless comparisons use diff_designs and AtriumGerberParser.compareLayer.")})
 # Netlists and Interactive Multi-Routing (app/schematic/netlist.js, app/pcb/multi-route.js; mcp/authoring.py).
 # Symbol Wizard (app/library/symbol-wizard.js): a symbol from a datasheet pin table.
 COVERAGE.update({"symbol-wizard": (T, "create_symbol_from_table")})
@@ -589,11 +626,14 @@ def coverage(action):
     return {"status": hit[0], "target": hit[1]}
 
 
+PURE_READ_COMMANDS = sorted(n for n, s in COMMANDS.items() if s["kind"] == "read" and n != "export_dxf")
+
+
 # ---------------------------------------------------------------- MCP tools
 def tools(edit):
     """(name, description, props, required, kind) rows for automation.build_tools."""
-    mode = dict(edit["mode"], enum=["plan"] + edit["mode"]["enum"],
-                description="plan reports the change without writing anything. " + edit["mode"]["description"])
+    mode = dict(edit["mode"], enum=["read", "plan"] + edit["mode"]["enum"],
+                description="read runs read-only commands; plan reports the change without writing anything. " + edit["mode"]["description"])
     names = sorted(COMMANDS) + sorted(ALIASES)
     return [
         ("run_command", "Run one editor command headlessly, as the menu or key action would (see list_commands for each command's argument schema). "
@@ -659,8 +699,8 @@ def run_command(automation, a):
         raise ValueError("Set mode and source_sha256 on run_command, not in args.")
     validate(schema(name, automation), args, "args")
     mode = a.get("mode")
-    if mode == "read":
-        raise ValueError("Read mode is available only to Butter read commands.")
+    if mode == "read" and name not in PURE_READ_COMMANDS:
+        raise ValueError("Read mode is available only to read-only commands.")
     if name in ALIASES:
         tool = ALIASES[name]
         props = automation.tools[tool][1]

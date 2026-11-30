@@ -15,13 +15,11 @@ globalThis.AtriumRichText = (() => {
     return item;
   }
   async function edit(item,host=globalThis.AtriumNavHost) {
-    if(globalThis.AtriumLabs?.notebookEnabled()===false)return false;
     const editor=globalThis.AtriumRichTextEditor || await globalThis.AtriumLazy?.need("AtriumRichTextEditor");
     if(host?.doc?.()?.items.includes(item)) return editor?.open(host,item);
     return false;
   }
   function toggle(host,item,index) {
-    if(globalThis.AtriumLabs?.notebookEnabled()===false)return false;
     const block=item.richText.blocks[index];if(block?.style!=="check") return false;
     host.edit(()=>{block.checked=!block.checked;item.text=N.bodyText(item.richText,null,null,{},true).text;},"Toggle checklist item",[item]);
     return true;
@@ -39,7 +37,7 @@ globalThis.AtriumRichText = (() => {
     const host=globalThis.AtriumNavHost;
     if(e.target!==host?.canvas?.() || e.button!==0 && e.type!=="contextmenu" || host.tool?.() && host.tool()!=="select")return;
     const r=e.target.getBoundingClientRect(),pt=host.view().screenToWorld([e.clientX-r.left,e.clientY-r.top]),item=host.hitAt(pt);
-    if(!item?.richText || globalThis.AtriumLabs?.notebookEnabled()===false)return;
+    if(!item?.richText)return;
     const target=hit(host.project(),host.doc(),item,pt);
     if(target?.check!=null && e.type==="click") toggle(host,item,target.check);
     else if((e.ctrlKey || e.metaKey) && target?.field) Fields.follow(host,target.field);
@@ -48,7 +46,7 @@ globalThis.AtriumRichText = (() => {
   }
   function tap(detail) {
     const h=globalThis.AtriumNavHost,i=detail?.item;
-    if(globalThis.AtriumLabs?.notebookEnabled()===false || !i?.richText || detail.canvas!==h?.canvas?.() || detail.docId!==h.currentId() || detail.tool!=="select") return false;
+    if(!i?.richText || detail.canvas!==h?.canvas?.() || detail.docId!==h.currentId() || detail.tool!=="select") return false;
     const t=hit(h.project(),h.doc(),i,detail.world || detail.point);
     if(t?.check!=null)return toggle(h,i,t.check);
     if(t?.field) return Fields.follow(h,t.field);

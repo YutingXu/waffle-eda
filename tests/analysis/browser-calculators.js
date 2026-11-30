@@ -221,7 +221,7 @@ module.exports = async function calculators(browser) {
     // A reviewed result may be activated after a target changes but before the next animation frame.
     async function freshTrack() {
       await page.evaluate(()=>{const h=AtriumNavHost; h.setHighlight(""); h.select(["clock"]);});
-      await page.waitForFunction(()=>document.querySelector(".calc-proposal:not([hidden]) span")?.textContent.startsWith("Track width"));
+      await page.waitForFunction(()=>document.querySelector(".calc-proposal:not([hidden]) .ui-notice-text")?.textContent.startsWith("Track width"));
     }
     await freshTrack();
     const staleMeasures = await page.evaluate(()=>{

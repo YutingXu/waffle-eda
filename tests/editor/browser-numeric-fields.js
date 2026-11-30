@@ -42,12 +42,388 @@ async function heldBeforeNumericFields(browser) {
   await page.close();
   console.log("PASS a held Properties rebuild waits for numeric-fields.js and the length committing on blur");
 }
+// A press that leaves a number field while its value is still evaluating (here every calculation answers
+// 150 ms late) waits for that value, which lands through the Tab path on the object, document and selection
+// it was typed for. Then the press acts: it selects, drags or opens what it pressed, as its own Undo step.
+const undoVerify=process.env.ATRIUM_UNDO_VERIFY ?? "throw";
+const noMissedHints=async page=>{if(undoVerify)assert.equal(await page.evaluate(()=>globalThis.AtriumUndoStore?.stats?.().missed ?? 0),0,"undo hints missed a change");};
+const slowCalculations=(page,ms=150)=>page.evaluate(async ms=>{
+  const real=globalThis.AtriumCalculations || await AtriumLazy.need("AtriumCalculations");
+  globalThis.AtriumCalculations=Object.freeze({...real,fieldExpression:async(...args)=>{await new Promise(r=>setTimeout(r,ms));return real.fieldExpression(...args);}});
+},ms);
+async function leavingPage(browser,{holdNumericFields=false}={}) {
+  const page=await browser.newPage({viewport:{width:1280,height:850},reducedMotion:"reduce"});
+  page.setDefaultTimeout(8000);
+  const pageErrors=[];page.on("pageerror",e=>pageErrors.push(e.message));
+  await page.addInitScript(v=>{if(v)globalThis.ATRIUM_UNDO_VERIFY=v==="true" ? true : v;},undoVerify);
+  if(holdNumericFields)await page.addInitScript(()=>{
+    const append=Element.prototype.append;
+    Element.prototype.append=function(...nodes){
+      if(!window.releaseNumericFields && nodes.some(n=>n instanceof HTMLScriptElement && /\/numeric-fields\.js(\?|$)/.test(n.src))){
+        window.releaseNumericFields=()=>append.apply(this,nodes);return;}
+      return append.apply(this,nodes);
+    };
+  });
+  await page.goto(appURL);
+  await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+  await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc());
+  return {page,pageErrors};
+}
+// Screen point of a world point on the open document's canvas, once the camera has stopped moving.
+const screenAt=(page,at)=>page.evaluate(async at=>{
+  const h=AtriumNavHost,point=()=>{const b=h.canvas().getBoundingClientRect(),[x,y]=h.view().worldToScreen(at);return [x+b.left,y+b.top];};
+  for(let last=null,i=0;i<60;i++){const p=point();if(last && p[0]===last[0] && p[1]===last[1])return p;last=p;await new Promise(r=>requestAnimationFrame(()=>r()));}
+  return point();
+},at);
+async function leftByPress(browser) {
+  let {page,pageErrors}=await leavingPage(browser);
+  await page.evaluate(async()=>{
+    const h=AtriumNavHost;await h.replaceProject(Atrium.project("Leaving fields",[]),{force:true,dirty:false});
+    h.selectDocument(h.project().documents.find(d=>d.kind==="pcb").id);
+    h.edit(()=>h.doc().items.push({kind:"pad",id:"a",x:5,y:5,w:2,h:2,shape:"round",layer:"Top"},
+      {kind:"pad",id:"b",x:15,y:5,w:2,h:2,shape:"round",layer:"Top"},
+      {kind:"track",id:"t1",layer:"Top",net:"A",width:.3,points:[[4,12],[8,12]]},
+      {kind:"track",id:"t2",layer:"Top",net:"A",width:.3,points:[[4,14],[8,14]]}),"Place pads");
+    await AtriumLazy.need(["AtriumNumericFields","AtriumUndoStore","AtriumStackup","AtriumViaStack","AtriumPolygonPour","AtriumRooms","AtriumRules","AtriumPCBDraw","AtriumPCBTextRich","AtriumPCBNetLabels"]);
+    await new Promise(resolve=>setTimeout(resolve,100));
+  });
+  await slowCalculations(page);
+  const board=()=>page.evaluate(()=>{const h=AtriumNavHost,d=h.project().documents.find(d=>d.kind==="pcb"),it=id=>d.items.find(i=>i.id===id);
+    return {a:it("a").w,b:[it("b").x,it("b").y],tracks:[it("t1").width,it("t2").width],selection:h.selection().join(),open:h.doc().kind};});
+  const toBoard=()=>page.evaluate(()=>{const h=AtriumNavHost;h.selectDocument(h.project().documents.find(d=>d.kind==="pcb").id);});
+  const undo=()=>page.evaluate(()=>AtriumNavHost.act("undo")),redo=()=>page.evaluate(()=>AtriumNavHost.act("redo"));
+  const settled=()=>page.evaluate(async()=>{await AtriumLazy.finishNumericEdits();await new Promise(r=>setTimeout(r,100));});
+  const typeIn=async(ids,label,text)=>{
+    await toBoard();await page.evaluate(ids=>AtriumNavHost.select(ids),ids);
+    const field=page.getByRole("textbox",{name:label});await field.fill(text);return field;
+  };
+  const padWidth=/^X size/;
+  // A click on another object: the length lands on the first pad, then the second pad is selected.
+  await typeIn(["a"],padWidth,"3 mm");
+  await page.mouse.click(...await screenAt(page,(await board()).b));await settled();
+  assert.deepEqual(await board(),{a:3,b:[15,5],tracks:[.3,.3],selection:"b",open:"pcb"},"a length left by clicking another object on the canvas");
+  await undo();assert.equal((await board()).a,2,"one Undo reverts the length");
+  await redo();assert.equal((await board()).a,3);
+  // A drag started by that press moves the second pad once the length has landed, as its own Undo step.
+  await typeIn(["a"],padWidth,"4 mm");
+  let [x,y]=await screenAt(page,(await board()).b);
+  await page.mouse.move(x,y);await page.mouse.down();await page.waitForTimeout(400);
+  await page.mouse.move(x+60,y,{steps:6});await page.mouse.up();await settled();
+  let after=await board();
+  assert.equal(after.a,4,"a length left by a press that starts a drag");
+  assert.equal(after.selection,"b");assert.ok(after.b[0]>15,"the drag moved the pressed pad: "+JSON.stringify(after));
+  await undo();assert.deepEqual([(await board()).a,(await board()).b],[4,[15,5]],"Undo reverts the drag alone");
+  await undo();assert.equal((await board()).a,3,"the next Undo reverts the length");
+  await redo();await redo();assert.deepEqual(await board(),after);
+  // The same drag finished before the length has evaluated.
+  await typeIn(["a"],padWidth,"5 mm");
+  [x,y]=await screenAt(page,after.b);
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+60,{steps:3});await page.mouse.up();await settled();
+  const quick=await board();
+  assert.equal(quick.a,5,"a length left by a quick drag");assert.ok(quick.b[1]>5,"the quick drag moved the pressed pad: "+JSON.stringify(quick));
+  await undo();assert.deepEqual([(await board()).a,(await board()).b],[5,after.b]);
+  await undo();assert.equal((await board()).a,4);await redo();await redo();
+  // Tab, then a click before the length has evaluated.
+  await (await typeIn(["a"],padWidth,"6 mm")).press("Tab");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  assert.deepEqual([(await board()).a,(await board()).selection],[6,"b"],"a length left by Tab, then a click");
+  // Another document in the Projects tree.
+  await typeIn(["a"],padWidth,"7 mm");
+  const sheet=await page.evaluate(()=>AtriumNavHost.project().documents.find(d=>d.kind==="schematic").name);
+  await page.locator("#documents [role=treeitem]").filter({hasText:sheet}).first().click();await settled();
+  assert.deepEqual([(await board()).a,(await board()).open],[7,"schematic"],"a length left by choosing another document in the Projects tree");
+  await toBoard();await undo();assert.equal((await board()).a,6);await redo();
+  // A rejected value lets the press act, and keeps its text and error when returning to the field.
+  await typeIn(["a"],padWidth,"3 V");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  assert.deepEqual([(await board()).a,(await board()).selection],[7,"b"]);
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  const fieldA=page.getByRole("textbox",{name:padWidth});
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid"),await fieldA.evaluate(el=>document.activeElement!==el)],
+    ["3 V","true",true],"returning to pad a restores the rejected text and error without stealing focus");
+  await fieldA.focus();await fieldA.press("Escape");
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid")],["7",null],"Escape discards the rejected draft");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid")],["7",null],"after Escape, returning shows the saved value");
+  // An Undo or external edit clears a stale rejected draft when the underlying value changes.
+  await typeIn(["a"],padWidth,"3 V");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  await undo();assert.equal((await board()).a,6);
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid")],["6",null],"external change clears stale rejected draft");
+  await redo();assert.equal((await board()).a,7);
+  // Committing a valid value (even matching state.saved) clears a restored rejected draft.
+  await typeIn(["a"],padWidth,"3 V");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  assert.equal(await fieldA.inputValue(),"3 V");
+  await fieldA.focus();await fieldA.fill("7 mm");
+  await page.mouse.click(...await screenAt(page,quick.b));await settled();
+  await page.mouse.click(...await screenAt(page,[5,5]));await settled();
+  assert.deepEqual([await fieldA.inputValue(),await fieldA.getAttribute("aria-invalid")],["7",null],"valid commit clears rejected draft");
+  // A width below the design rules asks first. The press that left the field does not change the selection
+  // under the question, and the answer applies to the tracks it was typed for.
+  const rules=page.locator("dialog.pcb-edit-rules[open]");
+  for(const answer of ["Cancel","Apply anyway"]) {
+    await typeIn(["t1","t2"],/^Width$/,"0.01 mm");
+    await page.mouse.click(...await screenAt(page,quick.b));
+    await rules.waitFor({timeout:3000}).catch(async()=>assert.fail("a width below the rules left by a click skipped the rule question: "+JSON.stringify(await board())));
+    assert.deepEqual([(await board()).tracks,(await board()).selection],[[.3,.3],"t1,t2"],"the question comes first, over the tracks");
+    await rules.getByRole("button",{name:answer}).click();await settled();
+    assert.deepEqual([(await board()).tracks,(await board()).selection],[answer==="Cancel"?[.3,.3]:[.01,.01],"t1,t2"]);
+  }
+  await undo();assert.deepEqual((await board()).tracks,[.3,.3],"one Undo reverts the width");
+  // A key pressed while the press waits acts after it, on what the press selected: Delete removes the second pad.
+  await typeIn(["a"],padWidth,"8 mm");
+  await page.mouse.click(...await screenAt(page,quick.b));await page.keyboard.press("Delete");await settled();
+  assert.deepEqual(await page.evaluate(()=>{const d=AtriumNavHost.doc();return [d.items.find(i=>i.id==="a")?.w,d.items.some(i=>i.id==="b")];}),[8,false],
+    "Delete pressed during the wait deletes the pad the click selected");
+  await undo();assert.deepEqual([(await board()).a,(await board()).b],[8,quick.b]);
+  await undo();assert.equal((await board()).a,7);
+  // A wheel zoom during the wait waits too, so the press still selects what was under the pointer.
+  await typeIn(["a"],padWidth,"9 mm");
+  await page.mouse.click(...await screenAt(page,quick.b));await page.mouse.move(...await page.evaluate(()=>{const r=AtriumNavHost.canvas().getBoundingClientRect();return [r.left+r.width*.9,r.top+r.height*.9];}));await page.mouse.wheel(0,-400);await settled();
+  assert.deepEqual([(await board()).a,(await board()).selection],[9,"b"],"a wheel zoom during the wait moved the held press");
+  // The view moving while the press waits (an animated pan) does not move the press off the pad it pressed.
+  await typeIn(["a"],padWidth,"9.5 mm");
+  await page.mouse.click(...await screenAt(page,quick.b));
+  await page.evaluate(()=>{AtriumNavHost.view().pan(0,80);AtriumNavHost.redraw?.();});await settled();
+  assert.deepEqual([(await board()).a,(await board()).selection],[9.5,"b"],"a pan during the wait moved the held press");
+  await page.evaluate(()=>{AtriumNavHost.view().pan(0,-80);AtriumNavHost.redraw?.();});
+  // A right-button pan that waits behind a commit pans as far as the pointer moved.
+  await (await typeIn(["a"],padWidth,"9.7 mm")).press("Tab");
+  const before=await page.evaluate(()=>AtriumNavHost.view().worldToScreen([0,0]));
+  const [px,py]=await page.evaluate(()=>{const r=AtriumNavHost.canvas().getBoundingClientRect();return [r.left+r.width*.6,r.top+r.height*.8];});
+  await page.mouse.move(px,py);await page.mouse.down({button:"right"});
+  for(let i=1;i<=5;i++)await page.mouse.move(px+20*i,py);
+  await page.mouse.up({button:"right"});await settled();
+  const panned=await page.evaluate(b=>AtriumNavHost.view().worldToScreen([0,0]).map((v,i)=>Math.round(v-b[i])),before);
+  assert.deepEqual([(await board()).a,panned],[9.7,[100,0]],"a pan that waited behind a commit");
+  await page.keyboard.press("Escape");
+  // Keys during the wait keep their native action: Enter presses a focused button once, and a text field's
+  // own shortcuts still edit it.
+  await page.evaluate(()=>{const b=document.createElement("button"),t=document.createElement("input");
+    b.id="probe-button";b.textContent="Probe";window.probeClicks=0;b.onclick=()=>window.probeClicks++;
+    t.id="probe-text";t.value="abc";t.setAttribute("aria-label","Probe text");
+    const off=document.createElement("fieldset");off.disabled=true;off.append(document.createElement("button"));
+    const radios=["one","two"].map(v=>Object.assign(document.createElement("input"),{type:"radio",name:"probe-radio",value:v,id:"probe-"+v}));
+    radios[0].checked=true;document.body.append(b,off,t,...radios);});
+  await (await typeIn(["a"],padWidth,"10 mm")).press("Tab");
+  await page.evaluate(()=>document.getElementById("probe-button").focus());await page.keyboard.press("Enter");await settled();
+  assert.deepEqual([(await board()).a,await page.evaluate(()=>window.probeClicks)],[10,1],"Enter on a button during the wait");
+  await (await typeIn(["a"],padWidth,"10.5 mm")).press("Tab");
+  await page.evaluate(()=>document.getElementById("probe-button").focus());await page.keyboard.press(" ");await page.keyboard.press("Tab");await settled();
+  assert.deepEqual([(await board()).a,await page.evaluate(()=>[window.probeClicks,document.activeElement.id])],[10.5,[2,"probe-text"]],
+    "Space presses a button and Tab moves focus, past a disabled fieldset, during the wait");
+  await (await typeIn(["a"],padWidth,"10.7 mm")).press("Tab");
+  await page.evaluate(()=>document.getElementById("probe-one").focus());await page.keyboard.press("ArrowDown");await settled();
+  assert.deepEqual([(await board()).a,await page.evaluate(()=>document.getElementById("probe-two").checked)],[10.7,true],"an arrow key on a radio during the wait");
+  // Escape during the wait closes the modal dialog it was pressed in.
+  const closed=await page.evaluate(async()=>{
+    const dialog=document.createElement("dialog"),field=document.createElement("input"),done=document.createElement("button");
+    field.inputMode="decimal";field.setAttribute("aria-label","Probe length");done.textContent="Done";
+    AtriumLazy.numericField(field,{unit:"mm",storageUnit:"mm"});dialog.append(field,done);document.body.append(dialog);dialog.showModal();
+    window.probeDialog=dialog;field.focus();await new Promise(r=>setTimeout(r,50));return true;});
+  assert.ok(closed);
+  const probeLength=page.getByRole("textbox",{name:"Probe length"});await probeLength.fill("3 mm");await probeLength.press("Tab");
+  await page.keyboard.press("Escape");await settled();
+  assert.deepEqual(await page.evaluate(()=>[window.probeDialog.open,document.activeElement?.textContent]),[false,""],"Escape during the wait closes its dialog");
+  await page.evaluate(()=>window.probeDialog.remove());
+  await (await typeIn(["a"],padWidth,"11 mm")).press("Tab");
+  await page.evaluate(()=>document.getElementById("probe-text").focus());
+  await page.keyboard.press("ControlOrMeta+A");await page.keyboard.type("z");await settled();
+  assert.deepEqual([(await board()).a,await page.evaluate(()=>document.getElementById("probe-text").value)],[11,"z"],"Select All and typing in a text field during the wait");
+  await page.evaluate(()=>{for(const el of document.querySelectorAll("#probe-button,#probe-text,fieldset,[name=probe-radio]"))el.remove();});
+  // Cut during the wait cuts what the click selected, after the length has landed.
+  await typeIn(["a"],padWidth,"11.5 mm");
+  await page.mouse.click(...await screenAt(page,quick.b));await page.keyboard.press("ControlOrMeta+X");await settled();
+  assert.deepEqual(await page.evaluate(()=>{const d=AtriumNavHost.doc();return [d.items.find(i=>i.id==="a")?.w,d.items.some(i=>i.id==="b")];}),[11.5,false],
+    "Cut pressed during the wait cuts the pad the click selected");
+  await undo();assert.deepEqual([(await board()).a,(await board()).b],[11.5,quick.b]);
+  // A commit that never answers holds a press for three seconds at most, and only once.
+  await page.evaluate(()=>{const slow=globalThis.AtriumCalculations;window.slowCalculations=slow;
+    globalThis.AtriumCalculations=Object.freeze({...slow,fieldExpression:()=>new Promise(()=>{})});});
+  await typeIn(["a"],padWidth,"12 mm");
+  let since=Date.now();
+  await page.mouse.click(...await screenAt(page,quick.b));
+  await page.waitForFunction(()=>AtriumNavHost.selection().join()==="b",null,{timeout:4500});
+  assert.ok(Date.now()-since<4000,"a press held past the cap");
+  await page.evaluate(()=>{globalThis.AtriumCalculations=window.slowCalculations;AtriumNavHost.select(["a"]);});
+  since=Date.now();
+  await page.mouse.click(...await screenAt(page,quick.b));
+  await page.waitForFunction(()=>AtriumNavHost.selection().join()==="b",null,{timeout:4500});
+  assert.ok(Date.now()-since<1500,"an abandoned commit still holds later presses: "+(Date.now()-since)+" ms");
+  await noMissedHints(page);
+  assert.deepEqual(pageErrors,[]);
+  await page.close();
+  // A length typed while numeric-fields.js is still loading waits for it, then lands on the first pad.
+  ({page,pageErrors}=await leavingPage(browser,{holdNumericFields:true}));
+  await page.evaluate(async()=>{
+    const h=AtriumNavHost;await h.replaceProject(Atrium.project("Leaving held fields",[]),{force:true,dirty:false});
+    h.selectDocument(h.project().documents.find(d=>d.kind==="pcb").id);
+    h.edit(()=>h.doc().items.push({kind:"pad",id:"a",x:5,y:5,w:2,h:2,shape:"round",layer:"Top"},
+      {kind:"pad",id:"b",x:15,y:5,w:2,h:2,shape:"round",layer:"Top"}),"Place pads");
+    h.select(["a"]);
+    await AtriumLazy.need(["AtriumStackup","AtriumViaStack","AtriumPolygonPour","AtriumRooms","AtriumRules","AtriumPCBDraw","AtriumPCBTextRich","AtriumPCBNetLabels"]);
+    await new Promise(resolve=>setTimeout(resolve,100));
+  });
+  const held=page.getByRole("textbox",{name:padWidth});await held.focus();await held.fill("3 mm");
+  assert.equal(await page.evaluate(()=>!!globalThis.AtriumNumericFields),false,"numeric-fields.js is held back");
+  await page.mouse.click(...await screenAt(page,[15,5]));
+  await page.waitForTimeout(100);
+  await page.evaluate(()=>window.releaseNumericFields());
+  await page.waitForFunction(()=>!!globalThis.AtriumNumericFields);await settled();
+  assert.deepEqual(await page.evaluate(()=>{const d=AtriumNavHost.doc();return [d.items.find(i=>i.id==="a").w,d.items.find(i=>i.id==="b").w,AtriumNavHost.selection().join()];}),
+    [3,2,"b"],"a length typed before numeric-fields.js loaded and left by a click");
+  await undo();assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.id==="a").w),2);
+  await noMissedHints(page);
+  assert.deepEqual(pageErrors,[]);
+  await page.close();
+  console.log("PASS a press that leaves an evaluating length waits for it: canvas click, drag, Tab then click, Projects tree, rejected value, design-rule question, keys, wheel, a pan and a held pan during the wait, a commit that never answers, held numeric-fields.js");
+}
+// The demo project: part X, a wire vertex, a locked rotation and a rule, each left by a press while it evaluates.
+async function demoLeftByPress(browser) {
+  const {page,pageErrors}=await leavingPage(browser);
+  await page.waitForFunction(()=>!globalThis.__atriumOpeningProject);
+  await page.evaluate(async()=>{
+    const h=AtriumNavHost,name="Leaving demo",sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    for(let since=Date.now();Date.now()-since<500;await sleep(50))
+      if(h.project().name!==name){await h.replaceProject(Object.assign(AtriumParts.example(),{name}),{force:true,dirty:false}).catch(()=>{});since=Date.now();}
+    await AtriumLazy.need(["AtriumNumericFields","AtriumUndoStore","AtriumSchFields","AtriumProjectRules","AtriumRules"]);
+  });
+  await slowCalculations(page);
+  const {sheetId,boardId,names}=await page.evaluate(()=>{const docs=AtriumNavHost.project().documents;
+    return {sheetId:docs.find(d=>d.kind==="schematic").id,boardId:docs.find(d=>d.kind==="pcb").id,names:Object.fromEntries(docs.map(d=>[d.id,d.name]))};});
+  const open=id=>page.evaluate(id=>AtriumNavHost.selectDocument(id),id);
+  const settled=()=>page.evaluate(async()=>{await AtriumLazy.finishNumericEdits();await new Promise(r=>setTimeout(r,100));});
+  const undoOn=id=>page.evaluate(id=>{AtriumNavHost.selectDocument(id);AtriumNavHost.act("undo");},id);
+  const items=(doc,kind)=>page.evaluate(([d,k])=>Object.fromEntries(AtriumNavHost.project().documents.find(x=>x.id===d).items.filter(i=>i.kind===k)
+    .map(i=>[i.id,JSON.parse(JSON.stringify({x:i.x,y:i.y,points:i.points,angle:i.angle||0,locked:!!i.locked}))])),[doc,kind]);
+  const pointOn=id=>page.evaluate(id=>{
+    const h=AtriumNavHost,c=h.canvas(),b=c.getBoundingClientRect(),item=h.doc().items.find(i=>i.id===id),at=item.points?.[0]||[item.x,item.y];
+    for(let r=0;r<=4;r+=.25)for(let a=0;a<16;a++){const p=[at[0]+r*Math.cos(a*Math.PI/8),at[1]+r*Math.sin(a*Math.PI/8)],[sx,sy]=h.view().worldToScreen(p);
+      if(sx>20&&sy>20&&sx<c.clientWidth-20&&sy<c.clientHeight-20&&h.hitAt(p)?.id===id)return [sx+b.left,sy+b.top];}
+    return null;},id);
+  // Part X, left by clicking another part on the canvas: only that part moves, as one Undo step.
+  await open(sheetId);
+  const parts=Object.keys(await items(sheetId,"part")),pair=[];
+  for(const id of parts){if(await pointOn(id))pair.push(id);if(pair.length===2)break;}
+  assert.equal(pair.length,2,"two demo parts are on screen");
+  const before=await items(sheetId,"part"),grid=await page.evaluate(()=>AtriumNavHost.doc().grid||1);
+  await page.evaluate(id=>AtriumNavHost.select([id]),pair[0]);
+  const partX=page.locator('#inspector input[aria-label^="X ("]').first();
+  await partX.fill(String(Number(await partX.inputValue())+grid*2));
+  await page.mouse.click(...await pointOn(pair[1]));await settled();
+  const moved=await items(sheetId,"part");
+  assert.notEqual(moved[pair[0]].x,before[pair[0]].x,"a part X left by clicking another part was dropped");
+  assert.deepEqual({...moved,[pair[0]]:before[pair[0]]},before,"only that part moves");
+  assert.equal(await page.evaluate(()=>AtriumNavHost.selection().join()),pair[1]);
+  await undoOn(sheetId);assert.deepEqual(await items(sheetId,"part"),before,"one Undo moves it back");
+  // A wire vertex, left by opening the board in the Projects tree.
+  const wire=await page.evaluate(id=>AtriumNavHost.project().documents.find(d=>d.id===id).items.find(i=>i.kind==="wire" && i.points?.length===2)?.id,sheetId);
+  assert.ok(wire,"the demo sheet has a two-point wire");
+  await page.evaluate(id=>AtriumNavHost.select([id]),wire);
+  const vertices=page.locator("#inspector details").filter({has:page.locator("summary",{hasText:"Vertices"})});
+  if(!await vertices.evaluate(d=>d.open))await vertices.locator("summary").click();
+  const wires=await items(sheetId,"wire"),x1=page.locator('#inspector input[aria-label^="X1"]').first();
+  await x1.fill(String(Number(await x1.inputValue())+1));
+  await page.locator("#documents [role=treeitem]").filter({hasText:names[boardId]}).first().click();await settled();
+  assert.equal(await page.evaluate(()=>AtriumNavHost.currentId()),boardId);
+  assert.notDeepEqual((await items(sheetId,"wire"))[wire].points,wires[wire].points,"a wire vertex left through the Projects tree was dropped");
+  await undoOn(sheetId);assert.deepEqual(await items(sheetId,"wire"),wires,"one Undo reverts the vertex");
+  // A rotation over locked parts, left by a click on the canvas, refuses in place with a padlock
+  // cue and leaves the parts and undo stack unchanged.
+  const boardParts=Object.keys(await items(boardId,"part")),rotated=boardParts.slice(0,2);
+  await page.evaluate(([d,ids])=>{const h=AtriumNavHost;h.selectDocument(d);h.edit(()=>{for(const i of h.doc().items)if(ids.includes(i.id))i.locked=true;},"Lock");},[boardId,rotated]);
+  const locked=await items(boardId,"part"),angle=[90,180,270,45].find(a=>rotated.every(id=>locked[id].angle!==a));
+  await page.evaluate(ids=>AtriumNavHost.select(ids),rotated);
+  await page.locator('#inspector input[aria-label^="Rotation"]').first().fill(String(angle));
+  const empty=await page.evaluate(()=>{const h=AtriumNavHost,c=h.canvas(),b=c.getBoundingClientRect();
+    for(let sy=40;sy<c.clientHeight-40;sy+=20)for(let sx=40;sx<c.clientWidth-40;sx+=20)if(!h.hitAt(h.view().screenToWorld([sx,sy])))return [sx+b.left,sy+b.top];return null;});
+  await page.mouse.click(...empty);
+  assert.equal(await page.locator("dialog.pcb-edit-lock[open]").count(),0,"locked rotation refuses in place without a modal dialog");
+  await page.locator(".pcb-lock-cue").waitFor({timeout:3000});
+  assert.match(await page.locator("#status").textContent(),/locked/i);
+  assert.deepEqual(await items(boardId,"part"),locked,"a rotation over locked parts left by a click leaves them unchanged");
+  await page.evaluate(ids=>AtriumNavHost.select(ids),rotated);
+  const again=page.locator('#inspector input[aria-label^="Rotation"]').first();
+  await again.fill(String((angle+90)%360));await again.press("Tab");
+  await settled();
+  assert.equal(await page.locator("dialog.pcb-edit-lock[open]").count(),0);
+  assert.deepEqual(await items(boardId,"part"),locked,"pressing Tab over locked parts also refuses in place");
+  // Restoring a rejected draft on a type="number" part field converts it to text without stealing focus, then restores type="number" on Escape + blur.
+  await page.evaluate(id=>AtriumNavHost.select([id]),boardParts[0]);
+  const numRot=page.locator('#inspector input[aria-label^="Rotation"]').first();
+  assert.equal(await numRot.evaluate(el=>el.type),"number");
+  await numRot.focus();await numRot.fill("3 V");
+  await page.mouse.click(...empty);await settled();
+  await page.evaluate(id=>AtriumNavHost.select([id]),boardParts[0]);await settled();
+  assert.deepEqual(await numRot.evaluate(el=>[el.type,el.value,el.getAttribute("aria-invalid"),document.activeElement!==el]),
+    ["text","3 V","true",true],"type=number part input restores rejected text without stealing focus");
+  await numRot.focus();await numRot.press("Escape");
+  assert.deepEqual([await numRot.inputValue(),await numRot.getAttribute("aria-invalid")],[String(locked[boardParts[0]].angle),null]);
+  await page.locator("#canvas").focus();
+  assert.equal(await numRot.evaluate(el=>el.type),"number","Escape + blur restores type=number");
+  // A rule length, left by choosing another rule.
+  await page.evaluate(()=>AtriumNavHost.act("rules"));
+  const rulesEditor=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
+  const gap=rulesEditor.getByLabel(/^Minimum clearance \(/),initialGap=await gap.inputValue();
+  await gap.fill("0.777 mm");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
+  assert.equal(await gap.inputValue(),"0.777","a length left by choosing another rule was dropped");
+  await gap.fill("3 V");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
+  assert.notEqual(await rulesEditor.locator('[data-key^="rule:"][aria-selected="true"]').first().textContent(),"Clearance",
+    "choosing another rule acts even when leaving a rejected value");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
+  assert.deepEqual([await gap.inputValue(),await gap.getAttribute("aria-invalid")],["3 V","true"],
+    "returning to the rule restores the rejected text and error");
+  await gap.focus();await gap.press("Escape");
+  assert.deepEqual([await gap.inputValue(),await gap.getAttribute("aria-invalid")],["0.777",null],
+    "Escape discards the rule's rejected draft");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
+  assert.deepEqual([await gap.inputValue(),await gap.getAttribute("aria-invalid")],["0.777",null]);
+  // Range validation rejection in Rules preserves both the rejected text and feedback error message across rule switches.
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Width$/}).first().click();
+  const maxWidth=rulesEditor.getByLabel(/^Max width \(/);
+  await maxWidth.fill("0.01 mm");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Width$/}).first().click();await settled();
+  const rangeFeedback=await rulesEditor.locator(".rules-feedback").textContent();
+  assert.deepEqual([await maxWidth.inputValue(),await maxWidth.getAttribute("aria-invalid"),rangeFeedback.length>0],
+    ["0.01 mm","true",true],"returning to Width restores range rejection text and feedback error");
+  await maxWidth.focus();await maxWidth.press("Escape");
+  assert.deepEqual([await maxWidth.getAttribute("aria-invalid"),await rulesEditor.locator(".rules-feedback").textContent()],
+    [null,""],"Escape clears range error and feedback");
+  // Closing Rules without saving discards any rejected rule drafts from that session.
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();
+  await gap.fill("3 V");
+  await rulesEditor.locator('[data-key^="rule:"]').filter({hasNotText:/^Clearance$/}).first().click();await settled();
+  await rulesEditor.getByRole("button",{name:"Close",exact:true}).click();
+  await page.evaluate(()=>AtriumNavHost.act("rules"));
+  const reopenedRules=page.getByRole("dialog",{name:"Rules and Constraints Editor"});
+  await reopenedRules.locator('[data-key^="rule:"]').filter({hasText:/^Clearance$/}).first().click();await settled();
+  assert.deepEqual([await reopenedRules.getByLabel(/^Minimum clearance \(/).inputValue(),await reopenedRules.getByLabel(/^Minimum clearance \(/).getAttribute("aria-invalid")],
+    [initialGap,null],"closing Rules without saving discards rejected rule drafts");
+  await reopenedRules.getByRole("button",{name:"Close",exact:true}).click();
+  await noMissedHints(page);
+  assert.deepEqual(pageErrors,[]);
+  await page.close();
+  console.log("PASS a press that leaves an evaluating length waits for it: part X, wire vertex, locked rotation, rule");
+}
 async function run() {
   const browser=await chromium.launch({channel:"chrome",headless:true});
   const themes=process.env.WAFFLE_NUMERIC_THEME?[process.env.WAFFLE_NUMERIC_THEME]:["light","dark"];
   try {
     await heldBeforeNumericFields(browser);
-    for(const theme of themes) {
+    await leftByPress(browser);
+    await demoLeftByPress(browser);
+    // WAFFLE_NUMERIC_ONLY=leave runs the cases above alone.
+    for(const theme of process.env.WAFFLE_NUMERIC_ONLY==="leave" ? [] : themes) {
       const page=await browser.newPage({viewport:{width:1280,height:850},reducedMotion:"reduce",colorScheme:theme});
       page.setDefaultTimeout(8000);
       const pageErrors=[];page.on("pageerror",e=>pageErrors.push(e.message));
@@ -59,7 +435,6 @@ async function run() {
       await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc());
       await page.evaluate(async theme=>{
         await AtriumLazy.need(["AtriumUndoStore","AtriumTheme","AtriumConnectionPreview","AtriumInsightsUI"]);AtriumTheme.setPreset(theme);
-        AtriumPref.set("labs.notebook",true);
         const resistor={id:"res",name:"Resistor",category:"Resistors",prefix:"R",symbol:{pins:[],shapes:[]}};
         const project=Atrium.project("Numeric fields",[resistor]),sheet=project.documents[0];sheet.id="s";sheet.grid=1;
         sheet.items=[{id:"r5",kind:"part",def:"res",ref:"R5",value:"10k",x:2,y:3},

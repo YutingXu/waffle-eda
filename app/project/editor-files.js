@@ -10,6 +10,7 @@ globalThis.AtriumEditorFiles = (() => {
     "import_save.editor.downloaded": "Downloaded {name}. The working design still needs a save.",
     "import_save.editor.exported_snapshot": "Exported a saved snapshot. Newer changes remain open.",
     "import_save.editor.exported": "Exported {name}.",
+    "import_save.editor.no_changes": "No unsaved changes",
     "import_save.editor.preference_failed": "Exported {name}. Waffle couldn’t remember the destination. {error}",
     "import_save.editor.opening": "Opening {name}…",
     "import_save.editor.opening_count": "Opening {name}… {done} of {total}"
@@ -243,6 +244,10 @@ globalThis.AtriumEditorFiles = (() => {
   function saveImported(state, options, ctx) {
     if (state.operation) return state.operation.promise;
     const {host,folderUI,folderContext,clean} = ctx;
+    if (!options?.as && !options?.nativeOnly && !host.isDirty() && (state.exported || host.revision() === state.savedRevision)) {
+      host.info(t("import_save.editor.no_changes"));
+      return Promise.resolve(true);
+    }
     const controller = new AbortController(), signal = controller.signal;
     function check() {
       signal.throwIfAborted();
@@ -271,7 +276,7 @@ globalThis.AtriumEditorFiles = (() => {
         }
         const revision = host.revision();
         state.name = host.project().name;
-        const result = await exporter.exportImported({session:state,project:host.project(),choice,signal,anchor:options.anchor,isCurrent:state.current});
+        const result = await exporter.exportImported({session:state,project:host.project(),getProject:()=>host.project(),choice,signal,anchor:options.anchor,isCurrent:state.current,onStatus:text=>host.info(text)});
         check();
         if (result.status !== "exported") {
           if (result.status === "downloaded") host.info(t("import_save.editor.downloaded",{name:result.name}));
@@ -284,6 +289,7 @@ globalThis.AtriumEditorFiles = (() => {
         }
         state.state = result.remembered ? "export-preferred" : "exported";
         state.exported = true;
+        state.savedRevision = result.revision ?? revision;
         clean();
         host.info(result.preferenceError ? t("import_save.editor.preference_failed",{name:result.name,error:result.preferenceError}) :
           t("import_save.editor.exported",{name:result.name}));
@@ -427,5 +433,5 @@ globalThis.AtriumEditorFiles = (() => {
     }
   }
   return Object.freeze({report,promptValue,confirmReplace,open,newProject,addDocument,renameDocument,nativeMemberSuffixes,nativeFiles,
-    importStatus,syncImportHint,bindSource,saveImported,restoreImported});
+    importStatus,syncImportHint,bindSource,saveImported,restoreImported,retireDraft});
 })();

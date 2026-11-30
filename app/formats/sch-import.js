@@ -199,7 +199,7 @@ globalThis.AtriumSCH = (() => {
       // Records of another part of a placed multi-part component: [component, part] (import report only).
       const inactive = fidelity ? new Map() : null;
       recs=records;
-      const components=new Map(),ports=[],sheetSymbols=new Map(),harness=[],crossRefs=new Map(),connectorLabels=new Map(),parameterSets=new Map();
+      const components=new Map(),ports=[],sheetSymbols=new Map(),harness=[],crossRefs=new Map(),connectorLabels=new Map(),parameterSets=new Map(),modelsByRecord=new Map(),modelListsByRecord=new Map();
       const sheet=records.find(r=>Number(r.RECORD)===31)||{};
       const settings=appearance?sheetSettings(sheet):null;
       if(settings && textPlacement && streams && doc)settings.textPlacement=textPlacement;
@@ -212,9 +212,12 @@ globalThis.AtriumSCH = (() => {
       // adds to its component is tagged with the record's part (0, shared on every gate, stays untagged).
       let tagging=null;
       const tag=()=>{
-        if(!tagging?.part)return;
-        const {c,part,s,p,x}=tagging;
-        for(const list of [[c.symbol.shapes,s],[c.symbol.pins,p],[c.pinText,x]])for(let k=list[1];k<list[0].length;k++)list[0][k].part=part;
+        if(!tagging)return;
+        const {c,part,alt,s,p,x}=tagging;
+        for(const list of [[c.symbol.shapes,s],[c.symbol.pins,p],[c.pinText,x]])for(let k=list[1];k<list[0].length;k++){
+          if(part)list[0][k].part=part;
+          if(alt!==undefined)list[0][k].alt=alt;
+        }
       };
       // Parameter sets (Altium directives) become signal directive fields on the wire, or the net
       // label, at their location (signals.js §7): ClassName is a net class (an exact net tag),
@@ -325,37 +328,74 @@ globalThis.AtriumSCH = (() => {
         }
         if(t===1){
           const defName=r.LIBREFERENCE||r.DESIGNITEMID||"Symbol";
-          const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode:numeric(r.DISPLAYMODE),
+          const modeCount=numeric(r.DISPLAYMODECOUNT,1),mode=numeric(r.DISPLAYMODE),alternate=modeCount>1 || mode>0;
+          const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,
             angle:libraryStream?0:((4-numeric(r.ORIENTATION,0)%4)%4)*90,
-            symbol:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
-            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:numeric(r.COMPONENTKIND,0)};
+            symbol:alternate?{shapes:[],pins:[],alternate:true}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
+            footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:numeric(r.COMPONENTKIND,0),pinRanges:[]};
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
         }
         ancestors[idx]=ancestor;
         const c=ancestor || (libraryStream ? components.get(activeLibraryRoot) : null);
         const ownerPart=numeric(r.OWNERPARTID,-1),gates=libraryStream && c && c.partCount>2;
-        if(c && ((!gates && ownerPart>0 && ownerPart!==c.activePart) || numeric(r.OWNERPARTDISPLAYMODE)!==c.mode)){
+        const recMode=numeric(r.OWNERPARTDISPLAYMODE);
+        const modeMatch=c && (c.symbol.alternate ? (recMode===0 || recMode===1) : recMode===c.mode);
+        const partMatch=c && (gates || ownerPart<=0 || ownerPart===c.activePart);
+        if(c && (!partMatch || !modeMatch)){
           dropped("Inactive component part or alternate display mode.");
-          if(inactive && doc && !libraryStream && numeric(r.OWNERPARTDISPLAYMODE)===c.mode)inactive.set(idx,[c,ownerPart]);
-          if(libraryStream)simplified.add(gates?"Only the normal display mode of library symbols is imported (alternate De Morgan views are left out).":"Only the active part and display mode of multi-part symbols are available.");
+          if(inactive && doc && !libraryStream && recMode===c.mode)inactive.set(idx,[c,ownerPart]);
+          if(libraryStream)simplified.add("Only the active part and display mode of multi-part symbols are available.");
           continue;
         }
-        if(gates && ownerPart>0)tagging={c,part:ownerPart,s:c.symbol.shapes.length,p:c.symbol.pins.length,x:c.pinText.length};
+        if((gates && ownerPart>0) || c?.symbol.alternate)
+          tagging={c,part:gates&&ownerPart>0?ownerPart:0,alt:c.symbol.alternate?recMode>0:undefined,s:c.symbol.shapes.length,p:c.symbol.pins.length,x:c.pinText.length};
         if(t===31){if(doc&&settings)kept(settings);recognized++;continue;}
         if([44,46,47,48].includes(t)){
+          const impl=t===44?null:(t===47?(modelListsByRecord.get(owner)||modelsByRecord.get(owner)):modelsByRecord.get(owner))||(libraryStream&&c?.lastImpl)||null;
+          if((t===46||t===48)&&impl)modelListsByRecord.set(idx,impl);
+          if(t===47){
+            const schPin=String(r.DESINTF??"").trim();
+            const count=numeric(r.DESIMPCOUNT,-1);
+            let pads=[];
+            if(count>=0||r.DESIMP0!=null){
+              const limit=Math.min(count>=0?count:16,4096);
+              for(let k=0;k<limit;k++){
+                const v=r["DESIMP"+k];
+                if(v!=null&&String(v).trim()!=="")pads.push(String(v).trim());
+                else if(count<0)break;
+              }
+            }else if(r.DESIMP!=null){
+              pads=String(r.DESIMP).split(/[,;]/).map(s=>s.trim()).filter(Boolean);
+            }
+            if(impl&&schPin){impl.pinMap[schPin]=pads;kept(impl.pinMap);recognized++;}
+            else inapplicable("Altium pin-to-pad map without an owning model.");
+            continue;
+          }
           // Containers: their models, maps and parameters are reported as their own records.
-          if(t!==47)inapplicable(t===44?"Altium's list of the component's models. Each model is reported separately.":
+          inapplicable(t===44?"Altium's list of the component's models. Each model is reported separately.":
             t===46?"Altium's list of a model's pin-to-pad maps. Each map entry is reported separately.":"Altium's list of a model's parameters. Each parameter is reported separately.");
           continue;
         }
         if(t===45){
-          const footprint=c && (!r.MODELTYPE || r.MODELTYPE.toUpperCase()==="PCBLIB");
+          const type=(r.MODELTYPE||"PCBLIB").toUpperCase(),dataFiles=[];
+          const dfCount=numeric(r.DATAFILECOUNT,-1);
+          for(let k=0;k<Math.min(dfCount>=0?dfCount:16,256);k++){
+            const ent=r["MODELDATAFILEENTITY"+k],kind=r["MODELDATAFILEKIND"+k];
+            if(ent==null&&kind==null){if(dfCount<0)break;continue;}
+            dataFiles.push({entity:ent||"",kind:kind||""});
+          }
+          const impl=c?{index:idx,type,name:r.MODELNAME||"",isCurrent:isTrue(r.ISCURRENT),description:r.DESCRIPTION||"",
+            dataFiles,pinMap:Object.create(null),params:Object.create(null)}:null;
+          if(impl){modelsByRecord.set(idx,impl);c.lastImpl=impl;}
+          const footprint=c && type==="PCBLIB";
           if(footprint && (!c.footprintName || isTrue(r.ISCURRENT))){
             // A current footprint replaces an alternate read before it.
             if(c.footprintRecord!=null)mark(c.footprintRecord,"dropped",null,"Alternate footprint. Waffle keeps the component's current footprint.");
-            c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;
+            c.footprintName=r.MODELNAME||"";c.footprintRecord=c.footprintName?idx:null;c.pcblibImpl=impl;
             if(c.footprintName)approximated("Footprint name retained as a component association.");
           }else if(footprint && r.MODELNAME)dropped("Alternate footprint. Waffle keeps the component's current footprint.");
+          else if(impl && type!=="PCBLIB"){(c.models||=[]).push(impl);kept(impl);recognized++;}
+          else if(impl && !c.pcblibImpl)c.pcblibImpl=impl;
           continue;
         }
         const position=at(r),local=p=>c?delta(p,c.origin):p;
@@ -373,7 +413,13 @@ globalThis.AtriumSCH = (() => {
           if(!c&&t===41&&r.NAME&&doc){sheetParams.set(r.NAME.toUpperCase(),r.TEXT||"");approximated("Sheet parameter used for resolving template text.");}
           const ownerRecord=Number(records[owner]?.RECORD);
           if(t===41 && ownerRecord===2 && /^PinUniqueId$/i.test(r.NAME||""))inapplicable("Altium's identifier for this pin. Waffle identifies a pin by its component and number.");
-          if(t===41 && ownerRecord===48 && /^Available Preview Images$/i.test(r.NAME||""))inapplicable("Altium's list of preview images for this model.");
+          if(t===41 && ownerRecord===48 && /^Available Preview Images$/i.test(r.NAME||"")){inapplicable("Altium's list of preview images for this model.");continue;}
+          const implModel=t===41 && ownerRecord===48 ? modelListsByRecord.get(owner) : null;
+          if(implModel){
+            if(r.NAME){implModel.params[r.NAME]=r.TEXT??"";kept(implModel.params);}
+            else inapplicable("Unnamed model parameter.");
+            continue;
+          }
           if(c && (libraryStream || owner===c.index)){
             kept();
             // Names keep Altium's spelling ("Manufacturer Part Number"); lookups match them in any case.
@@ -404,7 +450,7 @@ globalThis.AtriumSCH = (() => {
           const direction=[[1,0],[0,-1],[-1,0],[0,1]][rotation];
           const start=local(position),end=[start[0]+len*direction[0],start[1]+len*direction[1]];
           const number=String(r.DESIGNATOR??""),pinName=r.NAME||"";
-          const hidden=Boolean(flags&4);
+          const hidden=Boolean(flags&4), s0=c.symbol.shapes.length, x0=c.pinText.length;
           if(hidden)simplified.add("Hidden pins retain their locations. Implicit hidden-pin net assignments require review.");
           c.symbol.pins.push({...xy(end),number,name:pinName,hidden,electrical:numeric(r.ELECTRICAL,4)});
           kept(c.symbol.pins.at(-1));if(hidden)approximated("Implicit hidden-pin net assignment requires review.");
@@ -431,6 +477,7 @@ globalThis.AtriumSCH = (() => {
               c.symbol.shapes.push({kind:"text",x,y:start[1]+0.4,text:pinName,size:1.35,style:"body",...(appearance?{schPaint:{pinNameFallback:true}}:{})});
             }
           }
+          if(c.symbol.alternate)c.pinRanges.push({pinIdx:c.symbol.pins.length-1,s0,s1:c.symbol.shapes.length,x0,x1:c.pinText.length,alt:recMode>0,start,end});
           recognized++;continue;
         }
         if(t===6||t===7){graphic(vertices(r),t===7,isTrue(r.ISSOLID));continue;}
@@ -539,8 +586,55 @@ globalThis.AtriumSCH = (() => {
         count(recordNames[t] || "record type "+(r.RECORD??"unknown"));
       }
       tag();tagging=null;
+      const deduplicateDeMorganPins = c => {
+        if (!c.symbol.alternate || !c.pinRanges.length) return;
+        const clearAlt = e => {
+          delete c.symbol.pins[e.pinIdx].alt;
+          for (let k = e.s0; k < e.s1; k++) delete c.symbol.shapes[k].alt;
+          for (let k = e.x0; k < e.x1; k++) delete c.pinText[k].alt;
+        };
+        if (!c.pinRanges.some(e => e.alt)) {
+          for (const e of c.pinRanges) clearAlt(e);
+          return;
+        }
+        const byKey = new Map();
+        for (const e of c.pinRanges) {
+          const p = c.symbol.pins[e.pinIdx], k = (p.part || 0) + "\0" + p.number;
+          let group = byKey.get(k);
+          if (!group) byKey.set(k, group = {norm: [], alt: []});
+          (e.alt ? group.alt : group.norm).push(e);
+        }
+        const dropPins = new Set(), dropShapes = new Set(), dropText = new Set();
+        const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-4;
+        const dropEntry = (e, keepShapes) => {
+          dropPins.add(e.pinIdx);
+          if (!keepShapes) {
+            for (let k = e.s0; k < e.s1; k++) dropShapes.add(k);
+            for (let k = e.x0; k < e.x1; k++) dropText.add(k);
+          }
+        };
+        for (const {norm, alt} of byKey.values()) {
+          if (norm.length && !alt.length) {
+            for (const e of norm) clearAlt(e);
+          } else if (norm.length && alt.length) {
+            const count = Math.min(norm.length, alt.length);
+            for (let i = 0; i < count; i++) {
+              const n = norm[i], a = alt[i], pn = c.symbol.pins[n.pinIdx], pa = c.symbol.pins[a.pinIdx];
+              if (Math.hypot(pn.x - pa.x, pn.y - pa.y) < 1e-4 && !!pn.hidden === !!pa.hidden && pn.electrical === pa.electrical && pn.name === pa.name) {
+                const sameStem = near(n.start, a.start) && near(n.end, a.end);
+                if (sameStem) clearAlt(n); else delete pn.alt;
+                dropEntry(a, !sameStem);
+              }
+            }
+          }
+        }
+        if (dropPins.size) c.symbol.pins = c.symbol.pins.filter((_, i) => !dropPins.has(i));
+        if (dropShapes.size) c.symbol.shapes = c.symbol.shapes.filter((_, i) => !dropShapes.has(i));
+        if (dropText.size) c.pinText = c.pinText.filter((_, i) => !dropText.has(i));
+      };
       const symbolDefs=new Map(),footprints=new Map(),kinds=new Map();
       for(const c of components.values()){
+        deduplicateDeMorganPins(c);
         const params=c.params,param=name=>params[c.paramNames[name.toUpperCase()]];
         // Gates of a multi-part library symbol: Altium counts part 0 (shared) in PARTCOUNT.
         if(libraryStream && c.partCount>2){const top=Math.max(c.partCount-1,...c.symbol.pins.map(p=>p.part||0),...c.symbol.shapes.map(s=>s.part||0));if(top>1)c.symbol.parts=top;}
@@ -560,18 +654,32 @@ globalThis.AtriumSCH = (() => {
         for(const p of c.symbol.pins)Object.assign(p,xy(normalize([p.x,p.y])));
         const def={id:A.id(),name:c.name,description:c.desc,category:"Imported symbols",prefix:c.prefix,value,
           symbol:c.symbol,footprintName:c.footprintName,parameters:params,sourceName:name};
+        const rawMap=c.pcblibImpl?.pinMap;
+        if(rawMap){
+          const nonTrivial=Object.create(null);let hasNonTrivial=false;
+          for(const [pin,pads] of Object.entries(rawMap)){
+            if(pads.length!==1 || pads[0]!==pin){nonTrivial[pin]=pads;hasNonTrivial=true;}
+          }
+          if(hasNonTrivial)def.pinMap=Object.assign({},nonTrivial);
+        }
+        if(c.models?.length){
+          def.models=c.models.map(m=>({type:m.type,name:m.name,...(m.isCurrent?{current:true}:{}),...(m.description?{description:m.description}:{}),
+            ...(m.dataFiles.length?{dataFiles:m.dataFiles}:{}),...(Object.keys(m.pinMap).length?{pinMap:{...m.pinMap}}:{}),
+            ...(Object.keys(m.params).length?{parameters:{...m.params}}:{})}));
+        }
         // Component Type: 1 mechanical, 2 graphical, 3/4 net tie (in BOM / no BOM), 5 standard (no BOM), 6 jumper.
         const kind=KINDS[c.kind];
         if(kind){def.componentKind=kind;if(c.kind===3||c.kind===4)c.symbol.netTie=true;kinds.set(kind,(kinds.get(kind)||0)+1);}
         if(appearance&&c.pinText.length)def.schDrawing={...(pinFont?{pinFont}:{}),pins:c.pinText.map(pin=>({...pin,start:normalize(pin.start),
           end:normalize(pin.end),direction:normalize(pin.direction)}))};
-        const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,params,def.schDrawing,kind]);
+        const key=JSON.stringify([def.name,def.value,def.symbol,def.footprintName,params,def.schDrawing,kind,def.pinMap,def.models]);
         const existing=symbolDefs.get(key);
         if(!existing){if(ids)def.id=ids.def(key);library.push(def);symbolDefs.set(key,def);}
         const matched=existing||def;
         if(doc){
           /** @type {PartItem} */
           const item={id:A.id(),kind:"part",def:matched.id,ref:c.ref||c.prefix+"?",value,link:ids&&records[c.index]?.UNIQUEID?ids.link("part:"+records[c.index].UNIQUEID):A.id(),pinNets:{},...xy(c.origin),angle:c.angle};
+          if(c.mode>0)item.alt=true;
           const sourceId=ids&&globalThis.AtriumAltiumIds.sourceLink(records[c.index]?.UNIQUEID);
           if(sourceId)item.link=item.altiumSourceId=sourceId;
           if(appearance && (c.refPaint||c.valuePaint))item.schPaint={...(c.refPaint?{ref:c.refPaint}:{}),...(c.valuePaint?{value:c.valuePaint}:{})};

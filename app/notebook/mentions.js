@@ -1,0 +1,653 @@
+"use strict";
+// Shared @mention completion, resolution, input popover and jump-and-highlight across notes,
+// review comments and to-do lists. Pure model helpers work headless in Node tests.
+globalThis.AtriumMentions = (() => {
+  const G = globalThis;
+  const TRIGGER = /(?:^|[^\w@])@([\p{L}\p{N}._-]*)$/u;
+  const MENTION = /(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+  const lower = s => String(s ?? "").trim().toLowerCase();
+  const cleanLine = s => String(s ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g, "").replace(/\s+/g, " ").trim();
+  const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true, sensitivity: "base"}) : {compare: (a, b) => (a < b ? -1 : a > b ? 1 : 0)};
+
+  function mentions(text) {
+    const out = new Set();
+    if (typeof text !== "string") return [];
+    for (const m of text.matchAll(MENTION)) out.add(m[2].replace(/[._-]+$/, ""));
+    return [...out];
+  }
+
+  function segments(text) {
+    const s = typeof text === "string" ? text : "", out = [];
+    let last = 0;
+    for (const m of s.matchAll(MENTION)) {
+      const name = m[2].replace(/[._-]+$/, ""), at = m.index + m[1].length;
+      if (at > last) out.push({text: s.slice(last, at)});
+      out.push({text: "@" + name, mention: name});
+      last = at + 1 + name.length;
+    }
+    if (last < s.length) out.push({text: s.slice(last)});
+    return out;
+  }
+
+  function orderedDocs(project, doc) {
+    const docs = Array.isArray(project?.documents) ? project.documents : [];
+    const cur = doc && docs.includes(doc) ? [doc] : doc?.id ? docs.filter(d => d.id === doc.id) : [];
+    const rest = docs.filter(d => !cur.includes(d));
+    const sch = rest.filter(d => d.kind === "schematic"), other = rest.filter(d => d.kind !== "schematic");
+    return [...cur, ...sch, ...other];
+  }
+
+  function defsMap(project, host) {
+    const hDefs = host?.defs?.();
+    if (hDefs instanceof Map && hDefs.size) return hDefs;
+    return new Map((project?.library || []).map(d => [d.id, d]));
+  }
+
+  function pinsOf(item, def, kind) {
+    if (G.Atrium?.pins) return G.Atrium.pins(item, def, kind);
+    return def?.symbol?.pins || def?.footprint?.pads || [];
+  }
+
+  function pinNetOf(project, doc, defs, item, pin, host) {
+    if (doc.kind === "pcb") return item.pinNets?.[pin.number] || pin.net || "";
+    try {
+      const nets = G.Atrium?.sheetNets?.(project, doc, defs, host);
+      return nets?.byPin?.get(item.id + "/" + pin.number) || "";
+    } catch { return ""; }
+  }
+
+  function linkFor(project, objectId) {
+    const L = G.AtriumLinkRecord;
+    return L?.id?.(project?.id) && L?.id?.(objectId) ? L.format({projectId: project.id, objectId}) : null;
+  }
+
+  function collectNets(project, doc, defs, host) {
+    const nets = new Map();
+    const put = (name, entry) => {
+      const n = String(name || "").trim(), key = lower(n);
+      if (!key) return;
+      if (!nets.has(key)) nets.set(key, {name: n, ...entry});
+      else {
+        const prev = nets.get(key);
+        if (!prev.signalId && entry.signalId) prev.signalId = entry.signalId;
+        if (!prev.docId && entry.docId) { prev.docId = entry.docId; prev.itemId = entry.itemId; }
+      }
+    };
+    for (const s of project?.signals?.signals || []) {
+      put(s.name, {signalId: s.id, detail: s.intent?.confirmed && s.intent.voltage != null ? s.intent.voltage + " V · Signal" : "Signal"});
+      for (const leg of s.legs || []) for (const n of leg.nets || []) put(n, {signalId: s.id, detail: "Signal"});
+    }
+    for (const d of orderedDocs(project, doc)) {
+      for (const item of d.items || []) {
+        if (item.kind === "netlabel" && item.text) put(item.text, {docId: d.id, itemId: item.id, docName: d.name});
+        else if ((item.kind === "power" || item.kind === "port" || item.kind === "offsheet") && (item.text || item.name))
+          put(item.text || item.name, {docId: d.id, itemId: item.id, docName: d.name});
+        else if (item.net) put(item.net, {docId: d.id, itemId: item.id, docName: d.name});
+      }
+      if (d.kind === "schematic" && G.Atrium?.sheetNets) {
+        try {
+          const sn = G.Atrium.sheetNets(project, d, defs, host);
+          for (const n of sn?.nets || []) put(n.name || n, {docId: d.id, docName: d.name});
+        } catch {}
+      }
+    }
+    return [...nets.values()];
+  }
+
+  function collectPeople(project) {
+    const out = [], seen = new Set();
+    const add = (rawName, detail) => {
+      const name = cleanLine(String(rawName || "").replace(/^@+/, ""));
+      if (!name) return;
+      const k = lower(name);
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push({name, detail});
+    };
+    for (const p of G.AtriumCollabPresence?.people?.() || []) add(p.name, p.detail || "Collaborator");
+    const displayName = G.AtriumPref?.get?.("collab.displayName", "");
+    if (displayName) add(displayName, "You");
+    const rcAuthor = G.AtriumReviewComments?.author?.();
+    if (rcAuthor && rcAuthor !== "Reviewer") add(rcAuthor, "Reviewer");
+    for (const rec of Object.values(project?.review?.records || {})) {
+      if (rec?.author) add(rec.author, "Comment author");
+      if (rec?.resolved?.by) add(rec.resolved.by, "Reviewer");
+    }
+    for (const d of project?.documents || []) {
+      for (const i of d.items || []) {
+        if (i.widget?.type !== "todo") continue;
+        for (const r of i.widget.state?.rows || []) if (r?.assignee) add(r.assignee, "Assignee");
+      }
+    }
+    return out;
+  }
+
+  function matchScore(q, keys) {
+    if (!q) return 0;
+    let best = Infinity;
+    for (const raw of keys) {
+      const k = lower(raw);
+      if (!k) continue;
+      if (k === q) best = Math.min(best, 0);
+      else if (k.startsWith(q)) best = Math.min(best, 1);
+      else if (k.includes("." + q) || k.includes("_" + q) || k.includes("-" + q) || k.includes(" " + q)) best = Math.min(best, 2);
+      else if (k.includes(q)) best = Math.min(best, 3);
+    }
+    return best;
+  }
+
+  function complete(project, doc, query = "", {kinds = null, limit = 10, host = G.AtriumNavHost} = {}) {
+    if (!project) return [];
+    const q = lower(String(query ?? "").replace(/^@/, ""));
+    const allow = kinds ? new Set(kinds) : null;
+    const ok = k => !allow || allow.has(k);
+    const defs = defsMap(project, host);
+    const docs = orderedDocs(project, doc);
+    const dot = q.indexOf(".");
+    const wantPin = dot >= 0;
+    const candidates = [];
+    const seenKeys = new Set();
+    const push = (row, matchKeys, local, priority) => {
+      const m = matchScore(q, matchKeys);
+      if (!Number.isFinite(m)) return;
+      const dedupe = row.kind + "|" + lower(row.insert) + "|" + (row.binding?.docId || row.target?.docId || row.target?.objectId || "");
+      if (seenKeys.has(dedupe)) return;
+      seenKeys.add(dedupe);
+      candidates.push({row, m, local: local ? 0 : 1, priority});
+    };
+
+    const kindPri = wantPin
+      ? {pin: 0, part: 1, net: 2, sheet: 3, view: 4, slide: 5, person: 6}
+      : {part: 0, net: 1, person: 2, sheet: 3, view: 4, slide: 5, pin: 6};
+
+    if (ok("part") || ok("pin")) {
+      const seenRefs = new Set();
+      for (const d of docs) {
+        const local = doc && d.id === doc.id;
+        for (const item of d.items || []) {
+          if (item.kind !== "part" || !item.ref) continue;
+          const ref = String(item.ref).trim();
+          if (!ref) continue;
+          const refKey = lower(ref);
+          const def = defs.get(item.def);
+          if (ok("part") && !seenRefs.has(refKey + "|" + d.id)) {
+            seenRefs.add(refKey + "|" + d.id);
+            push({
+              kind: "part",
+              name: ref,
+              label: "@" + ref,
+              insert: "@" + ref,
+              detail: [item.value, d.name].filter(Boolean).join(" · "),
+              binding: {scope: "item", docId: d.id, itemId: item.id, field: "designator"},
+              target: {kind: "part", docId: d.id, itemId: item.id, ref, label: ref}
+            }, [ref, item.value], local, kindPri.part);
+          }
+          if (ok("pin") && (wantPin || q.length >= 2 || allow?.has("pin"))) {
+            const prefix = wantPin ? q.slice(0, dot) : "";
+            if (wantPin && prefix && !refKey.startsWith(prefix)) continue;
+            for (const pin of pinsOf(item, def, d.kind)) {
+              const num = pin.number != null ? String(pin.number) : "";
+              const pName = pin.name && pin.name !== num ? String(pin.name) : "";
+              const pinToken = num || pName;
+              if (!pinToken) continue;
+              const expr = "@" + ref + "." + pinToken;
+              const net = pinNetOf(project, d, defs, item, pin, host);
+              push({
+                kind: "pin",
+                name: ref + "." + pinToken,
+                label: expr,
+                insert: expr,
+                detail: [pName, net, d.name].filter(Boolean).join(" · "),
+                binding: {scope: "item", docId: d.id, itemId: item.id, field: "pin", pin: pinToken},
+                target: {kind: "pin", docId: d.id, itemId: item.id, pin: pinToken, ref, net, label: ref + "." + pinToken}
+              }, [ref + "." + pinToken, pName ? ref + "." + pName : "", pName], local, kindPri.pin);
+            }
+          }
+        }
+      }
+    }
+
+    if (ok("net")) {
+      for (const n of collectNets(project, doc, defs, host)) {
+        const binding = n.signalId
+          ? {scope: "signal", signalId: n.signalId, field: "name"}
+          : (n.docId && n.itemId ? {scope: "item", docId: n.docId, itemId: n.itemId, field: "net"} : null);
+        push({
+          kind: "net",
+          name: n.name,
+          label: "@" + n.name,
+          insert: "@" + n.name,
+          detail: [n.detail || "Net", n.docName].filter(Boolean).join(" · "),
+          ...(binding ? {binding} : {}),
+          target: {kind: "net", net: n.name, docId: n.docId, itemId: n.itemId, signalId: n.signalId, label: n.name}
+        }, [n.name], doc && n.docId === doc.id, kindPri.net);
+      }
+    }
+
+    if (ok("sheet")) {
+      for (const d of docs) {
+        if (!d.name) continue;
+        push({
+          kind: "sheet",
+          name: d.name,
+          label: "@" + d.name,
+          insert: "@" + d.name,
+          detail: d.kind === "pcb" ? "PCB" : d.kind === "drawing" ? "Drawing" : "Schematic",
+          binding: {scope: "sheet", docId: d.id, field: "name"},
+          target: {kind: "sheet", docId: d.id, label: d.name}
+        }, [d.name], doc && d.id === doc.id, kindPri.sheet);
+      }
+    }
+
+    if (ok("view")) {
+      const views = G.AtriumSavedViews?.list?.(project) ?? project.savedViews ?? [];
+      for (const v of views) {
+        if (!v?.name) continue;
+        const docName = project.documents?.find(d => d.id === v.documentId)?.name || "";
+        const href = linkFor(project, v.id);
+        push({
+          kind: "view",
+          id: v.id,
+          name: v.name,
+          label: "@" + v.name,
+          insert: "@" + v.name,
+          detail: ["Saved view", docName].filter(Boolean).join(" · "),
+          ...(href ? {href} : {}),
+          target: {kind: "savedView", objectId: v.id, docId: v.documentId, label: v.name, ...(href ? {href} : {})}
+        }, [v.name], doc && v.documentId === doc.id, kindPri.view);
+      }
+    }
+
+    if (ok("slide")) {
+      const slides = G.AtriumSlides?.list?.(project) ?? project.slides ?? [];
+      for (const s of slides) {
+        if (!s?.name) continue;
+        const docId = s.source?.documentId;
+        const href = linkFor(project, s.id);
+        push({
+          kind: "slide",
+          id: s.id,
+          name: s.name,
+          label: "@" + s.name,
+          insert: "@" + s.name,
+          detail: "Slide",
+          ...(href ? {href} : {}),
+          target: {kind: "slide", objectId: s.id, docId, label: s.name, ...(href ? {href} : {})}
+        }, [s.name], false, kindPri.slide);
+      }
+    }
+
+    if (ok("person")) {
+      for (const person of collectPeople(project)) {
+        push({
+          kind: "person",
+          name: person.name,
+          label: "@" + person.name,
+          insert: "@" + person.name,
+          detail: person.detail || "Person",
+          target: null
+        }, [person.name], true, kindPri.person);
+      }
+    }
+
+    candidates.sort((a, b) => a.m - b.m || a.local - b.local || a.priority - b.priority || natural.compare(a.row.name, b.row.name));
+    return candidates.slice(0, limit).map(c => c.row);
+  }
+
+  function resolveTarget(project, doc, token, host = G.AtriumNavHost) {
+    const raw = String(token ?? "").replace(/^@+/, "").trim();
+    if (!project || !raw) return null;
+    const key = lower(raw);
+    const defs = defsMap(project, host);
+    const docs = orderedDocs(project, doc);
+
+    // 1. Pin (e.g. U1.3 or U1.SDA)
+    const dot = raw.lastIndexOf(".");
+    if (dot > 0 && dot < raw.length - 1) {
+      const refKey = lower(raw.slice(0, dot)), pinKey = lower(raw.slice(dot + 1));
+      for (const d of docs) {
+        for (const item of d.items || []) {
+          if (item.kind !== "part" || lower(item.ref) !== refKey) continue;
+          const pins = pinsOf(item, defs.get(item.def), d.kind);
+          const pin = pins.find(p => lower(p.number) === pinKey) || pins.find(p => lower(p.name) === pinKey);
+          if (pin) {
+            const pinToken = pin.number != null ? String(pin.number) : String(pin.name);
+            const net = pinNetOf(project, d, defs, item, pin, host);
+            return {kind: "pin", docId: d.id, itemId: item.id, pin: pinToken, pinName: pin.name || "", ref: item.ref, net,
+              label: item.ref + "." + pinToken, binding: {scope: "item", docId: d.id, itemId: item.id, field: "pin", pin: pinToken}};
+          }
+        }
+      }
+    }
+
+    // 2. Part (e.g. R1)
+    for (const d of docs) {
+      for (const item of d.items || []) {
+        if (item.kind === "part" && lower(item.ref) === key) {
+          return {kind: "part", docId: d.id, itemId: item.id, ref: item.ref, label: item.ref,
+            binding: {scope: "item", docId: d.id, itemId: item.id, field: "designator"}};
+        }
+      }
+    }
+
+    // 3. Net (e.g. VCC_3V3)
+    const netMatch = collectNets(project, doc, defs, host).find(n => lower(n.name) === key);
+    if (netMatch) {
+      const binding = netMatch.signalId
+        ? {scope: "signal", signalId: netMatch.signalId, field: "name"}
+        : (netMatch.docId && netMatch.itemId ? {scope: "item", docId: netMatch.docId, itemId: netMatch.itemId, field: "net"} : null);
+      return {kind: "net", net: netMatch.name, docId: netMatch.docId, itemId: netMatch.itemId, signalId: netMatch.signalId,
+        label: netMatch.name, ...(binding ? {binding} : {})};
+    }
+
+    // 4. Sheet (e.g. PowerStage)
+    for (const d of docs) {
+      if (lower(d.name) === key) return {kind: "sheet", docId: d.id, label: d.name, binding: {scope: "sheet", docId: d.id, field: "name"}};
+    }
+
+    // 5. Saved views & slides
+    const views = G.AtriumSavedViews?.list?.(project) ?? project.savedViews ?? [];
+    const view = views.find(v => lower(v?.name) === key);
+    if (view) {
+      const href = linkFor(project, view.id);
+      return {kind: "savedView", objectId: view.id, docId: view.documentId, label: view.name, ...(href ? {href} : {})};
+    }
+    const slides = G.AtriumSlides?.list?.(project) ?? project.slides ?? [];
+    const slide = slides.find(s => lower(s?.name) === key);
+    if (slide) {
+      const href = linkFor(project, slide.id);
+      return {kind: "slide", objectId: slide.id, docId: slide.source?.documentId, label: slide.name, ...(href ? {href} : {})};
+    }
+
+    return null;
+  }
+
+  // ------------------------------------------------------------------ transient --accent target pulse (~450 ms)
+  const PULSE_MS = 450;
+  const rendererHosts = new WeakSet();
+  let activePulse = null, pulseRaf = 0;
+
+  function motionFull() {
+    try { if (G.AtriumMotion?.level) return G.AtriumMotion.level() === "full"; } catch {}
+    const m = G.document?.documentElement?.getAttribute?.("data-motion");
+    if (m === "full") return true;
+    if (m === "reduce" || m === "off") return false;
+    try { return !G.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches; } catch { return true; }
+  }
+
+  function accentColor() {
+    try {
+      const v = G.document?.documentElement && G.getComputedStyle?.(G.document.documentElement)?.getPropertyValue("--accent")?.trim();
+      return v || "#0a6ed1";
+    } catch { return "#0a6ed1"; }
+  }
+
+  function paintPulse(ctx, info) {
+    if (!activePulse) return;
+    const t = ((G.performance?.now?.() ?? Date.now()) - activePulse.start) / PULSE_MS;
+    if (t >= 1 || !motionFull()) { activePulse = null; return; }
+    const ease = 1 - Math.pow(1 - t, 3), px = 1 / (info?.scale || 1);
+    const [x0, y0, x1, y1] = activePulse.box;
+    const pad = (3 + ease * 10) * px, r = Math.max(0, Math.min(4 * px, (x1 - x0 + 2 * pad) / 2, (y1 - y0 + 2 * pad) / 2));
+    ctx.save();
+    ctx.strokeStyle = accentColor();
+    ctx.lineWidth = (2.2 * (1 - t) + 0.8) * px;
+    ctx.globalAlpha = (1 - t) * 0.9;
+    ctx.beginPath();
+    if (G.AtriumReviewComments?.roundBox) G.AtriumReviewComments.roundBox(ctx, x0 - pad, y0 - pad, x1 + pad, y1 + pad, r);
+    else ctx.rect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+    ctx.stroke();
+    ctx.restore();
+    if (!pulseRaf && typeof requestAnimationFrame === "function") {
+      const host = activePulse.host;
+      pulseRaf = requestAnimationFrame(() => {
+        pulseRaf = 0;
+        if (activePulse) host?.redrawOverlay ? host.redrawOverlay() : host?.redraw?.();
+      });
+    }
+  }
+
+  function pulse(host, docId, box) {
+    if (!motionFull()) { activePulse = null; return false; }
+    if (!host || !docId || !Array.isArray(box)) return false;
+    if (!rendererHosts.has(host) && host.addRenderer) {
+      rendererHosts.add(host);
+      host.addRenderer(d => activePulse && d?.id === activePulse.docId ? {overlay: paintPulse} : null);
+    }
+    activePulse = {host, docId, box: box.slice(), start: G.performance?.now?.() ?? Date.now()};
+    host.redrawOverlay ? host.redrawOverlay() : host.redraw?.();
+    return true;
+  }
+
+  async function jump(host, target, opts = {}) {
+    if (!host || !target) return false;
+    const project = host.project?.();
+    if (!project) return false;
+
+    if (target.kind === "savedView" || target.kind === "slide") {
+      const feature = target.kind === "slide" ? "slides" : "savedViews";
+      if (G.AtriumPrefs?.get?.("butter.links") === true && G.AtriumLinksDesktop?.reveal) {
+        const res = await G.AtriumLinksDesktop.reveal({
+          kind: target.kind, projectId: project.id, objectId: target.objectId, documentId: target.docId, label: target.label
+        }, host, {focus: opts.focus !== false});
+        if (!res || res.status === "ready" || res.status === "partial") return true;
+      }
+      if (G.AtriumPrefs?.get?.("butter." + feature) === true && G.AtriumLazy?.modules?.().includes("AtriumButterEditor")) {
+        const be = G.AtriumButterEditor || await G.AtriumLazy.need("AtriumButterEditor");
+        const out = (await be.apply("butter." + feature + ".apply", {id: target.objectId}))?.result;
+        if (out?.status === "ready" || out?.status === "partial") return true;
+      }
+      const viewRecord = target.kind === "savedView"
+        ? (G.AtriumSavedViews?.find?.(project, target.objectId) ?? project.savedViews?.find(v => v.id === target.objectId))
+        : null;
+      const docId = viewRecord?.documentId || target.docId;
+      if (!docId) return false;
+      await host.selectDocument?.(docId);
+      if (viewRecord?.camera && G.AtriumSavedViews?.restore) {
+        const cam = G.AtriumSavedViews.restore(viewRecord.camera);
+        if (G.AtriumCamera?.flyTo) G.AtriumCamera.flyTo(cam);
+        else host.view?.()?.restoreCamera?.(cam);
+      }
+      host.redraw?.();
+      return true;
+    }
+
+    if (target.kind === "net") {
+      const doc = project.documents?.find(d => d.id === (target.docId || host.currentId?.())) ||
+        project.documents?.find(d => d.items?.some(i => i.net === target.net || i.text === target.net || i.name === target.net));
+      if (doc && G.AtriumNoteFields?.follow) {
+        const defs = defsMap(project, host);
+        const netBox = G.AtriumCrossProbe?.netObjects?.(doc, defs, target.net)?.box;
+        if (doc.id !== host.currentId?.()) await host.selectDocument?.(doc.id);
+        host.setHighlight?.(target.net);
+        const item = target.itemId && doc.items?.find(i => i.id === target.itemId);
+        const box = netBox || (item && G.AtriumNavCommon?.itemBox?.(doc, defs, item));
+        const view = host.view?.(), canvas = host.canvas?.(), nav = G.AtriumNavCommon;
+        if (box && view && canvas && nav) {
+          const cam = nav.cameraFor(box, canvas.clientWidth, canvas.clientHeight, view.camera(), {maxFactor: 4});
+          if (G.AtriumCamera?.flyTo) G.AtriumCamera.flyTo(cam, {view, canvas});
+          else view.restoreCamera(cam);
+        }
+        host.redraw?.();
+        if (box) pulse(host, doc.id, box);
+        return true;
+      }
+      if (target.binding && G.AtriumNoteFields?.follow) return G.AtriumNoteFields.follow(host, {...target, raw: target.net, field: "net"});
+      if (target.net) { host.setHighlight?.(target.net); return true; }
+      return false;
+    }
+
+    if (G.AtriumNoteFields?.follow) {
+      return G.AtriumNoteFields.follow(host, {
+        docId: target.docId,
+        itemId: target.itemId,
+        signalId: target.signalId,
+        field: target.binding?.field || (target.kind === "pin" ? "pin" : target.kind === "part" ? "designator" : "name"),
+        raw: target.label || target.ref,
+        binding: target.binding
+      });
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------------ shared input autocomplete popover
+  let nextOptionId = 0;
+  function attachInput(el, opts = {}) {
+    const doc = el?.ownerDocument || G.document;
+    if (!el || !doc?.createElement) return () => {};
+    const list = doc.createElement("div");
+    list.className = "ui-select-list am-mention-list";
+    list.dataset.completion = "";
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", opts.label || "Mentions");
+    list.id = "am-mention-list-" + (++nextOptionId);
+    list.hidden = true;
+    el.setAttribute("aria-autocomplete", "list");
+    el.setAttribute("aria-controls", list.id);
+
+    let items = [], active = 0, match = null, blurTimer = 0, picking = false, tracking = false;
+    const resolveProject = () => typeof opts.project === "function" ? opts.project() : (opts.project || opts.host?.project?.() || G.AtriumNavHost?.project?.());
+    const resolveDoc = () => typeof opts.doc === "function" ? opts.doc() : (opts.doc || opts.host?.doc?.() || G.AtriumNavHost?.doc?.());
+
+    const onViewport = () => {
+      if (list.hidden) return;
+      if (!el.isConnected || (el.checkVisibility && !el.checkVisibility())) { hide(); return; }
+      place();
+    };
+    const track = on => {
+      if (on === tracking) return;
+      tracking = on;
+      const fn = on ? "addEventListener" : "removeEventListener";
+      doc[fn]("scroll", onViewport, true);
+      G[fn]?.("resize", onViewport);
+    };
+
+    function hide() {
+      clearTimeout(blurTimer);
+      track(false);
+      list.hidden = true;
+      list.replaceChildren();
+      items = [];
+      match = null;
+      el.removeAttribute("aria-activedescendant");
+      el.setAttribute("aria-expanded", "false");
+    }
+
+    function place() {
+      if (G.AtriumLayer?.attach) G.AtriumLayer.attach(list, el, {leave: hide});
+      else if (!list.isConnected) doc.body.append(list);
+      const r = el.getBoundingClientRect?.();
+      if (!r) return;
+      const vw = doc.documentElement?.clientWidth || G.innerWidth || 1200;
+      const vh = doc.documentElement?.clientHeight || G.innerHeight || 800;
+      const safeTop = 8 + (parseFloat(G.getComputedStyle?.(doc.documentElement)?.getPropertyValue("--window-caption-height")) || 0);
+      if (r.bottom < safeTop || r.top > vh) { hide(); return; }
+      list.style.minWidth = Math.min(260, Math.max(180, Math.round(r.width))) + "px";
+      const below = vh - r.bottom - 10, above = r.top - safeTop - 4;
+      const openBelow = 208 <= below || below >= above;
+      list.style.maxHeight = Math.max(84, Math.min(208, Math.floor(openBelow ? below : above))) + "px";
+      const lw = list.offsetWidth || 240, lh = list.offsetHeight || 160;
+      const x = Math.max(8, Math.min(r.left, vw - lw - 8));
+      const y = openBelow ? r.bottom + 2 : Math.max(safeTop, r.top - 2 - lh);
+      if (G.AtriumLayer?.at) G.AtriumLayer.at(list, Math.round(x), Math.round(y));
+      else { list.style.left = Math.round(x) + "px"; list.style.top = Math.round(y) + "px"; }
+      track(true);
+    }
+
+    function setActive(i) {
+      active = ((i % items.length) + items.length) % items.length;
+      const children = list.children;
+      for (let k = 0; k < children.length; k++) children[k].setAttribute("aria-selected", k === active ? "true" : "false");
+      const sel = children[active];
+      if (sel) {
+        el.setAttribute("aria-activedescendant", sel.id);
+        sel.scrollIntoView?.({block: "nearest"});
+      }
+    }
+
+    function pick(i) {
+      const row = items[i];
+      if (!row || !match) return;
+      const value = el.value || "";
+      const insertText = row.insert;
+      const start = match.start, end = match.end;
+      const nextValue = value.slice(0, start) + insertText + value.slice(end);
+      el.value = nextValue;
+      const caret = start + insertText.length;
+      if (typeof el.setSelectionRange === "function") el.setSelectionRange(caret, caret);
+      hide();
+      picking = true;
+      try { el.dispatchEvent(new Event("input", {bubbles: true})); }
+      finally { picking = false; }
+      opts.onPick?.(row, el);
+    }
+
+    function refresh() {
+      const caret = el.selectionStart ?? (el.value || "").length;
+      const before = (el.value || "").slice(0, caret);
+      const m = TRIGGER.exec(before);
+      if (!m) { hide(); return; }
+      const project = resolveProject();
+      if (!project) { hide(); return; }
+      const rows = complete(project, resolveDoc(), m[1], {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.AtriumNavHost});
+      if (!rows.length) { hide(); return; }
+      match = {start: caret - (m[1].length + 1), end: caret};
+      items = rows;
+      active = 0;
+      list.replaceChildren(...rows.map((row, idx) => {
+        const b = doc.createElement("button");
+        b.type = "button";
+        b.className = "ui-select-option";
+        b.id = list.id + "-opt-" + idx;
+        b.setAttribute("role", "option");
+        b.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+        b.tabIndex = -1;
+        b.append(doc.createTextNode(row.label));
+        if (row.detail) {
+          const small = doc.createElement("small");
+          small.textContent = row.detail;
+          b.append(small);
+        }
+        b.onpointerdown = e => e.preventDefault();
+        b.onclick = () => pick(idx);
+        return b;
+      }));
+      list.hidden = false;
+      el.setAttribute("aria-expanded", "true");
+      el.setAttribute("aria-activedescendant", list.firstElementChild.id);
+      place();
+    }
+
+    const onInput = e => { if (!picking && !e?.isComposing) refresh(); };
+    const onCompEnd = () => refresh();
+    const onKeyDown = e => {
+      if (list.hidden || !items.length) return;
+      if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); setActive(active + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); setActive(active - 1); }
+      else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); pick(active); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); hide(); }
+    };
+    const onBlur = () => { blurTimer = setTimeout(() => { if (doc.activeElement !== el && !list.contains(doc.activeElement)) hide(); }, 0); };
+
+    el.addEventListener("input", onInput);
+    el.addEventListener("compositionend", onCompEnd);
+    el.addEventListener("keydown", onKeyDown);
+    el.addEventListener("blur", onBlur);
+
+    const destroy = () => {
+      hide();
+      list.remove();
+      el.removeEventListener("input", onInput);
+      el.removeEventListener("compositionend", onCompEnd);
+      el.removeEventListener("keydown", onKeyDown);
+      el.removeEventListener("blur", onBlur);
+      el.removeAttribute("aria-autocomplete");
+      el.removeAttribute("aria-controls");
+      el.removeAttribute("aria-expanded");
+    };
+    destroy.close = hide;
+    return destroy;
+  }
+
+  return Object.freeze({TRIGGER, MENTION, mentions, segments, complete, resolveTarget, pulse, pulseState: () => activePulse ? {...activePulse} : null, jump, attachInput});
+})();

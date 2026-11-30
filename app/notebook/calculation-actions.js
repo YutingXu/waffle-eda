@@ -10,7 +10,6 @@ globalThis.AtriumCalculationActions = (() => {
     return occurrence?.docId === doc?.id ? occurrence.instanceId : undefined;
   }
   function writable(project, doc, host) {
-    if (globalThis.AtriumLabs?.notebookEnabled() === false) return false;
     if (!project || doc?.kind !== "schematic" || project.atriumCompat?.readOnly || project.readOnly || doc.readOnly || doc.locked) return false;
     if (host?.canEdit?.(doc.id) === false || host?.canWrite?.(doc.id) === false || host?.folderProject?.()?.canEdit?.(doc.id) === false || globalThis.AtriumRevisions?.locked?.(project)) return false;
     if (["released","obsolete"].includes(project.revision?.status)) return false;

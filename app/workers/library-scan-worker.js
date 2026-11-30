@@ -15,6 +15,7 @@
     importScripts("../vendor/cfb.min.js", "../formats/altium-ids.js", "../formats/sch-import.js", "../checks/altium-rules.js", "../pcb/pcb-pours.js", "../formats/pcb-import.js",
       "../project/source-file.js", "../formats/io.js", "../library/library-import-altium.js");
   };
+  const loadEagle = () => { importScripts("../formats/import-eagle.js"); };
   function providerOf(config) {
     if (!config) return null;
     if (config.kind === "zip") return AtriumLibrarySources.providers.archiveProvider(config.blobs);
@@ -74,7 +75,7 @@
       if (m.error) job.reject(Error(m.error)); else job.resolve(m.value);
     } else if (m.type === "scan") {
       try {
-        const r = await AtriumLibrarySources.refresh(m.folder, providerOf(m.provider), {worker: true, loadAltium, reuse: m.reuse, index: m.index, cache,
+        const r = await AtriumLibrarySources.refresh(m.folder, providerOf(m.provider), {worker: true, loadAltium, loadEagle, reuse: m.reuse, index: m.index, cache,
           progress: value => self.postMessage({type: "progress", value}), partial: lib => send("partial", lib)});
         send("done", r.library, r.stats, r.reuse, r.cachedOK);
       } catch (e) {

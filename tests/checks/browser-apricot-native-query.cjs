@@ -75,7 +75,6 @@ async function openPage(browser,dir,commits,folder,{cold=false}={}){
   const enter=page.getByRole("button",{name:"Continue to editor",exact:true});
   await enter.waitFor();
   if(cold)await page.clock.runFor(1200);
-  assert.equal(await page.evaluate(()=>AtriumLabs.notebookEnabled()),false);
   assert.deepEqual(resources(requested),[],"the shared query compiler must stay cold on empty Home");
   result.emptyHome??=resources(requested);
   await enter.click();
@@ -608,8 +607,6 @@ async function run(){
     if(include("calculation"))result.calculation=await calculation(page);
     if(include("diagnostic"))result.incomplete=await incompleteChecks(browser,folder);
     assert.deepEqual(errors,[]);
-    assert.equal(await page.evaluate(()=>AtriumLabs.notebookEnabled()),false);
-    result.notebookLabs=false;
     result.nativeSaveTransactions=commits;
     console.log(JSON.stringify(result,null,2));
   }finally{await browser?.close();fs.rmSync(work,{recursive:true,force:true});}

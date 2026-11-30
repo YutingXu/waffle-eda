@@ -129,7 +129,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 - **Use** for a bounded numeric setting that benefits from quick ± adjustments alongside direct typing (such as intervals, counts, grid pitch or cache size in Preferences and Settings). Use a plain [number field](#field) when numbers are free-form coordinates or matrix cells.
 - **Markup** `<span class="ui-stepper"><span class="ui-stepper-value"><input class="ui-field" type="number"><span class="ui-field-unit">min</span></span><button class="ui-button ui-stepper-button" data-variant="quiet" aria-label="Decrease …"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button><button class="ui-button ui-stepper-button" data-variant="quiet" aria-label="Increase …"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></span>`. Build one with `K.stepper({value, min, max, step, unit, label, invalid, disabled, readOnly, onInput, onChange})`, or upgrade an existing numeric input with `K.adoptStepper(input, {unit, label})`.
 - **Face** 28 px high (`--field-height`), 132 px default width (`--field-stepper-width`, override via `--ui-stepper-width`), `--chrome-control-radius`, `--field` well and `--input-line` border. The value is end-aligned in tabular figures with its optional `.ui-field-unit` on the same baseline; long translated units wrap cleanly inside the well while both 24 px buttons stretch to the full box height. Each button uses the quiet button face with `--button-face-hover` / `--button-face-pressed`, a leading 1 px `--line` hairline in either text direction, and a centred `#i-minus` or `#i-plus` icon (`--chrome-glyph-dense` in `--ink`).
-- **States** `aria-invalid=true` / `:user-invalid` (`--error` border), `data-edit-rejected`, `disabled` (hairline border, muted well, dimmed buttons), `readonly` (quiet well without border, disabled buttons), focus (2 px inset `--focus` ring on the stepper box when the input is focused; keyboard focus ring on each step button). Stays 28 px high on touch.
+- **States** `aria-invalid=true` / `:user-invalid` (`--error` border), `data-edit-rejected`, `disabled` (hairline border, muted well, dimmed buttons), `readonly` (quiet well without border, disabled buttons), focus (2 px inset `--focus` ring on the stepper box when the input is focused; keyboard focus ring on each step button). On touch, grows to 44 px (`--ctl-h-touch`) high with 44 px wide step buttons.
 - **Tokens** `--field`, `--input-line`, `--line`, `--field-height`, `--field-stepper-width`, `--ctl-h`, `--chrome-control-radius`, `--chrome-glyph-dense`, `--button-face-hover`, `--button-face-pressed`.
 - **Do** give both buttons descriptive `aria-label`s ("Decrease …" / "Increase …") and link the unit with `aria-describedby`. **Don't** use raw `"−"` or `"+"` text glyphs in the buttons or paint a custom stepper shell in feature CSS.
 
@@ -489,6 +489,15 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 
 - **Use** for proposed edits (AI, macros), previews and compare views. `.ui-diff` contains `del.ui-diff-before`, an arrow and `ins.ui-diff-after`. `K.diff(before, after)`. Use `.ui-error-span` for a located error in query or formula text, and `.ui-code` for inline source.
 
+<a id="mention"></a>
+### Mentions
+
+Inline `@reference` chips for design objects (`<button type="button" class="ui-mention">`) and inert collaborator or unresolved handles (`<span class="ui-mention">`).
+
+![Mentions](ui-library/mention.png)
+
+- **Use** in review comments and text surfaces where `@part`, `@net`, `@sheet`, or `@person` appears inline. Resolved targets use `<button type="button" class="ui-mention">` so keyboard focus and jump actions work cleanly; unresolved handles stay a plain `<span>`.
+
 <a id="transcript"></a>
 ### Transcript
 
@@ -532,6 +541,9 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 ![Panel](ui-library/panel.png)
 
 - **Markup** `.ui-panel` contains `.ui-panel-head` (`.ui-panel-title` and actions), `.ui-panel-body` (scrolls, `overscroll-behavior:contain`) and `.ui-panel-foot`. For a list-detail view, use `.ui-split` (list, `.ui-splitter`, detail), or `.ui-split[data-orientation=vertical]` with a horizontal `.ui-splitter` when the detail sits below the list. `K.panel({title, actions, body, foot})`. Dock panels keep the dock's `.pane-heading`. An overlay pane uses `.ui-drawer` and its responsive layout sets `--ui-drawer-shadow` to `--elev-workspace-drawer` or `--elev-sheet-drawer` while it overlays the content.
+- **Standardized 2-column dialogs** Full-bleed 2-column dialogs use `.ui-split-dialog` (with `.ui-split-head` and `.ui-split-foot`, plus `data-docked=true` for a `--window-safe-top` right-docked tool sheet) and pick one of two archetypes:
+  - **Master-Detail Manager** (`.ui-split-manager`): `240 px` `--chrome` sidebar (`.ui-manager-side` containing `.ui-manager-side-list`, optional `.ui-manager-side-sep` and pinned `.ui-manager-side-foot` creation bar) beside `.ui-manager-main` (`.ui-manager-bar` header/filter row and `.ui-manager-table-wrap` holding a flush `.ui-table[data-flush]`). Used for Design Rule Sets, Component Classes and Variant Management.
+  - **Live PCB & Analysis Workspace** (`.ui-split-workspace`): strict single-rail parameter column (`.ui-workspace-controls` with hairline-separated `.ui-workspace-sec` / `.ui-workspace-sec-hd`) beside a live stage (`.ui-workspace-stage` with `.ui-workspace-stage-hd`, `.ui-cad-well` dark-CAD preview surface and `.ui-stat-grid` / `.ui-stat-cell` metric strip). Used for Via Fencing, PDN Analyzer, Thermal Analysis, Board Shape, Panelize and Signal Integrity.
 
 ## Composition guide
 
@@ -603,7 +615,7 @@ These sites still draw their own face. They differ from the settled face, so mov
 
 | Family | Sites | Difference from the library |
 | --- | --- | --- |
-| Chips | `.nav-palette-scope-chip`, `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
+| Chips | `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
 | Avatars and overlay labels | The collaboration roster and toolbar faces (`.collab-face`, `#collab-more`, 24 px with a `currentColor` border) and Clipboard History's kind label (`.clip-kind`, over the thumbnail) | Same families as `.ui-avatar` and `.ui-overlay-label`, but not named in the 2026-11-23 decisions (proposal). |
 | Icon buttons | `.dv-tool`, `.fe-tool` | Their own sizes and radii; `.ui-icon-button` is 24 px with a 6 px radius. |
 | Empty states | 14 module `*-empty` classes listed in `polish.css`, plus about 20 more (`inventory`) with their own margins | Margins and font sizes (11 or 12 px) differ. New code uses `.ui-empty`. |

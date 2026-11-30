@@ -80,7 +80,12 @@ class Authoring(unittest.TestCase):
         empty_project(path)
         t = self.server(path).tool
         listed = {x["name"] for x in self.server(path).request("tools/list", {})["tools"]}
-        self.assertTrue({"find_parts", "place_part", "connect", "export_netlist", "import_netlist", "multi_route"} <= listed)
+        self.assertTrue({"find_parts", "add_library_part", "place_part", "connect", "export_netlist", "import_netlist", "multi_route"} <= listed)
+
+        # Browse all parts with {} (no query/match required).
+        all_parts = t("find_parts", {"limit": 5})
+        self.assertGreater(all_parts["total"], 5)
+        self.assertEqual(len(all_parts["items"]), 5)
 
         # The assistant looks for parts first. Generic parts carry no part numbers.
         found = t("find_parts", {"query": "led", "match": {"footprint": "0603"}})
@@ -223,6 +228,58 @@ class Authoring(unittest.TestCase):
         self.assertEqual(ok["steps"][1]["result"]["matched"]["def_id"], ok["steps"][0]["result"]["items"][0]["def_id"])
         # Design text in results is marked untrusted.
         self.assertIn("untrusted_design_text", ok["steps"][1]["result"])
+
+    def test_add_library_part_standalone_and_idempotent(self):
+        path = self.dir / "LibOnly.waffle"
+        empty_project(path)
+        t = self.server(path).tool
+        added = t("add_library_part", {"def": "starter-led-0603", "mode": "write"})
+        self.assertTrue(added["added"])
+        self.assertEqual(added["def_id"], "starter-led-0603")
+        self.assertEqual(t("list_components")["total"], 0)
+        self.assertEqual(t("inspect_library_def", {"def_id": "starter-led-0603"})["definition"]["id"], "starter-led-0603")
+        again = t("add_library_part", {"def": "starter-led-0603", "mode": "write"})
+        self.assertFalse(again["added"])
+        self.assertEqual(again["changes"], 0)
+        by_query = t("add_library_part", {"query": "resistor", "match": {"footprint": "0603"}, "mode": "write"})
+        self.assertTrue(by_query["added"])
+        self.assertIn("alternatives", by_query)
+        t("add_library_part", {"def": "nonexistent-part-xyz"}, error=True)
+
+    def test_place_part_mirror_offsets_link_and_add_wire_net(self):
+        path = self.dir / "MirrorAndWireNet.waffle"
+        empty_project(path)
+        t = self.server(path).tool
+
+        normal = t("place_part", {"def": "std-opamp", "x": 25.4, "y": 25.4, "designator": "U1", "mode": "write"})
+        mirrored = t("place_part", {
+            "def": "std-opamp", "x": 76.2, "y": 25.4, "designator": "U2",
+            "mirror": True, "ref_at": [-2.54, -5.08], "value_at": [-2.54, 5.08], "link": "L-OP2",
+            "mode": "write",
+        })
+        self.assertFalse(normal.get("mirror"))
+        self.assertTrue(mirrored["mirror"])
+        self.assertEqual(mirrored["link"], "L-OP2")
+        # Pin 1 of std-opamp is asymmetric horizontally; mirroring flips dx relative to origin.
+        u1_p1 = next(p["at"] for p in normal["pins"] if p["number"] == "1")
+        u2_p1 = next(p["at"] for p in mirrored["pins"] if p["number"] == "1")
+        self.assertAlmostEqual(u2_p1[0] - 76.2, -(u1_p1[0] - 25.4), places=4)
+        self.assertAlmostEqual(u2_p1[1], u1_p1[1], places=4)
+
+        item = t("inspect_item", {"item_id": mirrored["id"]})["item"]
+        self.assertTrue(item["mirror"])
+        self.assertEqual(item["refAt"], [-2.54, -5.08])
+        self.assertEqual(item["valueAt"], [-2.54, 5.08])
+        self.assertEqual(item["link"], "L-OP2")
+
+        wire = t("add_wire", {
+            "points": [u2_p1, [u2_p1[0] + 10.16, u2_p1[1]]],
+            "net": "  SIG_MIRROR  ",
+            "mode": "write",
+        })
+        self.assertEqual(wire["net"], "SIG_MIRROR")
+        netlist = t("read_netlist")["untrusted_design_text"]["text"]
+        self.assertIn("SIG_MIRROR", netlist)
 
 
 if __name__ == "__main__":

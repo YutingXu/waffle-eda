@@ -65,8 +65,8 @@ async function contract(browser) {
     // No stored bar: the static markup, and nothing loaded for it.
     assert.equal(await page.evaluate(() => !!globalThis.AtriumBars), false, "an uncustomised bar loads no bar code at a normal width");
     const sch = await visible(page);
-    assert.deepEqual(sch, ["select", "pan", "|", "library", "route", "junction", "label", "power:GND", "power:VDD", "|", "measure", "comment-mode"],
-      "the default schematic bar adds GND and VDD; Widgets waits for the notebook");
+    assert.deepEqual(sch, ["select", "pan", "|", "library", "route", "junction", "label", "power:GND", "power:VDD", "insert-palette", "|", "measure", "comment-mode"],
+      "the default schematic bar adds GND, VDD and Widgets");
     const r = await page.evaluate(async () => {
       const bar = document.getElementById("tools"), k = document.body.dataset.kind, A = bar.innerHTML;
       const vis = () => [...bar.children].filter(n => n.getClientRects().length).map(n => n.outerHTML);
@@ -462,9 +462,9 @@ async function extensionsAndMacros(browser) {
 }
 
 async function widgetsAndPower(browser) {
-  const page = await open(browser, {prefs:{"labs.notebook":true}});
+  const page = await open(browser);
   try {
-    assert.equal((await visible(page)).includes("insert-palette"), true, "Widgets shows with the notebook on");
+    assert.equal((await visible(page)).includes("insert-palette"), true, "Widgets shows on the schematic bar");
     const w = await page.evaluate(async () => {
       const E = await AtriumLazy.need("AtriumExtensionWidgetDeclarations");
       E.install({id:"test.counter", manifest:{id:"test.counter", permissions:["ui:widgets"], contributes:{commands:[{command:"c.render", title:"Render"}],
@@ -479,15 +479,11 @@ async function widgetsAndPower(browser) {
       for (let i = 0; i < 40 && AtriumNavHost.doc().items.length === n; i++) await new Promise(r => setTimeout(r, 100));
       const added = AtriumNavHost.doc().items.length - n, face = button().dataset.barRun;
       AtriumNavHost.executeKey("escape");
-      // The notebook switched off while the flyout is open: it closes and the button hides.
-      AtriumActiveBar.open(button()); await new Promise(r => setTimeout(r, 600));
-      const opened = !!document.getElementById("active-bar-flyout");
-      AtriumPrefs.set("labs.notebook", false); await new Promise(r => setTimeout(r, 300));
-      return {items, added, face, opened, closed:!document.getElementById("active-bar-flyout"), hidden:!button().getClientRects().length};
+      return {items, added, face};
     });
     for (const name of ["Rich Text", "Calculation", "Table", "To-do list", "Counter Widget"]) assert.ok(w.items.includes(name), name + " is in Widgets: " + w.items.join(", "));
     const {items, ...state} = w;
-    assert.deepEqual(state, {added:1, face:"insert:rich-text", opened:true, closed:true, hidden:true});
+    assert.deepEqual(state, {added:1, face:"insert:rich-text"});
     // GND and VDD arm Place › Power Port with their nets and place them.
     const power = await page.evaluate(async () => {
       const out = [];
@@ -754,7 +750,7 @@ async function fullBarWrites(browser) {
 
 // [P2] At 770 × 500 with Comfortable density the Widgets menu stays inside the window and scrolls.
 async function widgetsMenuFits(browser) {
-  const page = await open(browser, {viewport:{width:770, height:500}, prefs:{"labs.notebook":true}});
+  const page = await open(browser, {viewport:{width:770, height:500}});
   try {
     await page.evaluate(() => AtriumTheme.set({density:"comfortable"}));
     await settle(page);
@@ -859,7 +855,7 @@ async function shots(browser) {
   fs.mkdirSync(SHOTS, {recursive:true});
   for (const profile of [{name:"light"}, {name:"dark", colorScheme:"dark"}, {name:"touch", hasTouch:true, viewport:{width:1280, height:800}}]) {
     const page = await open(browser, {colorScheme:profile.colorScheme || "light", hasTouch:!!profile.hasTouch, viewport:profile.viewport,
-      prefs:{"labs.notebook":true, "butter.macros":true}});
+      prefs:{"butter.macros":true}});
     try {
       await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, profile.colorScheme || "light");
       await settle(page);

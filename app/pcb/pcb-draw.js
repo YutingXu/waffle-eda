@@ -436,12 +436,12 @@ globalThis.AtriumPCBDraw = (() => {
   }
   function graphicFeatures(shape, layers, frame) {
     const C = AtriumGeometryCurves, out = [], width = shape.width || 0;
-    const points = edges => C.flatten(frame ? edges.map(edge => C.placeEdge(edge, frame)) : edges, .002);
+    const points = (edges, closed = false) => C.project(frame ? edges.map(edge => C.placeEdge(edge, frame)) : edges, .002, {closed});
     const emit = (ink, kind) => {
       if (ink.kind === "stroke") {
-        out.push({pts: points(ink.centerline), r: ink.width / 2, layers});
+        out.push({pts: points(ink.centerline, kind === "outline" || kind === "ring" || !!shape.closed), r: ink.width / 2, layers});
       } else for (const {outer, holes} of ink.islands) {
-        out.push({pts: points(outer).slice(0, -1), holes: holes.map(loop => points(loop).slice(0, -1)),
+        out.push({pts: points(outer, true).slice(0, -1), holes: holes.map(loop => points(loop, true).slice(0, -1)),
           r: kind === "disk" ? 0 : width / 2, filled: true, layers});
       }
     };

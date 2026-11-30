@@ -168,10 +168,7 @@ globalThis.AtriumPalettePersonal = (() => {
   }
   function placeClip(clip, context) {
     const {h,doc,point} = editor(context,clip.kind), project=h.project(), selection=G.AtriumEditSelection;
-    const signal=G.AtriumLabs?.notebookSignal();
-    if(signal?.aborted)return;
     function place() {
-      if(signal?.aborted)return;
       if(h.doc()!==doc || h.project()!==project)throw Error(t("personal.targetChanged"));
       const plan = selection.prepare(project,doc,clip,h.defs());
       let ids;
@@ -317,7 +314,7 @@ globalThis.AtriumPalettePersonal = (() => {
     const when = scopes.includes("") ? "" : scopes.map(k => "kind == " + JSON.stringify(k)).join(" || ");
     const title = power ? "Place Power Port: " + first.dataset.powerNet : G.AtriumNavCommon.menuLabel(first);
     const category = first.closest(".work-menu")?.querySelector("summary")?.textContent.trim() || "View";
-    K.registerCommand({id:key,title,category,notebook:true,when:power ? "schematic" : when,run:() => {
+    K.registerCommand({id:key,title,category,when:power ? "schematic" : when,run:() => {
       const kind = G.AtriumNavHost?.doc()?.kind;
       const button = menuButtons(key).find(b => !b.disabled && !b.closest("[hidden]") && (!scopeOf(b) || scopeOf(b) === kind));
       button?.click();
@@ -453,7 +450,6 @@ globalThis.AtriumPalettePersonal = (() => {
     return clipboardLoading;
   }
   function install() {
-    if (!G.AtriumLabs?.notebookEnabled()) return;
     if (!watched && prefs()) {
       watched = true;
       prefs().on("search.",({key}) => {if (key === aliasKey || key === linkKey) invalidate();});

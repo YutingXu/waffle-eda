@@ -18,17 +18,15 @@ globalThis.AtriumEditorDemand = (() => {
     };
     // Generated menu commands may have a user binding even before Search opens.
     const keys = globalThis.AtriumKeymap;
-    let restoringShortcuts;
+    let restoringShortcuts = false;
     const menuShortcuts = () => {
-      const labs = globalThis.AtriumLabs, signal = labs?.notebookSignal();
-      if (signal?.aborted || restoringShortcuts && !restoringShortcuts.signal?.aborted ||
+      if (restoringShortcuts ||
           !keys?.unregisteredBindings?.().some(id => /^(?:menu|power):/.test(id))) return;
-      const restore = restoringShortcuts = {signal};
-      loader.need("AtriumPalettePersonal").then(P => {if (!signal?.aborted) P.restoreShortcuts();})
-        .catch(() => {}).finally(() => {if (restoringShortcuts === restore) restoringShortcuts = null;});
+      restoringShortcuts = true;
+      loader.need("AtriumPalettePersonal").then(P => P.restoreShortcuts())
+        .catch(() => {}).finally(() => {restoringShortcuts = false;});
     };
     keys?.onChange(menuShortcuts);
-    globalThis.AtriumLabs?.onChange(enabled => {if (enabled) menuShortcuts(); else loader.cancelPrefetch();});
     menuShortcuts();
     let lastDoc, lastProject, stopHint;
     const geometry = new WeakMap();

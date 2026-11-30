@@ -605,7 +605,9 @@ globalThis.AtriumPCB = (() => {
     const item=regionItem("region","Multi",g);
     const path=globalThis.AtriumBoardShapeSources?.cutInContours(outer,g.rings.slice(1).map(linesOf))||linesOf(item.points),ring=S?S.orient(path,false):path,index=shape.cutouts.length;
     shape.cutouts.push(ring);
-    (shape.cutoutRegions||={})[index]={...item.regionShape,sig:S?.signature(S.flattenContour(ring))};
+    const cutout={...item.regionShape};
+    if(S)cutout.sig=S.signature(S.flattenContour(ring));else delete cutout.sig;
+    (shape.cutoutRegions||={})[index]=cutout;
   }
   function asciiRegion(p){
     const holes=Number(p.HOLECOUNT||0),native=p.MAINCONTOURVERTEXCOUNT!=null;
@@ -753,10 +755,172 @@ globalThis.AtriumPCB = (() => {
   }
   // Altium's unions (UNIONINDEX, a track's or an arc's union word) group objects for selection and moving. A free
   // object, a part or a pour keeps its membership in the editor's unionId (pcb-edit.js), one id per union index.
-  // A footprint primitive has no unionId, so those are counted in the notes. SmartUnions (a union's parametric
-  // settings) are not read.
+  // A footprint primitive has no unionId, so those are counted in the notes. Accordion SmartUnions map into
+  // doc.lengthTuning.meanders with their union names from UnionNames.
   const UNION_NOTE="Objects in Altium unions inside components, which Waffle does not keep as unions";
   const unionIndex=p=>{const v=String(p?.UNIONINDEX??"").trim();return /^[1-9]\d{0,9}$/.test(v)?Number(v):0;};
+  function readUnionNames(bytes){
+    const out=new Map();if(!bytes||bytes.length<4)return out;
+    const v=view(bytes),n=v.getUint32(0,true);let at=4;
+    for(let i=0;i<n&&at+8<=bytes.length;i++){
+      const idx=v.getUint32(at,true),len=v.getUint32(at+4,true);at+=8;
+      if(len>bytes.length-at)break;
+      let s="";for(let k=0;k+1<len;k+=2){const ch=v.getUint16(at+k,true);if(ch===0)break;s+=String.fromCharCode(ch);}
+      s=s.replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,128);
+      if(idx&&s)out.set(idx,s);
+      at+=len;
+    }
+    return out;
+  }
+  function smartDim(raw){
+    if(raw==null||raw==="")return null;
+    const s=String(raw).trim();if(!s)return null;
+    if(/\s*(?:mil|mm)\s*$/i.test(s)){try{const v=mm(s);return Number.isFinite(v)?v:null;}catch{return null;}}
+    if(/^-?\d+$/.test(s))return tickMM(Number(s));
+    try{const v=mm(s);return Number.isFinite(v)?v:null;}catch{return null;}
+  }
+  function isAccordionSmartUnion(p){
+    const ut=/^\d+$/.test(String(p.UNIONTYPE??"").trim())?Number(p.UNIONTYPE):null;
+    if(ut===9||p.CHAMFERFILLETSIZE!=null||p.HOLDASPECTRATIO!=null)return false;
+    if(p.VIAPADCLEARANCE!=null||p.STAGGER!=null||p.ISCONSTRAINAREA!=null||p.STEP!=null||
+      (p.DIAMETER!=null&&p.HOLESIZE!=null&&p.STARTLAYER!=null))return false;
+    if(ut===4||ut===1)return true;
+    if(/^(?:accordion|meander|lengthtun)/i.test(String(p.OBJECTKIND||p.OBJECTID||p.TYPE||"")))return true;
+    return p.TRACETUNINGVALID!=null||p.ACCORDIONLENGTH!=null||p.ACCLIST0!=null||p.TUNEDOBJECT!=null||
+      p.AMPLITUDE!=null||p.MAXAMPLITUDE!=null||p.SINGLEENDEDMAXAMPLITUDE!=null||p.DIFFPAIRMAXAMPLITUDE!=null||
+      p.TARGETLENGTH!=null||p.CLIPSTYLE!=null||p.MITTERRADIUSRATIO!=null;
+  }
+  function hashSmartItems(items){
+    const r6=v=>Math.round(v*1e6)/1e6+0;
+    const hashVal=v=>{
+      let h1=2166136261,h2=5381;
+      const text=s=>{for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,16777619);h2=Math.imul(h2,33)^c;}};
+      const val=x=>{
+        if(Array.isArray(x)){text("[");for(const e of x)val(e);text("]");}
+        else if(x&&typeof x==="object"){text("{");for(const k of Object.keys(x).sort())if(x[k]!==undefined){text(k);text(":");val(x[k]);text(",");}text("}");}
+        else if(typeof x==="number")text(Number.isFinite(x)?String(r6(x)):"nan");
+        else text(String(x));
+      };
+      val(v);
+      return (h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0");
+    };
+    const itemHashes=items.map(it=>hashVal([it.kind,it.net||"",it.layer||"",it.width??null,it.points||null,it.arc||null])).sort();
+    return hashVal(itemHashes);
+  }
+  function chainEndpoints(items){
+    const key=p=>Math.round(p[0]*1e4)+","+Math.round(p[1]*1e4),deg=new Map(),pts=new Map();
+    let copperLen=0,hasArc=false;
+    for(const it of items){
+      if(!Array.isArray(it.points)||it.points.length<2)continue;
+      if(it.arc)hasArc=true;
+      for(let i=1;i<it.points.length;i++)copperLen+=Math.hypot(it.points[i][0]-it.points[i-1][0],it.points[i][1]-it.points[i-1][1]);
+      for(const p of [it.points[0],it.points[it.points.length-1]]){const k=key(p);deg.set(k,(deg.get(k)||0)+1);if(!pts.has(k))pts.set(k,p);}
+    }
+    const ends=[];for(const [k,c] of deg)if(c===1)ends.push(pts.get(k));
+    if(ends.length>=2){
+      let a=ends[0],b=ends[1],bd=-1;
+      for(let i=0;i<ends.length;i++)for(let j=i+1;j<ends.length;j++){const d=Math.hypot(ends[j][0]-ends[i][0],ends[j][1]-ends[i][1]);if(d>bd){bd=d;a=ends[i];b=ends[j];}}
+      return {a,b,copperLen,hasArc};
+    }
+    return {a:null,b:null,copperLen,hasArc};
+  }
+  function parseSmartUnions(doc,streams,unionNames,unionOf,ids,notes,evidence){
+    const bytes=streams?.get("smartunions/data");
+    if(!bytes?.length)return {meanders:[],other:0,usedUnions:new Set()};
+    const r6=v=>Math.round(v*1e6)/1e6+0;
+    const meanders=[],usedUnions=new Set();let other=0;
+    const byUnion=new Map();
+    for(const it of doc.items)if(it.unionId&&(it.kind==="track"||it.kind==="graphic")&&Array.isArray(it.points)&&it.points.length>=2){
+      if(!byUnion.has(it.unionId))byUnion.set(it.unionId,[]);
+      byUnion.get(it.unionId).push(it);
+    }
+    const c={i:0};let index=0;
+    while(c.i<bytes.length){
+      const src="smartunions/data#"+index++;
+      const b=block(bytes,c);if(!b.length)continue;
+      const p=props(AtriumAltiumRecords.textLine(b,true));
+      const uIdx=unionIndex({UNIONINDEX:p.UNIONINDEX??p.FUNIONINDEX});
+      const uType=/^\d+$/.test(String(p.UNIONTYPE??"").trim())?Number(p.UNIONTYPE):null;
+      if(!isAccordionSmartUnion(p)){
+        other++;evidence?.("SmartUnion",src,"dropped",null,"Unsupported SmartUnion type "+(uType??"unknown")+".");continue;
+      }
+      if(uIdx)usedUnions.add(uIdx);
+      const members=uIdx?(byUnion.get(unionOf(uIdx))||[]):[];
+      const byNet=new Map();
+      for(const it of members){const k=it.net||"";if(!byNet.has(k))byNet.set(k,[]);byNet.get(k).push(it);}
+      const netKeys=[...byNet.keys()].filter(Boolean);
+      const isPair=uType===2||truth(p.ISDIFFPAIR)||!!(p.DIFFPAIR||p.PAIR||p.PARTNERNET)||netKeys.length===2;
+      const kind=isPair&&netKeys.length>=2?"pair":"single";
+      const net=netKeys[0]||String(p.NETNAME||p.NET||"").trim()||"";
+      const partner=kind==="pair"?(netKeys[1]||String(p.PARTNERNET||"").trim()||undefined):undefined;
+      const netItems=net&&byNet.has(net)?byNet.get(net):members;
+      const partnerItems=partner&&byNet.has(partner)?byNet.get(partner):[];
+      const c1=chainEndpoints(netItems),c2=kind==="pair"?chainEndpoints(partnerItems):null;
+      let a=c1.a,b1=c1.b;
+      if((!a||!b1)&&p.SX!=null&&p.SY!=null&&p.EX!=null&&p.EY!=null){
+        try{
+          const sx=mm(p.SX),sy=-mm(p.SY),ex=mm(p.EX),ey=-mm(p.EY);
+          if(Math.hypot(ex-sx,ey-sy)>1e-6){a=[sx,sy];b1=[ex,ey];}
+        }catch{/* ignore unreadable endpoints */}
+      }
+      if((!a||!b1)&&p.X1!=null&&p.Y1!=null&&p.X2!=null&&p.Y2!=null){
+        try{a=[mm(p.X1),-mm(p.Y1)];b1=[mm(p.X2),-mm(p.Y2)];}catch{/* ignore unreadable box */}
+      }
+      const pa=c2?.a||null,pb=c2?.b||null;
+      const netLayer=members.find(m=>m.layer)?.layer||(p.LAYER?layer(p.LAYER):"Top");
+      const width=members.find(m=>m.width>0)?.width??null;
+      const hasArc=c1.hasArc||!!c2?.hasArc;
+      const baseLen1=a&&b1?Math.hypot(b1[0]-a[0],b1[1]-a[1]):0;
+      const baseLen2=pa&&pb?Math.hypot(pb[0]-pa[0],pb[1]-pa[1]):0;
+      const added=kind==="pair"&&pa&&pb?((c1.copperLen-baseLen1)+(c2.copperLen-baseLen2))/2:Math.max(0,c1.copperLen-baseLen1);
+      // Detect one- vs two-sided excursions from member vertices across baseline a..b.
+      let sides=p.SIDES==="2"||/^double|both/i.test(p.SIDES||"")||(p.SINGLESIDE!=null&&!truth(p.SINGLESIDE))?2:1;
+      if(sides===1&&a&&b1&&baseLen1>1e-6){
+        const ux=(b1[0]-a[0])/baseLen1,uy=(b1[1]-a[1])/baseLen1,thr=(width||0.15)/2+0.01;
+        let pos=false,neg=false;
+        for(const it of netItems)for(const pt of it.points){const lat=(pt[0]-a[0])*-uy+(pt[1]-a[1])*ux;if(lat>thr)pos=true;if(lat<-thr)neg=true;}
+        if(pos&&neg)sides=2;
+      }
+      const styleRaw=String(p.STYLE||p.TUNINGSTYLE||p.PATTERN||"").trim();
+      const style=/trombone/i.test(styleRaw)?"trombone":/sawtooth/i.test(styleRaw)?"sawtooth":/arc/i.test(styleRaw)?"arcs":/round/i.test(styleRaw)?"rounded":/miter/i.test(styleRaw)?"mitered":"accordion";
+      const cornerRaw=String(p.CORNERSTYLE??p.SINGLEENDEDCORNERSTYLE??p.DIFFPAIRCORNERSTYLE??p.CORNERMODE??"").trim();
+      const corner=cornerRaw==="0"||/90|square/i.test(cornerRaw)?"square":cornerRaw==="1"||/miter|45/i.test(cornerRaw)?"mitered":cornerRaw==="2"||/arc/i.test(cornerRaw)?"arc":cornerRaw==="3"||/round/i.test(cornerRaw)?"round":hasArc?"arc":"mitered";
+      const amplitude=smartDim(p.AMPLITUDE??p.MAXAMPLITUDE??(isPair?p.DIFFPAIRMAXAMPLITUDE:p.SINGLEENDEDMAXAMPLITUDE));
+      const maxAmplitude=smartDim(p.MAXAMPLITUDE??(isPair?p.DIFFPAIRMAXAMPLITUDE:p.SINGLEENDEDMAXAMPLITUDE));
+      const minAmplitude=smartDim(p.MINAMPLITUDE);
+      const gap=smartDim(p.GAP??p.SPACE??p.MINSPACE??p.GAPWIDTH??(isPair?p.DIFFPAIRMINSPACE:p.SINGLEENDEDMINSPACE));
+      const miterRaw=p.MITER??p.MITERPERCENT??p.MITTERRADIUSRATIO??p.MITERRADIUSRATIO;
+      const miter=miterRaw!=null&&Number.isFinite(Number(miterRaw))?Math.max(0,Math.min(1,Number(miterRaw)>1?Number(miterRaw)/100:Number(miterRaw))):(corner==="square"?0:0.5);
+      const target=smartDim(p.TARGETLENGTH??p.TARGET);
+      const tolerance=smartDim(p.TOLERANCE);
+      const rawName=unionNames.get(uIdx)||String(p.NAME||"").replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,128);
+      const name=rawName||((kind==="pair"?"Pair accordion ":"Accordion ")+(net||"#"+uIdx));
+      const id=ids?ids.link("meander:"+(uIdx||index)):"altium-meander-"+(uIdx||index);
+      const def={
+        id,kind,name,net,...(partner?{partner}:{}),layer:netLayer,...(width!=null?{width:r6(width)}:{}),
+        source:{
+          origin:"altium",...(uIdx?{unionId:unionOf(uIdx),unionIndex:uIdx}:{}),...(uType!=null?{unionType:uType}:{}),
+          itemIds:members.map(m=>m.id),
+          ...(a&&b1?{a:[r6(a[0]),r6(a[1])],b:[r6(b1[0]),r6(b1[1])]}:{}),
+          ...(pa&&pb?{pa:[r6(pa[0]),r6(pa[1])],pb:[r6(pb[0]),r6(pb[1])]}:{}),
+          itemHash:hashSmartItems(members),
+        },
+        params:{
+          style,sides,corner,miter,
+          ...(amplitude!=null&&amplitude>0?{amplitude:r6(amplitude)}:{}),
+          ...(maxAmplitude!=null&&maxAmplitude>0?{maxAmplitude:r6(maxAmplitude)}:{}),
+          ...(minAmplitude!=null&&minAmplitude>=0?{minAmplitude:r6(minAmplitude)}:{}),
+          ...(gap!=null&&gap>0?{gap:r6(gap)}:{}),
+          ...(target!=null&&target>0?{target:r6(target)}:{}),
+          ...(tolerance!=null&&tolerance>=0?{tolerance:r6(tolerance)}:{}),
+        },
+        added:r6(added),
+      };
+      meanders.push(def);
+      evidence?.("SmartUnion",src,"kept",null,"Parametric meander '"+name+"' ("+members.length+" object(s)).");
+    }
+    return {meanders,other,usedUnions};
+  }
   // Component record fields naming the library a part came from (counted in the notes, not kept).
   const LIBRARY_LINK=["SOURCEFOOTPRINTLIBRARY","SOURCECOMPONENTLIBRARY","SOURCELIBREFERENCE","SOURCEDESCRIPTION","FOOTPRINTDESCRIPTION",
     "SOURCECOMPLIBRARYIDENTIFIER"];
@@ -1303,7 +1467,8 @@ globalThis.AtriumPCB = (() => {
       if(regionShape){
         const tr=q=>local(q,item),S=globalThis.AtriumBoardShape;
         const map=c=>S?S.placeContour(c,tr,-item.angle):c.map(s=>s.kind==="line"?{kind:"line",a:tr(s.a),b:tr(s.b)}:{...s,c:tr(s.c),start:s.start+item.angle,end:s.end+item.angle});
-        regionShape={version:1,contour:map(regionShape.contour),cutouts:regionShape.cutouts.map(map),sig:globalThis.AtriumBoardShape?.signature(points)};
+        const sig=S?.signature(points);
+        regionShape={version:1,contour:map(regionShape.contour),cutouts:regionShape.cutouts.map(map),...(sig!==undefined?{sig}:{})};
       }
       fp.shapes.push({kind:"path",points,style:obj.layer==="Silk"?"silk":"body",
         width:obj.width,layer:obj.layer,closed:!!obj.closed,fill:!!obj.fill,net:obj.net,...(obj.arc?{arc:A.transformArc(obj.arc,p=>local(p,item),-item.angle)}:{}),...(obj.cutout?{cutout:true}:{}),...(obj.keepoutRestrictions!=null?{keepoutRestrictions:obj.keepoutRestrictions}:{}),...(regionShape?{regionShape}:{}),...(obj.keepout?{keepout:true}:{}),
@@ -1474,7 +1639,7 @@ globalThis.AtriumPCB = (() => {
     if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -1993,6 +2158,20 @@ globalThis.AtriumPCB = (() => {
       if(otherClasses)notes.push("Omitted "+otherClasses+" other class(es) (pad, layer, polygon, from-to).");
       if(streams.get("pinpairssection/data")?.length)notes.push("PinPairsSection records were not read (their layout is not known); xSignals come from the board record.");
       mapped.add("pinpairssection");
+      if(!isLib&&smartUnions&&streams.get("smartunions/data")?.length){
+        try{
+          const namesMap=readUnionNames(streams.get("unionnames/data"));
+          const su=parseSmartUnions(doc,streams,namesMap,unionOf,ids,notes,evidence);
+          if(su.meanders.length){
+            (doc.lengthTuning||={version:1,groups:[],targets:{}}).meanders=su.meanders;
+            doc.sourceMeanderVersion=1;
+            notes.push(su.meanders.length+" parametric meander"+(su.meanders.length===1?"":"s")+" imported from Altium SmartUnions.");
+            if(namesMap.size&&[...namesMap.keys()].every(idx=>su.usedUnions.has(idx)))mapped.add("unionnames");
+          }
+          if(su.other)notes.push("Omitted "+su.other+" unsupported SmartUnion record(s).");
+          mapped.add("smartunions");
+        }catch(error){notes.push("SmartUnion records could not be read: "+error.message);}
+      }
       for(const [key,bytes] of streams.entries()){
         if(!bytes?.length)continue;
         const m=/^([^/]+)\/data$/.exec(key);if(!m)continue;
@@ -2028,6 +2207,15 @@ globalThis.AtriumPCB = (() => {
       if(Object.keys(stack.keys).length)notes.push("Mid layers were renumbered to their stack order: "+Object.entries(stack.keys).map(([a,b])=>a+" → "+b).join(", ")+".");
     }
     if(!isLib){layerNames(doc,library,mechNames,notes);highMechanical(doc,library,mechNames,notes);}
+    if(!isLib&&doc.lengthTuning?.meanders?.length){
+      const byId=new Map(doc.items.map(i=>[i.id,i]));
+      for(const def of doc.lengthTuning.meanders){
+        const members=(def.source?.itemIds||[]).map(id=>byId.get(id)).filter(Boolean);
+        const lyr=members.find(m=>m.layer)?.layer;
+        if(lyr)def.layer=lyr;
+        def.source.itemHash=hashSmartItems(members);
+      }
+    }
     // An Altium hatch can be stored entirely as source-owned tracks and arcs.
     if(!isLib&&appearance&&globalThis.AtriumPCBPours&&doc.items.some(i=>i.sourcePour!=null)){
       (doc.pcbDrawing||={annotations:{}}).sourceFill=true;
@@ -2067,5 +2255,13 @@ globalThis.AtriumPCB = (() => {
   function netNames(streams){
     return records(streams.get("nets6/data")||streams.get("nets/data")).map((p,i)=>p.NAME||"Net "+i);
   }
-  return {read,asciiRuleRecords,netNames,primitiveLocked,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
+  // The Regions6 and ShapeBasedRegions6 records that hold one region, paired as read() pairs them:
+  // [{flat, shape}] of record indexes (either may be missing). Null when either stream is damaged.
+  function regionTwins(streams){
+    const get=key=>streams.get(key+"6/data")||streams.get(key+"/data");
+    const flats=regionRecords(get("regions"),false,()=>{}),shapes=regionRecords(get("shapebasedregions"),true,()=>{});
+    if(flats.damaged||shapes.damaged)return null;
+    return pairedRegions(flats.rows,shapes.rows).map(({flat,shape})=>({flat:flat?.index,shape:shape?.index}));
+  }
+  return {read,asciiRuleRecords,netNames,primitiveLocked,regionTwins,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
 })();

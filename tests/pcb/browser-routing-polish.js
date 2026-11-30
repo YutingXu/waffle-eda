@@ -126,7 +126,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
     };
     async function findRoutingPreferences() {
       const centre = {press: async () => {await page.locator("#canvas").focus(); await page.keyboard.press("/");}}; // the palette with no filter
-      const palette = page.getByRole("dialog", {name:"Command palette", exact:true})
+      const palette = page.getByRole("dialog", {name:"Quick Search", exact:true})
         .getByRole("combobox");
       const dialog = page.getByRole("dialog", {name:"Preferences", exact:true});
       const labels = ["Starting corner style", "Neck down at pads", "Walkaround jitter tolerance", "Space cycles corner style",

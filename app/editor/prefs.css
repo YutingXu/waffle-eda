@@ -179,7 +179,7 @@
   .prf-page {padding-inline:18px}
 }
 @container (max-width:620px) {
-  :is(.prf-row,.prf-row:has(> .prf-reset:not([hidden])),.prf-appearance .thp-field) {grid-template-columns:minmax(0,1fr)}
+  :is(.prf-row:not(.prf-link),.prf-row:not(.prf-link):has(> .prf-reset:not([hidden])),.prf-appearance .thp-field) {grid-template-columns:minmax(0,1fr)}
   :is(.prf-row:has(> .prf-help),.prf-row:has(> .prf-help ~ .prf-help)) > .prf-control {grid-row:auto}
   .prf-appearance .thp-field > :not(.thp-label,.thp-hint) {grid-area:3 / 1}
   .prf-control {grid-area:3 / 1}

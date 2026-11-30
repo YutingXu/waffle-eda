@@ -41,7 +41,7 @@ function relay() {
     p.on("exit", c => reject(Error("relay exited " + c + ": " + out)));
   });
 }
-// prefs adds profile values, such as {"labs.notebook": true} for a suite that covers notebook features.
+// prefs adds profile values for a suite that covers optional features.
 // setup(page) runs before the page loads, for routes that must see the app's first WebSocket.
 async function editor(browser, port, name, relayUrl, {prefs = {}, setup} = {}) {
   const ctx = await browser.newContext({viewport: {width: 1280, height: 860}});
@@ -163,7 +163,7 @@ async function reviewedEditLocks(browser, port) {
     await A.locator('details[data-menu=tools] [data-action="calculators"]').click();
     await A.evaluate(() => AtriumNavHost.select(["clock"]));
     const apply = A.locator(".panel-calc:visible").getByRole("button", {name: "Apply", exact: true});
-    await A.waitForFunction(() => document.querySelector(".calc-proposal:not([hidden]) span")?.textContent.startsWith("Track width"));
+    await A.waitForFunction(() => document.querySelector(".calc-proposal:not([hidden]) .ui-notice-text")?.textContent.startsWith("Track width"));
     const base = await state(A), remote = await state(B);
     assert.deepEqual(remote.design, base.design);
     assert.deepEqual(base.personal, {undo: false, redo: false});

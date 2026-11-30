@@ -255,6 +255,8 @@
   "diff/Values/0": "span.ui-diff rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "diff/Values/1": "span.ui-diff rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "diff/Error span/0": "span.ui-code color(srgb 0.121569 0.121569 0.121569 / 0.09)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|2px|0px|2px|11px|400|auto|none|1|default|none",
+  "mention/Design target/0": "button.ui-mention rgba(0, 0, 0, 0)|rgb(21, 89, 167)|0px|none|rgb(21, 89, 167)|2px|0px|2px|12px|500|auto|none|1|default|none",
+  "mention/Person or unresolved/0": "span.ui-mention rgba(0, 0, 0, 0)|rgb(21, 89, 167)|0px|none|rgb(21, 89, 167)|0px|0px|0px|12px|500|auto|none|1|default|none",
   "transcript/Turns/0": "div.ui-gallery-transcript.ui-transcript rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "recording/Recording/0": "span.ui-recording rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|11px|400|auto|none|1|default|none",
   "splitter/Vertical/0": "div.ui-gallery-split rgb(236, 236, 236)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|4px|0px|0px|12px|400|auto|none|1|default|none",
@@ -268,7 +270,9 @@
   "drag/Reorderable list/0": "div.ui-list rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "panel/Inspector/0": "section.ui-panel rgb(248, 248, 248)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|4px|0px|0px|12px|400|0px|rgba(0, 0, 0, 0.14) 0px 2px 8px 0px|1|default|none",
   "panel/Overlay drawers/0": "aside.ui-drawer.ui-gallery-static rgb(248, 248, 248)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|8px|8px|12px|400|0px|rgba(0, 0, 0, 0.19) 0px 3px 12px 0px|1|default|none",
-  "panel/Overlay drawers/1": "aside.ui-drawer.ui-gallery-static rgb(248, 248, 248)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|8px|8px|12px|400|0px|rgba(0, 0, 0, 0.133) -8px 0px 24px 0px|1|default|none"
+  "panel/Overlay drawers/1": "aside.ui-drawer.ui-gallery-static rgb(248, 248, 248)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|8px|8px|12px|400|0px|rgba(0, 0, 0, 0.133) -8px 0px 24px 0px|1|default|none",
+  "panel/Master-detail manager/0": "div.ui-gallery-split-demo.ui-split-manager rgba(0, 0, 0, 0)|rgb(31, 31, 31)|1px|solid|rgb(214, 214, 214)|4px|0px|0px|12px|400|168px|none|1|default|none",
+  "panel/Live PCB workspace/0": "div.ui-gallery-split-demo.ui-split-workspace rgba(0, 0, 0, 0)|rgb(31, 31, 31)|1px|solid|rgb(214, 214, 214)|4px|0px|0px|12px|400|168px|none|1|default|none"
  },
  "dark": {
   "button/Variants/0": "button.ui-button color(srgb 0.886275 0.886275 0.886275 / 0.09)|rgb(226, 226, 226)|1px|solid|rgba(0, 0, 0, 0)|6px|5.27246px|8px|12px|500|24px|none|1|default|none",
@@ -526,6 +530,8 @@
   "diff/Values/0": "span.ui-diff rgba(0, 0, 0, 0)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "diff/Values/1": "span.ui-diff rgba(0, 0, 0, 0)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "diff/Error span/0": "span.ui-code color(srgb 0.886275 0.886275 0.886275 / 0.09)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|2px|0px|2px|11px|400|auto|none|1|default|none",
+  "mention/Design target/0": "button.ui-mention rgba(0, 0, 0, 0)|rgb(137, 196, 255)|0px|none|rgb(137, 196, 255)|2px|0px|2px|12px|500|auto|none|1|default|none",
+  "mention/Person or unresolved/0": "span.ui-mention rgba(0, 0, 0, 0)|rgb(137, 196, 255)|0px|none|rgb(137, 196, 255)|0px|0px|0px|12px|500|auto|none|1|default|none",
   "transcript/Turns/0": "div.ui-gallery-transcript.ui-transcript rgba(0, 0, 0, 0)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "recording/Recording/0": "span.ui-recording rgba(0, 0, 0, 0)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|0px|0px|0px|11px|400|auto|none|1|default|none",
   "splitter/Vertical/0": "div.ui-gallery-split rgb(59, 59, 59)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|4px|0px|0px|12px|400|auto|none|1|default|none",
@@ -539,7 +545,9 @@
   "drag/Reorderable list/0": "div.ui-list rgba(0, 0, 0, 0)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "panel/Inspector/0": "section.ui-panel rgb(48, 48, 48)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|4px|0px|0px|12px|400|0px|rgba(0, 0, 0, 0.467) 0px 2px 8px 0px|1|default|none",
   "panel/Overlay drawers/0": "aside.ui-drawer.ui-gallery-static rgb(48, 48, 48)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|0px|8px|8px|12px|400|0px|rgba(0, 0, 0, 0.667) 0px 3px 12px 0px|1|default|none",
-  "panel/Overlay drawers/1": "aside.ui-drawer.ui-gallery-static rgb(48, 48, 48)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|0px|8px|8px|12px|400|0px|rgba(0, 0, 0, 0.267) -8px 0px 24px 0px|1|default|none"
+  "panel/Overlay drawers/1": "aside.ui-drawer.ui-gallery-static rgb(48, 48, 48)|rgb(226, 226, 226)|0px|none|rgb(226, 226, 226)|0px|8px|8px|12px|400|0px|rgba(0, 0, 0, 0.267) -8px 0px 24px 0px|1|default|none",
+  "panel/Master-detail manager/0": "div.ui-gallery-split-demo.ui-split-manager rgba(0, 0, 0, 0)|rgb(226, 226, 226)|1px|solid|rgb(71, 71, 71)|4px|0px|0px|12px|400|168px|none|1|default|none",
+  "panel/Live PCB workspace/0": "div.ui-gallery-split-demo.ui-split-workspace rgba(0, 0, 0, 0)|rgb(226, 226, 226)|1px|solid|rgb(71, 71, 71)|4px|0px|0px|12px|400|168px|none|1|default|none"
  },
  "touch": {
   "button/Variants/0": "button.ui-button color(srgb 0.121569 0.121569 0.121569 / 0.09)|rgb(31, 31, 31)|1px|solid|rgba(0, 0, 0, 0)|6px|5.27246px|8px|12px|500|44px|none|1|default|none",
@@ -797,6 +805,8 @@
   "diff/Values/0": "span.ui-diff rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "diff/Values/1": "span.ui-diff rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "diff/Error span/0": "span.ui-code color(srgb 0.121569 0.121569 0.121569 / 0.09)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|2px|0px|2px|11px|400|auto|none|1|default|none",
+  "mention/Design target/0": "button.ui-mention rgba(0, 0, 0, 0)|rgb(21, 89, 167)|0px|none|rgb(21, 89, 167)|2px|0px|2px|12px|500|auto|none|1|default|none",
+  "mention/Person or unresolved/0": "span.ui-mention rgba(0, 0, 0, 0)|rgb(21, 89, 167)|0px|none|rgb(21, 89, 167)|0px|0px|0px|12px|500|auto|none|1|default|none",
   "transcript/Turns/0": "div.ui-gallery-transcript.ui-transcript rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "recording/Recording/0": "span.ui-recording rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|11px|400|auto|none|1|default|none",
   "splitter/Vertical/0": "div.ui-gallery-split rgb(236, 236, 236)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|4px|0px|0px|12px|400|auto|none|1|default|none",
@@ -810,6 +820,8 @@
   "drag/Reorderable list/0": "div.ui-list rgba(0, 0, 0, 0)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|0px|0px|12px|400|auto|none|1|default|none",
   "panel/Inspector/0": "section.ui-panel rgb(248, 248, 248)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|4px|0px|0px|12px|400|0px|rgba(0, 0, 0, 0.14) 0px 2px 8px 0px|1|default|none",
   "panel/Overlay drawers/0": "aside.ui-drawer.ui-gallery-static rgb(248, 248, 248)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|8px|8px|12px|400|0px|rgba(0, 0, 0, 0.19) 0px 3px 12px 0px|1|default|none",
-  "panel/Overlay drawers/1": "aside.ui-drawer.ui-gallery-static rgb(248, 248, 248)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|8px|8px|12px|400|0px|rgba(0, 0, 0, 0.133) -8px 0px 24px 0px|1|default|none"
+  "panel/Overlay drawers/1": "aside.ui-drawer.ui-gallery-static rgb(248, 248, 248)|rgb(31, 31, 31)|0px|none|rgb(31, 31, 31)|0px|8px|8px|12px|400|0px|rgba(0, 0, 0, 0.133) -8px 0px 24px 0px|1|default|none",
+  "panel/Master-detail manager/0": "div.ui-gallery-split-demo.ui-split-manager rgba(0, 0, 0, 0)|rgb(31, 31, 31)|1px|solid|rgb(214, 214, 214)|4px|0px|0px|12px|400|168px|none|1|default|none",
+  "panel/Live PCB workspace/0": "div.ui-gallery-split-demo.ui-split-workspace rgba(0, 0, 0, 0)|rgb(31, 31, 31)|1px|solid|rgb(214, 214, 214)|4px|0px|0px|12px|400|168px|none|1|default|none"
  }
 }

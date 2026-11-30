@@ -20,8 +20,16 @@ globalThis.AtriumSourceFile = (() => {
     if(bytes.length<512 || !signature.every((b,i)=>bytes[i]===b))invalid("signature");
     const version=u16(26), size=2**u16(30), words=size/4, small=64, cutoff=4096;
     if(u16(28)!==0xfffe || !((version===3&&size===512)||(version===4&&size===4096)) || u16(32)!==6 || u32(56)!==cutoff)invalid("unsupported sector layout");
-    if(bytes.length%size || bytes.length<size*2)invalid("truncated sector");
-    const sectors=bytes.length/size-1, offset=id=>(id+1)*size;
+    const tailBytes=bytes.length%size;
+    if(bytes.length<size*2)invalid("truncated sector");
+    // Some writers omit unused trailing padding in the final data sector while keeping every referenced byte.
+    const sectors=Math.ceil(bytes.length/size)-1, offset=id=>(id+1)*size;
+    let partialUsed=!tailBytes;
+    const needSector=(id,len=size)=>{
+      const end=offset(id)+len;
+      if(end>bytes.length)invalid("truncated sector");
+      if(tailBytes && id===sectors-1)partialUsed=true;
+    };
     const fatCount=u32(44), difCount=u32(72), miniFatCount=u32(64);
     if(!fatCount || fatCount>sectors || difCount>sectors || miniFatCount>sectors)invalid("allocation table count");
     const fatIds=[], difIds=[], claimed=new Uint8Array(sectors);
@@ -30,18 +38,20 @@ globalThis.AtriumSourceFile = (() => {
       owners[id]=1;
     }
     function fatReference(at) {
-      const id=u32(at);if(id===FREE)return;
+      const id=u32(at);if(id===FREE || (id===END && fatIds.length===fatCount))return false;
       if(fatIds.length===fatCount)invalid("extra FAT reference");
-      claim(id,claimed);fatIds.push(id);
+      claim(id,claimed);needSector(id);fatIds.push(id);
+      return true;
     }
-    for(let slot=0;slot<109;slot++)fatReference(76+slot*4);
+    for(let slot=0;slot<109;slot++)if(!fatReference(76+slot*4))break;
     let next=u32(68);
     for(let n=0;n<difCount;n++){
-      claim(next,claimed);difIds.push(next);const at=offset(next);
-      for(let j=0;j<words-1;j++)fatReference(at+j*4);
+      if(next===FREE || next===END)break;
+      claim(next,claimed);needSector(next);difIds.push(next);const at=offset(next);
+      for(let j=0;j<words-1;j++)if(!fatReference(at+j*4))break;
       next=u32(at+size-4);
     }
-    if((next!==END && !(difCount===0&&next===FREE)) || fatIds.length!==fatCount || fatCount*words<sectors)invalid("incomplete FAT");
+    if((next!==END && next!==FREE) || fatIds.length!==fatCount || fatCount*words<sectors)invalid("incomplete FAT");
     function wordAt(ids,i){return u32(offset(ids[Math.floor(i/words)])+4*(i%words));}
     for(const id of fatIds)if(wordAt(fatIds,id)!==FAT)invalid("FAT marker");
     for(const id of difIds)if(wordAt(fatIds,id)!==DIF)invalid("DIFAT marker");
@@ -58,13 +68,16 @@ globalThis.AtriumSourceFile = (() => {
     }
     const dir=chain(u32(48),fatIds,claimed,version===4?u32(40):null);
     if(!dir.length)invalid("missing directory");
+    for(const id of dir)needSector(id);
     const miniFat=chain(u32(60),fatIds,claimed,miniFatCount);
+    for(const id of miniFat)needSector(id);
     const entries=dir.length*(size/128);
     const dirOffset=i=>offset(dir[Math.floor(i*128/size)])+(i*128)%size;
     function lengthAt(at){const n=u32(at)+0x100000000*u32(at+4);if(!Number.isSafeInteger(n)||n>bytes.length)invalid("unsupported stream length");return n;}
     const rootAt=dirOffset(0), rootSize=lengthAt(rootAt+120);
     if(bytes[rootAt+66]!==5 || rootSize%small)invalid("root mini stream");
     const rootChain=chain(u32(rootAt+116),fatIds,claimed,Math.ceil(rootSize/size));
+    for(const id of rootChain)needSector(id);
     if(rootSize/small>miniFat.length*words)invalid("mini FAT is too short");
     const miniClaimed=new Uint8Array(rootSize/small), visited=new Uint8Array(entries), streams=new Map();
     const stack=[];
@@ -84,9 +97,11 @@ globalThis.AtriumSourceFile = (() => {
       const length=lengthAt(at+120), mini=length<cutoff;
       // Some writers leave an unused sector number in a zero-length entry.
       const ids=length?chain(u32(at+116),mini?miniFat:fatIds,mini?miniClaimed:claimed,Math.ceil(length/(mini?small:size))):[];
+      if(!mini)for(let i=0;i<ids.length;i++)needSector(ids[i],Math.min(size,length-i*size));
       const key=path.toLowerCase();if(streams.has(key))invalid("duplicate stream path");
       streams.set(key,{path,at,length,mini,ids,index:id});
     }
+    if(!partialUsed)invalid("truncated sector");
     for(let i=1;i<entries;i++)if(!visited[i]&&bytes[dirOffset(i)+66]!==0)invalid("unreachable directory entry");
     const normalize=path=>String(path).replace(/^\/+/,"").toLowerCase();
     function entry(path){const e=streams.get(normalize(path));if(!e)throw Error("Missing compound file stream: "+path);return e;}
@@ -101,6 +116,7 @@ globalThis.AtriumSourceFile = (() => {
     }
     function write(replacements){
       if(!(replacements instanceof Map))throw Error("Stream replacements must be a Map.");
+      if(!replacements.size)return new Uint8Array(bytes);
       const plans=[],seen=new Set(), fatChanges=new Map(), miniChanges=new Map();
       const finalFat=fatIds.slice(),finalDif=difIds.slice();
       let tail=sectors, miniTail=rootSize/small;
@@ -129,7 +145,7 @@ globalThis.AtriumSourceFile = (() => {
         if(finalFat.length*words<tail){const id=alloc();finalFat.push(id);fatChanges.set(id,FAT);}
         else {const id=alloc();finalDif.push(id);fatChanges.set(id,DIF);}
       }
-      const result=new Uint8Array((tail+1)*size);result.set(bytes);
+      const result=new Uint8Array(Math.max(bytes.length,(tail+1)*size));result.set(bytes);
       const out=new DataView(result.buffer),set=(at,n)=>out.setUint32(at,n,true);
       function setWord(table,i,n){set(offset(table[Math.floor(i/words)])+(i%words)*4,n);}
       for(const [ids,old] of [[finalFat,fatIds.length],[finalMiniFat,miniFat.length],[finalDif,difIds.length]]){

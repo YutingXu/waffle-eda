@@ -22,7 +22,7 @@ globalThis.AtriumLibraryImportAltium = (() => {
   const r = v => Math.round(Number(v || 0) * 1000);
   const geometry = fp => JSON.stringify((fp?.pads || []).map(p => [String(p.number ?? ""), r(p.x), r(p.y), r(p.w), r(p.h), p.shape || "", r(p.drill), r(p.angle)]).sort());
   const today = () => { try { return new Date().toISOString().slice(0, 10); } catch { return ""; } };
-  const sourceOf = (kind, file, entry) => ({kind, file: file.name, ...(file.sha256 ? {sha256: file.sha256} : {}), entry: String(entry || "")});
+  const sourceOf = (kind, file, entry) => ({kind: file.sourceKind || kind, file: file.sourceFile || file.name, ...(file.sha256 ? {sha256: file.sha256} : {}), entry: String(entry || "")});
   const same = (a, b) => !!a && !!b && a.kind === b.kind && a.sha256 === b.sha256 && a.entry === b.entry;
 
   function sameBodies(left, right) {
@@ -68,7 +68,7 @@ globalThis.AtriumLibraryImportAltium = (() => {
         def.footprintName = def.footprint.name || d.footprintName;
         def.source.footprint = sourceOf("altium-pcblib", chosen.file, chosen.def.footprint.name || chosen.def.name);
         if (chosen.def.footprint.height && !def.footprint.height) def.footprint.height = chosen.def.footprint.height;
-        const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(globalThis.AtriumLibraryPairing.pinsOf(def), globalThis.AtriumLibraryPairing.padsOf(def.footprint));
+        const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(globalThis.AtriumLibraryPairing.pinsOf(def), globalThis.AtriumLibraryPairing.padsOf(def.footprint), def.pinMap);
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
         report.paired++;
       } else report.symbolOnly++;

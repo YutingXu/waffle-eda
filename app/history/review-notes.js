@@ -129,7 +129,6 @@ globalThis.AtriumReviewNotes=(()=>{
     },shapeHoldMs);
   }
   function handleSketch(event) {
-    if(G.AtriumLabs?.notebookEnabled()===false)return;
     const e=event.detail;
     syncTool();
     if(!armed||e.canvas!==armed.canvas||e.docId!==armed.docId)return;
@@ -184,7 +183,6 @@ globalThis.AtriumReviewNotes=(()=>{
     if(draft?.hidden.size)host.redraw();else host.redrawOverlay();
   }
   function open() {
-    if(G.AtriumLabs?.notebookEnabled()===false)return;
     if(host.doc().kind!=="schematic")return;
     if(!panel) {
       panel=el("section");panel.id="review-notes-panel";panel.className="ui-panel review-notes-panel";panel.setAttribute("aria-label","Review Notes");
@@ -297,7 +295,7 @@ globalThis.AtriumReviewNotes=(()=>{
     host.on("selection",refresh);host.on("change",refresh);host.on("document",refresh);host.on("frame",syncTool);
     document.addEventListener("waffle-sketch-input",handleSketch);
     function restoreDot(i,d){
-      if(G.AtriumLabs?.notebookEnabled()===false || !i?.sticky || !M.localView(d).minimized.has(i.id))return false;
+      if(!i?.sticky || !M.localView(d).minimized.has(i.id))return false;
       local(v=>v.minimized.delete(i.id));h.select([i.id]);open();editRich(i);return true;
     }
     document.addEventListener("click",e=>{

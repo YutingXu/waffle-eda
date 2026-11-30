@@ -261,15 +261,14 @@
   };
   window.__atriumFinishForeignClose = (id,commit) =>
     globalThis.AtriumForeignDrafts.finishReview(globalThis.AtriumNavHost,id,commit);
-  let dropInput, dropIntent = 0, watchLabs;
+  let dropInput, dropIntent = 0;
   function watchDropTarget(grant) {
     if (!webview) return;
-    const labs = globalThis.AtriumLabs, intent = ++dropIntent;
-    if (grant && !watchLabs) watchLabs = labs?.onChange(() => watchDropTarget(folderGitGrant));
-    if (!grant || labs?.notebookEnabled() === false) { dropInput?.watch(null); return; }
+    const intent = ++dropIntent;
+    if (!grant) { dropInput?.watch(null); return; }
     if (dropInput) { dropInput.watch(grant); return; }
     globalThis.AtriumLazy?.need("AtriumNotebookNativeInput").then(module => {
-      if (dropIntent !== intent || labs?.notebookEnabled() === false) return;
+      if (dropIntent !== intent) return;
       dropInput = module.create({
         target: options => request("notebookDropTarget",options),
         accept: options => request("notebookDropAccept",options),
@@ -430,7 +429,7 @@
       const Drop = await globalThis.AtriumLazy.need("AtriumDropEditor");
       if (signal.aborted || host.doc() !== doc || host.project() !== project || host.revision() !== revision) return true;
       return await Drop.handle({isTrusted:true,target:canvas,clientX,clientY,files:[file]},host,
-        () => globalThis.AtriumLabs?.notebookEnabled() !== false,{load,signal});
+        () => true,{load,signal});
     } catch (error) {
       if (!signal.aborted) host.info(error.message);
       return true;
@@ -443,20 +442,13 @@
     }
   };
   function setupMediaTransfers() {
-    const labs = globalThis.AtriumLabs;
-    function capture(enabled) {
-      mediaTransfers = enabled ? new WeakMap() : null;
-      if (!enabled) return;
-      const signal = labs?.notebookSignal();
-      for (const event of ["paste","drop","change"]) window.addEventListener?.(event,e=>{
-        if (!e.isTrusted) return;
-        const camera=event==="change" && e.target?.matches?.("input[type=file][capture]");
-        const files=camera?e.target.files:event==="paste"?e.clipboardData?.files:event==="drop"?e.dataTransfer?.files:null;
-        for (const file of Array.from(files||[]).slice(0,16)) mediaTransfers.set(file,camera?"camera":event);
-      },{capture:true,signal});
-    }
-    capture(labs?.notebookEnabled() !== false);
-    labs?.onChange(capture);
+    mediaTransfers = new WeakMap();
+    for (const event of ["paste","drop","change"]) window.addEventListener?.(event,e=>{
+      if (!e.isTrusted) return;
+      const camera=event==="change" && e.target?.matches?.("input[type=file][capture]");
+      const files=camera?e.target.files:event==="paste"?e.clipboardData?.files:event==="drop"?e.dataTransfer?.files:null;
+      for (const file of Array.from(files||[]).slice(0,16)) mediaTransfers.set(file,camera?"camera":event);
+    },{capture:true});
   }
   if (globalThis.document?.readyState === "loading") document.addEventListener("DOMContentLoaded",setupMediaTransfers,{once:true});
   else if (globalThis.document) setupMediaTransfers();
@@ -643,12 +635,11 @@
     notebookPaste(options){return request("notebookPaste",options);},
     notebookDerivative(options){return request("notebookDerivative",options);},
     async notebookTransfer({grant,ownerId,file,mediaType,approved}){
-      const lab=globalThis.AtriumLabs?.notebookSignal(), origin=mediaTransfers?.get(file);
+      const origin=mediaTransfers?.get(file);
       const size=approved?.size ?? file.size;
       if(!origin || size<1 || size>128*1048576)throw Error("Choose, paste or drop an image first.");
       mediaTransfers.delete(file);
       const bytes=approved ? globalThis.AtriumDrop.consumeMedia(approved,file) : new Uint8Array(await file.arrayBuffer());
-      if(lab?.aborted)throw new DOMException("Cancelled","AbortError");
       return request("notebookTransfer",{grant,ownerId,origin,mediaType,name:file.name,data:encodeBytes(bytes)});
     },
     importSaveKey(file) {return importKeys.get(file) || null;},

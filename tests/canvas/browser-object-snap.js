@@ -107,7 +107,7 @@ async function run(browser, {probe = false} = {}) {
     await page.locator("#canvas").press("Shift+E");
     await capture("shortcut off");
 
-    await control(page, "view", "command-palette");
+    await control(page, "view", "search");
     const palette = page.locator("dialog.nav-palette[open]");
     const search = palette.getByRole("combobox");
     await search.fill("> Object Snap");

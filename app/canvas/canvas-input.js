@@ -27,8 +27,7 @@ globalThis.AtriumCanvasInput = (() => {
   }
   function setModifiers(next = {}) { for (const key of Object.keys(keys)) keys[key] = !!next[key]; }
   const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  // Two-finger coasting and turning are notebook camera features; Preview keeps plain pan and pinch.
-  const cameraPref = key => globalThis.AtriumLabs?.notebookEnabled() !== false && !!globalThis.AtriumCamera?.cfg[key];
+  const cameraPref = key => !!globalThis.AtriumCamera?.cfg[key];
   const client = e => [e.clientX, e.clientY];
   function local(c, at) { const r = c.getBoundingClientRect(); return [at[0] - r.left, at[1] - r.top]; }
   function dispatch(c, type, detail) {
@@ -589,7 +588,7 @@ globalThis.AtriumCanvasInput = (() => {
         if(dupMice.has(e.pointerId)){if(end)dupMice.delete(e.pointerId);return true;}
         if(type==="pointerdown"){
           if(owned){dupMice.add(e.pointerId);return true;}
-          if(e.isTrusted&&e.button===0&&pane)recentMouse={e,pane,t,selection:ops.host?.()?.selection?.()};
+          if((e.isTrusted||globalThis.AtriumLazy?.isReplay?.(e))&&e.button===0&&pane)recentMouse={e,pane,t,selection:ops.host?.()?.selection?.()};
           return null;
         }
         if(end&&recentMouse?.e.pointerId===e.pointerId)recentMouse=null;

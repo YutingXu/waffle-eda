@@ -21,7 +21,9 @@ async function record(browser, url, suite, directory) {
   page.setDefaultTimeout(10000);
   try {
     await page.addInitScript(observeInput);
-    if (suite === "notebook") await require("../tests/fixtures/notebook-labs.cjs").profile(page, {"butter.tables":true});
+    if (suite === "notebook") await page.addInitScript(() => {
+      localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs",version:1,values:{"butter.tables":true}}));
+    });
     await page.goto(url);
     await page.waitForFunction(() => !!globalThis.AtriumNavHost && document.readyState === "complete");
     await page.addScriptTag({path:path.join(root, "tests/schematic/sch-bench-project.js")});

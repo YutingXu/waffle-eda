@@ -157,19 +157,19 @@ async function preferences(page, session, profile, report, save) {
   const surface = (await snapshotSurfaces(page)).find(item => item.sources.includes("app/editor/prefs.js"));
   if (surface) report.dialogs.push({...surface, action:"Preferences", context:"preferences", fields:0, sections:0, failures:[]});
   const builtIn = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard",
-    "extensions", "library", "collaboration", "labs"];
-  for (const state of ["preview", "labs"]) {
-    if (state === "labs") await page.evaluate(() => AtriumPrefs.set("labs.notebook", true));
+    "toolbars", "extensions", "library", "collaboration"];
+  for (const state of ["default"]) {
     const pages = await page.evaluate(() => AtriumPrefs.pages());
     for (const entry of pages) {
       const repeat = seen.has(entry.id);
-      if (repeat && !(state === "labs" && ["keyboard","mouse"].includes(entry.id))) continue;
+      if (repeat) continue;
       const button = dialog.getByRole("button", {name:entry.title, exact:true}).first();
       if (await button.isVisible()) await button.click();
       else await page.evaluate(id => { AtriumPrefs.open(id); }, entry.id);
       await scope.locator(".prf-page-body").waitFor();
       if (entry.id === "keyboard") await page.waitForFunction(() => !/Loading search preferences/.test(document.querySelector(".prf-page-body")?.textContent));
       if (entry.id === "appearance") await scope.locator(".thp-group").first().waitFor();
+      if (entry.id === "toolbars") await scope.locator(".prf-page-body input").first().waitFor();
       assert.equal(await scope.getAttribute("data-shown"), entry.id);
       const title = scope.locator(".prf-page-title:visible");
       assert.equal(await title.count(), 1, "The selected Preferences page has one visible title.");
@@ -177,7 +177,8 @@ async function preferences(page, session, profile, report, save) {
       const restore = scope.getByRole("button", {name:"Restore Defaults…", exact:true});
       const quiet = await restore.evaluate(node => {
         const style = getComputedStyle(node);
-        return style.backgroundColor === "rgba(0, 0, 0, 0)" && parseFloat(style.borderLeftWidth) === 0;
+        return node.dataset.variant === "quiet" && style.backgroundColor === "rgba(0, 0, 0, 0)" &&
+          (parseFloat(style.borderLeftWidth) === 0 || style.borderLeftColor === "rgba(0, 0, 0, 0)");
       });
       assert.ok(quiet, "Restore Defaults is a quiet action.");
       const renderProblems = await scope.getByText(/^This page failed to load:/).allTextContents();
@@ -224,7 +225,7 @@ async function appearanceSystemFields(page, session, scope, report) {
     assert.equal(fieldText.length, 2);
     assert.ok(fieldText.every(field => field.mode === "inline" && field.disposition === "measured"));
     const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage];
-    report.preferenceStates.push({id:"appearance", name:"Appearance (system themes)", state:"system-theme",
+    (report.preferenceStates ||= []).push({id:"appearance", name:"Appearance (system themes)", state:"system-theme",
       fields:items.length, fieldText, census, measurements, failures:G.failures(measurements)});
   } finally {
     await follow.uncheck();
@@ -307,6 +308,13 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   await warning.getByRole("button", {name:"Restore Defaults", exact:true}).click();
   await page.waitForFunction(expected => AtriumPrefs.get("general.autosaveMinutes") === expected, original);
   assert.equal(Number(await number.inputValue()), original, "Confirming Restore Defaults restores the page's value.");
+  const beforeReset = new Set((await snapshotSurfaces(page)).map(surface => surface.id));
+  await scope.getByRole("button", {name:"Reset all settings…", exact:true}).click();
+  const resetWarning = page.getByRole("dialog", {name:"Reset all settings?", exact:true});
+  await resetWarning.waitFor();
+  await auditDialogs(page, session, report, "Reset all settings", "preferences", beforeReset);
+  await resetWarning.getByRole("button", {name:"Cancel", exact:true}).click();
+  await resetWarning.waitFor({state:"hidden"});
 
   await dialog.evaluate(dialog => {
     const node = document.createElement("kbd"); node.dataset.geometryStray = "true";
@@ -609,21 +617,23 @@ async function auditDialogs(page, session, report, action, context, original) {
       const strays = await strayShortcuts(locator);
       report.dialogs.push({...surface, action, context, fields:items.length, sections:sections.length,
         fieldText, census, measurements, failures:G.failures(measurements)});
-      if (surface.name === "Insert palette" && !report.controls.some(probe => probe.label === "Insert palette provider refresh")) {
+      if ((surface.name === "Insert palette" || action === "insert-palette") && !report.controls.some(probe => probe.label === "Insert palette provider refresh")) {
         const refresh = await locator.evaluate(async dialog => {
           const input = dialog.querySelector("input[role=combobox]");
           const results = document.getElementById(input.getAttribute("aria-controls"));
           const before = input.placeholder, records = [];
           const observer = new MutationObserver(changes => records.push(...changes));
           observer.observe(input,{attributes:true,attributeFilter:["placeholder"]});
-          observer.observe(results,{childList:true});
+          observer.observe(results,{childList:true, subtree:true});
+          let off = () => {};
           try {
-            AtriumPalette.invalidateProvider("extensions");
-            await new Promise(resolve => requestAnimationFrame(resolve));
+            off = AtriumPalette.registerProvider("geometry-probe", () => [{key:"insert:geometry-probe", kind:"insert", label:"Geometry probe item", boost:1000, run:()=>{}}]);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             records.push(...observer.takeRecords());
-            return {before, after:input.placeholder, rendered:records.some(record => record.target === results),
+            return {before, after:input.placeholder,
+              rendered:records.some(record => results.contains(record.target)) && results.textContent.includes("Geometry probe item"),
               writes:records.filter(record => record.target === input).length};
-          } finally { observer.disconnect(); }
+          } finally { off(); observer.disconnect(); }
         });
         assert.ok(refresh.rendered, "The open Insert palette rendered the provider refresh.");
         assert.ok(refresh.before, "The Insert palette has a visible search hint.");

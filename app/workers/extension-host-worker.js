@@ -190,9 +190,9 @@ globalThis.AtriumExtensionHostWorker = function AtriumExtensionHostWorker(self, 
       if (v instanceof Map) return [...v].map(([k, x]) => plainObj(x) ? {key: toPlain(k, d, path), ...toPlain(x, d, path)} : [toPlain(k, d, path), toPlain(x, d, path)]);
       if (v instanceof Set) return [...v].map(x => toPlain(x, d, path));
       if (ArrayBuffer.isView(v)) {
-        const wide = typeof BigInt64Array === "function" && (v instanceof BigInt64Array || v instanceof BigUint64Array);
-        if (wide) return Array.from(/** @type {BigInt64Array} */ (v), String);
-        return Array.from(v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : /** @type {Uint8Array} */ (v));
+        if (typeof BigInt64Array === "function" && (v instanceof BigInt64Array || v instanceof BigUint64Array)) return Array.from(v, String);
+        const list = v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : /** @type {ArrayLike<number>} */ (/** @type {unknown} */ (v));
+        return Array.from(list);
       }
       if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
       if (Array.isArray(v)) return v.map(x => toPlain(x, d, path));

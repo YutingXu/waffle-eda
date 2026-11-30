@@ -15,7 +15,8 @@ globalThis.AtriumWorkbench = (() => {
   // WebKit forwards a label's click with detail 0; after a press it is still a pointer action.
   let pointerAt=-Infinity;
   function motionInput(event){
-    if(!event.isTrusted&&event.type!=="keydown")return;
+    // Input that waited for a number field to commit is replayed (lazy.js) and still came from the person.
+    if(!event.isTrusted&&event.type!=="keydown"&&!globalThis.AtriumLazy?.isReplay?.(event))return;
     const state=document.documentElement.dataset;
     if(event.type==="pointerdown")pointerAt=event.timeStamp;
     if(event.type==="keydown" || event.detail===0&&event.type==="click"&&event.timeStamp-pointerAt>1000){

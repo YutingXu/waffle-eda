@@ -26,7 +26,7 @@ globalThis.AtriumKiCadSchematic = (() => {
     // art becomes body style 2 (style 0 = both). Sections are "<unit>_<style>".
     const gated = symbol.parts > 1 || !!symbol.alternate, sections = new Map();
     const unitOf = o => gated && o.part > 0 ? o.part : 0;
-    const sec = (o, pin) => !gated ? "1_1" : unitOf(o) + "_" + (!symbol.alternate ? 1 : pin || o.alt == null ? 0 : o.alt ? 2 : 1);
+    const sec = o => !gated ? "1_1" : unitOf(o) + "_" + (!symbol.alternate ? 1 : o.alt == null ? 0 : o.alt ? 2 : 1);
     const put = (k, line) => { if (!sections.has(k)) sections.set(k, []); sections.get(k).push(line); };
     // Claim existing cardinal lead segments as native KiCad pins. A lead with
     // unrecorded direction retains its graphic and an editable zero-length pin.
@@ -56,7 +56,7 @@ globalThis.AtriumKiCadSchematic = (() => {
       seenNumbers.add(pin.number);
       const type = electrical[pin.electrical] || "unspecified";
       if (type === "unspecified") report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
-      put(sec(pin, true), "(pin " + type + " line " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
+      put(sec(pin), "(pin " + type + " line " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
         ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects() + ") (number " + q(pin.number) + " " + effects() + "))");
     }
     for (const [index,s] of symbol.shapes.entries()) {
@@ -234,7 +234,7 @@ globalThis.AtriumKiCadSchematic = (() => {
           property("Value",i.value,textAt(i.valueAt,1),propAngle,1.45,i.showValue===false,i.valueAt||vertical?"left":""),
           property("Footprint",footprint?K.footprintId(footprint):"",origin,0,1.27,true),property("Datasheet",datasheet(def),origin,0,1.27,true)];
         const uuid=K.symbolUuid(doc,i);
-        const pinIds=def.symbol.pins.flatMap((p,j)=>p.number&&!(def.symbol.parts>1&&p.part>0&&p.part!==unit)?["(pin "+q(p.number)+" "+stamp(i.id+"/pin/"+p.number+"/"+j)+")"]:[]);
+        const pinIds=def.symbol.pins.flatMap((p,j)=>p.number&&!(def.symbol.parts>1&&p.part>0&&p.part!==unit)&&!(def.symbol.alternate&&p.alt!=null&&!!p.alt!==!!i.alt)?["(pin "+q(p.number)+" "+stamp(i.id+"/pin/"+p.number+"/"+j)+")"]:[]);
         objects.push(["(symbol (lib_id "+q("Waffle:"+entry)+") "+pos(origin,positiveAngle(-cardinal))+" (unit "+unit+")"+(def.symbol.alternate&&i.alt?" (convert 2)":"")+" (in_bom yes) (on_board yes) (uuid "+uuid+")",
           ...fields,...pinIds,instances(i.ref,unit)+")"].join("\n    "));
         counts.symbols++;counts.pins+=pinIds.length;

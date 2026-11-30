@@ -161,13 +161,15 @@ globalThis.AtriumComponentFamilies = (() => {
     if (f) ungroup(owner, f.id, [defId]);
   }
 
-  // The schematic and PCB engines connect by the stored terminal number. There is no
-  // implicit pin map. Named pads can repeat (one physical terminal with several lands).
+  // The schematic and PCB engines connect by the stored terminal number, using def.pinMap when
+  // present. Named pads can repeat (one physical terminal with several lands).
   function pairing(symbolDef, footprintDef) {
-    const pins = new Set((symbolDef?.symbol?.pins || []).map(p => String(p.number ?? "")));
-    const pads = new Set((footprintDef?.footprint?.pads || []).filter(p => !p.thermalVia && p.number != null && p.number !== "").map(p => String(p.number)));
-    const missingPins = [...pins].filter(n => !pads.has(n));
-    const extraPads = [...pads].filter(n => !pins.has(n));
+    const pins = [...new Set((symbolDef?.symbol?.pins || []).map(p => String(p.number ?? "")))];
+    const pads = [...new Set((footprintDef?.footprint?.pads || []).filter(p => !p.thermalVia && p.number != null && p.number !== "").map(p => String(p.number)))];
+    // @ts-ignore CommonJS side-effect load of a classic script; hosts load library-pairing.js first.
+    if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("./library-pairing.js");
+    const P = globalThis.AtriumLibraryPairing;
+    const {noPad: missingPins, noPin: extraPads} = P.difference(pins, pads, symbolDef?.pinMap);
     return {ok: !!symbolDef?.symbol && !!footprintDef?.footprint && !missingPins.length && !extraPads.length, missingPins, extraPads};
   }
   function packageFields(base, physical) {
@@ -216,7 +218,7 @@ globalThis.AtriumComponentFamilies = (() => {
     const name = label(options.name ?? part + " (" + fields.footprintName + ")", "component name");
     /** @type {Definition} */
     const def = {id: A.id(), name, value: options.value ?? part, symbol: A.clone(base.symbol), symbolSource: asset(base, "symbol"), ...fields};
-    for (const k of ["prefix", "category", "description", "schDrawing", "sourceSymbolShapes", "componentKind", "excludeFromBOM"]) {
+    for (const k of ["prefix", "category", "description", "schDrawing", "sourceSymbolShapes", "componentKind", "excludeFromBOM", "pinMap"]) {
       if (base[k] != null) def[k] = A.clone(base[k]);
     }
     // An order code and supplier SKU belong to one package. Start this new variant's

@@ -294,7 +294,6 @@ async function narrowSurfaces(page, sample) {
     await changeDocument(page,"schematic");
     await page.evaluate(async () => {
       const host = AtriumNavHost, editor = await AtriumLazy.need("AtriumSheetWidgetEditor");
-      AtriumPrefs.set("labs.notebook",true);
       const widget = AtriumSheetWidgets.make("calculator",[12,20]);
       host.edit(() => host.doc().items.push(widget),"Place calculator",[widget]);
       host.select([widget.id],widget.id);
@@ -302,7 +301,6 @@ async function narrowSurfaces(page, sample) {
     });
     await sample("Narrow · sheet widget editor",page.locator("dialog.sw-editor[open]"),[{control:"Calculator",mode:"stacked"}]);
     await closeDialogs();
-    await page.evaluate(() => AtriumPrefs.set("labs.notebook",false));
     // Preferences › Appearance following the system shows two theme fields, stacked in a window of 620 px or less.
     await page.setViewportSize({width:390,height:844});
     await page.evaluate(async () => {

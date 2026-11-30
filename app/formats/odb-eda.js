@@ -143,14 +143,15 @@ globalThis.AtriumODBData = (() => {
       const points=[], pins=[], pinNames=new Set();
       const name=unique(packageNames,field(base.footprint.name||base.name,"package_"+(packages.size+1)));
       for (const pad of base.footprint.pads||[]) {
-        if (pad.number==null||pad.number==="") continue;
+        if (pad.kind==="via"||pad.thermalVia) continue;
         const w=pad.w||pad.diameter||pad.drill, h=pad.h||pad.diameter||pad.drill;
         if (!(w>0&&h>0)) continue;
         const shape=F.padShape(pad.shape,w,h)||"rect", g=F.padGeom(shape,w,h,pad.angle||0,pad);
         const rotated=F.padOutline(g).map(q=>A.rotate(q,g.angle)).map(q=>[q[0]+pad.x,q[1]+pad.y]);
         points.push(...rotated);
         const outline=shape==="circle" ? "CR "+pos(xy.local([pad.x,pad.y]))+" "+xy.dimension(w/2) : surface(rotated);
-        pins.push({pin:pad, number:unique(pinNames,field(pad.number,"pin")),outline});
+        const rawNumber=pad.number==null?"":String(pad.number);
+        pins.push({pin:pad, number:unique(pinNames,rawNumber?field(rawNumber,"$NONE$"):"$NONE$"),outline});
       }
       for (const shape of base.footprint.shapes||[]) {
         if (shape.kind==="circle" && shape.r>0) points.push([shape.x-shape.r,shape.y-shape.r],[shape.x+shape.r,shape.y+shape.r]);
@@ -194,18 +195,20 @@ globalThis.AtriumODBData = (() => {
       }
       const byNumber=new Map();
       for (const pad of part.fp.pads||[]) {
+        if (pad.kind==="via"||pad.thermalVia) continue;
         const id=String(pad.number??"");
         if (!byNumber.has(id)) byNumber.set(id,[]);
         byNumber.get(id).push(pad);
       }
       for (const [i,{pin,number:pinName}] of pkg.pins.entries()) {
-        const available=byNumber.get(String(pin.number));
+        const rawId=String(pin.number??"");
+        const available=byNumber.get(rawId);
         const p=available?.length?available.shift():pin;
         const at=A.world([p.x,p.y],item);
-        const net=netOf(item.pinNets?.[p.number]??p.net);
+        const net=netOf(item.pinNets?.[rawId]??p.net);
         const sub=subnet(net,"TOP "+[boardSide,number,i].join(" "));
-        toes.set(padKey({ref:item.ref,pin:String(p.number)},pointKey(at)),sub);
-        component.row.push("TOP "+[i,pos(xy.raw(at)),rotation,orientation,net.number,sub.index,field(p.number,pinName)].join(" "));
+        toes.set(padKey({ref:item.ref,pin:rawId},pointKey(at)),sub);
+        component.row.push("TOP "+[i,pos(xy.raw(at)),rotation,orientation,net.number,sub.index,rawId?field(rawId,pinName):"$NONE$"].join(" "));
       }
       items.push(component);
     }
@@ -222,13 +225,13 @@ globalThis.AtriumODBData = (() => {
       if (!schema.copper.has(layer.key) || f.fn==="NonConductor") return;
       const net=netOf(f.net);
       const at=f.at&&pointKey(f.at), key=at&&padKey(f,at), toe=toes.get(key);
-      if (f.t==="flash" && f.use==="pad") {
+      if (f.t==="flash" && f.use==="pad" && !f.thermalVia) {
         const type=layer.key==="Top"?"T":layer.key==="Bottom"?"D":"I";
         const location=JSON.stringify([key,layer.number,net.number]);
         if (!surfacePads.has(location)) surfacePads.set(location,{at,net,type,layer,key});
       }
+      if (f.use==="via"||f.thermalVia) {appendRefs(viaSubnet(net,at),"C",layer,first,end);return;}
       if (toe) {appendRefs(toe,"C",layer,first,end);return;}
-      if (f.use==="via") {appendRefs(viaSubnet(net,at),"C",layer,first,end);return;}
       const plane=f.t==="pour"||f.t==="region";
       const sub=plane ? (net.plane??=subnet(net,"PLN S E 0")) : (net.trace??=subnet(net,"TRC"));
       // Negative clear-polarity pour holes are geometrical clearances, not conductive features.
@@ -236,20 +239,20 @@ globalThis.AtriumODBData = (() => {
     }
     function hole(hit,layer,first,end) {
       if (end===first || hit.backdrill) return;
-      const at=pointKey(hit.at), key=padKey(hit,at);
-      if (!hit.via) drilledPads.add(key);
+      const at=pointKey(hit.at), key=padKey(hit,at), isVia=Boolean(hit.via||hit.thermalVia);
+      if (!isVia) drilledPads.add(key);
       if (!hit.plated) return;
       const net=netOf(hit.net), toe=toes.get(key);
-      const sub=toe||(hit.via?viaSubnet(net,at):(net.trace??=subnet(net,"TRC")));
+      const sub=!isVia&&toe ? toe : (isVia?viaSubnet(net,at):(net.trace??=subnet(net,"TRC")));
       appendRefs(sub,"H",layer,first,end);
-      const backdrill=hit.via&&backdrills.get(at);
+      const backdrill=isVia&&backdrills.get(at);
       const top=hit.span[0]===0&&backdrill!=="top";
       const bottom=hit.span[1]===model.stack.length-1&&backdrill!=="bottom";
       // CADNET points describe contacts accessible in the finished board.
       // Buried holes remain linked to their copper in eda/data.
       if (!top && !bottom) return;
       const type=top&&bottom?"B":top?"T":"D";
-      holePoints.push({at,net,type,layer,via:hit.via,drill:hit.d});
+      holePoints.push({at,net,type,layer,via:isVia,drill:hit.d});
     }
     function cadPoint({at,net,type,layer,via,drill}) {
       const radius=drill>0?xy.dimension(drill/2):"0.002";

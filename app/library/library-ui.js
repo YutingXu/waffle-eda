@@ -536,16 +536,21 @@ globalThis.AtriumLibraryInspector = (() => {
   function buildPinsTable(def) {
     const k = K(), pins = def?.symbol?.pins || [];
     if (!pins.length) return k.empty({text: "This component has no symbol pins."});
-    const gated = (def.symbol?.parts || 1) > 1;
-    const cols = gated ? ["#", "Name", "Type", "Gate"] : ["#", "Name", "Type"];
+    const gated = (def.symbol?.parts || 1) > 1, alternate = !!def.symbol?.alternate && pins.some(p => p.alt != null), mapped = !!def.pinMap;
+    const cols = ["#", ...(mapped ? ["Pads"] : []), "Name", "Type", ...(gated ? ["Gate"] : []), ...(alternate ? ["View"] : [])];
     return k.analysisTable(cols, pins, pin => {
       const tr = k.el("tr");
+      tr.append(k.el("td", null, String(pin.number ?? "—")));
+      if (mapped) {
+        const pads = globalThis.Atrium?.padsForPin ? Atrium.padsForPin(def, pin.number) : [String(pin.number ?? "")];
+        tr.append(k.el("td", null, pads.join(", ") || "—"));
+      }
       tr.append(
-        k.el("td", null, String(pin.number ?? "—")),
         k.el("td", null, pin.name || "—"),
         k.el("td", null, pin.electrical || "passive")
       );
       if (gated) tr.append(k.el("td", null, pin.part > 0 ? String(pin.part) : "All"));
+      if (alternate) tr.append(k.el("td", null, pin.alt == null ? "Both" : pin.alt ? "De Morgan" : "Normal"));
       return tr;
     }, {wrapClass: "lib-pins-wrap", tableClass: "ui-table"});
   }
@@ -570,6 +575,7 @@ globalThis.AtriumLibraryInspector = (() => {
       add("Placed", refs.length ? refs.slice(0, 10).join(", ") + (refs.length > 10 ? " +" + (refs.length - 10) : "") : "Not placed");
     }
     if (def.symbol?.parts > 1) add("Gates", def.symbol.parts + (def.symbol.alternate ? " + De Morgan" : ""));
+    else if (def.symbol?.alternate) add("Views", "Normal + De Morgan");
     if (!lib && status) {
       // The source's name and a short state badge; the state's sentence is the row's tooltip.
       const val = k.el("span", "ui-prop-value lib-prop-inline");
@@ -877,6 +883,7 @@ globalThis.AtriumLibraryDockUI = (() => {
       {label: "Open library file…", run: () => api.openLibraryFile(P.ctx).then(lib => { if (lib) selectSource(lib.id); })},
       {label: "Add library folder…", run: () => api.folderUI(u => u.addFolder(P.ctx, {started: selectSource, done: () => render()}))},
       {label: "Import library files…", run: () => api.folderUI(u => u.importFiles(P.ctx, {started: selectSource, done: selectSource}))},
+      {label: "Import Altium DbLib…", run: () => globalThis.AtriumLazy?.need?.("AtriumLibraryImportDbLib")?.then(d => d?.openDialog?.(P.ctx, {done: () => render()})).catch(e => P.ctx.info?.(e?.message || "Database library importer could not load."))},
       {label: "Group library…", run: () => api.groupUI(u => u.dialog(P.ctx, P.lib?.kind === "group" ? P.lib.id : null, {onChoose: id => { if (id) selectSource(id); else render(); }}))},
       "-",
       {label: "Get KiCad libraries…", run: () => api.folderUI(u => u.getKiCad(P.ctx, {started: selectSource, done: () => render()}))},

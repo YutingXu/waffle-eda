@@ -207,4 +207,7 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   }
 }
 
-assert.throws(() => I.read("lib.sch", enc.encode('<?xml version="1.0"?><eagle><drawing><library/></drawing></eagle>')), /libraries/);
+assert.throws(() => I.read("lib.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library/></drawing></eagle>')), /No supported documents/);
+const sampleLbr = I.read("sample.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library><packages><package name="P1"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages><symbols><symbol name="S1"><pin name="A" x="0" y="0" length="short"/></symbol></symbols><devicesets><deviceset name="DEV1" prefix="U"><gates><gate name="G$1" symbol="S1" x="0" y="0"/></gates><devices><device name="" package="P1"><connects><connect gate="G$1" pin="A" pad="1"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>'));
+assert.equal(sampleLbr.library.length, 1);
+assert.equal(sampleLbr.library[0].footprint.name, "P1");

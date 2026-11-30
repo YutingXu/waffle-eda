@@ -38,3 +38,5 @@
 .ui-gallery-tabbar {display:flex;max-inline-size:320px;min-inline-size:0;background:var(--app)}
 .ui-gallery-tabbar > .ui-editor-tab-strip {flex:1 1 auto;min-inline-size:0}
 .ui-gallery-tabbar .ui-tab {flex:none;white-space:nowrap}
+.ui-gallery-split-demo {flex:1 1 100%;min-block-size:168px;border:1px solid var(--line);border-radius:var(--r-md)}
+.ui-gallery-cad {block-size:64px}

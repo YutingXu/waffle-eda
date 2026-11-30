@@ -49,7 +49,7 @@ function cases(page) {
     const layouts = await target.locator(".ui-field-measure:visible:has(input.ui-field-number)").evaluateAll(nodes => nodes.map(node => {
       const input = node.querySelector("input"), unit = node.querySelector(".ui-field-unit");
       // In a property row the measure is the field's box and holds the unit; elsewhere the unit follows the field.
-      const inside = node.matches(".ui-prop-row > .ui-field-measure");
+      const inside = node.matches(".ui-prop-row > .ui-field-measure, .ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > .ui-field-measure");
       const field = (inside ? node : input).getBoundingClientRect(), marker = unit.getBoundingClientRect();
       return {
         name:input.getAttribute("aria-label") || input.labels?.[0]?.textContent?.trim(), inside, width:field.width, height:field.height,

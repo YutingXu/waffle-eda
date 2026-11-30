@@ -16,8 +16,8 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //   Session   begin(...).move/key/set/commit for interactive tuning, with gauge data.
 //   Manager   open(ctx): matched-length groups, targets, auto-tune and CSV export.
 //
-// The model is millimetres. Edit plans are {add, remove, modify:[{id, set:{points}}]}.
-// Board data lives in board.lengthTuning = {version:1, groups:[], targets:{}}; xSignals are the signal model's
+// The model is millimetres. Edit plans are {add, remove, modify:[{id, set:{points}}], meanders?:{set, remove}}.
+// Board data lives in board.lengthTuning = {version:1, groups:[], targets:{}, meanders?:[]}; xSignals are the signal model's
 // (signals.js xsView).
 globalThis.AtriumLength = (() => {
   const C0 = 0.299792458; // speed of light, mm per ps
@@ -1311,7 +1311,7 @@ globalThis.AtriumLength = (() => {
     return {points: world, local: pts, added, length, target: opts.target ?? current + need, need,
       reached: Math.abs(added - need) <= Math.max(c.tolerance, 1e-4) || need <= 0, shortfall: Math.max(0, need - added),
       excursions: used.length, amplitude: used.length ? Math.max(...used) : 0, slots: ex.length, capped: ex.filter(e => e.cap < c.amp - 1e-9).length,
-      pitch: c.s, gap: c.gap, style: opts.style || "mitered", pattern: c.pattern, corner: c.corner, ms: (now()) - t0, retries: violations};
+      pitch: c.s, gap: c.gap, side: c.side, style: opts.style || "mitered", pattern: c.pattern, corner: c.corner, ms: (now()) - t0, retries: violations};
   }
   function verify(pts, f, c, ex, amps) {
     const bad = new Set(); if (!c.clear) return bad;
@@ -1461,6 +1461,232 @@ globalThis.AtriumLength = (() => {
     const points = [...track.points.slice(0, k).map(p => [...p]), ...pts, ...track.points.slice(k + 2).map(p => [...p])];
     return {id: track.id, set: {points}};
   }
+
+  // ------------------------------------------------------------------ parametric meanders
+  let meanderSerial = 0;
+  function newMeanderId() {
+    const A = globalThis.Atrium;
+    return A?.id ? A.id() : "md" + Date.now().toString(36) + (meanderSerial++).toString(36);
+  }
+  function hasher() {
+    let h1 = 2166136261, h2 = 5381;
+    function text(s) { for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2, 33) ^ c; } }
+    function value(v) {
+      if (Array.isArray(v)) { text("["); for (const x of v) value(x); text("]"); }
+      else if (v && typeof v === "object") { text("{"); for (const k of Object.keys(v).sort()) if (v[k] !== undefined) { text(k); text(":"); value(v[k]); text(","); } text("}"); }
+      else if (typeof v === "number") text(Number.isFinite(v) ? String(round6(v)) : "nan");
+      else text(String(v));
+    }
+    return {text, value, hex: () => (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0")};
+  }
+  function meanders(board) { return Array.isArray(board?.lengthTuning?.meanders) ? board.lengthTuning.meanders : []; }
+  function meanderById(board, id) { return meanders(board).find(m => m.id === id) || null; }
+  function meanderMatchesItem(def, item) {
+    if (!def || !item) return false;
+    const s = def.source || {};
+    return s.trackId === item.id || s.partnerTrackId === item.id ||
+      (Array.isArray(s.itemIds) && s.itemIds.includes(item.id)) ||
+      (typeof item.groupId === "string" && item.groupId === "meander:" + def.id);
+  }
+  function meanderOfItem(board, item) {
+    if (!item) return null;
+    if (typeof item.groupId === "string" && item.groupId.startsWith("meander:")) return item.groupId.slice(8);
+    const hit = meanders(board).find(d => meanderMatchesItem(d, item));
+    return hit ? hit.id : null;
+  }
+  function meandersOfTrack(board, trackId) {
+    return meanders(board).filter(d => d.source?.trackId === trackId || d.source?.partnerTrackId === trackId || d.source?.itemIds?.includes(trackId));
+  }
+  function meanderOfSelection(board, ids) {
+    const list = ids instanceof Set ? ids : new Set(Array.isArray(ids) ? ids : []);
+    if (!list.size) return null;
+    let id = null;
+    for (const item of board?.items || []) {
+      if (!list.has(item.id)) continue;
+      const m = meanderOfItem(board, item);
+      if (!m || (id && m !== id)) return null;
+      id = m;
+    }
+    return id;
+  }
+  function meanderItems(board, def) {
+    const byId = new Map((board?.items || []).map(i => [i.id, i]));
+    const s = def?.source || {}, out = [], seen = new Set();
+    const push = id => { const it = id ? byId.get(id) : null; if (it && !seen.has(it.id)) { seen.add(it.id); out.push(it); } };
+    if (Array.isArray(s.itemIds)) for (const id of s.itemIds) push(id);
+    push(s.trackId); push(s.partnerTrackId);
+    if (!out.length && s.unionId) for (const it of board?.items || []) if (it.unionId === s.unionId) push(it.id);
+    return out;
+  }
+  function meanderItemHash(board, def) {
+    const itemHashes = meanderItems(board, def).map(it => {
+      const h = hasher();
+      h.value([it.kind, it.net || "", it.layer || "", it.width ?? null, it.points || null, it.arc || null]);
+      return h.hex();
+    }).sort();
+    const h = hasher();
+    h.value(itemHashes);
+    return h.hex();
+  }
+  function meanderSignature(board, defs, def) {
+    const h = hasher(), s = def.source || {};
+    const normSource = {origin: s.origin || "waffle", trackId: s.trackId || null, a: s.a || null, b: s.b || null,
+      window: s.window || null, partnerTrackId: s.partnerTrackId || null, pa: s.pa || null, pb: s.pb || null,
+      itemIds: s.itemIds || null, unionId: s.unionId || null};
+    h.value([def.kind, def.net, def.partner || null, def.layer, def.width ?? null, normSource, def.params || {}]);
+    const own = new Set();
+    for (const it of meanderItems(board, def).sort((a, b) => String(a.id) < String(b.id) ? -1 : 1)) {
+      own.add(it.id);
+      h.value([it.id, it.kind, it.net || "", it.layer || "", it.width ?? null, it.points || null, it.arc || null]);
+    }
+    const nets = new Set([def.net, def.partner].filter(Boolean));
+    for (const it of (board?.items || []).filter(i => !own.has(i.id) && (i.kind === "track" || i.kind === "via") && nets.has(i.net))
+      .sort((a, b) => String(a.id) < String(b.id) ? -1 : 1)) {
+      h.value([it.id, it.kind, it.net, it.layer, it.width ?? null, it.points || [it.x, it.y]]);
+    }
+    return h.hex();
+  }
+  function meanderStatus(board, defs, o = {}) {
+    return meanders(board).map(def => {
+      let stale = false;
+      if (def.sig != null) {
+        stale = meanderSignature(board, defs, def) !== def.sig;
+      } else {
+        const items = meanderItems(board, def);
+        const ids = def.source?.itemIds || [];
+        const isAltium = def.source?.origin === "altium";
+        if ((ids.length && items.length !== ids.length) || (!isAltium && !items.length)) stale = true;
+        else if (def.source?.itemHash != null && meanderItemHash(board, def) !== def.source.itemHash) stale = true;
+        else if (!isAltium && def.params?.target != null && def.net) {
+          const r = netLength(board, defs, def.net, o);
+          if (!r.unrouted && Math.abs(r.length - def.params.target) > (def.params.tolerance ?? 0.05) + 1e-4) stale = true;
+        }
+      }
+      return {id: def.id, kind: def.kind || "single", name: def.name || (def.net ? def.net + " meander" : "Meander"),
+        net: def.net || "", partner: def.partner || null, layer: def.layer || "", style: def.params?.style || "accordion",
+        added: def.added ?? 0, excursions: def.excursions ?? null, origin: def.source?.origin || "waffle", stale};
+    });
+  }
+  const ptNear = (p, q, tol = 1e-4) => Array.isArray(p) && Array.isArray(q) && Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol;
+  function findBaselineSpan(pts, a, b) {
+    if (!Array.isArray(pts) || pts.length < 2 || !a || !b) return null;
+    const ai = [], bi = [];
+    for (let i = 0; i < pts.length; i++) {
+      if (ptNear(pts[i], a)) ai.push(i);
+      if (ptNear(pts[i], b)) bi.push(i);
+    }
+    let best = null;
+    for (const i of ai) for (const j of bi) {
+      if (i === j) continue;
+      const span = Math.abs(j - i);
+      if (!best || span < best.span) best = {lo: Math.min(i, j), hi: Math.max(i, j), reversed: i > j, span};
+    }
+    return best;
+  }
+  function hitMeanderOnTrack(track, def, at) {
+    if (!track || !def || !at) return false;
+    if (def.source?.itemIds?.includes(track.id) && def.source.origin === "altium") return true;
+    const span = findBaselineSpan(track.points, def.source?.a, def.source?.b);
+    if (!span || span.hi <= span.lo) return false;
+    const tol = Math.max((track.width || 0.15) * 2, 0.25);
+    for (let i = span.lo; i < span.hi; i++) {
+      if (Math.sqrt(segPoint2(at[0], at[1], track.points[i][0], track.points[i][1], track.points[i + 1][0], track.points[i + 1][1])) <= tol) return true;
+    }
+    return false;
+  }
+  const PARAM_KEYS = ["style", "sides", "amplitude", "maxAmplitude", "minAmplitude", "gap", "pitch", "miter", "rounding",
+    "corner", "side", "reverse", "align", "target", "targetDelay", "tolerance", "extra", "maxUncoupled", "bumpWidth", "slant", "lead"];
+  function cleanMeanderParams(raw) {
+    const out = {};
+    for (const k of PARAM_KEYS) if (raw[k] !== undefined && raw[k] !== null) out[k] = raw[k];
+    if (out.rounding != null) out.rounding = roundingOf(out.rounding);
+    return out;
+  }
+  function stripMeanderOnShadow(shadow, def, byId, index, trackers) {
+    const s = def.source || {};
+    const multi = Array.isArray(s.itemIds) && s.itemIds.length > 0 && (!s.trackId || s.origin === "altium" ||
+      (def.kind === "pair" && s.itemIds.length > 2) || (def.kind !== "pair" && s.itemIds.length > 1));
+    if (!multi && s.trackId && s.a && s.b) {
+      const tr = byId.get(s.trackId);
+      const span = tr ? findBaselineSpan(tr.points, s.a, s.b) : null;
+      if (!tr || !span) return {ok: false, reason: "Meander baseline track segment could not be located."};
+      let pTr = null, pSpan = null;
+      if (def.kind === "pair" && s.partnerTrackId && s.pa && s.pb) {
+        pTr = byId.get(s.partnerTrackId);
+        pSpan = pTr ? findBaselineSpan(pTr.points, s.pa, s.pb) : null;
+        if (!pTr || !pSpan) return {ok: false, reason: "Partner meander baseline segment could not be located."};
+      }
+      const pts = tr.points.map(p => [...p]);
+      const pair = span.reversed ? [[...s.b], [...s.a]] : [[...s.a], [...s.b]];
+      pts.splice(span.lo, span.hi - span.lo + 1, ...pair);
+      tr.points = pts;
+      index?.replace(tr.id, tr, pts);
+      trackers?.modify.set(tr.id, {id: tr.id, set: {points: pts}});
+      if (pTr && pSpan) {
+        const pPts = pTr.points.map(p => [...p]);
+        const pPair = pSpan.reversed ? [[...s.pb], [...s.pa]] : [[...s.pa], [...s.pb]];
+        pPts.splice(pSpan.lo, pSpan.hi - pSpan.lo + 1, ...pPair);
+        pTr.points = pPts;
+        index?.replace(pTr.id, pTr, pPts);
+        trackers?.modify.set(pTr.id, {id: pTr.id, set: {points: pPts}});
+      }
+      return {ok: true, track: tr, k: span.lo, reversed: span.reversed, partnerTrack: pTr, pk: pSpan?.lo, pReversed: pSpan?.reversed, replaced: false};
+    }
+    if (!s.a || !s.b) return {ok: false, reason: "Meander baseline endpoints are missing."};
+    if (def.kind === "pair" && (!s.pa || !s.pb)) return {ok: false, reason: "Partner meander baseline endpoints are missing."};
+    const members = meanderItems(shadow, def);
+    if (!members.length) return {ok: false, reason: "Meander copper items are missing."};
+    const removeIds = new Set(members.map(i => i.id));
+    for (const id of removeIds) {
+      byId.delete(id);
+      index?.replace(id, {id, kind: "track", net: "", layer: def.layer, points: [[0, 0], [0, 0]]}, [[0, 0], [0, 0]]);
+      trackers?.remove.add(id);
+      trackers?.modify.delete(id);
+    }
+    shadow.items = shadow.items.filter(i => !removeIds.has(i.id));
+    const width = def.width || members.find(i => i.width > 0)?.width || 0.15;
+    const tr = {id: newMeanderId(), kind: "track", net: def.net, layer: def.layer, width, points: [[...s.a], [...s.b]]};
+    shadow.items.push(tr); byId.set(tr.id, tr);
+    index?.replace(tr.id, tr, tr.points);
+    trackers?.add.set(tr.id, tr);
+    let pTr = null;
+    if (def.kind === "pair") {
+      const pWidth = members.find(i => i.net === def.partner && i.width > 0)?.width || width;
+      pTr = {id: newMeanderId(), kind: "track", net: def.partner, layer: def.layer, width: pWidth, points: [[...s.pa], [...s.pb]]};
+      shadow.items.push(pTr); byId.set(pTr.id, pTr);
+      index?.replace(pTr.id, pTr, pTr.points);
+      trackers?.add.set(pTr.id, pTr);
+    }
+    return {ok: true, track: tr, k: 0, reversed: false, partnerTrack: pTr, pk: 0, pReversed: false, replaced: true, removedIds: [...removeIds]};
+  }
+  /** @param {any} spec */
+  function buildMeanderDef(spec) {
+    const {id, kind, name, net, partner, layer, width, trackId, a, b, partnerTrackId, pa, pb, window, params, added, excursions} = spec;
+    return {
+      id: id || newMeanderId(),
+      kind: kind || "single",
+      name: name || (kind === "pair" && partner ? net + " / " + partner + " meander" : net + " meander"),
+      net,
+      ...(partner ? {partner} : {}),
+      layer,
+      ...(width != null ? {width: round6(width)} : {}),
+      source: {
+        origin: "waffle",
+        trackId,
+        a: [round6(a[0]), round6(a[1])],
+        b: [round6(b[0]), round6(b[1])],
+        ...(window ? {window: [round6(window[0]), round6(window[1])]} : {}),
+        ...(partnerTrackId && pa && pb ? {partnerTrackId, pa: [round6(pa[0]), round6(pa[1])], pb: [round6(pb[0]), round6(pb[1])]} : {}),
+      },
+      params: cleanMeanderParams(params || {}),
+      added: round6(added || 0),
+      ...(excursions != null ? {excursions} : {}),
+    };
+  }
+  function finalizeMeanderSigs(board, defs, list) {
+    for (const d of list) d.sig = meanderSignature(board, defs, d);
+    return list;
+  }
   // Apply an edit plan to the board (call inside ctx.edit).
   function applyPlan(board, plan) {
     if (!plan) return;
@@ -1468,6 +1694,18 @@ globalThis.AtriumLength = (() => {
     for (const m of plan.modify || []) { const i = byId.get(m.id); if (i) Object.assign(i, JSON.parse(JSON.stringify(m.set))); }
     if (plan.remove?.length) { const gone = new Set(plan.remove); board.items = board.items.filter(i => !gone.has(i.id)); }
     for (const i of plan.add || []) board.items.push(JSON.parse(JSON.stringify(i)));
+    const mx = plan.meanders;
+    if (mx && (mx.remove?.length || mx.set?.length)) {
+      const drop = new Set(mx.remove || []);
+      const list = meanders(board).filter(d => !drop.has(d.id));
+      for (const d of mx.set || []) {
+        const copy = JSON.parse(JSON.stringify(d));
+        const idx = list.findIndex(x => x.id === copy.id);
+        if (idx >= 0) list[idx] = copy; else list.push(copy);
+      }
+      if (list.length) storeFor(board).meanders = list;
+      else if (store(board)) delete board.lengthTuning.meanders;
+    }
     invalidate(board);
   }
   // Tune one net to `target` using its longest straight segments.
@@ -1485,6 +1723,7 @@ globalThis.AtriumLength = (() => {
     const rate = byDelay ? opts.delayRates || delayRates(board, defs, opts) : null;
     const maxLength = byDelay ? lengthRule(board, net)?.max ?? Infinity : Infinity;
     let added = 0, progress = 0, last = null;
+    const createdMeanders = [];
     // Segments of one track are tuned from the highest index down, so earlier indices stay valid.
     const chosen = [];
     for (const sg of segs) {
@@ -1496,7 +1735,7 @@ globalThis.AtriumLength = (() => {
       const entry = work.get(sg.track.id) || {track: sg.track, points: sg.track.points.map(p => [...p]), offsets: [], live: sg.track.id};
       // Index shift from earlier replacements on lower segment indices of this track.
       let k = sg.k; for (const o of entry.offsets) if (o.k < sg.k) k += o.extra;
-      const a = entry.points[k], b = entry.points[k + 1], trim = (opts.gap || 0.3) * 3;
+      const a = entry.points[k].slice(), b = entry.points[k + 1].slice(), trim = (opts.gap || 0.3) * 3;
       const skip = new Map([[entry.live, new Set([k])]]);
       const near = new Map([[entry.live, new Map([[k - 1, [a[0], a[1], trim]], [k + 1, [b[0], b[1], trim]]])]]);
       const layer = sg.track.layer;
@@ -1518,10 +1757,23 @@ globalThis.AtriumLength = (() => {
       entry.offsets.push({k: sg.k, extra: inner.length});
       entry.live = index.replace(entry.live, sg.track, entry.points).id;
       work.set(sg.track.id, entry);
+      createdMeanders.push(buildMeanderDef({
+        kind: "single", net, layer, width: sg.track.width, trackId: sg.track.id, a, b,
+        window: [0, Math.hypot(b[0] - a[0], b[1] - a[1])],
+        params: {...opts, style: res.style, corner: res.corner, gap: res.gap, pitch: res.pitch, side: res.side,
+          amplitude: opts.amplitude ?? res.amplitude, sides: opts.sides || 1, miter: opts.miter ?? 0.5,
+          rounding: roundingOf(opts.rounding), align: "center", target: byDelay ? undefined : target, tolerance: tol},
+        added: res.added, excursions: res.excursions
+      }));
     }
     const modify = [...work.values()].map(e => ({id: e.track.id, set: {points: e.points}}));
+    if (createdMeanders.length) {
+      const modMap = new Map(modify.map(m => [m.id, m.set.points]));
+      const sigBoard = {...board, items: (board.items || []).map(i => modMap.has(i.id) ? {...i, points: modMap.get(i.id)} : i)};
+      finalizeMeanderSigs(sigBoard, defs, createdMeanders);
+    }
     const reached = Math.abs(need - progress) <= Math.max(tol, 1e-5);
-    return {net, ok: reached, need, added, length: r.length + added, target, plan: {add: [], remove: [], modify},
+    return {net, ok: reached, need, added, length: r.length + added, target, plan: {add: [], remove: [], modify, meanders: {set: createdMeanders, remove: []}},
       reason: reached ? "" : added > 0 ? "Not enough clear space: " + (need - progress).toFixed(3) + (byDelay ? " ps" : " mm") + " short" : "No straight segment with room for a pattern",
       shortfall: Math.max(0, need - progress), ms: (now()) - t0, style: last?.style};
   }
@@ -1571,9 +1823,18 @@ globalThis.AtriumLength = (() => {
       const check = pairChecker(board, index, c, P, N, opts.gap, true);
       const extra = typeof need === "function" ? need(c.track, c.other) : need;
       if (!(extra > 0)) continue;
+      const a = c.track.points[c.k].slice(), b = c.track.points[c.k + 1].slice();
+      const pa = c.other.points[c.ok].slice(), pb = c.other.points[c.ok + 1].slice();
       const r = tunePair(segmentOf(c.track, c.k), segmentOf(c.other, c.ok), {...opts, extra, target: undefined, clearanceFn: check, align: "center"});
       if (!r.ok || (r.addedP + r.addedN) / 2 <= 1e-6) continue;
-      return {r, modify: [trackPlan(c.track, c.k, r.p), trackPlan(c.other, c.ok, r.n)], tracks: [c.track, c.other], addedP: r.addedP, addedN: r.addedN};
+      const meander = buildMeanderDef({
+        kind: "pair", net: P, partner: N, layer: c.track.layer, width: c.track.width,
+        trackId: c.track.id, a, b, partnerTrackId: c.other.id, pa, pb,
+        params: {...opts, style: opts.style || "mitered", gap: opts.gap, sides: opts.sides || 1,
+          miter: opts.miter ?? 0.5, rounding: roundingOf(opts.rounding), amplitude: opts.amplitude ?? r.amplitude, align: "center"},
+        added: (r.addedP + r.addedN) / 2, excursions: r.excursions
+      });
+      return {r, modify: [trackPlan(c.track, c.k, r.p), trackPlan(c.other, c.ok, r.n)], tracks: [c.track, c.other], addedP: r.addedP, addedN: r.addedN, meander};
     }
     return null;
   }
@@ -1582,8 +1843,18 @@ globalThis.AtriumLength = (() => {
     for (const c of coupledSegments(board, shortNet, longNet)) {
       const check = pairChecker(board, index, c, shortNet, longNet, opts.gap, false);
       const extra = typeof need === "function" ? need(c.track) : need;
+      const a = c.track.points[c.k].slice(), b = c.track.points[c.k + 1].slice();
       const r = tuneSkew(segmentOf(c.track, c.k), c.side, {...opts, extra, pairGap: c.gap, clearanceFn: check});
-      if (r.added > 1e-6) return {r, modify: [trackPlan(c.track, c.k, r.points)], tracks: [c.track], added: r.added};
+      if (r.added > 1e-6) {
+        const meander = buildMeanderDef({
+          kind: "skew", net: shortNet, partner: longNet, layer: c.track.layer, width: c.track.width,
+          trackId: c.track.id, a, b,
+          params: {...opts, style: "sawtooth", corner: opts.corner || "mitered", rounding: roundingOf(opts.rounding),
+            amplitude: opts.amplitude ?? r.amplitude, gap: opts.gap, side: -c.side, align: "center"},
+          added: r.added, excursions: r.excursions
+        });
+        return {r, modify: [trackPlan(c.track, c.k, r.points)], tracks: [c.track], added: r.added, meander};
+      }
     }
     return null;
   }
@@ -1836,23 +2107,44 @@ globalThis.AtriumLength = (() => {
   }
   function begin(board, defs, o = {}) {
     if (o.phase) return phaseSession(board, defs, o);
-    let track = o.trackId ? trackById(board, o.trackId) : null;
-    const net = track?.net || o.net;
+    const mode = o.pair ? (o.skew ? "skew" : "pair") : "single";
+    let editing = o.meanderId ? meanderById(board, o.meanderId) : null;
+    if (!editing && o.trackId && o.at && o.retune !== false) {
+      const hitTr = trackById(board, o.trackId);
+      if (hitTr) editing = meandersOfTrack(board, hitTr.id).find(m => m.kind === mode && hitMeanderOnTrack(hitTr, m, o.at)) || null;
+    }
+    let stripped = null;
+    const stripTrackers = {add: new Map(), remove: new Set(), modify: new Map()};
+    if (editing) {
+      const workBoard = {...board, items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
+      const workById = new Map(workBoard.items.map(i => [i.id, i]));
+      stripped = stripMeanderOnShadow(workBoard, editing, workById, null, stripTrackers);
+      if (stripped.ok) {
+        board = workBoard;
+        const ep = editing.params || {};
+        o = {...o};
+        for (const key of PARAM_KEYS) if (o[key] === undefined && ep[key] !== undefined) o[key] = ep[key];
+      } else editing = null;
+    }
+    let track = stripped?.track || (o.trackId ? trackById(board, o.trackId) : null);
+    const net = track?.net || o.net || editing?.net;
     if (!net) throw Error("Choose a routed track to tune.");
     const tracks = (board.items || []).filter(i => i.kind === "track" && i.net === net && i.points?.length > 1);
-    let k;
-    if (o.at) { const ns = nearestSegment(track ? [track] : tracks, o.at); if (ns) { track = ns.track; k = ns.k; } }
+    let k = stripped ? stripped.k : undefined;
+    if (k == null && o.at) { const ns = nearestSegment(track ? [track] : tracks, o.at); if (ns) { track = ns.track; k = ns.k; } }
     if (k == null) { const c = candidateSegments(board, defs, net, o)[0]; if (!c) throw Error("This net has no routed segment to tune."); track = c.track; k = c.k; }
-    const base = netLength(board, defs, net, o), mode = o.pair ? (o.skew ? "skew" : "pair") : "single";
-    let partner = null, pSeg = null, pairInfo = null, pairGapUsed;
+    const base = netLength(board, defs, net, o);
+    let partner = stripped?.partnerTrack || null, pSeg = stripped?.pk ?? null, pairInfo = null, pairGapUsed;
     if (mode !== "single") {
-      pairInfo = pairPartner(board, net);
+      pairInfo = pairPartner(board, net) || (editing?.partner ? {name: editing.partner, partner: editing.partner} : null);
       if (!pairInfo) throw Error("This net is not part of a differential pair.");
-      const pt = (board.items || []).filter(i => i.kind === "track" && i.net === pairInfo.partner && i.layer === track.layer);
-      const a = track.points[k], b = track.points[k + 1], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      const ns = nearestSegment(pt, mid);
-      if (!ns) throw Error("The partner net has no track alongside on this layer.");
-      partner = ns.track; pSeg = ns.k;
+      if (!partner) {
+        const pt = (board.items || []).filter(i => i.kind === "track" && i.net === pairInfo.partner && i.layer === track.layer);
+        const a = track.points[k], b = track.points[k + 1], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        const ns = nearestSegment(pt, mid);
+        if (!ns) throw Error("The partner net has no track alongside on this layer.");
+        partner = ns.track; pSeg = ns.k;
+      }
     }
     const partnerLen = partner ? netLength(board, defs, partner.net, o) : null;
     const timed = globalThis.AtriumTiming?.sessionTarget?.(board, defs, {net, track, partner, base, partnerLen, mode, o});
@@ -1909,11 +2201,18 @@ globalThis.AtriumLength = (() => {
       const sideNow = params.side ?? ((p[0] - seg.a[0]) * f.vx + (p[1] - seg.a[1]) * f.vy >= 0 ? 1 : -1);
       const common = {...params, side: sideNow, window, align: "start", reverse, clearanceFn: check, capCache, tolerance: tolerance / 4};
       let preview, length, plan, result;
+      const mergeStripPlan = (mods) => {
+        if (!stripped?.replaced) return {add: [], remove: [], modify: mods};
+        const modById = new Map(mods.map(m => [m.id, m.set]));
+        const add = [...stripTrackers.add.values()].map(t => modById.has(t.id) ? {...t, ...modById.get(t.id)} : t);
+        const modify = mods.filter(m => !stripTrackers.add.has(m.id));
+        return {add, remove: [...stripTrackers.remove], modify};
+      };
       if (mode === "single") {
         result = tune({...seg, length: base.length}, {...common, target, lead: Math.min(params.gap ?? gapGuess, 0.5)});
         length = base.length + result.added;
         preview = [{id: track.id, points: trackPlan(track, k, result.points).set.points, width: track.width, layer: track.layer, net}];
-        plan = {add: [], remove: [], modify: [trackPlan(track, k, result.points)]};
+        plan = mergeStripPlan([trackPlan(track, k, result.points)]);
       } else if (mode === "pair") {
         const ps = segmentOf(partner, pSeg);
         result = tunePair({...seg, length: base.length}, {...ps, length: partnerLen.length}, {...common, target, side: sideNow, lead: undefined});
@@ -1924,7 +2223,7 @@ globalThis.AtriumLength = (() => {
         length = result.length;
         const mp = trackPlan(track, k, result.p), mn = trackPlan(partner, pSeg, result.n);
         preview = [{id: track.id, points: mp.set.points, width: track.width, layer: track.layer, net}, {id: partner.id, points: mn.set.points, width: partner.width, layer: partner.layer, net: partner.net}];
-        plan = {add: [], remove: [], modify: [mp, mn]};
+        plan = mergeStripPlan([mp, mn]);
       } else {
         const {tTrack, tk, partnerSide} = skewTarget;
         const ts = segmentOf(tTrack, tk);
@@ -1934,7 +2233,7 @@ globalThis.AtriumLength = (() => {
         const lp = (skewTarget.shorter ? base.length : partnerLen.length) + result.added;
         length = lp;
         preview = [{id: tTrack.id, points: mp.set.points, width: tTrack.width, layer: tTrack.layer, net: tTrack.net}];
-        plan = {add: [], remove: [], modify: [mp]};
+        plan = mergeStripPlan([mp]);
       }
       const ratio = target > 0 ? length / target : 1;
       const status = length < target - tolerance ? "short" : length > target + tolerance ? "long" : "within";
@@ -1985,7 +2284,34 @@ globalThis.AtriumLength = (() => {
       },
       properties() { return {...params, target, tolerance, styles: Object.keys(STYLE_NAMES).map(k => ({value: k, label: STYLE_NAMES[k]})), roundings: ROUNDINGS.map(v => ({value: String(v), label: v + "%"}))}; },
       overlay() { return last?.gauge ? {preview: last.preview, gauge: last.gauge, window: last.window, segment: [seg.a, seg.b], sleeve: last.sleeve} : null; },
-      commit() { if (!last) compute(cursor); invalidate(board, [net, partner?.net].filter(Boolean)); return last.plan; },
+      commit() {
+        if (!last) compute(cursor);
+        invalidate(board, [net, partner?.net].filter(Boolean));
+        const out = {...last.plan}, res = last.result;
+        if (res && (res.added > 1e-6 || (res.addedP + res.addedN) / 2 > 1e-6)) {
+          const addedVal = mode === "pair" ? (res.addedP + res.addedN) / 2 : res.added;
+          const activeTrack = mode === "skew" ? skewTarget.tTrack : track;
+          const activeK = mode === "skew" ? skewTarget.tk : k;
+          const activeSeg = segmentOf(activeTrack, activeK);
+          const def = buildMeanderDef({
+            id: editing?.id, name: editing?.name, kind: mode,
+            net: activeTrack.net, partner: mode === "pair" ? partner.net : mode === "skew" ? (skewTarget.shorter ? partner.net : net) : undefined,
+            layer: activeTrack.layer, width: activeTrack.width,
+            trackId: activeTrack.id, a: activeSeg.a, b: activeSeg.b,
+            ...(mode === "pair" ? {partnerTrackId: partner.id, pa: partner.points[pSeg], pb: partner.points[pSeg + 1]} : {}),
+            window: last.window ? [0, Math.hypot(activeSeg.b[0] - activeSeg.a[0], activeSeg.b[1] - activeSeg.a[1])] : undefined,
+            params: {...params, target, tolerance, ...(o.targetDelay != null ? {targetDelay: o.targetDelay} : {}), side: res.side ?? params.side},
+            added: addedVal, excursions: res.excursions
+          });
+          const sigBoard = {...board, items: board.items.map(i => ({...i}))};
+          applyPlan(sigBoard, out);
+          finalizeMeanderSigs(sigBoard, defs, [def]);
+          out.meanders = {set: [def], remove: []};
+        } else if (editing) {
+          out.meanders = {set: [], remove: [editing.id]};
+        }
+        return out;
+      },
       cancel() { last = null; }
     };
     compute(cursor);
@@ -2151,15 +2477,192 @@ globalThis.AtriumLength = (() => {
     }
     return t.targets;
   }
+  function saveShadow(shadow, byId, trackers, itemsToSave) {
+    const trackPoints = [], seen = new Set();
+    for (const it of itemsToSave || []) {
+      if (!it || seen.has(it.id)) continue;
+      seen.add(it.id);
+      if (it.kind === "track" || it.kind === "graphic") trackPoints.push([it, it.points]);
+    }
+    return {
+      items: shadow.items.slice(),
+      byId: new Map(byId),
+      trackPoints,
+      add: new Map(trackers.add),
+      remove: new Set(trackers.remove),
+      modify: new Map(trackers.modify),
+      meanderSet: new Map(trackers.meanderSet),
+      meanderRemove: new Set(trackers.meanderRemove),
+    };
+  }
+  function restoreShadow(shadow, byId, index, trackers, snap, nets) {
+    for (const id of trackers.add.keys()) {
+      if (!snap.add.has(id)) index?.replace(id, {id, kind: "track", net: "", layer: "Top", points: [[0, 0], [0, 0]]}, [[0, 0], [0, 0]]);
+    }
+    shadow.items = snap.items;
+    byId.clear();
+    for (const [k, v] of snap.byId) byId.set(k, v);
+    for (const [it, pts] of snap.trackPoints) {
+      it.points = pts;
+      if (it.kind === "track") index?.replace(it.id, it, pts);
+    }
+    trackers.add.clear(); for (const [k, v] of snap.add) trackers.add.set(k, v);
+    trackers.remove.clear(); for (const k of snap.remove) trackers.remove.add(k);
+    trackers.modify.clear(); for (const [k, v] of snap.modify) trackers.modify.set(k, v);
+    trackers.meanderSet.clear(); for (const [k, v] of snap.meanderSet) trackers.meanderSet.set(k, v);
+    trackers.meanderRemove.clear(); for (const k of snap.meanderRemove) trackers.meanderRemove.add(k);
+    invalidate(shadow, nets);
+  }
+  function retuneOneOnShadow(shadow, defs, index, byId, trackers, def, opts = {}) {
+    const stripped = opts.preStripped || stripMeanderOnShadow(shadow, def, byId, index, trackers);
+    if (!stripped.ok) return {ok: false, added: 0, reason: stripped.reason};
+    const merged = {...(def.params || {}), ...cleanMeanderParams(opts)};
+    // Cap inherited rule-wide tolerances (e.g. Altium TOLERANCE=500mil) so pattern solver & collapse checks stay accurate.
+    const tol = opts.tolerance ?? Math.min(merged.tolerance ?? 0.01, 0.05);
+    const byDelay = Number.isFinite(opts.extraDelay);
+    const untouchedAltium = def.source?.origin === "altium" && def.sig == null;
+    let need;
+    if (opts.needOverride != null) need = opts.needOverride;
+    else if (byDelay) need = opts.extraDelay;
+    else if (opts.target != null || (!untouchedAltium && opts.extra == null && merged.target != null)) {
+      const target = opts.target ?? merged.target;
+      const cur = def.kind === "pair" && def.partner
+        ? (netLength(shadow, defs, def.net, opts).length + netLength(shadow, defs, def.partner, opts).length) / 2
+        : netLength(shadow, defs, def.net, opts).length;
+      need = target - cur;
+    } else if (opts.extra != null || merged.extra != null) {
+      need = opts.extra ?? merged.extra;
+    } else {
+      need = def.added ?? 0;
+    }
+    const tr = stripped.track, k = stripped.k;
+    const putPoints = (track, ptList) => {
+      track.points = ptList;
+      index?.replace(track.id, track, ptList);
+      if (trackers.add.has(track.id)) trackers.add.set(track.id, {...track, points: ptList});
+      else trackers.modify.set(track.id, {id: track.id, set: {points: ptList}});
+    };
+    if (need <= tol / 2) {
+      trackers.meanderSet.delete(def.id); trackers.meanderRemove.add(def.id);
+      invalidate(shadow, [def.net, def.partner].filter(Boolean));
+      return {ok: true, collapsed: true, added: 0, addedP: 0, addedN: 0};
+    }
+    const seg = segmentOf(tr, k), trim = (merged.gap || 0.3) * 3;
+    const skip = new Map([[tr.id, new Set([k])]]);
+    const near = new Map([[tr.id, new Map([[k - 1, [...seg.a, trim]], [k + 1, [...seg.b, trim]]])]]);
+    if (def.kind === "pair" && stripped.partnerTrack) {
+      const pTr = stripped.partnerTrack, pk = stripped.pk, pSeg = segmentOf(pTr, pk);
+      skip.set(pTr.id, new Set([pk]));
+      near.set(pTr.id, new Map([[pk - 1, [...pSeg.a, trim]], [pk + 1, [...pSeg.b, trim]]]));
+      const pr = pairRule(shadow, pairPartner(shadow, def.net)?.name || "", tr.layer);
+      const mid = [(seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2];
+      const measured = Math.sqrt(segPoint2(mid[0], mid[1], pSeg.a[0], pSeg.a[1], pSeg.b[0], pSeg.b[1])) - ((tr.width || 0) + (pTr.width || 0)) / 2;
+      const pairGap = Math.max(0, Math.min(pr?.gap ?? Infinity, Number.isFinite(measured) ? measured : Infinity) - 1e-6);
+      const check = index.checker({net: def.net, partner: def.partner, pairGap: Number.isFinite(pairGap) ? pairGap : 0, layer: tr.layer,
+        clearance: clearanceRule(shadow, def.net, "", tr.layer), gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2),
+        skip, near, clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer)});
+      const r = tunePair({...seg, length: 0}, {...pSeg, length: 0}, {...merged, tolerance: tol, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
+      if (!r.ok || (r.addedP + r.addedN) / 2 <= 1e-6) return {ok: false, added: 0, reason: r.reason || "No room to tune pair meander"};
+      putPoints(tr, trackPlan(tr, k, r.p).set.points);
+      putPoints(pTr, trackPlan(pTr, pk, r.n).set.points);
+      const updated = buildMeanderDef({
+        id: def.id, name: def.name, kind: "pair", net: def.net, partner: def.partner, layer: tr.layer, width: tr.width,
+        trackId: tr.id, a: seg.a, b: seg.b, partnerTrackId: pTr.id, pa: pSeg.a, pb: pSeg.b,
+        params: {...merged, amplitude: merged.amplitude ?? r.amplitude}, added: (r.addedP + r.addedN) / 2, excursions: r.excursions
+      });
+      trackers.meanderSet.set(def.id, updated); trackers.meanderRemove.delete(def.id);
+      invalidate(shadow, [def.net, def.partner]);
+      return {ok: r.reached, added: (r.addedP + r.addedN) / 2, addedP: r.addedP, addedN: r.addedN, shortfall: r.shortfall, def: updated};
+    }
+    if (def.kind === "skew" && def.partner) {
+      const check = index.checker({net: def.net, partner: def.partner, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer),
+        gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2), skip, near, clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer)});
+      const partnerSide = merged.side ? -merged.side : 1;
+      const r = tuneSkew({...seg, length: 0}, partnerSide, {...merged, tolerance: tol, extra: need, target: undefined, clearanceFn: check});
+      if (r.added <= 1e-6) return {ok: false, added: 0, reason: ("reason" in r && r.reason) || "No room for skew bumps"};
+      putPoints(tr, trackPlan(tr, k, r.points).set.points);
+      const updated = buildMeanderDef({
+        id: def.id, name: def.name, kind: "skew", net: def.net, partner: def.partner, layer: tr.layer, width: tr.width,
+        trackId: tr.id, a: seg.a, b: seg.b, params: {...merged, style: "sawtooth", amplitude: merged.amplitude ?? r.amplitude},
+        added: r.added, excursions: r.excursions
+      });
+      trackers.meanderSet.set(def.id, updated); trackers.meanderRemove.delete(def.id);
+      invalidate(shadow, [def.net]);
+      return {ok: r.reached, added: r.added, shortfall: r.shortfall, def: updated};
+    }
+    const check = index.checker({net: def.net, layer: tr.layer, clearance: clearanceRule(shadow, def.net, "", tr.layer),
+      gap: merged.gap ?? Math.max(2 * (tr.width || 0.15), 0.2), skip, near, clearanceFor: other => clearanceRule(shadow, def.net, other, tr.layer)});
+    let res = tune({...seg, length: 0}, {...merged, tolerance: tol, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
+    if (!res.reached && opts.side == null && merged.side == null) {
+      const other = tune({...seg, length: 0}, {...merged, tolerance: tol, side: -1, extra: need, target: undefined, clearanceFn: check, align: merged.align || "center"});
+      if (other.added > res.added + 1e-6) res = other;
+    }
+    if (res.added <= 1e-6) return {ok: false, added: 0, reason: "No room to regenerate meander on baseline segment"};
+    putPoints(tr, trackPlan(tr, k, res.points).set.points);
+    const updated = buildMeanderDef({
+      id: def.id, name: def.name, kind: "single", net: def.net, layer: tr.layer, width: tr.width,
+      trackId: tr.id, a: seg.a, b: seg.b, window: [0, Math.hypot(seg.b[0] - seg.a[0], seg.b[1] - seg.a[1])],
+      params: {...merged, style: res.style, corner: res.corner, gap: res.gap, pitch: res.pitch, side: res.side,
+        amplitude: opts.amplitude ?? merged.amplitude ?? res.amplitude},
+      added: res.added, excursions: res.excursions
+    });
+    trackers.meanderSet.set(def.id, updated); trackers.meanderRemove.delete(def.id);
+    invalidate(shadow, [def.net]);
+    return {ok: res.reached, added: res.added, shortfall: res.shortfall, def: updated};
+  }
+  function retune(board, defs, ids, opts = {}) {
+    const t0 = now();
+    let list = meanders(board);
+    if (ids?.length) { const s = new Set(ids); list = list.filter(m => s.has(m.id)); }
+    if (opts.staleOnly) { const st = new Map(meanderStatus(board, defs, opts).map(s => [s.id, s.stale])); list = list.filter(m => st.get(m.id)); }
+    if (!list.length) return {add: [], remove: [], modify: [], meanders: {set: [], remove: []}, fixed: [], failed: [], ms: 0};
+    const shadow = {...board, rules: globalThis.AtriumRules?.effective?.(board) ?? board.rules,
+      items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
+    const byId = new Map(shadow.items.map(i => [i.id, i]));
+    const index = obstacles(shadow, defs, {});
+    const trackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
+    const fixed = [], failed = [];
+    for (const def of list) {
+      const snap = saveShadow(shadow, byId, trackers, meanderItems(shadow, def));
+      const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, def, opts);
+      if (r.ok) fixed.push({id: def.id, name: def.name, net: def.net, added: r.added, collapsed: !!r.collapsed});
+      else {
+        restoreShadow(shadow, byId, index, trackers, snap, [def.net, def.partner].filter(Boolean));
+        failed.push({id: def.id, name: def.name, net: def.net, reason: r.reason || "Shortfall " + (r.shortfall ?? 0).toFixed(3) + " mm", shortfall: r.shortfall});
+      }
+    }
+    const set = finalizeMeanderSigs(shadow, defs, [...trackers.meanderSet.values()]);
+    return {add: [...trackers.add.values()], remove: [...trackers.remove], modify: [...trackers.modify.values()],
+      meanders: {set, remove: [...trackers.meanderRemove]}, fixed, failed, ms: (now()) - t0};
+  }
+  const regenerate = retune;
+  function removeMeanderPlan(board, ids, opts = {}) {
+    const targetIds = ids?.length ? new Set(ids) : new Set(meanders(board).map(m => m.id));
+    const list = meanders(board).filter(m => targetIds.has(m.id));
+    if (!list.length) return {add: [], remove: [], modify: [], meanders: {set: [], remove: []}};
+    if (opts.keepCopper) return {add: [], remove: [], modify: [], meanders: {set: [], remove: list.map(m => m.id)}};
+    const shadow = {...board, items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
+    const byId = new Map(shadow.items.map(i => [i.id, i]));
+    const trackers = {add: new Map(), remove: new Set(), modify: new Map()};
+    for (const def of list) stripMeanderOnShadow(shadow, def, byId, null, trackers);
+    return {add: [...trackers.add.values()], remove: [...trackers.remove], modify: [...trackers.modify.values()],
+      meanders: {set: [], remove: list.map(m => m.id)}};
+  }
   // Tune every short member of every group (or of `keys`). Members of a pair that are
   // both short are tuned together; pair skew is fixed with intra-pair bumps.
   function autoTune(board, defs, o = {}) {
     const t0 = now();
-    const index = obstacles(board, defs, {}), modify = new Map(), fixed = [], failed = [], phase = [];
+    const index = obstacles(board, defs, {}), fixed = [], failed = [], phase = [];
+    const trackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
     // Tune against a shadow copy whose tracks take each plan as it is made. A fixed revision
     // keeps the shadow's net cache: every net is tuned once and other nets do not change.
     const shadow = {...board, rules: globalThis.AtriumRules?.effective?.(board) ?? board.rules,
-      items: (board.items || []).map(i => i.kind === "track" ? {...i} : i)}, byId = new Map(shadow.items.map(i => [i.id, i]));
+      items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)}, byId = new Map(shadow.items.map(i => [i.id, i]));
+    const mergeMod = m => {
+      if (trackers.add.has(m.id)) trackers.add.set(m.id, {...trackers.add.get(m.id), ...m.set});
+      else trackers.modify.set(m.id, m);
+      const t = byId.get(m.id); if (t) t.points = m.set.points;
+    };
     const done = new Set(), rev = {};
     o = {...o, revision: rev};
     const evaluated = evaluate(board, defs, {...o, revision: undefined});
@@ -2181,21 +2684,50 @@ globalThis.AtriumLength = (() => {
         let vp = startP, vn = startN, added = 0;
         const want = byDelay ? g.targetDelay : clampRule(board, p.positive, g.target);
         const pr = pairRule(board, p.name);
+        const existingPair = meanders(board).filter(m => m.kind === "pair" && ((m.net === p.positive && m.partner === p.negative) || (m.net === p.negative && m.partner === p.positive)));
+        const existingSkew = meanders(board).filter(m => m.kind === "skew" && (m.net === p.positive || m.net === p.negative));
+        const pairNeedsRetune = (existingPair.length || existingSkew.length) &&
+          (Math.min(vp, vn) < want - groupTol || Math.max(vp, vn) > want + groupTol || Math.abs(vp - vn) > ptol || o.retune);
+        let pairSnap = null;
+        if (pairNeedsRetune) {
+          pairSnap = saveShadow(shadow, byId, trackers, [...existingPair, ...existingSkew].flatMap(m => meanderItems(shadow, m)));
+          const strippedPair = new Map();
+          for (const m of [...existingPair, ...existingSkew]) strippedPair.set(m.id, stripMeanderOnShadow(shadow, m, byId, index, trackers));
+          invalidate(shadow, [p.positive, p.negative]);
+          vp = byDelay ? netLength(shadow, defs, p.positive, o).delay : netLength(shadow, defs, p.positive, o).length;
+          vn = byDelay ? netLength(shadow, defs, p.negative, o).delay : netLength(shadow, defs, p.negative, o).length;
+          for (const m of existingPair) {
+            const st = strippedPair.get(m.id);
+            if (!st?.ok) { trackers.meanderRemove.add(m.id); trackers.meanderSet.delete(m.id); continue; }
+            const tr0 = st.track;
+            const needMm = Math.min((want - vp) / (tr0 ? perMm(tr0) : 1), (want - vn) / (tr0 ? perMm(tr0) : 1));
+            const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, m, {...o, tolerance: tol, needOverride: Math.max(0, needMm), preStripped: st});
+            if (r.addedP != null && (r.addedP > 0 || r.addedN > 0)) {
+              const t0m = byId.get(r.def?.source?.trackId), t1m = byId.get(r.def?.source?.partnerTrackId);
+              vp += r.addedP * (t0m ? perMm(t0m) : 1); vn += r.addedN * (t1m ? perMm(t1m) : 1);
+              added += r.addedP + r.addedN;
+            } else if (!r.ok && !r.collapsed) {
+              trackers.meanderRemove.add(m.id); trackers.meanderSet.delete(m.id);
+            }
+          }
+          for (const m of existingSkew) { trackers.meanderRemove.add(m.id); trackers.meanderSet.delete(m.id); }
+        }
         if (Math.min(vp, vn) < want - groupTol && Math.max(vp, vn) < want) {
           const need = (t, u) => Math.min((want - vp) / perMm(t), (want - vn) / perMm(u));
           const r = tunePairNets(shadow, defs, index, p.positive, p.negative, need, {...o, tolerance: tol});
           if (r) {
-            for (const m of r.modify) { modify.set(m.id, m); const t = byId.get(m.id); if (t) t.points = m.set.points; }
+            for (const m of r.modify) mergeMod(m);
             r.tracks.forEach((t, i) => index.replace(t.id, t, r.modify[i].set.points));
             vp += r.addedP * perMm(r.tracks[0]); vn += r.addedN * perMm(r.tracks[1]);
             added += r.addedP + r.addedN;
+            if (r.meander) trackers.meanderSet.set(r.meander.id, r.meander);
           }
         }
         if (o.phase) {
           // Static phase matching: compensate skew near each bend that creates it.
           const po = typeof o.phase === "object" ? o.phase : {};
           const ph = phaseNets(shadow, defs, index, p.positive, p.negative, {...po, tolerance: po.tolerance ?? Math.min(g.pairTolerance / 2, 0.025), maxUncoupled: pr?.maxUncoupled, rounding: o.rounding});
-          for (const m of ph.modify) { modify.set(m.id, m); const t = byId.get(m.id); if (t) t.points = m.set.points; }
+          for (const m of ph.modify) mergeMod(m);
           if (byDelay) {
             vp = netLength(shadow, defs, p.positive).delay;
             vn = netLength(shadow, defs, p.negative).delay;
@@ -2208,35 +2740,92 @@ globalThis.AtriumLength = (() => {
           const need = t => Math.min(skew, Math.max(0, want - Math.min(vp, vn))) / perMm(t);
           const r = skewNets(shadow, defs, index, shortNet, longNet, need, {...o, maxUncoupled: pr?.maxUncoupled, tolerance: Math.min((g.pairTolerance ?? .127) / 4, 0.01)});
           if (r) {
-            for (const m of r.modify) { modify.set(m.id, m); const t = byId.get(m.id); if (t) t.points = m.set.points; }
+            for (const m of r.modify) mergeMod(m);
             index.replace(r.tracks[0].id, r.tracks[0], r.modify[0].set.points);
             if (shortNet === p.positive) vp += r.added * perMm(r.tracks[0]); else vn += r.added * perMm(r.tracks[0]);
             added += r.added;
+            if (r.meander) trackers.meanderSet.set(r.meander.id, r.meander);
           }
         }
         const worst = Math.max(Math.abs(vp - want), Math.abs(vn - want));
         if (worst <= groupTol + 1e-6 && (!g.withinPair || Math.abs(vp - vn) <= ptol + 1e-6)) fixed.push({group: g.name, name: p.name, added});
-        else failed.push({group: g.name, name: p.name, reason: "Pair target error " + worst.toFixed(3) + ", skew " + Math.abs(vp - vn).toFixed(3) + (byDelay ? " ps" : " mm") + " after tuning"});
+        else {
+          if (pairSnap && added <= 1e-6 && !existingPair.every(m => trackers.meanderRemove.has(m.id) && Math.min(vp, vn) >= want - groupTol)) {
+            restoreShadow(shadow, byId, index, trackers, pairSnap, [p.positive, p.negative]);
+          }
+          failed.push({group: g.name, name: p.name, reason: "Pair target error " + worst.toFixed(3) + ", skew " + Math.abs(vp - vn).toFixed(3) + (byDelay ? " ps" : " mm") + " after tuning"});
+        }
       }
       const inXs = new Map();
       for (const m of g.members) if (m.kind === "xsignal") for (const n of m.nets) inXs.set(n, m.name);
       for (const m of g.members) {
-        if (m.status === "pass" || m.status === "skew" || done.has(m.nets[0])) continue;
+        if (done.has(m.nets[0])) continue;
+        if (m.status === "pass" && !o.retune || m.status === "skew") continue;
         if (m.kind === "net" && inXs.has(m.nets[0])) { failed.push({group: g.name, name: m.name, reason: "Also part of xSignal " + inXs.get(m.nets[0]) + " in this group; tune the xSignal instead."}); continue; }
         if (m.status === "unrouted") { failed.push({group: g.name, name: m.name, reason: m.note}); continue; }
-        if (m.status === "long" || m.status === "length" && m.delta > 0) { failed.push({group: g.name, name: m.name, reason: "Longer than the target; reroute it or raise the target."}); continue; }
         // An xSignal is tuned once, whichever group lists it (a rule group and a net class group may both).
         if (m.kind === "xsignal" && m.nets.some(n => done.has(n))) continue;
         const net = m.kind === "xsignal" ? longestNet(shadow, defs, m.nets) : m.nets[0];
         if (!net || done.has(net)) continue;
+        const existingSingle = meanders(board).filter(d => d.kind === "single" && d.net === net);
+        if ((m.status === "long" || m.status === "length" && m.delta > 0) && !existingSingle.length) {
+          failed.push({group: g.name, name: m.name, reason: "Longer than the target; reroute it or raise the target."}); continue;
+        }
         if (m.kind === "xsignal") for (const n of m.nets) done.add(n);
-        const r = tuneNet(shadow, defs, net, {...o, target: m.kind === "xsignal" ? (m.lengthTarget ?? g.target) : clampRule(board, net, m.lengthTarget ?? g.target), currentOffset: m.kind === "xsignal" ? m.length - netLength(shadow, defs, net, o).length : 0,
-          tolerance: Math.min(g.tolerance / 2, o.tolerance ?? 0.02), index,
-          ...(byDelay ? {extraDelay: -m.deltaDelay, delayTolerance: g.delayTolerance / 2, delayRates: rate} : {})});
+        const netTarget = m.kind === "xsignal" ? (m.lengthTarget ?? g.target) : clampRule(board, net, m.lengthTarget ?? g.target);
+        const tolSingle = Math.min(g.tolerance / 2, o.tolerance ?? 0.02);
+        let retunedAdded = 0, netSnap = null;
+        if (existingSingle.length) {
+          netSnap = saveShadow(shadow, byId, trackers, existingSingle.flatMap(d => meanderItems(shadow, d)));
+          const strippedSingle = new Map();
+          for (const d of existingSingle) strippedSingle.set(d.id, stripMeanderOnShadow(shadow, d, byId, index, trackers));
+          invalidate(shadow, [net]);
+          const strippedLen = netLength(shadow, defs, net, o);
+          const curVal = byDelay ? strippedLen.delay : strippedLen.length + (m.kind === "xsignal" ? m.length - netLength(board, defs, net, o).length : 0);
+          const wantVal = byDelay ? g.targetDelay : netTarget;
+          const groupTolVal = byDelay ? g.delayTolerance : g.tolerance;
+          if (curVal > wantVal + groupTolVal) {
+            restoreShadow(shadow, byId, index, trackers, netSnap, [net]);
+            done.add(net);
+            failed.push({group: g.name, name: m.name, reason: "Longer than the target; reroute it or raise the target."});
+            continue;
+          }
+          let remNeed = wantVal - curVal;
+          for (const d of existingSingle) {
+            const st = strippedSingle.get(d.id);
+            if (!st?.ok) { trackers.meanderRemove.add(d.id); trackers.meanderSet.delete(d.id); continue; }
+            const trD = st.track;
+            const per = byDelay && trD ? perMm(trD) : 1;
+            const rr = retuneOneOnShadow(shadow, defs, index, byId, trackers, d, {
+              ...o, tolerance: tolSingle / per, needOverride: Math.max(0, remNeed / per),
+              preStripped: st, ...(byDelay ? {} : {target: netTarget})
+            });
+            if (rr.added > 0) { remNeed -= rr.added * per; retunedAdded += rr.added; }
+            else if (!rr.ok && !rr.collapsed) { trackers.meanderRemove.add(d.id); trackers.meanderSet.delete(d.id); }
+          }
+        }
+        const curMeasure = netLength(shadow, defs, net, o);
+        const curTotal = byDelay ? curMeasure.delay : curMeasure.length + (m.kind === "xsignal" ? m.length - netLength(board, defs, net, o).length : 0);
+        const wantTotal = byDelay ? g.targetDelay : netTarget;
+        const remAfter = wantTotal - curTotal;
+        if (remAfter <= (byDelay ? g.delayTolerance / 2 : tolSingle / 2)) {
+          done.add(net);
+          fixed.push({group: g.name, name: m.name, added: retunedAdded});
+          continue;
+        }
+        const r = tuneNet(shadow, defs, net, {...o, target: netTarget, currentOffset: m.kind === "xsignal" ? m.length - netLength(board, defs, net, o).length : 0,
+          tolerance: tolSingle, index,
+          ...(byDelay ? {extraDelay: remAfter, delayTolerance: g.delayTolerance / 2, delayRates: rate} : {})});
         done.add(net);
-        if (r.plan) for (const mod of r.plan.modify) { modify.set(mod.id, mod); const t = byId.get(mod.id); if (t) t.points = mod.set.points; }
-        if (r.ok) fixed.push({group: g.name, name: m.name, added: r.added});
-        else failed.push({group: g.name, name: m.name, reason: r.reason, shortfall: r.shortfall});
+        if (r.plan) {
+          for (const mod of r.plan.modify) mergeMod(mod);
+          for (const md of r.plan.meanders?.set || []) trackers.meanderSet.set(md.id, md);
+        }
+        if (r.ok) fixed.push({group: g.name, name: m.name, added: retunedAdded + r.added});
+        else {
+          if (netSnap && retunedAdded <= 1e-6 && r.added <= 1e-6) restoreShadow(shadow, byId, index, trackers, netSnap, [net]);
+          failed.push({group: g.name, name: m.name, reason: r.reason, shortfall: r.shortfall});
+        }
       }
     }
     // A single group command promises a complete match. Measure the proposed copper
@@ -2251,9 +2840,14 @@ globalThis.AtriumLength = (() => {
           }
         }
       }
-      if (failed.length) { modify.clear(); fixed.length = 0; }
+      if (failed.length) {
+        trackers.add.clear(); trackers.remove.clear(); trackers.modify.clear();
+        trackers.meanderSet.clear(); trackers.meanderRemove.clear(); fixed.length = 0;
+      }
     }
-    return {plan: {add: [], remove: [], modify: [...modify.values()]}, fixed, failed, phase, ms: (now()) - t0};
+    const set = finalizeMeanderSigs(shadow, defs, [...trackers.meanderSet.values()]);
+    return {plan: {add: [...trackers.add.values()], remove: [...trackers.remove], modify: [...trackers.modify.values()],
+      meanders: {set, remove: [...trackers.meanderRemove]}}, fixed, failed, phase, ms: (now()) - t0};
   }
   // A group target moved inside the member's own Length rule window.
   function clampRule(board, net, target) {
@@ -2440,8 +3034,10 @@ globalThis.AtriumLength = (() => {
       for (const field of [amp, gap, miter]) if (!field.disabled && !field.reportValidity()) return;
       const res = autoTune(board, defs, {...opts(), keys, requireAll: !!keys, style: style.value, amplitude: +amp.value || undefined, gap: +gap.value || undefined,
         sides: +sided.value, miter: miter.valueAsNumber / 100, rounding: +rounding.value || 0, ...(phaseBox.checked ? {phase: {tolerance: .025, distance: 5}} : {})});
-      const ids = new Set(res.plan.modify.map(m => m.id)), touched = board.items.filter(i => ids.has(i.id));
-      if (touched.length) ctx.edit(() => applyPlan(board, res.plan), "Tune matched group", touched);
+      const ids = new Set([...res.plan.modify.map(m => m.id), ...(res.plan.remove || [])]);
+      const touched = board.items.filter(i => ids.has(i.id));
+      if (touched.length || res.plan.add?.length || res.plan.meanders?.set?.length || res.plan.meanders?.remove?.length)
+        ctx.edit(() => applyPlan(board, res.plan), "Tune matched group", touched);
       const netCount = new Set(touched.map(i => i.net)).size;
       invalidate(board);
       report.replaceChildren();
@@ -2464,7 +3060,7 @@ globalThis.AtriumLength = (() => {
 
   function matchPhase(doc, defs, {rounding, edit, info}) {
     const result = autoTune(doc, defs, {phase: {tolerance: .025, distance: 5}, rounding});
-    if (result.plan.modify.length) edit(() => applyPlan(doc, result.plan));
+    if (result.plan.modify.length || result.plan.add?.length || result.plan.remove?.length) edit(() => applyPlan(doc, result.plan));
     const bumps = result.phase.reduce((count, pair) => count + pair.bumps, 0);
     const bad = result.phase.filter(pair => !pair.ok).length;
     info(result.phase.length ? "Static phase matching: " + bumps + " compensation" + (bumps === 1 ? "" : "s") +
@@ -2472,8 +3068,54 @@ globalThis.AtriumLength = (() => {
       (bad ? " · " + bad + " still out of phase" : "") : "No differential pairs in matched-length groups.");
   }
 
+  function inspector(panel, ctx) {
+    const ui = ctx.ui || globalThis.AtriumNavHost?.ui;
+    if (!ui) return null;
+    const doc = ctx.doc, id = ctx.meanderId, def = meanderById(doc, id);
+    if (!def) return null;
+    const st = meanderStatus(doc, ctx.defs, {project: ctx.project}).find(x => x.id === id);
+    const fmt = v => ctx.len ? ctx.len(v) : globalThis.Atrium?.units?.format ? Atrium.units.format(v, ctx.units || "mm") : (+v).toFixed(3) + " mm";
+    const touchedOf = p => {
+      const ids = new Set([...(p.modify || []).map(m => m.id), ...(p.remove || [])]);
+      return (doc.items || []).filter(i => ids.has(i.id));
+    };
+    const s = ui.section(panel, def.name || "Meander"), row = (k, v) => ui.row(s, k, v);
+    row("Pattern", STYLE_NAMES[def.params?.style] || def.params?.style || "Accordion");
+    row("Net", def.partner ? def.net + " / " + def.partner : def.net || "");
+    if (def.added != null) row("Added length", fmt(def.added));
+    if (def.params?.amplitude != null) row("Amplitude", fmt(def.params.amplitude));
+    if (def.params?.gap != null) row("Gap", fmt(def.params.gap));
+    row("Source", def.source?.origin === "altium" && def.sig == null ? "Altium SmartUnion" : st?.stale ? "Changed — regenerate" : "Up to date");
+    const acts = el("div", null, "inspect-actions");
+    acts.append(
+      ui.button("Regenerate", () => {
+        const p = retune(doc, ctx.defs, [id], {project: ctx.project});
+        if (p.failed.length && !p.add.length && !p.modify.length && !p.remove.length) {
+          ctx.info?.(p.failed[0].reason || "Could not regenerate meander");
+          return;
+        }
+        const touched = touchedOf(p);
+        ctx.edit?.(() => applyPlan(doc, p), "Regenerate meander", touched);
+        const next = meanderById(doc, id);
+        if (next) ctx.select?.(meanderItems(doc, next).map(i => i.id));
+        ctx.info?.(p.failed.length ? p.failed[0].reason : "Meander regenerated");
+      }),
+      ui.button("Remove meander", () => {
+        const p = removeMeanderPlan(doc, [id]);
+        const touched = touchedOf(p);
+        ctx.edit?.(() => applyPlan(doc, p), "Remove meander", touched);
+        const sel = p.add.length ? p.add.map(i => i.id) : p.modify.length ? p.modify.map(m => m.id) : [];
+        ctx.select?.(sel);
+        ctx.info?.("Meander removed");
+      })
+    );
+    s.append(acts);
+    return s;
+  }
+
   return Object.freeze({routingIndex, matchPhase, netLength, lengths, netLengths, netNames, invalidate, xSignals, xSignalLength, discoverXSignals, addXSignals,
     tune, tunePair, tuneSkew, tuneNet, autoTune, phaseNets, phaseSession, chainsOf, ROUNDINGS: ROUNDINGS.slice(), roundingOf, applyPlan, candidateSegments, obstacles, clearanceFor, delayRates, begin, draw,
+    meanders, meanderById, meanderOfItem, meanderOfSelection, meanderSignature, meanderStatus, retune, regenerate, removeMeanderPlan, inspector,
     seriesXSignal, matchLength, targetFor, groups, evaluate, evaluateGroup, setTargetFromLongest, csv, open, properties, offset, STYLES: STYLE_NAMES, layerIndex});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.AtriumLength;

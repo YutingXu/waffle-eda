@@ -172,6 +172,7 @@ class Smoke(unittest.TestCase):
         sheet = next(d for d in design["documents"] if d["kind"] == "schematic")
         design["documents"].append({"id": "smoke-child", "kind": "schematic", "name": "Child", "grid": 1.27, "outline": [], "notes": [],
                                     "items": [{"id": "smoke-port", "kind": "port", "text": "SDA", "io": "input", "x": 10, "y": 10}]})
+        design["documents"].append({"id": "smoke-extra", "kind": "schematic", "name": "Extra", "grid": 1.27, "outline": [], "notes": [], "items": []})
         sheet["items"].append({"id": "smoke-sheet", "kind": "sheetsymbol", "x": 20, "y": 20, "w": 20, "h": 15, "name": "Child", "sheet": "smoke-child", "entries": []})
         template = tempfile.TemporaryDirectory(prefix="waffle-headless-parity-")
         cls.addClassCleanup(template.cleanup)
@@ -227,6 +228,7 @@ class Smoke(unittest.TestCase):
             ("union", {"document_id": P, "designators": ["R1", "C1"], "op": "create"}, "plan", True),
             ("duplicate", {"document_id": P, "designators": ["R1"], "dx": 5}, "plan", True),
             ("add_items", {"document_id": P, "items": [{"kind": "via", "x": 20, "y": 15, "diameter": 0.6, "drill": 0.3, "net": "GND", "layer": "Multi"}]}, "plan", True),
+            ("edit_components", {"document_id": P, "changes": [{"designator": "R1", "value": "12k", "dnp": True}]}, "plan", True),
             ("sync_sheet_entries", {"document_id": S, "id": "smoke-sheet"}, "plan", True),
             ("query", {"document_id": P, "expression": "IsComponent Or InNet('GND')"}, None, True),
             ("set_grid", {"document_id": P, "grid": 0.5}, "plan", True),
@@ -234,6 +236,8 @@ class Smoke(unittest.TestCase):
             ("set_hop_overs", {"document_id": S, "on": True}, "plan", True),
             ("add_document", {"kind": "schematic", "name": "Power"}, "plan", True),
             ("rename_document", {"document_id": P, "name": "Main board"}, "plan", True),
+            ("delete_document", {"document_id": "smoke-extra"}, "plan", True),
+            ("rename_project", {"name": "Renamed Smoke"}, "plan", True),
             ("list_variants", {}, None, True),
             ("set_variant", {"variant": None}, "plan", True),
             ("activate_rule_set", {"document_id": P, "name": "JLC 2-layer"}, "plan", True),

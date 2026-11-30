@@ -368,9 +368,10 @@ globalThis.AtriumSchAppearance = (() => {
   function pinText(ctx,part,def,scale,selected){
     if(def?.sourceSymbolShapes || !def?.schDrawing?.pins)return;
     const ink=selected?select:null,sourceFont=def.schDrawing.pinFont;
-    const unit=part.unit||part.part||1; // pin text of a multi-part library symbol carries its gate
+    const unit=part.unit||part.part||1,alt=!!part.alt; // pin text of a multi-part or De Morgan symbol carries its gate/view
     for(const p of def.schDrawing.pins){
       if(p.part>0&&p.part!==unit)continue;
+      if(p.alt!=null&&!!p.alt!==alt)continue;
       const start=A.world(p.start,part),end=A.world(p.end,part),d=A.rotate(part.mirror?[-p.direction[0],p.direction[1]]:p.direction,part.angle||0);
       const vertical=Math.abs(d[1])>.5;
       const angle=vertical?-90:0,sign=vertical?-Math.sign(d[1]):Math.sign(d[0]);

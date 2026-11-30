@@ -184,7 +184,8 @@ globalThis.AtriumLibrary = (() => {
     const x0 = -width / 2, x1 = width / 2, y0 = -Math.round(height / 2 / g) * g, y1 = y0 + height;
     const pins = [];
     const add = (p, x, y, orientation) => pins.push({number: p.number, name: p.name, x: r6(x), y: r6(y), electrical: p.electrical, orientation, length: p.length || len,
-      ...(p.hidden ? {hidden: true} : {}), ...(p.part != null ? {part: p.part} : {})});
+      ...(p.hidden ? {hidden: true} : {}), ...(p.hideName ? {hideName: true} : {}), ...(p.hideNumber ? {hideNumber: true} : {}),
+      ...(p.inverted ? {inverted: true} : {}), ...(p.clock ? {clock: true} : {}), ...(p.part != null ? {part: p.part} : {})});
     const start = n => y0 + topBand + g + Math.floor((rowsN - n) / 2) * g;
     L.forEach((p, i) => p && add(p, x0 - (p.length || len), start(L.length) + i * g, "left"));
     R.forEach((p, i) => p && add(p, x1 + (p.length || len), start(R.length) + i * g, "right"));
@@ -196,10 +197,20 @@ globalThis.AtriumLibrary = (() => {
     return {pins, shapes, parts: 1};
   }
   const DIRS = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]};
+  const ORIENT_ALIASES = {left: "left", right: "right", up: "up", top: "up", down: "down", bottom: "down"};
+  function normalizeOrientation(v) {
+    if (typeof v === "number" && Number.isFinite(v)) {
+      const a = ((Math.round(v / 90) * 90) % 360 + 360) % 360;
+      return {0: "right", 90: "up", 180: "left", 270: "down"}[a] || null;
+    }
+    if (typeof v === "string") return ORIENT_ALIASES[v.trim().toLowerCase()] || null;
+    return null;
+  }
   // Infer a pin's orientation and length from its drawn line when the model lacks them.
   function pinGeometry(p, shapes) {
-    if (p.orientation && DIRS[p.orientation]) return {dir: DIRS[p.orientation], length: p.length ?? 2 * GRID};
-    const line = (shapes || []).find(s => s.kind === "path" && s.points?.length === 2 && A.same(s.points[0], [p.x, p.y]));
+    const orient = normalizeOrientation(p.orientation ?? p.side);
+    if (orient && DIRS[orient]) return {dir: DIRS[orient], length: p.length ?? 2 * GRID};
+    const line = (shapes || []).find(s => s.kind === "path" && s.points?.length === 2 && A.same(s.points[0], [p.x, p.y]) && (p.alt == null || s.alt == null || !!s.alt === !!p.alt));
     if (line) {
       const [t, b] = line.points, dx = t[0] - b[0], dy = t[1] - b[1], l = Math.hypot(dx, dy) || 1;
       return {dir: Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx) || 1, 0] : [0, Math.sign(dy) || 1], length: r6(l), line};
@@ -215,7 +226,7 @@ globalThis.AtriumLibrary = (() => {
     for (const p of model.pins) {
       const {dir, length} = pinGeometry(p, model.shapes);
       const tip = [r6(p.x), r6(p.y)], base = [r6(p.x - dir[0] * length), r6(p.y - dir[1] * length)];
-      const tag = p.part > 0 ? {part: p.part} : {};
+      const tag = {...(p.part > 0 ? {part: p.part} : {}), ...(p.alt != null ? {alt: !!p.alt} : {})};
       // p.extra: fields a newer Waffle stored on the pin (symbolModel), kept as they are.
       const pin = {...(p.extra && typeof p.extra === "object" ? p.extra : {}), number: String(p.number), name: String(p.name ?? ""), x: tip[0], y: tip[1], electrical: p.electrical ?? 4, length: r6(length), orientation: orientationOf(dir), ...tag};
       for (const k of ["id", "nativeId", "nativeIdOwner"]) if (p[k] != null) pin[k] = p[k];
@@ -223,7 +234,7 @@ globalThis.AtriumLibrary = (() => {
       pins.push(pin);
       if (p.hidden) continue;
       art.push(...A.pinArt(p, dir, length, tag));
-      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0});
+      text.push({start: base, end: tip, direction: dir, name: p.hideName ? "" : pin.name, number: p.hideNumber ? "" : pin.number, part: p.part || 0, ...(p.alt != null ? {alt: !!p.alt} : {})});
     }
     const symbol = {...(model.extra && typeof model.extra === "object" ? model.extra : {}), pins, shapes: [...body, ...art]};
     if (parts > 1) symbol.parts = parts;
@@ -232,14 +243,14 @@ globalThis.AtriumLibrary = (() => {
     // Several gates: pin text becomes gate-tagged text shapes so each gate shows its own.
     for (const t of text) {
       const vertical = Math.abs(t.direction[1]) > .5, sign = vertical ? -Math.sign(t.direction[1]) : Math.sign(t.direction[0]);
-      const tag = t.part > 0 ? {part: t.part} : {};
+      const tag = {...(t.part > 0 ? {part: t.part} : {}), ...(t.alt != null ? {alt: !!t.alt} : {})};
       if (t.name) symbol.shapes.push({kind: "text", text: t.name, x: r6(t.start[0] - t.direction[0] * .6), y: r6(t.start[1] - t.direction[1] * .6 + (vertical ? 0 : .7)), size: 2.032, align: sign > 0 ? "right" : "left", angle: vertical ? -90 : 0, pinArt: true, ...tag});
       if (t.number) symbol.shapes.push({kind: "text", text: t.number, x: r6((t.start[0] + t.end[0]) / 2 - (vertical ? .25 : 0)), y: r6((t.start[1] + t.end[1]) / 2 - (vertical ? 0 : .25)), size: 1.8, align: "center", angle: vertical ? -90 : 0, pinArt: true, ...tag});
     }
     return {symbol, schDrawing: null};
   }
   // Editor model from a stored symbol (any source: native, imported, catalogue).
-  const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
+  const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "alt", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
   function symbolModel(symbol) {
     const shapes = symbol?.shapes || [];
     const pinLines = new Set();
@@ -467,13 +478,13 @@ globalThis.AtriumLibrary = (() => {
       for (const p of sym.pins || []) {
         if (Number.isInteger(p.electrical) && p.electrical > 7 && p.electrical < 64) warnings.push("Pin " + p.number + " has an electrical type from a newer version of Waffle; it is kept and ERC does not check it here.");
         else if (p.electrical != null && !(Number.isInteger(p.electrical) && p.electrical >= 0 && p.electrical <= 7)) errors.push("Pin " + p.number + " has an unknown electrical type.");
-        const k = String(p.number) + "|" + (p.part || 0);
-        if (seen.has(k)) errors.push("Pin number " + p.number + " appears twice" + (p.part ? " in gate " + p.part : "") + ".");
-        seen.set(k, p);
+        const k = String(p.number) + "|" + (p.part || 0), views = p.alt === true ? ["a"] : p.alt === false ? ["n"] : ["n", "a"];
+        if (views.some(v => seen.has(k + "|" + v))) errors.push("Pin number " + p.number + " appears twice" + (p.part ? " in gate " + p.part : "") + ".");
+        for (const v of views) seen.set(k + "|" + v, p);
       }
       const tips = new Map();
       for (const p of sym.pins || []) {
-        const k = A.pointKey([p.x, p.y]) + "|" + (p.part || 0);
+        const k = A.pointKey([p.x, p.y]) + "|" + (p.part || 0) + "|" + (p.alt == null ? "" : p.alt ? "a" : "n");
         if (tips.has(k) && !p.hidden && !tips.get(k).hidden) warnings.push("Pins " + tips.get(k).number + " and " + p.number + " share a connection point.");
         tips.set(k, p);
       }
@@ -482,7 +493,7 @@ globalThis.AtriumLibrary = (() => {
     if (fp) for (const x of checkFootprint(fp, o)) if (x.level === "error") errors.push(x.message); else if (x.level === "warning" && o.footprintWarnings !== false) warnings.push(x.message);
     if (sym && fp) {
       const pads = new Set((fp.pads || []).map(p => String(p.number))), pins = new Set((sym.pins || []).map(p => String(p.number)));
-      const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(pins, pads);
+      const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(pins, pads, def.pinMap);
       if (noPad.length) warnings.push("Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
       if (noPin.length) warnings.push("Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
     }
@@ -762,15 +773,39 @@ globalThis.AtriumLibrary = (() => {
     const report = replaceDef(project, def);
     return {def, report, issues: checkFootprint(def.footprint)};
   }
-  // createSymbol(project, {name, prefix, value, pins: text | rows, gates, def_id, footprint_def_id, parameters}) -> {def, report}
+  // createSymbol(project, {name, prefix, value, pins: text | rows, gates, def_id, footprint_def_id, footprint_name, shapes, parameters}) -> {def, report}
   function createSymbol(project, a = {}) {
     const rows = typeof a.pins === "string" ? pinsFromTable(a.pins) : (a.pins || []).map(r => {
       const side = String(r.side || "").toLowerCase();
+      const hasX = r.x != null, hasY = r.y != null;
+      if (hasX !== hasY || (hasX && (!Number.isFinite(r.x) || !Number.isFinite(r.y))))
+        throw Error("Pin " + r.number + " requires both finite numeric x and y.");
+      const orient = r.orientation != null ? normalizeOrientation(r.orientation) : null;
+      if (r.orientation != null && !orient) throw Error("Pin " + r.number + " has unknown orientation " + r.orientation + ".");
       return {number: String(r.number), name: String(r.name ?? ""), electrical: electricalCode(r.type ?? r.electrical, r.name),
-        ...(["left", "right", "top", "bottom"].includes(side) ? {side} : {}), ...(Number.isInteger(r.part) ? {part: r.part} : {}), ...(r.hidden ? {hidden: true} : {})};
+        ...(["left", "right", "top", "bottom"].includes(side) ? {side} : {}),
+        ...(orient ? {orientation: orient} : {}),
+        ...(hasX ? {x: r.x, y: r.y} : {}),
+        ...(Number.isFinite(r.length) && r.length > 0 ? {length: r.length} : {}),
+        ...(Number.isInteger(r.part) ? {part: r.part} : {}),
+        ...(r.hidden ? {hidden: true} : {}),
+        ...(r.hideName ? {hideName: true} : {}),
+        ...(r.hideNumber ? {hideNumber: true} : {}),
+        ...(r.inverted ? {inverted: true} : {}),
+        ...(r.clock ? {clock: true} : {})};
     });
     if (!rows.length) throw Error("Give at least one pin.");
-    const model = symbolFromGates(rows, a.gates);
+    const anyXY = rows.some(r => r.x != null), allXY = rows.every(r => r.x != null && r.y != null);
+    if (anyXY && !allXY) throw Error("Give numeric x and y on every pin when using custom pin coordinates.");
+    const parts = Math.max(1, (a.gates | 0) || rows.reduce((m, r) => Math.max(m, r.part || 0), 1));
+    let model;
+    if (allXY || Array.isArray(a.shapes)) {
+      const shapes = (a.shapes || []).map(s => ({...s}));
+      const pins = allXY ? rows : symbolFromGates(rows, parts).pins;
+      model = {pins, shapes, parts};
+    } else {
+      model = symbolFromGates(rows, a.gates);
+    }
     const built = buildSymbol(model);
     const base = a.def_id ? project.library.find(d => d.id === a.def_id) || (() => { throw Error("The library has no definition " + a.def_id + "."); })() : null;
     const def = base ? JSON.parse(JSON.stringify(base)) : {id: A.id(), name: a.name || "Component", prefix: a.prefix || "U", value: a.value || "", category: "Project components"};
@@ -786,6 +821,7 @@ globalThis.AtriumLibrary = (() => {
       if (!f?.footprint) throw Error("Definition " + a.footprint_def_id + " has no footprint.");
       def.footprint = JSON.parse(JSON.stringify(f.footprint));
     }
+    if (a.footprint_name) def.footprintName = String(a.footprint_name);
     const report = replaceDef(project, def);
     return {def, report};
   }
@@ -975,7 +1011,7 @@ globalThis.AtriumLibrary = (() => {
     const sa = a?.symbol, sb = b?.symbol;
     if (!!sa !== !!sb) out.push(sb ? "symbol added" : "symbol removed");
     else if (sa) {
-      const ma = new Map((sa.pins || []).map(p => [String(p.number) + "|" + (p.part || 0), p])), mb = new Map((sb.pins || []).map(p => [String(p.number) + "|" + (p.part || 0), p]));
+      const ma = new Map((sa.pins || []).map(p => [String(p.number) + "|" + (p.part || 0) + "|" + (p.alt == null ? "" : p.alt ? "a" : "n"), p])), mb = new Map((sb.pins || []).map(p => [String(p.number) + "|" + (p.part || 0) + "|" + (p.alt == null ? "" : p.alt ? "a" : "n"), p]));
       for (const [k, p] of mb) {
         const q = ma.get(k), label = "pin " + p.number + (p.part ? " (gate " + gateLetter(p.part) + ")" : "");
         if (!q) { out.push(label + " added (" + (p.name || "") + ")"); continue; }
@@ -1003,6 +1039,7 @@ globalThis.AtriumLibrary = (() => {
     }
     const m3 = modelChange(a, b);
     if (m3) out.push("3D model " + m3);
+    if (stable(a?.pinMap || null) !== stable(b?.pinMap || null)) out.push("pin map changed");
     for (const f of sourceChanges(a, b)) out.push(f.key + " " + fmt(f.before) + " → " + fmt(f.after));
     return out;
   }
@@ -1365,7 +1402,7 @@ globalThis.AtriumLibrary = (() => {
         ...Object.fromEntries(Object.entries(actions).filter(([name]) => !["commands", "pins", "select"].includes(name)))
       };
       dialog.addEventListener("keydown", e => {
-        if (e.isComposing || e.repeat || e.defaultPrevented || !globalThis.AtriumLabs?.notebookEnabled()) return;
+        if (e.isComposing || e.repeat || e.defaultPrevented) return;
         const field = e.target.isContentEditable || e.target.closest?.("input, textarea, select, [role=textbox]");
         const slash = !field && e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
         if (!slash && e.key !== "F1" && !(e.key.toLowerCase() === "p" && e.shiftKey && (e.metaKey || e.ctrlKey))) {

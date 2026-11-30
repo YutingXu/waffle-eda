@@ -120,7 +120,7 @@ async function screenshot(page, directory, name) {
   await page.screenshot({path:path.join(directory, name + ".png"), animations:"disabled"});
 }
 
-const commandSearch = page => page.getByRole("dialog",{name:"Command palette",exact:true})
+const commandSearch = page => page.getByRole("dialog",{name:"Quick Search",exact:true})
   .getByRole("combobox");
 
 async function preferences(page, audit, detailed) {

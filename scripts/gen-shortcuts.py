@@ -225,7 +225,7 @@ def render(data):
     w("- Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence "
       "over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.")
     w("- Shortcuts contributed by bundled extensions apply while those extensions are enabled.")
-    w("- Commands without a key are still reachable from the menus and the command palette "
+    w("- Commands without a key are still reachable from the menus and Quick Search "
       "(`Mod+Shift+P` or F1).")
     w("")
     w("Presets: " + ", ".join("[%s](#%s)" % (p["title"], anchor(p["title"])) for p in data["presets"]) + ".")
@@ -241,22 +241,21 @@ def render(data):
     w("")
     w("## Search")
     w("")
-    w("There is one search surface, the palette. Each key opens it with a different starting filter, shown as a chip in its "
-      "field; Backspace in the empty field or a click on the chip removes the filter and searches everything. The app bar has "
+    w("There is one search surface, **Quick Search**, with scope tabs (`All`, `Commands >`, `Project @`, `Documents`, `Insert`, `Library`). Each key opens it with a different starting scope; Backspace in the empty field or clicking `All` removes the scope and searches everything. The app bar has "
       "no search field (removed 2026-11-23).")
     w("")
-    w("| Key (default) | Filter | Lists | Menu |")
+    w("| Key (default) | Scope | Lists | Menu |")
     w("| --- | --- | --- | --- |")
-    w("| `/` | none | Everything: objects across the project, documents, commands, settings, library parts, help. | View › Search Everything… |")
-    w("| `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Command Palette… |")
+    w("| `/` | All | Everything: objects across the project, documents, commands, settings, library parts, help. | View › Quick Search… |")
+    w("| `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Quick Search… (`>`) |")
     w("| `Mod+F` | Project | Components (designators), pins and pads, nets, ports, labels and text in every document of the project | Edit › Find… |")
-    w("| `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick Open… |")
-    w("| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of the same palette | Edit › Jump to… |")
+    w("| `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick Search… |")
+    w("| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick Search | Edit › Jump to… |")
     w("")
     w("Find and Replace Text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. "
       "Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip Board on boards "
-      "(Flip Board stays on `V` `B` and View › Flip Board), `Mod+P` was Print (File › Print…) and `/` opened the notebook "
-      "Insert palette at the pointer (Place › Insert or Search…).")
+      "(Flip Board stays on `V` `B` and View › Flip Board), `Mod+P` was Print (File › Print…) and `/` opened Quick Search "
+      "in Insert mode at the pointer (Place › Insert or Search…).")
     w("")
     if data.get("decisions"):
         w("## VS Code keys")
@@ -344,12 +343,12 @@ def render_modern(data):
     w("")
     for line in (
             "**File and edit commands** use the familiar Mac shortcuts, including ⌘S for Save, ⇧⌘S for Save As, ⌘Z for Undo and ⇧⌘Z for Redo.",
-            "**⌘K and ⇧⌘P open the command palette.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. "
-            "Once the palette opens, press Command with the next key to complete the shortcut, or type to search.",
+            "**⌘K and ⇧⌘P open Quick Search.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. "
+            "Once Quick Search opens, press Command with the next key to complete the shortcut, or type to search.",
             "**One letter per tool, as in Figma** (V select, H hand, R route, W wire, P place, N net label, T text, M measure, L layers, "
             "C comment). Hold **Space** to pan in any tool. The letters show in menus, toolbar tooltips and the cheat sheet (⌘?), whose "
             "*Single keys* group lists them first.",
-            "**No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or the palette.",
+            "**No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or Quick Search.",
             "**Nothing macOS keeps for itself** (the list under *Left off* below; tests/editor/keymap.cjs checks every key of every binding against it). "
             "No ⌘ arrows either: on a PC they would be Ctrl arrows, which macOS uses for Spaces.",
             "**On Windows and Linux, Ctrl stands in for ⌘** (`Mod`), so the preset works there unchanged; it is not Mac-only. "

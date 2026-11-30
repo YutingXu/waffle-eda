@@ -25,12 +25,61 @@ globalThis.AtriumPanelUI = (() => {
 
   // ------------------------------------------------------------------ small DOM helpers
   function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
-  function button(text, fn, cls) { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; }
-  function row(label, control, hint) { const l = el("label", null, "panel-row"); l.append(el("span", label), control); if (hint) l.append(el("small", hint)); return l; }
-  function num(v, step, min, max, label, unit="mm") { const i = el("input");i.dataset.numericUnit=unit; i.type = "number"; i.step = String(step); i.min = String(min); i.max = String(max); i.value = String(v); if (label) i.setAttribute("aria-label", label); return i; }
-  function checkbox(v, label) { const i = el("input"); i.type = "checkbox"; i.checked = !!v; if (label) i.setAttribute("aria-label", label); return i; }
-  function sel(values, v) { const s = el("select"); for (const [k, t] of values) s.add(new Option(t, k)); s.value = String(v); return s; }
-  function section(title, open = true) { const d = el("details", null, "panel-section"); d.open = open; d.append(el("summary", title)); return d; }
+  function button(text, fn, cls, variant) {
+    const b = el("button", text, cls ? "ui-button " + cls : "ui-button");
+    b.type = "button";
+    if (variant) b.dataset.variant = variant;
+    b.onclick = fn;
+    return b;
+  }
+  function propRow(label, control) {
+    const isLabelable = control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement || control.classList?.contains("ui-field-measure");
+    const r = el(isLabelable ? "label" : "div", null, "ui-prop-row");
+    r.append(el("span", label), control);
+    return r;
+  }
+  function switchRow(label, input) {
+    input.classList.add("ui-switch");
+    input.setAttribute("role", "switch");
+    const r = el("label", null, "ui-switch-row");
+    r.append(el("span", label), input);
+    return r;
+  }
+  function measure(input, unit) {
+    const wrap = el("span", null, "ui-field-measure");
+    wrap.append(input, el("span", unit, "ui-field-unit"));
+    return wrap;
+  }
+  function pairX(a, sep, b) {
+    const wrap = el("span", null, "panel-pair-x");
+    wrap.append(a, el("span", sep, "panel-sep"), b);
+    return wrap;
+  }
+  function num(v, step, min, max, label, unit = "mm") {
+    const i = el("input", null, "ui-field");
+    i.dataset.numericUnit = unit;
+    i.type = "number"; i.step = String(step); i.min = String(min); i.max = String(max); i.value = String(v);
+    if (label) i.setAttribute("aria-label", label);
+    return i;
+  }
+  function checkbox(v, label) {
+    const i = el("input");
+    i.type = "checkbox"; i.checked = !!v;
+    if (label) i.setAttribute("aria-label", label);
+    return i;
+  }
+  function sel(values, v, label) {
+    const s = el("select", null, "ui-field");
+    for (const [k, t] of values) s.add(new Option(t, k));
+    s.value = String(v);
+    if (label) s.setAttribute("aria-label", label);
+    return s;
+  }
+  function sec(title) {
+    const d = el("section", null, "panel-sec");
+    d.append(el("h3", title, "panel-sec-title"));
+    return d;
+  }
   const svg = (tag, attrs = {}) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v)); return n; };
   const css = name => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || null; } catch { return null; } };
 
@@ -334,43 +383,79 @@ globalThis.AtriumPanelUI = (() => {
       host.info("Panel " + created.name + " created from the “Mouse-bite tabs, 5 mm rails” preset. Its boards stay linked: board edits show here.");
     }
     dialog?.close();
-    const d = el("dialog", null, "work-dialog panel-dialog");
+    const d = el("dialog", null, "work-dialog ui-dialog ui-split-dialog panel-dialog");
     d.setAttribute("aria-label", "Panelize");
     dialog = d;
     const pid = doc.id, cur = () => docById(pid) || host.doc(), P = () => PN().normalize(cur().panel);
     const set = (fn, message) => { if (cur().kind !== "panel") return; if (commit(pid, fn, message)) { fill(); refresh(); } };
 
-    // Header, presets, preview.
-    const summary = el("p", null, "panel-summary"), status = el("p", null, "panel-status");
+    // Header: title, status badge, live summary, Dock toggle, Close.
+    const heading = el("h2", "Panelize", "ui-dialog-title");
+    const statusBadge = el("span", "", "ui-badge");
+    const summary = el("span", null, "panel-summary");
+    const status = el("span", null, "panel-status");
     status.setAttribute("role", "status");
-    const presets = el("div", null, "panel-presets");
-    presets.setAttribute("role", "group"); presets.setAttribute("aria-label", "Presets");
-    for (const pr of PN().PRESETS) {
-      const b = button("", () => {
-        set(next => { const q = PN().applyPreset(next, pr.id); Object.keys(next).forEach(k => delete next[k]); Object.assign(next, q); }, "Preset applied: " + pr.name + ".");
-        pv.classList.remove("is-changing"); void pv.offsetWidth; pv.classList.add("is-changing");
-      }, "panel-preset");
-      b.dataset.preset = pr.id;
-      b.append(el("strong", pr.name), el("small", pr.hint));
-      presets.append(b);
-    }
-    const pv = el("div", null, "panel-preview-wrap"), pvCaption = el("p", null, "panel-hint");
-    pvCaption.textContent = "On the canvas: drag tabs along their edges, the round handles to change gaps and rails; click a board to change its cell.";
+    const headMain = el("div", null, "ui-split-head-main");
+    headMain.append(heading, statusBadge, summary);
+
+    const dockBtn = el("button", null, "ui-icon-button");
+    dockBtn.type = "button";
+    dockBtn.setAttribute("aria-label", "Dock panelize to side");
+    dockBtn.setAttribute("aria-pressed", "false");
+    dockBtn.title = "Dock to side";
+    dockBtn.append(AtriumNavCommon.icon("right"));
+    dockBtn.onclick = () => {
+      const docked = d.dataset.docked === "true";
+      if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
+      dockBtn.setAttribute("aria-pressed", docked ? "false" : "true");
+      dockBtn.title = docked ? "Dock to side" : "Float dialog";
+      dockBtn.setAttribute("aria-label", docked ? "Dock panelize to side" : "Float panelize dialog");
+    };
+    const closeX = el("button", "", "ui-close");
+    closeX.type = "button";
+    closeX.setAttribute("aria-label", "Close Panelize");
+    closeX.onclick = () => d.close();
+    const headTools = el("div", null, "ui-split-head-actions");
+    headTools.append(dockBtn, closeX);
+    const head = el("header", null, "ui-split-head");
+    head.append(headMain, headTools);
+
+    // Preset selector (replaces boxed preset cards).
+    const p0 = P(), boards = PN().panelBoards(project);
+    const presetList = PN().PRESETS;
+    const presetSel = sel([["", "Custom"], ...presetList.map(pr => [pr.id, pr.name])], p0.preset || "", "Preset");
+    const presetHint = el("p", "", "panel-hint");
+    presetSel.onchange = () => {
+      const pr = presetList.find(x => x.id === presetSel.value);
+      if (!pr) return;
+      set(next => { const q = PN().applyPreset(next, pr.id); Object.keys(next).forEach(k => delete next[k]); Object.assign(next, q); }, "Preset applied: " + pr.name + ".");
+      pv.classList.remove("is-changing"); void pv.offsetWidth; pv.classList.add("is-changing");
+    };
+    const presetBar = el("div", null, "panel-preset-bar");
+    presetBar.append(propRow("Preset", presetSel), presetHint);
+
+    // Right CAD preview pane.
+    const cadDim = el("span", "", "panel-cad-dim");
+    const cadHead = el("div", null, "ui-workspace-stage-hd");
+    cadHead.append(el("span", "Live Panel Preview"), cadDim);
+    const pv = el("div", null, "ui-cad-well panel-preview-wrap");
+    const pvCaption = el("p", "Click a board to edit its cell; drag tabs, gaps or rails on the canvas.", "panel-hint");
     const cellBox = el("div", null, "panel-cell");
+    const cadPane = el("div", null, "ui-workspace-stage panel-cad");
+    cadPane.append(cadHead, pv, cellBox, pvCaption);
 
     // Array.
-    const p0 = P(), boards = PN().panelBoards(project);
-    const name = el("input"); name.value = cur().name; name.setAttribute("aria-label", "Panel name");
+    const name = el("input", null, "ui-field"); name.value = cur().name; name.setAttribute("aria-label", "Panel name");
     name.onchange = () => { host.edit(() => { const t = docById(pid); if (t) t.name = name.value.trim() || "Panel"; }); };
-    const board = sel(boards.map(b => [b.id, b.name]), p0.board); board.onchange = () => set(p => { p.board = board.value; });
-    const rows = num(p0.rows, 1, 1, 30, "Rows","ea"), cols = num(p0.cols, 1, 1, 30, "Columns","ea");
+    const board = sel(boards.map(b => [b.id, b.name]), p0.board, "Board"); board.onchange = () => set(p => { p.board = board.value; });
+    const rows = num(p0.rows, 1, 1, 30, "Rows", "ea"), cols = num(p0.cols, 1, 1, 30, "Columns", "ea");
     rows.onchange = () => set(p => { p.rows = +rows.value; }); cols.onchange = () => set(p => { p.cols = +cols.value; });
-    const sx = num(p0.spacing, .1, 0, 50, "Column gap"), sy = num(p0.spacingY ?? p0.spacing, .1, 0, 50, "Row gap"), link = checkbox(p0.spacingY == null, "Same gap for rows and columns");
+    const sx = num(p0.spacing, .1, 0, 50, "Column gap"), sy = num(p0.spacingY ?? p0.spacing, .1, 0, 50, "Row gap"), link = checkbox(p0.spacingY == null, "Same X and Y gap");
     sx.onchange = () => set(p => { p.spacing = +sx.value; if (link.checked) delete p.spacingY; });
     sy.onchange = () => set(p => { if (link.checked) { p.spacing = +sy.value; delete p.spacingY; } else p.spacingY = +sy.value; });
     link.onchange = () => set(p => { if (link.checked) delete p.spacingY; else p.spacingY = p.spacing; });
-    const rot = sel([[0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], p0.rotation); rot.onchange = () => set(p => { p.rotation = +rot.value; });
-    const alt = sel([["none", "None"], ["rows", "Every other row 180°"], ["cols", "Every other column 180°"], ["both", "Checkerboard 180°"]], p0.alternate || "none");
+    const rot = sel([[0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], p0.rotation, "Rotation"); rot.onchange = () => set(p => { p.rotation = +rot.value; });
+    const alt = sel([["none", "None"], ["rows", "Every other row 180°"], ["cols", "Every other column 180°"], ["both", "Checkerboard 180°"]], p0.alternate || "none", "Alternate");
     alt.onchange = () => set(p => { if (alt.value === "none") delete p.alternate; else p.alternate = alt.value; });
     const fitW = num(100, 1, 10, 600, "Fill width"), fitH = num(100, 1, 10, 600, "Fill height");
     const fit = button("Fill", () => {
@@ -379,77 +464,136 @@ globalThis.AtriumPanelUI = (() => {
         if (!f.count) { status.textContent = "Not even one board fits " + fitW.value + " × " + fitH.value + " mm with these rails and gaps."; return; }
         set(p => { p.rows = f.rows; p.cols = f.cols; p.rotation = f.rotation; }, f.rows + " × " + f.cols + " boards fit (" + f.size.join(" × ") + " mm).");
       } catch (e) { status.textContent = e.message; }
-    });
-    const fitRow = el("span", null, "panel-fit"); fitRow.append(fitW, el("span", "×"), fitH, el("span", "mm"), fit);
-    const pair = (...n) => { const s = el("span", null, "panel-pair"); s.append(...n); return s; };
-    const linkLabel = el("label", null, "panel-inline"); linkLabel.append(link, " same");
-    const arr = section("Array");
-    arr.append(row("Board", board), row("Rows × columns", pair(rows, cols)), row("Gap X / Y (mm)", pair(sx, sy), null), row("", linkLabel),
-      row("Rotation", rot), row("Alternate", alt, "turns every other board so connectors face out"), row("Fill a panel size", fitRow, "most boards within the size (JLCPCB's price break is 100 × 100 mm)"));
+    }, null, "secondary");
+    const fitRow = el("span", null, "panel-fit");
+    fitRow.append(fitW, el("span", "×", "panel-sep"), fitH, fit);
+    const arr = sec("Array");
+    arr.append(
+      propRow("Board", board),
+      propRow("Rows × Columns", pairX(rows, "×", cols)),
+      propRow("Gap X / Y (mm)", pairX(sx, "/", sy)),
+      switchRow("Same X and Y gap", link),
+      propRow("Rotation", rot),
+      propRow("Alternate", alt),
+      propRow("Fill size (mm)", fitRow)
+    );
 
     // Separation.
     const seg = el("div", null, "ui-segmented panel-segmented"); seg.setAttribute("role", "radiogroup"); seg.setAttribute("aria-label", "Separation");
-    const sepBtn = (v, text) => { const b = button(text, () => set(p => { p.separation = v; if (v === "vscore") { p.spacing = 0; delete p.spacingY; } else if (!(p.spacing > 0)) p.spacing = 2; }), "ui-segment"); b.dataset.value = v; b.setAttribute("role", "radio"); return b; };
+    const sepBtn = (v, text) => {
+      const b = el("button", text, "ui-segment"); b.type = "button"; b.dataset.value = v; b.setAttribute("role", "radio");
+      b.onclick = () => set(p => { p.separation = v; if (v === "vscore") { p.spacing = 0; delete p.spacingY; } else if (!(p.spacing > 0)) p.spacing = 2; });
+      return b;
+    };
     seg.append(sepBtn("mousebite", "Mouse-bite tabs"), sepBtn("vscore", "V-score"));
-    const tw = num(p0.tabs.width, .1, .3, 50, "Tab width"), tn = num(p0.tabs.perEdge, 1, 0, 12, "Tabs per edge","ea"), th = num(p0.tabs.hole, .05, 0, 3, "Mouse-bite hole"), tp = num(p0.tabs.pitch, .05, .1, 10, "Hole pitch"), to = num(p0.tabs.offset, .05, -2, 2, "Hole offset");
+    const tw = num(p0.tabs.width, .1, .3, 50, "Tab width"), tn = num(p0.tabs.perEdge, 1, 0, 12, "Tabs per edge", "ea");
+    const th = num(p0.tabs.hole, .05, 0, 3, "Mouse-bite hole"), tp = num(p0.tabs.pitch, .05, .1, 10, "Hole pitch"), to = num(p0.tabs.offset, .05, -2, 2, "Hole offset");
     tw.onchange = () => set(p => { p.tabs.width = +tw.value; }); tn.onchange = () => set(p => { p.tabs.perEdge = +tn.value; });
     th.onchange = () => set(p => { p.tabs.hole = +th.value; }); tp.onchange = () => set(p => { p.tabs.pitch = +tp.value; }); to.onchange = () => set(p => { p.tabs.offset = +to.value; });
     const mill = num(p0.mill?.radius || 0, .1, 0, 5, "Mill radius"); mill.onchange = () => set(p => { if (+mill.value > 0) p.mill = {radius: +mill.value}; else delete p.mill; });
-    const resetTabs = AtriumNavCommon.actionButton("Reset dragged tabs", () => set(p => { delete p.tabs.manual; }, "Every tab is automatic again."));
+    const resetTabs = button("Reset dragged tabs", () => set(p => { delete p.tabs.manual; }, "Every tab is automatic again."), null, "secondary");
+    const resetRow = el("div", null, "panel-reset-row"); resetRow.append(resetTabs);
     const tabRows = el("div", null, "panel-grid");
-    tabRows.append(row("Tab width (mm)", tw), row("Tabs per edge", tn), row("Mouse bites (mm)", pair(th, tp), "hole / pitch; 0 hole for solid tabs"), row("Hole offset (mm)", to, "positive moves holes into the board"),
-      row("Mill radius (mm)", mill, "routing-bit radius; inside corners are filleted (0: sharp)"), row("", resetTabs));
-    const sepS = section("Separation");
+    tabRows.append(
+      propRow("Tab width", measure(tw, "mm")),
+      propRow("Tabs per edge", measure(tn, "ea")),
+      propRow("Hole / pitch (mm)", pairX(th, "/", tp)),
+      propRow("Hole offset", measure(to, "mm")),
+      propRow("Mill radius", measure(mill, "mm")),
+      resetRow
+    );
+    const sepS = sec("Separation");
     sepS.append(seg, tabRows);
 
-    // Frame.
-    const rails = el("span", null, "panel-sides"), railW = num(p0.rails.width, .5, 0, 50, "Rail width");
-    for (const s of ["top", "bottom", "left", "right"]) { const c = checkbox(p0.rails[s], s + " rail"); c.onchange = () => set(p => { p.rails[s] = c.checked; }); const l = el("label"); l.append(c, " " + s); rails.append(l); }
+    // Rails & Features.
+    const rails = el("div", null, "panel-sides"), railW = num(p0.rails.width, .5, 0, 50, "Rail width");
+    const railLabels = {top: "Top", bottom: "Bottom", left: "Left", right: "Right"};
+    for (const s of ["top", "bottom", "left", "right"]) {
+      const c = checkbox(p0.rails[s], railLabels[s] + " rail");
+      c.onchange = () => set(p => { p.rails[s] = c.checked; });
+      const l = el("label", null, "ui-checkbox-row");
+      l.append(c, el("span", railLabels[s]));
+      rails.append(l);
+    }
     railW.onchange = () => set(p => { p.rails.width = +railW.value; });
+
     const fe = checkbox(p0.fiducials.enabled, "Fiducials"), fd = num(p0.fiducials.diameter, .1, .2, 5, "Fiducial diameter"), fo = num(p0.fiducials.opening, .1, .2, 10, "Fiducial mask opening");
     fe.onchange = () => set(p => { p.fiducials.enabled = fe.checked; }); fd.onchange = () => set(p => { p.fiducials.diameter = +fd.value; }); fo.onchange = () => set(p => { p.fiducials.opening = +fo.value; });
+    const fidSub = el("div", null, "panel-sub");
+    fidSub.append(propRow("Copper / mask (mm)", pairX(fd, "/", fo)));
+
     const ge = checkbox(p0.tooling.enabled, "Tooling holes"), gd = num(p0.tooling.diameter, .1, .5, 6.5, "Tooling hole diameter");
     ge.onchange = () => set(p => { p.tooling.enabled = ge.checked; }); gd.onchange = () => set(p => { p.tooling.diameter = +gd.value; });
-    const xe = checkbox(p0.text.enabled, "Rail text"), xr = el("input"), xd = checkbox(p0.text.date, "Date on rail"); xr.value = p0.text.revision; xr.placeholder = "A"; xr.setAttribute("aria-label", "Revision");
+    const toolSub = el("div", null, "panel-sub");
+    toolSub.append(propRow("Hole diameter", measure(gd, "mm")));
+
+    const xe = checkbox(p0.text.enabled, "Rail text"), xr = el("input", null, "ui-field"), xd = checkbox(p0.text.date, "Date on rail");
+    xr.value = p0.text.revision; xr.placeholder = "A"; xr.setAttribute("aria-label", "Revision");
     xe.onchange = () => set(p => { p.text.enabled = xe.checked; }); xr.onchange = () => set(p => { p.text.revision = xr.value; }); xd.onchange = () => set(p => { p.text.date = xd.checked; });
-    const T0 = p0.thieving || PN().THIEVING, ce = checkbox(T0.enabled, "Copper thieving"), cp = sel([["dots", "Dots"], ["hatch", "Hatch"]], T0.pattern);
+    const dateLbl = el("label", null, "ui-checkbox-row"); dateLbl.append(xd, el("span", "Date"));
+    const revRow = el("span", null, "panel-rev-row"); revRow.append(xr, dateLbl);
+    const textSub = el("div", null, "panel-sub");
+    textSub.append(propRow("Revision", revRow));
+
+    const T0 = p0.thieving || PN().THIEVING, ce = checkbox(T0.enabled, "Copper thieving"), cp = sel([["dots", "Dots"], ["hatch", "Hatch"]], T0.pattern, "Thieving pattern");
     const cs = num(T0.size, .1, .2, 5, "Thieving size"), cg = num(T0.pitch, .1, .5, 20, "Thieving pitch");
     const thv = fn => set(p => { p.thieving = {...(p.thieving || PN().THIEVING)}; fn(p.thieving); });
     ce.onchange = () => thv(t => { t.enabled = ce.checked; }); cp.onchange = () => thv(t => { t.pattern = cp.value; }); cs.onchange = () => thv(t => { t.size = +cs.value; }); cg.onchange = () => thv(t => { t.pitch = +cg.value; });
-    const withBox = (c, ...rest) => pair(c, ...rest);
-    const frame = section("Frame and features");
-    frame.append(row("Rails", rails), row("Rail width (mm)", railW), row("Fiducials (mm)", withBox(fe, fd, fo), "copper / mask opening, both sides"), row("Tooling holes (mm)", withBox(ge, gd)),
-      row("Rail text", withBox(xe, xr, xd), "board names, revision, date"), row("Copper thieving", withBox(ce, cp), "on every copper layer of the rails"), row("Thieving size / pitch (mm)", pair(cs, cg)));
+    const thvSub = el("div", null, "panel-sub");
+    thvSub.append(propRow("Pattern", cp), propRow("Size / pitch (mm)", pairX(cs, "/", cg)));
 
-    // Fab profile, check, outputs.
+    const frame = sec("Rails & Features");
+    frame.append(
+      propRow("Rails", rails),
+      propRow("Rail width", measure(railW, "mm")),
+      switchRow("Fiducials", fe), fidSub,
+      switchRow("Tooling holes", ge), toolSub,
+      switchRow("Rail text", xe), textSub,
+      switchRow("Copper thieving", ce), thvSub
+    );
+
+    // Panel Check.
     const FP = globalThis.AtriumFabProfiles, profs = FP?.list ? (() => { try { return FP.list(); } catch { return FP.BUILTIN || []; } })() : FP?.BUILTIN || [];
-    const fab = sel([["", "From the board (default JLCPCB 2-layer)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "");
+    const fab = sel([["", "From board (default JLCPCB 2-layer)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
     fab.onchange = () => set(p => { if (fab.value) p.fabProfile = fab.value; else delete p.fabProfile; });
     const drcList = el("ul", null, "panel-drc");
-    const chk = section("Panel check (approximate)");
-    chk.append(row("Check against", fab), drcList);
-    const more = section("Name", false); more.append(row("Panel name", name));
+    const chk = sec("Panel Check (approximate)");
+    chk.append(propRow("Fab profile", fab), drcList);
 
+    const more = el("details", null, "panel-more");
+    more.append(el("summary", "Panel Name", "ui-disclosure-marker"), propRow("Name", name));
+
+    const form = el("div", null, "ui-workspace-controls panel-form");
+    form.append(presetBar, arr, sepS, frame, chk, more);
+    const body = el("div", null, "ui-split-workspace");
+    body.append(form, cadPane);
+
+    // Footer: Export… menu + New panel on left; Close + Export fab ZIP on right.
     async function save(fileName, data) { const ok = await AtriumIO.exportFile(fileName, data); if (ok) status.textContent = "Exported " + fileName + "."; }
     const now = () => new Date();
-    const actions = el("div", null, "work-actions");
-    actions.append(
-      button("Close", () => d.close(), "panel-close"),
-      button("Drawing", async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { status.textContent = e.message; } }),
-      button("Order notes", async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.AtriumFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { status.textContent = e.message; } }),
-      button("STEP", async () => {
+    const exportMenuBtn = button("Export…", null, null, "secondary");
+    AtriumNavCommon.actionMenu(exportMenuBtn, () => [
+      {label: "Panel Drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { status.textContent = e.message; } }},
+      {label: "Order Notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.AtriumFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { status.textContent = e.message; } }},
+      {label: "3D Model (STEP)…", run: async () => {
         try { const L = globalThis.AtriumLazy; if (L && !globalThis.AtriumSTEP) await L.need("AtriumSTEP"); const r = PN().step(host.project(), cur(), {format: "step"}); await save(r.name, r.data); }
         catch (e) { status.textContent = e.message; }
-      }),
-      button("New panel", () => open(host, {create: true})),
+      }}
+    ]);
+    const foot = el("footer", null, "ui-split-foot panel-foot");
+    const footStart = el("div", null, "ui-split-foot-start");
+    footStart.append(exportMenuBtn, button("New panel", () => open(host, {create: true}), null, "secondary"), status);
+    const actions = el("div", null, "ui-split-foot-end work-actions");
+    actions.append(
+      button("Close", () => d.close(), "panel-close", "secondary"),
       button("Export fab ZIP", async () => {
         try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.AtriumFabOutputs.zip(r)); if (r.warnings.length) status.textContent += " " + r.warnings.length + " note(s) in the readme."; }
         catch (e) { status.textContent = e.message; }
-      }, "is-primary"));
+      }, "is-primary", "primary")
+    );
+    foot.append(footStart, actions);
 
-    const head = el("div", null, "panel-head");
-    head.append(el("h2", "Panelize"), summary);
-    d.append(head, el("h3", "Start from a preset"), presets, pv, pvCaption, cellBox, arr, sepS, frame, chk, more, status, actions);
+    d.append(head, body, foot);
     d.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); d.close(); } });
 
     function pick(i) { state.sel = i.row + "," + i.col; state.tab = null; refresh(); refreshInspector(); H.redraw(); }
@@ -463,25 +607,33 @@ globalThis.AtriumPanelUI = (() => {
         const old = pv.querySelector("svg");
         const next = preview(G, pick);
         if (old) old.replaceWith(next); else pv.append(next);
+        cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm";
       }
-      for (const b of presets.children) b.setAttribute("aria-pressed", String(q.preset === b.dataset.preset));
+      const pr = presetList.find(x => x.id === q.preset);
+      presetSel.value = pr ? pr.id : "";
+      presetHint.textContent = pr ? pr.hint : "Custom panel parameters.";
       for (const b of seg.children) b.setAttribute("aria-checked", String(q.separation === b.dataset.value));
       tabRows.hidden = q.separation === "vscore";
-      resetTabs.hidden = !q.tabs.manual;
+      resetRow.hidden = !q.tabs.manual;
+      fidSub.hidden = !q.fiducials.enabled;
+      toolSub.hidden = !q.tooling.enabled;
+      textSub.hidden = !q.text.enabled;
+      thvSub.hidden = !(q.thieving || PN().THIEVING).enabled;
       cellBox.replaceChildren(...cellEditor(dd, () => { refresh(); refreshInspector(); }));
       try {
         const r = PN().check(host.project(), dd);
         const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
         summary.textContent = fmt(r.size[0]) + " × " + fmt(r.size[1]) + " mm · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " +
-          (q.separation === "vscore" ? r.vlines + " V-score lines" : r.tabs + " tabs, " + r.bites + " mouse bites") + " · " + (e ? e + " error" + (e === 1 ? "" : "s") : w ? w + " warning" + (w === 1 ? "" : "s") : "ready for fab");
-        summary.dataset.level = e ? "error" : w ? "warning" : "ok";
+          (q.separation === "vscore" ? r.vlines + " V-score lines" : r.tabs + " tabs, " + r.bites + " mouse bites");
+        statusBadge.textContent = e ? e + " error" + (e === 1 ? "" : "s") : w ? w + " warning" + (w === 1 ? "" : "s") : "Ready for fab";
+        statusBadge.dataset.tone = e ? "danger" : w ? "warning" : "success";
         drcList.replaceChildren(...(r.items.length ? r.items : [{level: "ok", message: "No panel problems found."}]).map(i => {
           const li = el("li", null); li.dataset.level = i.level;
           const text = (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + i.message;
-          if (i.at) { const b = button(text, () => zoomTo(i.at), "panel-finding"); li.append(b); } else li.textContent = text;
+          if (i.at) { const b = button(text, () => zoomTo(i.at), "panel-finding", "quiet"); li.append(b); } else li.textContent = text;
           return li;
         }));
-      } catch (e) { summary.textContent = e.message; }
+      } catch (e) { summary.textContent = e.message; statusBadge.textContent = "Error"; statusBadge.dataset.tone = "danger"; }
     }
     function fill() {
       const q = P(), v = (i, x) => { if (document.activeElement !== i) i.value = String(x); };
@@ -501,13 +653,17 @@ globalThis.AtriumPanelUI = (() => {
       const draft = {...q, rows: n(rows, q.rows), cols: n(cols, q.cols), spacing: n(sx, q.spacing), rails: {...q.rails, width: n(railW, q.rails.width)}, tabs: {...q.tabs, width: n(tw, q.tabs.width), perEdge: n(tn, q.tabs.perEdge)}};
       if (!link.checked) draft.spacingY = n(sy, q.spacingY ?? q.spacing);
       const G = layoutOf(dd, PN().normalize(draft));
-      if (G) { const old = pv.querySelector("svg"), next = preview(G, pick); if (old) old.replaceWith(next); else pv.append(next); }
+      if (G) {
+        const old = pv.querySelector("svg"), next = preview(G, pick);
+        if (old) old.replaceWith(next); else pv.append(next);
+        cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm";
+      }
     }
     syncHook = () => { if (d.open) { fill(); refresh(); } };
     const offs = [host.on?.("change", () => { if (!d.open) return; fill(); refresh(); }), host.on?.("document", () => { if (!host.project().documents.some(x => x.id === pid)) d.close(); })];
     d.onclose = () => { offs.forEach(f => f?.()); if (dialog === d) { dialog = null; syncHook = null; } d.remove(); };
     document.body.append(d);
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:head.querySelector("h2"), body:[presets,pv,cellBox,arr,sepS,frame,chk,more,status], actions, sheet:true, order:"provided", defaultAction:false});
+    globalThis.AtriumShell?.adoptDialog?.(d, {title: heading, body: [body], actions, modeless: true, order: "provided", defaultAction: false});
     d.show();
     fill(); refresh();
     return d;
@@ -525,16 +681,18 @@ globalThis.AtriumPanelUI = (() => {
     const P = PN().normalize(doc.panel), [r, c] = state.sel.split(",").map(Number);
     if (r >= P.rows || c >= P.cols) { state.sel = null; return []; }
     const cell = P.cells[state.sel] || {}, boards = PN().panelBoards(H.project());
-    const box = el("div", null, "panel-cell-editor"), head = el("p", "Cell row " + (r + 1) + ", column " + (c + 1), "panel-cell-title");
+    const box = el("div", null, "panel-cell-editor");
+    const cellHead = el("div", null, "panel-cell-head");
     const change = (fn, msg) => { if (commit(doc.id, next => { const k = state.sel, o = {...(next.cells[k] || {})}; fn(o); if (Object.keys(o).length) next.cells[k] = o; else delete next.cells[k]; }, msg)) { syncDialog(); after?.(); } };
-    const b = sel([["", "Panel board (" + (boards.find(x => x.id === P.board)?.name || "?") + ")"], ...boards.map(x => [x.id, x.name])], cell.board || "");
-    b.setAttribute("aria-label", "Board in this cell"); b.onchange = () => change(o => { if (b.value) o.board = b.value; else delete o.board; });
-    const rot = sel([["", "Panel rotation"], [0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], cell.rotation ?? "");
-    rot.setAttribute("aria-label", "Rotation of this cell"); rot.onchange = () => change(o => { if (rot.value === "") delete o.rotation; else o.rotation = +rot.value; });
+    const reset = button("Reset cell", () => change(o => { Object.keys(o).forEach(k => delete o[k]); }), null, "quiet");
+    cellHead.append(el("p", "Cell row " + (r + 1) + ", column " + (c + 1), "panel-cell-title"), reset);
+    const b = sel([["", "Panel board (" + (boards.find(x => x.id === P.board)?.name || "?") + ")"], ...boards.map(x => [x.id, x.name])], cell.board || "", "Board in this cell");
+    b.onchange = () => change(o => { if (b.value) o.board = b.value; else delete o.board; });
+    const rot = sel([["", "Panel rotation"], [0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], cell.rotation ?? "", "Rotation of this cell");
+    rot.onchange = () => change(o => { if (rot.value === "") delete o.rotation; else o.rotation = +rot.value; });
     const skip = checkbox(cell.skip, "Leave this cell empty"); skip.onchange = () => change(o => { if (skip.checked) o.skip = true; else delete o.skip; });
-    const skipL = el("label", null, "panel-inline"); skipL.append(skip, " Leave empty");
-    const reset = AtriumNavCommon.actionButton("Reset cell", () => change(o => { Object.keys(o).forEach(k => delete o[k]); }));
-    box.append(head, row("Board", b), row("Rotation", rot), row("", skipL), row("", reset));
+    const skipL = el("label", null, "ui-checkbox-row panel-inline"); skipL.append(skip, el("span", "Leave this cell empty"));
+    box.append(cellHead, propRow("Board", b), propRow("Rotation", rot), skipL);
     return [box];
   }
 
