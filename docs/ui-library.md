@@ -615,7 +615,7 @@ These sites still draw their own face. They differ from the settled face, so mov
 
 | Family | Sites | Difference from the library |
 | --- | --- | --- |
-| Chips | `.nav-palette-scope-chip`, `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
+| Chips | `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
 | Avatars and overlay labels | The collaboration roster and toolbar faces (`.collab-face`, `#collab-more`, 24 px with a `currentColor` border) and Clipboard History's kind label (`.clip-kind`, over the thumbnail) | Same families as `.ui-avatar` and `.ui-overlay-label`, but not named in the 2026-11-23 decisions (proposal). |
 | Icon buttons | `.dv-tool`, `.fe-tool` | Their own sizes and radii; `.ui-icon-button` is 24 px with a 6 px radius. |
 | Empty states | 14 module `*-empty` classes listed in `polish.css`, plus about 20 more (`inventory`) with their own margins | Margins and font sizes (11 or 12 px) differ. New code uses `.ui-empty`. |

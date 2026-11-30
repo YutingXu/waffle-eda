@@ -56,7 +56,7 @@ module.exports = async function paletteEngine(browser) {
     paletteView.resolve();
     await labels.filter({hasText:"Teardrops"}).first().waitFor();
     assert.equal(await box.inputValue(),"teardorps");
-    const scope = dialog.getByRole("button",{name:"Remove Commands scope",exact:true});
+    const scope = dialog.locator('.nav-palette-scopes [data-palette-filter="commands"][aria-pressed="true"]');
     assert.ok(await scope.isVisible());
     await box.fill("@U1-3");
     assert.equal(await scope.isVisible(),false);
@@ -81,19 +81,19 @@ module.exports = async function paletteEngine(browser) {
     const fileGroup=dialog.getByRole("group",{name:"File",exact:true});
     await fileGroup.getByRole("option",{name:/^Save Project/}).waitFor();
     assert.equal(await fileGroup.count(),1);
-    assert.deepEqual(await dialog.locator(".nav-palette-group").allTextContents().then(headings=>headings.slice(0,2)),["File","View"]);
-    await scope.click();
+    assert.deepEqual(await dialog.locator(".nav-palette-group > span:first-child").allTextContents().then(headings=>headings.slice(0,2)),["File","View"]);
+    await dialog.locator('.nav-palette-scopes [data-palette-filter=""]').click();
     assert.equal(await scope.isVisible(),false);
     assert.equal(await box.evaluate(node=>node===document.activeElement),true);
     await box.fill("@U1");
     await labels.filter({hasText:/^U1$/}).first().waitFor();
     await box.press("Escape");
-    // View › Search Everything… (the app bar has no Search field since 2026-11-23).
+    // View › Quick Search… (the app bar has no Search field since 2026-11-23).
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     assert.equal(await dialog.getAttribute("data-mode"),"search");
     await box.fill("resistor");
-    await dialog.locator(".nav-palette-group").filter({hasText:/^Library$/}).waitFor();
-    assert.equal(await dialog.locator(".nav-palette-group").first().textContent(),"Top hit");
+    await dialog.locator(".nav-palette-group > span:first-child").filter({hasText:/^Library$/}).waitFor();
+    assert.equal(await dialog.locator(".nav-palette-group > span:first-child").first().textContent(),"Top hit");
     await box.press("Escape");
     assert.equal(await page.evaluate(() => document.activeElement === AtriumNavHost.canvas()),true);
 

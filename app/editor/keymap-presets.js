@@ -82,7 +82,7 @@ globalThis.AtriumKeymapPresets = (() => {
   }});
   // [key, VS Code meaning, Altium-style default, VS Code-like preset, why]. Rendered into docs/shortcuts.md.
   const VSCODE_DECISIONS=[
-    ["Mod+Shift+P / F1","Command palette","Command palette","Command palette","Same meaning everywhere."],
+    ["Mod+Shift+P / F1","Quick Search","Quick Search","Quick Search","Same meaning everywhere."],
     ["Mod+P","Quick open","Quick open","Quick open","Quick open lists the project's documents and recent files (2026-11-23; was Print, as in Altium). Print stays on File › Print…."],
     ["Mod+E","Quick open (Windows)","—","Quick open",""],
     ["Mod+Shift+O","Go to symbol in editor","Jump to object","Jump to object","Free in Altium: added to the default."],
@@ -155,7 +155,7 @@ globalThis.AtriumKeymapPresets = (() => {
     ["Right-click › Done / Oops / Cancel","finish, undo a pick, abort","F6 / F7 / F8","Done / Oops / Cancel","Waffle's right-click ends the current stage, as in Altium; the Allegro pop-up menu is not reproduced."],
     ["Right-click › Next","next candidate under the pointer","—","—","No equivalent: click again to cycle overlapping objects."],
     ["Strokes (right-drag gestures)","stroke commands (copy, move, zoom, undo…)","—","—","Right-drag pans in Waffle; there is no stroke recogniser."],
-    ["Typed commands (add connect, slide, move, delete, show element, zoom fit…)","the command console","X, then the command","The command line maps the common ones","add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: the command palette."],
+    ["Typed commands (add connect, slide, move, delete, show element, zoom fit…)","the command console","X, then the command","The command line maps the common ones","add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: Quick Search."],
     ["Environment aliases / funckey","user key bindings in the env file","—","Tools › Keyboard Shortcuts…","Waffle imports VS Code keybindings, not Allegro env files."],
     ["Design Workflow / Options, Find and Visibility panes","the right-hand panes","—","Properties, Filter and View Configuration panels","Not key bindings."]
   ];
@@ -233,10 +233,10 @@ globalThis.AtriumKeymapPresets = (() => {
   K.definePreset("modern",{title:"Modern (Mac)",table:MODERN,bindings:MODERN_MODULES});
   // Why each Modern binding is what it is, by key (docs/keymap-modern-mac.md). Keys not listed take their command's note.
   const MODERN_WHY={
-    "F1":"Open the command palette.","/":"Search everything (commands, objects, documents).",
+    "F1":"Open Quick Search.","/":"Search everything (commands, objects, documents).",
     "Mod+N":"macOS: New.","Mod+O":"macOS: Open.","Mod+S":"macOS: Save (repeated ⌘S is safe: incremental save).","Mod+Shift+S":"macOS: Save As / Duplicate.",
     "Mod+P":"macOS: Print stays standard. Quick open moves to ⇧⌘O.","Mod+W":"Tabbed Mac apps (Safari, Xcode): ⌘W closes the tab, in every context (a placement is cancelled first), so it never reaches the window's Close and quits.","Mod+Shift+T":"Safari and browsers: reopen the closed tab.",
-    "Mod+K":"Linear, Raycast, Figma, Slack: ⌘K is the command palette. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style).","Mod+Shift+P":"VS Code alias for the palette.",
+    "Mod+K":"Linear, Raycast, Figma, Slack: ⌘K is Quick Search. It opens at once; the next ⌘ key runs a ⌘K chord (VS Code style).","Mod+Shift+P":"VS Code alias for Quick Search.",
     "Mod+Shift+O":"Xcode: Open Quickly.","Mod+Z":"macOS: Undo.","Mod+Shift+Z":"macOS: Redo.","Mod+Y":"PC fallback: Ctrl+Y redo (⌘Y is free on macOS).","Mod+Alt+Z":"Open History beside Undo and Redo.",
     "Mod+X":"macOS: Cut.","Mod+C":"macOS: Copy.","Mod+V":"macOS: Paste.","Mod+Shift+V":"Paste Special (Mac apps use ⇧⌘V for a special paste).","Mod+Alt+V":"Clipboard history: the visual clipboard.",
     "Mod+A":"macOS: Select All.","Mod+Shift+A":"Deselect (Illustrator, Affinity).","Mod+D":"Figma, Sketch: Duplicate.",

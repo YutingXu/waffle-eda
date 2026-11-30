@@ -617,7 +617,7 @@ async function auditDialogs(page, session, report, action, context, original) {
       const strays = await strayShortcuts(locator);
       report.dialogs.push({...surface, action, context, fields:items.length, sections:sections.length,
         fieldText, census, measurements, failures:G.failures(measurements)});
-      if (surface.name === "Insert palette" && !report.controls.some(probe => probe.label === "Insert palette provider refresh")) {
+      if ((surface.name === "Insert palette" || action === "insert-palette") && !report.controls.some(probe => probe.label === "Insert palette provider refresh")) {
         const refresh = await locator.evaluate(async dialog => {
           const input = dialog.querySelector("input[role=combobox]");
           const results = document.getElementById(input.getAttribute("aria-controls"));

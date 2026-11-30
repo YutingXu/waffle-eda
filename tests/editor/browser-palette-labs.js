@@ -65,7 +65,7 @@ module.exports=async function paletteLabs(browser) {
     await placeSummary.click();
     assert.equal(await insert.isVisible(),true,"Place shows Insert or Search…");
     await placeSummary.click();
-    const scope=dialog.getByRole("button",{name:"Remove Commands scope",exact:true});
+    const scope=dialog.locator('.nav-palette-scopes [data-palette-filter="commands"][aria-pressed="true"]');
     const selected=dialog.locator('[role=option][aria-selected=true]'), labels=dialog.locator(".nav-palette-label");
     const redraws=await dialog.locator('[role="listbox"]').evaluateHandle(list=>{
       const probe={count:0,stop() {observer.disconnect();return probe.count;}};
