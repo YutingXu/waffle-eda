@@ -126,6 +126,7 @@ async function run() {
     const ruleSet = async () => {
       await menu(page, "design", "rule-sets");
       const dialog = page.locator("dialog.rset-dialog[open]");
+      await dialog.getByRole("tab", {name: /Fab & Library Presets/}).click();
       await dialog.getByRole("option").filter({hasText: /^JLC 2-layer/}).click();
       await dialog.getByRole("button", {name: "Make active", exact: true}).click();
       await dialog.getByRole("status").filter({hasText: "JLC 2-layer is now the active rule set"}).waitFor();

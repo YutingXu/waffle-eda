@@ -199,56 +199,97 @@ globalThis.AtriumRuleGroups = (() => {
 
   // ---------------------------------------------------------------- dialog section
   function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  function button(text, act, cls, title) { const b = el("button", text, cls); b.type = "button"; b.onclick = act; if (title) b.title = title; return b; }
-  // o: {ctx, project(), board(), say(text)}; o.ctx.edit wraps each change in one undo step.
+  function formatConstraint(text) {
+    const raw = String(text || "").trim();
+    if (!raw || raw === "No attributes") return el("span", raw === "No attributes" ? "All nets routed" : "—", "rset-type");
+    const clean = raw
+      .replace(/\bMinimum\s+\w+\s*=\s*/gi, "Min ")
+      .replace(/\bMaximum\s+\w+\s*=\s*/gi, "Max ")
+      .replace(/\bPreferred\s+\w+\s*=\s*/gi, "Pref ")
+      .replace(/\bAllow short circuit=No\b/gi, "Disallowed")
+      .replace(/\bAllow short circuit=Yes\b/gi, "Allowed")
+      .replace(/\bTopology=/gi, "")
+      .replace(/=/g, ": ");
+    return el("span", clean, "rset-constraint", {title: clean});
+  }
+  // o: {ctx, project(), board(), say(text), onChange(), onCount(n)}; o.ctx.edit wraps each change in one undo step.
   function section(o) {
     const root = el("section", null, "rgrp", {"aria-label": "Rule sets on this board"});
-    const head = el("div", null, "rgrp-head");
-    head.append(el("h3", "Sets on this board"), el("p", "Disabled sets are not checked and routing ignores them. Priorities stay as they are across the enabled sets.", "rgrp-help"));
-    const items = el("div", null, "ui-list rgrp-items", {role: "listbox", "aria-label": "Board rule sets"});
-    const detail = el("div", null, "rgrp-detail");
-    const body = el("div", null, "rgrp-body"); body.append(items, detail);
-    const nameIn = el("input", null, "rgrp-name", {type: "text", maxlength: "128", placeholder: "Set name", "aria-label": "Rule set name"});
-    let selected = null;
+    const split = el("div", null, "ui-split-manager");
+    const side = el("div", null, "ui-manager-side");
+    const sideHd = el("div", null, "rset-side-hd");
+    const sideActs = el("div", null, "rset-side-acts");
+    const moreBtn = el("button", null, "ui-icon-button", {type: "button", "data-size": "sm", "aria-label": "Board set actions", title: "More actions", "data-menu-indicator": "custom"});
+    moreBtn.append(AtriumNavCommon.icon("more"));
+    sideActs.append(moreBtn);
+    sideHd.append(el("span", "Sets on board"), sideActs);
+    const items = el("div", null, "ui-list ui-manager-side-list", {role: "listbox", "aria-label": "Board rule sets"});
+    const nameIn = el("input", null, "ui-field", {type: "text", maxlength: "128", placeholder: "New set name…", "aria-label": "Rule set name"});
+    const newBtn = el("button", "New", "ui-button", {type: "button", "data-variant": "secondary", title: "Create an empty set with the typed name"});
+    const sideFoot = el("div", null, "ui-manager-side-foot");
+    sideFoot.append(nameIn, newBtn);
+    side.append(sideHd, items, sideFoot);
+
+    const detail = el("div", null, "ui-manager-main");
+    split.append(side, detail);
+    root.append(split);
+
+    let selected = null, filterQuery = "";
     const rules = () => R().effective(o.board(), o.project());
     const run = (fn, done) => { try { let out; o.ctx.edit(() => { out = edit(o.board(), o.project(), fn); }); if (done) o.say(done(out)); paint(); o.onChange?.(); } catch (e) { o.say(e.message); } };
     const typed = () => nameIn.value.trim();
-    const tools = el("div", null, "work-toolbar rgrp-tools");
-    tools.append(nameIn,
-      button("New", () => { const n = typed(); if (!n) { o.say("Type a name for the new set."); nameIn.focus(); return; } run(r => create(r, n).name, x => { selected = x; nameIn.value = ""; return "Created rule set " + x + "."; }); }, "", "Create an empty set with the typed name"),
-      button("Duplicate", () => { if (!selected) return; run(r => duplicate(r, selected, typed() || undefined).name, x => { selected = x; nameIn.value = ""; return "Duplicated as " + x + " (disabled; enable it to use it)."; }); }, "", "Copy the selected set and its rules"),
-      button("Rename", () => { const n = typed(); if (!selected || !n) { o.say("Select a set and type its new name."); return; } run(r => rename(r, selected, n).name, x => { selected = x; nameIn.value = ""; return "Renamed to " + x + "."; }); }, "", "Rename the selected set to the typed name"),
-      button("Import…", async () => {
-        try {
-          const f = o.ctx.pickFile ? await o.ctx.pickFile([".json", ".waffle-rules"]) : null;
-          if (!f) return;
-          const text = f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer());
-          run(r => importText(r, text, f.name || ""), got => { selected = got[0]?.set.name || selected; return got.map(g => g.set.name + " (" + g.rules + " rules)").join(", ") + " added to the board."; });
-        } catch (e) { o.say(e.message); }
-      }, "", "Add sets from a rule set file to this board"),
-      button("Export…", async () => {
-        if (!selected) return;
-        try { await o.ctx.exportFile?.(selected.replace(/[\\/:*?"<>|]/g, "-") + ".waffle-rules.json", exportText(rules(), [selected])); } catch (e) { o.say(e.message); }
-      }, "", "Export the selected set as a rule set file"),
-      button("Delete", () => {
-        if (!selected) return;
-        const s = list(rules()).find(x => lower(x.name) === lower(selected));
-        if (!s || s.isDefault) { o.say("The Default set cannot be deleted. Disable it instead."); return; }
-        run(r => remove(r, s.name, {keepRules: true}), x => { selected = DEFAULT; return "Deleted " + x.removed + "; its " + x.rules + " rule" + (x.rules === 1 ? "" : "s") + " moved to Default."; });
-      }, "vs-danger", "Delete the selected set; its rules move to Default"));
+
+    newBtn.onclick = () => {
+      const n = typed();
+      if (!n) { o.say("Type a name for the new set."); nameIn.focus(); return; }
+      run(r => create(r, n).name, x => { selected = x; nameIn.value = ""; return "Created rule set " + x + "."; });
+    };
+    nameIn.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); newBtn.click(); } };
+
+    AtriumNavCommon.actionMenu(moreBtn, () => {
+      const s = list(rules()).find(x => lower(x.name) === lower(selected));
+      return [
+        {label: "Duplicate", enabled: !!s, run: () => s && run(r => duplicate(r, s.name, typed() || undefined).name, x => { selected = x; nameIn.value = ""; return "Duplicated as " + x + " (disabled; enable it to use it)."; })},
+        {label: "Rename…", enabled: !!s && !s.isDefault, run: () => {
+          if (!s || s.isDefault) return;
+          const n = typed() || globalThis.prompt?.("Rename rule set", s.name)?.trim();
+          if (!n || n === s.name) return;
+          run(r => rename(r, s.name, n).name, x => { selected = x; nameIn.value = ""; return "Renamed to " + x + "."; });
+        }},
+        "-",
+        {label: "Import…", run: async () => {
+          try {
+            const f = o.ctx.pickFile ? await o.ctx.pickFile([".json", ".waffle-rules"]) : null;
+            if (!f) return;
+            const text = f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer());
+            run(r => importText(r, text, f.name || ""), got => { selected = got[0]?.set.name || selected; return got.map(g => g.set.name + " (" + g.rules + " rules)").join(", ") + " added to the board."; });
+          } catch (e) { o.say(e.message); }
+        }},
+        {label: "Export…", enabled: !!s, run: async () => {
+          if (!s) return;
+          try { await o.ctx.exportFile?.(s.name.replace(/[\\/:*?"<>|]/g, "-") + ".waffle-rules.json", exportText(rules(), [s.name])); } catch (e) { o.say(e.message); }
+        }},
+        "-",
+        {label: "Delete", enabled: !!s && !s.isDefault, run: () => {
+          if (!s || s.isDefault) { o.say("The Default set cannot be deleted. Disable it instead."); return; }
+          run(r => remove(r, s.name, {keepRules: true}), x => { selected = DEFAULT; return "Deleted " + x.removed + "; its " + x.rules + " rule" + (x.rules === 1 ? "" : "s") + " moved to Default."; });
+        }}
+      ];
+    });
+
     function paint() {
       const r = rules(), sets = list(r);
+      o.onCount?.(sets.length);
       if (!sets.some(s => lower(s.name) === lower(selected))) selected = sets[0]?.name || null;
       const refocus = items.contains(document.activeElement);
       items.replaceChildren();
       for (const s of sets) {
         const row = el("div", null, "ui-row rgrp-row", {role: "option", tabindex: s.name === selected ? "0" : "-1", "aria-selected": String(s.name === selected)});
-        const on = el("input", null, null, {type: "checkbox", "aria-label": (s.enabled ? "Disable " : "Enable ") + s.name});
+        const on = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": (s.enabled ? "Disable " : "Enable ") + s.name});
         on.checked = s.enabled;
         on.onclick = e => e.stopPropagation();
         on.onchange = () => run(x => setEnabled(x, s.name, on.checked).name, n => n + (on.checked ? " enabled." : " disabled: its rules are not checked or used for routing."));
         row.dataset.enabled = String(s.enabled);
-        // A library list row: the enable checkbox, the set's name and its rule count as the meta.
         const text = el("span", null, "ui-row-text"); text.append(el("span", s.name, "ui-row-title rgrp-label"));
         row.append(on, text, el("span", String(s.count), "ui-row-meta", {title: s.count + " rule" + (s.count === 1 ? "" : "s")}));
         row.onclick = () => { selected = s.name; paint(); };
@@ -257,26 +298,64 @@ globalThis.AtriumRuleGroups = (() => {
       }
       const cur = items.querySelector('[aria-selected="true"]');
       if (refocus) cur?.focus();
+
       detail.replaceChildren();
       const s = sets.find(x => x.name === selected);
       if (!s) return;
       const mine = r.list.filter(x => lower(setOf(x)) === lower(s.name));
-      detail.append(el("p", s.name + " · " + mine.length + " rule" + (mine.length === 1 ? "" : "s") + (s.enabled ? "" : " · disabled"), "rgrp-sub"));
-      if (!mine.length) { detail.append(el("p", "No rules yet. Move rules here from another set, or import a file.", "ui-empty rgrp-empty")); return; }
-      const table = el("table", null, "ui-table rules-table"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
-      for (const h of ["", "Rule", "Type", "Priority", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
-      thead.append(hr); table.append(thead, tbody);
-      const picks = [];
-      for (const x of mine) {
-        const tr = el("tr", null, x.enabled ? "" : "is-muted"), c = el("input", null, null, {type: "checkbox", "aria-label": "Select " + x.name});
-        picks.push([c, x.id]);
-        const td = el("td"); td.append(c);
-        tr.append(td, el("td", x.name), el("td", R().types[x.type]?.title || x.type), el("td", String(x.priority)), el("td", R().constraintText(x, "mm")));
-        tbody.append(tr);
-      }
-      const move = el("select", null, null, {"aria-label": "Move selected rules to"});
-      move.add(new Option("Move selected to…", ""));
+      const bar = el("div", null, "ui-manager-bar");
+      const left = el("div", null, "rset-detail-left");
+      const stateBadge = el("span", s.enabled ? "Enabled" : "Disabled", "ui-badge");
+      if (s.enabled) stateBadge.dataset.tone = "success";
+      left.append(el("h3", s.name, "rset-detail-title"), el("span", mine.length + " rule" + (mine.length === 1 ? "" : "s"), "ui-badge"), stateBadge);
+
+      const right = el("div", null, "rset-detail-right");
+      const searchIn = el("input", null, "ui-field", {type: "search", placeholder: "Filter rules…", "aria-label": "Filter rules"});
+      searchIn.value = filterQuery;
+      const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(searchIn) : (() => { const w = el("label", null, "ui-search"); w.append(AtriumNavCommon.icon("search"), searchIn); return w; })();
+      globalThis.AtriumUIKit?.adoptSearch?.(searchIn);
+      const move = el("select", null, "ui-field rgrp-move", {"aria-label": "Move selected rules to"});
+      move.add(new Option("Move selected…", ""));
       for (const t of sets) if (t.name !== s.name) move.add(new Option(t.name, t.name));
+      move.disabled = sets.length <= 1;
+      right.append(searchWrap, move);
+      bar.append(left, right);
+      detail.append(bar);
+
+      const wrap = el("div", null, "ui-manager-table-wrap");
+      detail.append(wrap);
+      const picks = [];
+
+      function paintTable() {
+        wrap.replaceChildren();
+        picks.length = 0;
+        const q = filterQuery.trim().toLowerCase();
+        const shown = q ? mine.filter(x => (x.name + " " + (R().types[x.type]?.title || x.type) + " " + R().constraintText(x, "mm")).toLowerCase().includes(q)) : mine;
+        if (!shown.length) {
+          const emp = el("div", null, "ui-empty", {"data-centred": ""});
+          emp.append(el("p", mine.length ? "No rules match \"" + filterQuery + "\"" : "No rules in this set yet", "ui-empty-title"),
+            el("p", mine.length ? "Clear the filter to see all rules." : "Move rules here from another set, or import a rule set file."));
+          wrap.append(emp);
+          return;
+        }
+        const table = el("table", null, "ui-table rset-table", {"data-flush": ""}), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
+        const allCb = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Select all rules"});
+        const thCb = el("th", null, null, {scope: "col"}); thCb.append(allCb);
+        hr.append(thCb);
+        for (const h of ["Rule", "Type", "Priority", "Constraint"]) hr.append(el("th", h, h === "Priority" ? "is-number" : null, {scope: "col"}));
+        thead.append(hr); table.append(thead, tbody);
+        for (const x of shown) {
+          const tr = el("tr", null, x.enabled ? "" : "is-muted"), c = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Select " + x.name});
+          picks.push([c, x.id]);
+          const td = el("td"); td.append(c);
+          const cTd = el("td"); cTd.append(formatConstraint(R().constraintText(x, "mm")));
+          tr.append(td, el("td", x.name), el("td", R().types[x.type]?.title || x.type, "rset-type"), el("td", String(x.priority), "rset-num is-number"), cTd);
+          tbody.append(tr);
+        }
+        allCb.onchange = () => { for (const [c] of picks) c.checked = allCb.checked; };
+        wrap.append(table);
+      }
+      searchIn.oninput = () => { filterQuery = searchIn.value; paintTable(); };
       move.onchange = () => {
         const ids = picks.filter(([c]) => c.checked).map(([, id]) => id), to = move.value;
         move.value = "";
@@ -284,10 +363,8 @@ globalThis.AtriumRuleGroups = (() => {
         if (!ids.length) { o.say("Tick the rules to move first."); return; }
         run(x => assign(x, ids, to), n => n + " rule" + (n === 1 ? "" : "s") + " moved to " + to + ".");
       };
-      const wrap = el("div", null, "rules-table-wrap"); wrap.append(table);
-      detail.append(wrap, move);
+      paintTable();
     }
-    root.append(head, tools, body);
     paint();
     root.refresh = paint;
     return root;
