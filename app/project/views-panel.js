@@ -318,9 +318,6 @@ globalThis.AtriumViewsPanel = (() => {
     const present = K.button("Present", {variant: "quiet", size: "sm", run: () => void presentSlides()});
     const exportBtn = K.button("Export…", {variant: "quiet", size: "sm", run: () => void exportMenu(exportBtn)});
     exportBtn.setAttribute("aria-haspopup", "menu");
-    exportBtn.setAttribute("aria-expanded", "false");
-    exportBtn.addEventListener("keydown", e => { if (e.key === "ArrowDown") { e.preventDefault(); exportBtn.click(); } });
-    exportBtn.addEventListener("mousedown", e => { if (exportBtn.getAttribute("aria-expanded") === "true") e.preventDefault(); });
     const bar = K.toolbar([add, "->", present, exportBtn], {label: "Slides"});
     const notice = noticeSlot(slides);
     const strip = F().strip(K, {label: "Slides", ratio: "16 / 9", orientation: "row", onPick: (id, how) => pickSlide(id, how), onKey: slideKeys});
@@ -558,12 +555,7 @@ globalThis.AtriumViewsPanel = (() => {
     return !!ext && ext.enabled && ext.status !== "blocked";
   }
   async function exportMenu(anchor) {
-    if (G.AtriumContextMenu?.isOpen?.() && anchor.getAttribute("aria-expanded") === "true") {
-      G.AtriumContextMenu.close();
-      return;
-    }
     const [M, X] = await G.AtriumLazy.need(["AtriumContextMenu", "AtriumExtensions"]);
-    if (!anchor.isConnected) return;
     const pptxOk = pptxState(X);
     M.dropdown(anchor, menu([
       {label: "Export PDF…", run: () => void exportSlides()},
