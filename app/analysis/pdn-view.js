@@ -190,7 +190,7 @@ globalThis.AtriumPDNView = (() => {
     const loadsHd = el("div", null, "ui-workspace-sec-hd");
     const loadsTitle = el("span"); loadsTitle.append("Loads ", el("span", String(N.loads.length), "ui-count"));
     const loadActs = el("div", null, "pdn-load-acts");
-    const addLoadBtn = button("+ Add load", () => {
+    const addLoadBtn = button("Add load", () => {
       const p = parts.find(q => q.ref !== N.source.ref && !N.loads.some(l => l.ref === q.ref));
       N.loads.push({ref: p?.ref || "", pins: [], current: .1, mode: "total"}); paintSetup(); paintMap();
     }, "ui-button");
@@ -207,9 +207,7 @@ globalThis.AtriumPDNView = (() => {
 
     const frame = el("div", null, "pdn-tbl-frame");
     const lt = el("table", null, "ui-table pdn-loads"), th = el("thead"), hr = el("tr"), tb = el("tbody");
-    for (const [c, w] of [["Part", "70px"], ["Pins", "56px"], ["Current", "96px"], ["Mode", "86px"], ["", "32px"]]) {
-      const h = el("th", c, null, {scope: "col"}); if (w) h.style.width = w; hr.append(h);
-    }
+    for (const c of ["Part", "Pins", "Current", "Mode", ""]) hr.append(el("th", c, null, {scope: "col"}));
     th.append(hr); lt.append(th, tb);
     N.loads.forEach((ld, i) => {
       const tr = el("tr");
@@ -472,6 +470,7 @@ globalThis.AtriumPDNView = (() => {
     const focusGroup = box.contains(activeGroup) ? activeGroup.classList.contains("pdn-tabs") ? "tab" : "radio" : null;
     box.replaceChildren();
     const N = netSetup(), res = N && results.get(N.id);
+    if (ui.msgs) ui.msgs.disabled = !results.size;
     updateHeadSummary();
 
     // Stage header + controls
@@ -492,14 +491,16 @@ globalThis.AtriumPDNView = (() => {
       for (const l of res.supply.layers) option(layerSel, l.key, l.key, view.layer === l.key);
       layerSel.onchange = () => { view.layer = layerSel.value; paintResults(); H.invalidate(); };
       ctl.append(layerSel);
+      const show = el("div", null, "pdn-seg ui-segmented", {role: "radiogroup", "aria-label": "Heat map"});
+      for (const [k, t] of [["voltage", "Voltage"], ["density", "Current"], ["off", "Off"]]) {
+        const b = button(t, () => { view.show = k; paintResults(); H.invalidate(); }, "pdn-seg-b ui-segment");
+        b.dataset.size = "sm"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(view.show === k));
+        b.tabIndex = view.show === k ? 0 : -1; show.append(b);
+      }
+      ctl.append(show);
+    } else {
+      ctl.append(el("span", (N?.loads?.length || 0) + " load" + (N?.loads?.length === 1 ? "" : "s") + " · pre-solve", "ui-badge"));
     }
-    const show = el("div", null, "pdn-seg ui-segmented", {role: "radiogroup", "aria-label": "Heat map"});
-    for (const [k, t] of [["voltage", "Voltage"], ["density", "Current"], ["off", "Off"]]) {
-      const b = button(t, () => { view.show = k; paintResults(); H.invalidate(); }, "pdn-seg-b ui-segment");
-      b.dataset.size = "sm"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(view.show === k));
-      b.tabIndex = view.show === k ? 0 : -1; show.append(b);
-    }
-    ctl.append(show);
     shd.append(ctl);
 
     const well = el("div", null, "ui-cad-well");
