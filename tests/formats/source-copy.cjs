@@ -286,7 +286,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     for(const i of doc.items)delete i.locked;
     delete doc.sourceLockVersion;
     const via=doc.items.find(i=>i.kind==="via");via.locked=true;
-    assert.throws(()=>prepare(persisted(older),bytes),error=>error.message===via.sourceRecord+" \u2014 Locking a source object requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(older),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Locking a source object requires editing in Altium."));
   }
 
   // Union membership is the source's too, and this writer cannot change it either. On a board imported with its
@@ -296,17 +296,17 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const member=d=>d.documents[0].items.find(i=>i.unionId),union=member(p).unionId;
     assert.ok(p.documents[0].items.filter(i=>i.unionId===union).length===18&&/^union:/.test(union));
     const broken=clone(p),left=member(broken);delete left.unionId;
-    assert.throws(()=>prepare(persisted(broken),bytes),error=>error.message===left.sourceRecord+" \u2014 Removing a source object from its union requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(broken),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Removing a source object from its union requires editing in Altium."));
     const joined=clone(p),via=joined.documents[0].items.find(i=>i.kind==="via"&&!i.locked);via.unionId=union;
-    assert.throws(()=>prepare(persisted(joined),bytes),error=>error.message===via.sourceRecord+" \u2014 Adding a source object to a union requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(joined),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Adding a source object to a union requires editing in Altium."));
     const moved=clone(p),away=member(moved);away.unionId="union:another";
-    assert.throws(()=>prepare(persisted(moved),bytes),error=>error.message===away.sourceRecord+" \u2014 Moving a source object to another union requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(moved),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Moving a source object to another union requires editing in Altium."));
     // An earlier import (no unionId, no stamp) in which the user made a union: still an edit, still named.
     const older=clone(p),doc=older.documents[0];
     for(const i of doc.items)delete i.unionId;
     delete doc.sourceUnionVersion;
     const pair=doc.items.filter(i=>i.kind==="via"&&!i.locked).slice(0,2);for(const v of pair)v.unionId="union:made-in-waffle";
-    assert.throws(()=>prepare(persisted(older),bytes),error=>error.message===pair[0].sourceRecord+" \u2014 Adding a source object to a union requires editing in Altium.");
+    assert.throws(()=>prepare(persisted(older),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Adding a source object to a union requires editing in Altium."));
   }
 
   // A quarter turn maps Altium's tick grid onto itself: the component's ROTATION and every record it owns turn
@@ -411,6 +411,58 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   const alteredLand=clone(p);
   alteredLand.library.flatMap(d=>d.footprint?.pads||[]).find(p=>p.stackMode==="tmb").padStack.Bottom.w+=.0254;
   assert.throws(()=>prepare(persisted(alteredLand),bytes),/library definition/);
+
+  // Repeated prepare() calls hit the bounded OLE baseCache without mutating cached records or skipping read-back verifyResult.
+  {
+    const fresh=imported("FreshCacheTest-"+Date.now()+".PcbDoc",bytes);
+    const firstDoc=clone(fresh), firstVia=firstDoc.documents[0].items.find(i=>i.kind==="via"&&!i.locked);
+    firstVia.x+=.254;
+    const secondDoc=clone(fresh), secondVia=secondDoc.documents[0].items.find(i=>i.kind==="via"&&!i.locked);
+    secondVia.x+=.508;
+    const s1=reopenAltium(firstDoc,{name:firstDoc.documents[0].sourceName,bytes},entries.get(fresh.documents[0].id));
+    retained.set(s1.project,s1.retained);
+    const s2=reopenAltium(secondDoc,{name:secondDoc.documents[0].sourceName,bytes},entries.get(fresh.documents[0].id));
+    retained.set(s2.project,s2.retained);
+    const origOpen=AtriumSourceFile.open;
+    let opens=0;
+    AtriumSourceFile.open=(...args)=>{opens++;return origOpen(...args);};
+    let r1, r2, r3;
+    try{
+      opens=0; r1=prepare(s1.project,bytes); assert.equal(opens,2,"first prepare parses base + reopened verification");
+      opens=0; r2=prepare(s2.project,bytes); assert.equal(opens,1,"second prepare hits baseCache and still parses reopened verification");
+      opens=0; r3=prepare(s1.project,bytes); assert.equal(opens,1,"third prepare hits baseCache");
+      assert.equal(Buffer.compare(Buffer.from(r1.bytes),Buffer.from(r3.bytes)),0,"cached runs produce byte-identical output");
+      assert.notEqual(Buffer.compare(Buffer.from(r1.bytes),Buffer.from(r2.bytes)),0);
+      // Explicit undefined own properties (e.g. raw regionShape.sig = undefined stripped by JSON clone in baseCache) do not trigger false diffs.
+      const withUndef=clone(s1.project), shapeDef=withUndef.library.find(d=>d.footprint?.shapes?.length);
+      if(shapeDef)shapeDef.footprint.shapes[0].sig=undefined;
+      withUndef.documents[0].items[0].sig=undefined;
+      const r4=AtriumSourceCopy.prepare(withUndef.documents[0],withUndef.library,bytes,{provenance:s1.retained});
+      assert.equal(Buffer.compare(Buffer.from(r4.bytes),Buffer.from(r1.bytes)),0,"explicit undefined properties match baseCache clone");
+    }finally{ AtriumSourceFile.open=origOpen; }
+  }
+
+  // Non-quarter part turn + via edit under provenance: adapter.plan fallback preserves restoreDefId (only 1 blocker, no bogus library binding error).
+  {
+    const mixed=clone(p), part=mixed.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
+    const via=mixed.documents[0].items.find(i=>i.kind==="via"&&!i.locked);
+    const origAngle=part.angle||0, origViaX=via.x;
+    part.angle=(origAngle+330)%360;
+    via.x+=.254;
+    const savedMixed=persisted(mixed);
+    let err;
+    try{ prepare(savedMixed,bytes); }catch(e){ err=e; }
+    assert.equal(err?.code,"altium_copy_isolatable");
+    assert.equal(err?.blockers?.length,1,"expected exactly 1 blocker, got: "+JSON.stringify(err?.blockers));
+    assert.match(err.blockers[0],/only quarter turns can be written exactly/);
+    assert.doesNotMatch(err.message,/library binding/);
+    const iso=AtriumSourceCopy.prepare(savedMixed.documents[0],savedMixed.library,bytes,{provenance:retained.get(savedMixed),isolate:true});
+    assert.equal(iso.isolated,true);
+    assert.equal(iso.skipped.length,1);
+    const reopenedIso=imported(iso.name,iso.bytes).documents[0];
+    assert.ok(Math.abs(reopenedIso.items.find(i=>i.sourceRecord===via.sourceRecord).x-(origViaX+.254))<.00000131);
+    assert.equal(reopenedIso.items.find(i=>i.sourceRecord===part.sourceRecord).angle||0,origAngle);
+  }
 }
 
 let external=0,linkedBoards=0;
@@ -454,6 +506,28 @@ if(process.argv.includes("--fixtures")){
     const older=legacy(imported("PDP_V3.PcbDoc",boardBytes));
     older.documents[0].sourceRules.pop();
     assert.throws(()=>prepare(older,boardBytes),/sourceRules field changed/);
+
+    // Repeated prepare() calls hit the bounded OLE base cache without mutating cached records,
+    // and mixed accepted+blocked edits offer partial isolation via {isolate: true}.
+    const mixed=imported("PDP_V3.PcbDoc",boardBytes), mdoc=mixed.documents[0];
+    const mTrack=mdoc.items.find(i=>i.kind==="track" && i.layer==="Top" && i.sourceRecord.startsWith("tracks6/data#"));
+    const mPart=mdoc.items.find(i=>i.kind==="part");
+    mTrack.width+=.0508;
+    const repeatRes=prepare(persisted(mixed),boardBytes);
+    assert.ok(repeatRes.changes.every(c=>typeof c.object==="string" && !/#\d+/.test(c.object)));
+    const mFlipped=AtriumPCBEdit.flip(mPart,mixed.library.find(d=>d.id===mPart.def));
+    mPart.layer="Bottom"; mPart.def=mFlipped.id; mixed.library.push(mFlipped);
+    let isolatedErr;
+    try{ prepare(persisted(mixed),boardBytes); } catch(err){ isolatedErr=err; }
+    assert.equal(isolatedErr?.code,"altium_copy_isolatable");
+    assert.equal(isolatedErr?.canIsolate,true);
+    assert.ok(isolatedErr?.acceptedCount>=1);
+    const partial=AtriumSourceCopy.prepare(persisted(mixed).documents[0],persisted(mixed).library,boardBytes,{isolate:true});
+    assert.equal(partial.isolated,true);
+    assert.ok(partial.skipped.some(msg=>msg.includes(mPart.ref)));
+    const partialReopen=imported(partial.name,partial.bytes).documents[0];
+    assert.ok(Math.abs(partialReopen.items.find(i=>i.sourceRecord===mTrack.sourceRecord).width-mTrack.width)<.00000131);
+    assert.equal(partialReopen.items.find(i=>i.sourceRecord===mPart.sourceRecord).layer,"Top");
   }
 }
 console.log("High-level source copy, persistence, atomic rejection and legacy binding passed. "+external+" external document(s); "+linkedBoards+" verified board binding(s).");

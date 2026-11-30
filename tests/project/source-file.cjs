@@ -77,7 +77,15 @@ const v4mini=Buffer.from(v4doc.write(new Map([['FileHeader',bytes(144,12)]])));
 assert.deepEqual(open(v4mini).read('FileHeader'),bytes(144,12));assert.deepEqual(v4.subarray(512,4096),v4mini.subarray(512,4096));verifyDirectory(v4,v4mini,['Root Entry','FileHeader']);
 const v4again=Buffer.from(open(v4mini).write(new Map([['FileHeader',bytes(10000,19)]])));assert.deepEqual(open(v4again).read('FileHeader'),bytes(10000,19));
 const big=checkChange(source,new Map([['FileHeader',new Uint8Array(8_000_000)]]));assert.ok(big.readUInt32LE(72)>0,"grew from inline DIFAT to external DIFAT sector");
-const bigger=checkChange(big,new Map([['Other',new Uint8Array(8_000_000)]]));assert.ok(bigger.readUInt32LE(72)>1,"extended DIFAT chain");
+const freeDifat=Buffer.from(big);
+{
+  const difCount=freeDifat.readUInt32LE(72), size=2**freeDifat.readUInt16LE(30);
+  let difId=freeDifat.readUInt32LE(68);
+  for(let i=1;i<difCount;i++)difId=freeDifat.readUInt32LE((difId+1)*size+size-4);
+  freeDifat.writeUInt32LE(FREE,(difId+1)*size+size-4);
+  assert.deepEqual(Buffer.from(open(freeDifat).write(new Map())),freeDifat,"accepts FREE-terminated last DIFAT sector");
+}
+const bigger=checkChange(freeDifat,new Map([['Other',new Uint8Array(8_000_000)]]));assert.ok(bigger.readUInt32LE(72)>1,"extended DIFAT chain");
 console.log('PASS CFB byte-exact no-op and same-length edits, preserved directory metadata, small/large stream migration, mini/FAT/DIFAT growth, v4 sectors and SHA-256');
 const flag=process.argv.indexOf('--fixtures');
 if(flag>=0){

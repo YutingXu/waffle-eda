@@ -423,7 +423,7 @@ globalThis.AtriumGuides = (() => {
   }
 
   function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,guard,wires,followDesignators}) {
-    const ids = doc().items.filter(item => selection.has(item.id) && !excluded(item)).map(item => item.id);
+    const ids = doc().items.filter(item => selection.has(item.id) && !excluded?.(item)).map(item => item.id);
     const grid = action === "align-grid", units = A.units;
     const run = plan => {
       if (plan.locked?.length && !guard(plan.locked, () => run(plan))) return;

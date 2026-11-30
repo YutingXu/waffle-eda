@@ -127,17 +127,40 @@ globalThis.AtriumDesignReview = (() => {
     split.hidden=true;
     const more=button("More changes",showMore);
     more.hidden=true;
+    const isolateBtn=button("Export accepted edits only",()=>prepare(true));
+    isolateBtn.hidden=true;
     let nextChange=0;
+    function setStatus(text,busy=false){
+      status.replaceChildren();
+      if(!text){status.className="exp-status";return;}
+      if(busy){
+        const s=el("span",null,"ui-spinner");
+        s.dataset.size="sm";
+        s.setAttribute("aria-hidden","true");
+        status.className="exp-status ui-status-line";
+        status.append(s,el("span",text,"ui-status-text"));
+      }else{
+        status.className="exp-status";
+        status.textContent=text;
+      }
+    }
+    async function waitCopper(doc){
+      if(!doc || doc.kind!=="pcb")return;
+      const pending=globalThis.AtriumPolygonPour?.live?.pendingSave?.(doc);
+      if(!pending)return;
+      setStatus("Updating copper pours…",true);
+      await pending;
+    }
     const choose=button("Choose original…",async()=>{
       const ticket=++request, doc=selected();
       try{
         const file=await ctx.pickFile([doc.kind==="pcb"?".PcbDoc":".SchDoc"]);
         if(!file || !active(ticket))return;
-        clear();source=null;status.textContent="Reading original…";
+        clear();source=null;setStatus("Reading original…",true);
         const bytes=new Uint8Array(await file.arrayBuffer());
         if(!active(ticket))return;
         source={file,bytes};await prepare();
-      }catch(error){if(active(ticket)){clear();status.textContent=error.message;}}
+      }catch(error){if(active(ticket)){clear();setStatus(error.message);}}
     });
     choose.hidden=true;
     const link=button("Link source to document",async()=>{
@@ -146,7 +169,7 @@ globalThis.AtriumDesignReview = (() => {
         await AtriumImportReports.bindSource(ctx.project,selected(),binding);
         await prepare();
       }
-      catch(error){clear();status.textContent=error.message;}
+      catch(error){clear();setStatus(error.message);}
     });
     link.hidden=true;
 
@@ -158,8 +181,12 @@ globalThis.AtriumDesignReview = (() => {
       for(const {cb} of checkRows)cb.disabled=true;
       try{
         const saved=binary?await ctx.exportBinaryCopy(output.name,output.bytes,source.file):await ctx.exportFile(output.name,output.content);
-        if(saved){ctx.info("Exported "+output.name);d.close();}
-      }catch(error){status.textContent=error.message;}
+        if(saved){
+          if(binary && !output.isolated)ctx.onBinaryCopySaved?.({revision:reviewedVersion,documentId:select.value,durable:!!globalThis.AtriumHost});
+          ctx.info("Exported "+output.name);
+          d.close();
+        }
+      }catch(error){setStatus(error.message);}
       finally{
         saving=false;write.disabled=!output;format.disabled=false;select.disabled=false;choose.disabled=false;
         for(const {cb} of checkRows)cb.disabled=false;
@@ -178,9 +205,9 @@ globalThis.AtriumDesignReview = (() => {
 
     function active(ticket){return ticket===request && d.isConnected && format.value==="altium";}
     function clear(){
-      output=null;binding=null;reviewedVersion=null;link.hidden=true;write.disabled=true;
+      output=null;binding=null;reviewedVersion=null;link.hidden=true;isolateBtn.hidden=true;write.disabled=true;
       notes.replaceChildren();notesCount.textContent="0";nextChange=0;more.hidden=true;emptyNotes.hidden=true;
-      countsBox.replaceChildren();summaryText.textContent="";summaryText.hidden=true;status.textContent="";
+      countsBox.replaceChildren();setSummaryText("");setStatus("");
     }
     function setSummaryText(text){
       countsBox.replaceChildren();
@@ -216,14 +243,29 @@ globalThis.AtriumDesignReview = (() => {
       notesCount.textContent=String(total);
       emptyNotes.hidden=total>0;
     }
-    function field(value){return typeof value==="string"?value:JSON.stringify(value)??"–";}
+    const roundVal=n=>Number.isFinite(n)?String(Number(n.toFixed(4))):String(n);
+    function field(value, name){
+      if(typeof value==="string")return value;
+      if(typeof value==="boolean")return String(value);
+      if(value==null && name==="locked")return "false";
+      if(typeof value==="number")return roundVal(value);
+      if(Array.isArray(value))return "["+value.map(v=>field(v)).join(", ")+"]";
+      if(value && typeof value==="object"){
+        if(typeof value.x==="number" && typeof value.y==="number" && Object.keys(value).length<=3){
+          const rest=Object.keys(value).filter(k=>k!=="x"&&k!=="y");
+          if(!rest.length)return "("+roundVal(value.x)+", "+roundVal(value.y)+")";
+        }
+        return JSON.stringify(value,(k,v)=>typeof v==="number"?Number(v.toFixed(4)):v);
+      }
+      return "–";
+    }
     function showMore(){
       if(!output?.changes)return;
       const end=Math.min(nextChange+40,output.changes.length);
       while(nextChange<end){
         const entry=output.changes[nextChange++],row=el("li");
-        row.append(el("strong",entry.field+" · "+entry.record));
-        const values=field(entry.before)+" → "+field(entry.after);
+        row.append(el("strong",entry.object?(entry.object+" · "+entry.field):(entry.field+" · "+entry.record)));
+        const values=field(entry.before,entry.field)+" → "+field(entry.after,entry.field);
         if(values.length>150){
           const expand=el("details",null,"exp-group-more");expand.append(el("summary","Show values","ui-disclosure-marker"),el("small",values));row.append(expand);
         }else row.append(el("small"," "+values));
@@ -233,56 +275,71 @@ globalThis.AtriumDesignReview = (() => {
       notesCount.textContent=String(notes.childElementCount);
       emptyNotes.hidden=notes.childElementCount>0;
     }
-    async function prepare(){
+    async function prepare(isolate=false){
       if(!source)return;
-      const ticket=++request,at=version();clear();status.textContent="Checking native records…";
+      const ticket=++request;clear();
       try{
         const doc=await loadSelected("document",false);
         if(!active(ticket))return;
-        const r=await translate("altium-source-copy",{documentId:doc.id,original:{name:source.file.name,bytes:source.bytes}});
+        await waitCopper(doc);
+        if(!active(ticket))return;
+        const at=version();
+        setStatus("Checking native records…",true);
+        const r=await translate("altium-source-copy",{documentId:doc.id,original:{name:source.file.name,bytes:source.bytes},...(isolate?{isolate:true}:{})});
         const value={...r.details,name:r.files[0]?.name,bytes:r.files[0]?.bytes};
         if(!active(ticket))return;
         if(at!==version())throw Error("The design changed during review. Choose the original again.");
-        reviewedVersion=at;status.textContent="";
+        reviewedVersion=at;setStatus("");
         if(value.binding){
           binding=value.binding;link.hidden=false;
           setSummaryText("This older import matches the original. Link it to enable native copies.");
           return;
         }
         output=value;const edits=value.changes;
-        setSummaryText(edits.length?count(edits.length,"edited field")+" · "+value.name:"No native changes. The copy is byte-identical to the original.");
+        setSummaryText(edits.length?count(edits.length,"edited field")+(value.isolated?" (accepted edits only)":"")+" · "+value.name:"No native changes. The copy is byte-identical to the original.");
         for(const message of value.diagnostics)note(message);
+        for(const skipped of value.skipped || [])note("Skipped blocked edit: "+skipped);
         if(edits.length && value.records?.length===0)note("The edits round to the original Altium coordinate precision. The copy is byte-identical.");
         if(value.records?.length){
           const row=el("li"),records=el("details",null,"exp-group-more");
           records.append(el("summary",count(value.records.length,"source record")+" changed","ui-disclosure-marker"));
-          records.ontoggle=()=>{
-            if(records.open && records.childElementCount===1)records.append(el("small",value.records.join(", ")));
-          };
+          if(value.records.length<=200)records.append(el("small",value.records.join(", ")));
+          else records.ontoggle=()=>{if(records.open && records.childElementCount===1)records.append(el("small",value.records.join(", ")));};
           row.append(records);notes.append(row);
         }
         showMore();
         notesCount.textContent=String(notes.childElementCount);
         emptyNotes.hidden=notes.childElementCount>0;
         write.disabled=false;
-      }catch(error){if(active(ticket)){clear();status.textContent=error.message;}}
+      }catch(error){
+        if(active(ticket)){
+          clear();
+          setStatus(error.message);
+          if(!isolate && error?.code==="altium_copy_isolatable")isolateBtn.hidden=false;
+        }
+      }
     }
     async function preview(){
-      const ticket=++request,at=version();source=null;clear();split.hidden=true;
+      const ticket=++request;source=null;clear();split.hidden=true;
       const binary=format.value==="altium";choose.hidden=!binary;
       if(binary){setSummaryText("Choose the original "+imported(selected()).sourceName+" to review changes.");return;}
       if(!format.value)return;
-      status.textContent="Preparing export…";
+      setStatus("Preparing export…",true);
       try{
         const whole=format.value==="kicad-project", scope=frameExport?.scope || (whole?"project":"document");
         const doc=await loadSelected(scope, !!frameExport);
         if(ticket!==request||!d.isConnected)return;
         if(session && host.project()!==ctx.project) throw Error("Open Export Design again for this project.");
         if(!doc) throw Error("The selected document is unavailable.");
+        const pourDoc=whole?(ctx.project.documents.find(x=>x.kind==="pcb")||doc):doc;
+        await waitCopper(pourDoc);
+        if(ticket!==request||!d.isConnected)return;
+        setStatus("Preparing export…",true);
+        const at=version();
         const tooLarge=globalThis.AtriumSchematicOutput?.oversized(ctx.project,"kicad",scope==="project"?null:doc.id) || [];
         if(tooLarge.length && !frameExport){
           split.hidden=tooLarge.some(doc=>!doc.items.some(i=>i.kind==="textframe"&&i.role==="frame"));
-          status.textContent=tooLarge.map(doc=>doc.name).join(", ")+" exceeds KiCad’s 3048 mm page limit. "+(split.hidden?"Add named frames to divide the drawing.":"Export a KiCad project with one sheet per frame.");
+          setStatus(tooLarge.map(doc=>doc.name).join(", ")+" exceeds KiCad’s 3048 mm page limit. "+(split.hidden?"Add named frames to divide the drawing.":"Export a KiCad project with one sheet per frame."));
           return;
         }
         const r=await translate("kicad",{scope,documentId:doc.id,pageMode:frameExport?.pageMode});
@@ -302,8 +359,8 @@ globalThis.AtriumDesignReview = (() => {
         const msgs=[...(r.report.notes||[])];
         if(!whole && r.files.length>1)msgs.push("Use KiCad project (.zip) to include "+r.files.slice(1).map(f=>f.name).join(", ")+".");
         renderGroupedNotes(msgs);
-        status.textContent="";write.disabled=false;
-      }catch(error){if(ticket===request){clear();status.textContent=error.message;}}
+        setStatus("");write.disabled=false;
+      }catch(error){if(ticket===request){clear();setStatus(error.message);}}
     }
     function formats(){
       const old=format.value,doc=selected(),primary=doc.kind==="pcb"?"board":"schematic";
@@ -340,7 +397,7 @@ globalThis.AtriumDesignReview = (() => {
 
     const secFmt=el("div",null,"ui-workspace-sec");
     const fmtHd=el("div",null,"ui-workspace-sec-hd");fmtHd.append(el("span","Format"));
-    const inlineActs=el("div",null,"exp-actions-inline");inlineActs.append(choose,split,link);
+    const inlineActs=el("div",null,"exp-actions-inline");inlineActs.append(choose,split,link,isolateBtn);
     secFmt.append(fmtHd,format,inlineActs,el("p","Select multiple documents to bundle into a KiCad project (.zip).","exp-help"));
 
     const secSum=el("div",null,"ui-workspace-sec");
@@ -366,7 +423,7 @@ globalThis.AtriumDesignReview = (() => {
     d.append(head,body,foot);
     globalThis.AtriumShell.openDialog(d,{title:heading,body,actions,order:"provided",initialFocus:format,onClose:()=>abort.abort()});
     if (session?.ensureImportReports) {
-      status.textContent="Preparing export…";
+      setStatus("Preparing export…",true);
       session.ensureImportReports().catch(error=>ctx.info(error.message)).then(()=>{if(d.open)formats();});
     } else formats();
   }

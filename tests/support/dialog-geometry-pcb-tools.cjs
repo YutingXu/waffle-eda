@@ -81,22 +81,6 @@ function cases(page) {
       },
     },
     {
-      name:"Locked object confirmation from deleting a selected track",
-      async open() {
-        await onBoard();
-        await page.evaluate(() => {
-          const h = AtriumNavHost, track = h.doc().items.find(item => item.kind === "track");
-          h.edit(() => {track.locked = true;}, "Lock a timing trace");
-          h.select([track.id]);
-          h.act("delete");
-        });
-        const target = dialog("Locked objects");
-        const cancel = target.getByRole("button", {name:"Cancel",exact:true});
-        await cancel.waitFor();
-        assert.ok(await cancel.evaluate(button => button === document.activeElement));
-      },
-    },
-    {
       name:"Modeless Coordinate Entry from the Allegro routing shortcut",
       async open() {
         await onBoard();

@@ -211,8 +211,8 @@ globalThis.AtriumPCBSelectionInspector = (() => {
         }
       };
       const commit = (key, value) => {
-        // Side and rotation move placed parts: locked parts ask first.
-        if ((key === "side" || key === "angle") && !guardLocked(ids, key === "side" ? "Flip" : "Rotate", () => commit(key, value))) return;
+        // Side and rotation move placed parts: locked parts refuse edits in place.
+        if ((key === "side" || key === "angle") && !guardLocked(ids, key === "side" ? "Flip" : "Rotate")) { ctx.inspect(); return; }
         const chk = ruleCheck(ctx.doc(), ctx.project(), ids, key, value);
         if (chk.issues.length) ruleDialog(chk, () => apply(key, value), () => apply(key, value, chk.values)); else apply(key, value);
       };

@@ -41,7 +41,7 @@ globalThis.AtriumSourceFile = (() => {
       for(let j=0;j<words-1;j++)fatReference(at+j*4);
       next=u32(at+size-4);
     }
-    if((next!==END && !(difCount===0&&next===FREE)) || fatIds.length!==fatCount || fatCount*words<sectors)invalid("incomplete FAT");
+    if((next!==END && next!==FREE) || fatIds.length!==fatCount || fatCount*words<sectors)invalid("incomplete FAT");
     function wordAt(ids,i){return u32(offset(ids[Math.floor(i/words)])+4*(i%words));}
     for(const id of fatIds)if(wordAt(fatIds,id)!==FAT)invalid("FAT marker");
     for(const id of difIds)if(wordAt(fatIds,id)!==DIF)invalid("DIFAT marker");
