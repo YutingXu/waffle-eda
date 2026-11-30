@@ -42,7 +42,7 @@
 .eco-body {flex:1 1 0;display:flex;flex-direction:column;min-height:180px;overflow:hidden}
 .eco-table-wrap {flex:1 1 0;min-height:180px;overflow:auto;background:var(--field)}
 .eco-table-wrap.is-empty {display:flex;flex-direction:column}
-.eco-table {width:100%;border-collapse:collapse;font-size:var(--fs-12)}
+.eco-table {width:100%;border-collapse:separate;border-spacing:0;font-size:var(--fs-12)}
 .eco-table th {position:sticky;top:0;z-index:var(--z-sticky);background:var(--panel-head);color:var(--muted);font-weight:var(--fw-medium);font-size:var(--fs-11);
   text-align:left;padding:var(--s-6) var(--s-8);border-bottom:1px solid var(--line);white-space:nowrap}
 .eco-table td {padding:var(--s-6) var(--s-8);border-bottom:1px solid var(--line);vertical-align:middle;color:var(--ink)}
