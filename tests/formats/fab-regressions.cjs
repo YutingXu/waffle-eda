@@ -384,5 +384,30 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   const map = parseGerber(file(out, ".GD1"));
   assert.ok(map.draws.some(d => d.points?.length === 2 && Math.abs(d.points[0][0] - 11.3) < .01 && Math.abs(d.points[1][0] - 12.7) < .01 && Math.abs(d.points[0][1] + 10) < .01), "drill drawing plots slot centerline");
 }
+// Contour arcs bridge sub-grid prev-tail to arc-head offsets before G02/G03 so verifyArcs stays clean.
+{
+  const {p, pcb} = board("Contour arc bridge"), S = AtriumBoardShape;
+  S.apply(pcb, {
+    contour: [
+      {kind: "line", a: [10, 10], b: [15, 10]},
+      {kind: "arc", c: [15.000005, 11], r: 1, start: 270, end: 360, ccw: false, a: [15.000005, 10], b: [16.000005, 11]},
+      {kind: "line", a: [16.000005, 11], b: [16.000005, 20]},
+      {kind: "line", a: [16.000005, 20], b: [10, 20]},
+      {kind: "line", a: [10, 20], b: [10, 10]}
+    ],
+    cutouts: []
+  });
+  pcb.items.push(
+    {id: "a1", kind: "track", layer: "Top", width: 0.25, points: [[25, 10], [25.0000004, 10]],
+      arc: {kind: "arc", c: [25, 10], r: 0.0000004, start: 0, end: 90, ccw: true}},
+    {id: "c0", kind: "graphic", layer: "Top", kindShape: "circle", shape: "circle", c: [30, 10], r: 0.0000001, width: 0.2}
+  );
+  const out = F.build(p, pcb, {date, layers: {GKO: true}});
+  for (const ext of [".GKO", ".GTL"]) {
+    const g = parseGerber(file(out, ext), {verifyArcs: true});
+    assert.deepEqual(g.warnings, [], ext + " emits zero verifyArcs warnings");
+  }
+  assert.ok(parseGerber(file(out, ".GKO"), {verifyArcs: true}).arcDrawCount > 0);
+}
 
 console.log("fab-regressions: ok");

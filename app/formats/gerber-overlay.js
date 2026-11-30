@@ -238,12 +238,13 @@ globalThis.AtriumGerberOverlay = (() => {
     const mc = ensureModelCache(false);
     const model = mc?.model;
     if (!model?.extents) return false;
+    const boxOf = layer => layer?.entry?.bbox || layer?.entry?.contentBox || layer?.entry?.parsed?.contentBox || null;
     const outline = state.layers.find(l => l.entry?.group === "Profile" || l.entry?.pcbLayer === "Mechanical 1")
-      || state.layers.find(l => l.visible && l.entry?.bbox)
-      || state.layers.find(l => l.entry?.bbox);
-    let box = outline?.entry?.bbox;
+      || state.layers.find(l => l.visible && boxOf(l))
+      || state.layers.find(l => boxOf(l));
+    let box = boxOf(outline);
     if (!box) {
-      const boxes = state.layers.map(l => l.entry?.bbox).filter(Boolean);
+      const boxes = state.layers.map(boxOf).filter(Boolean);
       if (!boxes.length) return false;
       box = [
         Math.min(...boxes.map(b => b[0])),

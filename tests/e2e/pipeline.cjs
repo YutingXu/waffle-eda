@@ -366,17 +366,32 @@ function outputDigest(gen) {
   return out;
 }
 
-// Protel netlist: "(" NET "REF-PIN"... ")" blocks.
-function protelGroups(text) {
-  const groups = new Map();
-  for (const block of text.split(/\(\s*\r?\n/).slice(1)) {
-    const lines = block.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const end = lines.indexOf(")");
-    const body = end < 0 ? lines : lines.slice(0, end);
-    if (!body.length || body[0].startsWith("[")) continue;
-    const [net, ...nodes] = body;
-    groups.set(net, new Set(nodes.map(n => { const i = n.lastIndexOf("-"); return n.slice(0, i) + "." + n.slice(i + 1); })));
+// Protel netlist: "[" DESIGNATOR ... "]" parts and "(" NET "REF-PIN"... ")" net blocks.
+function protelGroups(text, knownRefs) {
+  const refs = new Set(knownRefs || []), groups = new Map();
+  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] === "[") {
+      if (i + 1 < lines.length && lines[i + 1] !== "]") refs.add(lines[i + 1]);
+      while (i + 1 < lines.length && lines[i] !== "]") i++;
+    } else if (lines[i] === "(") {
+      const net = lines[++i];
+      if (!net || net === ")") continue;
+      const raw = [];
+      while (i + 1 < lines.length && lines[i + 1] !== ")") raw.push(lines[++i]);
+      if (lines[i + 1] === ")") i++;
+      groups.set(net, raw);
+    }
   }
+  const sortedRefs = [...refs].sort((a, b) => b.length - a.length);
+  const splitNode = n => {
+    for (const r of sortedRefs) if (n.startsWith(r + "-")) return r + "." + n.slice(r.length + 1);
+    let i = n.lastIndexOf("-");
+    if (i <= 0) return n;
+    while (i > 1 && n[i - 1] === "-") i--;
+    return n.slice(0, i) + "." + n.slice(i + 1);
+  };
+  for (const [net, raw] of groups) groups.set(net, new Set(raw.map(splitNode)));
   return groups;
 }
 
@@ -686,7 +701,7 @@ function run(spec) {
 
   // 2. Model against the source read independently.
   stage("model", () => {
-    const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb)$/i.test(f.name)));
+    const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb)$/i.test(f.name)) || spec.sources.find(f => /\.brd$/i.test(f.name)));
     sourceChecks(source, model, fixture.id, results);
     if (source.copper.owned) results.push(check("model.pour-strokes", true, source.copper.owned, [], false));
   });

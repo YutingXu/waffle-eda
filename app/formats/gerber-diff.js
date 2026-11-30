@@ -78,11 +78,13 @@ globalThis.AtriumGerberDiff = (() => {
   function buildClusters(pair) {
     if (!pair) return [];
     const res = pair.result;
-    if (!pair.a && pair.b?.bbox) {
-      return [{ id: "only-b", kind: "Added layer", side: "B", areaMm2: 0, box: pair.b.bbox, label: "Only in B (" + pair.bName + ")" }];
+    const entryBox = entry => entry?.bbox || entry?.contentBox || entry?.parsed?.contentBox || null;
+    const boxA = entryBox(pair.a), boxB = entryBox(pair.b);
+    if (!pair.a && boxB) {
+      return [{ id: "only-b", kind: "Added layer", side: "B", areaMm2: 0, box: boxB, label: "Only in B (" + pair.bName + ")" }];
     }
-    if (pair.a && !pair.b && pair.a.bbox) {
-      return [{ id: "only-a", kind: "Removed layer", side: "A", areaMm2: 0, box: pair.a.bbox, label: "Only in A (" + pair.aName + ")" }];
+    if (pair.a && !pair.b && boxA) {
+      return [{ id: "only-a", kind: "Removed layer", side: "A", areaMm2: 0, box: boxA, label: "Only in A (" + pair.aName + ")" }];
     }
     if (!res) return [];
     if (res.kind === "excellon" && res.drills) {
@@ -291,7 +293,8 @@ globalThis.AtriumGerberDiff = (() => {
 
     function pairBox(pair) {
       if (!pair) return null;
-      const ba = pair.a?.bbox, bb = pair.b?.bbox;
+      const boxOf = entry => entry?.bbox || entry?.contentBox || entry?.parsed?.contentBox || null;
+      const ba = boxOf(pair.a), bb = boxOf(pair.b);
       if (ba && bb) return [Math.min(ba[0], bb[0]), Math.min(ba[1], bb[1]), Math.max(ba[2], bb[2]), Math.max(ba[3], bb[3])];
       return ba || bb || null;
     }
