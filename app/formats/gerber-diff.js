@@ -742,8 +742,11 @@ globalThis.AtriumGerberDiff = (() => {
       const fab = FAB() || await G.AtriumLazy?.need?.("AtriumFabOutputs");
       if (state.disposed) return [];
       const host = G.AtriumNavHost;
-      const project = opts.project || state.project || host?.project?.();
-      const doc = opts.doc || state.pcbDoc || (host?.doc?.()?.kind === "pcb" ? host.doc() : project?.documents?.find?.(d => d.kind === "pcb"));
+      const project = opts.project || host?.project?.() || state.project;
+      const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
+      const doc = opts.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
+        || (state.pcbDoc && project?.documents?.includes(state.pcbDoc) ? state.pcbDoc : null)
+        || project?.documents?.find?.(d => d.kind === "pcb");
       if (!project || !doc) {
         G.AtriumNavHost?.info?.("Open a PCB document first to compare against PCB outputs.");
         return [];

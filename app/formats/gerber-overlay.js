@@ -87,7 +87,7 @@ globalThis.AtriumGerberOverlay = (() => {
     const projKey = project.id || project.name || "";
     const rev = host?.revision?.() ?? doc._rev ?? "";
     const baseKey = projKey + ":" + doc.id + ":" + rev;
-    if (cache.key.startsWith(baseKey) && (!withRef || cache.refByLayer)) return cache;
+    if ((cache.key === baseKey || cache.key === baseKey + ":ref") && (!withRef || cache.refByLayer)) return cache;
     try {
       if (withRef) {
         const pkg = fab.build(project, doc);
