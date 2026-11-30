@@ -428,7 +428,7 @@ globalThis.AtriumInsights = (() => {
       for (const check of active) {
         if (typeof check.inputStamp !== "function") continue;
         let stamp;
-        try { stamp = check.inputStamp(project, doc, defs); } catch { stamp = null; }
+        try { stamp = check.inputStamp(project, doc, defs, opts); } catch { stamp = null; }
         inputStamps.set(check.id, stamp);
         if (stamp == null || stamp !== st?.inputStamps?.get(check.id)) changedInputs.add(check.id);
       }

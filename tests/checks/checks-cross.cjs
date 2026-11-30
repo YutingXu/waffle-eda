@@ -6,7 +6,7 @@
 // (and schematic problems onto the board) as one badge per net or component.
 // Run: scripts/test-jsc.sh checks-cross   (or node tests/checks/checks-cross.cjs)
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "nav-common", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "net-intent", "signals", "eco", "undo-store", "problem-marks", "checks", "sch-markers", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "nav-common", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "net-intent", "signals", "eco", "undo-store", "problem-marks", "checks", "sch-markers", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const K = AtriumChecks, X = AtriumChecksCross, E = AtriumERC;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -69,6 +69,11 @@ test("components not on the board: one finding per sheet, a marker off the part'
     sync(); assert.equal(plans, 1, "copper edits reuse the plan");
     board.items[0].value = "X"; U.touch(p); U.sync(p);
     sync(); assert.equal(plans, 2, "a component edit compares again");
+    assert.ok(sync().some(v => /Y remove net/.test(v.text)), "an unused net without copper can be removed");
+    board.items.push({kind:"track", id:"route-y", net:"Y", layer:"Top", width:.2, points:[[3, 3], [4, 4]]});
+    U.touch(p); U.sync(p);
+    assert.ok(!sync().some(v => /Y remove net/.test(v.text)), "routed copper makes removal opt-in");
+    assert.equal(plans, 3, "the first copper on a net invalidates the plan");
   } finally { E2.plan = plan0; }
   // The marker sits at the first part's corner: a press on the part's centre selects the part.
   const host = {project: () => p, docById: id => p.documents.find(d => d.id === id), doc: () => sheet, defs: () => new Map(p.library.map(d => [d.id, d]))};

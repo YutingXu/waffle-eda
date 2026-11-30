@@ -886,8 +886,9 @@ globalThis.AtriumPCBDraw = (() => {
   function commit(items, msg) {
     const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
     if (!list.length) return;
+    // The scoped journal already records list insertions. These tools only append items.
     try {
-      H.edit(() => { H.doc().items.push(...list); });
+      H.edit(() => { H.doc().items.push(...list); }, undefined, []);
       const hidden = H.hiddenLayers?.();
       if (hidden) {
         let unhid = false;

@@ -49,7 +49,8 @@ for _name, _spec in {
     "legacy-command-contract": _mod("automation/legacy-command-contract", optional=False),
     "commands-headless": _mod("automation/commands-headless", "model", "legacy-command-contract", optional=False),
     "checks": _mod("checks/checks", "model", "waivers"),  # unified checks: check, waive, waivers
-    "checks-cross": _mod("checks/checks-cross", "checks", "eco", "signals"),  # cross-domain checks (check)
+    "eco-findings": _mod("checks/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
+    "checks-cross": _mod("checks/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "symbol-wizard": _mod("library/symbol-wizard", "library"),
     "generic-parts": _mod("library/generic-parts", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
     "connector-gen": _mod("library/connector-gen", "generic-parts"),

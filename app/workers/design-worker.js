@@ -11,6 +11,7 @@
   const historyLimit=8192;
   const store=G.AtriumUndoStore=Object.freeze({
     root:()=>project,
+    outer:()=>metadata,
     libraryVersion:()=>library,
     hierarchyVersion:p=>p===project ? hierarchy : null,
     documentIndex:id=>documents.get(id)?.index,
@@ -160,7 +161,29 @@
       "checks/net-intent.js","core/signals.js","checks/connectivity.js","pcb/rooms.js",
       "checks/rules.js","checks/project-rules.js","checks/dfa.js");
   }
+  async function creepageEvidence(_operation, {docId, locale, catalogue}, {project,signal}) {
+    const board=documents.get(docId)?.doc;
+    if (board?.kind!=="pcb") throw Error("The board is no longer loaded.");
+    const I=G.AtriumI18n;
+    if (locale!==I.locale()) {
+      if (catalogue) I.add(locale,catalogue);
+      await I.setLocale(locale);
+    }
+    if (signal.aborted) throw cancelled();
+    return G.AtriumCreepage.voltages(project,board).evidence();
+  }
   function handler(operation,args) {
+    if (operation==="eco-compare") {
+      loadModel();
+      load("checks/net-intent.js","core/signals.js","library/component-match.js","schematic/eco.js","checks/eco-findings.js","schematic/eco-worker.js");
+      return G.AtriumECOWorker;
+    }
+    if (operation==="pcb-creepage-evidence") {
+      loadModel();
+      load("editor/i18n-core.js","core/geometry.js","formats/altium-records.js","checks/altium-rules.js",
+        "core/signals.js","checks/net-intent.js","checks/net-intent-index.js","checks/creepage.js");
+      return {run:creepageEvidence};
+    }
     if (operation.startsWith("find-")) {
       load("editor/find-replace.js","editor/find-worker.js");
       return G.AtriumFindWorker;

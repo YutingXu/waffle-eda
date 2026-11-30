@@ -1678,22 +1678,23 @@ globalThis.AtriumBusRoute = (() => {
   }
   function recordOf(d, id) { return (routes.get(d) || []).find(r => r.ids.includes(id)) || null; }
   function owns(id) { const d = host?.doc?.(); return !!(d && id && recordOf(d, id)); }
-  function padNow(d, defs, m) {
+  function padNow(m, ends) {
     if (!m.part) return m.at;
-    const e = endpoints(d, defs, m.net).find(x => x.part === m.part && String(x.pad) === String(m.pad));
+    const e = ends?.find(x => x.part === m.part && String(x.pad) === String(m.pad));
     return e ? e.at : m.at;
   }
   // Where the bus's pads are now: its start pads and every pad of its nets on the loads it reached.
-  function padSig(d, rec) {
-    const defs = host?.defs?.(), parts = new Set([...rec.members.map(m => m.part), ...rec.loadParts || []].filter(Boolean)), out = [];
+  function padSig(rec, ends) {
+    const parts = new Set([...rec.members.map(m => m.part), ...rec.loadParts || []].filter(Boolean)), out = [];
     for (const m of rec.members) {
-      out.push(padNow(d, defs, m).map(v => v.toFixed(3)).join(","));
-      for (const e of endpoints(d, defs, m.net)) if (e.part && parts.has(e.part) && e.part !== m.part) out.push(e.at.map(v => v.toFixed(3)).join(","));
+      const lane = ends.get(m.net) || [];
+      out.push(padNow(m, lane).map(v => v.toFixed(3)).join(","));
+      for (const e of lane) if (e.part && parts.has(e.part) && e.part !== m.part) out.push(e.at.map(v => v.toFixed(3)).join(","));
     }
     return out.join(";");
   }
   function reroutePlan(d, defs, rec) {
-    const members = rec.members.map(m => ({...m, at: padNow(d, defs, m)}));
+    const members = rec.members.map(m => ({...m, at: padNow(m, m.part ? endpoints(d, defs, m.net) : null)}));
     const wps = [], layers = [], visits = [], neckAt = [];
     let finish = null;
     const visitSteps = rec.clicks.filter(c => c.kind === "visit");
@@ -1715,7 +1716,8 @@ globalThis.AtriumBusRoute = (() => {
     try { out = reroutePlan(d, host.defs(), rec); } catch (e) { host.info("Re-route bus: " + e.message + " The bus is unchanged."); return; }
     const plan = {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify};
     host.edit(() => RT().apply(d, plan)); RT().invalidate?.(d);
-    rec.ids = plan.add.map(i => i.id); rec.hops = out.r.hops; rec.sig = padSig(d, rec);
+    rec.ids = plan.add.map(i => i.id); rec.hops = out.r.hops;
+    rec.sig = padSig(rec, laneInventory(d, host.defs(), rec.nets, {project: host.project?.()}).ends);
     host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + (out.r.done ? "." : " (unfinished, as before).") + " Tune Bus Group matches the lengths again.");
   }
   // After an edit, a bus whose pads moved offers Re-route Bus in the status bar (and on its tracks' right-click menu).
@@ -1723,9 +1725,15 @@ globalThis.AtriumBusRoute = (() => {
   function watchMoves() {
     const d = host?.doc?.(), list = d && routes.get(d);
     if (!list?.length || typeof document === "undefined") return;
-    for (const rec of list) {
-      if (!rec.ids.some(id => d.items.some(i => i.id === id))) continue;
-      const sig = padSig(d, rec);
+    const project = host.project?.();
+    const byId = globalThis.AtriumUndoStore?.documentItems?.(d, project)?.byId ?? new Set(d.items.map(i => i.id));
+    // An undone route can be restored with Redo. Keep its record and check it on later edits.
+    const present = list.filter(rec => rec.ids.some(id => byId.has(id)));
+    if (!present.length) return;
+    const nets = [...new Set(present.flatMap(rec => rec.nets))];
+    const {ends} = laneInventory(d, host.defs?.(), nets, {project});
+    for (const rec of present) {
+      const sig = padSig(rec, ends);
       // The first look after the commit (whose pin swaps change pad nets) sets the reference.
       if (rec.sig == null) { rec.sig = sig; continue; }
       if (sig === rec.sig || offered === sig) continue;

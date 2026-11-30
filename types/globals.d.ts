@@ -603,6 +603,8 @@ declare var AtriumEasyEDAImport: AtriumGen<"AtriumEasyEDAImport">; // app/import
 declare var AtriumEasyEDAProWriter: AtriumGen<"AtriumEasyEDAProWriter">; // app/export-easyeda-pro.js
 declare var AtriumEasyEDAStandardWriter: AtriumGen<"AtriumEasyEDAStandardWriter">; // app/export-easyeda-standard.js
 declare var AtriumECO: AtriumGen<"AtriumECO">; // app/eco.js
+declare var AtriumECOFindings: AtriumGen<"AtriumECOFindings">; // app/checks/eco-findings.js
+declare var AtriumECOWorker: AtriumGen<"AtriumECOWorker">; // app/schematic/eco-worker.js
 declare var AtriumEditorDemand: AtriumGen<"AtriumEditorDemand">; // app/editor-demand.js
 declare var AtriumEditorFiles: AtriumGen<"AtriumEditorFiles">; // app/editor-files.js
 declare var AtriumEditorKeyDialogs: AtriumGen<"AtriumEditorKeyDialogs">; // app/editor-key-dialogs.js

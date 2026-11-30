@@ -51,73 +51,46 @@ globalThis.AtriumChecksCross = (() => {
   // ---------------------------------------------------------------- the checks
   const defsOf = p => new Map((p.library || []).map(d => [d.id, d]));
   const partsOf = d => d.items.filter(i => i.kind === "part");
-  // The ECO plan of a board, kept while nothing it reads changed: the sheets and the library (journal
-  // versions) and the board's components (designator, comment, footprint, link, pad nets, parameters),
-  // never its copper, so routing on the board does not compare again.
-  const plans = new WeakMap();
-  function planOf(E, p, b) {
-    const U = G.AtriumUndoStore, parts = [];
+  // A board's comparison is reused while the sheets, library and board comparison inputs hold: the
+  // synchronous checks keep the plan, the live client the worker's findings. Only the presence of
+  // copper on a net affects whether a change is reported, so routing on existing nets compares nothing.
+  const plans = new WeakMap(), PLAN = {scope: "*", direction: "pcb", layout: false};
+  function stampOf(p, b) {
+    const U = G.AtriumUndoStore, parts = [], copper = new Set();
     let stamp = "";
     for (const d of p.documents) {
       if (d.kind !== "schematic") continue;
       const v = U?.documentVersions?.(d, p);
-      if (!v) { stamp = null; break; }
+      if (!v) return null;
       stamp += d.id + ":" + v.floor + "/" + v.items + "/" + v.outer + ",";
     }
-    const v0 = stamp != null && U?.documentVersions?.(b, p);
-    if (v0) {
-      for (const i of b.items) if (i.kind === "part") parts.push([i.id, i.ref, i.value, i.def, i.link, i.pinNets, i.parameters, i.locked]);
-      stamp += "|" + v0.library + "|" + v0.project + "|" + v0.outer + "|" + JSON.stringify(parts);
-    } else stamp = null;
-    const hit = plans.get(b);
-    if (stamp != null && hit && hit.project === p && hit.stamp === stamp) return hit.plan;
-    const plan = E.plan(p, {board: b.id, scope: "*", direction: "pcb"});
-    if (stamp != null) plans.set(b, {project: p, stamp, plan});
+    const v0 = U?.documentVersions?.(b, p);
+    if (!v0) return null;
+    for (const i of b.items) {
+      if (i.kind === "part") parts.push(i);
+      else if (typeof i.net === "string" && i.net) copper.add(i.net);
+    }
+    return stamp + "|" + v0.library + "|" + v0.project + "|" + v0.parameters + "|" + v0.outer + "|" + U.reconciledVersion?.() + "|" + JSON.stringify([parts, [...copper].sort()]);
+  }
+  // The remembered comparison of board b, when its stamp still holds: {plan?, findings?}.
+  function remembered(p, b, stamp) {
+    const hit = stamp != null && plans.get(b);
+    return hit && hit.project === p && hit.stamp === stamp ? hit : null;
+  }
+  function remember(p, b, stamp, entry) { if (stamp != null) plans.set(b, {project: p, stamp, ...entry}); }
+  function planOf(E, p, b) {
+    const stamp = stampOf(p, b), hit = remembered(p, b, stamp);
+    if (hit?.plan) return hit.plan;
+    const plan = E.plan(p, {...PLAN, board: b.id});
+    remember(p, b, stamp, {plan});
     return plan;
   }
-  const NAMES = 8, list = a => a.slice(0, NAMES).join(", ") + (a.length > NAMES ? " and " + (a.length - NAMES) + " more" : "");
   function sync(p, out, notes) {
-    const E = G.AtriumECO;
-    if (!E?.plan) return;
-    const sheets = p.documents.filter(d => d.kind === "schematic");
-    for (const b of p.documents.filter(d => d.kind === "pcb")) {
-      if (!sheets.some(s => s.items.some(i => i.kind === "part"))) continue;
-      let plan;
-      try { plan = planOf(E, p, b); } catch (e) { notes.push(b.name + ": " + e.message); continue; }
-      const boardRefs = new Map(partsOf(b).map(i => [up(i.ref), i]));
-      // Components not on the board yet: one finding per sheet (their pads and nets come with them), not
-      // one per component, pad and net. Nets the board lacks: one finding per board.
-      const adding = new Map(), added = new Set(), nets = [];
-      for (const c of plan.changes) {
-        if (!(c.selected || c.conflict) || c.ignored || c.conflict) continue;
-        if (c.action === "addComponent") {
-          added.add(up(c.component || c.object));
-          let g = adding.get(c.sheet);
-          if (!g) adding.set(c.sheet, g = {refs: [], ids: [], name: c.sheetName});
-          g.refs.push(c.component || c.object); for (const id of c.sourceIds || []) g.ids.push(id);
-        } else if (c.action === "addNet") nets.push(c.object);
-      }
-      for (const [sheet, g] of adding) {
-        const s = sheets.find(d => d.id === sheet), first = s && g.ids.length ? s.items.find(i => i.id === g.ids[0]) : null;
-        out.push({check: "cross.sync", severity: "warning", doc: sheet, domain: "schematic", objects: g.ids.map(id => ({doc: sheet, id})), keyObjects: [],
-          at: first ? [{doc: sheet, point: [first.x, first.y]}] : [], sig: "addComponent|" + sheet + "|" + b.id,
-          text: b.name + " out of sync: " + g.refs.length + " component" + (g.refs.length === 1 ? "" : "s") + " on " + (g.name || s?.name || "a sheet") + " not on the board (" + list(g.refs) + ")",
-          subject: {board: b.id, sheet}, fix: {eco: b.id}});
-      }
-      if (nets.length) out.push({check: "cross.sync", severity: "warning", doc: b.id, domain: "layout", objects: [], at: [], sig: "addNet|" + b.id,
-        text: b.name + " out of sync: " + nets.length + " net" + (nets.length === 1 ? "" : "s") + " not on the board (" + list(nets) + ")", subject: {board: b.id}, fix: {eco: b.id}});
-      for (const c of plan.changes) {
-        if (!(c.selected || c.conflict) || c.ignored) continue;
-        if (!c.conflict && (c.action === "addComponent" || c.action === "addNet" || added.has(up(c.component || "")))) continue;
-        const objects = [], at = [];
-        for (const id of c.sourceIds || []) { const s = sheets.find(d => d.id === c.sheet) || sheets.find(d => d.items.some(i => i.id === id)), it = s?.items.find(i => i.id === id); if (it) { objects.push({doc: s.id, id}); at.push({doc: s.id, point: [it.x, it.y]}); } }
-        const bp = boardRefs.get(up(c.component || c.object));
-        if (bp) { objects.push({doc: b.id, id: bp.id}); at.push({doc: b.id, point: [bp.x, bp.y]}); }
-        const what = String(c.action || "change").replace(/([A-Z])/g, " $1").toLowerCase();
-        out.push({check: "cross.sync", severity: "warning", doc: bp ? b.id : objects[0]?.doc, domain: bp ? "layout" : "schematic", objects, at, sig: c.action + "|" + c.object + "|" + (c.after ?? ""),
-          text: (c.conflict ? "Conflict: " : "") + b.name + " out of sync: " + (c.object || "") + " " + what + (c.before || c.after ? " (" + (c.before || "none") + " → " + (c.after || "none") + ")" : ""),
-          subject: {component: c.component || null, board: b.id}, fix: {eco: b.id}});
-      }
+    const E = G.AtriumECO, F = G.AtriumECOFindings;
+    if (!E?.plan || !F?.boards) return;
+    for (const b of F.boards(p)) {
+      try { for (const row of F.forBoard(p, b, planOf(E, p, b))) out.push(row); }
+      catch (e) { notes.push(b.name + ": " + e.message); }
     }
   }
   // The schematic net of each component pin (ref/pin), from the live ERC compile when there is one.
@@ -210,10 +183,11 @@ globalThis.AtriumChecksCross = (() => {
     }
   }
   // Every cross-domain finding of a project (headless and live).
-  function run(p, o = {}) {
-    const out = [], notes = [], want = id => !o.checks?.length || o.checks.some(c => id === c || id.startsWith(c + ".") || c.startsWith(id));
+  function run(p, o = {}, online) {
+    const {findings:out = [], notes = []} = online || {};
+    const want = id => !o.checks?.length || o.checks.some(c => id === c || id.startsWith(c + ".") || c.startsWith(id));
     if (!p.documents.some(d => d.kind === "pcb") || !p.documents.some(d => d.kind === "schematic")) return {list: [], notes};
-    if (want("cross.sync")) sync(p, out, notes);
+    if (want("cross.sync") && !online) sync(p, out, notes);
     if (want("cross.pinMatrix")) pinMatrix(p, out);
     if (want("cross.intent")) intent(p, out, notes);
     if (want("cross.footprintPins")) footprintPins(p, out);
@@ -221,32 +195,60 @@ globalThis.AtriumChecksCross = (() => {
   }
 
   // ---------------------------------------------------------------- live
-  let state = {project: null, versions: null};
+  let state = {project: null, versions: null, disk: null};
   function versionsOf(p) {
     const U = G.AtriumUndoStore, parts = [];
     for (const d of p?.documents || []) { const v = U?.documentVersions?.(d, p); if (!v) return null; parts.push(d.id + ":" + v.floor + "/" + v.items + "/" + v.outer); }
     const v0 = p?.documents?.[0] && U?.documentVersions?.(p.documents[0], p);
-    return v0 ? parts.join(",") + "|" + v0.library + "|" + v0.project : null;
+    return v0 ? parts.join(",") + "|" + v0.library + "|" + v0.project + "|" + v0.parameters : null;
   }
-  let loading = null;
   function client(h) {
     const S = K().scheduler;
-    S.client({id: "cross", key: () => "cross:live", phase: () => "idle", unrecorded: "sync", efficiency: true,
+    const diskVersion = () => G.AtriumUndoStore?.reconciledVersion?.();
+    const worker = () => typeof Worker === "function" && G.AtriumNavHost === h;
+    S.client({id: "cross", key: () => "cross:live", phase: () => "idle", unrecorded: () => worker() ? "idle" : "sync", efficiency: true,
       delay: () => (G.AtriumPower?.efficient?.() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
       due(p) {
-        if (!G.AtriumECO && G.AtriumLazy?.modules?.().includes("AtriumECO")) { loading ||= G.AtriumLazy.need("AtriumECO").then(() => S.plan("cross", {now: true}), () => {}); return false; }
-        return state.project !== p || state.versions == null || state.versions !== versionsOf(p);
+        return state.project !== p || state.versions == null || state.versions !== versionsOf(p) || state.disk !== diskVersion();
       },
-      start(p) {
-        return (function* () {
-          yield;
-          const r = run(p);
-          state = {project: p, versions: versionsOf(p)};
+      *start(p) {
+        while (h.drag?.()?.before) yield S.WAIT;
+        const revision = h.revision?.(), versions = versionsOf(p), disk = diskVersion();
+        const current = () => h.project?.() === p && h.revision?.() === revision && diskVersion() === disk && !h.drag?.()?.before;
+        const retry = () => queueMicrotask(() => { if (h.project?.() === p) S.plan("cross"); });
+        const F = G.AtriumECOFindings, findings = [], notes = [], fresh = [], controller = new AbortController();
+        try {
+          for (const b of F?.boards ? F.boards(p) : []) {
+            const stamp = stampOf(p, b), hit = remembered(p, b, stamp);
+            let result = hit && {findings:hit.findings || F.forBoard(p, b, hit.plan)};
+            if (!result && worker()) {
+              try {
+                const W = G.AtriumDesignWorker || (yield G.AtriumLazy?.need?.("AtriumDesignWorker"));
+                if (W && current()) result = yield W.run(h, "eco-compare", {boardId:b.id}, {signal:controller.signal, isCurrent:current});
+              } catch (e) { if (e?.name === "AbortError") return retry(); }
+            }
+            if (!current()) return retry();
+            if (!result) try {
+              const E = G.AtriumECO || (yield G.AtriumLazy?.need?.("AtriumECO"));
+              if (!current()) return retry();
+              const plan = E?.planAsync ? (yield E.planAsync(p, {...PLAN, board:b.id}, () => current() && !controller.signal.aborted)) : E?.plan && planOf(E, p, b);
+              if (plan && current()) result = {findings:F.forBoard(p, b, plan), plan};
+            } catch (e) { result = {error:e.message}; }
+            if (result?.error) notes.push(b.name + ": " + result.error);
+            else if (!hit && result?.findings) fresh.push([b, stamp, {plan:result.plan, findings:result.findings}]);
+            for (const row of result?.findings || []) findings.push(row);
+          }
+          if (!current() || versions != null && versions !== versionsOf(p)) return retry();
+          for (const [b, stamp, entry] of fresh) remember(p, b, stamp, entry);
+          const r = run(p, {}, {findings, notes});
+          state = {project:p, versions:versionsOf(p), disk};
           K().publish("project", "cross", r.list, x => x);
           return r;
-        })();
+        } finally { controller.abort(); }
       }});
+    h.on?.("folder-owner", () => { state.versions = null; S.plan("cross"); });
+    h.on?.("replace", () => { if (state.project !== h.project?.()) state = {project:null, versions:null, disk:null}; });
   }
 
   // ---------------------------------------------------------------- projection
