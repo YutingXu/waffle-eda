@@ -1142,20 +1142,17 @@ globalThis.AtriumSI = (() => {
         eb.append(el("p", emptyMsg || "Nothing to report", "ui-empty-title"), el("p", "No findings in this category for the current board."));
         ew.append(eb); return ew;
       }
-      const wrap = el("div", null, "si-table-wrap"), t = el("table", null, "ui-table si-table", {"data-flush": ""}), th = el("thead"), hr = el("tr"), tb = el("tbody");
-      for (const c of cols) {
-        const numCol = Array.isArray(c) && c[1] === "num";
-        hr.append(el("th", Array.isArray(c) ? c[0] : c, numCol ? "is-number" : null));
-      }
-      th.append(hr);
-      for (const row of rows.slice(0, 2000)) {
+      const labels = cols.map(c => Array.isArray(c) ? c[0] : c);
+      const wrap = AtriumUIKit.analysisTable(labels, rows.slice(0, 2000), row => {
         const tr = el("tr", null, "si-row si-" + (row.status || "ok"), row.selected ? {"aria-selected": "true"} : null); tr.tabIndex = 0;
         for (const v of row.cells) tr.append(v instanceof HTMLElement ? v : el("td", v == null ? "—" : String(v)));
         tr.onclick = () => onRow(row);
         tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRow(row); } };
-        tb.append(tr);
-      }
-      t.append(th, tb); wrap.append(t); return wrap;
+        return tr;
+      }, {wrapClass: "si-table-wrap", tableClass: "ui-table si-table"});
+      wrap.querySelector("table")?.setAttribute("data-flush", "");
+      wrap.querySelectorAll("thead th").forEach((th, i) => { if (Array.isArray(cols[i]) && cols[i][1] === "num") th.classList.add("is-number"); });
+      return wrap;
     }
     const pct = v => v == null ? "—" : (v > 0 ? "+" : "") + v + " %";
     const numTd = v => el("td", v == null ? "—" : String(v), "si-num is-number");
