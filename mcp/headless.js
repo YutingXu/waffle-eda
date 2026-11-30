@@ -208,7 +208,11 @@ globalThis.AtriumHeadless = (() => {
   // ---------------------------------------------------------------- session
   const calculationSheets = p => p.documents.filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "textframe" && i.calculation)).map(d=>d.id);
   function load(a, body) {
-    const p = Atrium.validate(JSON.parse(body));
+    const parsed = JSON.parse(body);
+    if (parsed && typeof parsed === "object" && parsed.format === "atrium" && parsed.version === 1 && typeof parsed.name === "string" && parsed.name.length > 0 && Array.isArray(parsed.library) && Array.isArray(parsed.documents) && parsed.documents.length === 0) {
+      throw Error("Empty Waffle project: documents is empty. A valid Waffle project requires at least one document (e.g., an empty schematic or PCB sheet) before editor tools can run.");
+    }
+    const p = Atrium.validate(parsed);
     S.base = p; S.digest = a.digest; S.work = null; S.baseCache.clear(); touched();
     const calculationDocuments=calculationSheets(p);
     return {name: p.name, working_revision: revisionOf(p), documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
@@ -1585,6 +1589,18 @@ globalThis.AtriumHeadless = (() => {
     fail("Unknown notebook_widgets action: " + action);
   }
 
+  function listNotebook(a) {
+    const p = project();
+    const out = AtriumNotebook.read(p, {docId: a.document_id, itemId: a.item_id, offset: a.offset || 0, limit: Math.min(500, a.limit || 100)});
+    const docs = new Map((p.documents || []).map(d => [d.id, d]));
+    const extItems = [];
+    for (const row of out.rows || []) {
+      const item = docs.get(row.docId)?.items?.find(i => i.id === row.itemId);
+      if (item?.widget?.type?.startsWith("ext.")) extItems.push({doc_id: row.docId, widget_id: row.itemId});
+    }
+    return {...out, ext_items: extItems};
+  }
+
   const OPS = {load, notebook_output_modules: notebookOutputModules, folder_project: (a, body) => need("AtriumMCPFolder", "project/folder-project.js").run(a, body),
     constraints: a => need("AtriumConstraints", "checks/constraints.js").headless(a, {project, mutable, board, defsOf, touched, page}), via_stubs: viaStubs, drc_waivers: drcWaivers, rule_sets: ruleSets, library_create_footprint: libraryCreateFootprint, library_create_symbol: libraryCreateSymbol,
     library_validate: libraryValidate, library_update_parts: libraryUpdateParts, info, erc, drc, rules_list: rulesList, rule_get: ruleGet, rule_change: ruleChange,
@@ -1593,7 +1609,7 @@ globalThis.AtriumHeadless = (() => {
     route, autoroute, fanout, replicate_layout: replicateLayout, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
     ...AUTHOR_OPS, notebook_modules:a=>({names:AtriumNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
-    list_notebook:a=>AtriumNotebook.read(project(),{docId:a.document_id,itemId:a.item_id,offset:a.offset||0,limit:Math.min(500,a.limit||100)}), notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
+    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
 
   const calculationReads=new Map();
   let nextCalculation=0;

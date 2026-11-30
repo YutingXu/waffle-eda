@@ -120,6 +120,30 @@ globalThis.AtriumExtensions = (() => {
   }
   const keepPackageFile = (name, themes) => /\.(js|json|wasm)$/.test(name) || themes.has(name);
 
+  const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  function plainJson(x, depth = 0, budget = {n: 0}) {
+    if (depth > 12 || ++budget.n > 1000) return false;
+    if (x === null || typeof x === "boolean" || (typeof x === "number" && Number.isFinite(x))) return true;
+    if (typeof x === "string") return x.length <= 4096;
+    if (Array.isArray(x)) return x.length <= 64 && x.every(v => plainJson(v, depth + 1, budget));
+    if (typeof x !== "object") return false;
+    const proto = Object.getPrototypeOf(x);
+    if (proto !== Object.prototype && proto !== null) return false;
+    for (const k of Object.getOwnPropertyNames(x)) {
+      if (FORBIDDEN_JSON_KEYS.has(k) || k.length > 256 || !plainJson(x[k], depth + 1, budget)) return false;
+    }
+    return true;
+  }
+  function boundedCommandMeta(x) {
+    if (!plainJson(x)) return false;
+    let s;
+    try { s = JSON.stringify(x); } catch { return false; }
+    if (typeof s !== "string" || s.length > 16384) return false;
+    if (s.length * 3 <= 16384) return true;
+    const bytes = typeof TextEncoder === "function" ? new TextEncoder().encode(s).length : unescape(encodeURIComponent(s)).length;
+    return bytes <= 16384;
+  }
+
   // opts.builtin: the manifest came from the app bundle (app/extensions/<id>/manifest.json).
   function validateManifest(m, files, opts = {}) {
     const fail = msg => { throw Error("Invalid waffle-extension.json: " + msg); };
@@ -142,7 +166,16 @@ globalThis.AtriumExtensions = (() => {
     if (!opts.parked && c.widgets !== undefined && globalThis.AtriumExtensionWidgetDeclarations) {
       AtriumExtensionWidgetDeclarations.validate(m);
     }
-    for (const cmd of c.commands || []) if (typeof cmd?.command !== "string" || !/^[\w.-]+$/.test(cmd.command) || typeof cmd.title !== "string") fail("each contributed command needs command and title.");
+    if (c.commands != null && (!Array.isArray(c.commands) || c.commands.length > 128)) fail("contributes.commands must be a list of at most 128 commands.");
+    for (const cmd of c.commands || []) {
+      if (!cmd || typeof cmd !== "object" || Array.isArray(cmd)) fail("each contributed command needs command and title.");
+      if (typeof cmd.command !== "string" || !/^[\w.-]+$/.test(cmd.command) || typeof cmd.title !== "string") fail("each contributed command needs command and title.");
+      if (cmd.description !== undefined && (typeof cmd.description !== "string" || cmd.description.length > 2000)) fail("command " + cmd.command + " description must be a string under 2000 characters.");
+      if (cmd.argsSchema !== undefined && (!cmd.argsSchema || typeof cmd.argsSchema !== "object" || Array.isArray(cmd.argsSchema) || !boundedCommandMeta(cmd.argsSchema)))
+        fail("command " + cmd.command + " argsSchema must be a bounded plain JSON object.");
+      if (cmd.examples !== undefined && (!Array.isArray(cmd.examples) || cmd.examples.length > 16 || !boundedCommandMeta(cmd.examples)))
+        fail("command " + cmd.command + " examples must be a bounded JSON array of at most 16 entries.");
+    }
     for (const [menu, list] of Object.entries(c.menus || {})) {
       if (!MENUS.includes(menu)) fail("unknown menu " + menu + ".");
       if (!Array.isArray(list) || list.some(x => typeof x?.command !== "string")) fail("menu entries need a command.");
