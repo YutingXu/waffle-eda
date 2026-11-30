@@ -830,6 +830,143 @@ test("dense 25k-object board: move() stays within the interactive budget", () =>
   });
 });
 
+test("segmentHit hits a crossing long track before a closer-endpoint via behind it", () => {
+  const board = {kind:"pcb", items:[
+    {id:"long", kind:"track", points:[[-50, 2], [50, 2]], width:.25, layer:"Top", net:"A"},
+    {id:"nearVia", kind:"via", x:0, y:3, diameter:.6, drill:.3, layer:"Multi", net:"B"}
+  ]};
+  const W = R.core.buildWorld(board, new Map(), false), rules = R.core.rulesFor(board, {clearance:.2});
+  const ctx = R.core.makeContext(W, rules, {layer:"Top", hw:.125, net:W.nid("SIG"), netName:"SIG"});
+  const hit = R.core.segmentHit(ctx, 0, 0, 0, 5, true);
+  assert.equal(W.owners[W.own[hit]]?.item?.id, "long");
+});
+
+test("addVia checks Bottom layer clearance (span 0..127)", () => {
+  const board = {kind:"pcb", items:[
+    {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"bot", kind:"track", points:[[3, -2], [3, 2]], width:.4, layer:"Bottom", net:"GND"}
+  ]};
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"walkaround"});
+  s.move([3, 0]);
+  assert.equal(s.addVia().ok, false, "Bottom track blocks via");
+});
+
+test("neck-down out of a fine-pitch pad exits at rule min then widens once clear", () => {
+  const pads = Array.from({length:5}, (_, k) => ({id:"p" + k, kind:"pad", x:(k - 2) * .4, y:0, w:.2, h:.8, shape:"rect", layer:"Top", net:k === 2 ? "SIG" : "N" + k}));
+  const board = {kind:"pcb", items:[...pads, {id:"s", kind:"pad", x:0, y:-6, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}]};
+  const saved = globalThis.AtriumRules;
+  globalThis.AtriumRules = {resolver:() => (type) => type === "clearance" ? {value:.15} : type === "width" ? {min:.2, preferred:.35, max:1} : undefined};
+  try {
+    const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"walkaround"});
+    const r = s.move([0, -6]);
+    assert.equal(r.status, "ok");
+    assert.ok(r.reached);
+    const necks = r.preview.filter(p => p.neck);
+    assert.equal(necks.length, 1);
+    assert.equal(necks[0].width, .2);
+    assert.equal(r.preview.find(p => p.head && !p.neck).width, .35);
+    assert.ok(s.click().done);
+    const plan = s.commit();
+    assert.deepEqual(plan.add.map(t => t.width).sort(), [.2, .35]);
+    assert.ok(board.items.every(pad => audit([pad, ...plan.add], .15).worst >= -1e-6), "DRC clean");
+  } finally { globalThis.AtriumRules = saved; }
+});
+
+test("default 45° posture is straight-first, toggleBend flips, and click continues tangent", () => {
+  const board = {kind:"pcb", items:[{id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}]};
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0]});
+  assert.deepEqual(s.move([10, 3]).preview[0].points, [[0, 0], [7, 0], [10, 3]]);
+  s.toggleBend();
+  assert.deepEqual(s.move([10, 3]).preview[0].points, [[0, 0], [3, 3], [10, 3]]);
+  // Click after a straight horizontal segment -> continues straight-first.
+  assert.ok(s.click().anchored);
+  assert.deepEqual(s.move([15, 5]).preview.at(-1).points, [[10, 3], [13, 3], [15, 5]]);
+  // Click on that diagonal-ending head -> continues 45°-first.
+  assert.ok(s.click().anchored);
+  assert.deepEqual(s.move([20, 7]).preview.at(-1).points, [[15, 5], [17, 7], [20, 7]]);
+});
+
+test("walkaround glides along clearance on a graze; hug refrains from gratuitous shoves", () => {
+  const board = {kind:"pcb", items:[
+    {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"t1", kind:"track", points:[[-2, 1], [15, 1]], width:.25, layer:"Top", net:"OTHER"}
+  ]};
+  // 0.05 mm inside t1's clearance (y = 0.55 limit -> y = 0.60 graze): walkaround slides smoothly to x=5, status=blocked.
+  const w = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"walkaround", width:.25, rules:{clearance:.2}});
+  const wr = w.move([5, 0.60]);
+  assert.equal(wr.status, "blocked");
+  assert.ok(wr.end[0] > 4.5 && wr.end[1] <= 0.55 + 1e-3, "slid along clearance boundary instead of collapsing: " + wr.end);
+  assert.ok(audit([...board.items, ...routeItems(wr, "SIG")], .2).worst >= -1e-6);
+
+  // Hug on the same graze does NOT shove t1.
+  const h = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"hug", width:.25, rules:{clearance:.2}});
+  const hr = h.move([5, 0.60]);
+  assert.equal(hr.pushed.length, 0, "hug does not push on clearance graze");
+  assert.ok(hr.end[0] > 4.5);
+
+  // Push mode takes a clear same-length alternate elbow instead of gratuitously pushing, unless bend is locked.
+  const elbowBoard = {kind:"pcb", items:[
+    {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"t1", kind:"track", points:[[3, -2], [3, 2]], width:.25, layer:"Top", net:"OTHER"}
+  ]};
+  // Straight-first [0,0]->[7,0]->[10,3] hits t1; alternate [0,0]->[3,3]->[10,3] ALSO hits t1 at x=3, so shift obstacle to [5, -2]..[5, 0.5]:
+  const altBoard = {kind:"pcb", items:[
+    {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"t1", kind:"track", points:[[5, -2], [5, 0.5]], width:.25, layer:"Top", net:"OTHER"}
+  ]};
+  const pSess = R.begin(altBoard, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"push", width:.25, rules:{clearance:.2}});
+  const pr1 = pSess.move([10, 3]);
+  assert.equal(pr1.pushed.length, 0, "took clear alternate elbow [0,0]->[3,3]->[10,3]");
+  // Explicitly locking bend at this anchor via toggleBend() forces pushing when the locked elbow is blocked.
+  pSess.toggleBend(); pSess.toggleBend();
+  const pr2 = pSess.move([10, 3]);
+  assert.equal(pr2.status, "pushed", "locked elbow pushes rather than flipping bend");
+
+  // pushVias: false refuses to shove vias (falls back to walkaround).
+  const viaBoard = {kind:"pcb", items:[
+    {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"v1", kind:"via", x:5, y:0, diameter:.6, drill:.3, layer:"Multi", net:"OTHER"}
+  ]};
+  const nv = R.begin(viaBoard, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"push", pushVias:false, width:.25, rules:{clearance:.2}});
+  const nvr = nv.move([10, 0]);
+  assert.equal(nvr.pushed.length, 0, "via was not pushed");
+  assert.equal(nvr.status, "ok", "walked around immovable via");
+  assert.ok(audit([...viaBoard.items, ...routeItems(nvr, "SIG")], .2).worst >= -1e-6);
+});
+
+test("weak gloss preserves deliberate user clicks; loops keeps branched tracks", () => {
+  const board = {kind:"pcb", items:[
+    {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"p2", kind:"pad", x:10, y:4, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}
+  ]};
+  // Textbook straight-exit + 45° + straight-entry trace.
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], width:.25});
+  s.move([5, 0]); s.click();
+  s.move([9, 4]); s.click();
+  s.move([10, 4]); s.click();
+  const weakPlan = s.commit();
+  assert.deepEqual(weakPlan.add[0].points, [[0, 0], [5, 0], [9, 4], [10, 4]], "weak gloss keeps user anchors");
+
+  // Strong gloss straightens globally.
+  const s2 = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], width:.25, glossEffort:"strong"});
+  s2.move([5, 0]); s2.click();
+  s2.move([9, 4]); s2.click();
+  s2.move([10, 4]); s2.click();
+  const strongPlan = s2.commit();
+  assert.equal(strongPlan.add[0].points.length, 3, "strong gloss reduces to 2 segments");
+
+  // Loop removal preserves a track that has a mid-track pad/branch connection.
+  const branched = {kind:"pcb", items:[
+    {id:"a", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"b", kind:"pad", x:10, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"mid", kind:"pad", x:5, y:4, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"old", kind:"track", points:[[0, 0], [0, 4], [10, 4], [10, 0]], width:.25, layer:"Top", net:"SIG"}
+  ]};
+  const sb = R.begin(branched, new Map(), {net:"SIG", layer:"Top", start:[0, 0]});
+  sb.move([10, 0]); sb.click();
+  assert.deepEqual(sb.commit().remove, [], "branched track is not removed as redundant loop");
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("PASS " + c.name); }

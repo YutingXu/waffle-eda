@@ -212,4 +212,63 @@ test("never two vias of a route within a via diameter", () => {
   const r = s.addVia(); assert.equal(r.ok, false, "a second via on the first");
 });
 
+test("mid-segment same-net track snap for T-junctions; rotated pad bounds in start(); routeOptions prefs", () => {
+  // While routing net SIG on Top, mid-segment of same-net track snaps; endpoints/vias still win near ends.
+  const tBoard = {kind: "pcb", grid: .25, items: [
+    {id: "tSig", kind: "track", layer: "Top", width: .25, net: "SIG", points: [[0, 10], [10, 10]]},
+    {id: "tOther", kind: "track", layer: "Top", width: .25, net: "OTHER", points: [[0, 12], [10, 12]]}
+  ]};
+  const savedDoc = globalThis.AtriumNavHost.doc, savedLive = globalThis.AtriumNavHost.liveRoute;
+  globalThis.AtriumNavHost.doc = () => tBoard;
+  globalThis.AtriumNavHost.liveRoute = () => ({net: "SIG", preview: {layer: "Top"}});
+  try {
+    F.frame({preview: [{points: [[5, 5], [5, 9]], width: .25, layer: "Top", head: true}], vias: [], pushed: [], hidden: [], corner: "45", layer: "Top"}, true);
+    const hit = F.snap([5.13, 10.2]);
+    assert.ok(nearPt(hit, [5.13, 10]), "snapped onto mid-segment of same-net track: " + hit);
+    assert.equal(F.debug().snap.kind, "track");
+    const endWin = F.snap([.3, 10.1]);
+    assert.deepEqual(endWin, [0, 10], "track end still wins within radius");
+    const missOther = F.snap([5.13, 12.2]);
+    assert.notDeepEqual(missOther, [5.13, 12], "does not snap onto other-net track mid-segment");
+  } finally {
+    F.frame(null, false);
+    globalThis.AtriumNavHost.doc = savedDoc;
+    globalThis.AtriumNavHost.liveRoute = savedLive;
+  }
+
+  // start() uses exact rotated rectangular pad bounds (not bounding circle).
+  globalThis.Atrium.pins = (part, def) => def.footprint.pads.map(pd => ({...pd, at: [part.x + pd.x, part.y + pd.y]}));
+  globalThis.AtriumCanvas = {canContact: () => true};
+  try {
+    const defs = new Map([["fp", {footprint: {pads: [{number: "1", x: 0, y: 0, w: 2, h: .4, angle: 0}]}}]]);
+    const pBoard = {kind: "pcb", items: [{id: "U1", kind: "part", def: "fp", x: 5, y: 5, angle: 0, pinNets: {1: "SIG"}}]};
+    const mockC = {
+      netAt: () => ({hit: false}),
+      opts: {},
+      doc: pBoard,
+      defs,
+      view: {query: () => pBoard.items, hit: () => null}
+    };
+    // (5, 5.6) is inside radius 1.0 of a 2x0.4 pad, but outside its 0.2 half-height!
+    mockC.pointer = [5, 5.6];
+    assert.equal(F.start([5, 5.6], mockC).net, "", "outside narrow pad short side is not a hit");
+    mockC.pointer = [5.8, 5.1];
+    assert.equal(F.start([5.8, 5.1], mockC).net, "SIG", "inside pad long side hits and picks pad centre");
+  } finally {
+    delete globalThis.AtriumCanvas;
+  }
+
+  // routeOptions reads conflictMode, glossEffort, and pushVias.
+  prefs["routing.conflictMode"] = "hug";
+  prefs["routing.glossEffort"] = "off";
+  prefs["routing.pushVias"] = false;
+  const opts = F.routeOptions("45", "walkaround");
+  assert.equal(opts.mode, "hug");
+  assert.equal(opts.glossEffort, "off");
+  assert.equal(opts.pushVias, false);
+  delete prefs["routing.conflictMode"];
+  delete prefs["routing.glossEffort"];
+  delete prefs["routing.pushVias"];
+});
+
 if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " route-feel test(s) failed"); }

@@ -238,7 +238,7 @@ globalThis.AtriumDiffPair = (() => {
     const dp = rules.diffPair(P, N, pair.name, layer);
     const st = {
       mode:C.MODES.includes(o.mode) ? o.mode : "walkaround",
-      corner:C.CORNERS.includes(o.corner) ? o.corner : "45", bend:!!o.bend,
+      corner:C.CORNERS.includes(o.corner) ? o.corner : "45", bend:!!o.bend, bendLockedAt:null, pushVias:o.pushVias !== false,
       width:finite(o.width) ? o.width : dp.width, gap:finite(o.gap) ? o.gap : dp.gap,
       via:o.viaStyle && finite(o.viaStyle.diameter) ? {...o.viaStyle} : (() => { const v = rules.via([P,N]); return {diameter:v.diameter, drill:v.drill}; })(),
       arcRadius:finite(o.arcRadius) ? o.arcRadius : null, maxUncoupled:finite(o.maxUncoupled) ? o.maxUncoupled : dp.maxUncoupled,
@@ -317,8 +317,8 @@ globalThis.AtriumDiffPair = (() => {
     // round obstacles the way it went last time unless the other way is clearly shorter.
     const slack = finite(o.sideSlack) ? Math.max(0, o.sideSlack) : 1;
     const sticky = (c, a) => slack && st.side && st.sideAt && st.sideHw === c.hw && dist(st.sideAt, a) < 1e-9 ? {side:st.side, slack:slack * (2 * c.hw + c.clr[0]) * 0.5} : {};  // clr[0]: the no-net clearance
-    const walkSticky = (c, a, p) => {
-      const r = C.walkaround(c, a, p, st.bend, sticky(c, a));
+    const walkSticky = (c, a, p, lockBend) => {
+      const r = C.walkaround(c, a, p, st.bend, {...sticky(c, a), lockBend, clamp:true, tryAlt:!lockBend});
       if (r.ok && r.side) { st.side = r.side; st.sideAt = [a[0], a[1]]; st.sideHw = c.hw; }
       return r;
     };
@@ -326,21 +326,54 @@ globalThis.AtriumDiffPair = (() => {
     function centreRoute(c, a, p) {
       const base = C.baseCorner(st.corner), direct = connector(a, p, base, st.bend);
       let path = direct, status = "ok", pushed = false;
+      const lockBend = st.bendLockedAt === "__start__" ? !leg().centre : !!(st.bendLockedAt && dist(st.bendLockedAt, a) < 1e-9);
+      const altClear = () => {
+        if (base === "any" || lockBend) return null;
+        const alt = connector(a, p, base, !st.bend);
+        return C.pathHit(c, alt, true) ? null : alt;
+      };
       const tryPush = () => {
         const li = c.li, heads = [{pts:direct, hw:c.hw, net:idP, net2:idN, lo:li, hi:li}];
         for (const l of st.legs) if (l.centre && l.centre.length > 1 && C.layerIndex(l.layer) === li) heads.push({pts:l.centre, hw:c.hw, net:idP, net2:idN, lo:li, hi:li});
-        const r = C.shove(null, c, heads, {ms:st.pushMs, shoves:48});
-        if (!r.ok) restoreScene();
-        return r.ok;
+        const r = C.shove(null, c, heads, {ms:st.pushMs, shoves:48, pushVias:st.pushVias});
+        if (r.ok) return r;
+        restoreScene();
+        return null;
       };
       if (st.mode === "ignore") { if (C.pathHit(c, direct, true)) status = "violation"; }
       else if (st.mode === "stop") { const t = C.truncate(c, direct, true); path = t.path; status = t.clipped ? "blocked" : "ok"; }
-      else if (st.mode === "push" && C.pathHit(c, direct, true)) {
-        if (tryPush()) { pushed = true; status = "pushed"; } else { const r = walkSticky(c, a, p); path = r.path; status = r.status; }
+      else if (st.mode === "push") {
+        if (C.pathHit(c, direct, true)) {
+          const alt = altClear();
+          if (alt) path = alt;
+          else if (tryPush()) { pushed = true; status = "pushed"; }
+          else { const r = walkSticky(c, a, p, lockBend); path = r.path; status = r.status; }
+        }
       } else if (st.mode === "hug") {
-        const r = walkSticky(c, a, p); path = r.path; status = r.status;
-        if ((!r.ok || pathLength(r.path) > 1.4 * pathLength(direct) + 0.5) && C.pathHit(c, direct, true) && tryPush()) { path = direct; pushed = true; status = "pushed"; }
-      } else if (st.mode !== "push") { const r = walkSticky(c, a, p); path = r.path; status = r.status; }
+        if (C.pathHit(c, direct, true)) {
+          const alt = altClear();
+          if (alt) path = alt;
+          else {
+            const r = walkSticky(c, a, p, lockBend); path = r.path; status = r.status;
+            const grazing = !r.ok && r.clamped && r.blocked >= 0 && C.fdist(W, r.blocked, p[0], p[1], p[0], p[1]) > 0;
+            const directLen = pathLength(direct), walkLen = pathLength(r.path);
+            const bigDetour = r.ok && walkLen > Math.max(directLen + 2.0, 1.8 * directLen);
+            if (!grazing && (!r.ok || bigDetour)) {
+              const sh = tryPush();
+              if (sh) {
+                if (r.ok && (sh.addedLen + sh.movedVias * 2.0) > (walkLen - directLen)) restoreScene();
+                else { path = direct; pushed = true; status = "pushed"; }
+              }
+            }
+          }
+        }
+      } else {
+        if (C.pathHit(c, direct, true)) {
+          const alt = altClear();
+          if (alt) path = alt;
+          else { const r = walkSticky(c, a, p, lockBend); path = r.path; status = r.status; }
+        }
+      }
       if (C.hasArc(st.corner) && path.length > 2) {
         const R = Math.max(st.arcRadius || 0, half() + st.width / 2 + 0.05, 2.5 * st.width);
         path = fillet(path, R, st.mode === "ignore" ? null : pts => C.pathClear(c, pts));
@@ -671,14 +704,14 @@ globalThis.AtriumDiffPair = (() => {
         }
         for (const z of r.zones || []) l.zones.push({...z, s0:z.s0 + L0, s1:z.s1 + L0});
         l.endBreak = r.endBreak;
-        st.base = new Map(W.scene.mods); st.last = null;
+        st.base = new Map(W.scene.mods); st.bendLockedAt = null; st.last = null;
         return {anchored:true, done:r.reached, status:r.status};
       },
       back() {
         const u = st.undo.pop(); if (!u) return false;
         st.legs.length = u.legs; const l = leg();
         Object.assign(l, {centre:u.centre, br:u.br, side:u.side, dir:u.dir, endBreak:u.endBreak, zones:u.zones, width:u.width, gap:u.gap, manualEnd:u.manualEnd});
-        st.base = u.base; st.vias.length = u.vias;
+        st.base = u.base; st.vias.length = u.vias; st.bendLockedAt = null;
         st.last = null; ctx = null; if (st.cursor) st.last = evaluate(st.cursor).r;
         return true;
       },
@@ -704,6 +737,7 @@ globalThis.AtriumDiffPair = (() => {
         st.vias.push({x:vP[0], y:vP[1], diameter:v.diameter, drill:v.drill, net:P, fromLayer:span.fromLayer, toLayer:span.toLayer},
           {x:vN[0], y:vN[1], diameter:v.diameter, drill:v.drill, net:N, fromLayer:span.fromLayer, toLayer:span.toLayer});
         st.legs.push(newLeg(next, vP, vN));
+        st.bendLockedAt = null;
         st.last = null; ctx = null; if (st.cursor) st.last = evaluate(st.cursor).r;
         return {ok:true, vias:[vP, vN], layer:next};
       },
@@ -730,7 +764,7 @@ globalThis.AtriumDiffPair = (() => {
       nextVia(step = 1) { const list = api.presets().vias; if (!list.length) return {...st.via}; let i = list.findIndex(v => Math.abs(v.diameter - st.via.diameter) < 1e-9 && Math.abs(v.drill - st.via.drill) < 1e-9); i = (i + step + list.length) % list.length; return api.setVia(list[i]); },
       cycleMode(step = 1) { st.mode = C.MODES[(C.MODES.indexOf(st.mode) + C.MODES.length + step) % C.MODES.length]; st.last = null; return st.mode; },
       cycleCorner(step = 1) { st.corner = C.CORNERS[(C.CORNERS.indexOf(st.corner) + C.CORNERS.length + step) % C.CORNERS.length]; st.last = null; return st.corner; },
-      toggleBend() { st.bend = !st.bend; st.last = null; return st.bend; },
+      toggleBend() { st.bend = !st.bend; st.bendLockedAt = leg().centre?.at(-1) || "__start__"; st.last = null; return st.bend; },
       toggleAutoShrink() { st.autoShrink = !st.autoShrink; st.last = null; return st.autoShrink; },
       setAutoShrink(v) { st.autoShrink = !!v; st.last = null; return st.autoShrink; },
       cycleTransition(step = 1) { st.transition = TRANSITIONS[(TRANSITIONS.indexOf(st.transition) + TRANSITIONS.length + step) % TRANSITIONS.length]; st.last = null; return st.transition; },
