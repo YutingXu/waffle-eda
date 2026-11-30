@@ -233,7 +233,8 @@ def limits(api, ext, proposal):
         "CPU_BUDGET": ("Background CPU", s(C["budgetMs"]) + " of processor time per " + n(C["window"]) + " s outside a running command, and a heartbeat every " + s(C["beatMs"]) + " (silence for " + s(C["silenceMs"]) + " stops the worker)."),
         "IDLE": ("Idle", "An active extension with nothing open or pending stops after " + n(T["IDLE_STOP"] / 60000) + " min and restarts on demand."),
         "callsPerSecond": ("API calls", n(L["callsPerSecond"]) + " per second per extension."),
-        "messageChars": ("Message size", mb(L["messageChars"]) + " per message."),
+        "messageChars": ("Message size", mb(L["messageChars"]) + " per message (text counts one per character). A binary `files.export` payload is limited separately."),
+        "exportBytes": ("Exported file", mb(L["exportBytes"]) + " for a binary `files.export` payload (Uint8Array or ArrayBuffer); text passed to `files.export` stays within the message size."),
         "MAX_ITEMS": ("Objects per read", n(T["MAX_ITEMS"]) + "; page with `limit` and `offset`, or narrow the filter."),
         "MAX_OPS_TRANSACTION": ("Operations per transaction", n(T["OPS"]) + "."),
         "MAX_OPS_PROPOSAL": ("Operations per proposal", n(T["PROPOSAL_OPS"]) + "."),
@@ -369,7 +370,7 @@ def generate():
     w("")
     w("| Limit | Value |")
     w("| --- | --- |")
-    for key in ["TIME", "CPU_BUDGET", "IDLE", "callsPerSecond", "messageChars", "MAX_ITEMS", "MAX_OPS_TRANSACTION", "MAX_OPS_PROPOSAL", "viewChars", "VIEW_NODES",
+    for key in ["TIME", "CPU_BUDGET", "IDLE", "callsPerSecond", "messageChars", "exportBytes", "MAX_ITEMS", "MAX_OPS_TRANSACTION", "MAX_OPS_PROPOSAL", "viewChars", "VIEW_NODES",
                 "MAX_REPORT", "STORAGE_VALUE", "logsPerSecond", "DIALOGS", "NET_OPEN", "NET_BYTES", "PACKAGE"]:
         w("| %s | %s |" % L[key])
     w("")
