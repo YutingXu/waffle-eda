@@ -302,6 +302,14 @@ globalThis.AtriumDRCView = (() => {
     shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id);
     if (had) redrawBoard(d);
   }
+  // Findings kept for a check that will no longer come (the board left the view, or a superseded
+  // Manual DRC with Online DRC off) are withdrawn, as an edit without a coming check withdraws them.
+  function settle(d) {
+    const state = checks.get(d);
+    if (state?.pendingAt == null || state.pendingAt !== stamp(d) || !shown.has(d.id) && !waivedShown.has(d.id) || checkComing(d)) return;
+    withdraw(d);
+    publish(d, true);
+  }
   function status() {
     if (!host || homeOpen()) return null;
     const boards = visibleBoards(), failed = d => checks.get(d)?.errorAt === stamp(d);
@@ -360,6 +368,7 @@ globalThis.AtriumDRCView = (() => {
     const finish = (error = null) => {
       if (manual !== request) return null;
       manual = null;
+      settle(d);
       if (stays()) {
         const status = error ? "Could not run Design Rule Check. " + error.message : "Run DRC to check this revision.";
         owner.info(status);
@@ -824,6 +833,7 @@ globalThis.AtriumDRCView = (() => {
     for (const [d, session] of sessions) if (!visible.has(d)) session.worker?.idle();
     const superseded = !!manual && !manual.stays(), stale = !!last && !batchCurrent(last.doc);
     if (superseded) {manual.cancel?.(); manual = null; if (enabled) schedule();}
+    for (const d of boards.values()) settle(d);
     if (stale) last = null;
     const M = globalThis.AtriumMessages;
     if ((superseded || stale) && M?.detail() === "DRC" && !manual) M.show(host.messageContext(), {group:"DRC", detail:true, focus:false, preserve:true,

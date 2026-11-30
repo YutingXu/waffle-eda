@@ -34,7 +34,8 @@ const defs = () => new Map(project.library.map(def => [def.id, def]));
 const host = {project:() => project, doc:() => panes[0], panes:() => panes.map(d => ({docId:d.id})),
   docById:id => project.documents.find(d => d.id === id), defs, invalidate() {}, invalidateDocument(id) {repaints.push(id);}, registerAction() {}, addRenderer() {},
   view:()=>({camera:()=>camera}), boardGeometry:root=>AtriumResolvedGeometry.read({kind:"editor",project,root}),
-  on(name, fn) {events.set(name, fn);},
+  // Every listener hears an event, as on the editor host (the check scheduler and the DRC view both listen).
+  on(name, fn) {const prev = events.get(name); events.set(name, prev ? (...a) => {prev(...a); fn(...a);} : fn);},
   stageEdit(phase, key, fn) {
     const job = {phase, key, fn}; jobs.set(key, job);
     return {cancel() {if (jobs.get(key) === job) jobs.delete(key);}};
@@ -60,6 +61,23 @@ try {
   assert.ok(V.violations(first.id).some(v => v.type === "clearance"));
   assert.deepEqual(V.violations(hidden.id), []);
   assert.ok(resolutions>0,"the scheduler seeded its index from resolved physical owners");
+  {
+    // A shown board keeps its findings, marked pending, until its check publishes. If the board
+    // leaves the view first, no check comes and the findings are withdrawn.
+    const K=AtriumChecks, store=()=>K.violations({scope:first.id,source:"drc"}).length, held=store(), original=first.items[1].points, shown=panes;
+    assert.ok(held>0);
+    edit(()=>{first.items[1].points=[[6,-.25],[6,.25]];});
+    assert.equal(store(),held,"the previous findings stay while the check is coming");
+    assert.equal(K.meta(first.id,"drc")?.pending,true);
+    panes=[sheet,second]; events.get("panes")?.(); events.get("document")?.();
+    for(let i=0;i<5&&jobs.size;i++)finish();
+    assert.equal(store(),0,"a board that left the view before its check withdraws the kept findings");
+    assert.equal(V.status(),null);
+    panes=shown; events.get("panes")?.(); events.get("document")?.();
+    edit(()=>{first.items[1].points=original;});
+    for(let i=0;i<5&&jobs.size;i++)finish();
+    same(first); assert.equal(store(),held);
+  }
 
   const clearance=d=>V.violations(d.id).filter(v=>v.type==="clearance");
   edit(()=>AtriumDRCWaivers.add(first,clearance(first)[0],{note:"Review fixture"}));

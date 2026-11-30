@@ -259,6 +259,29 @@ async function hudAfterManual(page) {
   assert.ok(r.n > 0 && r.after === r.n && r.current === 0, "the HUD keeps the last manual findings: " + JSON.stringify(r));
 }
 
+// With Online DRC off, a Manual DRC superseded by an edit leaves no check coming: the findings
+// kept for it are withdrawn instead of staying published.
+async function supersededManualOffline(page) {
+  const r = await page.evaluate(async () => {
+    const h = AtriumNavHost, p = Atrium.project("Superseded", []), K = AtriumChecks;
+    p.documents = [{...Atrium.sheet("pcb","Superseded"),id:"superseded",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+      items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
+        {id:"b",kind:"track",layer:"Top",net:"B",width:.2,points:[[0,.05],[10,.05]]}]}];
+    await h.replaceProject(p,{force:true,dirty:false});
+    AtriumDRCView.setEnabled(false);
+    try {
+      await AtriumDRCView.run();
+      const before = K.violations({scope:"superseded", source:"drc"}).length;
+      const second = AtriumDRCView.run();
+      h.edit(() => {h.doc().items.find(i => i.id === "b").points = [[0,5],[10,5]];});
+      const out = await second;
+      return {before, out:out ?? null, after:K.violations({scope:"superseded", source:"drc"}).length, status:AtriumDRCView.status()};
+    } finally {AtriumDRCView.setEnabled(true);}
+  });
+  assert.ok(r.before > 0);
+  assert.deepEqual({out:r.out, after:r.after, status:r.status}, {out:null, after:0, status:null}, "the superseded run's findings are withdrawn");
+}
+
 // A page whose board worker cannot start checks on the editor thread.
 async function workerless(browser) {
   const fixture = async () => {
@@ -507,6 +530,7 @@ async function run(browser) {
     await warmWorker(page);
     await freshManual(page);
     await hudAfterManual(page);
+    await supersededManualOffline(page);
     await insightStatus(page);
     assert.deepEqual(errors, []);
     await workerless(page.context().browser());
