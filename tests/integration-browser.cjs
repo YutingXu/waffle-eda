@@ -282,17 +282,17 @@ async function extensionPackages(browser){
       await require("./analysis/browser-calculators.js").assertCatalog(picker);
       assert.ok(await picker.evaluate(node=>node===document.activeElement),"the native calculator picker receives focus");
       await picker.selectOption({label:"Voltage divider"});
-      await panel.getByRole("textbox",{name:"Input voltage V",exact:true}).fill("9");
-      await panel.getByRole("textbox",{name:"Upper resistor Ω",exact:true}).fill("2000");
-      await panel.getByRole("textbox",{name:"Lower resistor Ω",exact:true}).fill("1000");
-      await panel.locator(".calc-results").getByText("3 V",{exact:true}).waitFor();
-      assert.deepEqual(await panel.locator(".calc-results td").allTextContents(),["3 V","3 mA"]);
+      await panel.getByRole("textbox",{name:"Input voltage",exact:true}).fill("9");
+      await panel.getByRole("textbox",{name:"Upper resistor",exact:true}).fill("2000");
+      await panel.getByRole("textbox",{name:"Lower resistor",exact:true}).fill("1000");
+      await panel.locator(".calc-out .calc-hero-val").getByText("3 V",{exact:true}).waitFor();
+      assert.deepEqual(await panel.locator(".calc-out .calc-hero-val, .calc-out .calc-results .calc-kv-v").allTextContents(),["3 V","3 mA"]);
       await picker.selectOption({label:"LED series resistor"});
-      await panel.getByRole("textbox",{name:"Supply voltage V",exact:true}).fill("12");
-      await panel.getByRole("textbox",{name:"Forward voltage V",exact:true}).fill("2");
-      await panel.getByRole("textbox",{name:"LED current mA",exact:true}).fill("20");
-      await panel.locator(".calc-results").getByText("500 Ω",{exact:true}).waitFor();
-      assert.deepEqual(await panel.locator(".calc-results td").allTextContents(),["500 Ω","200 mW"]);
+      await panel.getByRole("textbox",{name:"Supply voltage",exact:true}).fill("12");
+      await panel.getByRole("textbox",{name:"Forward voltage",exact:true}).fill("2");
+      await panel.getByRole("textbox",{name:"LED current",exact:true}).fill("20");
+      await panel.locator(".calc-out .calc-hero-val").getByText("500 Ω",{exact:true}).waitFor();
+      assert.deepEqual(await panel.locator(".calc-out .calc-hero-val, .calc-out .calc-results .calc-kv-v").allTextContents(),["500 Ω","200 mW"]);
       assert.deepEqual(sources,[],"opening the view never activates a script worker");
       assert.equal(await page.evaluate(()=>AtriumExtensions.workers.length),0,"opening and using native forms starts no extension worker");
       const amps=await page.evaluate(async()=>(await AtriumExtensions.execute("calculators.compute","via",{drill:.3,plating:25,rise:10})).current);
@@ -581,6 +581,7 @@ async function main(){
     if(process.argv.includes("--frames-only")){await require("./notebook/browser-infinite-frames.js")(browser);return;}
     if(process.argv.includes("--editing-only")){await require("./editor/browser-editing-input.js")(browser);return;}
     if(process.argv.includes("--cold-drag-reroute-only")){await require("./pcb/browser-cold-drag-reroute.js")(browser);return;}
+    if(process.argv.includes("--bus-reroute-only")){await require("./pcb/browser-bus-reroute.cjs")(browser);return;}
     if(process.argv.includes("--schematic-terminal-drag-only")){await require("./schematic/browser-sch-terminal-drag.js")(browser);return;}
     const zoomCase=["settle","surfaces"].find(name=>process.argv.includes("--zoom-"+name+"-only"));
     if(zoomCase){await require("./canvas/browser-zoom-geometry.js")([zoomCase]);return;}
@@ -884,6 +885,7 @@ async function main(){
     await require("./schematic/browser-sch-terminal-drag.js")(browser);
     await require("./pcb/browser-route-no-op.cjs")(browser);
     await require("./pcb/browser-cold-drag-reroute.js")(browser);
+    await require("./pcb/browser-bus-reroute.cjs")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
   }
 

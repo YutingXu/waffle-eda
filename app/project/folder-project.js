@@ -398,7 +398,8 @@ globalThis.AtriumFolderProject = (() => {
         return project;
       } finally {closureRequests--;schedule();}
     }
-    async function savedClosure({purpose,signal,lease,full = true,verifyOnly = false,localSources = false} = {}) {
+    // One folder-worker job over the saved manifest, cancelled with the caller or the folder's reads.
+    function savedJob({purpose,signal,lease},body) {
       const gather = async reader => {
         check(signal); check(readAbort.signal);
         const job = (o.workerFactory || workerIO)();
@@ -408,42 +409,9 @@ globalThis.AtriumFolderProject = (() => {
         readAbort.signal.addEventListener("abort",stop);
         try {
           const [record] = await reader.read([manifestPath], {signal, purpose});
-          const logical = verifyOnly ? null : new Map([[manifestPath,record]]);
-          const proveModels = !!(verifyOnly && reader.readModelProofs);
-          async function read(path,ref) {
-            check(signal);
-            let data = logical?.get(path);
-            if (!data) {
-              if (localSources && ref.kind === "source") {
-                [data] = await reader.read([path],{signal,purpose,optional:!!ref.git});
-                if (!data) throw Error("A retained original has no local copy: " + path + ". Use File › Save as Zip and open the extracted project to include the original from Git history.");
-              } else if (ref.kind === "source" && host.folderReadImportSource) {
-                data = await host.folderReadImportSource({grant,lease:reader.lease,bindingPath:ref.bindingPath,inputId:ref.inputId});
-                data = {...data,path};
-              } else [data] = await reader.read([path],{signal,purpose});
-              logical?.set(path,data);
-            }
-            return data;
-          }
-          async function readBatch(paths,refs) {
-            const models = proveModels && refs?.filter(ref=>ref.kind === "model");
-            if (models?.length) {
-              const bodies = refs.filter(ref=>ref.kind !== "model").map(ref=>ref.path);
-              const files = bodies.length ? await reader.readBatch(bodies,{signal,purpose}) : [];
-              // Seven maximum-size gzip bodies fit under the host's 256 MiB read cap.
-              for (let start = 0; start < models.length; start += 7)
-                files.push(...await reader.readModelProofs(models.slice(start,start+7),{signal,purpose}));
-              const byPath = new Map(files.map(f=>[f.path,f]));
-              return paths.map(path=>byPath.get(path));
-            }
-            const files = await reader.readBatch(paths,{signal,purpose});
-            if (logical) for (const [index,path] of paths.entries()) logical.set(path,files[index]);
-            return files;
-          }
-          const result = await job.run("closure",{record,full,verifyOnly,proveModels},read,readBatch);
+          const result = await body(reader,job,record);
           check(signal); check(readAbort.signal);
-          if (verifyOnly) return result.sha256;
-          return {project:result.project,version:result.sha256,manifestPath,members:[...logical.values()]};
+          return result;
         } finally {
           signal?.removeEventListener("abort",stop);
           readAbort.signal.removeEventListener("abort",stop);
@@ -452,7 +420,56 @@ globalThis.AtriumFolderProject = (() => {
       };
       return lease ? gather(lease) : withLease({signal, purpose}, gather);
     }
+    async function savedClosure({purpose,signal,lease,full = true,verifyOnly = false,localSources = false} = {}) {
+      return savedJob({purpose,signal,lease},async (reader,job,record) => {
+        const logical = verifyOnly ? null : new Map([[manifestPath,record]]);
+        const proveModels = !!(verifyOnly && reader.readModelProofs);
+        async function read(path,ref) {
+          check(signal);
+          let data = logical?.get(path);
+          if (!data) {
+            if (localSources && ref.kind === "source") {
+              [data] = await reader.read([path],{signal,purpose,optional:!!ref.git});
+              if (!data) throw Error("A retained original has no local copy: " + path + ". Use File › Save as Zip and open the extracted project to include the original from Git history.");
+            } else if (ref.kind === "source" && host.folderReadImportSource) {
+              data = await host.folderReadImportSource({grant,lease:reader.lease,bindingPath:ref.bindingPath,inputId:ref.inputId});
+              data = {...data,path};
+            } else [data] = await reader.read([path],{signal,purpose});
+            logical?.set(path,data);
+          }
+          return data;
+        }
+        async function readBatch(paths,refs) {
+          const models = proveModels && refs?.filter(ref=>ref.kind === "model");
+          if (models?.length) {
+            const bodies = refs.filter(ref=>ref.kind !== "model").map(ref=>ref.path);
+            const files = bodies.length ? await reader.readBatch(bodies,{signal,purpose}) : [];
+            // Seven maximum-size gzip bodies fit under the host's 256 MiB read cap.
+            for (let start = 0; start < models.length; start += 7)
+              files.push(...await reader.readModelProofs(models.slice(start,start+7),{signal,purpose}));
+            const byPath = new Map(files.map(f=>[f.path,f]));
+            return paths.map(path=>byPath.get(path));
+          }
+          const files = await reader.readBatch(paths,{signal,purpose});
+          if (logical) for (const [index,path] of paths.entries()) logical.set(path,files[index]);
+          return files;
+        }
+        const result = await job.run("closure",{record,full,verifyOnly,proveModels},read,readBatch);
+        check(signal); check(readAbort.signal);
+        if (verifyOnly) return result.sha256;
+        return {project:result.project,version:result.sha256,manifestPath,members:[...logical.values()]};
+      });
+    }
     const verifySavedVersion = ({purpose = "project verification",signal,localSources} = {}) => savedClosure({purpose,signal,localSources,verifyOnly:true});
+    // A browser project's saved closure, verified and packed in the folder worker: {name, bytes, snapshotId}.
+    async function archiveSaved({signal,snapshotId} = {}) {
+      if (!folder.temporary) throw Error("A browser project is required for this ZIP download.");
+      const purpose = "project ZIP", ignore = globalThis.AtriumImportSidecars.IGNORE;
+      return savedJob({purpose,signal},(reader,job,record) =>
+        job.run("archiveSaved",{record,snapshotId,strictModels:!!globalThis.AtriumFormat2Models},
+          async path => (await reader.read([path],{signal,purpose,optional:path === ignore}))[0],
+          paths => reader.readBatch(paths,{signal,purpose})));
+    }
     function cancelBackground() {
       if (idle !== undefined) {
         if (globalThis.AtriumIdle) AtriumIdle.cancel(idle); else clearTimeout(idle);
@@ -1316,7 +1333,7 @@ globalThis.AtriumFolderProject = (() => {
       offPower?.(); listeners.clear();
       await host.folderClose?.({grant});
     }
-    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,metrics,close,setView,
+    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,
       importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
       workspaceDocuments,

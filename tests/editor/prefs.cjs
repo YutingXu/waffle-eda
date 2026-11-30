@@ -118,29 +118,34 @@ assert.deepEqual(JSON.parse(P.exportJSON()).values, optIns);
 P.reset();
 // A graduated Butter feature (AtriumPrefs.GRADUATED) is on by default in prefs and labs alike.
 // A stored false still turns it off; Reset brings the default back. Beta features stay off.
-assert.deepEqual(P.GRADUATED, ["links"]);
+assert.deepEqual(P.GRADUATED, ["links", "query"]);
 assert.ok(Object.isFrozen(P.GRADUATED));
 assert.equal(P.get("butter.links"), true);
 assert.equal(labs.butterEnabled("links"), true);
-assert.equal(P.get("butter.query"), false);
-assert.equal(labs.butterEnabled("query"), false);
-const graduatedEvents = [], offGraduated = P.on("butter.links", event => graduatedEvents.push(event.value));
-P.set("butter.links", true);
-assert.equal(JSON.parse(store.get(P.STORE) ?? "{\"values\":{}}").values["butter.links"], undefined, "the default is not stored");
-P.set("butter.links", false);
-assert.equal(P.get("butter.links"), false);
-assert.equal(labs.butterEnabled("links"), false);
-assert.equal(JSON.parse(store.get(P.STORE)).values["butter.links"], false);
-P.reload();
-assert.equal(P.get("butter.links"), false, "an explicit off switch survives a reload");
-P.reset(["butter.links"]);
-assert.equal(P.get("butter.links"), true);
-assert.deepEqual(graduatedEvents, [false, true]);
-offGraduated();
-store.set(P.STORE, JSON.stringify({format:P.FORMAT, version:P.VERSION, values:{"butter.links":"false"}}));
-P.reload();
-assert.equal(P.get("butter.links"), true, "only a stored boolean false turns a graduated feature off");
-P.reset();
+assert.equal(P.get("butter.query"), true);
+assert.equal(labs.butterEnabled("query"), true);
+assert.equal(P.get("butter.macros"), false);
+assert.equal(labs.butterEnabled("macros"), false);
+for (const feature of P.GRADUATED) {
+  const key = "butter." + feature;
+  const graduatedEvents = [], offGraduated = P.on(key, event => graduatedEvents.push(event.value));
+  P.set(key, true);
+  assert.equal(JSON.parse(store.get(P.STORE) ?? "{\"values\":{}}").values[key], undefined, "the default is not stored");
+  P.set(key, false);
+  assert.equal(P.get(key), false);
+  assert.equal(labs.butterEnabled(feature), false);
+  assert.equal(JSON.parse(store.get(P.STORE)).values[key], false);
+  P.reload();
+  assert.equal(P.get(key), false, "an explicit off switch survives a reload");
+  P.reset([key]);
+  assert.equal(P.get(key), true);
+  assert.deepEqual(graduatedEvents, [false, true]);
+  offGraduated();
+  store.set(P.STORE, JSON.stringify({format:P.FORMAT, version:P.VERSION, values:{[key]:"false"}}));
+  P.reload();
+  assert.equal(P.get(key), true, "only a stored boolean false turns a graduated feature off");
+  P.reset();
+}
 const page=P.registerPage({id:"demo",title:"Demo",order:50,render(){}});
 assert.ok(P.pages().some(p=>p.id==="demo"));page.dispose();assert.ok(!P.pages().some(p=>p.id==="demo"));
 // Lazy-loaded and small.
@@ -151,5 +156,6 @@ const size=require("node:fs").readFileSync(require("node:path").join(__dirname,"
 // 51,000 on 2026-11-20: Schematic › General › Single "\" negation (a row on an existing page; the redraw lives in sch-appearance.js).
 // The Settings sidebar, responsive page picker and per-setting reset share the same lazy Preferences module.
 // 57,500 on 2026-11-29: the list of Butter features out of beta (GRADUATED), which get() and startup read before any lazy module loads.
-assert.ok(size<57500,"prefs.js "+size+" bytes");
+// 58,000 on 2026-11-30: Routing › Interactive routing defaults (conflictMode, glossEffort, pushVias) in DEFAULTS, CHOICES and READERS.
+assert.ok(size<58000,"prefs.js "+size+" bytes");
 console.log("SHIM-OK prefs");

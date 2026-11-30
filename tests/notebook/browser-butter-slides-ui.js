@@ -135,11 +135,38 @@ module.exports = async function slidesUI(browser) {
     await page.evaluate(() => AtriumNavHost.act("undo"));
     await pane.locator(".docs-strip .ui-thumb[data-state=failed]").waitFor({state:"detached"});
 
+    // Export… dropdown opens and toggles closed with Export PDF… and Export PowerPoint (.pptx)… entries.
+    const exportBtn = pane.getByRole("button", {name:"Export…", exact:true});
+    await exportBtn.click();
+    const exportDropdown = page.locator(".nav-menu.action-menu[role=menu]").last();
+    await exportDropdown.waitFor();
+    assert.equal(await exportBtn.getAttribute("aria-expanded"), "true");
+    await exportDropdown.getByRole("menuitem", {name:"Export PDF…", exact:true}).waitFor();
+    const pptxItem = exportDropdown.getByRole("menuitem", {name:"Export PowerPoint (.pptx)…", exact:true});
+    await pptxItem.waitFor();
+    // The bundled PowerPoint Export is on by default, so its entry is enabled and no Enable entry shows.
+    assert.equal(await page.evaluate(() => AtriumExtensions.list().find(e => e.id === "waffle.pptx")?.enabled), true);
+    assert.equal(await pptxItem.isEnabled(), true);
+    assert.equal(await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint Export…"}).count(), 0);
+    await exportBtn.click();
+    await exportDropdown.waitFor({state:"hidden"});
+    assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");
+    // Turned off, the entry is disabled and the menu offers to enable it.
+    await page.evaluate(() => AtriumExtensions.setEnabled("waffle.pptx", false));
+    await exportBtn.click();
+    await exportDropdown.waitFor();
+    assert.equal(await exportDropdown.getByRole("menuitem", {name:"Export PowerPoint (.pptx)…", exact:true}).isDisabled(), true);
+    await exportDropdown.getByRole("menuitem", {name:"Enable PowerPoint Export…", exact:true}).waitFor();
+    await page.keyboard.press("Escape");
+    await exportDropdown.waitFor({state:"hidden"});
+    assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");
+    await page.evaluate(() => AtriumExtensions.setEnabled("waffle.pptx", true));
+
     // Empty deck: navigation and export disabled, a first-slide action offered.
     await page.evaluate(async () => { for (const s of [...AtriumNavHost.project().slides]) await AtriumButterEditor.apply("butter.slides.remove", {id:s.id}); });
     await pane.locator(".ui-empty", {hasText:"No slides"}).waitFor();
     assert.equal(await pane.getByRole("button", {name:"Present", exact:true}).isDisabled(), true);
-    assert.equal(await pane.getByRole("button", {name:"Export PDF…"}).isDisabled(), true);
+    assert.equal(await exportBtn.isDisabled(), true);
     await pane.getByRole("button", {name:"Add current frame"}).click();
     await page.waitForFunction(() => AtriumNavHost.project().slides.length === 1);
     assert.deepEqual(page.errors, []);

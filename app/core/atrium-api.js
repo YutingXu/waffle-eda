@@ -134,6 +134,7 @@ globalThis.AtriumAPI = (() => {
       storage: {get: m("storage.get"), set: m("storage.set"), delete: m("storage.delete"), keys: m("storage.keys")},
       settings: {get: m("settings.get")},
       files: {export: m("files.export"), pickText: m("files.pickText")},
+      slides: {list: m("slides.list"), render: m("slides.render")},
       // Signal integrity (si-sim): routed copper per net, the field solver, stored IBIS models. Read-only.
       simulation: {get: m("simulation.get"), model: m("simulation.model"), channel: m("simulation.channel"), fieldSolve: m("simulation.fieldSolve")},
       // Bytes bundled in the extension's own package (for example a .wasm module), as an ArrayBuffer.
@@ -534,6 +535,25 @@ globalThis.AtriumAPI = (() => {
     return walk(v, 0);
   }
   const clone = v => (v === undefined ? undefined : typeof structuredClone === "function" ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
+  function cleanBinaryPayload(value, label = "Binary payload") {
+    const isShared = buf => typeof SharedArrayBuffer === "function" && buf instanceof SharedArrayBuffer;
+    const checkBuffer = buf => {
+      if (!buf || typeof buf !== "object") throw Error(label + " must be backed by an ArrayBuffer.");
+      if (isShared(buf)) throw Error(label + " cannot use a SharedArrayBuffer.");
+      if (buf.detached) throw Error(label + " cannot use a detached ArrayBuffer.");
+      if (buf.resizable) throw Error(label + " cannot use a resizable ArrayBuffer.");
+    };
+    if (value instanceof ArrayBuffer || isShared(value)) {
+      checkBuffer(value);
+      return new Uint8Array(value);
+    }
+    if (ArrayBuffer.isView(value)) {
+      checkBuffer(value.buffer);
+      if (value instanceof Uint8Array && value.byteOffset === 0 && value.byteLength === value.buffer.byteLength) return value;
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice();
+    }
+    throw Error(label + " must be a Uint8Array or ArrayBuffer.");
+  }
   // si-sim: field-solver results by geometry, shared by every caller (the key is the whole input).
   const FIELD_CACHE = new Map();
 
@@ -1089,6 +1109,130 @@ globalThis.AtriumAPI = (() => {
       return result;
     }
 
+    async function needModules(names) {
+      const missing = names.filter(n => !globalThis[n]);
+      if (!missing.length) return;
+      const L = globalThis.AtriumLazy;
+      if (L && typeof L.need === "function") await L.need(missing);
+    }
+    function slideRefs() {
+      return host.documentRefs?.() ?? globalThis.AtriumNavHost?.documentRefs?.() ?? [];
+    }
+    function slideFolder(p) {
+      const f = host.folderProject?.() ?? globalThis.AtriumNavHost?.folderProject?.();
+      return f && (globalThis.AtriumNavHost?.project?.() === p || host.project?.() === p) ? f : null;
+    }
+    // A waffle:// link to the slide, or null (no link at all) when the project or slide id
+    // cannot form a valid record link; never a hand-built link that would not open.
+    const slideLink = (V, p, id) => V.pageSourceLink?.(p, id) ?? null;
+    // The options slides.render accepts, each checked; anything else is refused rather than
+    // passed on to the print pipeline.
+    const SLIDE_RENDER_OPTIONS = {
+      width: v => Number.isFinite(v) && v >= 64 && v <= 3840 || "a number of pixels from 64 to 3840",
+      height: v => Number.isFinite(v) && v >= 64 && v <= 3840 || "a number of pixels from 64 to 3840",
+      color: v => ["color", "grey", "mono"].includes(v) || "\"color\", \"grey\" or \"mono\"",
+      includeTitle: v => typeof v === "boolean" || "true or false",
+      includeTables: v => typeof v === "boolean" || "true or false",
+      recordLinks: v => typeof v === "boolean" || "true or false"
+    };
+    function slideRenderOptions(o) {
+      const out = {};
+      for (const [key, value] of Object.entries(o)) {
+        if (value === undefined) continue;
+        const check = Object.prototype.hasOwnProperty.call(SLIDE_RENDER_OPTIONS, key) ? SLIDE_RENDER_OPTIONS[key] : null;
+        if (!check) throw Error("slides.render: unknown option " + key + " (use " + Object.keys(SLIDE_RENDER_OPTIONS).join(", ") + ").");
+        const ok = check(value);
+        if (ok !== true) throw Error("slides.render: " + key + " must be " + ok + ".");
+        out[key] = value;
+      }
+      return out;
+    }
+    async function slidesList(o = {}) {
+      if (o != null && !plain(o)) throw Error("slides.list expects an options object.");
+      o = o || {};
+      if (o.ids != null && (!Array.isArray(o.ids) || o.ids.some(id => typeof id !== "string")))
+        throw Error("slides.list: ids must be an array of slide ids.");
+      const p = project();
+      if (!(p.slides?.length) && !globalThis.AtriumSlides && !globalThis.AtriumLazy?.need) {
+        return {projectId: p.id ?? null, projectName: p.name ?? "Waffle", slides: []};
+      }
+      await needModules(["AtriumSavedViews", "AtriumSlides", "AtriumLinkRecord"]);
+      const S = globalThis.AtriumSlides, V = globalThis.AtriumSavedViews;
+      if (!S || !V) throw Error("Slides support is unavailable in this build.");
+      const refs = slideRefs();
+      const docMap = new Map([...refs, ...(p.documents || [])].map(d => [d.id, d]));
+      const byId = new Map(S.list(p).map(s => [s.id, s]));
+      const chosen = o.ids ? o.ids.map(id => byId.get(id)).filter(Boolean) : S.list(p);
+      const described = S.describeMany(p, {offset: 0, limit: Math.max(chosen.length, S.list(p).length, 1)}, refs);
+      const descMap = new Map(described.slides.map(d => [d.id, d]));
+      return {
+        projectId: p.id ?? null,
+        projectName: p.name ?? "Waffle",
+        slides: chosen.map(slide => {
+          const d = descMap.get(slide.id) || {};
+          const doc = d.documentId ? docMap.get(d.documentId) : null;
+          let status = d.status || "ready";
+          if (status === "ready" && slide.source?.kind === "frame" && Array.isArray(doc?.items)) {
+            const frame = doc.items.find(i => i.id === slide.source.frameId);
+            if (!frame || !(globalThis.AtriumSchObjects?.isFrame ? globalThis.AtriumSchObjects.isFrame(frame) : frame.kind === "textframe" && frame.role === "frame"))
+              status = "missing-frame";
+          }
+          const uri = slideLink(V, p, slide.id);
+          return {
+            id: slide.id,
+            name: slide.name,
+            aspect: slide.aspect || "16:9",
+            notes: typeof slide.notes === "string" ? slide.notes : "",
+            source: clone(slide.source),
+            documentId: d.documentId ?? null,
+            documentName: doc?.name ?? null,
+            documentKind: doc?.kind ?? null,
+            status,
+            uri
+          };
+        })
+      };
+    }
+    async function slidesRender(id, o = {}) {
+      if (typeof id !== "string" || !id) throw Error("slides.render expects a slide id.");
+      if (o != null && !plain(o)) throw Error("slides.render expects an options object.");
+      o = slideRenderOptions(o || {});
+      await needModules(["AtriumSavedViews", "AtriumSlides", "AtriumPrint", "AtriumLinkRecord"]);
+      const S = globalThis.AtriumSlides, V = globalThis.AtriumSavedViews, P = globalThis.AtriumPrint;
+      if (!S || !V || !P?.renderPresentationSlide) throw Error("Slide rendering is unavailable in this build.");
+      const p = project(), slide = S.find(p, id);
+      if (!slide) throw Error("Slide " + id + " was not found.");
+      const refs = slideRefs();
+      const documentId = slide.source?.kind === "frame" ? slide.source.documentId : V.find(p, slide.source?.savedViewId)?.documentId;
+      let doc = documentId ? V.document(p, documentId, refs) : null;
+      const folder = slideFolder(p);
+      if (documentId && doc && !doc.missing && !Array.isArray(doc.items) && folder) {
+        doc = await folder.ensureDocument(documentId, {purpose: "Slides export"});
+      }
+      if (doc?.kind === "drawing") await needModules(["AtriumDrawing"]);
+      if (doc?.kind === "panel") await needModules(["AtriumPanel"]);
+      if (o.includeTables) await needModules(["AtriumSheetWidgets", "AtriumTableVisual"]);
+      const view = await S.resolve(p, id, {
+        doc, refs, revision: revision(),
+        query: V.queryResolver({source: "editor", project: p, revision: revision(), services: {enabled: f => !!globalThis.AtriumButter?.state?.(f)?.enabled}})
+      });
+      if (!view.camera) throw Error("The source of slide \u201c" + slide.name + "\u201d is unavailable (" + view.status + ").");
+      const notes = [];
+      if (view.missingSelection?.length) notes.push(slide.name + ": some highlighted objects are missing.");
+      if (view.filter && view.filter.status !== "complete") notes.push(slide.name + ": the saved filter could not finish.");
+      const job = {...view, title: slide.name, camera: V.restore(view.camera), aspect: slide.aspect || "16:9", margin: 0, uri: slideLink(V, p, id)};
+      const rendered = await P.renderPresentationSlide(p, job, {...o, includeTitle: o.includeTitle === true});
+      const png = cleanBinaryPayload(rendered.png, "slides.render png");
+      return {
+        width: rendered.width,
+        height: rendered.height,
+        png,
+        warnings: [...notes, ...(rendered.warnings || [])],
+        recordLinks: rendered.recordLinks || [],
+        tables: rendered.tables || []
+      };
+    }
+
     const R = "read:project", E = "edit", F = "outputs:write", U = "ui", UP = "ui:panel", UC = "ui:command", UD = "ui:decorations", MR = "read:motion", X = "run:external", N = null;
     // ui.decorations.set: at most DECORATION_LIMITS.callsPerSecond calls per second per extension.
     const decorationRate = {at: 0, n: 0};
@@ -1261,9 +1405,12 @@ globalThis.AtriumAPI = (() => {
       "settings.get": [N, key => { const s = options.settings?.() || {}; return key == null ? s : s[key] ?? null; }],
       "files.export": [F, (name, text) => {
         if (!host.exportFile) throw Error("Exporting files is unavailable here.");
-        if (typeof name !== "string" || !(typeof text === "string" || ArrayBuffer.isView(text))) throw Error("files.export expects a file name and text.");
-        return host.exportFile(name, text);
+        if (typeof name !== "string") throw Error("files.export expects a file name and text or bytes.");
+        const payload = typeof text === "string" ? text : cleanBinaryPayload(text, "files.export payload");
+        return host.exportFile(name, payload);
       }],
+      "slides.list": [R, (o = {}) => slidesList(o)],
+      "slides.render": [R, (id, o = {}) => slidesRender(id, o)],
       "netlist": [R, (o = {}) => netlist(o)],
       "files.pickText": [U, pickText],
       "simulation.get": [R, simulationGet],
@@ -1301,6 +1448,14 @@ globalThis.AtriumAPI = (() => {
       "outputs.gerber": [R, (o = {}) => then(handlers["outputs.build"][1](o), r => { r.files = r.files.filter(f => /gerber|copper|mask|paste|silk|outline|mech/i.test(f.kind + " " + f.name) && !/drill|\.drl|\.xln/i.test(f.name)); return r; })],
       "outputs.drill": [R, (o = {}) => then(handlers["outputs.build"][1](o), r => { r.files = r.files.filter(f => /drill|\.drl|\.xln/i.test(f.kind + " " + f.name)); return r; })]
     };
+    // Throws unless the extension holds the permission `method` needs (the host checks this
+    // before size work that only a permitted caller may ask for).
+    function assertAllowed(method) {
+      const h = handlers[method];
+      if (!h) throw Error("Unknown API method " + method + ".");
+      const perm = h[0];
+      if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
+    }
     // `inProcess` callers get copies so a script can never mutate the live model.
     function call(method, args = [], inProcess = true) {
       const h = handlers[method];
@@ -1308,7 +1463,7 @@ globalThis.AtriumAPI = (() => {
       if (options.deadline && Date.now() > options.deadline) throw Error("The script exceeded its time limit.");
       const [perm, fn] = h;
       if (method === "proposals.review" && !allowed(perm)) { forget(args[0]); return {applied:0, revoked:true}; }
-      if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
+      assertAllowed(method);
       const value = fn(...(Array.isArray(args) ? args : [args]));
       if (!inProcess) return value;
       return value && typeof value.then === "function" ? value.then(clone) : clone(value);
@@ -1320,7 +1475,7 @@ globalThis.AtriumAPI = (() => {
     };
     if (!options.localCommands) options.localCommands = env.commands;
     const api = facade((method, args) => call(method, args, true), env);
-    return {api, call, registry, handlers, env};
+    return {api, call, assertAllowed, registry, handlers, env};
   }
 
   // ------------------------------------------------------------ headless host
@@ -1350,5 +1505,5 @@ globalThis.AtriumAPI = (() => {
     return Object.entries(probe.handlers).map(([method, [perm]]) => ({method, permission: perm || "none"}));
   }
 
-  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, cleanDecorations, scrubText, EXTERNAL_LIMITS, cleanExternalRun, facade, create, createRegistry, headless, applyOps, describe, toPlain, jsonSafe});
+  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, cleanDecorations, scrubText, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain, jsonSafe});
 })();

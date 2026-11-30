@@ -1892,6 +1892,26 @@
    "status": "interactive"
   },
   {
+   "action": "design-query-panel",
+   "commands": [
+    "design-query-panel"
+   ],
+   "labels": [
+    "Query",
+    "Query panel"
+   ],
+   "menus": [
+    "window"
+   ],
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*.",
+   "sources": [
+    "index.html",
+    "editor/workspace-tools.js registerAction",
+    "editor/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "designators-follow",
    "commands": [
     "designators-follow"
@@ -10512,6 +10532,7 @@
   "distribute",
   "duplicate",
   "dynamic_symbol",
+  "edit_components",
   "export_dxf",
   "find_replace",
   "find_similar",
@@ -10557,9 +10578,9 @@
  "summary": {
   "command": 121,
   "headless": 281,
-  "interactive": 317,
+  "interactive": 318,
   "missing": 0,
   "tool": 160,
-  "total": 598
+  "total": 599
  }
 }

@@ -13,6 +13,26 @@ globalThis.AtriumDesignQuery = (() => {
   const fail = (code,message,span) => parser.fail(code,message,span);
   const info = (e,offset,span) => ({...e,span:e.span ? [e.span[0]+offset,e.span[1]+offset] : span});
   const fold = text => Array.from(String(text),c => c === "\u0131" ? c : c.toUpperCase().toLowerCase()).join("");
+  const relationFields = {
+    __proto__:null,
+    net:["net","net.name"],
+    netclass:["net","signal"],
+    component:["component","component.designator"],
+    componentclass:["component","component.designator"],
+    layer:["layer","layer.name"],
+    signal:["signal","net"],
+    diffpair:["signal","net"],
+    diffpairclass:["signal","net"],
+    xsignal:["signal","net"],
+    xsignalclass:["signal","net"],
+    tag:["signal","net"],
+    sheet:["sheet","sheet.name"],
+    pad:["pin","pin.number"],
+    polygon:["inPolygon"],
+    room:["room"]
+  };
+  const targetItemId = (family, target) => target?.itemId ??
+    (family === "anchor" || target?.scope === "item" || target?.scope === "terminal" ? target?.id : undefined);
   const operations = {"=":s=>s===0,"!=":s=>s!==0,"<":s=>s<0,"<=":s=>s<=0,">":s=>s>0,">=":s=>s>=0};
   function glob(pattern,caseSensitive) {
     const p = Array.from(caseSensitive ? pattern : fold(pattern));
@@ -96,10 +116,14 @@ globalThis.AtriumDesignQuery = (() => {
       const binding = record.bindings?.find(b => b.span[0] === span[0] && b.span[1] === span[1]);
       const result = ctx.resolveRef({family,name,span,binding});
       if (!result?.target || result.diagnostic) fail(result?.diagnostic?.code || "broken-reference",result?.diagnostic?.message || "The reference is unavailable.",span);
-      if(!ctx.canReadDoc(result.target.docId) || result.target.field && !ctx.canReadField(result.target.field))
+      if(!ctx.canReadDoc(result.target.docId) || !ctx.canReadItem(targetItemId(family,result.target),result.target.docId ?? ctx.doc?.id) ||
+          result.target.field && !ctx.canReadField(result.target.field))
         fail("denied","The requested reference is unavailable.",span);
-      references.push({family,name,span,target:safeTarget(result.target)});
-      deps.add("reference:" + (result.target.id || result.target.entityId || result.target.itemId || result.target.name));
+      const targetId = result.target.id || result.target.entityId || result.target.itemId || result.target.docId || result.target.signalId;
+      if (targetId) {
+        references.push({family,name,span,target:safeTarget(result.target)});
+        deps.add("reference:" + targetId);
+      }
       boundOccurrences.set(at,result.target);
       return result.target;
     }
@@ -113,7 +137,7 @@ globalThis.AtriumDesignQuery = (() => {
       if (G.AtriumDesignQueryContext.signalField(d.id || key)) deps.add("derived:signals");
       return d;
     }
-    function get(row,key,d) { return valueOf(ctx.fieldValue(row,key,d)); }
+    function get(row,key,d,options) { return valueOf(ctx.fieldValue(row,key,d,options)); }
     function declaredSample(d) {
       return d.type === "quantity" && d.unit != null ? core().quantity(1,d.unit) : null;
     }
@@ -129,6 +153,8 @@ globalThis.AtriumDesignQuery = (() => {
     function scalar(op, paired) {
       const calc = core(), p = calc.parse(op.source,{predicate:true});
       if (!p.ok) throw {diagnostic:info(p.diagnostic,op.span[0],op.span)};
+      if (p.queries?.length) fail("query-incomplete","A complete design query count is required.",
+        [op.span[0]+p.queries[0].span[0],op.span[0]+p.queries[0].span[1]]);
       const n = p.ast;
       function input(ref) {
         const span=[op.span[0]+ref.span[0],op.span[0]+ref.span[1]];
@@ -146,8 +172,11 @@ globalThis.AtriumDesignQuery = (() => {
       }
       if (n.type === "call" && n.id.toLowerCase() === "rule") {
         if (n.args.length !== 1 || !["string","ref"].includes(n.args[0].type)) fail("rule","Choose one typed rule constraint.",op.span);
-        const key = n.args[0].name ?? n.args[0].value;
-        if (key !== "MinWidth") fail("rule","Unknown effective constraint “" + key + "”.",op.span);
+        const rawKey = n.args[0].name ?? n.args[0].value;
+        const key = rawKey?.toLowerCase() === "minwidth" ? "MinWidth" : null;
+        if (!key) fail("rule","Unknown effective constraint “" + rawKey + "”.",op.span);
+        if (!ctx.canReadField("net") || !ctx.canReadField("layer") || !ctx.canReadField("component"))
+          fail("denied","The requested rule is unavailable.",op.span);
         if (ctx.ruleType === "width" || ctx.resolvingRules?.includes(key)) fail("cycle","The width rule depends on its own winning minimum.",op.span);
         deps.add("rule:" + key);
         let resolve, resolving = false;
@@ -194,7 +223,8 @@ globalThis.AtriumDesignQuery = (() => {
       if (!prepared?.ok) fail(prepared?.diagnostic?.code || "scalar-plan",
         prepared?.diagnostic?.message || "A compiled scalar operation is unavailable.",op.span);
       const sample = prepared.read({resolve:ref => rows.get(ref.span[0])?.sample,functions:ctx.functions});
-      if (sample?.ok === false && ["dimension","unit"].includes(sample.diagnostic?.code)) fail(sample.diagnostic.code,sample.diagnostic.message,op.span);
+      if (sample?.ok === false && ["dimension","unit","query-incomplete"].includes(sample.diagnostic?.code))
+        fail(sample.diagnostic.code,sample.diagnostic.message,op.span);
       if ([...rows.values()].every(r=>r.constant) && sample.ok) return {sample,constant:sample,read:()=>sample};
       return {sample:sample?.ok === false ? null : sample,read:row => valueOf(prepared.read({functions:ctx.functions,
         resolve:ref => rows.get(ref.span[0])?.read(row)}))};
@@ -220,6 +250,10 @@ globalThis.AtriumDesignQuery = (() => {
         return row => { const v = f(row); return typeof v==="boolean" ? !v : v; };
       }
       if (n.type === "relation") {
+        for (const req of relationFields[n.family] || []) {
+          if (!ctx.canReadField(req)) fail("denied","The requested field is unavailable.",n.nameSpan);
+          deps.add("field:" + req);
+        }
         const target = bind(n.family,n.name,n.nameSpan);
         deps.add("relation:" + n.family);
         if (positive) terms.push({type:"relation",family:n.family,target:safeTarget(target)});
@@ -261,9 +295,11 @@ globalThis.AtriumDesignQuery = (() => {
       }
       const external=n.field?.includes(".") && ctx.describeField(kind,n.field)?.type==="undeclared";
       const d = n.field && !external ? field(n.field,n.left.span) : null;
-      if (d && ["text","reference","boolean"].includes(d.type)) {
-        const like = n.op.startsWith("like");
-        if (d.type === "reference" && !like && n.right.type !== "text") {
+      const like = n.op.startsWith("like");
+      const textComparison = d && (["text","reference","boolean"].includes(d.type) ||
+        ["polymorphic","undeclared"].includes(d.type) && (like || ["=","!="].includes(n.op) && n.right.type === "text"));
+      if (textComparison) {
+        if (d.type === "reference" && !like) {
           if (!["=","!="].includes(n.op)) fail("type","References support equality comparisons.",n.right.span);
           const family = d.family || d.id || n.field, target = bind(family,n.right.value,n.right.span);
           return row => { const v = ctx.relation(row,family,target); return v == null ? null : n.op === "=" ? v : !v; };
@@ -277,7 +313,13 @@ globalThis.AtriumDesignQuery = (() => {
         comparisons.push({span:n.span,key:d.id || n.field,sourceKey:n.field,op:n.op,fieldType:d.type,value,rightSpan:n.right.span});
         const apply=operations[n.op];
         const test = like ? glob(value,n.op === "like case") : v => apply(v===value ? 0 : v<value ? -1 : 1);
-        return row => { const v = get(row,n.field,d); return typeof v===typeof value ? test(v) : null; };
+        const rawText = ["polymorphic","undeclared"].includes(d.type);
+        const displayKey = d.type === "reference" ? ({sheet:"sheet.name",signal:"signal.name",pin:"pin.number"})[d.id] : null;
+        return row => {
+          const v = displayKey ? get(row,displayKey,d) ?? get(row,n.field,d) :
+            get(row,n.field,d,rawText ? {rawText:true} : undefined);
+          return typeof v===typeof value ? test(v) : null;
+        };
       }
       if (n.op.startsWith("like")) fail("type","A glob requires a text field.",n.left.span);
       const a = d ? {sample:declaredSample(d),read:row => typed(get(row,n.field,d),d)} : scalar(n.left);
@@ -313,7 +355,8 @@ globalThis.AtriumDesignQuery = (() => {
       };
     }
     try {
-      if(!ctx.canReadDoc(ctx.doc?.id)) fail("denied","The requested design scope is unavailable.",[0,record.source.length]);
+      if(!ctx.canReadDoc(ctx.doc?.id) || kind === "net" && (!ctx.canReadField("net") || !ctx.canReadField("net.name")))
+        fail("denied","The requested design scope is unavailable.",[0,record.source.length]);
       const test = compileNode(parsed.ast,true);
       if (kind !== "object") { terms.unshift({type:"kind",kind}); deps.add("kind:" + kind); }
       const partKind = ["resistor","capacitor","inductor","led"].includes(kind);
@@ -331,13 +374,16 @@ globalThis.AtriumDesignQuery = (() => {
         customRelations:!!ctx.customRelationProjection,posting:ctx.posting,rangeAccepts:(term,value)=>ranges.get(term)(value),
         spatial:bounds=>ctx.geometry?.spatial?.(bounds),
         prepareSpatial:options=>ctx.geometry?.prepareSpatial?.(options),evaluate,
-        caseValue:(row,key)=>get(row,key,ctx.describeField(kind,key)),fieldAllowed:ctx.canReadField,
+        caseValue:(row,key)=>{ const d=ctx.describeField(kind,key); return get(row,key,d,["polymorphic","undeclared"].includes(d?.type) ? {rawText:true} : undefined); },fieldAllowed:ctx.canReadField,
         rowAllowed,
         test:row=>asTruth(evaluate(row)),matches:row=>evaluate(row)===true,
         requiredMissing:row=>{const v=evaluate(row);return typeof v==="object" ? v : null;}};
-      plan.authorized=()=>ctx.canReadDoc(ctx.doc?.id) && [...deps].every(k=>!k.startsWith("field:") || ctx.canReadField(k.slice(6))) &&
+      plan.authorized=()=>ctx.canReadDoc(ctx.doc?.id) &&
+        (kind !== "net" || ctx.canReadField("net") && ctx.canReadField("net.name")) &&
+        [...deps].every(k=>(!k.startsWith("field:") || ctx.canReadField(k.slice(6))) &&
+          (!k.startsWith("rule:") || ctx.canReadField("net") && ctx.canReadField("layer") && ctx.canReadField("component"))) &&
         references.every(r=>ctx.canReadDoc(r.target?.docId) &&
-          ctx.canReadItem(r.target?.itemId,r.target?.docId ?? ctx.doc?.id) && (!r.target?.field || ctx.canReadField(r.target.field)));
+          ctx.canReadItem(targetItemId(r.family,r.target),r.target?.docId ?? ctx.doc?.id) && (!r.target?.field || ctx.canReadField(r.target.field)));
       const alternatives=new Map();
       plan.caseMatches=(comparison,value,row)=>{
         const [a,b]=comparison.rightSpan,key=JSON.stringify([a,b,value]);
@@ -361,7 +407,8 @@ globalThis.AtriumDesignQuery = (() => {
             if(!ctx.canReadField(key))continue;
             const d=declarations ? declarations[i] : ctx.describeField(kind,key);
             const projected=ctx.fieldValue(row,key,d),raw=valueOf(projected);
-            const v=d?.type === "quantity" || d?.type === "polymorphic" ? typed(raw,d) : raw;
+            const asTyped=d?.type === "quantity" || d?.type === "polymorphic" ? typed(raw,d) : null;
+            const v=asTyped ?? (d?.type !== "quantity" && typeof raw === "string" ? raw : d?.type === "quantity" || d?.type === "polymorphic" ? null : raw);
             if(v?.dimensions) {
               const value={value:v.value,dimensions:v.dimensions.slice(),tag:v.tag || ""};
               const unit=d?.unit ?? projected?.field?.unit ?? v.inputUnit ?? v.unit ?? v.preferred ?? raw?.unit;
@@ -375,7 +422,7 @@ globalThis.AtriumDesignQuery = (() => {
           }
           out.fields=values;
         }
-        if (presentation) out.presentation=G.AtriumQueryPresentation.describe(out,ctx.doc,row.part ?? row.item);
+        if (presentation && G.AtriumQueryPresentation?.describe) out.presentation=G.AtriumQueryPresentation.describe(out,ctx.doc,row.part ?? row.item);
         return out;
       }
       plan.projectRow=(row,fields)=>projectRow(row,fields);
@@ -408,7 +455,10 @@ globalThis.AtriumDesignQuery = (() => {
     const modules=new Map();
     function inspect(node) {
       if(!node)return;
-      if(node.type==="near" && !ctx.hasGeometryProvider && !G.AtriumDFA) modules.set("AtriumDFA",["checks/rules","checks/dfa"]);
+      if(node.type==="near" && !ctx.hasGeometryProvider) {
+        if(!G.AtriumRules) modules.set("AtriumRules",["checks/rules"]);
+        if(!G.AtriumDFA) modules.set("AtriumDFA",["checks/rules","checks/dfa"]);
+      }
       if(parsed.kind==="net" && node.type==="compare" && node.field?.toLowerCase()==="length" && ctx.canReadField("length") && !G.AtriumLength)
         modules.set("AtriumLength",["pcb/length-tuning"]);
       if(node.arg)inspect(node.arg);
@@ -458,7 +508,7 @@ globalThis.AtriumDesignQuery = (() => {
     return {...compiled,record};
   }
   function caseSuggestions(plan,rows) {
-    const choices=plan.comparisons.filter(c=>c.fieldType==="text" && c.op==="=" && plan.indexTerms.some(t=>t.type==="exact" && t.key===c.sourceKey));
+    const choices=plan.comparisons.filter(c=>["text","polymorphic","undeclared"].includes(c.fieldType) && c.op==="=" && plan.indexTerms.some(t=>t.type==="exact" && t.key===c.sourceKey));
     if(!choices.length || !plan.authorized())return [];
     const sought=choices.map(c=>fold(c.value)), found=new Map();
     for(const row of rows) {

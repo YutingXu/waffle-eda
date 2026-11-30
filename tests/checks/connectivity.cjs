@@ -191,3 +191,14 @@ if(process.argv.includes("--fixtures")){
   assert.ok(lean.nets.every(n=>n.missing===null)&&full.nets.every(n=>Number.isInteger(n.missing)));
   console.log("ok - shorts without airwires equal the full pass's ("+full.shorts.length+" shorts)");
 }
+{ // An open stroke whose endpoints lie within CHAIN_TOL (0.01 mm) must remain open (no phantom closing edge).
+  require("../../app/pcb/pcb-draw.js");
+  const cShape={id:"c-open",kind:"graphic",net:"A",layer:"Top",fill:false,closed:false,width:.002,points:[[0,0],[1,0],[1,.009],[0,.009]]};
+  const p=pad("c-pad","B",0,.0045,.002,.002);
+  assert.equal(inspect([cShape,p]).shorts.length,0,"open C-stroke does not short a pad inside its opening");
+  const features=AtriumPCBDraw.itemFeatures(cShape,defs,board([cShape,p]));
+  assert.equal(features[0].pts.length,4,"open C-stroke keeps 4 vertices");
+  const gap=AtriumPCBDraw.measure(board([cShape,p]),defs,cShape,p);
+  assert.ok(Math.abs(gap.d-.0025)<1e-6,"measured clearance stays 0.0025 mm: "+gap.d);
+  console.log("ok - open C-stroke within CHAIN_TOL stays open in connectivity and clearance");
+}

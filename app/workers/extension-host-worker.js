@@ -190,9 +190,9 @@ globalThis.AtriumExtensionHostWorker = function AtriumExtensionHostWorker(self, 
       if (v instanceof Map) return [...v].map(([k, x]) => plainObj(x) ? {key: toPlain(k, d, path), ...toPlain(x, d, path)} : [toPlain(k, d, path), toPlain(x, d, path)]);
       if (v instanceof Set) return [...v].map(x => toPlain(x, d, path));
       if (ArrayBuffer.isView(v)) {
-        const wide = typeof BigInt64Array === "function" && (v instanceof BigInt64Array || v instanceof BigUint64Array);
-        const list = v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : v;
-        return wide ? Array.from(list, String) : Array.from(list);
+        if (typeof BigInt64Array === "function" && (v instanceof BigInt64Array || v instanceof BigUint64Array)) return Array.from(v, String);
+        const list = v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : /** @type {ArrayLike<number>} */ (/** @type {unknown} */ (v));
+        return Array.from(list);
       }
       if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
       if (Array.isArray(v)) return v.map(x => toPlain(x, d, path));
@@ -216,7 +216,28 @@ globalThis.AtriumExtensionHostWorker = function AtriumExtensionHostWorker(self, 
     if (entry) return entry;
     const log = (level, args) => send({t: "log", ext: ext.id, level, text: text(args)});
     const env = {newId, commands: new Map(), listeners: new Map(), log, subscribe: name => rpc(ext.id, "events.subscribe", [name]),
-      transfer: v => { const b = v instanceof ArrayBuffer ? v : ArrayBuffer.isView(v) ? v.buffer : null; if (b && !moving.includes(b)) moving.push(b); return v; }};
+      transfer: v => {
+        const isShared = b => typeof SharedArrayBuffer === "function" && b instanceof SharedArrayBuffer;
+        if (v instanceof ArrayBuffer || isShared(v)) {
+          if (isShared(v)) throw Error("Cannot transfer a SharedArrayBuffer.");
+          if (v.detached) throw Error("Cannot transfer a detached ArrayBuffer.");
+          if (v.resizable) throw Error("Cannot transfer a resizable ArrayBuffer.");
+          if (!moving.includes(v)) moving.push(v);
+          return v;
+        }
+        if (ArrayBuffer.isView(v)) {
+          const b = /** @type {ArrayBuffer} */ (v.buffer), view = /** @type {any} */ (v);
+          if (isShared(b)) throw Error("Cannot transfer a SharedArrayBuffer.");
+          if (b.detached) throw Error("Cannot transfer a detached ArrayBuffer.");
+          if (b.resizable) throw Error("Cannot transfer a resizable ArrayBuffer.");
+          const unaliased = v.byteOffset === 0 && v.byteLength === b.byteLength
+            ? v
+            : (typeof view.slice === "function" ? view.slice() : new Uint8Array(b, v.byteOffset, v.byteLength).slice());
+          if (!moving.includes(unaliased.buffer)) moving.push(unaliased.buffer);
+          return unaliased;
+        }
+        return v;
+      }};
     const api = facade((method, args) => rpc(ext.id, method, args), env);
     const console = Object.freeze({log: (...a) => log("info", a), info: (...a) => log("info", a), debug: (...a) => log("debug", a),
       warn: (...a) => log("warn", a), error: (...a) => log("error", a)});

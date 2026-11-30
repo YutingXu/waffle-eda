@@ -1,0 +1,212 @@
+"use strict";
+// Differential: a persistent DRC worker mirror (journal deltas, incremental rules) against a fresh
+// worker's full check after each edit. Run by drc-worker-mirror.cjs; by hand:
+//   node tests/checks/support/drc-differential.cjs [repo] [seed] [steps]
+// Env: BOARD=bench (dense board), SCOPED=1 (component-scoped rules), EXTRA=1 (schematic, in-place rule,
+// outline and undone-delete edits, and checks superseded by the next edit), UNDODEL=1 / SCH=1 (scripted
+// list-order and other-document edits), STRICT=1 (a scripted step must not reset the mirror),
+// ORDER=1 (pour findings in the same order), NOPC=1 (leave out Polygon Connect), STACK=1, DBG=1, WHY=1.
+const assert = require("node:assert/strict");
+const {Worker} = require("node:worker_threads");
+const {readFileSync} = require("node:fs");
+const {resolve} = require("node:path");
+const root = process.argv[2] || resolve(__dirname, "../../.."), app = resolve(root, "app");
+const SEED = +(process.argv[3] || 1), STEPS = +(process.argv[4] || 80);
+const {appFileFrom} = require(resolve(root, "tests/support/app-source-paths.cjs"));
+new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
+for (const file of [...AtriumTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "undo-store.js", "live-pour-client.js", "diagnostics.js"])
+  require(appFileFrom(app, file));
+require(resolve(app, "drc-worker-source.js"));
+{const before = AtriumDRCWorkerSource; AtriumDRCWorkerSource = AtriumDRCWorkerSource.replace("pours:copper?.violations,", "pours:copper?.violations,pourMode:copper?.mode,"); if (before === AtriumDRCWorkerSource) throw Error("patch failed");
+ if (process.env.WHY) AtriumDRCWorkerSource = AtriumDRCWorkerSource.replace("const copper = same ? P().copperChange?.(st.pours, all) : null;", "const copper = same ? P().copperChange?.(st.pours, all) : null; if (!same && st && !st.cold) console.log('POURFULL', JSON.stringify({doc:st.doc===doc,key:o.key!=null&&st.key===o.key,rules:st.rulesSig===rulesSig,poly:st.polySig===polySig,reach:st.reach===reach,planes:st.planes===planeIds.size>0,ids:ids instanceof Set,local:local(C)})); if (same && !copper) console.log('NOCHANGE');");}
+if (process.env.STACK) AtriumDRCWorkerSource = AtriumDRCWorkerSource.replace("error:String(error?.message || error)", "error:String(error?.stack || error)");
+const sent = [];
+require(appFileFrom(app, "drc-pours.js"));
+const G = globalThis, P = AtriumPolygonPour, U = AtriumUndoStore, R = AtriumRules;
+G.document = {baseURI: "https://waffle.test/app/index.html"};
+const workers = [];
+function port() {
+  const worker = new Worker(`
+    const {parentPort,workerData} = require("node:worker_threads");
+    globalThis.postMessage = msg => parentPort.postMessage(msg);
+    new Function("require","module",workerData)();
+    parentPort.on("message",data => globalThis.onmessage({data}));
+  `, {eval: true, workerData: AtriumDRCWorkerSource});
+  workers.push(worker);
+  const p = {postMessage(data) {sent.push(data.type); worker.postMessage(data);}, terminate: () => worker.terminate()};
+  worker.on("message", data => p.onmessage?.({data}));
+  worker.on("error", error => p.onerror?.(error));
+  return p;
+}
+let seed = SEED;
+const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;
+const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+const p = Atrium.project("Diff"), doc = p.documents.find(d => d.kind === "pcb");
+const defs = new Map(p.library.map(d => [d.id, d]));
+doc.outline = rect(0, 0, 40, 30);
+const NETS = ["GND", "SIG", "A", "B", "C"];
+let uid = 0;
+const newTrack = () => ({id: "t" + uid++, kind: "track", layer: rnd() < .7 ? "Top" : "Bottom", net: NETS[1 + Math.floor(rnd() * 4)], width: .15 + Math.round(rnd() * 10) / 50,
+  points: [[2 + rnd() * 36, 2 + rnd() * 26], [2 + rnd() * 36, 2 + rnd() * 26]]});
+const newVia = () => ({id: "v" + uid++, kind: "via", layer: "Multi", net: NETS[Math.floor(rnd() * 5)], x: 2 + rnd() * 36, y: 2 + rnd() * 26, diameter: .6, drill: .3});
+const BENCH = process.env.BOARD === "bench";
+if (BENCH) {
+  require(appFileFrom(app, "parts.js")); require(resolve(root, "tests/pcb/dense-board.js"));
+  const {d: bench, defs: bdefs} = makeAtriumBenchmarkBoard(14);
+  for (const [id, def] of bdefs) if (!defs.has(id)) {defs.set(id, def); p.library.push(def);}
+  let k = 0;
+  for (const i of bench.items) {if (i.kind === "part") i.pinNets = {"1": NETS[k % 5], "2": NETS[(k + 1) % 5]}; else i.net = NETS[k % 5]; i.x != null && (i.x += 2); i.y != null && (i.y += 2); if (i.points) i.points = i.points.map(q => [q[0] + 2, q[1] + 2]); k++; doc.items.push(i);}
+  const tie = AtriumParts.catalogue.find(x => x.id === "std-nettie-2"); if (tie && !defs.has(tie.id)) {defs.set(tie.id, tie); p.library.push(tie);}
+  doc.items.push({id: "nt", kind: "part", def: "std-nettie-2", ref: "NT1", x: 20, y: 20, angle: 0, layer: "Top", pinNets: {1: "A", 2: "B"}});
+  for (let n = 0; n < 2; n++) doc.items.push({id: "ko" + n, kind: "track", layer: "Top", net: "", width: .3, keepout: true, points: [[8 + n * 15, 3], [8 + n * 15, 27]]});
+} else {
+for (let i = 0; i < 14; i++) doc.items.push(newTrack());
+for (let i = 0; i < 6; i++) doc.items.push(newVia());
+}
+doc.items.push(P.make(rect(1, 1, 39, 29), {id: "top", net: "GND", layer: "Top"}));
+doc.items.push(P.make(rect(3, 2, 20, 24), {id: "second", net: "SIG", layer: "Top", pourIndex: 1}));
+doc.items.push(P.make(rect(1, 1, 39, 29), {id: "bottom", net: "GND", layer: "Bottom"}));
+const MODE = process.env.MODE || "";
+AtriumSignals.attach(p);
+const PR = AtriumProjectRules;
+const editRules = fn => {const b = structuredClone(PR.book(p)); fn(b); p.rules = b;};
+editRules(b => {b.list.find(r => r.type === "clearance").gap = .3;
+  if (process.env.SCOPED) {
+    const Q = AtriumDesignQueryRecord, base = b.list.find(r => r.type === "clearance");
+    const ref = (doc.items.find(i => i.kind === "part" && i.ref) || {}).ref || "R1";
+    b.list.push({...structuredClone(base), id: "cl-comp", name: "CompClearance", priority: 0, scope: Q.selector("component", ref), scope2: Q.selector("all"), gap: .45});
+    b.list.push({...structuredClone(base), id: "cl-class", name: "ClassClearance", priority: 0, scope: Q.selector("componentclass", "All Components"), scope2: Q.selector("all"), gap: .35});
+    b.list.push({...structuredClone(base), id: "ml-class", name: "MLClass", type: "matchedLengths", priority: 0, scope: Q.selector("componentclass", "All Components"), tolerance: .5});
+    for (const r of b.list) if (r.priority === 0) r.priority = 1; base.priority = Math.max(...b.list.map(r => r.priority || 1)) + 1;
+  }
+});
+const current = () => R.stored(doc, p) || R.defaults();
+const pourRules = () => R.migrate(R.defaults());
+P.apply(doc, defs, {project: p, reuse: false});
+const H = [], F = [];
+U.reset(); U.mark(p);
+const edit = fn => {U.checkpoint(H, F, U.mark(p)); fn(); U.record(p);};
+const key = v => JSON.stringify(Object.keys(v).sort().filter(k => !["detail"].includes(k)).map(k => [k, v[k]]));
+const list = l => (l || []).filter(v => v.type !== "short").map(key).sort();
+const persistent = AtriumLivePourClient.create(port);
+async function run(client) {
+  const version = U.documentVersions(doc, p, true);
+  const outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
+  return client.check(doc, defs, p, U, () => true, {operation: "online", version, outer, preferences: {}, checkPours: true, budget: 30});
+}
+const modes = {};
+function compare(label, inc, full) {
+  const stale = P.inspectCopper(doc, defs, {project: p}).state !== "current";
+  // NOPC: leave out Polygon Connect, whose incremental findings can be stale on PR 195's head too.
+  const drop = l => stale || process.env.NOPC ? (l || []).filter(v => v.type !== "polygonConnect") : l;
+  const a = list(drop(inc.violations)), b = list(drop(full.violations));
+  const pa = list(inc.pours), pb = list(full.pours);
+  const ref = list(AtriumDRCPours.verify(doc, defs, current(), {project: p}).violations);
+  const diff = (x, y) => ({missing: y.filter(k => !x.includes(k)).slice(0, 3), extra: x.filter(k => !y.includes(k)).slice(0, 3)});
+  if (a.join("\n") !== b.join("\n")) throw Error(label + ": online violations differ " + JSON.stringify(diff(a, b)));
+  const ordered = l => (l || []).map(key).join("\n");
+  if (process.env.ORDER && ordered(inc.pours) !== ordered(full.pours) && pa.join("\n") === pb.join("\n")) throw Error(label + ": pour findings same set, different order");
+  if (pa.join("\n") !== pb.join("\n")) throw Error(label + ": pour findings differ inc vs fresh " + JSON.stringify(diff(pa, pb)));
+  if (process.env.DBG) console.log(label.split("\n")[0], "inc.complete", inc.complete, "full.complete", full.complete, "inc.pours", inc.pours?.length, "full.pours", full.pours?.length, "ref", ref.length, "viol", a.length);
+  if (pb.join("\n") !== ref.join("\n")) throw Error(label + ": fresh pour findings differ from main-thread verify " + JSON.stringify(diff(pb, ref)));
+}
+(async () => {
+  try {
+    {const first = await run(persistent); const fresh0 = AtriumLivePourClient.create(port); let f0; try {f0 = await run(fresh0);} finally {fresh0.close();} compare("initial", first, f0);
+     if (process.env.DBG) console.log("initial", first.mode, list(first.violations).length);}
+    const log = globalThis.historyLog = [];
+    // Each step: the persistent worker's incremental result against a fresh worker's full check.
+    const checked = async label => {
+      sent.length = 0;
+      const r = await run(persistent), wire = sent.includes("reset") ? "snapshot" : "delta";
+      const fresh = AtriumLivePourClient.create(port);
+      let full;
+      try {full = await run(fresh);} finally {fresh.close();}
+      compare(label, r, full);
+      console.log(label, r.mode, wire, "pour:" + (r.pourMode || "-"));
+      if (process.env.STRICT && wire !== "delta") throw Error(label + ": the mirror was reset");
+      return r;
+    };
+    if (process.env.SCH) {
+      console.log("documents", p.documents.map(d => d.kind + ":" + (d.items || []).length).join(","));
+      const sch = p.documents.find(d => d.kind !== "pcb");
+      for (let k = 0; k < 3; k++) {
+        const t = doc.items.find(i => i.kind === "track");
+        edit(() => {t.width += .01;}); await checked("board edit " + k);
+        if (sch) {edit(() => {sch.items.push({id: "note" + k, kind: "label", x: k, y: k, text: "n"});}); await checked("schematic edit " + k);}
+        edit(() => {const b = PR.book(p); b.list.find(r => r.type === "clearance").gap = [.25, .3, .35][k];}); await checked("rule edit in place " + k);
+        edit(() => {doc.outline = rect(0, 0, 40 - k * .1, 30);}); await checked("outline edit " + k);
+      }
+      return;
+    }
+    if (process.env.UNDODEL) {
+      for (const k of [3, 10]) {
+        const it = doc.items[k];
+        edit(() => doc.items.splice(k, 1)); await checked("delete " + it.id);
+        assert.ok(U.jump(H, F, U.mark(p), -1)); assert.equal(doc.items.findIndex(i => i.id === it.id), k); await checked("undo delete " + it.id);
+        assert.ok(U.jump(H, F, U.mark(p), 1)); await checked("redo delete " + it.id);
+        assert.ok(U.jump(H, F, U.mark(p), -1)); await checked("undo again " + it.id);
+        edit(() => doc.items.splice(k, 0, newVia())); await checked("insert mid");
+        edit(() => {const [a] = doc.items.splice(k + 1, 1); doc.items.splice(2, 0, a);}); await checked("move in list");
+        edit(() => doc.items.push(newVia())); await checked("append");
+        assert.ok(U.jump(H, F, U.mark(p), -1)); assert.ok(U.jump(H, F, U.mark(p), -1)); await checked("undo two");
+      }
+      return;
+    }
+    for (let n = 0; n < STEPS; n++) {
+      const q = rnd(), items = doc.items.filter(i => i.kind === "track" || i.kind === "via" || i.kind === "part" || i.kind === "pad");
+      const it = items[Math.floor(rnd() * items.length)];
+      let what;
+      const extra = process.env.EXTRA ? rnd() : 1, sch = p.documents.find(d => d.kind !== "pcb");
+      if (extra < .04 && sch) {what = "schematic"; edit(() => sch.items.push({id: "note" + uid++, kind: "label", x: rnd() * 10, y: rnd() * 10, text: "n"}));}
+      else if (extra < .08) {what = "rule in place"; edit(() => {PR.book(p).list.find(r => r.type === "clearance").gap = [.2, .3, .5][Math.floor(rnd() * 3)];});}
+      else if (extra < .10) {what = "outline"; edit(() => {doc.outline = rect(0, 0, 40 - rnd(), 30);});}
+      else if (extra < .18) {
+        // A check superseded by the next edit is cancelled; the worker skips or discards it and keeps the delta.
+        what = "superseded";
+        const t = doc.items.find(i => i.kind === "track");
+        edit(() => {t.width += .01;});
+        const first = run(persistent);
+        // Sometimes the check has reached the worker before the next edit supersedes it.
+        if (rnd() < .5) await new Promise(r => setImmediate(r));
+        edit(() => {t.width -= .005;});
+        // The next check supersedes it unless its reply already came.
+        const next = run(persistent);
+        what += " " + await first.then(() => "finished", e => {if (!e.cancelled) throw e; return "cancelled";});
+        await next;
+      }
+      else if (extra < .22) {const k = Math.floor(rnd() * doc.items.length); what = "undo delete " + doc.items[k].id; if (process.env.INPLACE) {const it = doc.items[k]; const was = structuredClone(it); edit(() => {it.x = (it.x ?? 0) + 1;}); edit(() => Object.assign(it, was));} else {edit(() => doc.items.splice(k, 1)); assert.ok(U.jump(H, F, U.mark(p), -1));}}
+      else if (q < .25) {what = "move " + it.id; edit(() => {const dx = (rnd() - .5) * 2, dy = (rnd() - .5) * 2; if (it.points) it.points = it.points.map(pt => [pt[0] + dx, pt[1] + dy]); else {it.x += dx; it.y += dy;}});}
+      else if (q < .33) {what = "net " + it.id; edit(() => {if (it.kind === "part") it.pinNets = {...it.pinNets, "1": NETS[Math.floor(rnd() * 5)]}; else it.net = NETS[Math.floor(rnd() * 5)];});}
+      else if (q < .40 && it.kind === "track") {what = "width " + it.id; edit(() => {it.width = .1 + Math.round(rnd() * 10) / 40;});}
+      else if (q < .46) {what = "add"; edit(() => rnd() < .8 ? doc.items.push(rnd() < .6 ? newTrack() : newVia()) : doc.items.splice(Math.floor(rnd() * doc.items.length), 0, rnd() < .6 ? newTrack() : newVia()));}
+      else if (q < .52) {what = "remove " + it.id; edit(() => doc.items.splice(doc.items.indexOf(it), 1));}
+      else if (q < .64) {what = "refill"; edit(() => P.apply(doc, defs, {project: p, derived: true}));}
+      else if (q < .70) {what = "reorder pours"; edit(() => {const a = (doc.pcbDrawing?.pours || []).slice(); if (!a.length) return; for (let i = a.length - 1; i > 0; i--) {const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]];} doc.pcbDrawing.pours = a;});}
+      else if (q < .74) {what = "drop region"; edit(() => {const a = (doc.pcbDrawing?.pours || []).slice(); if (!a.length) return; a.splice(Math.floor(rnd() * a.length), 1); doc.pcbDrawing.pours = a;});}
+      else if (q < .80) {what = "rule gap"; edit(() => editRules(r => {r.list.find(x => x.type === "clearance").gap = [.2, .3, .5, .8][Math.floor(rnd() * 4)];}));}
+      else if (q < .84) {what = "matched rule"; edit(() => editRules(r => {const i = r.list.findIndex(x => x.id === "ml"); if (i >= 0) r.list.splice(i, 1); else r.list.push({...structuredClone(r.list.find(x => x.type === "clearance")), id: "ml", name: "ML", type: "matchedLengths", enabled: true, priority: 1, tolerance: .5});}));}
+      else if (q < .88) {what = "polygon clearance"; edit(() => {const poly = doc.items.find(i => i.id === "second"); poly.clearance = [.1, .2, .4][Math.floor(rnd() * 3)];});}
+      else if (q < .93 && H.length) {what = "undo"; assert.ok(U.jump(H, F, U.mark(p), -1));}
+      else if (F.length) {what = "redo"; assert.ok(U.jump(H, F, U.mark(p), 1));}
+      else continue;
+      log.push(what);
+      sent.length = 0;
+      const inc = await run(persistent);
+      const wire = sent.includes("reset") ? "snapshot" : "delta";
+      const pm = "pour:" + (inc.pourMode || "-") + "/" + wire;
+      modes[what.split(" ")[0] + ":" + inc.mode + ":" + pm] = (modes[what.split(" ")[0] + ":" + inc.mode + ":" + pm] || 0) + 1;
+      const fresh = AtriumLivePourClient.create(port);
+      let full;
+      try {full = await run(fresh);} finally {fresh.close();}
+      compare("step " + n + " (" + what + ", mode " + inc.mode + ")\n  history: " + log.slice(-6).join(", "), inc, full);
+    }
+    console.log("ok seed " + SEED + " " + JSON.stringify(Object.entries(modes).sort(), null, 0) + " pours=" + (doc.pcbDrawing.pours || []).length);
+  } catch (e) {
+    console.log("FAIL seed " + SEED + ": " + e.message + "\n  history: " + (globalThis.historyLog || []).slice(-8).join(", ") + "\n" + e.stack);
+    process.exitCode = 1;
+  } finally {
+    persistent.close();
+    for (const w of workers) w.terminate();
+  }
+})();

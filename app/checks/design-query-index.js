@@ -39,7 +39,7 @@ globalThis.AtriumDesignQueryIndex = (() => {
     if (a.canReadDocument && !a.canReadDocument(doc.id)) return false;
     return !a.documentIds || (a.documentIds.has?.(doc.id) ?? a.documentIds.includes(doc.id));
   }
-  function current(o) {
+  function current(o = {}) {
     if (o.signal?.aborted) return issue("cancelled","The query was cancelled.");
     if (o.authority?.revoked || o.authority?.readProject === false) return issue("denied","Design access is unavailable.");
     if (o.isCurrent && !o.isCurrent(o.revision) || o.getRevision && o.getRevision() !== o.revision) return issue("stale","The design revision changed.");
@@ -222,7 +222,7 @@ globalThis.AtriumDesignQueryIndex = (() => {
       return G.AtriumDesignQuery.caseSuggestions(plan,cache.rows.values());
     }};
   }
-  async function documentIndex(project,doc,ctx,plan,o) {
+  async function documentIndex(project,doc,ctx,plan,o = {}) {
     const denied=current(o) || (!plan.authorized() || !allows(o,doc) ? issue("denied","The requested design scope is unavailable.") : null);
     if(denied)return denied;
     if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
@@ -485,7 +485,7 @@ globalThis.AtriumDesignQueryIndex = (() => {
     options.onIndex?.(index);
     return run(plan,index,options);
   }
-  function selection(o,source) {
+  function selection(o = {},source) {
     if (!o?.project) return issue("project","Provide an authorized project snapshot.",source);
     const bad=current(o); if (bad)return bad;
     const docs=o.project.documents || [], subset=o.documentId == null ? docs : docs.filter(d=>d.id===o.documentId);
@@ -495,7 +495,7 @@ globalThis.AtriumDesignQueryIndex = (() => {
   function receiptKey(source,o) {
     return JSON.stringify([source,o.revision,o.documentId || "",o.instanceId || ""]);
   }
-  function countSnapshot(source,o) {
+  function countSnapshot(source,o = {}) {
     const selected=selection(o,source);
     if(!selected.docs)return selected;
     const hit=receipts.get(o.project)?.get(receiptKey(source,o));
@@ -515,7 +515,8 @@ globalThis.AtriumDesignQueryIndex = (() => {
       const checked=await G.AtriumDesignQuery.prepare(source,ctx);
       if(!checked.ok)return {complete:false,diagnostic:checked.diagnostics[0]};
       plans.push(checked.plan);
-      if(o.authority?.canReadField && checked.plan.dependencies.some(k=>k.startsWith("field:") && !o.authority.canReadField(k.slice(6)))) return issue("denied","The requested field is unavailable.",source);
+      if(!checked.plan.authorized() || o.authority && checked.plan.dependencies.some(k=>k.startsWith("field:") && !ctx.canReadField(k.slice(6))))
+        return issue("denied","The requested field is unavailable.",source);
       const result=await runDocument(checked.plan,ctx,{...o,limit:0,budget},o.index);
       if(!result.complete)return result;
       total+=result.count;

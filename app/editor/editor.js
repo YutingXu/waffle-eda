@@ -299,7 +299,7 @@
   let lengthSession=null,lengthPointer=null,lengthPrefs={style:"accordion"};
   // PCB interactive router (AtriumRouter / AtriumDiffPair). Schematic wires keep the chain code.
   let fencePreview=null;   // AtriumViaFence preview overlay while the Via Fencing panel is open
-  let routeFromNet=null,routeSession=null,routePreview=null,routePointer=null,routeArm=null,routeCornerOverride=null,routePrefs={},routeWidthSet=false,clickCtrl=false;
+  let routeFromNet=null,routeSession=null,routePreview=null,routePointer=null,routeArm=null,routeCornerOverride=null,routeModeOverride=null,routePrefs={},routeWidthSet=false,clickCtrl=false;
   // Dynamic re-route on component drag (AtriumRouter.dragSession) and tabbed-routing defaults.
   let dragPreview=null,dragPrefs={enabled:true,maxConnections:32};
   // Part text (sch-fields.js): a sheet field (Designator, Comment, visible parameter) that is selected or under
@@ -403,9 +403,10 @@
       pending:setFolderPending,
       saving:setFolderSaving,
       updated(detail){refreshDefs();refresh();
-        if(detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library"){
-          AtriumHierarchy.invalidatePublished(project);navEmit("folder-owner",detail);
-        }
+        const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
+        if(schematic)AtriumHierarchy.invalidatePublished(project);
+        // A board reloaded from disk can change the ECO without an editor edit or navigation.
+        if(schematic||detail?.kind==="pcb"&&detail.purpose==="disk")navEmit("folder-owner",detail);
       },explorer:renderExplorer,
       // fromSave: the project just saved, reopened from its folder; its editor tabs stay (doc-views.js).
       adopt(session,close,{fromSave=false}={}){closeSplit(true,false);leaveFolder();setFileSession({folder:session,close});resetHistory(session.dirty?null:session.project);
@@ -630,7 +631,7 @@
     const target=openFit;openFit=null;
     if(target.view===view&&target.doc===doc())fitLayout();
   }
-  function resetTools(){globalThis.AtriumCamera?.stopWheel?.();if(drag)endDrag(true);paste?.cancel?.();lengthPointer=null;globalThis.AtriumSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeSession?.cancel?.();routeSession=null;routePreview=null;routeArm=null;routeFromNet=null;routeCornerOverride=null;lengthSession?.cancel?.();lengthSession=null;measureStart=null;measureEnd=null;globalThis.AtriumBlocks?.cancel();globalThis.AtriumSchObjects?.cancel();tool="select";paste=null;movingObject=null;keyboardPoint=false;pending=null;chain=[];routeStops=[];routeMode="";reverseBend=wireAtCursor=false;routeNet="";focusedPart=null;pointer=null;ghostAngle=0;drag=null;pcbEdit?.reset();}
+  function resetTools(){globalThis.AtriumCamera?.stopWheel?.();if(drag)endDrag(true);paste?.cancel?.();lengthPointer=null;globalThis.AtriumSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeSession?.cancel?.();routeSession=null;routePreview=null;routeArm=null;routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;lengthSession?.cancel?.();lengthSession=null;measureStart=null;measureEnd=null;globalThis.AtriumBlocks?.cancel();globalThis.AtriumSchObjects?.cancel();tool="select";paste=null;movingObject=null;keyboardPoint=false;pending=null;chain=[];routeStops=[];routeMode="";reverseBend=wireAtCursor=false;routeNet="";focusedPart=null;pointer=null;ghostAngle=0;drag=null;pcbEdit?.reset();}
   function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.AtriumSchObjects?.floating?.()?.mode,l=m&&globalThis.AtriumSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
   // One-shot point pick for workflows (board origin). Resolves null on Escape or tool change.
   var pickResolve=null,pickFrom=null;
@@ -1221,21 +1222,55 @@
       syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();
     });
   });
+  const isCopperLayer=k=>AtriumPCBAppearance.index(k)>=0;
+  const firstCopper=()=>currentLayers().find(k=>!hidden.has(k))||"";
+  function ensureCopperLayer(){
+    if(isCopperLayer(layer)&&!hidden.has(layer))return true;
+    const next=firstCopper();
+    if(!next){info("Show a copper layer first.");return false;}
+    layer=next;navEmit("layer",layer);
+    return true;
+  }
+  // Copper-only tools can't stay armed on a non-signal layer: Route becomes Place Line there (Multi has
+  // nothing to draw on, so Select), and diff pairs and vias go back to Select. Returns the action to run
+  // once the layer change has been drawn.
+  function leaveCopperTool(v){
+    if(isCopperLayer(v)||!["route","route-diffpair","via"].includes(tool))return "";
+    const line=tool==="route"&&v&&v!=="Multi";
+    setTool("select");
+    return line?"pcb-line":"";
+  }
   function setActiveLayer(v){
-    if(v===layer)return;
-    if(routeSession){routerLayer(v);return;}
+    if(routeSession){
+      if(v===layer)return;
+      if(!isCopperLayer(v)){info("Routing stays on copper layers.");return;}
+      routerLayer(v);return;
+    }
+    if(v===layer&&!hidden.has(v))return;
     if(chain.length){chain=[];routeStops=[];routeNet="";info("Layer changed. Click to start a new route.");}
-    layer=v;pruneSelection();inspect();syncTools();draw();
+    layer=v;navEmit("layer",layer);
+    const then=leaveCopperTool(v);
+    pruneSelection();inspect();syncTools();draw();
+    if(then)dispatchAction(then);
   }
   let loadingLayerBar=false;
   function syncLayerControl(){
     const bar=$("layer-tabs");if(!bar||!pcb())return;
-    const copper=currentLayers().filter(k=>!hidden.has(k)),ui=globalThis.AtriumPCBLayerBar;
+    const prev=layer,copper=currentLayers().filter(k=>!hidden.has(k)),ui=globalThis.AtriumPCBLayerBar;
     if(ui&&viewportVisible){
       layer=ui.sync(bar,navHost,copper,layerMode,{refresh:syncLayerControl,setMode:viewConfigCtx.setLayerMode,visibilityChanged:viewConfigCtx.redraw});
-      return;
+    }else if(!copper.includes(layer)&&(isCopperLayer(layer)||hidden.has(layer))){
+      layer=(ui?ui.copperTabs(copper,doc(),layer):copper)[0]||"";
     }
-    if(!copper.includes(layer))layer=(ui?ui.copperTabs(copper,doc(),layer):copper)[0]||"";
+    if(layer!==prev){
+      navEmit("layer",layer);
+      // The layer being routed was hidden. Switching the router would drop a via into the route the
+      // user never asked for, so stop the route instead and say why.
+      if(routeSession){routeSession.cancel();routeSession=null;routePreview=null;routePointer=null;info("Route cancelled because its layer was hidden.");}
+      const then=leaveCopperTool(layer);
+      if(then)dispatchAction(then);
+    }
+    if(ui&&viewportVisible)return;
     if(viewportVisible&&!loadingLayerBar&&globalThis.AtriumLazy){
       loadingLayerBar=true;
       AtriumLazy.need("AtriumPCBLayerBar").then(()=>{loadingLayerBar=false;syncLayerControl();},e=>{loadingLayerBar=false;if(pcb()&&viewportVisible)info(e.message);});
@@ -1330,7 +1365,9 @@
       const prompt=()=>{
         if(project!==owner||doc()!==target||tool!=="label")return;
         promptValue(board?"Board text":"Net name",board?"Text":"SIGNAL",text=>{
-          if(project===owner&&doc()===target)edit(()=>target.items.push({id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:"Silk",size:1}:{})}));
+          // Text follows the current non-signal layer, except keep-out layers: an item there is a keep-out.
+          const textLayer=board?(layer&&layer!=="Multi"&&!isCopperLayer(layer)&&!/^keep-?out/i.test(layer)?layer:"Silk"):undefined;
+          if(project===owner&&doc()===target)edit(()=>target.items.push({id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:textLayer,size:1}:{})}));
         });
       };
       if(!board||!lazyRetry("place-board-text","AtriumPCBText",prompt))prompt();
@@ -1340,15 +1377,16 @@
   // each click anchors, Ctrl+click auto-completes, Escape or right-click commits as one undo step.
   function routerClick(p){
     if(!routeSession){
-      const at=routeStart(p),o={net:at.net,layer,start:at.point,revision,project,...routePrefs,...AtriumRouteFeel.routeOptions(routePrefs.corner)};
+      const at=routeStart(p),o={net:at.net,layer,start:at.point,revision,project,...routePrefs,...AtriumRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode)};
       if(routeFromNet&&!routeFromNet.includes(at.net)){info("Choose a pad or track of "+routeFromNet.join(" or ")+".");return;}
       if(routeCornerOverride)o.corner=routeCornerOverride;
+      if(routeModeOverride)o.mode=routeModeOverride;
       if(routeWidthSet)o.width=routeWidth;
       try{
         if(tool==="route-diffpair"){if(!globalThis.AtriumDiffPair)throw Error("Differential pair routing is unavailable in this build.");routeSession=AtriumDiffPair.begin(doc(),defs,o);}
         else routeSession=AtriumRouter.begin(doc(),defs,o);
       }catch(e){routeSession=null;info(e.message);return;}
-      routeCornerOverride=null;routePreview=routeSession.move(p);routeStatus();draw();return;
+      routeCornerOverride=null;routeModeOverride=null;routePreview=routeSession.move(p);routeStatus();draw();return;
     }
     if(clickCtrl&&routeSession.complete){const r=routeSession.complete(p);if(r?.done){finishRoute();return;}info(r?.message||"Couldn't complete this connection automatically.");draw();return;}
     routePreview=routeSession.move(p);const r=routeSession.click();routePointer=null;
@@ -1360,7 +1398,12 @@
     const s=routeSession;if(!s)return;const pre=routePreview;routeSession=null;routePreview=null;
     const st=s.state||{};if(st.mode)routePrefs.mode=st.mode;if(st.corner)routePrefs.corner=st.corner;
     const plan=s.commit();
-    if(plan&&(plan.add?.length||plan.modify?.length||plan.remove?.length)){let accepted=false;edit(()=>{AtriumRouter.apply(doc(),plan);accepted=true;},undefined,()=>planItems(plan));if(!accepted)return;globalThis.AtriumRouteFeel?.committed(plan,pre);info((tool==="route-diffpair"?"Differential pair placed":"Track placed")+(plan.length?" · "+len(plan.length):""));}
+    if(plan&&(plan.add?.length||plan.modify?.length||plan.remove?.length)){
+      const touched=[];
+      if(!edit(()=>AtriumRouter.apply(doc(),plan,touched),undefined,touched))return;
+      globalThis.AtriumRouteFeel?.committed(plan,pre);
+      info((tool==="route-diffpair"?"Differential pair placed":"Track placed")+(plan.length?" · "+len(plan.length):""));
+    }
     else draw();
   }
   function routerLayer(v){
@@ -1422,7 +1465,10 @@
     if(!useRouter())return;
     const ms=AtriumRouter.modes;
     if(routeSession){routeSession.cycleMode(step);routePrefs.mode=routeSession.state?.mode;routePointer=null;}
-    else routePrefs.mode=ms[(ms.indexOf(routePrefs.mode||ms[0])+step)%ms.length];
+    else {
+      const cur=routeModeOverride||AtriumRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode).mode||ms[0];
+      routeModeOverride=routePrefs.mode=ms[(ms.indexOf(cur)+step+ms.length)%ms.length];
+    }
     info(AtriumRouter.modeNames?.[routePrefs.mode]||routePrefs.mode);draw();
   }
   let webPicker;
@@ -1716,7 +1762,7 @@
     case "layer-controls":if(!pcb()){info("Layer controls are for board layouts.");break;}executeKey(a);break;
     case "view-config":case "view-2d":case "view-3d":case "view-planning":case "grid-picker":case "grid-custom":case "grid-next":/* integ-grid */executeKey(a);break;
     case "polygon-pour":case "repour":
-      boardCommand(a,"AtriumPolygonPour",(p,ctx)=>p.command(a,ctx,active(),layer));break;
+      boardCommand(a,"AtriumPolygonPour",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
     case "via-fence":case "fence-selected":case "fence-edge":case "fence-area":case "fence-return":case "fence-regenerate":case "fence-remove":
       boardCommand(a,"AtriumViaFence",(f,ctx)=>f.command(a,{...ctx,revision:()=>revision,units:unit(),
         selection:()=>[...selectedIds],preview:p=>{fencePreview=p;draw();}}));break;
@@ -1752,10 +1798,17 @@
       setTool("route");wireAtCursor=true;canvas.focus();
       if(at)clickTool(at);
       break;}
-    case "select":case "pan":case "route":case "label":setTool(a);if(a==="route"&&pcb())armRouter();break;
+    case "select":case "pan":case "label":setTool(a);break;
+    case "route":
+      if(pcb()&&layer&&!isCopperLayer(layer)){
+        if(layer!=="Multi"){dispatchAction("pcb-line");break;}
+        if(!ensureCopperLayer())break;
+      }
+      setTool(a);if(pcb())armRouter();break;
     case "route-diffpair":
       if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
-      setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":if(pcb())setTool(a);break;
+      if(!ensureCopperLayer())break;
+      setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":if(pcb()&&ensureCopperLayer())setTool(a);break;
     case "rotate":if(pending){ghostAngle=(ghostAngle+90)%360;draw();}else if(i?.kind==="part"&&(!pcbEdit||pcbEdit.guardLocked([i.id],"Rotate",()=>act(a))))editTransform(i,{angle:((i.angle||0)+90)%360},true);break;
     case "align-left":case "align-right":case "align-top":case "align-bottom":case "align-hcenter":case "align-vcenter":
     case "distribute-h":case "distribute-v":case "align-grid":case "make-row":case "make-column":alignCommand(a);break;
@@ -1816,18 +1869,21 @@
       d.reroute.cancel();d.reroute=null;dragPreview=null;
     }
   }
-  function attachReroute(d){
+  function attachReroute(d,firstMove=false){
     if(drag!==d||d.cancelled||d.reroute||!d.before||!needsDragReroute(d))return false;
     const R=globalThis.AtriumDragReroute||globalThis.AtriumRouter;
     if(!globalThis.AtriumRouter?.dragSession||!R?.dragSession)return false;
     const delta=d.lastDelta,shifted=d.translation&&delta&&(delta[0]||delta[1]);
     if(shifted)d.translation.apply(0,0);
     try{
-      d.reroute=R.dragSession(doc(),defs,[...selectedIds],{
+      const board=doc();
+      const options={
         revision,project,enabled:dragPrefs.enabled,maxConnections:dragPrefs.maxConnections,
         mode:routePrefs.mode,corner:routePrefs.corner,shift:!!d.shift,
         onUpdate:p=>{if(drag===d&&d.reroute){dragPreview=p;if(p.statusText)info(p.statusText);drawPointer();}}
-      });
+      };
+      if(firstMove)options.world=AtriumRouter.takeDragWorld(board,defs,options);
+      d.reroute=R.dragSession(board,defs,[...selectedIds],options);
     }catch{d.reroute=null;}
     finally{if(shifted)d.translation.apply(...delta);}
     if(!d.reroute)return false;
@@ -2003,7 +2059,7 @@
           // Parts keep their tracks: re-route each pad's connection while dragging (one undo step on drop).
           drag.reroute=null;dragPreview=null;
           drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey));
-          attachReroute(drag);
+          attachReroute(drag,true);
           guideSession=smartGuides&&globalThis.AtriumGuides?AtriumGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight]))}):null;
         }
       }
@@ -2034,10 +2090,10 @@
       useRouter()||lengthSession||pickFrom||blockOverlay()||tool==="sch-place"||tool==="label"&&!pcb();
   }
   // Include earlier mirror positions and their attached wires, even after the translation was restarted.
-  function dragHint(plan,follow,r,d=drag){
+  function dragHint(routed,follow,r,d=drag){
     if(pcbEdit&&!r||!d?.resize&&!d?.segment&&!d?.translation)return;
     const items=d.resize?d.resize.affected||[d.item]:d.segment?[d.item,...(d.segment.followers||[]).map(f=>f.wire)]:[...d.translation.affected];
-    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...planItems(plan),...follow],library:!!(d.flipLibrary||r?.mirrors?.length)};
+    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:!!(d.flipLibrary||r?.mirrors?.length)};
   }
   function planItems(plan){const ids=new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])]);return ids.size?doc().items.filter(i=>ids.has(i.id)):[];}
   function sameCopperLayer(term,trackLayer){
@@ -2083,26 +2139,28 @@
         }
       }
     }finally{d.translation?.apply(...delta);}
-    const modify=[];
     for(const {tr,e0,e1} of edits){
       tr.points=e0&&e1?tr.points.map(p=>[p[0]+dx,p[1]+dy]):tr.points.map((p,idx)=>((idx===0&&e0)||(idx===tr.points.length-1&&e1))?[p[0]+dx,p[1]+dy]:[p[0],p[1]]);
-      modify.push({id:tr.id});
     }
-    return modify.length?{modify,add:[],remove:[],message:"Moved; tracks stretched (router unavailable)"}:null;
+    return edits.map(({tr})=>tr);
   }
   function commitDragReroute(d){
     if(d.reroute){
       try{
         const plan=d.reroute.commit();
-        if(plan.modify.length||plan.add.length||plan.remove.length){AtriumRouter.apply(doc(),plan);if(plan.message)info(plan.message);return plan;}
+        const touched=[];
+        if(plan.modify.length||plan.add.length||plan.remove.length)AtriumRouter.apply(doc(),plan,touched);
         if(plan.message)info(plan.message);
-        return null;
+        return touched;
       }catch(error){info(error.message);return false;}
     }
     if(!globalThis.AtriumRouter?.dragSession&&needsDragReroute(d)){
-      const plan=stretchAttachedTracks(d);
-      if(plan?.modify?.length){invalidateViews(doc(),planItems(plan));if(plan.message)info(plan.message);}
-      return plan;
+      const touched=stretchAttachedTracks(d);
+      if(touched?.length){
+        const message="Moved; tracks stretched (router unavailable)";
+        invalidateViews(doc(),touched);info(message);
+      }
+      return touched;
     }
     return null;
   }
@@ -2692,15 +2750,16 @@
     // Derived data (live pours): change the document without an undo checkpoint and without
     // clearing redo; history keeps the copper that matched each snapshot. A clean project stays clean.
     derive(fn,{source,touched,persistDerived}={}){const was=dirty;fn();change({source,touched,persistDerived});if(!was)dirtyState(false);},
-    stageEdit:editPipeline?.stage,
+    stageEdit:editPipeline?.stage,holdEditFrom:editPipeline?.holdFrom,
     on(t,f){if(!navListeners.has(t))navListeners.set(t,new Set());navListeners.get(t).add(f);return ()=>navListeners.get(t).delete(f);},
     routeSelectedNet(net){
       if(!pcb()||!net)return;
+      if(!ensureCopperLayer())return;
       const pair=globalThis.AtriumDiffPair?.find(doc(),net);
       setTool(pair?"route-diffpair":"route");routeFromNet=pair?[pair.positive,pair.negative]:[net];
       setHighlight(net);armRouter();canvas.focus();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
     },
-    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},routeSessionNow:()=>routeSession,startRoute(s){const p=pointer;resetTools();pointer=p;tool="route";routeSession=s;draw();},
+    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},routeSessionNow:()=>routeSession,startRoute(s){const p=pointer;resetTools();pointer=p;tool="route";routeSession=s;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();draw();},
     registerAction(id,f){navActions.set(id,f);},
     // integ-ui: the Properties panel's row helpers, so module sections look like the editor's.
     ui:{section:(p,t)=>section(p,t),row:(p,l,v)=>row(p,l,v),field:(...a)=>field(...a),disclosure:(...a)=>disclosure(...a),button:inspectorButton},
@@ -2735,7 +2794,7 @@
     // search: place a library part from the palette's search box (palette.js).
     placeDef:(def,kind)=>placeDefinition(def,kind),
     // Paste Special / rubber stamp (paste-special.js): the clipboard and a ready paste plan on the cursor.
-    clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend
+    clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend,inspect
   };
   globalThis.AtriumNavHost=navHost;
   globalThis.__waffleCopyNativeDocuments=rows=>fileUI().then(ui=>importFiles(ui.nativeFiles(rows),{into:true})).catch(error=>{info(error.message);return false;});
@@ -2763,6 +2822,7 @@
   if(!homeFit&&!globalThis.__atriumOpeningProject)prepareWorkbench().then(()=>{inspectInBackground();syncTools();},e=>info(e.message));
   extensionHost=({
     project:()=>project,documentId:()=>current,defs:()=>defs,revision:()=>revision,selection:()=>[...selectedIds],
+    documentRefs:()=>folder()?.documents()||project.documents,folderProject:folder,
     select:ids=>{const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();},
     edit,amend,editInProgress:()=>!!drag,info,units:unit,activate:id=>selectDocument(id),
     locate:locateDocumentItem,

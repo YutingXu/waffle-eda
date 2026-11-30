@@ -72,8 +72,8 @@ globalThis.AtriumPCBPours=(()=>{
   // layer, net, rings (byte for byte) and other fields. A repour that leaves an island as it was then
   // keeps its object, so nothing is encoded again and every cache of it holds. A new region holds its
   // rings as runs (withCopper): the runs it shares with the pour's earlier regions are the same objects.
-  function regionLike(prior,rings,layer,net,extra){
-    const {bytes,bounds,packed}=regionBytes(rings,false),n=packed?net:net||"";
+  function regionLike(prior,rings,layer,net,extra,frame=null){
+    const {bytes,bounds,packed}=regionBytes(rings,false,frame),n=packed?net:net||"";
     let fresh=null;
     try{fresh=tableFrom({count:rings.length,data:null},bytes);}catch{fresh=null;}
     for(let i=0;fresh&&i<(prior?.length||0);i++){
@@ -130,14 +130,15 @@ globalThis.AtriumPCBPours=(()=>{
     }
     return out.map(a=>a.length?Float64Array.from(a):null);
   }
-  function regionBytes(rings,native){
+  function regionBytes(rings,native,frame=null){
     const packed=typeof rings[0]?.[0]==="number",count=r=>packed?r.length>>1:r.length;
     let size=0;for(const r of rings)size+=4+count(r)*16;
     const bytes=new Uint8Array(size),v=new DataView(bytes.buffer),bounds=[Infinity,Infinity,-Infinity,-Infinity];let cursor=0;
     rings.forEach((r,k)=>{
       const n=count(r);v.setUint32(cursor,n,true);cursor+=4;
       for(let i=0;i<n;i++){
-        const x=packed?r[2*i]:r[i][0],y=packed?r[2*i+1]:r[i][1];
+        let x=packed?r[2*i]:r[i][0],y=packed?r[2*i+1]:r[i][1];
+        if(frame){x=x/frame.S+frame.ox;y=y/frame.S+frame.oy;}
         v.setFloat64(cursor,native?x:x/unit,true);v.setFloat64(cursor+8,native?y:-y/unit,true);cursor+=16;
         if(!k){
           const a=native?x*unit:x,b=native?-y*unit:y;
@@ -166,15 +167,26 @@ globalThis.AtriumPCBPours=(()=>{
     try{if(S?.toLegacy&&S.canonicalLegacy)return S.canonicalLegacy(S.toLegacy(p||null,doc));}catch{/* raw store below */}
     return p?.signals??null;
   }
-  function signature(doc,defs,project,verify=false,ruleBook){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook);let r=g.next();while(!r.done)r=g.next();return r.value;}
-  function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook){
+  function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
+  function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication){
     let hash1=2166136261,hash2=5381,n=0;
-    function text(s){for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);hash1=Math.imul(hash1^c,16777619);hash2=Math.imul(hash2,33)^c;}}
+    let published=null;
+    const numberText=new Map(),digest=(a,b)=>(a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
+    function text(s){
+      for(let i=0;i<s.length;i++){
+        const c=s.charCodeAt(i);hash1=Math.imul(hash1^c,16777619);hash2=Math.imul(hash2,33)^c;
+        if(published){published[0]=Math.imul(published[0]^c,16777619);published[1]=Math.imul(published[1],33)^c;}
+      }
+    }
     function value(v){
       if(Array.isArray(v)){text("[");for(const x of v)value(x);text("]");}
       else if(v!==null&&typeof v==="object"){
         text("{");for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){value(k);value(v[k]);}text("}");
-      }else if(typeof v==="number")text(String(globalThis.Atrium?.projectNumber?Atrium.projectNumber(v):v)+",");
+      }else if(typeof v==="number"){
+        let token=numberText.get(v);
+        if(token===undefined){token=String(globalThis.Atrium?.projectNumber?Atrium.projectNumber(v):v)+",";numberText.set(v,token);}
+        text(token);
+      }
       else if(typeof v==="string"){text("s"+v.length+":");text(v);}
       else text(String(v)+",");
     }
@@ -196,11 +208,15 @@ globalThis.AtriumPCBPours=(()=>{
         if(verify&&!G.AtriumDesignQuery)return null;
         // Only the source's authored inputs can establish the first contour basis.
         // The input-only pass excludes all stored regions, including the artwork being verified.
+        // Both stamps have the same item stream. The source stamp alone
+        // includes this prefix. Feed the common suffix to both in one walk.
+        const before=publication&&[hash1,hash2];
         text("scoped source copper");
         if(engine?.polygonSignatureSteps&&G.AtriumRules?.kit){
-          value(yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true},chunk));
+          value(yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true,keepItemHashes:publication?.keepItemHashes},chunk));
         }else if(verify)return null;
         else text("unverified");
+        published=before;
       }
     }
     for(const i of doc.items){
@@ -219,12 +235,14 @@ globalThis.AtriumPCBPours=(()=>{
       }
       text(";");
     }
-    return (hash1>>>0).toString(16).padStart(8,"0")+(hash2>>>0).toString(16).padStart(8,"0");
+    const stamp=digest(hash1,hash2);
+    if(publication)publication.sig=published?digest(...published):stamp;
+    return stamp;
   }
   // The board's stored copper was poured on exactly this board (its signature still holds).
-  function matchesSignature(doc,defs,project,rules){
+  function matchesSignature(doc,defs,project,rules,publication){
     const saved=doc.sourcePourSignature??doc.pcbDrawing?.sourceHatchSignature;
-    return !!saved&&saved===api.signature(doc,defs,project,true,rules);
+    return !!saved&&saved===api.signature(doc,defs,project,true,rules,publication);
   }
   function storeSignature(doc,defs,project){
     const drawing=doc.pcbDrawing,stamp=api.signature(doc,defs,project);

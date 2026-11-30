@@ -166,7 +166,9 @@ globalThis.AtriumComponentFamilies = (() => {
   function pairing(symbolDef, footprintDef) {
     const pins = [...new Set((symbolDef?.symbol?.pins || []).map(p => String(p.number ?? "")))];
     const pads = [...new Set((footprintDef?.footprint?.pads || []).filter(p => !p.thermalVia && p.number != null && p.number !== "").map(p => String(p.number)))];
-    const P = globalThis.AtriumLibraryPairing || (typeof require === "function" ? require("./library-pairing.js") : null);
+    // @ts-ignore CommonJS side-effect load of a classic script; hosts load library-pairing.js first.
+    if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("./library-pairing.js");
+    const P = globalThis.AtriumLibraryPairing;
     const {noPad: missingPins, noPin: extraPads} = P.difference(pins, pads, symbolDef?.pinMap);
     return {ok: !!symbolDef?.symbol && !!footprintDef?.footprint && !missingPins.length && !extraPads.length, missingPins, extraPads};
   }

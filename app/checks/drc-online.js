@@ -34,8 +34,11 @@ globalThis.AtriumDRCOnline = (() => {
       doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets, hint?.project?.parameters,
       [...(defs?.values?.() || [])].map(def => [def.id, def.footprint])]);
     const polygons = globalThis.AtriumPolygonPour, paths = globalThis.AtriumReturnPath, creepage = globalThis.AtriumCreepage;
+    // Clearance reads poured copper too: copper under a keep-out (pcb-draw.js keepoutViolations).
+    const keepouts = globalThis.AtriumPCBDraw?.keepoutViolations;
     const readsCopper = rules?.list?.some(r => r.enabled !== false &&
-      ((polygons && r.type === "polygonConnect") || (paths && r.type === "returnPath") || (creepage && r.type === "creepage")));
+      ((polygons && r.type === "polygonConnect") || (paths && r.type === "returnPath") || (creepage && r.type === "creepage") ||
+        (keepouts && r.type === "clearance")));
     const copper = readsCopper ? (hint?.pours ?? JSON.stringify(doc.pcbDrawing?.pours)) : undefined;
     return {doc, project:hint?.project, defs:hint?.library ?? defs, geometry, copper, polygons, paths};
   }
@@ -66,17 +69,45 @@ globalThis.AtriumDRCOnline = (() => {
     const ids = new Set(regions.flatMap(q => index.query(q)));
     return doc.items.filter(i => ids.has(i.id));
   }
+  // A pour polygon resolves no geometry rows of its own (its copper belongs to the board), so it is
+  // found by the extent of its poured regions: a keep-out moved over the copper picks the polygon.
+  function pouredExtents(doc) {
+    const out = new Map();
+    for (const {polygon, bounds:b} of doc.pcbDrawing?.pours || []) {
+      if (!polygon || !Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)) continue;
+      const u = out.get(polygon);
+      out.set(polygon, u ? [Math.min(u[0], b[0]), Math.min(u[1], b[1]), Math.max(u[2], b[2]), Math.max(u[3], b[3])] : b.slice());
+    }
+    return out;
+  }
+  function withPours(doc, bounds) {
+    if (!bounds) return bounds;
+    let poured = null;
+    return item => bounds(item) ?? (item.kind === "polygon" ? (poured ??= pouredExtents(doc)).get(item.id) ?? null : null);
+  }
+  // After a refill, move each polygon's box to its new copper (the spatial index follows).
+  function repoured(doc, boxes) {
+    if (!boxes) return;
+    const poured = pouredExtents(doc), index = spatialPicks.get(boxes);
+    for (const item of doc.items) {
+      if (item.kind !== "polygon" || !boxes.has(item.id)) continue;
+      const old = boxes.get(item.id), next = poured.get(item.id) ?? old;
+      if (old === next || old && next && old.every((v, k) => v === next[k])) continue;
+      boxes.set(item.id, next);
+      if (index) {index.remove(item.id); index.insert(item.id, 0);}
+    }
+  }
   function online({budget = 30, maxDirty = 400} = {}) {
     let state = null, partMs = 8;
     const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !NET_WIDE.has(t) && R().checkSelected(doc,t,onlineMode));
     const ownerBounds = (geometry, doc, id) => AtriumGeometryReceipts.ownerBounds(geometry,
       {documentId:doc.id,instancePath:[],kind:"item",id});
     function boundsOf(doc, defs, project, view) {
-      if (view) return item => ownerBounds(view,doc,item.id);
+      if (view) return withPours(doc, item => ownerBounds(view,doc,item.id));
       const receipts = globalThis.AtriumGeometryReceipts;
       if (!doc.items.length || !receipts || !globalThis.AtriumGeometryMaterial || !globalThis.AtriumMaskOpenings) return null;
       project ??= globalThis.AtriumSignals?.projectOf?.(doc) ?? {documents:[doc],library:[...defs.values()]};
-      return receipts.boardItemBounds(project,doc,defs);
+      return withPours(doc, receipts.boardItemBounds(project,doc,defs));
     }
     function indexBoard(doc, bounds, tracked) {
       const sigs = tracked ? null : new Map(), boxes = bounds ? new Map() : null;
@@ -254,7 +285,24 @@ globalThis.AtriumDRCOnline = (() => {
         // board features (only Creepage Distance does): an empty extraction spares a pass over the board.
         const geo = T.includes("creepage") && state.compiled.byType.creepage?.length || !R().kit?.extract ? null : {geo:R().kit.extract({...doc, items:[]}, defs)};
         const r = T.length ? R().drc(doc, defs, rules, {compiled:state.compiled,project:hint?.project,types:T, limit:5000, ...geo}) : {violations:[]};
-        return violations.filter(v => !COPPER_TYPES.has(v.type)).concat(r.violations);
+        repoured(doc, state.boxes);
+        return pourKeepouts(violations.filter(v => !COPPER_TYPES.has(v.type)).concat(r.violations));
+      };
+      // Poured copper under a keep-out (Clearance) reads the copper: after a refill, re-check every
+      // poured polygon against the keep-outs, on a board of just those objects.
+      const pourKeepouts = violations => {
+        const D = globalThis.AtriumPCBDraw;
+        if (!D?.keepoutViolations || !types().includes("clearance")) return violations;
+        const polygons = new Set(), owners = new Set(), items = [];
+        for (const i of doc.items) {
+          if (i.kind === "polygon") {polygons.add(i.id); items.push(i);}
+          else if (D.isKeepout(i) || i.kind === "part" && defs.get(i.def)?.footprint?.shapes?.some(s => D.isKeepout(s))) {owners.add(i.id); items.push(i);}
+        }
+        const mine = v => v.type === "clearance" && v.what === "Keep-out" && polygons.has(v.id) && owners.has(v.otherId);
+        const kept = violations.filter(v => !mine(v));
+        if (!polygons.size || !owners.size) return kept;
+        const r = R().drc({...doc, items}, defs, rules, {compiled:state.compiled,scopeDoc:doc,project:hint?.project,types:["clearance"], limit:5000});
+        return kept.concat(r.violations.filter(mine));
       };
       const changes = indexedChanges(doc,hint,delta,known,physical);
       if (!changes) return rebuild("geometry unavailable");

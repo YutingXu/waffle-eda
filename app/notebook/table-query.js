@@ -16,7 +16,7 @@ globalThis.AtriumTableQuery = (() => {
   async function queryService(options) {
     const enabled = options.queryEnabled ?? (() => G.AtriumPrefs?.get("butter.query") === true);
     if (!(typeof enabled === "function" ? enabled() : enabled === true))
-      return failure("disabled","Enable Butter design queries to use a saved query.");
+      return failure("disabled","Design queries are turned off in this profile's settings.");
     const service = G.AtriumQueryService ?? (G.AtriumLazy?.modules().includes("AtriumQueryService") ?
       await G.AtriumLazy.need("AtriumQueryService") : null);
     return service ? {service,enabled} : failure("missing-queries","The saved query service is unavailable.");
@@ -26,6 +26,15 @@ globalThis.AtriumTableQuery = (() => {
     if (!found.complete) return found;
     return found.record.scope.documentId && found.record.scope.documentId !== documentId ?
       failure("query-scope","The saved query belongs to a different document.") : found;
+  }
+  function fieldError(ctx,kind,keys) {
+    for(const key of keys) {
+      if(!ctx.canReadField(key))return {code:"denied",message:"The requested field is unavailable."};
+      const d=ctx.describeField(kind,key);
+      if(!d || d.type==="unavailable" || d.type==="invalid")return d?.diagnostic || {code:"field",message:"A selected query column is unavailable."};
+      if(d.id && !ctx.canReadField(d.id))return {code:"denied",message:"The requested field is unavailable."};
+    }
+    return null;
   }
   async function author(s,{project,documentId,source,savedQueryId,fields,...options}) {
     const doc=project.documents.find(d=>d.id===documentId);
@@ -40,6 +49,9 @@ globalThis.AtriumTableQuery = (() => {
     const record=s.query?.documentId===documentId && s.query.scope.source===source ? s.query.scope : {languageVersion:1,source};
     const api=G.AtriumDesignQuery,ctx=api.context(project,doc,{...options,project,doc});
     const prepared=await api.prepare(record,ctx);if(!prepared.ok)return prepared;
+    if(!prepared.plan.authorized())return {ok:false,diagnostics:[{code:"denied",message:"The requested design scope is unavailable."}]};
+    const badField=Array.isArray(fields) && fieldError(ctx,prepared.plan.kind,fields.map(f=>f?.field).filter(f=>typeof f==="string"));
+    if(badField)return {ok:false,diagnostics:[badField]};
     const bound=api.bind(record,ctx);if(!bound.ok)return bound;
     return {ok:true,query:definition(bound.record,documentId,fields,s)};
   }
@@ -50,7 +62,9 @@ globalThis.AtriumTableQuery = (() => {
     const api=G.AtriumDesignQuery;
     const ctx=api.context(options.project,doc,options),checked=await api.prepare(q.scope,ctx);
     if(!checked.ok)return {complete:false,diagnostic:checked.diagnostics[0]};
-    if(fields.some(key=>!ctx.describeField(checked.plan.kind,key)))return {complete:false,diagnostic:{code:"field",message:"A selected query column is unavailable."}};
+    if(!checked.plan.authorized())return {complete:false,diagnostic:{code:"denied",message:"The requested design scope is unavailable."}};
+    const badField=fieldError(ctx,checked.plan.kind,fields);
+    if(badField)return {complete:false,diagnostic:badField};
     const index=await G.AtriumDesignQueryIndex.documentIndex(options.project,doc,ctx,checked.plan,options);
     if(index.diagnostic)return index;
     options.onProjection?.({doc,plan:checked.plan,context:ctx});

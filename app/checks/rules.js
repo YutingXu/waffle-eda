@@ -873,6 +873,23 @@ globalThis.AtriumRules = (() => {
     const source=stored(board,options.project),rules=options.rules??source;
     return compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
   }
+  // The optional modules that check a rule type: without one, drc() notes "… need the … module".
+  // An editor-thread caller loads the ones its rules use (AtriumDRC.prepare); the worker has them all.
+  const RULE_MODULES={viaStub:"AtriumViaStubs",dfaSpacing:"AtriumDFA",length:"AtriumLength",matchedLengths:"AtriumLength",
+    delay:"AtriumTiming",matchedDelays:"AtriumTiming",componentClearance:"AtriumCollision3D",routingTopology:"AtriumTopology",
+    parallelSegment:"AtriumParallelSegment",returnPath:"AtriumReturnPath",currentCapacity:"AtriumIPC2152",returnPathVia:"AtriumViaFence",
+    zClearance:"AtriumZClearance",flexRouting:"AtriumFlexDRC",flexBuild:"AtriumFlexDRC",width:"AtriumImpedanceChecks",diffPairsRouting:"AtriumImpedanceChecks"};
+  function modulesFor(rules){
+    const lazy=new Set(globalThis.AtriumLazy?.modules?.()||[]),out=new Set();
+    const add=name=>{if(!globalThis[name]&&lazy.has(name))out.add(name);};
+    for(const r of rules?.list||[]){
+      if(r.enabled===false)continue;
+      if(own(RULE_MODULES,r.type))add(RULE_MODULES[r.type]);
+      // An xSignal scope (XS_SCOPE) is checked by the xSignals module.
+      if(/xsignal/i.test(JSON.stringify([r.scope,r.scope2])))add("AtriumXSignals");
+    }
+    return [...out];
+  }
   // One raw physical DRC for the release gate and the Output Jobs report.
   // The gate counts active findings and the report retains the waived findings separately.
   function reportInput(doc,options={}){
@@ -3588,7 +3605,7 @@ globalThis.AtriumRules = (() => {
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,reportInput,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],DEFAULT_RULE_SET,ruleSetOf,ruleActive,

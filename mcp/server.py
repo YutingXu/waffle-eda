@@ -28,10 +28,14 @@ INSTRUCTIONS = (
     "\"Top\", \"Bottom\", \"Inner 1\", \"Silk\" (top silkscreen), \"Bottom silk\" (bottom silkscreen), \"Keepout\", \"Multi\"; "
     "PCB label uses size for height and width for stroke width. "
     "Inspection tools: project_summary, list_documents, inspect_board, list_items, inspect_item, inspect_library_def, "
-    "list_components, inspect_component, read_netlist, list_rules, get_rule, stackup_get, pour_polygons(action=\"list\"), "
+    "list_components, inspect_component, list_notebook, notebook_widgets(action=\"list\"|\"get\"|\"types\"), list_extensions, "
+    "read_netlist, list_rules, get_rule, stackup_get, pour_polygons(action=\"list\"), "
     "constraints(action=\"list\"), signals(action=\"list\"), and run_command read commands with mode \"read\". "
-    "Editing modes: mode \"proposal\" (default, writes a reviewable .waffle-ai file), mode \"write\" (requires --allow-write), "
-    "mode \"plan\" (dry-run), and pipeline to batch multiple edits atomically using $ref. "
+    "Design queries: butter.query.* (plan, search, count, list-saved, get-saved, rule-applicability, and save-query/delete-saved in edit mode) "
+    "is available via run_command in every workspace using Waffle's Design Query Language v1. "
+    "Editing & extensions: mode \"proposal\" (default, writes a reviewable .waffle-ai file), mode \"write\" (requires --allow-write), "
+    "mode \"plan\" (dry-run), pipeline to batch edits atomically using $ref, run_command edit_components for multi-field component edits, "
+    "and run_extension_command for built-in, --extension, or --trust-extension pinned commands. "
     "Outputs: output_dir is a relative subdirectory inside <project>-outputs/, never an absolute path or '..'."
 )
 PERFORMANCE_METHOD = "waffle/diagnostics/performance"
@@ -73,7 +77,7 @@ TOOLS = [
      dict(section={"enum":["changes","categories","fields"]}, area={"enum":REVIEW_AREAS},
           status={"enum":REVIEW_STATUSES}, query=STRING, key=STRING, **PAGES), []),
     ("list_components", "Read a page of components with stable IDs, positions and schematic/PCB links. document_id accepts ID or name and defaults to the first PCB (else first document).", dict(document_id=STRING, query=STRING, **PAGES), []),
-    ("inspect_component", "Inspect one placed component with its symbol pins or footprint pads.", {"component_id": STRING}, ["component_id"]),
+    ("inspect_component", "Inspect one placed component with its symbol pins or footprint pads. document_id accepts ID or name.", dict(component_id=STRING, document_id=STRING), ["component_id"]),
     ("list_nets", "Read PCB pad and route net assignments, or schematic labels and wire annotations. Schematic net compilation is available in the editor. document_id accepts ID or name and defaults to the first PCB (else first document).", dict(document_id=STRING, **PAGES), []),
     ("board_connectivity", "Inspect copper connectivity on a saved PCB. Page net islands, ratsnest airwires, shorted islands or source-geometry notes. document_id accepts ID or name and defaults to the first PCB.", dict(document_id=STRING, section={"enum":["nets","airwires","shorts","source_notes"]}, **PAGES), []),
     ("list_source_rules", "Inspect imported Altium rules, original fields, scope, priority and transferable minimums in mm. Search names, kinds and both scope expressions. A null candidate requires source-tool interpretation. document_id accepts ID or name and defaults to the first PCB.", dict(document_id=STRING, query=STRING, priority={"type":["string","integer"]}, **PAGES), []),
@@ -210,11 +214,12 @@ def proposal_v1_token():
 
 # Butter features out of beta are on for every workspace; --enable-butter adds the others.
 # Mirrors GRADUATED in app/editor/prefs.js (tests/automation/butter-acceptance.py checks they agree).
-GRADUATED_BUTTER = frozenset({"links"})
+GRADUATED_BUTTER = frozenset({"links", "query"})
 
 
 class Server:
-    def __init__(self, path, allow_write=False, output_root=None, read_only=False, source_files=(), butter_enabled=(), datasheet_inputs=()):
+    def __init__(self, path, allow_write=False, output_root=None, read_only=False, source_files=(), butter_enabled=(), datasheet_inputs=(),
+                 extension_dirs=(), trusted_extensions=()):
         if read_only and allow_write:
             raise ValueError("Choose either read-only or write access.")
         self.read_only = read_only
@@ -247,6 +252,12 @@ class Server:
         if datasheet_inputs:
             from butter_datasheets import configure_inputs
             self.datasheet_inputs = configure_inputs(datasheet_inputs, "datasheets" in self.butter_enabled)
+        self.extension_packages = []
+        self.trusted_extensions = []
+        if extension_dirs or trusted_extensions:
+            import extensions as EXT
+            self.extension_packages = [EXT.load_local_extension(d) for d in extension_dirs]
+            self.trusted_extensions = [EXT.parse_trust_pin(pin) for pin in trusted_extensions]
         self.import_cancellation = None
         self.initialized = False
         self.project = None
@@ -408,11 +419,15 @@ class Server:
         spec = next((t for t in TOOLS if t[0] == name), None)
         if name == "list_documents" and not self.folder:
             spec = None
-        if spec is None or not isinstance(a, dict) or set(a) - set(spec[2]) or set(spec[3]) - set(a):
-            raise ToolError("Unknown tool or invalid arguments.", "unknown_tool" if spec is None else "invalid_arguments")
-        if name in ("inspect_board", "list_items", "inspect_item", "inspect_library_def"):
-            from automation import validate
+        if spec is None:
+            raise ToolError("Unknown tool: " + str(name), "unknown_tool")
+        if not isinstance(a, dict):
+            raise ToolError("Tool arguments must be a JSON object.", "invalid_arguments")
+        from automation import validate
+        try:
             validate({"type": "object", "properties": spec[2], "required": spec[3], "additionalProperties": False}, a)
+        except ValueError as err:
+            raise ToolError(str(err), "invalid_arguments") from None
         if name == "project_history":
             return project_history(self, a)
         if name == "compare_git_head":
@@ -428,7 +443,7 @@ class Server:
         doc_tools = ("inspect_board", "list_items", "list_components", "list_nets", "board_connectivity", "check_board_rules", "list_source_rules")
         pcb_only = name in ("inspect_board", "board_connectivity", "check_board_rules", "list_source_rules")
         scoped_doc_id = a.get("document_id")
-        if self.folder and (name in doc_tools or name == "inspect_item" and "document_id" in a):
+        if self.folder and (name in doc_tools or name in ("inspect_item", "inspect_component") and "document_id" in a):
             manifest_docs = self.folder.list_documents()["documents"]
             scoped_doc_id = self._pick_doc(manifest_docs, scoped_doc_id, require_pcb=pcb_only)["id"]
         p = self.design(document_id=scoped_doc_id, libraries=name in ("list_library", "inspect_library_def"), source_rules=name == "list_source_rules")
@@ -453,7 +468,14 @@ class Server:
             member_id = defn["id"] if defn["id"] in self.scoped_members else defn.get("mirrorOf")
             return {"definition": _strip_library_def(defn), "untrusted_design_text": True, **self._provenance(member_id=member_id)}
         if name == "inspect_component":
-            d, i = self.parts[a["component_id"]]
+            if "document_id" in a:
+                doc = self._pick_doc(p["documents"], scoped_doc_id, require_pcb=False)
+                i = next((item for item in doc["items"] if item["kind"] == "part" and item["id"] == a["component_id"]), None)
+                if i is None:
+                    raise KeyError(a["component_id"])
+                d = doc
+            else:
+                d, i = self.parts[a["component_id"]]
             return {"document": d["id"], "component": i, "definition": self.defs[i["def"]]}
         if name == "inspect_item":
             include_pour = bool(a.get("include_pour_geometry"))
@@ -778,6 +800,10 @@ if __name__=="__main__":
                              "Graduated features (" + ", ".join(sorted(GRADUATED_BUTTER)) + ") are always on.")
     parser.add_argument("--datasheet-input", action="append", default=[], metavar="ALIAS=PDF",
                         help="Grant the optional datasheets feature the selected local PDF under an alias.")
+    parser.add_argument("--extension", action="append", default=[], metavar="DIR",
+                        help="Load a local unpacked extension directory (repeatable, sandboxed, <= 32 MB).")
+    parser.add_argument("--trust-extension", action="append", default=[], metavar="ID@SHA256",
+                        help="Trust a project-bundled extension pinned to its exact sha256 digest (repeatable).")
     parser.add_argument("--cli",metavar="TOOL",help="Run one tool and print its JSON result instead of serving MCP over stdio. Use \"list\" to list tools.")
     parser.add_argument("--args",metavar="JSON",help="Tool arguments as JSON, or @file.json (with --cli).")
     performance_flags = parser.add_mutually_exclusive_group()
@@ -795,7 +821,8 @@ if __name__=="__main__":
             parser.error("--enable-butter needs an exact feature key.")
         server = Server(options.project, options.allow_write, options.output_root, read_only=options.read_only,
                         source_files=options.source_file, butter_enabled=options.enable_butter,
-                        datasheet_inputs=options.datasheet_input)
+                        datasheet_inputs=options.datasheet_input, extension_dirs=options.extension,
+                        trusted_extensions=options.trust_extension)
     except (ValueError, OSError) as error:
         sys.stderr.write("waffle: " + str(error) + "\n")
         sys.exit(2)

@@ -277,6 +277,34 @@ test("isolation barrier: the schematic hint asks for the part's rated creepage; 
 });
 
 // ---------------------------------------------------------------- incremental
+test("cloned design-worker voltage evidence preserves fresh findings and their bases", () => {
+  const line = (net, y) => track(net, [[5, y], [40, y]]);
+  const D = project([line("BIAS", 10), line("GND", 11.3), line("12V", 12), line("AC_PRIMARY", 20), line("GND", 22),
+    line("GND", 31), line("ISO_RETURN", 34), line("CONFIRMED", 40), line("GND", 42), line("+400V", 48), line("GND", 51)], {
+    parts: [{def: "reg", ref: "U1", nets: ["SUPPLY", "BIAS", "GND"]}, {def: "reg", ref: "U2", nets: ["SUPPLY", "12V", "GND"]},
+      {def: "inlet", ref: "J1", nets: ["AC_PRIMARY", "AC_RETURN", "PE"]},
+      {def: "iso", ref: "U3", nets: ["5V", "GND", "5V_ISO", "ISO_RETURN"], parameters: {Creepage: "8 mm"}}],
+    power: ["GND"], signals: {...tagStore([{name: "High", params: {Voltage: "400 V"}}], {CONFIRMED:"High"}),
+      conventions:{stems:{ground:["ISO_RETURN"]}}}
+  });
+  const defs = new Map(DEFS), def = {...DEFS.get("two"), id:"live-footprint", footprint:{pads:[],
+    shapes:[{kind:"path",net:"240V",layer:"Top",width:.3,points:[[0,0],[14,0]]}]}};
+  defs.set(def.id, def);
+  D.pcb.items.push({id:id("p"),kind:"part",def:def.id,ref:"U4",x:12,y:52,angle:0,pinNets:{1:"GND"}});
+  const compare = () => {
+    const options = {checks:["creepage"]};
+    const evidence = K.voltages(D.p, D.pcb, defs).evidence();
+    assert.ok(!evidence.values.has("240V"), "shape-only net is read by its name");
+    assert.equal(evidence.values.get("12V"), null, "conflicting regulator suppresses the name-only voltage");
+    const fresh = I.analyze(D.p,D.pcb,defs,options).insights;
+    assert.ok(fresh.some(row => row.netPair.includes("240V")));
+    assert.deepEqual(I.analyze(D.p,D.pcb,defs,{...options,creepageEvidence:structuredClone(evidence)}).insights, fresh);
+  };
+  compare();
+  D.sch.items.find(item => item.ref === "U1").parameters = {Vout:"12 V"};
+  compare();
+});
+
 test("voltage evidence refreshes distant PCB findings after a regulator edit, preserving other check caches", () => {
   const items = [track("BIAS", [[55, 37], [70, 37]]), track("GND", [[55, 38.3], [70, 38.3]])];
   const D = project(items, {parts: [{def: "reg", ref: "U1", nets: ["SUPPLY", "BIAS", "GND"]}]});

@@ -59,6 +59,7 @@ HEADLESS_TOOLS |= {"list_insights"}  # Design Insights (read-only advice)
 HEADLESS_TOOLS |= {"footprint_wizard"}  # footprint wizard: list / describe / generate / batch (read-only)
 HEADLESS_TOOLS |= {"library_sources", "library_import"}  # folder libraries and KiCad/Altium library import (mcp/library_sources.py)
 HEADLESS_TOOLS |= {"check", "waive", "waivers"}  # unified checks (app/checks/checks.js); run_drc ... drc_waivers stay as aliases
+HEADLESS_TOOLS |= {"notebook_widgets", "list_extensions", "run_extension_command"}  # notebook widgets & sandboxed extensions
 
 class MCPTests(Client, unittest.TestCase):
     def setUp(self):
@@ -1613,22 +1614,34 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(preview["inputSchema"]["properties"]["mode"]["enum"], ["preview"])
         with self.assertRaisesRegex(ValueError, "read-only"):
             server.call("import_design", {"paths":[self.path.name], "mode":"save-as"})
-        # Graduated Butter features (links) and pure read commands are on by default, so run_command
+        # Graduated Butter features (links, query) and pure read commands are on by default, so run_command
         # advertises PURE_READ_COMMANDS + Butter read/state commands, while edit commands and export_dxf are refused.
         from commands import PURE_READ_COMMANDS
         run = next(t for t in server.tool_list() if t["name"] == "run_command")
         self.assertTrue(run["annotations"]["readOnlyHint"])
         cmd_enum = run["inputSchema"]["properties"]["command"]["enum"]
         self.assertTrue(set(PURE_READ_COMMANDS).issubset(cmd_enum))
-        self.assertTrue(all(c in PURE_READ_COMMANDS or c.startswith("butter.links.") for c in cmd_enum))
+        for read_q in ("butter.query.plan", "butter.query.search", "butter.query.count",
+                       "butter.query.list-saved", "butter.query.get-saved", "butter.query.rule-applicability"):
+            self.assertIn(read_q, cmd_enum)
+        for write_q in ("butter.query.save-query", "butter.query.delete-saved"):
+            self.assertNotIn(write_q, cmd_enum)
+        self.assertTrue(all(c in PURE_READ_COMMANDS or c.startswith(("butter.links.", "butter.query.")) for c in cmd_enum))
         self.assertNotIn("export_dxf", cmd_enum)
         self.assertEqual(run["inputSchema"]["properties"]["mode"]["enum"], ["read", "plan"])
         self.assertGreaterEqual(server.call("run_command", {"command": "select", "args": {"kinds": ["part"]}, "mode": "read"})["total"], 1)
+        q_search = server.call("run_command", {"command": "butter.query.search", "args": {"source": "part"}, "mode": "read"})
+        self.assertGreaterEqual(q_search["count"], 1)
+        q_count = server.call("run_command", {"command": "butter.query.count", "args": {"source": "part"}, "mode": "read"})
+        self.assertGreaterEqual(q_count["count"], 1)
         self.assertIn("variants", server.call("run_command", {"command": "list_variants"})["untrusted_design_text"])
-        for bad_cmd in ({"command": "set_locked"}, {"command": "add_items"}, {"command": "export_dxf"}):
+        for bad_cmd in ({"command": "set_locked"}, {"command": "add_items"}, {"command": "export_dxf"},
+                        {"command": "butter.query.save-query", "args": {"name": "Blocked", "source": "part"}},
+                        {"command": "butter.query.delete-saved", "args": {"id": "01900000-0000-7000-8000-000000000001"}}):
             with self.assertRaisesRegex(ValueError, "read-only") as denied:
                 server.call("run_command", bad_cmd)
             self.assertEqual(denied.exception.code, "read_only")
+        self.assertEqual(authored_files(self.dir), self.fixture)
         # Dual-mode inspection tools are narrowed to their read-only actions under --read-only.
         for dual_name in ("pour_polygons", "constraints", "signals", "waivers"):
             tool_spec = next(t for t in server.tool_list() if t["name"] == dual_name)
@@ -2880,6 +2893,111 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         ]})
         self.assertEqual(len(pipe["steps"]), 8)
         self.assertTrue(pipe["steps"][-1]["result"]["added"])
+
+    def test_polish_validation_roundtrip_and_edit_components(self):
+        self.start_server("--allow-write")
+        self.initialize()
+        docs = self.tool("list_documents")["documents"]
+        pcb = next(d for d in docs if d["kind"] == "pcb")
+        sch = next(d for d in docs if d["kind"] == "schematic")
+
+        # 1. Property-level validation on core TOOLS.
+        bad_def = self.tool("inspect_library_def", {"id": "r"}, error=True)
+        self.assertIn("id", bad_def)
+        self.assertNotEqual(bad_def, "Unknown tool or invalid arguments.")
+        bad_comp = self.tool("inspect_component", {"id": "c1"}, error=True)
+        self.assertIn("id", bad_comp)
+        bad_unknown = self.request("tools/call", {"name": "no_such_tool", "arguments": {}})["result"]
+        self.assertTrue(bad_unknown["isError"])
+        self.assertEqual(bad_unknown["structuredContent"]["error"]["code"], "unknown_tool")
+
+        # 2. inspect_component with document_id (ID and case-insensitive name).
+        pcb_parts = self.tool("list_components", {"document_id": pcb["id"]})["items"]
+        sch_parts = self.tool("list_components", {"document_id": sch["id"]})["items"]
+        res_by_id = self.tool("inspect_component", {"component_id": pcb_parts[0]["id"], "document_id": pcb["id"]})
+        self.assertEqual(res_by_id["document"], pcb["id"])
+        res_by_name = self.tool("inspect_component", {"component_id": sch_parts[0]["id"], "document_id": sch["name"].lower()})
+        self.assertEqual(res_by_name["document"], sch["id"])
+        self.tool("inspect_component", {"component_id": pcb_parts[0]["id"], "document_id": sch["id"]}, error=True)
+
+        # 3. add_document case-insensitive duplicate guard.
+        dup_msg = self.tool("run_command", {"command": "add_document", "args": {"kind": "schematic", "name": sch["name"].lower()}}, error=True)
+        self.assertIn("already named", dup_msg)
+
+        # 4. add_items round-trip keys + polygon fill -> fillMode normalization.
+        lib_def = self.tool("list_library")["items"][0]["id"]
+        pcb_added = self.tool("run_command", {
+            "command": "add_items",
+            "mode": "write",
+            "args": {
+                "document_id": pcb["id"],
+                "items": [
+                    {"kind": "via", "x": 15, "y": 15, "diameter": 0.6, "drill": 0.3, "maskExpansion": 0.05, "shape": "round", "ipcSides": 8},
+                    {"kind": "pad", "x": 18, "y": 15, "w": 1.2, "h": 0.8, "maskExpansion": 0.05, "pasteExpansion": -0.02},
+                    {"kind": "polygon", "points": [[0, 0], [5, 0], [5, 5], [0, 5]], "layer": "Top", "fill": "hatched"},
+                    {"kind": "part", "def": lib_def, "x": 22, "y": 15, "ref": "R99", "value": "4k7", "link": "L99", "refAt": [0, -2], "valueAt": [0, 2]},
+                ],
+            },
+        })
+        added_ids = pcb_added["untrusted_design_text"]["added"]
+        poly = self.tool("inspect_item", {"document_id": pcb["id"], "item_id": added_ids[2]})["item"]
+        self.assertEqual(poly["fillMode"], "hatched")
+        self.assertNotIn("fill", poly)
+        part_item = self.tool("inspect_item", {"document_id": pcb["id"], "item_id": added_ids[3]})["item"]
+        self.assertEqual(part_item["link"], "L99")
+        self.assertEqual(part_item["refAt"], [0, -2])
+
+        sch_added = self.tool("run_command", {
+            "command": "add_items",
+            "mode": "write",
+            "args": {
+                "document_id": sch["id"],
+                "items": [{"kind": "netlabel", "x": 10, "y": 10, "text": "TEST_SIG", "size": 2.0, "justify": "left"}],
+            },
+        })
+        nl = self.tool("inspect_item", {"document_id": sch["id"], "item_id": sch_added["untrusted_design_text"]["added"][0]})["item"]
+        self.assertEqual(nl["size"], 2.0)
+
+        # 5. edit_components: plan, locked refusal, include_locked, proposal, write, pipeline.
+        self.tool("run_command", {"command": "set_locked", "mode": "write", "args": {"document_id": pcb["id"], "ids": [added_ids[3]], "locked": True}})
+        locked_err = self.tool("run_command", {
+            "command": "edit_components",
+            "args": {"document_id": pcb["id"], "changes": [{"component_id": added_ids[3], "value": "10k"}]},
+        }, error=True)
+        self.assertIn("locked", locked_err.lower())
+
+        planned = self.tool("run_command", {
+            "command": "edit_components",
+            "mode": "plan",
+            "args": {"document_id": pcb["id"], "include_locked": True, "changes": [{"designator": "R99", "value": "10k", "dnp": True}]},
+        })
+        self.assertEqual(planned["mode"], "plan")
+        self.assertEqual(planned["count"], 1)
+        self.assertEqual(self.tool("inspect_item", {"document_id": pcb["id"], "item_id": added_ids[3]})["item"]["value"], "4k7")
+
+        prop = self.tool("run_command", {
+            "command": "edit_components",
+            "mode": "proposal",
+            "args": {"document_id": pcb["id"], "include_locked": True, "changes": [{"component_id": added_ids[3], "value": "10k", "parameters": {"MPN": "RC0603"}}]},
+        })
+        self.assertTrue(Path(prop["proposal_file"]).is_file())
+
+        written = self.tool("run_command", {
+            "command": "edit_components",
+            "mode": "write",
+            "args": {"document_id": pcb["id"], "include_locked": True, "changes": [{"designator": "R99", "value": "22k", "dnp": True, "parameters": {"Tolerance": "1%"}}]},
+        })
+        self.assertEqual(written["count"], 1)
+        updated_part = self.tool("inspect_item", {"document_id": pcb["id"], "item_id": added_ids[3]})["item"]
+        self.assertEqual(updated_part["value"], "22k")
+        self.assertTrue(updated_part["dnp"])
+        self.assertEqual(updated_part["parameters"]["Tolerance"], "1%")
+
+        pipe_edit = self.tool("pipeline", {
+            "mode": "write",
+            "steps": [{"tool": "run_command", "args": {"command": "edit_components", "args": {"document_id": pcb["id"], "include_locked": True, "changes": [{"component_id": added_ids[3], "value": "33k"}]}}}],
+        })
+        self.assertEqual(pipe_edit["steps"][0]["result"]["untrusted_design_text"]["updated"][0]["value"], "33k")
 
 
 if __name__ == "__main__":

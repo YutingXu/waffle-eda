@@ -186,7 +186,7 @@ globalThis.AtriumNoteFields = (() => {
   }
   function parse(expression) {
     const text=String(expression ?? "").trim().replace(/^\{([\s\S]*)\}$/,"$1").trim();
-    const quoted=/^net\s+(["'])((?:\\.|(?!\1)[\s\S])*)\1\s*\.\s*([^\.]+)$/i.exec(text);
+    const quoted=/^net\s+(["'])((?:\\[\s\S]|(?!\1)[^\\])*)\1\s*\.\s*([^.]+)$/i.exec(text);
     if(quoted) {
       const delimiter=quoted[1],n=quoted[2].replace(/\\(.)/gs,(all,c)=>c===delimiter || c==="\\"?c:all);
       return {text,head:"net "+n,signal:n,sheet:"",field:lower(quoted[3])};
@@ -316,7 +316,7 @@ globalThis.AtriumNoteFields = (() => {
           const pins=globalThis.Atrium?.pins?.(item,defs?.get?.(item.def),doc.kind) || [];
           const pin=pins.find(p=>String(p.number)===pinRef) || pins.find(p=>lower(p.name)===lower(pinRef));
           if (pin) {
-            const r=Math.max(pin.w||0,pin.h||0,1.2)*1.5;
+            const r=Math.max(Number(pin.w)||0,Number(pin.h)||0,1.2)*1.5;
             pulseBox=[pin.at[0]-r,pin.at[1]-r,pin.at[0]+r,pin.at[1]+r];
           }
         }

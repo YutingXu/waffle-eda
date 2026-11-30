@@ -241,7 +241,7 @@ globalThis.AtriumPCBEdit = (() => {
     switch (i?.kind) {
       case "track": return "tracks"; case "via": return "vias"; case "pad": return "pads"; case "part": return "parts";
       case "polygon": return "polygons"; case "label": return "text";
-      case "graphic": return i.fill && copperName(i.layer) ? (i.fillRect ? "fills" : "regions") : "other";
+      case "graphic": return i.fill ? (i.fillRect ? "fills" : "regions") : "other";
       default: return "other";
     }
   }
@@ -561,7 +561,8 @@ globalThis.AtriumPCBEdit = (() => {
         }
       }
     }
-    const violations = () => globalThis.AtriumDRCView?.violations(ctx.doc().id) || [];
+    // The last published findings: Online DRC's, or with it off the last Manual DRC's.
+    const violations = () => globalThis.AtriumDRCView?.published?.(ctx.doc().id) || [];
 
     // ---------- snapping (editor snapAt hook)
     function snap(p, o = {}) {

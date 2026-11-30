@@ -274,9 +274,9 @@ globalThis.AtriumSavedViews = (() => {
       const live = host?.project(), project = live?.id === inputs.project.id ? live : inputs.project;
       const enabled = context.services.enabled?.("query") ?? G.AtriumButter.state("query").enabled;
       if (!enabled) {
-        if (scope.savedQueryId) return {status:"disabled", diagnostic:{message:"Enable Design Queries to use this named filter."}};
+        if (scope.savedQueryId) return {status:"disabled", diagnostic:{message:"This named filter uses design queries, which are turned off in this profile's settings."}};
         if (!G.AtriumDesignQueryRecord.valid(scope, {allowUnknown:true})) return {status:"unavailable", diagnostic:{message:"This saved filter needs a newer reader."}};
-        if (scope.bindings?.length) return {status:"disabled", diagnostic:{message:"Enable Design Queries to apply this filter's bound references."}};
+        if (scope.bindings?.length) return {status:"disabled", diagnostic:{message:"This filter's bound references use design queries, which are turned off in this profile's settings."}};
         const classic = Q => {
           const doc = project.documents.find(d => d.id === inputs.documentId);
           try {

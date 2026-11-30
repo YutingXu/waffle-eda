@@ -2,20 +2,32 @@
 // Manual and online checks share the ordered board mirror and the same rule engines.
 globalThis.AtriumDRCWorker = (() => {
   const onlineMode = {checkMode:"online"}, boards = new WeakMap();
-  function check(project, doc, defs, request, changes) {
+  // Each finding object keeps its number while the engine keeps it, so the editor can keep its own copy.
+  const numbers = new WeakMap();
+  let numbered = 0;
+  const serials = list => list && Float64Array.from(list, v => numbers.get(v) ?? (numbers.set(v, ++numbered), numbered));
+  const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+  // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
+  // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
+  async function check(project, doc, defs, request, changes, stopped = () => false) {
     const {operation, checkMode, preferences, version} = request;
     globalThis.AtriumPref = {get:(key, fallback) => preferences[key] ?? fallback};
+    // Project fields and other documents can be replaced between checks.
+    AtriumSignals.attach(project);
     let state = boards.get(doc);
-    if (!state) {
-      AtriumSignals.attach(project);
-      boards.set(doc, state = {engine:AtriumDRCOnline.create({budget:request.budget}), extras:AtriumDRCFixes.extras()});
-    }
+    if (!state) boards.set(doc, state = {engine:AtriumDRCOnline.create({budget:request.budget}), extras:AtriumDRCFixes.extras()});
     const {engine, extras} = state, options = {project,checkMode,ordered:true};
     const online = type => AtriumRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
     if (operation === "certificates") {
-      for (const _ of engine.buildStore()) { /* build on the worker */ }
+      let slice = performance.now();
+      for (const _ of engine.buildStore()) {
+        if (performance.now() - slice < 50) continue;
+        await pause();
+        if (stopped()) return {};
+        slice = performance.now();
+      }
       return {};
     }
     if (operation === "extra") return {findings:AtriumDRCFixes.checks(doc,defs,[request.extra])};
@@ -34,7 +46,7 @@ globalThis.AtriumDRCWorker = (() => {
         copper = step.value;
       }
       return {...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
-        seeded:engine.seeded(),wantsStore:engine.wantsStore()};
+        serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()};
     }
     options.compiled = AtriumRules.compiled(doc,{rules,defs,project});
     let pours;
@@ -45,7 +57,7 @@ globalThis.AtriumDRCWorker = (() => {
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
       {...options,seedOnline:request.seedOnline},undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(AtriumDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
-    return {result,pours,list,seeded:engine.seeded(),wantsStore:engine.wantsStore()};
+    return {result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()};
   }
-  return {check};
+  return {check, forget:doc => boards.delete(doc)};
 })();

@@ -358,6 +358,7 @@ async function fadeHold() {
   globalThis.AtriumCanvasFast={lastBoardMs:()=>2};
   last=patchRegion();H.edit(()=>{v.x+=.3;});await arrival(last);
   assert.equal(fades.length,1,"a fast board cross-fades");
+  assert.equal(fades[0].fromInput,true,"the first frame can show the time elapsed since the patch arrived");
   assert.equal(patched(H.doc()),true,"the fading patch is drawn");
   await settleFrames();
   console.log("pour-fade-hold: slow boards hold new patches one frame, earlier patches stay, fast boards fade");
@@ -546,6 +547,34 @@ async function pooled() {
       assert.deepEqual(core.solve(core.pack(input).task).islands,core.solve(input).islands,"packing preserves " + poly.net);
     }
   }
+  // The first Repour Selected on a saved import verifies sibling artwork and publishes
+  // exactly the signatures of the synchronous edit, even when the source stamp is stale.
+  for (const verified of [true, false]) {
+    const project = A.project("Imported polygons"), doc = project.documents.find(d => d.kind === "pcb");
+    const defs = new Map(), selected = PP.make(rect(1,1,9,9), {net:"GND",layer:"Top"}),
+      sibling = PP.make(rect(11,1,19,9), {net:"VCC",layer:"Bottom"});
+    doc.outline = rect(0,0,20,10);
+    doc.items = [selected, sibling, via("v1", 5, 5, "SIG"), via("v2", 15, 5, "VCC")];
+    const pours = PP.repourAll(doc, defs, {project, reuse:false}).regions;
+    assert.ok(pours.some(r => r.polygon === sibling.id));
+    doc.pcbDrawing = {annotations:{}, sourceFill:true, pours:pours.map(r => ({...r, links:[]}))};
+    AtriumPCBPours.storeSignature(doc, defs, project);
+    if (!verified) doc.items[2].x += .5;
+    const ref = JSON.parse(JSON.stringify(project)), other = ref.documents.find(d => d.kind === "pcb");
+    PP.apply(other, defs, {project:ref, only:[selected.id], reuse:false});
+    const host = editor(project, defs, {emitChanges:false}), actions = new Map();
+    host.registerAction = (name, run) => actions.set(name, run);
+    host.setDrag(null, [selected.id]);
+    PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(host);
+    const jobs = pool.jobs;
+    await actions.get("repour-selected")();
+    assert.ok(pool.jobs > jobs);
+    assert.equal(host.history, 1);
+    assert.deepEqual(doc.pcbDrawing, other.pcbDrawing);
+    assert.equal(doc.sourcePourSignature, other.sourcePourSignature);
+    assert.deepEqual(selected.copperBasis, other.items[0].copperBasis);
+    assert.equal(Object.hasOwn(doc.pcbDrawing.pourSignatures, sibling.id), verified);
+  }
   const {p, defs} = board(), H = editor(p, defs, {emitChanges:false});
   PP.live.reset(); PP.live.setMode("manual"); PP.speculation?.setMode?.("off"); PP.live.attach(H);
   let said = [];
@@ -664,8 +693,11 @@ async function taskLifetime() {
   PP.noteView([16, 1, 37, 24], 14, doc);
   const control = {}, inputs = new Map(), dispatched = [], done = [], progress = [];
   let current, ownerReply, parked = false, cancelled = 0;
+  const transfers = structuredClone(new Int32Array(1)) instanceof Int32Array;
   const pool = {size:1, run(task, transfer) {
-    const input = structuredClone(task, {transfer});
+    // The standalone JSC shell has a JSON clone shim. Copy the packed
+    // buffers there so the simulated worker receives the same integer task.
+    const input = transfers ? structuredClone(task, {transfer}) : {...task, head:task.head.slice(), data:task.data.slice()};
     let reject;
     const reply = new Promise((resolve, no) => {
       reject = no;

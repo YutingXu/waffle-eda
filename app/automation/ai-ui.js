@@ -309,7 +309,7 @@ globalThis.AtriumAskUI = (() => {
     out.push(K.section("This project", {note:"Applies to this project on this computer. A request shares only the active document, up to " +
       MAX_SELECTION + " selected objects and the tools allowed here. Nothing is sent until you choose Ask."},
       allow, K.section("Read tools", {quiet:true, level:4}, toolGroup,
-        ...(queryOff ? [K.el("p", "ui-section-note", "Design queries need Query in Preferences › Experimental features.")] : [])), propose,
+        ...(queryOff ? [K.el("p", "ui-section-note", "Design queries are turned off in this profile's settings.")] : [])), propose,
       ...(canPropose ? [] : [K.el("p", "ui-section-note", "Suggested edits need a provider with the propose edits permission.")])));
     return out;
   }

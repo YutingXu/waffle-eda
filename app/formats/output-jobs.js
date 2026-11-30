@@ -371,6 +371,20 @@ globalThis.AtriumOutputJobs = (() => {
     }).fm;
   }
   const after = (r, fn) => r && typeof r.then === "function" ? {pending:r.then(fn)} : fn(r);
+  // The Output Jobs DRC report, once the rule modules are loaded.
+  function drcReport(R, ctx, opt) {
+    const doc = ctx.board, prepared = R.reportInput(doc, {project: ctx.project, limit: opt.limit ?? 2000, cache: ctx});
+    const {result, waived, warnings} = prepared, W = globalThis.AtriumDRCWaivers;
+    const name = safe(doc.name) + " DRC." + (opt.format === "json" ? "json" : "html");
+    let data;
+    if (opt.format !== "json" && globalThis.AtriumDRC?.report) {
+      data = AtriumDRC.report(result, {board: doc.name, project: ctx.project.name, rules: R.effective?.(doc, ctx.project) || null, date: ctx.date});
+      if (waived.length && W.reportSection) data = data.replace("</body></html>", W.reportSection(waived) + "</body></html>");
+    } else data = JSON.stringify({board: doc.name, total: result.total, rules: result.rules, notes: result.notes, violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
+      waived: waived.map(({violation: v, waiver: w}) => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null, waiver_id: w.id, note: w.note || ""}))}, null, 2) + "\n";
+    return threshold({files: [{name, data}], warnings, summary: result.total + " violation" + (result.total === 1 ? "" : "s") + (waived.length ? " (" + waived.length + " waived)" : "") + ", " + result.rules.length + " rules"},
+      result.total, opt.failOver, ["rule violation", "rule violations"]);
+  }
   const jobFiles = r => r.files.map(f => ({name:f.name, data:f.text ?? f.bytes}));
   function fabFiles(ctx, opt, kinds, extra, finish) {
     const options = fabOptions(ctx, opt, extra);
@@ -568,17 +582,8 @@ globalThis.AtriumOutputJobs = (() => {
     },
     drc(ctx, opt) {
       const R = need("AtriumRules", "Design rules (rules.js)"), doc = ctx.board;
-      const prepared = R.reportInput(doc, {project: ctx.project, limit: opt.limit ?? 2000, cache: ctx});
-      const {result, waived, warnings} = prepared, W = globalThis.AtriumDRCWaivers;
-      const name = safe(doc.name) + " DRC." + (opt.format === "json" ? "json" : "html");
-      let data;
-      if (opt.format !== "json" && globalThis.AtriumDRC?.report) {
-        data = AtriumDRC.report(result, {board: doc.name, project: ctx.project.name, rules: R.effective?.(doc, ctx.project) || null, date: ctx.date});
-        if (waived.length && W.reportSection) data = data.replace("</body></html>", W.reportSection(waived) + "</body></html>");
-      } else data = JSON.stringify({board: doc.name, total: result.total, rules: result.rules, notes: result.notes, violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
-        waived: waived.map(({violation: v, waiver: w}) => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null, waiver_id: w.id, note: w.note || ""}))}, null, 2) + "\n";
-      return threshold({files: [{name, data}], warnings, summary: result.total + " violation" + (result.total === 1 ? "" : "s") + (waived.length ? " (" + waived.length + " waived)" : "") + ", " + result.rules.length + " rules"},
-        result.total, opt.failOver, ["rule violation", "rule violations"]);
+      // In the editor, load the optional modules the board's rules are checked with first.
+      return after(globalThis.AtriumDRC?.prepare?.(R.stored(doc, ctx.project) || R.defaults()), () => drcReport(R, ctx, opt));
     },
     erc(ctx, opt) {
       const ERC = need("AtriumERC", "The electrical rules check (erc.js)");

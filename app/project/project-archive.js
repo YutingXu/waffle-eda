@@ -100,7 +100,7 @@ globalThis.AtriumProjectArchive = (() => {
   // The same typed graph and canonical version service is used by folder Open and History.
   // Keep physical member bytes for the archive; the codec separately canonicalizes logical
   // text, checks package/asset identities and follows immutable released snapshots.
-  async function verifyClosure({manifestPath,read,readBatch,original,signal}) {
+  async function verifyClosure({manifestPath,read,readBatch,original,signal,onManifest,onNative,loadModels}) {
     const verifier=G.AtriumFormat2Closure || await G.AtriumLazy.need("AtriumFormat2Closure");
     const files=new Map(),indexes=new Map();let total=0;
     function remember(path,value) {
@@ -111,6 +111,7 @@ globalThis.AtriumProjectArchive = (() => {
       files.set(path,data);return data;
     }
     const manifest=G.AtriumFormat2Model.parse(await remember(manifestPath,await read(manifestPath,{signal})),{kind:"project"});
+    onManifest?.(manifest);
     const checked=await verifier.verify(manifest,async(path,ref)=>{
       signal?.throwIfAborted();
       if(ref.kind==="source" && original){
@@ -118,12 +119,12 @@ globalThis.AtriumProjectArchive = (() => {
         check(row,"Missing authorised retained input: "+path);return remember(path,await original(binding,row));
       }
       return remember(path,await read(path,{signal}));
-    },{signal,accelerateDigests:true,onBinding:binding=>indexes.set(binding.ref.path,binding),
+    },{signal,accelerateDigests:true,onNative,loadModels,onBinding:binding=>indexes.set(binding.ref.path,binding),
       readBatch:readBatch && (async paths=>{
         const values=await readBatch(paths,{signal});
         return paths.map((path,index)=>remember(path,values[index]));
       }),
-      verifyModel:G.AtriumFormat2Models ? undefined : async(gzip,{byteLength})=>{
+      verifyModel:G.AtriumFormat2Models || loadModels ? undefined : async(gzip,{byteLength})=>{
       check(Number.isSafeInteger(byteLength) && byteLength>=0 && byteLength<=bounds.entryBytes,"Invalid uncompressed model length.");
       const reader=new Blob([gzip]).stream().pipeThrough(new DecompressionStream("gzip")).getReader(),result=new Uint8Array(byteLength);
       let pos=0;try{for(;;){signal?.throwIfAborted();const v=await reader.read();if(v.done)break;
