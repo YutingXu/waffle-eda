@@ -60,7 +60,8 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
     (property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
     (symbol "Device_1_1"
       (pin unspecified line (at -2.54 0 0) (length 2.54) (name "IO") (number "1"))
-      (pin power_in line (at 0 2.54 270) (length 2.54) (name "VCC") (number "2"))))`;
+      (pin power_in line (at 0 2.54 270) (length 2.54) (name "VCC") (number "2"))
+      (pin future_type line (at 2.54 0 180) (length 2.54) (name "X") (number "3"))))`;
   const library=AtriumLibraryImportKiCad.readSymbols(`(kicad_symbol_lib (version 20231120) ${symbol})`,{file:"device.kicad_sym"});
   const [sheet]=I.readSet([file("typed.kicad_sch",`(kicad_sch (version 20231120)
     (lib_symbols ${symbol})
@@ -70,6 +71,7 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
     const types=new Map(definition.symbol.pins.map(pin=>[pin.number,pin.electrical]));
     assert.equal(types.get("1"),4,"unspecified pins are passive");
     assert.equal(types.get("2"),7,"power pins keep their electrical type");
+    assert.equal(types.get("3"),4,"unknown pin types are passive, not power");
   }
 }
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
