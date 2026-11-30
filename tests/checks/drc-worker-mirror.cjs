@@ -77,6 +77,8 @@ async function client() {
   };
   const project = {documents:[], library:[]}, doc = {id:"board", kind:"pcb", items:[{id:"a", kind:"track"}]};
   project.documents.push(doc);
+  const has = ms => [...timers.values()].some(t => t.ms === ms);
+  const started = w => w.onmessage({data:{type:"started", id:w.posted.filter(m => m.type === "drc").at(-1).id}});
   const reply = (w, result = {}) => {
     const id = w.posted.filter(m => m.type === "drc").at(-1).id;
     w.onmessage({data:{type:"result", id, result}});
@@ -88,9 +90,13 @@ async function client() {
     // A reply arms the idle timer; an owner that keeps the worker survives it.
     let p = check("online");
     await flush();
-    assert.ok([...timers.values()].some(t => t.ms === 90000), "an online check has a hung-worker timeout");
+    // Its hung-worker limit starts when the worker starts it, after any Manual DRC ahead of it.
+    assert.ok(has(90000 + 180000) && !has(90000), "a queued online check may wait behind a Manual DRC");
+    started(workers[0]);
+    assert.ok(has(90000) && !has(90000 + 180000), "a started online check has its own limit");
     reply(workers[0]); await p;
     assert.ok(fire(30000)); assert.equal(workers[0].terminated, 0, "a kept worker is not retired when idle");
+    assert.ok(has(30000), "a kept worker is asked again after another idle period");
     // A newer check cancels the active one; the worker is not terminated.
     p = assert.rejects(check("online"), e => e.cancelled === true); await flush();
     const q = check("online"); await flush();
@@ -99,12 +105,14 @@ async function client() {
     reply(workers[0]); await q;
     // cancel() posts a cancel and keeps the worker.
     p = assert.rejects(check("batch"), e => e.cancelled === true); await flush();
-    assert.ok([...timers.values()].some(t => t.ms === 180000), "a manual check has a longer timeout");
+    started(workers[0]);
+    assert.ok(has(180000), "a manual check has a longer timeout");
     c.cancel();
     await p;
     assert.equal(workers.length, 1); assert.equal(workers[0].terminated, 0);
     // A hung worker is terminated by its timeout.
     p = assert.rejects(check("online"), e => e.hung === true && /stopped responding/.test(e.message)); await flush();
+    started(workers[0]);
     assert.ok(fire(90000));
     await p;
     assert.equal(workers[0].terminated, 1);

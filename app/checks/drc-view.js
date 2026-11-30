@@ -830,7 +830,13 @@ globalThis.AtriumDRCView = (() => {
       if (job && (job.key !== stamp(d) || job.operation === "online" && !visible.has(d))) stopJob(d, state);
     }
     // A board that left the view keeps its mirror only until its idle timer runs out.
-    for (const [d, session] of sessions) if (!visible.has(d)) session.worker?.idle();
+    // A board that left the view keeps its mirror only until its idle timer runs out; a board that
+    // left the project closes it.
+    const documents = new Set(host.project().documents);
+    for (const [d, session] of sessions) {
+      if (!documents.has(d)) {sessions.delete(d); session.worker?.close();}
+      else if (!visible.has(d)) session.worker?.idle();
+    }
     const superseded = !!manual && !manual.stays(), stale = !!last && !batchCurrent(last.doc);
     if (superseded) {manual.cancel?.(); manual = null; if (enabled) schedule();}
     for (const d of boards.values()) settle(d);

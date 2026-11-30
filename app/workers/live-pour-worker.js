@@ -219,6 +219,7 @@
             if (at != null) items.set(id,doc.items[at]);
           }
           running = m.id;
+          G.postMessage({type:"started", id:m.id});
           const result = await G.AtriumDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items},() => cancelled.has(m.id));
           running = 0;
           // Online and batch checks advance the engine to this revision.

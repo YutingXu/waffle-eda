@@ -25,9 +25,12 @@ globalThis.AtriumLivePourClient = (() => {
         const span = globalThis.AtriumDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
         const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
         active = request;
-        const drc = data.type === "drc";
-        request.timer = setTimeout(() => close(Object.assign(Error(drc ? "The design rule worker stopped responding." : "The live pour worker stopped responding."), {hung:true})),
-          drc ? DRC_TIMEOUT_MS[data.operation] ?? DRC_TIMEOUT_MS.batch : TIMEOUT_MS);
+        const drc = data.type === "drc", limit = drc ? DRC_TIMEOUT_MS[data.operation] ?? DRC_TIMEOUT_MS.batch : TIMEOUT_MS;
+        const hung = () => close(Object.assign(Error(drc ? "The design rule worker stopped responding." : "The live pour worker stopped responding."), {hung:true}));
+        // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit
+        // starts when the worker reports that it started this request.
+        request.timer = setTimeout(hung, drc ? limit + DRC_TIMEOUT_MS.batch : limit);
+        request.started = () => {clearTimeout(request.timer); request.timer = setTimeout(hung, limit);};
         drive(request.id).then(() => {
           if (active !== request || !still()) throw moved();
           request.span?.start();
@@ -52,7 +55,8 @@ globalThis.AtriumLivePourClient = (() => {
     // An owner that still needs the mirror keeps it warm; otherwise it is retired after IDLE_MS.
     function idle() {
       if (!worker || active || retire) return;
-      retire = setTimeout(() => {retire = 0; if (!active && !keep?.()) close();}, IDLE_MS);
+      // A kept worker is asked again later: its owner may stop needing it without telling the client.
+      retire = setTimeout(() => {retire = 0; if (!active) {if (keep?.()) idle(); else close();}}, IDLE_MS);
     }
     function close(error = moved()) {
       clearTimeout(retire); retire = 0;
@@ -90,7 +94,8 @@ globalThis.AtriumLivePourClient = (() => {
         const weigh = value => typeof value === "string" ? value.length : ArrayBuffer.isView(value) ? value.byteLength :
           Array.isArray(value) ? value.reduce((n, x) => n + (typeof x === "number" ? 8 : weigh(x)), 8) :
           value && typeof value === "object" ? Object.values(value).reduce((n, x) => n + weigh(x), 8) : 8;
-        if (data.type === "regions") {
+        if (data.type === "started") request.started?.();
+        else if (data.type === "regions") {
           // Rows: a kept region's index, a region held as runs ({fields, runs: keys}), or a region.
           request.rows.push(...data.rows);
           // A run larger than a message comes in parts (more: true until the last): its arcs and bytes are joined.
