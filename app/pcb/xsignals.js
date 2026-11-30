@@ -495,20 +495,22 @@ globalThis.AtriumXSignals = (() => {
     const parts = [...partsByRef(board).values()].sort((a, b) => natural(a.ref, b.ref));
     const ics = parts.filter(p => Object.keys(p.pinNets || {}).length >= 8);
     const pool = ics.length ? ics : parts;
-    const d = el("dialog", null, "ui-dialog xs-dialog"); d.setAttribute("aria-label", "xSignals Wizard");
+    const d = el("dialog", null, "ui-dialog ui-split-dialog xs-dialog"); d.setAttribute("aria-label", "xSignals Wizard");
     dlg = d;
 
-    const head = el("header", null, "xs-head");
-    const closeX = el("button", "×", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", "Close xSignals Wizard"); closeX.onclick = () => d.close();
-    head.append(el("h2", "xSignals Wizard", "ui-dialog-title"), closeX);
+    const head = el("header", null, "ui-split-head");
+    const headMain = el("div", null, "ui-split-head-main");
+    headMain.append(el("h2", "xSignals Wizard", "ui-dialog-title"));
+    const closeX = el("button", "", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", "Close xSignals Wizard"); closeX.onclick = () => d.close();
+    head.append(headMain, closeX);
 
-    const body = el("div", null, "xs-body");
-    const side = el("div", null, "xs-side");
+    const body = el("div", null, "ui-split-workspace");
+    const side = el("div", null, "ui-workspace-controls xs-side");
 
     // Section 1: Topology
-    const secTopo = el("div", null, "xs-sec");
+    const secTopo = el("div", null, "ui-workspace-sec");
     const tolBadge = el("span", "", "ui-badge");
-    const topoHd = el("div", null, "xs-sec-hd"); topoHd.append(el("span", "Topology"), tolBadge);
+    const topoHd = el("div", null, "ui-workspace-sec-hd"); topoHd.append(el("span", "Topology"), tolBadge);
     const preset = el("select", null, "ui-field"); preset.setAttribute("aria-label", "Interface");
     for (const [k, v] of Object.entries(PRESETS)) preset.add(new Option(v.label, k));
     preset.value = "ddr4";
@@ -517,8 +519,8 @@ globalThis.AtriumXSignals = (() => {
     secTopo.append(topoHd, presetRow, topoBox);
 
     // Section 2: Endpoints
-    const secEnd = el("div", null, "xs-sec");
-    const endHd = el("div", null, "xs-sec-hd"); endHd.append(el("span", "Endpoints"));
+    const secEnd = el("div", null, "ui-workspace-sec");
+    const endHd = el("div", null, "ui-workspace-sec-hd"); endHd.append(el("span", "Endpoints"));
     const from = el("select", null, "ui-field"); from.setAttribute("aria-label", "Source");
     for (const p of pool) from.add(new Option(p.ref + (p.value ? " · " + p.value : ""), p.ref));
     from.value = (ics.slice().sort((a, b) => Object.keys(b.pinNets || {}).length - Object.keys(a.pinNets || {}).length)[0] || parts[0])?.ref || "";
@@ -552,8 +554,8 @@ globalThis.AtriumXSignals = (() => {
     secEnd.append(endHd, fromRow, loadsHd, loadsList);
 
     // Section 3: Rules
-    const secRules = el("div", null, "xs-sec");
-    const rulesHd = el("div", null, "xs-sec-hd"); rulesHd.append(el("span", "Rules"));
+    const secRules = el("div", null, "ui-workspace-sec");
+    const rulesHd = el("div", null, "ui-workspace-sec-hd"); rulesHd.append(el("span", "Rules"));
     const prefix = el("input", null, "ui-field"); prefix.type = "text"; prefix.placeholder = "DDR4_"; prefix.setAttribute("aria-label", "Class prefix");
     const prefixRow = el("label", null, "ui-prop-row"); prefixRow.append(el("span", "Class prefix"), prefix);
     const rulesBox = el("input", null, "ui-switch"); rulesBox.type = "checkbox"; rulesBox.setAttribute("role", "switch"); rulesBox.checked = true;
@@ -562,8 +564,8 @@ globalThis.AtriumXSignals = (() => {
     side.append(secTopo, secEnd, secRules);
 
     // Right pane: Discovered paths
-    const main = el("div", null, "xs-main");
-    const mainHd = el("div", null, "xs-main-hd");
+    const main = el("div", null, "ui-manager-main");
+    const mainHd = el("div", null, "ui-manager-bar");
     const mainTitle = el("div", null, "xs-main-title");
     const xsBadge = el("span", "0 xSignals", "ui-badge");
     const clsBadge = el("span", "0 classes", "ui-badge");
@@ -571,13 +573,13 @@ globalThis.AtriumXSignals = (() => {
     const statusSr = el("span", "", "xs-status-sr"); statusSr.setAttribute("role", "status");
     mainHd.append(mainTitle, statusSr);
 
-    const out = el("div", null, "xs-preview");
+    const out = el("div", null, "ui-manager-table-wrap xs-preview");
     const rulesSummary = el("div", null, "xs-rules-box"); rulesSummary.hidden = true;
     main.append(mainHd, out, rulesSummary);
     body.append(side, main);
 
     let current = null;
-    const foot = el("footer", null, "xs-foot");
+    const foot = el("footer", null, "ui-split-foot");
     const create = button("Create xSignals", () => {
       if (!current?.xSignals.length) return;
       let res = null;
@@ -626,6 +628,7 @@ globalThis.AtriumXSignals = (() => {
           out.append(emp);
         } else {
           const table = el("table", null, "ui-table xs-table"), thead = el("thead"), tr = el("tr");
+          table.dataset.flush = "";
           for (const h of ["Class", "xSignal", "From", "To", "Through"]) tr.append(el("th", h));
           thead.append(tr); table.append(thead);
           const tbody = el("tbody");
@@ -656,9 +659,11 @@ globalThis.AtriumXSignals = (() => {
       }
     }
     preset.onchange = preview; from.onchange = () => { fillTo(); preview(); }; prefix.oninput = preview; rulesBox.onchange = preview;
-    const footRight = el("div", null, "xs-foot-right");
+    const footStart = el("div", null, "ui-split-foot-start");
+    footStart.append(importBtn);
+    const footRight = el("div", null, "ui-split-foot-end");
     footRight.append(button("Cancel", () => d.close()), create);
-    foot.append(importBtn, footRight);
+    foot.append(footStart, footRight);
     d.append(head, body, foot);
     d.addEventListener("close", () => { dlg = null; d.remove(); }, {once: true});
     document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false, actions: footRight, order: "provided"}); d.showModal?.();
