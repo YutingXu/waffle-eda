@@ -163,7 +163,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       const write = [...d?.querySelectorAll("button") || []].find(b => b.textContent === "Export");
       return line && !/^(Reading original|Checking native records)…$/.test(line) || write && !write.disabled;
     }, null, {timeout: 60000});
-    return {status: await dialog.getByRole("status").innerText(), text: await dialog.innerText(),
+    return {status: await dialog.getByRole("status").isVisible() ? await dialog.getByRole("status").innerText() : "", text: await dialog.innerText(),
       content: await dialog.textContent(), enabled: await dialog.getByRole("button", {name: "Export", exact: true}).isEnabled()};
   }
 
