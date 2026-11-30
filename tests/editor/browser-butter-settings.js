@@ -94,7 +94,8 @@ module.exports = async function settingsOptIn(page, requested, root, menuAction)
   assert.ok(enabledAssets.includes(handler("query")));
   await openSettings();
   const exported = await exportBundle();
-  assert.ok(flags.every(flag=>exported.prefs[flag]===true));
+  // A graduated feature is on by default, so the export stores its flag only once it is turned off.
+  assert.ok(flags.every(flag=>graduated.includes(flag.slice(7)) ? exported.prefs[flag]!==false : exported.prefs[flag]===true));
   await importFlags(exported,false);
   assert.deepEqual(await commandIds(),[]);
   assert.equal(await page.evaluate(args=>AtriumButter.run("butter.query.search",args).catch(error=>error.code),proof.args),"butter_disabled");
