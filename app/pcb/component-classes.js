@@ -662,7 +662,7 @@ globalThis.AtriumComponentClasses = (() => {
     d.addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); d.close(); } });
     d.addEventListener("close", () => { d.remove(); host.redraw?.(); }, {once: true});
     document.body.append(d);
-    globalThis.AtriumShell?.adoptDialog?.(d, {title, body, actions: footEnd, order: "provided", defaultAction: false});
+    globalThis.AtriumShell?.adoptDialog?.(d, {title, body, actions: footEnd, modeless: true, order: "provided", defaultAction: false});
     d.show();
     paint();
     return d;

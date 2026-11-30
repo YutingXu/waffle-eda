@@ -100,7 +100,7 @@ globalThis.AtriumPDNView = (() => {
     d.addEventListener("close", () => { job?.cancel(); job = null; save(); if (dlg === d) { dlg = null; ui = null; } d.remove(); H.invalidate(); });
     ui = {d, strip, headBadge, headMeta, status, setupBox, resultBox, run, msgs, readout: null, canvas: null};
     paintSetup(); paintResults();
-    globalThis.AtriumShell.adoptDialog(d, {title, body, actions, order: "provided", defaultAction: false});
+    globalThis.AtriumShell.adoptDialog(d, {title, body, actions, modeless: true, order: "provided", defaultAction: false});
     document.body.append(d); d.show();
     globalThis.requestAnimationFrame?.(() => paintMap());
     if (results.get(netSetup()?.id)) say("Showing last result for " + netSetup().net + ".");

@@ -6,7 +6,6 @@
   --ui-dock-width:440px;
   z-index:var(--z-popover);
 }
-.pdn-dialog.ui-dialog:not([data-docked=true]) {position:fixed;inset:0;margin:auto;box-shadow:var(--elev-3)}
 .pdn-strip {
   display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex-wrap:wrap;flex:none;
   padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);background:var(--soft);

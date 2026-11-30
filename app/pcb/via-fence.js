@@ -1493,7 +1493,7 @@ globalThis.AtriumViaFence = (() => {
     });
     d.addEventListener("close", () => { clearTimeout(timer); ctx.preview?.(null); d.remove(); });
     build(); paintList();
-    document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {title, body, actions:footEnd, order:"provided", defaultAction:false}); d.show();
+    document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {title, body, actions:footEnd, modeless:true, order:"provided", defaultAction:false}); d.show();
     run();
     return d;
   }
