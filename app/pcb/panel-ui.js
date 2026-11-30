@@ -383,22 +383,20 @@ globalThis.AtriumPanelUI = (() => {
       host.info("Panel " + created.name + " created from the “Mouse-bite tabs, 5 mm rails” preset. Its boards stay linked: board edits show here.");
     }
     dialog?.close();
-    const d = el("dialog", null, "work-dialog panel-dialog");
+    const d = el("dialog", null, "work-dialog ui-dialog ui-split-dialog panel-dialog");
     d.setAttribute("aria-label", "Panelize");
     dialog = d;
     const pid = doc.id, cur = () => docById(pid) || host.doc(), P = () => PN().normalize(cur().panel);
     const set = (fn, message) => { if (cur().kind !== "panel") return; if (commit(pid, fn, message)) { fill(); refresh(); } };
 
     // Header: title, status badge, live summary, Dock toggle, Close.
-    const heading = el("h2", "Panelize");
+    const heading = el("h2", "Panelize", "ui-dialog-title");
     const statusBadge = el("span", "", "ui-badge");
-    const summary = el("p", null, "panel-summary");
+    const summary = el("span", null, "panel-summary");
     const status = el("span", null, "panel-status");
     status.setAttribute("role", "status");
-    const titleRow = el("div", null, "panel-title-row");
-    titleRow.append(heading, statusBadge);
-    const headText = el("div", null, "panel-head-text");
-    headText.append(titleRow, summary);
+    const headMain = el("div", null, "ui-split-head-main");
+    headMain.append(heading, statusBadge, summary);
 
     const dockBtn = el("button", null, "ui-icon-button");
     dockBtn.type = "button";
@@ -408,19 +406,19 @@ globalThis.AtriumPanelUI = (() => {
     dockBtn.append(AtriumNavCommon.icon("right"));
     dockBtn.onclick = () => {
       const docked = d.dataset.docked === "true";
-      d.dataset.docked = docked ? "false" : "true";
+      if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
       dockBtn.setAttribute("aria-pressed", docked ? "false" : "true");
       dockBtn.title = docked ? "Dock to side" : "Float dialog";
       dockBtn.setAttribute("aria-label", docked ? "Dock panelize to side" : "Float panelize dialog");
     };
-    const closeX = el("button", "×", "ui-close");
+    const closeX = el("button", "", "ui-close");
     closeX.type = "button";
     closeX.setAttribute("aria-label", "Close Panelize");
     closeX.onclick = () => d.close();
-    const headTools = el("div", null, "panel-head-tools");
+    const headTools = el("div", null, "ui-split-head-actions");
     headTools.append(dockBtn, closeX);
-    const head = el("div", null, "panel-head");
-    head.append(headText, headTools);
+    const head = el("header", null, "ui-split-head");
+    head.append(headMain, headTools);
 
     // Preset selector (replaces boxed preset cards).
     const p0 = P(), boards = PN().panelBoards(project);
@@ -438,12 +436,12 @@ globalThis.AtriumPanelUI = (() => {
 
     // Right CAD preview pane.
     const cadDim = el("span", "", "panel-cad-dim");
-    const cadHead = el("div", null, "panel-cad-head");
-    cadHead.append(el("span", "Live Panel Preview", "panel-cad-label"), cadDim);
-    const pv = el("div", null, "panel-preview-wrap");
+    const cadHead = el("div", null, "ui-workspace-stage-hd");
+    cadHead.append(el("span", "Live Panel Preview"), cadDim);
+    const pv = el("div", null, "ui-cad-well panel-preview-wrap");
     const pvCaption = el("p", "Click a board to edit its cell; drag tabs, gaps or rails on the canvas.", "panel-hint");
     const cellBox = el("div", null, "panel-cell");
-    const cadPane = el("div", null, "panel-cad");
+    const cadPane = el("div", null, "ui-workspace-stage panel-cad");
     cadPane.append(cadHead, pv, cellBox, pvCaption);
 
     // Array.
@@ -563,11 +561,11 @@ globalThis.AtriumPanelUI = (() => {
     chk.append(propRow("Fab profile", fab), drcList);
 
     const more = el("details", null, "panel-more");
-    more.append(el("summary", "Panel Name"), propRow("Name", name));
+    more.append(el("summary", "Panel Name", "ui-disclosure-marker"), propRow("Name", name));
 
-    const form = el("div", null, "panel-form");
+    const form = el("div", null, "ui-workspace-controls panel-form");
     form.append(presetBar, arr, sepS, frame, chk, more);
-    const body = el("div", null, "panel-body");
+    const body = el("div", null, "ui-split-workspace");
     body.append(form, cadPane);
 
     // Footer: Export… menu + New panel on left; Close + Export fab ZIP on right.
@@ -582,19 +580,20 @@ globalThis.AtriumPanelUI = (() => {
         catch (e) { status.textContent = e.message; }
       }}
     ]);
-    const actions = el("div", null, "work-actions panel-foot");
+    const foot = el("footer", null, "ui-split-foot panel-foot");
+    const footStart = el("div", null, "ui-split-foot-start");
+    footStart.append(exportMenuBtn, button("New panel", () => open(host, {create: true}), null, "secondary"), status);
+    const actions = el("div", null, "ui-split-foot-end work-actions");
     actions.append(
-      exportMenuBtn,
-      button("New panel", () => open(host, {create: true}), null, "secondary"),
-      status,
       button("Close", () => d.close(), "panel-close", "secondary"),
       button("Export fab ZIP", async () => {
         try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.AtriumFabOutputs.zip(r)); if (r.warnings.length) status.textContent += " " + r.warnings.length + " note(s) in the readme."; }
         catch (e) { status.textContent = e.message; }
       }, "is-primary", "primary")
     );
+    foot.append(footStart, actions);
 
-    d.append(head, body, actions);
+    d.append(head, body, foot);
     d.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); d.close(); } });
 
     function pick(i) { state.sel = i.row + "," + i.col; state.tab = null; refresh(); refreshInspector(); H.redraw(); }

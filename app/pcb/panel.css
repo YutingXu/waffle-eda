@@ -1,36 +1,25 @@
-/* Panelize dialog (app/pcb/panel-ui.js). Non-modal CAD sheet with live SVG preview and dockable mode. */
-.panel-dialog {width:min(880px,var(--dialog-avail-w));height:min(680px,var(--dialog-avail-h));max-height:var(--dialog-avail-h);padding:0;display:flex;flex-direction:column;overflow:hidden;z-index:var(--z-popover)}
-.panel-dialog[data-docked="true"] {position:fixed;inset:var(--window-safe-top) 0 calc(24px + var(--d-bar)) auto;margin:0;translate:none;transform:none;width:min(440px,100vw);height:auto;max-height:none;border-radius:0;border-right:0;border-top:0;border-bottom:0}
-
-/* Header */
-.panel-head {display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s-12);padding:var(--s-12) var(--s-16);border-bottom:1px solid var(--line);flex:0 0 auto}
-.panel-head-text {display:flex;flex-direction:column;gap:var(--s-4);min-width:0}
-.panel-title-row {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap}
-.panel-dialog .panel-title-row h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold);line-height:var(--lh-tight)}
+/* Panelize dialog (app/pcb/panel-ui.js). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
+.panel-dialog.ui-dialog {
+  --ui-dialog-width:min(880px,var(--dialog-avail-w));
+  --ui-dialog-max-height:min(680px,var(--dialog-avail-h));
+  --ui-workspace-side:384px;
+  --ui-dock-width:440px;
+  height:min(680px,var(--dialog-avail-h));
+  z-index:var(--z-popover);
+}
+.panel-dialog.ui-dialog[data-docked="true"] {height:auto}
 .panel-summary {margin:0;font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.panel-head-tools {display:flex;align-items:center;gap:var(--s-4);flex:0 0 auto}
 
-/* Two-column workspace (switches to stacked when docked or narrow) */
-.panel-body {display:grid;grid-template-columns:384px minmax(0,1fr);flex:1 1 auto;min-height:0;overflow:hidden}
-.panel-dialog[data-docked="true"] .panel-body {display:flex;flex-direction:column;overflow-y:auto}
-@media (max-width:740px) {
-  .panel-body {display:flex;flex-direction:column;overflow-y:auto}
-}
-
-/* Left column: scrollable form */
-.panel-form {overflow-y:auto;padding:var(--s-12) var(--s-16);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:var(--s-12);min-height:0}
-.panel-dialog[data-docked="true"] .panel-form {overflow:visible;border-right:0;flex:0 0 auto}
-@media (max-width:740px) {
-  .panel-form {overflow:visible;border-right:0;flex:0 0 auto}
-}
+/* Left column helpers */
 .panel-preset-bar {display:flex;flex-direction:column;gap:var(--s-4)}
 .panel-hint {margin:0;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh)}
 
 /* Hairline-separated sections */
-.panel-sec {border-top:1px solid var(--line);padding-top:var(--s-12);display:flex;flex-direction:column;gap:var(--s-6)}
+.panel-sec {border-top:1px solid var(--soft);padding-top:var(--s-12);display:flex;flex-direction:column;gap:var(--s-6)}
 .panel-sec-title {margin:0 0 var(--s-2);font-size:var(--fs-11);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
-.panel-more {border-top:1px solid var(--line);padding-top:var(--s-8)}
-.panel-more > summary {cursor:default;font-size:var(--fs-11);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:var(--s-4) 0}
+.panel-more {border-top:1px solid var(--soft);padding-top:var(--s-8)}
+.panel-more > summary {display:inline-flex;align-items:center;gap:var(--s-4);cursor:default;list-style:none;font-size:var(--fs-11);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:var(--s-4) 0}
+.panel-more > summary::-webkit-details-marker {display:none}
 .panel-more[open] > summary {margin-bottom:var(--s-6)}
 
 /* Rows & controls: strict alignment, equal full-width paired inputs */
@@ -58,18 +47,12 @@
 .panel-reset-row[hidden] {display:none}
 .panel-grid[hidden] {display:none}
 
-/* Right column: live CAD preview pane */
-.panel-cad {display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);background:var(--soft);min-height:0;overflow-y:auto}
-.panel-dialog[data-docked="true"] .panel-cad {order:-1;flex:0 0 auto;border-bottom:1px solid var(--line);overflow:visible}
-@media (max-width:740px) {
-  .panel-cad {order:-1;flex:0 0 auto;border-bottom:1px solid var(--line);overflow:visible}
-}
-.panel-cad-head {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex:0 0 auto}
-.panel-cad-label {font-size:var(--fs-11);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+/* Right column: live CAD preview pane (layout from .ui-workspace-stage & .ui-cad-well) */
+.panel-dialog[data-docked="true"] .panel-cad {order:-1;border-block-end:1px solid var(--line)}
 .panel-cad-dim {font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums}
 
 /* Live preview (SVG, model millimetres; dark CAD contrast in both Light and Dark themes) */
-.panel-preview-wrap {flex:1 1 260px;min-height:220px;display:flex;align-items:center;justify-content:center;padding:var(--s-12);background:var(--canvas-bg);border:1px solid var(--line);border-radius:var(--r-md)}
+.panel-preview-wrap {flex:1 1 260px;min-height:220px;display:flex;align-items:center;justify-content:center;padding:var(--s-12)}
 .panel-dialog[data-docked="true"] .panel-preview-wrap {flex:0 0 auto;min-height:160px;max-height:200px}
 .panel-preview {display:block;width:100%;height:100%;max-height:420px}
 .panel-dialog[data-docked="true"] .panel-preview {max-height:176px}
@@ -106,10 +89,6 @@
 .panel-drc li[data-level="ok"] {border-left-color:var(--ok-mark);color:var(--muted)}
 .panel-dialog .panel-finding {text-align:left;justify-content:flex-start;padding:0;min-height:0;text-decoration:underline dotted var(--muted)}
 
-/* Footer */
-.panel-foot {display:flex;align-items:center;gap:var(--s-8);padding:var(--s-12) var(--s-16);border-top:1px solid var(--line);background:var(--panel);flex:0 0 auto}
-.panel-dialog > .panel-foot.work-actions {margin:0;flex-wrap:nowrap}
-.panel-status {margin:0 auto 0 var(--s-4);font-size:var(--fs-11);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* Footer (layout from .ui-split-foot) */
+.panel-status {margin:0;font-size:var(--fs-11);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .panel-dialog[data-docked="true"] .panel-foot {flex-wrap:wrap}
-.panel-dialog[data-docked="true"] .panel-status {flex-basis:100%;order:-1;margin:0}
-.panel-dialog[data-docked="true"] .panel-foot .panel-close {margin-left:auto}
