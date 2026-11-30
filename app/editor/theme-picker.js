@@ -132,20 +132,41 @@ globalThis.AtriumThemePicker = (() => {
     return qp.d;
   }
   function buildPicker() {
-    const d = el("dialog", "thq-dialog"); d.setAttribute("aria-label", t("Select color theme"));
-    const input = el("input", "thq-input ui-field"); input.type = "text"; input.spellcheck = false;
-    input.placeholder = t("Select Color Theme (Up/Down Keys to Preview)"); input.setAttribute("role", "combobox");
+    const d = el("dialog", "ui-dialog thq-dialog"); d.setAttribute("aria-label", t("Select color theme"));
+    const top = el("div", "thq-top");
+    const input = el("input", "thq-input ui-field"); input.type = "search"; input.spellcheck = false;
+    input.placeholder = t("Filter color themes…"); input.setAttribute("role", "combobox");
+    input.setAttribute("aria-label", t("Filter color themes"));
     input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", "thq-list"); input.setAttribute("aria-autocomplete", "list");
+    const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(input, {cls: "thq-search"}) : input;
+    const closeX = el("button", "ui-close", "×"); closeX.type = "button"; closeX.setAttribute("aria-label", t("Close color theme picker"));
+    closeX.onclick = () => { revert(); d.close(); };
+    top.append(searchWrap, closeX);
     const list = el("ul", "ui-list thq-list"); list.id = "thq-list"; list.dataset.layout = "flush"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", t("Color themes"));
-    const foot = el("div", "thq-foot");
-    foot.append(button(t("Customize Current Theme…"), () => { commit(); act("theme-editor"); }, "thq-link"),
-      button(t("Import Theme…"), () => { commit(); importFile(); }, "thq-link"),
+    const foot = el("footer", "thq-foot");
+    const footLeft = el("div", "thq-foot-links");
+    const links = [
+      button(t("Customize…"), () => { commit(); act("theme-editor"); }, "ui-button", t("Customize Current Theme…")),
+      button(t("Import…"), () => { commit(); importFile(); }, "ui-button", t("Import Theme…")),
       button(t("Appearance Settings…"), () => {
         commit(); d.addEventListener("close", () => act("theme-preferences"), {once: true}); d.close();
-      }, "thq-link"));
-    d.append(input, list, foot);
-    for (const b of foot.querySelectorAll("button")) { b.dataset.variant = "quiet"; b.dataset.size = "sm"; }
-    AtriumShell.adoptDialog(d, {body:[input, list], actions:foot});
+      }, "ui-button")
+    ];
+    for (const b of links) { b.dataset.variant = "quiet"; b.dataset.size = "sm"; }
+    footLeft.append(...links);
+    const hints = el("div", "thq-hints"); hints.setAttribute("aria-hidden", "true");
+    if (globalThis.AtriumShortcut?.render && globalThis.AtriumKeymap?.displayKeys) {
+      const mkHint = (keys, label) => {
+        const s = el("span", "thq-hint");
+        for (const k of keys) s.append(AtriumShortcut.render(k, {variant: "keycap"}));
+        s.append(el("span", null, label));
+        return s;
+      };
+      hints.append(mkHint(["Up", "Down"], t("preview")), mkHint(["Enter"], t("apply")));
+    }
+    foot.append(footLeft, hints);
+    d.append(top, list, foot);
+    AtriumShell.adoptDialog(d, {body: [top, list], actions: foot, order: "provided"});
     input.addEventListener("input", () => renderPicker(qp.items[qp.active]?.id, true));
     d.addEventListener("keydown", e => {
       const n = qp.items.length; if (!n && e.key !== "Escape") return;
@@ -177,7 +198,11 @@ globalThis.AtriumThemePicker = (() => {
         const name = el("span", "thq-name", x.name);
         const detail = el("span", "thq-detail", x.source === "extension" ? t("themes.from_ext", {ext: x.ext}) : x.source === "user" ? t("themes.your_theme") : x.id === current ? "" : "");
         li.append(strip(x.id), name, detail);
-        if (x.id === current) li.append(el("span", "thq-current", t("themes.current")));
+        if (x.id === current) {
+          const badge = el("span", "ui-badge thq-current", t("themes.current"));
+          badge.dataset.tone = "accent";
+          li.append(badge);
+        }
         frag.append(li); qp.items.push(x);
       }
     }
