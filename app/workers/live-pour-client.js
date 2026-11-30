@@ -145,20 +145,23 @@ globalThis.AtriumLivePourClient = (() => {
       }
       if (rows.length) yield {type, index, rows};
     }
+    // One document's fields, drawing, items and copper, replacing that document in the mirror.
+    function* documentRows(d, index, stats, ids) {
+      const {items, pcbDrawing, ...fields} = d;
+      const {pours, ...drawing} = pcbDrawing || {};
+      yield {type:"document", index, fields, drawing:pcbDrawing ? drawing : null};
+      yield* batches("items", items || [], index, stats, ids);
+      if (pours) {
+        if (!pours.length) yield {type:"copper", index, rows:[]};
+        else yield* batches("copper", pours, index, stats);
+      }
+    }
     function* snapshot(project, doc, defs, stats, ids) {
       const {documents, library, ...fields} = project;
       const board = documents.indexOf(doc);
       yield {type:"reset", fields, board};
-      for (let index = 0; index < documents.length; index++) {
-        const {items, pcbDrawing, ...fields} = documents[index];
-        const {pours, ...drawing} = pcbDrawing || {};
-        yield {type:"document", index, fields, drawing:pcbDrawing ? drawing : null};
-        yield* batches("items", items || [], index, stats, index === board ? ids : null);
-        if (pours) {
-          if (!pours.length) yield {type:"copper", index, rows:[]};
-          else yield* batches("copper", pours, index, stats);
-        }
-      }
+      for (let index = 0; index < documents.length; index++)
+        yield* documentRows(documents[index], index, stats, index === board ? ids : null);
       yield* batches("definitions", defs.values(), null, stats);
     }
     function stableVersions(a, b, doc, check) {
@@ -169,6 +172,35 @@ globalThis.AtriumLivePourClient = (() => {
           (v.pours === x.pours || check && d === doc) && v.project === x.project && v.library === x.library &&
           v.parameters === x.parameters && (d === doc || v.items === x.items);
       });
+    }
+    // The board's journal edits since the mirror's cursor. In-place changes and appends keep their
+    // positions; otherwise (undo of a delete, an insert, a reorder) the changed rows are removed and
+    // reinserted at their current positions. Unchanged rows keep their relative order in both.
+    function boardEdits(doc, journal, previous) {
+      const ordered = journal.orderedItemChanges?.(doc, previous.seq, id => previous.ids.has(id));
+      if (ordered) return ordered;
+      const change = journal.recordedChanges?.(doc, previous.seq);
+      if (!change?.ids) return null;
+      const at = new Map();
+      if (change.items.size) doc.items.forEach((item, k) => {if (change.items.get(item.id) === item) at.set(item.id, k);});
+      if (at.size !== change.items.size) return null;
+      return {change, at, length:doc.items.length, insert:[...change.items.values()].sort((a, b) => at.get(a.id) - at.get(b.id))};
+    }
+    // A DRC mirror follows project and other documents' edits without a new snapshot. A new journal
+    // floor or library resets it; so does a change to the document list.
+    function checkEdits(previous, versions, doc, project, journal) {
+      const a = previous.versions;
+      if (!a || a.length !== versions.length) return null;
+      const plan = {documents:[], outer:false, project:false};
+      for (let k = 0; k < versions.length; k++) {
+        const [d, v] = a[k], [next, x] = versions[k];
+        if (d !== next || !v || !x || v.floor !== x.floor || v.library !== x.library) return null;
+        if (v.project !== x.project || v.parameters !== x.parameters) plan.project = true;
+        if (d === doc) plan.outer = v.outer !== x.outer;
+        else if (v.items !== x.items || v.outer !== x.outer || v.pours !== x.pours) plan.documents.push(k);
+      }
+      const items = boardEdits(doc, journal, previous);
+      return items && Object.assign(items, plan);
     }
     function versionsFor(project, journal) {
       const versions = journal?.projectDocumentVersions?.(project,true);
@@ -188,30 +220,48 @@ globalThis.AtriumLivePourClient = (() => {
       const scoped = !check && AtriumPolygonPour._internal.scopedWorkerSnapshot(doc,project);
       const sameCopper = previous && previous.pours === pours && previous.signatures === signatures &&
         previous.unverified === unverified && previous.stamp === doc.sourcePourSignature && previous.pourVersion === v?.pours;
-      const edits = !scoped && v && previous?.doc === doc && previous.project === project && (check || previous.defs === defs) &&
-        (check || sameCopper) && stableVersions(previous.versions, versions, doc, check) &&
-        journal.orderedItemChanges?.(doc, previous.seq, id => previous.ids.has(id));
+      const edits = !scoped && v && previous?.doc === doc && previous.project === project && (check ? checkEdits(previous, versions, doc, project, journal) :
+        previous.defs === defs && sameCopper && stableVersions(previous.versions, versions, doc, check) &&
+        journal.orderedItemChanges?.(doc, previous.seq, id => previous.ids.has(id)));
       const setup = performance.now() - start;
       const stats = {mode:edits ? "journal" : scoped ? "scoped-snapshot" : "snapshot", rows:0, messages:0, ms:setup, longest:setup, clone:0};
       const ids = edits ? previous.ids : new Set();
+      const index = project.documents.indexOf(doc);
       // Only small journal deltas go in one message. A larger delta can still use the mirror,
       // but each buffer must be posted in its own slice, just like a cold snapshot.
       function* changes() {
-        if (check && !sameCopper) {
-          const index = project.documents.indexOf(doc), {pours:regions,...fields} = drawing || {};
+        if (edits.project) {
+          const {documents, library, ...fields} = project;
+          yield {type:"project", fields};
+        }
+        for (const k of edits.documents || []) yield* documentRows(project.documents[k], k, stats);
+        if (edits.outer) {
+          const {items, pcbDrawing, ...fields} = doc;
+          yield {type:"fields", index, fields};
+        }
+        if (check && (!sameCopper || edits.outer)) {
+          const {pours:regions,...fields} = drawing || {};
           yield {type:"drawing",index,drawing:drawing ? fields : null,hasPours:!!regions,stamp:doc.sourcePourSignature};
           // Refills replace changed regions. Send retained regions by their old position,
-          // preserving the identities used by the incremental copper checker.
+          // preserving the identities used by the incremental copper checker. Undo can change
+          // the regions array in place, so positions come from its rows as last sent.
           const held = new Map();
-          if (previous.pours !== regions) previous.pours?.forEach((row,i) => held.set(row,i));
+          previous.pourRows?.forEach((row,i) => held.set(row,i));
           if (regions) yield* batches("copper",regions.map(row => held.get(row) ?? row),index,stats);
         }
-        const {change, append} = edits, added = new Set(append.map(row => row.id));
+        const {change, append, insert} = edits;
+        if (insert) {
+          if (change.ids.size) yield {type:"remove", keys:[...change.ids]};
+          for (const row of insert) yield* batches("insert", [row], edits.at.get(row.id), stats);
+          yield {type:"count", length:edits.length};
+          return;
+        }
+        const added = new Set(append.map(row => row.id)), removed = [];
+        for (const id of change.ids) if (!added.has(id) && !change.items.has(id)) removed.push(id);
+        if (removed.length) yield {type:"remove", keys:removed};
         for (const id of change.ids) {
-          if (added.has(id)) continue;
-          const row = change.items.get(id);
+          const row = !added.has(id) && change.items.get(id);
           if (row) yield* batches("replace", [row], null, stats);
-          else yield {type:"remove", key:id};
         }
         yield* batches("append", append, null, stats);
       }
@@ -239,9 +289,9 @@ globalThis.AtriumLivePourClient = (() => {
         } while (!item.done);
         if (edits) {
           for (const id of edits.change.ids) if (!edits.change.items.has(id)) ids.delete(id);
-          for (const row of edits.append) ids.add(row.id);
+          for (const row of edits.insert ?? edits.append) ids.add(row.id);
         }
-        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature};
+        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature};
       });
       return {...result, transport:{...stats, receive:result.receive}};
     }
@@ -251,7 +301,7 @@ globalThis.AtriumLivePourClient = (() => {
       const versions = versionsFor(project, journal);
       const version = versions.find(([d]) => d === doc)?.[1];
       Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
-        pours:doc.pcbDrawing?.pours,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.AtriumPourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
+        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.AtriumPourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
     const refill = (doc, defs, project, journal, known, failed, still) =>
       send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});

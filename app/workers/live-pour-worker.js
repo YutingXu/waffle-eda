@@ -37,16 +37,23 @@
     return positions;
   }
   function patch(message) {
-    const {type, rows} = message, items = project.documents[board].items, byId = index(items);
+    const {type, rows} = message, items = project.documents[board].items;
     if (type === "remove") {
-      const pos = byId.get(message.key);
-      if (pos != null) {
-        edited(items[pos]);
-        items.splice(pos, 1);
-        positions = null;
-      }
+      const keys = new Set(message.keys);
+      let kept = 0;
+      for (const row of items) if (keys.has(row.id)) edited(row); else items[kept++] = row;
+      if (kept !== items.length) {items.length = kept; positions = null;}
       return;
     }
+    if (type === "insert") {
+      // Rows reinserted at their current board positions, in ascending order.
+      if (message.index > items.length) throw Error("The live pour mirror lost its item order.");
+      for (const row of rows) edited(null, row);
+      items.splice(message.index, 0, ...rows);
+      positions = null; lastRow = rows.at(-1);
+      return;
+    }
+    const byId = index(items);
     for (const row of rows) {
       const pos = byId.get(row.id);
       if (type === "append") {
@@ -186,8 +193,18 @@
           else if (Array.isArray(p)) p.push(...m.value);
           else lastRow[m.field] += m.value;
           if (area?.changedItems?.size) area.dirtyBoxes = null; // Split rows finish after the delta is applied.
-        } else if (m.type === "append" || m.type === "remove" || m.type === "replace") patch(m);
-        else if (m.type === "drc") {
+        } else if (m.type === "append" || m.type === "remove" || m.type === "replace" || m.type === "insert") patch(m);
+        else if (m.type === "count") {
+          if (project.documents[board].items.length !== m.length) throw Error("The live pour mirror lost its item order.");
+        } else if (m.type === "project") {
+          // Project fields (rules, classes, parameters). The documents and the library keep their identity.
+          project = {...m.fields, documents:project.documents, library:project.library};
+        } else if (m.type === "fields") {
+          // The board's own fields change in place: its online engine is keyed by the document.
+          const d = project.documents[m.index];
+          for (const key of Object.keys(d)) if (key !== "items" && key !== "pcbDrawing" && !Object.hasOwn(m.fields, key)) delete d[key];
+          Object.assign(d, m.fields);
+        } else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = null;
           if (m.incremental) changesFrom ??= m.from;
