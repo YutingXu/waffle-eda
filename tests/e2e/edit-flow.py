@@ -58,6 +58,8 @@ SERVER = ROOT / "mcp/server.py"
 BOARD = (".pcbdoc", ".kicad_pcb", ".brd")
 VENDORED = [
     {"id": "demo-kicad", "translator": "kicad", "files": ["tests/fixtures/import/demo.kicad_pcb"]},
+    {"id": "census-kicad-edit", "translator": "kicad",
+     "files": ["tests/fixtures/census/kicad/census.kicad_pcb", "tests/fixtures/census/kicad/census.kicad_pro"]},
     {"id": "pidp11-io-expander-edit", "translator": "altium",
      "files": ["tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc"]},
 ]
@@ -521,14 +523,31 @@ def failing(report, known):
     return {r["id"] for r in report.get("results", []) if r["gating"] and not r["pass"] and r["id"] not in listed}
 
 
+def _corpus_cached(project, cache):
+    directory = cache.expanduser() / project["id"] / project["revision"]
+    return directory.is_dir()
+
+
 def projects(args):
     selected = [{**p, "files": [str(ROOT / f) for f in p["files"]]} for p in VENDORED]
+    skipped = []
     if args.tier == "full":
         for project in full.corpus():
-            request = full.request_for(project, args.cache, offline=not args.fetch)
+            if args.only and project["id"] not in args.only:
+                continue
+            if not args.fetch and not _corpus_cached(project, args.cache):
+                skipped.append(project["id"])
+                continue
+            try:
+                request = full.request_for(project, args.cache, offline=not args.fetch)
+            except ValueError:
+                if not args.fetch:
+                    skipped.append(project["id"])
+                    continue
+                raise
             selected.append({"id": project["id"], "translator": project["translator"],
                              "files": [f["path"] for f in request["files"] if f["role"] == "source"]})
-    return [p for p in selected if not args.only or p["id"] in args.only]
+    return [p for p in selected if not args.only or p["id"] in args.only], skipped
 
 
 def main():
@@ -553,10 +572,12 @@ def main():
     known = [{"project": k["project"], "check": check, "bug": k["bug"], "limit": limits.get(k["project"], {}).get(check)}
              for k in recorded["failures"] for check in k["checks"]]
     try:
-        selected = projects(args)
-    except Exception as error:  # a missing fixture is a failure of the full tier, not a skip
+        selected, skipped = projects(args)
+    except Exception as error:  # a missing fixture fails when --fetch was requested
         print(f"FAIL  fixtures unavailable ({type(error).__name__}); run with --fetch")
         return 1
+    for project_id in skipped:
+        print(f"SKIP  {project_id} (fixture cache missing in {args.cache}; pass --fetch to download)")
     status, reports = 0, []
     with tempfile.TemporaryDirectory(prefix="waffle-edit-flow-") as scratch:
         base = (args.keep or Path(scratch)).resolve()
