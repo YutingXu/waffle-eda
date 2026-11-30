@@ -139,7 +139,7 @@ globalThis.AtriumThemePicker = (() => {
     input.setAttribute("aria-label", t("Filter color themes"));
     input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", "thq-list"); input.setAttribute("aria-autocomplete", "list");
     const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(input, {cls: "thq-search"}) : input;
-    const closeX = el("button", "ui-close", "×"); closeX.type = "button"; closeX.setAttribute("aria-label", t("Close color theme picker"));
+    const closeX = el("button", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", t("Close color theme picker"));
     closeX.onclick = () => { revert(); d.close(); };
     top.append(searchWrap, closeX);
     const list = el("ul", "ui-list thq-list"); list.id = "thq-list"; list.dataset.layout = "flush"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", t("Color themes"));
@@ -169,6 +169,7 @@ globalThis.AtriumThemePicker = (() => {
     AtriumShell.adoptDialog(d, {body: [top, list], actions: foot, order: "provided"});
     input.addEventListener("input", () => renderPicker(qp.items[qp.active]?.id, true));
     d.addEventListener("keydown", e => {
+      if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ""; renderPicker(qp.items[qp.active]?.id, true); return; }
       const n = qp.items.length; if (!n && e.key !== "Escape") return;
       const step = {ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8}[e.key];
       if (step) { e.preventDefault(); move(Math.max(0, Math.min(n - 1, qp.active + step))); }
