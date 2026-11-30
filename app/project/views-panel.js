@@ -316,8 +316,9 @@ globalThis.AtriumViewsPanel = (() => {
     const add = K.button("Add slide…", {variant: "quiet", size: "sm", run: () => void addMenu(add)});
     add.setAttribute("aria-haspopup", "menu");
     const present = K.button("Present", {variant: "quiet", size: "sm", run: () => void presentSlides()});
-    const exportPdf = K.button("Export PDF…", {variant: "quiet", size: "sm", run: () => void exportSlides()});
-    const bar = K.toolbar([add, "->", present, exportPdf], {label: "Slides"});
+    const exportBtn = K.button("Export…", {variant: "quiet", size: "sm", run: () => void exportMenu(exportBtn)});
+    exportBtn.setAttribute("aria-haspopup", "menu");
+    const bar = K.toolbar([add, "->", present, exportBtn], {label: "Slides"});
     const notice = noticeSlot(slides);
     const strip = F().strip(K, {label: "Slides", ratio: "16 / 9", orientation: "row", onPick: (id, how) => pickSlide(id, how), onKey: slideKeys});
     const detail = K.el("div", "docs-detail");
@@ -325,7 +326,7 @@ globalThis.AtriumViewsPanel = (() => {
     const empty = K.el("div", "docs-empty-slot");
     pane.append(bar, notice.slot, strip.node, empty, detail, status);
     strip.node.addEventListener("pointerdown", dragStart);
-    return {pane, add, present, exportPdf, strip, detail, status, empty, notice: notice.paint};
+    return {pane, add, present, exportBtn, strip, detail, status, empty, notice: notice.paint};
   }
   function frameChoices() {
     const d = host.doc?.(), S = G.AtriumSchObjects;
@@ -358,7 +359,7 @@ globalThis.AtriumViewsPanel = (() => {
     // The list reports document state; a removed frame or view shows only once its document is read.
     slides.rows = r.slides.map(x => ({...x, status: localStatus(x)})); slides.total = r.total;
     if (!slides.rows.some(s => s.id === slides.current)) slides.current = slides.rows[0]?.id || null;
-    const {strip, detail, status, present, exportPdf, empty} = ui.slides;
+    const {strip, detail, status, present, exportBtn, empty} = ui.slides;
     const project = host.project();
     strip.update(slides.rows.map((s, i) => ({
       id: s.id, label: (i + 1) + "  " + s.name, title: s.name + " · " + statusText(s), version: s.documentId + s.aspect + s.status + JSON.stringify(s.source) + (host.revision?.() ?? ""),
@@ -369,7 +370,7 @@ globalThis.AtriumViewsPanel = (() => {
     })), slides.current);
     strip.node.hidden = !slides.total;
     empty.replaceChildren(...(slides.total ? [] : [emptySlides()])); empty.hidden = !!slides.total;
-    present.disabled = exportPdf.disabled = !slides.total;
+    present.disabled = exportBtn.disabled = !slides.total;
     status.querySelector(".ui-status-text").textContent = slides.total ? slides.total + (slides.total === 1 ? " slide" : " slides") + (slides.total >= 120 ? " of 128" : "") : "";
     paintDetail();
     ui.slides.notice();
@@ -379,7 +380,7 @@ globalThis.AtriumViewsPanel = (() => {
     const actions = [];
     if (frames.length) actions.push(K.button("Add current frame", {run: () => void addSlide({name: frames[0].name, source: {kind: "frame", documentId: frames[0].documentId, frameId: frames[0].frameId}})}));
     if (saved.length) { const b = K.button("Add saved view…", {variant: frames.length ? "quiet" : "secondary"}); b.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(b, menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items))); actions.push(b); }
-    return K.empty({title: "No slides", text: frames.length || saved.length ? "Each slide shows a schematic frame or a saved view. Present them in order or export them as one PDF."
+    return K.empty({title: "No slides", text: frames.length || saved.length ? "Each slide shows a schematic frame or a saved view. Present them in order or export them as PDF or PowerPoint."
       : "Draw a frame on a schematic sheet, or save a view, then add it here as the first slide.", actions});
   }
   function localStatus(s) {
@@ -548,18 +549,48 @@ globalThis.AtriumViewsPanel = (() => {
       render(r);
     } catch (error) { deck?.end("error"); showNotice(slides, {tone: "danger", text: error.message}); }
   }
+  function pptxState(X) {
+    if (!X || X.safeMode) return false;
+    const ext = X.list?.().find(e => e.id === "waffle.pptx");
+    return !!ext && ext.enabled && ext.status !== "blocked";
+  }
+  async function exportMenu(anchor) {
+    const [M, X] = await G.AtriumLazy.need(["AtriumContextMenu", "AtriumExtensions"]);
+    const pptxOk = pptxState(X);
+    M.dropdown(anchor, menu([
+      {label: "Export PDF…", run: () => void exportSlides()},
+      {label: "Export PowerPoint (.pptx)…", enabled: pptxOk, run: () => void exportSlidesPptx()},
+      ...(pptxOk ? [] : ["-", {label: "Enable PowerPoint Export…", run: () => X?.openManager?.()}])
+    ]));
+  }
   async function exportSlides() {
     const total = slides.total;
     if (!total) return;
     slides.notice = null; ui.slides.notice();
     const bar = busyLine(ui.slides.pane, slides, "Exporting " + total + (total === 1 ? " slide" : " slides"));
-    ui.slides.exportPdf.disabled = true;
+    ui.slides.exportBtn.disabled = true;
     try {
       const r = await write("butter.slides.export-pdf", {});
       toast("Exported " + r.name + " · " + r.pageCount + (r.pageCount === 1 ? " page" : " pages"), "ok");
       slides.notice = r.notes?.length ? {tone: "warning", title: "Exported with gaps.", text: r.notes.join(" ")} : null;
     } catch (error) { slides.notice = {tone: "danger", title: "Not exported.", text: error.message}; }
-    finally { bar.remove(); slides.busy = null; ui.slides.exportPdf.disabled = false; schedule(); }
+    finally { bar.remove(); slides.busy = null; ui.slides.exportBtn.disabled = !slides.total; schedule(); }
+  }
+  async function exportSlidesPptx() {
+    const total = slides.total;
+    if (!total) return;
+    slides.notice = null; ui.slides.notice();
+    const bar = busyLine(ui.slides.pane, slides, "Exporting PowerPoint");
+    ui.slides.exportBtn.disabled = true;
+    try {
+      const X = G.AtriumExtensions || await G.AtriumLazy.need("AtriumExtensions");
+      if (!pptxState(X)) throw Error("PowerPoint Export is disabled or paused. Enable it in Tools › Extensions.");
+      const r = await X.execute("pptx.exportSlides");
+      if (!r || r.cancelled || r.exported === false) return;
+      toast("Exported " + r.name + " · " + r.count + (r.count === 1 ? " slide" : " slides"), "ok");
+      slides.notice = r.warnings?.length ? {tone: "warning", title: "Exported with gaps.", text: r.warnings.join(" ")} : null;
+    } catch (error) { slides.notice = {tone: "danger", title: "Not exported.", text: error.message}; }
+    finally { bar.remove(); slides.busy = null; ui.slides.exportBtn.disabled = !slides.total; schedule(); }
   }
   // Drag a slide along the strip to reorder (mouse and pen). On touch, a long press opens Move earlier and Move later.
   function dragStart(e) {

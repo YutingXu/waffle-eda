@@ -28,6 +28,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 ## Links and live sessions
 
 - **Links to Waffle** is out of beta and on for everyone. Git commit references in Properties › Links and datasheet page links now open.
+- **Design Query** is out of beta and on by default (**Window › Panels › Query**, saved smart groups, rule scope preview, inline unit declarations, and `butter.query.*` commands via MCP/CLI). Set `"butter.query": false` in profile settings to turn it off.
 - **Live sessions** send and apply only what changed, so a shared edit on a large board no longer re-checks the whole project. A stalled connection is noticed within seconds and retried, and a guest keeps its own edits until the host has them. Same-network sessions use one protocol on macOS and Linux; Windows cannot host one yet.
 
 ## Imports and save-back

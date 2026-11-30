@@ -29,8 +29,10 @@ module.exports = async function settingsOptIn(page, requested, root, menuAction)
   const graduated = JSON.parse(/const GRADUATED = Object\.freeze\((\[[^\]]*\])\)/.exec(
     fs.readFileSync(path.join(root,"app","editor","prefs.js"),"utf8"))[1]);
   const graduatedIds = expected.filter(id=>graduated.includes(id.split(".")[1]));
+  const betaFlags = flags.filter(flag=>!graduated.includes(flag.slice(7)));
+  const graduatedFlags = flags.filter(flag=>graduated.includes(flag.slice(7)));
   const betaAssets = new Set([...descriptors.filter(({feature})=>!graduated.includes(feature)).map(({feature})=>handler(feature)),
-    "ai-ui.js", "macros-ui.js", "query-service.js", "query-ui.js", "window-commands-ui.js"]);
+    "ai-ui.js", "macros-ui.js", "window-commands-ui.js"]);
   const coldAssets = () => requested.filter(name=>betaAssets.has(name));
   const commandIds = () => page.evaluate(()=>AtriumKeymap.commands().filter(c=>c.id.startsWith("butter.")).map(c=>c.id).sort());
   const prefs = page.getByRole("dialog",{name:"Preferences",exact:true});
@@ -94,7 +96,8 @@ module.exports = async function settingsOptIn(page, requested, root, menuAction)
   assert.ok(enabledAssets.includes(handler("query")));
   await openSettings();
   const exported = await exportBundle();
-  assert.ok(flags.every(flag=>exported.prefs[flag]===true));
+  assert.ok(betaFlags.every(flag=>exported.prefs[flag]===true));
+  assert.ok(graduatedFlags.every(flag=>!(flag in exported.prefs)));
   await importFlags(exported,false);
   assert.deepEqual(await commandIds(),[]);
   assert.equal(await page.evaluate(args=>AtriumButter.run("butter.query.search",args).catch(error=>error.code),proof.args),"butter_disabled");

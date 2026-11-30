@@ -15,7 +15,7 @@ Extensions add commands, menus, panels and design automation in plain JavaScript
 - Each extension runs in its **own Web Worker**, inside a hidden sandboxed iframe with an opaque origin and the CSP `default-src 'none'`. It has no `document`, `window`, storage, editor globals or native bridge, and it cannot load or send anything over the network by itself.
 - Every API call is a message that the editor checks against the permissions **you granted** that extension, on every call.
 - Reads return copies. Writes become a guarded proposal (`AtriumProposal` v2) applied as **one undo step**. If the objects changed since the extension read them, the proposal is refused.
-- Commands time out after 5 s by default. Idle CPU, message rate (2,000 calls/s), message size (16 MB) and dialogs are all capped. **Esc three times** while extension work is running, **Ctrl/⌘+Shift+Esc** at any time, **Pause all** in the manager or the status bar stops everything.
+- Commands time out after 5 s by default. Idle CPU, message rate (2,000 calls/s), message size (16 MB; a binary file export up to 128 MB) and dialogs are all capped. **Esc three times** while extension work is running, **Ctrl/⌘+Shift+Esc** at any time, **Pause all** in the manager or the status bar stops everything.
 - Only the manifest is read at startup. Code loads when an activation event fires, so an idle extension costs nothing.
 
 ## Choose edit access

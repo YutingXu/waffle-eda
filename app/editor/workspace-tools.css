@@ -44,6 +44,9 @@
 .intel-query-actions > .ui-segmented {margin-inline-end:auto}
 .intel-query-results {display:grid;align-content:start;gap:var(--s-8);min-inline-size:0}
 .intel-completion {position:relative;inset:auto;inline-size:100%;max-block-size:12rem;overflow:auto}
+.intel-query-results > .ui-list[data-layout=flush] {--ui-list-outline:var(--focus-w) solid var(--focus);--ui-row-display:grid}
+.intel-query-results > .ui-list[data-layout=flush] > .ui-row {grid-template-columns:auto minmax(0,1fr) auto auto;column-gap:var(--s-6);min-block-size:var(--chrome-row-height);padding:var(--s-2) var(--s-8);border-radius:var(--chrome-control-radius)}
+.intel-query-more {justify-self:start}
 .intel-columns {font-variant-numeric:tabular-nums}
 
 /* Macros */
