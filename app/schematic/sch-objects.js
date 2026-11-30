@@ -306,7 +306,6 @@ globalThis.AtriumSchObjects = (() => {
   // Entries keep their place on the sheet while the far edges move and reflow when a side shrinks.
   // Their wires on `doc` follow; changed: what the last move touched (null: it added a wire).
   function resizeAt(i, p, tol, doc, defs) {
-    if(globalThis.AtriumLabs?.notebookEnabled()===false && A.notebookItemKind(i))return null;
     const g = grips(i).find(q => Math.hypot(q.at[0] - p[0], q.at[1] - p[1]) <= tol);
     if (!g) return null;
     if (i.asset && i.angle && globalThis.AtriumNotebookImages) return AtriumNotebookImages.resizeAt(i,g);
@@ -455,7 +454,6 @@ globalThis.AtriumSchObjects = (() => {
     widgetLoads.add(name);
     // Another surface may have started this load. Both open sheets can still have fallback artwork.
     lazy.need(name).then(() => {
-      if (globalThis.AtriumLabs?.notebookEnabled() === false) return;
       const host = globalThis.AtriumNavHost;
       for (const {docId} of host?.panes?.() || []) {
         if (host.docById(docId)?.kind === "schematic") host.invalidateDocument(docId,true);
@@ -464,10 +462,6 @@ globalThis.AtriumSchObjects = (() => {
   }
   // o: {scale, selected, lit, select, schBox(bounds)}
   function draw(ctx, i, o) {
-    if(globalThis.AtriumLabs?.notebookEnabled()===false && A.notebookItemKind(i)){
-      globalThis.AtriumNotebookCompat?.draw(ctx,i,o.doc,o);
-      return;
-    }
     const scale = o.scale, hot = o.selected || o.lit, sel = o.select || INK.select, thin = Math.max(.15, .8 / scale);
     const ink = base => hot ? sel : base;
     switch (i.kind) {
@@ -778,7 +772,7 @@ globalThis.AtriumSchObjects = (() => {
   const rotate = step => T()?.rotate(step) ?? false, cancel = () => T()?.cancel(), active = () => !!T()?.active(), floating = () => T()?.floating() ?? null;
   const descend = (symbol, entry, c) => command("sch-hierarchy-down", c, {symbol, entry}).catch(e=>c.info(e.message));
   const toolHost = {el, button, descend, grid:GRID};
-  const rotatable = i => (i?.kind==="image" && !!i.asset && globalThis.AtriumLabs?.notebookEnabled()!==false) || ["power", "port", "offsheet", "busentry"].includes(i?.kind);
+  const rotatable = i => (i?.kind==="image" && !!i.asset) || ["power", "port", "offsheet", "busentry"].includes(i?.kind);
   function rotateItem(i, step) {
     if (i.kind === "power") i.direction = ((i.direction || 0) + (step < 0 ? 1 : 3)) % 4;
     else i.angle = ((i.angle || 0) + (step < 0 ? 270 : 90)) % 360;
@@ -786,7 +780,6 @@ globalThis.AtriumSchObjects = (() => {
   // Double-click: a sheet symbol (or one of its entries) opens the child sheet; a port on a
   // child sheet goes up to the parent's matching entry.
   function dblclick(item, p, c) {
-    if(globalThis.AtriumLabs?.notebookEnabled()===false && A.notebookItemKind(item))return true;
     if (item?.kind==="image" && item.asset || item?.richText ||
         item?.kind==="textframe" && (item.widget || item.calculation || item.math===true)) {
       if (T() || globalThis.AtriumLazy) command("edit-notebook-object",c,item).catch(e=>c.info(e.message));

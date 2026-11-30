@@ -145,7 +145,7 @@ globalThis.AtriumSchPlace = (() => {
   // leaves both to the plain wire stretch.
   function mirrorItems(doc, defs, ids, axis, pivot, touched, {avoidPinShorts = true} = {}) {
     const A = Atrium, set = ids instanceof Set ? ids : new Set(ids);
-    const items = doc.items.filter(i => set.has(i.id) && mirrorable(i, doc.kind || "schematic") && !(globalThis.AtriumLabs?.notebookEnabled()===false && A.notebookItemKind(i)));
+    const items = doc.items.filter(i => set.has(i.id) && mirrorable(i, doc.kind || "schematic"));
     if (!items.length) return 0;
     if (touched) for (const item of items) touched.add(item);
     const c = pivot || pivotOf(doc, defs, items), fx = axis === "x";

@@ -146,7 +146,7 @@ globalThis.AtriumBars = (() => {
   }
   const defaultList = k => defaults(entries().filter(e => e.sep || !hiddenOn(k).has(e.id)), k, extNodes().map(n => ({id:idOf(n), when:n.dataset.when || ""})), allows);
   const effective = k => listFor(k) ?? defaultList(k);
-  // Commands come and go (macros, extensions, Experimental features): a stored bar draws what exists now.
+  // Commands come and go (macros, extensions): a stored bar draws what exists now.
   // The bars and the faces change through their preferences (an edit, a flyout choice, Restore Defaults,
   // Reset all, a settings import) and commands through the key map: a microtask after either, the bar is
   // drawn again when the stored bar or the faces differ from what it shows.
@@ -269,8 +269,8 @@ globalThis.AtriumBars = (() => {
   function flyoutOn(n, key, from) {
     n.classList.add("has-flyout"); n.dataset.toolGroup = key;
     n.setAttribute("aria-haspopup", "menu"); n.setAttribute("aria-expanded", "false");
-    // A face keeps its button's place: the same document kind and the same notebook gate.
-    for (const a of ["data-scope", "data-notebook-action"]) if (from?.hasAttribute(a)) n.setAttribute(a, from.getAttribute(a)); else if (from) n.removeAttribute(a);
+    // A face keeps its button's place: the same document kind.
+    if (from?.hasAttribute("data-scope")) n.setAttribute("data-scope", from.getAttribute("data-scope")); else if (from) n.removeAttribute("data-scope");
     return n;
   }
   // Whether a group holds an id now, so a remembered face is still one of its commands: a user's group
@@ -411,7 +411,7 @@ globalThis.AtriumBars = (() => {
   // Rows for a button's flyout, or null for a built-in group (GROUPS, drawings). A promise for a
   // group a module provides: the notebook's Widgets (AtriumWidgetCatalogue.toolGroups).
   async function provided(key, k) {
-    if (k !== "schematic" || G.AtriumLabs?.notebookEnabled?.() !== true) return [];
+    if (k !== "schematic") return [];
     const L = G.AtriumLazy;
     await L.need(["AtriumPalette", "AtriumWidgetCatalogue"]);
     const rows = await G.AtriumWidgetCatalogue.toolGroups?.[key]?.() || [];

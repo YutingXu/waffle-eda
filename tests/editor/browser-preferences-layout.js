@@ -9,7 +9,7 @@ const {fields, measureFieldText, fieldTextResults, failures} = require("../suppo
 const providers = ["AtriumCanvasGPUPref", "AtriumExtensionDev", "AtriumCollabPresence", "AtriumCamera", "AtriumChecks",
   "AtriumExternalTools", "AtriumInsightsUI", "AtriumRouteSuggest", "AtriumClipHistory", "AtriumHistoryPanel", "AtriumThemePicker"];
 const routes = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard", "toolbars",
-  "extensions", "library", "collaboration", "labs"];
+  "extensions", "library", "collaboration"];
 const legacySections = {search:"keyboard", "route-suggestions":"routing", clipboard:"general", history:"general",
   energy:"display", "external-tools":"extensions", "extension-dev":"extensions"};
 const closeEnough = (actual, expected, name) => assert.ok(Math.abs(actual - expected) < 0.6, `${name}: expected ${expected}px, got ${actual}px`);
@@ -302,7 +302,6 @@ module.exports = async function preferencesLayout(browser) {
         await AtriumLazy.need("AtriumPrefs");
         await Promise.all(providers.map(module => AtriumLazy.need(module)));
         AtriumTheme.set({preset:name === "dark" ? "dark" : "light", followSystem:false, motion:"off"});
-        AtriumPrefs.set("labs.notebook", true);
       }, {providers,name});
       assert.equal(await page.evaluate(() => !!globalThis.AtriumPrefsControls), false, "opening the editor does not load Settings controls");
       const file = page.locator('.work-menu[data-menu="file"]');

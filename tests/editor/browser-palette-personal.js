@@ -19,7 +19,6 @@ async function palette(page, query) {
 const choose = (panel, text) => panel.getByRole("option").filter({hasText:text}).first().click();
 async function launch(browser, theme, touch = false) {
   const page = await browser.newPage({viewport:{width:touch?760:1440,height:900},hasTouch:touch,colorScheme:theme,reducedMotion:"reduce"});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   page.setDefaultTimeout(12000);
   await page.route(/^https?:/, r => r.abort());
   await page.goto(url);

@@ -16,8 +16,6 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
   }
   const find=(h,docId,itemId)=>h.project().documents.find(d=>d.id===docId)?.items.find(i=>i.id===itemId);
   function open(itemId,h=G.AtriumNavHost) {
-    const signal=G.AtriumLabs?.notebookSignal();
-    if(signal?.aborted)return false;
     const project=h.project(),doc=h.doc(),found=find(h,doc.id,itemId);
     if (!W.isWidget(found)) return false;
     session?.close();
@@ -31,7 +29,7 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
     const head=el("header"), actions=el("div"), done=button("Done",async()=>{const ui=G.AtriumNumericFields;if(!ui?.pending(dlg) || await ui.flush(dlg))dlg.close();});
     done.classList.add("is-primary");actions.append(done);head.append(el("h2",W.types[found.widget.type] || found.text),actions);
     dlg.setAttribute("aria-label",head.firstChild.textContent);status.setAttribute("role","status");dlg.append(head,body,status);document.body.append(dlg);
-    const get=()=>!signal?.aborted && h.project()===project && find(h,doc.id,itemId);
+    const get=()=>h.project()===project && find(h,doc.id,itemId);
     let detached=false, frame=0, authored=false, selfWriting=0, mentionCleanups=[];
     const clearMentions=()=>{while(mentionCleanups.length)try{mentionCleanups.pop()();}catch{}};
     const schedule=(force=false)=>{

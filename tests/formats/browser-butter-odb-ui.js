@@ -55,7 +55,7 @@ run("odb", async ({browser, profile, shot}) => {
     await lines.getByText("1 s").waitFor();
     await shot(card, "progress");
     const cases = [
-      ["disabled", {status:"skipped", message:"ODB++ output is disabled in Experimental features."}, "ODB++ is turned off", "Experimental features…", "labs"],
+      ["disabled", {status:"skipped", message:"ODB++ output is disabled in Experimental features."}, "ODB++ is turned off", null, null],
       ["no-board", {status:"skipped", message:"The project has no PCB layout.", noBoard:true}, "This project has no PCB", "Add PCB…", "add-pcb"],
       ["no-outline", {status:"error", message:"Define a closed board shape before exporting ODB++."}, "Define a closed board shape", "Board shape…", "board-shape"],
       ["worker", {status:"error", message:"The output worker stopped."}, "The output worker is unavailable", "Try again", "retry"],
@@ -64,8 +64,10 @@ run("odb", async ({browser, profile, shot}) => {
       await draw(row);
       await lines.getByText(text, {exact:false}).waitFor();
       assert.equal(await card.getAttribute("data-odb"), key);
-      await lines.getByRole("button", {name:action}).click();
-      assert.deepEqual(await page.evaluate(() => odbActs), [act]);
+      if (action) {
+        await lines.getByRole("button", {name:action}).click();
+        assert.deepEqual(await page.evaluate(() => odbActs), [act]);
+      } else assert.equal(await lines.getByRole("button").count(), 0);
       await shot(card, "problem-" + key);
     }
     assert.deepEqual(errors, []);

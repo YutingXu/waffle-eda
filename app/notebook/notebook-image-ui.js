@@ -9,7 +9,6 @@ globalThis.AtriumNotebookImageUI = (() => {
   const button=(name,fn)=>{const b=element("button",name,"ui-button");b.type="button";b.onclick=fn;return b;};
   const nameOf=s=>String(s||"Image").split(/[\\/]/).pop().replace(/[\x00-\x1f]/g,"").slice(0,255)||"Image";
   function current(host,doc,session) {
-    if(G.AtriumLabs?.notebookEnabled()===false)throw Error("Enable notebook features in Preferences › Experimental features to edit attachments.");
     if(!session || session.readOnly || session.canEdit?.(doc.id)===false || host.folderProject()!==session || host.doc()!==doc || doc.kind!=="schematic")
       throw Error("Choose an editable schematic in a folder project.");
   }
@@ -186,12 +185,11 @@ globalThis.AtriumNotebookImageUI = (() => {
   }
   async function insertIntoSheet({host=G.AtriumNavHost,point,file,camera=false,source,dropToken,signal,approved,beforeCommit}={}) {
     const doc=host.doc(),session=host.folderProject?.(),temps=[],operation=new AbortController();
-    const cancel=()=>operation.abort(),originalSignal=signal,labs=G.AtriumLabs?.notebookSignal();
+    const cancel=()=>operation.abort(),originalSignal=signal;
     const watch=()=>{if(host.doc()!==doc||host.folderProject?.()!==session)cancel();};
     const stopDoc=host.on?.("document",watch),stopProject=host.on?.("replace",cancel);
     originalSignal?.addEventListener("abort",cancel,{once:true});
-    labs?.addEventListener("abort",cancel,{once:true});
-    if(originalSignal?.aborted||labs?.aborted)cancel();
+    if(originalSignal?.aborted)cancel();
     signal=operation.signal;
     function check(){if(signal.aborted)throw new DOMException("Cancelled","AbortError");current(host,doc,session);}
     try {
@@ -231,7 +229,7 @@ globalThis.AtriumNotebookImageUI = (() => {
       }
       if(meta.omitted)host.info?.("Placed the supported SVG graphics. Unsupported elements were omitted.");
       return row;
-    } finally {stopDoc?.();stopProject?.();originalSignal?.removeEventListener("abort",cancel);labs?.removeEventListener("abort",cancel);for(const t of temps)await Promise.resolve(session.releaseAsset?.({assetToken:t.assetToken})).catch(()=>{});}
+    } finally {stopDoc?.();stopProject?.();originalSignal?.removeEventListener("abort",cancel);for(const t of temps)await Promise.resolve(session.releaseAsset?.({assetToken:t.assetToken})).catch(()=>{});}
   }
   async function editOnSheet(row,host=G.AtriumNavHost) {
     const doc=host.doc(),session=host.folderProject?.();current(host,doc,session);
@@ -280,14 +278,12 @@ globalThis.AtriumNotebookImageUI = (() => {
   }
   let pending=0;
   async function withImageDraft(run) {
-    if(G.AtriumLabs?.notebookEnabled()===false)return false;
     pending++;
     try {return await run();} finally {pending--;}
   }
   const insert=options=>withImageDraft(()=>insertIntoSheet(options));
   const edit=(...args)=>withImageDraft(()=>editOnSheet(...args));
   function dropCaptured(grant,dropToken,x,y,{signal}={}) {
-    if(G.AtriumLabs?.notebookEnabled()===false)return false;
     const host=G.AtriumNavHost, canvas=host.canvas();
     const session=host.folderProject?.(), doc=host.doc();
     if(signal?.aborted||!session||session.grant!==grant||session.readOnly||session.canEdit?.(doc.id)===false||doc.kind!=="schematic")return false;

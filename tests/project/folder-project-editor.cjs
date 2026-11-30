@@ -247,7 +247,6 @@ const td = new TextDecoder(), te = new TextEncoder();
   assert.ok(!reads.slice(beforeAdditive).includes(additive.opaque));
 
   {
-    await AtriumPrefs.set("labs.notebook",true);
     for (const feature of ["tables", "numericFields", "links"]) await AtriumPrefs.set("butter."+feature,true);
     await AtriumLazy.need(["AtriumButterEditor", "AtriumTableFormat", "AtriumSheetWidgets", "AtriumLinkRecord"]);
     const T = AtriumTableData, run = AtriumButterEditor.apply;

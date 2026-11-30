@@ -101,7 +101,6 @@ async function noteHover(page) {
   await page.evaluate(() => { if (AtriumReviewAnnotate?.isOn?.()) AtriumReviewAnnotate.exit(); });
   // A sticky note like the beta tester's "Power switch" note, in the middle of the view.
   await page.evaluate(async () => {
-    if (!AtriumLabs.notebookEnabled()) AtriumPref.set("labs.notebook", true);   // notes are a Labs preview before Apricot
     await AtriumLazy.need("AtriumMarkup");
     const h = AtriumNavHost, d = h.doc(), p = h.project(), c = h.canvas();
     const at = h.view().screenToWorld([c.clientWidth * .3, c.clientHeight * .7]).map(v => Math.round(v));

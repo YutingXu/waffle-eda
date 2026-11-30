@@ -193,11 +193,7 @@ async function currentFolderActions(mac) {
 // same real bridge handles delayed host messages and the final single-use placement.
 async function notebookDrops() {
   const {window, windowEvents, calls, host, context} = load();
-  context.document.documentElement = {dataset:{release:"apricot-preview"},toggleAttribute(){}};
   vm.runInNewContext(appSource("editor/labs.js"),context);
-  let enabled=false, sync;
-  context.AtriumLabs.bind({get:()=>enabled,on(_key,listener){sync=listener;}});
-  const setLabs = next => {enabled=next; sync();};
   const sheets = [{kind:"schematic", id:"cover"}, {kind:"schematic", id:"gallery"}], session = {grant:"folder"};
   let doc = sheets[0], currentSession = session, inputLoads = 0, imageLoads = 0, resumeLoad;
   const events = new EventTarget(), placed = [];
@@ -227,12 +223,7 @@ async function notebookDrops() {
     host({type:"notebookDropOffer", grant:target.grant, ownerId:target.ownerId, epoch:target.epoch, dropToken:token, x:.25, y:.5});
   }
   const adopted = window.AtriumHost.folderAdopt({grant:session.grant});
-  reply(last("folderAdopt"), true); await adopted;
-  assert.equal(inputLoads,0,"cold Labs-off folder never loads the typed drop implementation");
-  assert.equal(last("notebookDropTarget"),undefined);
-  offer("off",{grant:session.grant,ownerId:"cover",epoch:0});
-  assert.equal(last("notebookDropCancel").dropToken,"off");
-  setLabs(true); await tick();
+  reply(last("folderAdopt"), true); await adopted; await tick();
   assert.equal(inputLoads,1);
   const first = last("notebookDropTarget");
   go(1); go(0); offer("delayed", first);
@@ -261,13 +252,6 @@ async function notebookDrops() {
   assert.equal(last("notebookDropTarget").ownerId, null, "a hidden or navigating page withdraws its receiving sheet");
   windowEvents.dispatchEvent(new Event("pageshow"));
   assert.equal(last("notebookDropTarget").ownerId, "cover");
-  offer("disabling"); reply(last("notebookDropAccept"),true); await tick();
-  setLabs(false); resumeLoad(); await tick();
-  assert.equal(last("notebookDropTarget").ownerId,null);
-  assert.equal(last("notebookDropCancel").dropToken,"disabling");
-  assert.equal(placed.length,1,"disabling cannot commit an in-flight drop");
-  setLabs(true); await tick();
-  assert.equal(last("notebookDropTarget").ownerId,"cover");
   offer("closing"); const closing = last("notebookDropAccept");
   currentSession = {grant:"replacement"}; events.dispatchEvent(new Event("replace")); reply(closing, true); await tick();
   assert.equal(last("notebookDropTarget").ownerId, null);

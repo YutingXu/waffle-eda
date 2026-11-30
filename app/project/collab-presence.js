@@ -603,7 +603,7 @@ globalThis.AtriumCollabPresence = (() => {
       setSessionNotice(null);
       try {
         // A peer can introduce a full table even while this project has no widgets.
-        const widgets = G.AtriumLabs?.notebookEnabled() !== false ? ["AtriumWidgetCatalogue", "AtriumTableData", "AtriumNotebook"] : [];
+        const widgets = ["AtriumWidgetCatalogue", "AtriumTableData", "AtriumNotebook"];
         await G.AtriumLazy?.need?.(["AtriumCollabCRDT", "AtriumCollabTransport", "AtriumCollabCursors", "AtriumCollabObjectMotion", "AtriumUndoStore", ...widgets, ...(url === "pair" ? ["AtriumCollabPair"] : [])]);
         if (S !== session) return;
         session.cursors = G.AtriumCollabCursors.create(host, peers, COLOURS);
@@ -1322,18 +1322,6 @@ globalThis.AtriumCollabPresence = (() => {
         return true;
       }
       commitNow();
-      if(G.AtriumLabs?.notebookEnabled()===false && S.r.historyTouches(redo,(item,key,after,before)=>{
-        if(!item){
-          if(key!=="rules")return false;
-          const clauses=book=>JSON.stringify(book?.list?.filter(r=>r.origin?.kind==="calculation") || []);
-          return clauses(after)!==clauses(before);
-        }
-        if(item.kind==="schematic")return key==="notesLayer" || (key==null && item.notesLayer!=null);
-        const kind=G.Atrium.notebookItemKind;
-        return !!(kind(item) || key && (kind({...item,[key]:before}) || kind({...item,[key]:after})));
-      })){
-        host.info?.("Notebook items are read-only while notebook features are off.");return true;
-      }
       const b = redo ? S.r.redo() : S.r.undo();
       if (!b) { say(redo ? "Nothing of yours to redo" : "Nothing of yours to undo"); return true; }
       patchHost(S, S.r.touches(b));

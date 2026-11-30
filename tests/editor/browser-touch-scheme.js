@@ -377,10 +377,9 @@ async function openDemo(page) {
 }
 
 module.exports = async function touchScheme(browser) {
-  for (const labs of [false, true]) for (const theme of ["light", "dark"]) {
-    const label = `${theme}${labs ? " with Labs" : ""}`;
+  for (const theme of ["light", "dark"]) {
+    const label = theme;
     const page = await browser.newPage({viewport:{width:1280, height:860}, hasTouch:true}), errors = [];
-    if (labs) await require("../fixtures/notebook-labs.cjs").profile(page);
     page.on("pageerror", error => errors.push(error.message));
     try {
       await openDemo(page);
@@ -407,7 +406,7 @@ module.exports = async function touchScheme(browser) {
     assert.equal(cue, false, "reduced motion: the lift cue shows without a scale pulse");
     assert.equal(await page.locator(".touch-lift").count(),0,"cancelling a held touch removes the lift cue");
   } finally { await page.close(); }
-  console.log("PASS touch scheme on a dense board: pan anywhere unselected, tap select and cycle, drag the selection, hold to pick up or box-select, hold for the menu, pinch, two/three-finger undo/redo, tools, stylus, no touch hover, light/dark, Preview/Labs, reduced motion");
+  console.log("PASS touch scheme on a dense board: pan anywhere unselected, tap select and cycle, drag the selection, hold to pick up or box-select, hold for the menu, pinch, two/three-finger undo/redo, tools, stylus, no touch hover, light/dark, reduced motion");
 };
 
 if (require.main === module) {

@@ -163,7 +163,6 @@ async function checkColdWheel(page) {
 
 module.exports = async function touchNavigation(browser) {
   const page = await browser.newPage({viewport:{width:1480,height:950}, hasTouch:true}), errors = [];
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   page.on("pageerror", err => errors.push(err.message));
   try {
     await checkColdWheel(page);

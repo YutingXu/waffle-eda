@@ -7,7 +7,6 @@
 // Recent choices use stable keys and the existing local search.usage preference.
 globalThis.AtriumPalette = (() => {
   const C = globalThis.AtriumNavCommon;
-  const enhanced = () => globalThis.AtriumLabs?.notebookEnabled() === true;
   const t = globalThis.AtriumI18n?.define({
     "palette.calculating":"Calculating…",
     "palette.no_answer":"No calculation result",
@@ -255,7 +254,6 @@ globalThis.AtriumPalette = (() => {
       const name = menu.querySelector("summary")?.textContent.trim() || "";
       for (const b of menu.querySelectorAll(".menu-items [data-action]")) {
         const a = b.dataset.action;
-        if (!enhanced() && (globalThis.AtriumLabs?.allowsAction?.(a) === false || globalThis.AtriumKeymap?.command(a)?.notebook || b.hasAttribute("data-notebook-action"))) continue;
         const hidden = b.hidden || b.disabled || !!b.closest(".submenu[hidden]");
         if (out.has(a) && !out.get(a).hidden) continue;
         const icon = b.querySelector("svg use")?.getAttribute("href")?.replace(/^#/, "");
@@ -443,7 +441,7 @@ globalThis.AtriumPalette = (() => {
   const providers = new Map(), streamGroups = new Set();
   let scope = "", scopedProvider = null, inline = new Map(), usage = new Map(), lastPartial = 0;
   function withAliases(e) {
-    const aliases = session?.enhanced && globalThis.AtriumPalettePersonal?.aliases?.(e.key);
+    const aliases = session && globalThis.AtriumPalettePersonal?.aliases?.(e.key);
     return aliases?.length ? {...e,aliases,keywords:[...aliases,e.keywords || ""].join(" ")} : e;
   }
   const KINDS = {">":new Set(["command"]), "@":new Set(["component","net","netclass","port","pin","document"]),
@@ -469,7 +467,7 @@ globalThis.AtriumPalette = (() => {
     };
   }
   function invalidateProvider(id) {
-    if (!IX || !session?.enhanced) return;
+    if (!IX || !session) return;
     if (id === "personal") refreshSources(); else providerEntries(id);
     for (const name of streamGroups) {
       const entries = IX.source(name);
@@ -494,11 +492,11 @@ globalThis.AtriumPalette = (() => {
     IX.setGroup("provider:" + id, list);
   }
   function snapshot(raw) {
-    const A = raw.enhanced && globalThis.AtriumPaletteActions, surface = raw.enhanced ? raw.surface || A?.surface?.(raw.target) : null;
+    const A = globalThis.AtriumPaletteActions, surface = raw.surface || A?.surface?.(raw.target);
     const d = host.doc(), v = host.view?.(), c = host.canvas?.();
     const point = raw.point || surface?.point?.() || v?.screenToWorld?.([(c?.clientWidth || 0)/2, (c?.clientHeight || 0)/2]) || [0,0];
     const selection = Object.freeze([...(raw.selection || [])]);
-    const context = {host, surface, enhanced:raw.enhanced, labsSignal:raw.enhanced ? globalThis.AtriumLabs.notebookSignal() : undefined, instanceId:raw.instanceId, docId:raw.docId || host.currentId(), kind:surface?.kind || d.kind,
+    const context = {host, surface, enhanced:true, instanceId:raw.instanceId, docId:raw.docId || host.currentId(), kind:surface?.kind || d.kind,
       point:Object.freeze([...point]), pointerType:raw.pointerType, selection, selectedKind:selection.length ? d.items?.find(i => i.id === selection[0])?.kind : null,
       tool:raw.tool, mode:!dialog ? "insert" : dialog.dataset.mode === "command" && !commandScope() ? "search" : dialog.dataset.mode, source:raw.source || raw.entrance};
     return Object.freeze({...context,...A?.context?.(host, context)});
@@ -508,15 +506,15 @@ globalThis.AtriumPalette = (() => {
   // request at the point Insert at pointer uses from the keyboard (the canvas centre). A promise: the
   // providers that list those rows (palette-actions.js) load first.
   async function toolGroup(groups) {
-    if (!host?.doc?.() || !enhanced()) return [];
+    if (!host?.doc?.()) return [];
     await globalThis.AtriumLazy.need("AtriumPaletteActions");
-    if (!host?.doc?.() || !enhanced()) return [];
-    const context = snapshot({enhanced:true, pointerType:"keyboard", source:"active-bar"}), out = [];
+    if (!host?.doc?.()) return [];
+    const context = snapshot({pointerType:"keyboard", source:"active-bar"}), out = [];
     for (const p of providers.values()) {
       let list = [];
       try {list = p.entries?.(context) || [];} catch (error) {host?.info?.(error.message);}
       for (const e of list) if ((e?.kind || "insert") === "insert" && groups.includes(e.group) && typeof e.run === "function")
-        out.push({id:e.key, label:e.label, icon:e.icon, run:() => e.run({context, values:{}, argument:"", signal:context.labsSignal})});
+        out.push({id:e.key, label:e.label, icon:e.icon, run:() => e.run({context, values:{}, argument:""})});
     }
     return out;
   }
@@ -524,11 +522,11 @@ globalThis.AtriumPalette = (() => {
     if (!IX || !session) return;
     const surface = session.surface;
     const commands = surface ? surface.commands?.() || [] : commandEntries();
-    IX.setGroup("commands", session.enhanced && globalThis.AtriumPalettePersonal ? commands.map(withAliases) : commands);
+    IX.setGroup("commands", globalThis.AtriumPalettePersonal ? commands.map(withAliases) : commands);
     IX.setGroup("surface", surface?.objects?.() || []);
     IX.setGroup("files", surface ? [] : fileEntries());
     IX.setGroup("settings", surface ? [] : settingEntries());
-    if (session.enhanced) for (const id of providers.keys()) providerEntries(id);
+    for (const id of providers.keys()) providerEntries(id);
   }
   function startIndex() {
     if (!host || IX || !globalThis.AtriumSearchIndex) return;
@@ -538,12 +536,12 @@ globalThis.AtriumPalette = (() => {
     requestIndex();
   }
   function syncProject() {
-    return IX.sync(host.project(),host.defs(),{journal:globalThis.AtriumUndoStore,notebook:enhanced(),documentRefs:() => host.documentRefs?.()});
+    return IX.sync(host.project(),host.defs(),{journal:globalThis.AtriumUndoStore,notebook:true,documentRefs:() => host.documentRefs?.()});
   }
   let loadingFamilies;
   function requestIndex() {
     if (!IX || !dialog?.open || query?.designQuery || indexedAt === indexChanges || indexing || globalThis.AtriumPower?.visible?.() === false) return;
-    if (enhanced() && host.project()?.componentFamilies?.length && !globalThis.AtriumComponentFamilies && loadingFamilies !== null) {
+    if (host.project()?.componentFamilies?.length && !globalThis.AtriumComponentFamilies && loadingFamilies !== null) {
       const resume = () => {loadingFamilies = null; indexChanges++; requestIndex();};
       loadingFamilies ??= globalThis.AtriumLazy?.need("AtriumComponentFamilies").then(resume,resume);
       if (loadingFamilies) return;
@@ -569,13 +567,11 @@ globalThis.AtriumPalette = (() => {
     return true;
   }
   function stopIndex() {indexing?.cancel(); indexing = null;}
-  const notebookHelp = new Set(["palette-contributions","declarative-screens","streaming-search","pure-calculation-functions","sheet-widgets"]);
   function staticSources() {
     const D = globalThis.AtriumSearchData;
     if (!D || !IX) return;
-    const showNotebook=enhanced();
-    IX.setGroup("prefs", D.prefs.filter(row=>showNotebook || row[3]!=="search").map(([key,label,help,page,title]) => ({key:"pref:" + key, kind:"setting", label, detail:"Preferences › " + title + (help ? " · " + help : ""), alias:key.replace(/[.]/g," "), run:() => openPref(page,key)})));
-    IX.setGroup("help", D.help.filter(([file,,anchor])=>showNotebook || !["docs/calculation-helpers.md","docs/calculations.md"].includes(file) && !(file==="docs/extension-api.md" && notebookHelp.has(anchor))).map(([file,heading,anchor,title]) => ({key:"help:" + file + "#" + anchor, kind:"help", label:heading, detail:"Help › " + title, run:() => openHelp(file,anchor)})));
+    IX.setGroup("prefs", D.prefs.map(([key,label,help,page,title]) => ({key:"pref:" + key, kind:"setting", label, detail:"Preferences › " + title + (help ? " · " + help : ""), alias:key.replace(/[.]/g," "), run:() => openPref(page,key)})));
+    IX.setGroup("help", D.help.map(([file,heading,anchor,title]) => ({key:"help:" + file + "#" + anchor, kind:"help", label:heading, detail:"Help › " + title, run:() => openHelp(file,anchor)})));
   }
   function openPref(page, key) {
     Promise.resolve(globalThis.AtriumLazy?.need?.("AtriumPrefs")).then(() => {
@@ -604,16 +600,15 @@ globalThis.AtriumPalette = (() => {
       };
       e.run = async req => {
         const def = await definition(rec);
-        if (!def || req.signal?.aborted || req.context.labsSignal?.aborted || req.context.docId !== host.currentId()) return;
-        return req.context.enhanced && globalThis.AtriumPaletteActions?.placeLibrary ? AtriumPaletteActions.placeLibrary(def,{...req,library:rec.library}) : placeLibrary(def.id);
+        if (!def || req.signal?.aborted || req.context.docId !== host.currentId()) return;
+        return globalThis.AtriumPaletteActions?.placeLibrary ? AtriumPaletteActions.placeLibrary(def,{...req,library:rec.library}) : placeLibrary(def.id);
       };
     } else e.run = () => gotoObject(rec.target);
     return rec.entry = e;
   }
   const requestOf = (e, values = {}) => ({context:session,scope,providerId:scopedProvider,library:e?.kind === "library" ? IX?.get(e.key)?.library : null,query:query?.text || "",queryId:query?.id,argument:e?.argument || "",values,signal:query?.controller.signal});
-  function recordAllowed(r, ctx, notebook) {
+  function recordAllowed(r, ctx) {
     if (r.e?.stream || r.e?.ephemeral) return false;
-    if (!notebook && (r.kind === "notebook" || r.e?.provider)) return false;
     if (!ctx) return true;
     if (ctx.surface && !r.e) return false;
     if (ctx.surface && ["setting","help","file"].includes(r.kind) && !r.e?.provider) return false;
@@ -701,17 +696,16 @@ globalThis.AtriumPalette = (() => {
       usage.size ? key => usage.get(key) || 0 : null;
     const exactText = ctx && !mode ? AtriumSearchIndex.norm(text) : "";
     const exactKind = ctx?.mode === "insert" ? "Insert" : ctx?.mode === "command" ? "Commands" : null;
-    const notebook = enhanced();
     const libraryView = !facet && scope !== "provider" && !ctx?.surface ?
       !ctx ? 3 : ctx.kind === "pcb" ? 2 : ctx.kind === "schematic" ? 1 : 0 : 0;
     // Indexed project parts have no provider, document or command-context boost.
     // Give the index their fixed group and the exact-title and usage boosts directly.
     const libraryRanking = ctx && libraryView && (!kinds || kinds.has("library")) && indexedAt === indexChanges ?
       {group:bySource ? "Library" : "Insert",exact:exactKind === "Insert" ? exactText : null,usage} : null;
-    const hits = IX.search(text,{kinds,families:notebook,usage:usageBoost,currentDoc:ctx?.docId || host.currentId(),limit:mode || narrow === "library" ? LIMIT : 24,
+    const hits = IX.search(text,{kinds,families:true,usage:usageBoost,currentDoc:ctx?.docId || host.currentId(),limit:mode || narrow === "library" ? LIMIT : 24,
       libraryView,libraryRanking,
       group:localGroup,bonus:r => pinRef && (r.pinNumber === pin || r.pinName === pin) ? 500 : exactKind && r.ln === exactText && section(r) === exactKind ? 35 : 0,
-      filter:r => scope !== "provider" && (!pinRef || r.pinRef === pinRef && (r.pinNumber.startsWith(pin) || r.pinName.startsWith(pin))) && recordAllowed(r,ctx,notebook) && (!facet || r.kind === "library" && AtriumCatalogue.matches(r.def,facet)),
+      filter:r => scope !== "provider" && (!pinRef || r.pinRef === pinRef && (r.pinNumber.startsWith(pin) || r.pinName.startsWith(pin))) && recordAllowed(r,ctx) && (!facet || r.kind === "library" && AtriumCatalogue.matches(r.def,facet)),
       browse:!text,recent:ctx ? usage.keys() : Object.keys(usageMap()).concat(recent)});
     const rows = [], seen = new Map();
     for (const h of hits) {
@@ -759,7 +753,7 @@ globalThis.AtriumPalette = (() => {
       input.value = input.value.slice(1);
       input.setSelectionRange(Math.max(0,selectionStart-1),Math.max(0,selectionEnd-1),selectionDirection);
       setCommandScope(true);
-    } else if (commandScope() && (/^[@:]/.test(input.value) || session?.enhanced && input.value.startsWith("/"))) {
+    } else if (commandScope() && /^[/@:]/.test(input.value)) {
       setCommandScope(false);
     }
   }
@@ -817,13 +811,10 @@ globalThis.AtriumPalette = (() => {
   }
   function refreshIndexedResults() {
     if (!query) return;
-    const {mode,q} = currentSearch();
+    const {mode} = currentSearch();
     // Project indexing adds documents, objects and components. Command sources
     // have their own invalidation and do not need to rerank when those arrive.
     if (mode === ">") return;
-    // The stock empty browse uses live sources directly. Indexed additions can
-    // affect a typed search or the empty-state message, and edits can change those live rows.
-    if (!session?.enhanced && query.sourceVersion === indexChanges && results.length && !q) return;
     scheduleRefresh();
   }
   function appendFreshLocal(next) {
@@ -839,7 +830,9 @@ globalThis.AtriumPalette = (() => {
         const e = results[i];
         const retiredStream = e.stream && !IX.has(e.key);
         const retiredFamily = e.kind === "library" && e.family && !fresh.has(e.key) && IX.get(e.key)?.family !== e.family;
-        if (!retiredStream && !retiredFamily) continue;
+        const retiredDesign = !e.provider && !e.stream && !fresh.has(e.key) && !IX.has(e.key) &&
+          ["component","net","netclass","port","pin","document","notebook"].includes(e.kind);
+        if (!retiredStream && !retiredFamily && !retiredDesign) continue;
         results.splice(i,1); removed++;
       }
       if (!removed) continue;
@@ -994,12 +987,11 @@ globalThis.AtriumPalette = (() => {
       void designResults(query,mode,q);
       return;
     }
-    const rich = session.enhanced;
     query.sourceVersion = indexChanges;
     const timing = globalThis.AtriumDiagnostics?.performance?.begin("search", "search");
     let next;
     try {
-      next = !rich && !q && mode !== ":" && entryScope() !== "library" ? search(sources(mode,q),"",{recent}) : ranked(mode,q,rich ? session : null,true);
+      next = ranked(mode,q,session,true);
       timing?.end("completed");
     } catch (error) {
       timing?.end("failed");
@@ -1007,23 +999,23 @@ globalThis.AtriumPalette = (() => {
     }
     next.groups ??= [];
     next.total ??= next.length;
-    next = arrangeCommandMatches(next,mode,!rich);
-    if (rich && !next.length && !mode && !scope && q && query.catalogue !== "loading" && indexedAt === indexChanges) {
+    next = arrangeCommandMatches(next,mode,false);
+    if (!next.length && !mode && !scope && q && query.catalogue !== "loading" && indexedAt === indexChanges) {
       const fallback = [];
       for (const p of providers.values()) if (p.fallback) fallback.push(...(p.fallback(requestOf()) || []));
       if (fallback.length) {next.push(...fallback); next.total = next.length; next.groups.push({name:"Actions",start:0,count:next.length,total:next.length});}
     }
     const calc = globalThis.AtriumCalculationIntent || globalThis.AtriumCalculations;
-    if (rich && newQuery && !mode && !scope && (calculationAvailable || globalThis.AtriumCalculations) && calc?.acceptsPaletteText?.(input.value,session)) {
+    if (newQuery && !mode && !scope && (calculationAvailable || globalThis.AtriumCalculations) && calc?.acceptsPaletteText?.(input.value,session)) {
       next.unshift(pendingAnswer(input.value));
       for (const g of next.groups) g.start++;
       next.groups.unshift({name:"Answer",start:0,count:1,total:1}); next.total++;
       query.answer = true;
     }
-    if (newQuery || !rich || !results.length) results = next;
+    if (newQuery || !results.length) results = next;
     else appendFreshLocal(next);
     render(newQuery);
-    if (rich && newQuery && !mode && q) {
+    if (newQuery && !mode && q) {
       if (query.answer) quickAnswer();
       query.timer = setTimeout(() => stream(q),90);
     }
@@ -1067,14 +1059,14 @@ globalThis.AtriumPalette = (() => {
       const verb = section(e) === "Insert" ? "palette.insert_item" : e.kind === "command" ? "palette.run_item" : "palette.open_item";
       list.push({id:"primary",label:t(verb,{name:label}),hint:"Enter",keepOpen:true,run:() => run(i)});
     }
-    if (session.enhanced) list.push(...globalThis.AtriumPaletteActions?.actions?.(e,req) || [],
+    list.push(...globalThis.AtriumPaletteActions?.actions?.(e,req) || [],
       ...e.actions || [], ...globalThis.AtriumPalettePersonal?.actions?.(e,req) || []);
     const rec = e.kind === "library" && IX?.get(e.key);
     if (rec?.def) list.push({id:"show-in-library-tab",label:t("palette.open_library_tab"),hint:"Mod+L",run:() => libraryTab(rec)});
     if (e.options?.length) list.push({id:"options",label:t("palette.edit_options"),keepOpen:true,run:() => options(i)});
     if (globalThis.navigator?.clipboard?.writeText) list.push({id:"copy-label",label:t("palette.copy_name"),run:() => navigator.clipboard.writeText(label)});
     return list.map(a => ({...a,run:() => {
-      const signal = a.keepOpen ? req.signal : req.context.labsSignal;
+      const signal = a.keepOpen ? req.signal : undefined;
       if (!a.keepOpen) close(false);
       Promise.resolve().then(() => !signal?.aborted && a.run({...req,signal})).catch(error=>report(error,signal));
     }}));
@@ -1098,7 +1090,7 @@ globalThis.AtriumPalette = (() => {
       if (e.answer.projectRevision !== host.revision?.()) {quickAnswer(); return;}
     }
     if (apply && (session.surface || session.kind !== "schematic" || !e.answer.actions?.includes(modifier))) return;
-    const actionSignal = e.keepOpen ? req.signal : req.context.labsSignal;
+    const actionSignal = e.keepOpen ? req.signal : undefined;
     const invoke = apply ? () => globalThis.AtriumCalculations?.applyPaletteAnswer(e.answer,modifier,req.context) : () => e.run({...req,signal:actionSignal});
     remember(e.key);
     // Declarative extension commands can open their own view in this same dialog.
@@ -1145,13 +1137,13 @@ globalThis.AtriumPalette = (() => {
     const ctx = snapshot(raw);
     session = ctx;
     startIndex(); refreshSources();
-    if (ctx.enhanced) collectInline();
+    collectInline();
     const openedAt = Date.now();
     usage = new Map(Object.keys(usageMap()).map(key => [key,usageBonus(key,openedAt)]));
     recent.forEach((key,i) => {if (!usage.has(key)) usage.set(key,20-i);});
     if (!view) view = globalThis.AtriumPaletteView.create(dialog,{choose:setActive,run,close,options,actions,request:i => requestOf(results[i])});
     view.open(session); absorbPrefix(); update();
-    if (ctx.enhanced && raw.entryKey?.startsWith("command:ext:")) {
+    if (raw.entryKey?.startsWith("command:ext:")) {
       const initialQuery = query;
       const shortcut = () => {
         const e = IX.get(raw.entryKey)?.e;
@@ -1218,18 +1210,18 @@ globalThis.AtriumPalette = (() => {
   function loadSupport(raw) {
     raw.supportDeferred = false;
     const L = globalThis.AtriumLazy;
-    if (raw.enhanced && !globalThis.AtriumPalettePersonal && L.modules().includes("AtriumPalettePersonal"))
+    if (!globalThis.AtriumPalettePersonal && L.modules().includes("AtriumPalettePersonal"))
       L.need("AtriumPalettePersonal").catch(() => {});
     if (!globalThis.AtriumSearchData)
       L.need("AtriumSearchData").then(() => {staticSources(); refreshIndexedResults();},() => {});
   }
   function resume(d, raw) {
     if (!dialog) build(d);
-    if (raw.enhanced) globalThis.AtriumExtensionPalette?.connect();
+    globalThis.AtriumExtensionPalette?.connect();
     previous = raw.previous; nextChord = raw.continuation; scope = ""; scopedProvider = null;
     stopQuery(); session = null; results = []; active = 0;
     const begin = () => {
-      if (!d.open || d.paletteRequest !== raw || raw.enhanced !== enhanced()) return;
+      if (!d.open || d.paletteRequest !== raw) return;
       if (raw.docId && raw.docId !== host.currentId()) {close(false); return;}
       activate(raw);
       if (raw.supportDeferred) globalThis.AtriumIdle.afterFrame(() => {
@@ -1239,21 +1231,18 @@ globalThis.AtriumPalette = (() => {
     const L = globalThis.AtriumLazy;
     const modules = L.modules();
     calculationAvailable = !!globalThis.AtriumCalculations || modules.includes("AtriumCalculations");
-    const needed = ["AtriumSearchIndex","AtriumPaletteWords"];
-    if (raw.enhanced) {
-      needed.push("AtriumWidgetCatalogue","AtriumPaletteActions");
-      if (calculationAvailable && modules.includes("AtriumCalculationIntent")) needed.push("AtriumCalculationIntent");
-    }
+    const needed = ["AtriumSearchIndex","AtriumPaletteWords","AtriumWidgetCatalogue","AtriumPaletteActions"];
+    if (calculationAvailable && modules.includes("AtriumCalculationIntent")) needed.push("AtriumCalculationIntent");
     needed.push("AtriumPaletteView");
     // A cold, empty Insert view can show its local choices before loading
     // personalization and help. A typed query immediately demands both sources.
     raw.supportDeferred = !IX && d.dataset.mode === "insert" && !input.value;
     if (needed.every(n => globalThis[n])) begin();
     else {
-      // The command index is independent of the cold result view. Keep the existing request,
-      // document and Labs checks while the view is still loading.
+      // The command index is independent of the cold result view. Keep the existing request
+      // and document checks while the view is still loading.
       if (!IX && !raw.surface) L.need(["AtriumSearchIndex","AtriumPaletteWords"]).then(() => {
-        if (d.open && d.paletteRequest === raw && raw.enhanced === enhanced() &&
+        if (d.open && d.paletteRequest === raw &&
             (!raw.docId || raw.docId === host.currentId()) && !session && !IX) startIndex();
       }, () => {});
       L.need(needed).then(begin,report);
@@ -1278,14 +1267,6 @@ globalThis.AtriumPalette = (() => {
     dialog.paletteRequest = null;
     session = null; results = []; active = 0; nextChord = null; previous = null;
   }
-  function resetMode() {
-    if (dialog) reset();
-    for (const name of providers.keys()) IX?.setGroup("provider:" + name,[]);
-    IX?.setGroup("surface",[]);
-    commandCache = null; legacyDirty = true; indexChanges++; staticSources();
-    dialog = null; input = null; view = null;
-    if (enhanced()) globalThis.dispatchEvent?.(new CustomEvent("waffle-palette-ready"));
-  }
   function close(refocus = true) {
     if (!dialog?.open) return;
     const old = previous;
@@ -1305,9 +1286,9 @@ globalThis.AtriumPalette = (() => {
     globalThis.AtriumPower?.onChange?.(({visible}) => {if (visible) requestIndex(); else stopIndex();});
   }
   C?.ready(attach);
-  if (typeof window !== "undefined" && enhanced()) queueMicrotask(() => {if (enhanced()) globalThis.dispatchEvent(new CustomEvent("waffle-palette-ready"));});
-  return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, resetMode, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,toolGroup,
-    actions, scope:setScope, present:(model,callbacks) => dialog?.open && session?.enhanced && view?.present?.(model,callbacks),context:() => session,
+  if (typeof window !== "undefined") queueMicrotask(() => globalThis.dispatchEvent(new CustomEvent("waffle-palette-ready")));
+  return {parse, parseLocation, search, titleCase, objectEntries, open, openLibrary, resume, close, isOpen:() => !!dialog?.open, registerProvider,invalidateProvider,toolGroup,
+    actions, scope:setScope, present:(model,callbacks) => dialog?.open && view?.present?.(model,callbacks),context:() => session,
     entries:mode => sources(mode || "", ""), recent:() => recent.slice(), remember, attach,
     searchAll(q,mode="") {
       if (!IX || !host) return null;

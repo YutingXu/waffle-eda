@@ -9,7 +9,6 @@ const { chromium } = require("../support/playwright.cjs");
   const page = await browser.newPage({ viewport: { width: 1320, height: 900 } });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  await require("../fixtures/notebook-labs.cjs").profile(page);
 
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);

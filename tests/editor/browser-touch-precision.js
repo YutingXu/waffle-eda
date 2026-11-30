@@ -6,7 +6,6 @@ const {pathToFileURL} = require("node:url");
 
 module.exports = async function touchPrecision(browser) {
   const page = await browser.newPage({viewport:{width:1450,height:950},hasTouch:true,deviceScaleFactor:1.5});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   const errors=[];
   page.on("pageerror",e=>errors.push(e.stack));
   try {

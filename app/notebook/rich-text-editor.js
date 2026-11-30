@@ -255,13 +255,12 @@ globalThis.AtriumRichTextEditor = (() => {
     session=null;s.abort.abort();s.unsub?.();s.root.remove();s.tools.remove();s.list.remove();s.host.redraw();s.host.canvas()?.focus?.({preventScroll:true});
   }
   async function open(host,item) {
-    if(globalThis.AtriumLabs?.notebookEnabled()===false)return false;
     if(session?.item===item){session.root.focus();return true;}
     if(session && close(true)===false)return false;
     const doc=host.doc(),project=host.project();
     if(!doc.items.includes(item) || !N.validate(item.richText))return false;
     const [kit] = await Promise.all([globalThis.AtriumUIKit || AtriumLazy.need("AtriumUIKit"),F.ready(),F.prepareItem(item)]);
-    if(globalThis.AtriumLabs?.notebookEnabled()===false || host.doc()!==doc || !doc.items.includes(item))return false;
+    if(host.doc()!==doc || !doc.items.includes(item))return false;
     const s={host,doc,project,item,font:item.richText.font||"sans",abort:new AbortController(),root:el("div",null,"rn-editor"),
       tools:kit.toolbar([],{label:"Note formatting",floating:"editing"}),list:elWithAttributes("div",null,"ui-select-list rn-field-list",{id:"rn-field-options",role:"listbox","aria-label":"Design fields","data-completion":"",hidden:""}),
       bar:el("div",null,"ui-popover rn-more"),url:kit.field({type:"url",label:"Link URL",placeholder:"https://"}),rows:[],choice:0,range:null};

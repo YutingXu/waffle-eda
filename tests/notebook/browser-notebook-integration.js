@@ -164,16 +164,7 @@ module.exports = async function notebookIntegration(browser) {
         workers:window.notebookTestWorkers.filter(url=>/notebook|math|calc|widget/i.test(url))
       }));
       assert.deepEqual(cold,{scripts:[],workers:[]},"ordinary file editor starts no notebook feature work");
-      assert.equal(await page.evaluate(()=>AtriumLabs.notebookEnabled()),false);
       const file=page.locator('.menubar [data-menu="file"]');
-
-      await file.locator("summary").click();
-      await file.locator('[data-action="preferences"]').click();
-      const prefs=page.getByRole("dialog",{name:"Preferences"});
-      await prefs.getByRole("button",{name:"Experimental features",exact:true}).click();
-      await prefs.getByRole("switch",{name:"Enable notebook features",exact:true}).check();
-      await prefs.getByRole("button",{name:"Close Preferences",exact:true}).click();
-      await prefs.waitFor({state:"hidden"});
       await page.evaluate(theme=>AtriumTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false}),theme);
       await pick(page,file,archive);
       await page.getByRole("dialog",{name:"Open project ZIP"}).getByRole("button",{name:"Open project",exact:true}).click();

@@ -20,7 +20,6 @@ async function scenario(browser, modern) {
     const initial = await page.evaluate(async modern=>{
       AtriumPrefs.set("general.startPage","never");
       AtriumStartPage.close();
-      AtriumPrefs.set("labs.notebook",true);
       const H=AtriumNavHost;
       await H.selectDocument(H.project().documents.find(doc=>doc.kind==="schematic").id);
       await AtriumLazy.need("AtriumSheetWidgets");
@@ -193,7 +192,6 @@ async function mediaScenario(browser) {
     await page.evaluate(async ({name,assetRef,expected})=>{
       AtriumPrefs.set("general.startPage","never");
       AtriumStartPage.close();
-      AtriumPrefs.set("labs.notebook",true);
       AtriumPrefs.set("butter.drop",true);
       const H = AtriumNavHost;
       await H.selectDocument(H.project().documents.find(doc=>doc.kind==="schematic").id);

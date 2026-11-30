@@ -91,7 +91,6 @@ button:disabled {opacity:.38;cursor:default}
 ::placeholder {color:var(--muted);opacity:1}
 .visually-hidden {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 [hidden] {display:none!important}
-html:not([data-notebook-labs]) [data-notebook-action] {display:none!important}
 h1,h2,h3,h4,p {margin:0}
 .icon-bank {width:0;height:0;position:absolute;overflow:hidden}
 .icon {display:block;width:var(--chrome-glyph-size);height:var(--chrome-glyph-size);flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}

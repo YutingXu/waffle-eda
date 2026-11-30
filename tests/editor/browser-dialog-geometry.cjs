@@ -157,13 +157,12 @@ async function preferences(page, session, profile, report, save) {
   const surface = (await snapshotSurfaces(page)).find(item => item.sources.includes("app/editor/prefs.js"));
   if (surface) report.dialogs.push({...surface, action:"Preferences", context:"preferences", fields:0, sections:0, failures:[]});
   const builtIn = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard",
-    "toolbars", "extensions", "library", "collaboration", "labs"];
-  for (const state of ["preview", "labs"]) {
-    if (state === "labs") await page.evaluate(() => AtriumPrefs.set("labs.notebook", true));
+    "toolbars", "extensions", "library", "collaboration"];
+  for (const state of ["default"]) {
     const pages = await page.evaluate(() => AtriumPrefs.pages());
     for (const entry of pages) {
       const repeat = seen.has(entry.id);
-      if (repeat && !(state === "labs" && ["keyboard","mouse"].includes(entry.id))) continue;
+      if (repeat) continue;
       const button = dialog.getByRole("button", {name:entry.title, exact:true}).first();
       if (await button.isVisible()) await button.click();
       else await page.evaluate(id => { AtriumPrefs.open(id); }, entry.id);
@@ -202,7 +201,7 @@ async function preferences(page, session, profile, report, save) {
       if (seen.size % 5 === 0) await save();
     }
   }
-  assert.deepEqual([...seen].sort(), builtIn.sort(), "The merged Preferences navigation exposes each of the 15 real pages once.");
+  assert.deepEqual([...seen].sort(), builtIn.sort(), "The merged Preferences navigation exposes each of the 14 real pages once.");
   assert.equal(await dialog.getByRole("button", {name:"Done", exact:true}).count(), 0, "Preferences changes apply without a Done button.");
   await appearanceSystemFields(page, session, scope, report);
   if (profile.touch) await narrowPreferences(page, session, dialog, scope, report);
@@ -226,7 +225,7 @@ async function appearanceSystemFields(page, session, scope, report) {
     assert.equal(fieldText.length, 2);
     assert.ok(fieldText.every(field => field.mode === "inline" && field.disposition === "measured"));
     const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage];
-    report.preferenceStates.push({id:"appearance", name:"Appearance (system themes)", state:"system-theme",
+    (report.preferenceStates ||= []).push({id:"appearance", name:"Appearance (system themes)", state:"system-theme",
       fields:items.length, fieldText, census, measurements, failures:G.failures(measurements)});
   } finally {
     await follow.uncheck();

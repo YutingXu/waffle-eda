@@ -2,7 +2,6 @@
 const assert = require("node:assert/strict");
 const data = new Map();
 globalThis.localStorage = {getItem:key=>data.get(key) ?? null,setItem:(key,value)=>data.set(key,String(value)),removeItem:key=>data.delete(key)};
-require("../fixtures/notebook-labs.cjs").enable();
 for (const m of ["i18n", "model", "prefs", "blocks", "edit-selection", "selection-clipboard", "clip-history", "palette-personal"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const P = AtriumPalettePersonal, C = AtriumClipHistory, A = Atrium;

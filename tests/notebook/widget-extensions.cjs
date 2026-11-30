@@ -1,5 +1,4 @@
 "use strict";
-require("../fixtures/notebook-labs.cjs").enable();
 require("../../app/checks/diagnostics.js");
 const assert=require("node:assert/strict"),root=__dirname+"/../../extensions/examples/",harness=require(root+"harness.cjs");
 for(const m of ["widget-catalogue","sheet-widgets","extension-widgets"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));

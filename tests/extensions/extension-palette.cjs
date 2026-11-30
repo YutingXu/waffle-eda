@@ -1,6 +1,5 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../fixtures/notebook-labs.cjs").enable();
 const root = __dirname + "/../../extensions/examples/";
 const harness = require(root + "harness.cjs");
 require("../../app/extension-host/extension-palette.js");
