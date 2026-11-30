@@ -464,6 +464,10 @@ globalThis.AtriumLazy = (() => {
   register("AtriumDiffModel", {scripts: ["history/diff-model.js"], deps: ["AtriumDiff"]});
   register("AtriumDiffView", {scripts: ["history/diff-props.js", "history/diff-view.js"], css: ["history/diff-props.css", "history/diff-view.css"], deps: ["AtriumDiffModel", "AtriumCamera", "AtriumPCBText"]}, ["diff-compare", "diff-compare-with"]);
   register("AtriumDiffExport", {scripts: ["formats/diff-export.js"], deps: ["AtriumDiffView", "AtriumPrint"]});
+  register("AtriumGerberParser", {scripts: ["formats/gerber-parse.js"]});
+  register("AtriumGerberViewer", {scripts: ["formats/gerber-view.js"], css: ["formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumFabOutputs", "AtriumUIKit"]}, ["gerber-viewer"]);
+  register("AtriumGerberOverlay", {scripts: ["formats/gerber-overlay.js"], css: ["formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumFabOutputs", "AtriumUIKit"]}, ["gerber-overlay"]);
+  register("AtriumGerberDiff", {scripts: ["formats/gerber-diff.js"], css: ["history/diff-view.css", "formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumFabOutputs", "AtriumUIKit"]}, ["gerber-diff"]);
   register("AtriumSchSimilar", {scripts: ["schematic/sch-similar.js"], deps: ["AtriumFindSimilarDialog"]});
   register("AtriumCollabLock", {scripts: ["project/collab-lock.js"]});
   register("AtriumCollabPresence", {scripts: ["project/collab-presence.js"], css: ["project/collab.css"], deps: ["AtriumCollabLock", "AtriumPCBTextRich"]},
