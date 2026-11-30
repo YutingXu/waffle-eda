@@ -226,13 +226,13 @@ globalThis.AtriumExtensionHostWorker = function AtriumExtensionHostWorker(self, 
           return v;
         }
         if (ArrayBuffer.isView(v)) {
-          const b = v.buffer;
+          const b = /** @type {ArrayBuffer} */ (v.buffer), view = /** @type {any} */ (v);
           if (isShared(b)) throw Error("Cannot transfer a SharedArrayBuffer.");
           if (b.detached) throw Error("Cannot transfer a detached ArrayBuffer.");
           if (b.resizable) throw Error("Cannot transfer a resizable ArrayBuffer.");
           const unaliased = v.byteOffset === 0 && v.byteLength === b.byteLength
             ? v
-            : (typeof v.slice === "function" ? v.slice() : new Uint8Array(b, v.byteOffset, v.byteLength).slice());
+            : (typeof view.slice === "function" ? view.slice() : new Uint8Array(b, v.byteOffset, v.byteLength).slice());
           if (!moving.includes(unaliased.buffer)) moving.push(unaliased.buffer);
           return unaliased;
         }
