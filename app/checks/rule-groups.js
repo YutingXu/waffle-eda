@@ -215,22 +215,22 @@ globalThis.AtriumRuleGroups = (() => {
   // o: {ctx, project(), board(), say(text), onChange(), onCount(n)}; o.ctx.edit wraps each change in one undo step.
   function section(o) {
     const root = el("section", null, "rgrp", {"aria-label": "Rule sets on this board"});
-    const split = el("div", null, "rset-split");
-    const side = el("div", null, "rset-side");
+    const split = el("div", null, "ui-split-manager");
+    const side = el("div", null, "ui-manager-side");
     const sideHd = el("div", null, "rset-side-hd");
     const sideActs = el("div", null, "rset-side-acts");
     const moreBtn = el("button", null, "ui-icon-button", {type: "button", "data-size": "sm", "aria-label": "Board set actions", title: "More actions", "data-menu-indicator": "custom"});
     moreBtn.append(AtriumNavCommon.icon("more"));
     sideActs.append(moreBtn);
     sideHd.append(el("span", "Sets on board"), sideActs);
-    const items = el("div", null, "ui-list rset-items", {role: "listbox", "aria-label": "Board rule sets"});
+    const items = el("div", null, "ui-list ui-manager-side-list", {role: "listbox", "aria-label": "Board rule sets"});
     const nameIn = el("input", null, "ui-field", {type: "text", maxlength: "128", placeholder: "New set name…", "aria-label": "Rule set name"});
     const newBtn = el("button", "New", "ui-button", {type: "button", "data-variant": "secondary", title: "Create an empty set with the typed name"});
-    const sideFoot = el("div", null, "rset-side-foot");
+    const sideFoot = el("div", null, "ui-manager-side-foot");
     sideFoot.append(nameIn, newBtn);
     side.append(sideHd, items, sideFoot);
 
-    const detail = el("div", null, "rset-detail");
+    const detail = el("div", null, "ui-manager-main");
     split.append(side, detail);
     root.append(split);
 
@@ -303,7 +303,7 @@ globalThis.AtriumRuleGroups = (() => {
       const s = sets.find(x => x.name === selected);
       if (!s) return;
       const mine = r.list.filter(x => lower(setOf(x)) === lower(s.name));
-      const bar = el("div", null, "rset-detail-bar");
+      const bar = el("div", null, "ui-manager-bar");
       const left = el("div", null, "rset-detail-left");
       const stateBadge = el("span", s.enabled ? "Enabled" : "Disabled", "ui-badge");
       if (s.enabled) stateBadge.dataset.tone = "success";
@@ -313,6 +313,7 @@ globalThis.AtriumRuleGroups = (() => {
       const searchIn = el("input", null, "ui-field", {type: "search", placeholder: "Filter rules…", "aria-label": "Filter rules"});
       searchIn.value = filterQuery;
       const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(searchIn) : (() => { const w = el("label", null, "ui-search"); w.append(AtriumNavCommon.icon("search"), searchIn); return w; })();
+      globalThis.AtriumUIKit?.adoptSearch?.(searchIn);
       const move = el("select", null, "ui-field rgrp-move", {"aria-label": "Move selected rules to"});
       move.add(new Option("Move selected…", ""));
       for (const t of sets) if (t.name !== s.name) move.add(new Option(t.name, t.name));
@@ -321,7 +322,7 @@ globalThis.AtriumRuleGroups = (() => {
       bar.append(left, right);
       detail.append(bar);
 
-      const wrap = el("div", null, "rset-table-wrap");
+      const wrap = el("div", null, "ui-manager-table-wrap");
       detail.append(wrap);
       const picks = [];
 
@@ -337,7 +338,7 @@ globalThis.AtriumRuleGroups = (() => {
           wrap.append(emp);
           return;
         }
-        const table = el("table", null, "ui-table rset-table"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
+        const table = el("table", null, "ui-table rset-table", {"data-flush": ""}), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
         const allCb = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Select all rules"});
         const thCb = el("th", null, null, {scope: "col"}); thCb.append(allCb);
         hr.append(thCb);

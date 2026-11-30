@@ -1,54 +1,27 @@
-/* Design › Rule Sets… (rule-sets.js, rule-groups.js). Tokens and UI library components only. */
+/* Design › Rule Sets… (rule-sets.js, rule-groups.js). Uses shared .ui-split-dialog / .ui-split-manager primitives. */
 .rset-dialog.ui-dialog {
   --ui-dialog-width:min(860px,calc(100vw - 32px));
-  --ui-dialog-padding:0;
   --ui-dialog-max-height:min(84vh,680px);
-  display:flex;flex-direction:column;overflow:hidden;
+  --ui-manager-side:236px;
 }
-.rset-dialog:not([open]) {display:none}
-.rset-head {
-  display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);
-  padding:var(--s-12) var(--s-16);border-block-end:1px solid var(--line);flex:none;
-}
-.rset-head-row {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-8);min-width:0}
-.rset-head h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold);line-height:var(--lh-tight)}
-.rset-tabs {padding-inline:var(--s-8)}
 .rset-tabs > .ui-tab {display:inline-flex;align-items:center;gap:var(--s-6)}
 .rset-pane {display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden}
 .rset-pane[hidden] {display:none}
-.rset-split {display:grid;grid-template-columns:236px minmax(0,1fr);flex:1 1 auto;min-height:0;overflow:hidden}
-.rset-side {
-  display:flex;flex-direction:column;min-height:0;background:var(--chrome);
-  border-inline-end:1px solid var(--line);
-}
 .rset-side-hd {
   display:flex;align-items:center;justify-content:space-between;gap:var(--s-6);flex:none;
-  padding:var(--s-8) var(--s-8) var(--s-6) var(--s-16);
+  padding:var(--s-8) var(--s-8) var(--s-4) var(--s-16);
   font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);
 }
 .rset-side-acts {display:flex;align-items:center;gap:var(--s-2)}
-.rset-items {flex:1 1 auto;min-height:140px;overflow:auto;overscroll-behavior:contain;padding:var(--s-2) var(--s-6)}
 .rset-group {font-size:var(--fs-10);font-weight:var(--fw-semibold);color:var(--muted);padding:var(--s-8) var(--s-8) var(--s-4);text-transform:uppercase;letter-spacing:.04em}
 .rset-row {gap:var(--s-6);padding:var(--s-6) var(--s-8);border-radius:var(--r-md)}
-.rset-side-foot {
-  display:flex;align-items:center;gap:var(--s-6);flex:none;
-  padding:var(--s-8);border-block-start:1px solid var(--line);
-}
-.rset-side-foot .ui-field {flex:1 1 auto;min-width:0}
-.rset-side-foot > .ui-button {min-height:var(--field-height)}
 .rset-save-btn {width:100%}
-.rset-detail {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
-.rset-detail-bar {
-  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--s-8);flex:none;
-  padding:var(--s-8) var(--s-12);border-block-end:1px solid var(--line);
-}
 .rset-detail-left,.rset-detail-right {display:flex;align-items:center;gap:var(--s-6);min-width:0}
 .rset-detail-title {margin:0;font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--ink)}
 .rset-detail-right > .ui-search {width:176px}
-.rset-detail-desc {margin:0;padding:var(--s-8) var(--s-12) 0;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh)}
-.rset-warning {margin:var(--s-8) var(--s-12) 0}
-.rset-table-wrap {flex:1 1 auto;min-height:180px;overflow:auto;overscroll-behavior:contain}
-.rset-table {width:100%;border-collapse:collapse;font-size:var(--fs-12)}
+.rset-detail-desc {margin:0;padding:var(--s-8) var(--s-16) 0;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh)}
+.rset-warning {margin:var(--s-8) var(--s-16) 0}
+.rset-table {font-size:var(--fs-12)}
 .rset-table th {position:sticky;top:0;z-index:var(--z-sticky);padding:var(--s-6) var(--s-8);white-space:nowrap}
 .rset-table td {padding:var(--s-6) var(--s-8);border-block-end:1px solid var(--soft);vertical-align:middle}
 .rset-table td:last-child {white-space:normal}
@@ -57,15 +30,5 @@
 .rset-type {color:var(--muted);font-size:var(--fs-11);white-space:nowrap}
 .rset-num {font-variant-numeric:tabular-nums;white-space:nowrap}
 .rset-constraint {font-size:var(--fs-11);color:var(--ink);font-variant-numeric:tabular-nums;line-height:var(--lh);overflow-wrap:anywhere}
-.rset-foot {
-  display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);flex:none;
-  padding:var(--s-12) var(--s-16);border-block-start:1px solid var(--line);background:var(--panel);
-}
 .rset-status {margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-11);color:var(--muted)}
-.rset-foot-acts {display:flex;align-items:center;gap:var(--s-8);flex:none}
 .rset-foot-acts button[hidden] {display:none}
-@media (max-width:680px) {
-  .rset-split {grid-template-columns:minmax(0,1fr);overflow:auto}
-  .rset-side {border-inline-end:0;border-block-end:1px solid var(--line);max-height:220px}
-  .rset-detail {overflow:visible}
-}

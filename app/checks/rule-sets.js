@@ -284,12 +284,12 @@ globalThis.AtriumRuleSets = (() => {
     document.querySelectorAll("dialog.rset-dialog").forEach(x => x.close());
     const project = () => ctx.currentProject?.() || ctx.project, board = () => project().documents.find(d => d.id === doc.id) || doc;
     let selected = active(project(), board())?.name || list(project())[0]?.name || null;
-    const d = el("dialog", null, "ui-dialog rset-dialog", {"aria-label": "Design rule sets"});
+    const d = el("dialog", null, "ui-dialog ui-split-dialog rset-dialog", {"aria-label": "Design rule sets"});
 
-    const head = el("header", null, "rset-head"), headRow = el("div", null, "rset-head-row");
+    const head = el("header", null, "ui-split-head"), headRow = el("div", null, "ui-split-head-main");
     const activeBadge = el("span", "", "ui-badge"); activeBadge.dataset.tone = "accent";
     headRow.append(el("h2", "Design Rule Sets", "ui-dialog-title"), activeBadge);
-    const closeX = el("button", "×", "ui-close", {type: "button", "aria-label": "Close Design Rule Sets"}); closeX.onclick = () => d.close();
+    const closeX = el("button", "", "ui-close", {type: "button", "aria-label": "Close Design Rule Sets"}); closeX.onclick = () => d.close();
     head.append(headRow, closeX);
 
     const hasGroups = !!globalThis.AtriumRuleGroups;
@@ -313,23 +313,23 @@ globalThis.AtriumRuleSets = (() => {
 
     // Library presets tab pane
     const libPane = el("div", null, "rset-pane", {role: "tabpanel"});
-    const libSplit = el("div", null, "rset-split");
-    const libSide = el("div", null, "rset-side");
+    const libSplit = el("div", null, "ui-split-manager");
+    const libSide = el("div", null, "ui-manager-side");
     const libSideHd = el("div", null, "rset-side-hd");
     const libMore = el("button", null, "ui-icon-button", {type: "button", "data-size": "sm", "aria-label": "Library preset actions", title: "More actions", "data-menu-indicator": "custom"});
     libMore.append(AtriumNavCommon.icon("more"));
     libSideHd.append(el("span", "Presets"), libMore);
-    const items = el("div", null, "ui-list rset-items", {role: "listbox", "aria-label": "Rule sets"});
+    const items = el("div", null, "ui-list ui-manager-side-list", {role: "listbox", "aria-label": "Rule sets"});
     const saveBtn = button("Save board rules…", safe(() => {
       const name = globalThis.prompt?.("Rule set name", (board().name || "Board") + " rules");
       if (!name) return;
       ctx.edit(() => save(project(), fromBoard(project(), board(), name.trim())));
       selected = name.trim(); paint(); say("Saved rule set " + selected + ".");
     }), "rset-save-btn", "Store the board's current rules as a named set in this project");
-    const libFoot = el("div", null, "rset-side-foot"); libFoot.append(saveBtn);
+    const libFoot = el("div", null, "ui-manager-side-foot"); libFoot.append(saveBtn);
     libSide.append(libSideHd, items, libFoot);
 
-    const detail = el("div", null, "rset-detail");
+    const detail = el("div", null, "ui-manager-main");
     libSplit.append(libSide, detail);
     libPane.append(libSplit);
 
@@ -358,8 +358,9 @@ globalThis.AtriumRuleSets = (() => {
       ];
     });
 
-    const footer = el("footer", null, "rset-foot");
-    const footActs = el("div", null, "rset-foot-acts");
+    const footer = el("footer", null, "ui-split-foot");
+    const footStart = el("div", null, "ui-split-foot-start"); footStart.append(status);
+    const footActs = el("div", null, "ui-split-foot-end rset-foot-acts");
     const addToBoard = hasGroups ? button("Add to board", safe(() => {
       const s = selected && get(project(), selected);
       if (!s) return;
@@ -375,7 +376,7 @@ globalThis.AtriumRuleSets = (() => {
     makeActive.dataset.variant = "primary";
     const close = button("Close", () => d.close());
     footActs.append(close, ...(addToBoard ? [addToBoard] : []), makeActive);
-    footer.append(status, footActs);
+    footer.append(footStart, footActs);
 
     function switchTab(next) {
       activeTab = next;
@@ -444,7 +445,7 @@ globalThis.AtriumRuleSets = (() => {
         detail.append(emp);
         return;
       }
-      const bar = el("div", null, "rset-detail-bar");
+      const bar = el("div", null, "ui-manager-bar");
       const left = el("div", null, "rset-detail-left");
       left.append(el("h3", s.name, "rset-detail-title"), el("span", s.rules.list.length + " rules", "ui-badge"));
       if (s.approximate) left.append(el("span", "Approximate", "ui-badge", {"data-tone": "warning"}));
@@ -456,7 +457,7 @@ globalThis.AtriumRuleSets = (() => {
         detail.append(n);
       }
       if (s.description) detail.append(el("p", s.description, "rset-detail-desc"));
-      const table = el("table", null, "ui-table rset-table"), tbody = el("tbody"), hr = el("tr");
+      const table = el("table", null, "ui-table rset-table", {"data-flush": ""}), tbody = el("tbody"), hr = el("tr");
       for (const h of ["Rule", "Type", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
       const thead = el("thead"); thead.append(hr); table.append(thead, tbody);
       for (const r of s.rules.list) {
@@ -464,7 +465,7 @@ globalThis.AtriumRuleSets = (() => {
         tr.append(el("td", r.name), el("td", R().types[r.type]?.title || r.type, "rset-type"), cTd);
         tbody.append(tr);
       }
-      const wrap = el("div", null, "rset-table-wrap"); wrap.append(table); detail.append(wrap);
+      const wrap = el("div", null, "ui-manager-table-wrap"); wrap.append(table); detail.append(wrap);
     }
     switchTab(activeTab);
     document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d, {actions: footActs, order: "provided", initialFocus: () => d.querySelector('[role="option"][tabindex="0"]') || close, defaultAction: false}); d.showModal();
