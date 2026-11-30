@@ -389,11 +389,15 @@ globalThis.AtriumPCBDraw = (() => {
   // Inside a filled feature: inside its outline and outside its holes (poured copper).
   const within = (p, f) => f.filled && f.pts.length > 2 && inside(p, f.pts) && !(f.holes || []).some(h => inside(p, h));
   /** Edge-to-edge gap between two features: {d, pa, pb} (pa on a's edge, pb on b's). */
-  function featureGap(a, b) {
+  function featureGap(a, b, edgesOf = segmentsOf) {
     if (within(b.pts[0], a)) return {d: 0, pa: b.pts[0], pb: b.pts[0], overlap: true};
     if (within(a.pts[0], b)) return {d: 0, pa: a.pts[0], pb: a.pts[0], overlap: true};
     let best = {d: Infinity};
-    for (const [p, q] of segmentsOf(a)) for (const [r, s] of segmentsOf(b)) { const c = closestSegments(p, q, r, s); if (c.d < best.d) best = c; }
+    const edges = edgesOf(b);
+    for (const [p, q] of edgesOf(a)) for (const [r, s] of edges) {
+      best = closestSegments(p, q, r, s, best);
+      if (best.d === 0) return {...best, overlap:true};
+    }
     const d = best.d - (a.r || 0) - (b.r || 0);
     if (d <= 0) return {d: 0, pa: best.pa, pb: best.pb, overlap: true};
     const u = unit([best.pb[0] - best.pa[0], best.pb[1] - best.pa[1]]);
@@ -534,6 +538,7 @@ globalThis.AtriumPCBDraw = (() => {
     const index = keeps.length > 8 && keeps.every(x => indexable(x.box)) &&
       globalThis.AtriumSpatial?.create(keeps, x => x.box);
     const bounds = f => f.box ??= featureBox(f);
+    const edges = f => f.edges ??= segmentsOf(f);
     const out = [], cap = o.limit ?? 500;
     for (const i of doc.items) {
       if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) continue;
@@ -558,7 +563,7 @@ globalThis.AtriumPCBDraw = (() => {
           if (!A().keepoutBlocks(x.k,f.restriction || restriction) || !layersMeet(f.layers, x.layers)) continue;
           const b = bounds(f);
           if (b[0] > x.box[2] || b[2] < x.box[0] || b[1] > x.box[3] || b[3] < x.box[1]) continue;
-          const g = featureGap(f, x.f); if (g.d <= 1e-6) { hit = g; break; }
+          const g = featureGap(f, x.f, edges); if (g.d <= 1e-6) { hit = g; break; }
         }
         if (!hit) continue;
         const what = i.kind === "part" ? (i.ref || "Component") + " pad" : i.kind === "polygon" ? "Poured copper" : LABEL[i.kind] || i.kind;

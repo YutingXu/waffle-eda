@@ -295,7 +295,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     return Object.fromEntries(Object.keys(metadata).filter(key => key === "pcbDrawing" || Object.hasOwn(copy, key))
       .map(key => [key, key === "pcbDrawing" ? next : copy[key]]));
   }
-  function sourceBoard(project, doc, binding, transform, instancePath, panelProfile) {
+  function boardGeometry(project, doc, binding, transform, instancePath, panelProfile) {
     const {defs, defaults} = binding, {items, ...metadata} = doc;
     // Detached input is already owned by this binding. Live revisions still
     // copy any data whose source may be changed by a later edit.
@@ -303,12 +303,16 @@ globalThis.AtriumResolvedGeometry = (() => {
     const layers = immutable(material().layers(doc, project));
     const substrateTop = layers.find(layer => layer.kind === "dielectric" && layer.z)?.z[1];
     const boreCopper = new Map(layers.filter(layer => layer.kind === "copper").map(layer => [layer.name, layer.z]));
+    return {doc: source, project, defs, defaults, layers, transform, substrateTop, boreCopper,
+      landRules: module("AtriumMaskOpenings").rulesForView(doc, project),
+      documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile};
+  }
+  function sourceBoard(project, doc, binding, transform, instancePath, panelProfile) {
+    const geometry = boardGeometry(project, doc, binding, transform, instancePath, panelProfile);
+    const {doc:source, defs} = geometry;
     // The editor's own definition index for the editor's project: the copper report is then the one
     // online DRC and the live refill read (inspectCopper keeps one per revision and definition index).
     const host = !binding.detached && G.AtriumNavHost?.project?.() === project ? G.AtriumNavHost : null;
-    const geometry = {doc: source, project, defs, defaults, layers, transform, substrateTop, boreCopper,
-      landRules: module("AtriumMaskOpenings").rulesForView(doc, project),
-      documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile};
     const inspect = () => module("AtriumPolygonPour").inspectCopper(doc, host?.defs?.() ?? defs, {project});
     const U = G.AtriumUndoStore, at = !binding.detached && source.pcbDrawing?.pours?.length ? U?.documentVersions?.(doc, project, true) : null;
     if (!at) return Object.assign(geometry, currentCopper(binding.outputRegions ? {state:"current", regions:binding.outputRegions} :
@@ -987,6 +991,13 @@ globalThis.AtriumResolvedGeometry = (() => {
       if (!detached || !row || row.item.kind !== "track" && row.item.kind !== "graphic")
         throw TypeError("Expected detached track or graphic artwork");
       return {features:resolved(row, true), ambiguous};
+    },
+    // A synchronous PCB scan can consume each owner's physical bounds immediately. Use the same
+    // resolver as a revisioned view, releasing each owner's artwork after its bounds are read.
+    boardItemBounds(project, doc, defs) {
+      if (liveDrag(project) || requiresRuleQuery(project,doc)) return null;
+      const geometry = boardGeometry(project,doc,{detached:true,defs,defaults:defaultsOf()},null,[],false);
+      return item => resolved(rowFor(geometry,item)).bounds;
     },
     ownerBounds(view, owner) {
       const state = views.get(view);

@@ -123,7 +123,19 @@ test("DRC: rules scoped to xSignals check xSignal delay and length", () => {
   const set = JSON.parse(JSON.stringify(R.effective(b, proj))); set.list.find(r => r.name === "DDR4_BYTE0_Match").tolerance = 1;
   set.list.push(rule("length", "XS_LEN", {min: 0, max: 39.5, scope: scope("xsignal", "DQ0")}));
   R.store(b, proj, set);
-  const out = R.drc(b, defs, R.stored(b, proj)), md = out.violations.filter(v => v.type === "matchedDelays");
+  let indexes = 0;
+  const used = new Set();
+  globalThis.AtriumLength = {...L,
+    routingIndex(...args) {indexes++; return L.routingIndex(...args);},
+    xSignalLength(doc, defs, path, options) {used.add(options.routingIndex); return L.xSignalLength(doc,defs,path,options);},
+    evaluateGroup(doc, defs, group, options) {used.add(options.routingIndex); return L.evaluateGroup(doc,defs,group,options);}
+  };
+  let out;
+  try {out = R.drc(b, defs, R.stored(b, proj));} finally {globalThis.AtriumLength = L;}
+  assert.equal(indexes, 1);
+  assert.equal(used.size, 1);
+  assert.equal([...used][0]?.board, b, "individual and matched paths share the board index");
+  const md = out.violations.filter(v => v.type === "matchedDelays");
   assert.equal(md.length, 1, JSON.stringify(md)); assert.equal(md[0].xSignal, "DQ0"); assert.equal(md[0].unit, "ps");
   const len = out.violations.filter(v => v.ruleName === "XS_LEN");
   assert.equal(len.length, 1); close(len[0].actual, 40, 1e-9, "Length rule on the xSignal");

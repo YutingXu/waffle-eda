@@ -4988,6 +4988,7 @@ globalThis.AtriumPolygonPour=(()=>{
     const ready=j=>state[j]===0||state[j]===2&&ctx.deps[j].every(i=>regionsOf[i]!==undefined);
     try{while(left>0){
       if(!active()||error)break;
+      const waiting=options.beforeSlice?.();if(waiting){await waiting;continue;}
       const t=now();let ran=false;
       // Keep at most one prepared task per worker waiting in memory.
       while(queued.length<concurrency()){
@@ -6283,7 +6284,22 @@ globalThis.AtriumPolygonPour=(()=>{
     try{host.derive(commit,{source:"pours",touched:hintFor(doc)});span?.end("completed");}
     catch(error){span?.end("failed");throw error;}
   }
+  // A DRC pass reads one revision of the stored copper. Let an automatic
+  // refill resume its current work after the last reader releases that board.
+  const storedReads=new WeakMap();
+  async function readStored(doc,read){
+    let gate=storedReads.get(doc);
+    if(!gate){
+      gate={count:0};gate.wait=new Promise(resolve=>{gate.release=resolve;});
+      storedReads.set(doc,gate);
+    }
+    gate.count++;
+    try{return await read();}
+    finally{if(!--gate.count){storedReads.delete(doc);gate.release();}}
+  }
+  const waitingReader=doc=>storedReads.get(doc)?.wait;
   async function run(doc=live.host?.doc?.()){
+    if(storedReads.has(doc))await waitingReader(doc);
     const H=live.host;if(!H||!liveEnabled()||!stillHere(H,doc)||H.drag?.()?.before)return;
     if(live.running){live.again=true;return;}
     if(doc?.kind!=="pcb"||!(doc.items||[]).some(i=>i.kind==="polygon"))return;
@@ -6331,6 +6347,7 @@ globalThis.AtriumPolygonPour=(()=>{
         const regions=r.rows.map(row=>typeof row==="number"?previous[row]:row?.fields?C.fromRuns(row.fields,row.runs,r.runs,lookup):row);
         if(regions.some(region=>!region||!C.hasData(region)))throw Error("The live pour worker returned incomplete copper.");
         await new Promise(resolve=>slot(resolve));
+        if(storedReads.has(doc))await waitingReader(doc);
         if(!still())return;
         const start=now();
         publishLiveCopper(H,doc,()=>{
@@ -6391,7 +6408,7 @@ globalThis.AtriumPolygonPour=(()=>{
     // A pause gives the browser its turn; the idle deadline after it sets the next slice's budget:
     // SLICE_MS while frames are due, up to SLICE_MAX when the editor is really idle.
     let budget=SLICE_MS;
-    const pause=()=>new Promise(r=>slot(d=>{budget=d&&!d.didTimeout&&typeof d.timeRemaining==="function"?Math.max(SLICE_MS,Math.min(SLICE_MAX,d.timeRemaining())):SLICE_MS;r();}));
+    const pause=()=>new Promise(r=>slot(d=>{budget=d&&!d.didTimeout&&typeof d.timeRemaining==="function"?Math.max(SLICE_MS,Math.min(SLICE_MAX,d.timeRemaining())):SLICE_MS;r(waitingReader(doc));}));
     // Run a step generator in slices, pausing for the browser in between.
     const drive=async(gen,what)=>{
       for(;;){
@@ -6417,7 +6434,7 @@ globalThis.AtriumPolygonPour=(()=>{
       const pool=livePool();
       if(pool){
         const limit=()=>globalThis.AtriumPower?.efficient?.()?1:Math.min(LIVE_WORKERS,globalThis.AtriumWorkerPool?.cores?.()??LIVE_WORKERS);
-        result=await repourParallel(doc,defs,{project:H.project(),only:ids,active:()=>!moved(),control,limit,onProgress:p=>fillProgress(doc,p)},pool);
+        result=await repourParallel(doc,defs,{project:H.project(),only:ids,active:()=>!moved(),control,limit,beforeSlice:()=>waitingReader(doc),onProgress:p=>fillProgress(doc,p)},pool);
         if(!result||moved())throw "moved";
         main+=result.stats.main;steps=Math.max(steps,result.stats.longest);slices.push(["pool",+result.stats.main.toFixed(2)]);
       }else{
@@ -7900,7 +7917,7 @@ globalThis.AtriumPolygonPour=(()=>{
       setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.AtriumPrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},
       useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v){live.deferred=false;forgetTilePreview();}},reset:tileReset}),
     displayPours,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
-    live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running||live.deferred);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
+    live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running||live.deferred);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v)live.client?.close();},pendingSave,
       reset(){known.clear();stateMemo=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;live.deferred=false;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.

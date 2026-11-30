@@ -1,19 +1,22 @@
 "use strict";
-// A dedicated, ordered board mirror. The editor acknowledges a fill only after its revision
+// An ordered board mirror for live refill and DRC. The editor acknowledges a fill only after its revision
 // has been checked and committed. A dropped reply can never become the next job's stored copper.
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
-  let project, board, defs, positions, area, pending, lastRow, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
+  let project, board, defs, positions, area, pending, lastRow, previousCopper, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
+  // DRC: the journal position where the board edits not yet read by the online engine begin.
+  let changesFrom = null;
   function load() {
-    if (ready) return;
+    if (ready || G.AtriumDRCWorker) return;
     importScripts("../translator-worker-modules.js");
     importScripts(...G.AtriumTranslatorWorkerModules["polygon-pour"].map(path => "../" + path));
     ready = true;
   }
   function reset(message) {
     project = {...message.fields, documents:[], library:[]};
-    board = message.board; defs = new Map(); positions = null; pending = null; mirrorSignatures = null;
+    board = message.board; defs = new Map(); positions = null; pending = previousCopper = null; mirrorSignatures = null;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
+    changesFrom = null;
   }
   function bounds(row) {
     if (!row || !area.changedItems) return;
@@ -26,23 +29,30 @@
     if (!area.changedItems) return;
     if (old) area.changedItems.add(old.id);
     if (row) area.changedItems.add(row.id);
-    if (area.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
+    if (!G.AtriumDRCWorker && area.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
   }
   function index(items) {
     if (!positions) positions = new Map(items.map((row, i) => [row.id, i]));
     return positions;
   }
   function patch(message) {
-    const {type, rows} = message, items = project.documents[board].items, byId = index(items);
+    const {type, rows} = message, items = project.documents[board].items;
     if (type === "remove") {
-      const pos = byId.get(message.key);
-      if (pos != null) {
-        edited(items[pos]);
-        items.splice(pos, 1);
-        positions = null;
-      }
+      const keys = new Set(message.keys);
+      let kept = 0;
+      for (const row of items) if (keys.has(row.id)) edited(row); else items[kept++] = row;
+      if (kept !== items.length) {items.length = kept; positions = null;}
       return;
     }
+    if (type === "insert") {
+      // Rows reinserted at their current board positions, in ascending order.
+      if (message.index > items.length) throw Error("The live pour mirror lost its item order.");
+      for (const row of rows) edited(null, row);
+      items.splice(message.index, 0, ...rows);
+      positions = null; lastRow = rows.at(-1);
+      return;
+    }
+    const byId = index(items);
     for (const row of rows) {
       const pos = byId.get(row.id);
       if (type === "append") {
@@ -159,10 +169,18 @@
         else if (m.type === "document") {
           const {fields, drawing} = m;
           project.documents[m.index] = {...fields, items:[], ...(drawing ? {pcbDrawing:drawing} : {})};
+        } else if (m.type === "drawing") {
+          const d = project.documents[m.index];
+          previousCopper = d.pcbDrawing?.pours;
+          if (m.drawing) d.pcbDrawing = {...m.drawing,...(m.hasPours && {pours:[]})};
+          else delete d.pcbDrawing;
+          if (m.stamp == null) delete d.sourcePourSignature;
+          else d.sourcePourSignature = m.stamp;
         } else if (m.type === "items" || m.type === "copper") {
           const d = project.documents[m.index];
           const rows = m.type === "items" ? d.items : (d.pcbDrawing.pours ??= []);
-          rows.push(...m.rows); lastRow = rows[rows.length-1];
+          rows.push(...(previousCopper && m.type === "copper" ? m.rows.map(row => typeof row === "number" ? previousCopper[row] : row) : m.rows));
+          lastRow = rows[rows.length-1];
         } else if (m.type === "definitions") {
           mirrorSignatures = null; // Footprint geometry also contributes to a part's signature.
           for (const row of m.rows) { defs.set(row.id, row); project.library.push(row); }
@@ -175,8 +193,39 @@
           else if (Array.isArray(p)) p.push(...m.value);
           else lastRow[m.field] += m.value;
           if (area?.changedItems?.size) area.dirtyBoxes = null; // Split rows finish after the delta is applied.
-        } else if (m.type === "append" || m.type === "remove" || m.type === "replace") patch(m);
-        else if (m.type === "refill") {
+        } else if (m.type === "append" || m.type === "remove" || m.type === "replace" || m.type === "insert") patch(m);
+        else if (m.type === "count") {
+          if (project.documents[board].items.length !== m.length) throw Error("The live pour mirror lost its item order.");
+        } else if (m.type === "project") {
+          // Project fields (rules, classes, parameters). The documents and the library keep their identity.
+          project = {...m.fields, documents:project.documents, library:project.library};
+        } else if (m.type === "fields") {
+          // The board's own fields change in place: its online engine is keyed by the document.
+          const d = project.documents[m.index];
+          for (const key of Object.keys(d)) if (key !== "items" && key !== "pcbDrawing" && !Object.hasOwn(m.fields, key)) delete d[key];
+          Object.assign(d, m.fields);
+        } else if (m.type === "drc") {
+          const doc = project.documents[board], ids = area.changedItems;
+          previousCopper = null;
+          if (m.incremental) changesFrom ??= m.from;
+          // A cancelled check is skipped. Its edits stay in the mirror for the next check.
+          if (cancelled.delete(m.id)) continue;
+          // Detached query indexes observe the item-array identity between reads. Retain the
+          // unchanged rows and give a committed delta its own array, even for an in-place move.
+          if (ids.size) doc.items = doc.items.slice();
+          const items = new Map();
+          for (const id of ids) {
+            const at = index(doc.items).get(id);
+            if (at != null) items.set(id,doc.items[at]);
+          }
+          running = m.id;
+          G.postMessage({type:"started", id:m.id});
+          const result = await G.AtriumDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items},() => cancelled.has(m.id));
+          running = 0;
+          // Online and batch checks advance the engine to this revision.
+          if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null;}
+          if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result});
+        } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);
           else {area.sessions.clear();area.dirtyBoxes = null;}
@@ -194,6 +243,8 @@
         // associated with this request, so the editor can recover with its fallback.
         if (!m.id) {setTimeout(() => {throw error;}, 0);break;}
         area?.sessions.clear(); cancelled.delete(m.id); running = 0;
+        // A failed rule pass may have stopped part way: the next check starts again from the mirror.
+        if (m.type === "drc") G.AtriumDRCWorker.forget(project.documents[board]);
         G.postMessage({type:"result", id:m.id, error:String(error?.message || error)});
       }
     }
@@ -201,7 +252,7 @@
   }
   G.onmessage = ({data}) => {
     if (data.type === "cancel") {
-      if (running === data.id || queue.some(m => m.id === data.id && m.type === "refill")) cancelled.add(data.id);
+      if (running === data.id || queue.some(m => m.id === data.id && (m.type === "refill" || m.type === "drc"))) cancelled.add(data.id);
     } else {queue.push(data);run();}
   };
 })();

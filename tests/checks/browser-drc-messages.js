@@ -13,6 +13,316 @@ function onlyOneOwner() {
   assert.match(source("drc-view.js"), /\.groupAt\(host, pane, shown/);
 }
 
+async function supersedeRunningBatch(page) {
+  for (const action of ["edit", "replace"]) {
+    const result = await page.evaluate(async action => {
+      const h = AtriumNavHost, board = h.doc(), WorkerClass = globalThis.Worker;
+      let started, closed = false;
+      const running = new Promise(resolve => {started = resolve;});
+      // Hold the actual worker's reply so the edit deterministically races publication.
+      // Hook the prototype to cover both a warm board mirror and a newly launched one.
+      const post = WorkerClass.prototype.postMessage, terminate = WorkerClass.prototype.terminate;
+      let target, receive;
+      WorkerClass.prototype.postMessage = function (data, ...rest) {
+        if (data.operation === "batch") {
+          target = this; receive = this.onmessage;
+          this.onmessage = e => {
+            if (e.data.type === "result" && e.data.id === data.id) started(true);
+            else receive.call(this,e);
+          };
+        }
+        return post.call(this,data,...rest);
+      };
+      WorkerClass.prototype.terminate = function () {if (this === target) closed = true; return terminate.call(this);};
+      try {
+        const done = AtriumDRCView.run();
+        if (!await Promise.race([running, done.then(() => false)])) throw Error(action + " batch did not reach the worker: " + document.querySelector(".msg-foot")?.textContent);
+        if (action === "edit") h.edit(() => {board.name += " edited";});
+        else {
+          const copy = Atrium.clone(h.project());
+          copy.documents.sort((a,b) => Number(b.id === board.id) - Number(a.id === board.id));
+          if (!await h.replaceProject(copy,{force:true,dirty:false}) || h.doc() === board || h.doc().id !== board.id)
+            throw Error("The replacement must reuse the board ID on a new document");
+        }
+        const cancelled = (await done) === null;
+        return {cancelled, closed, report:!!document.querySelector(".msg-foot button[title='Export an HTML report']")};
+      } finally {
+        if (target) target.onmessage = receive;
+        WorkerClass.prototype.postMessage = post;
+        WorkerClass.prototype.terminate = terminate;
+      }
+    }, action);
+    // An edit cancels the batch in the worker, keeping its mirror; a new project terminates it.
+    assert.deepEqual(result,{cancelled:true,closed:action === "replace",report:false}, action + " supersedes a running batch");
+  }
+}
+
+async function incrementalWorker(page) {
+  const begin = await page.evaluate(async () => {
+    const h = AtriumNavHost, p = Atrium.project("Worker checks", []);
+    const board = {...Atrium.sheet("pcb","Worker board"),id:"worker-board",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+      items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
+        {id:"b",kind:"track",layer:"Top",net:"B",width:.2,points:[[0,5],[10,5]]}]};
+    p.documents = [board];
+    await h.replaceProject(p,{force:true,dirty:false});
+    const calls = [], local = [], restores = [], post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data, ...rest) {
+      if (data.type === "drc") {
+        const call = {operation:data.operation,incremental:data.incremental};
+        calls.push(call);
+        const reply = event => {
+          if (event.data.type !== "result" || event.data.id !== data.id) return;
+          call.mode = event.data.result?.mode;
+          this.removeEventListener("message",reply);
+        };
+        this.addEventListener("message",reply);
+      }
+      return post.call(this,data,...rest);
+    };
+    // Either checker executing on the editor thread fails this test, including native extras and pours.
+    for (const [name, methods] of [["AtriumRules",["drc"]],["AtriumDRC",["batch"]],
+        ["AtriumDRCFixes",["checks","online","augment"]],["AtriumDRCPours",["verify","steps"]]]) {
+      const before = globalThis[name];
+      globalThis[name] = {...before,...Object.fromEntries(methods.map(m => [m,() => {
+        local.push(name+"."+m); throw Error("Rule evaluation ran in the editor");
+      }]))};
+      restores.push(() => {globalThis[name] = before;});
+    }
+    window.workerChecks = {calls,local,restore() {Worker.prototype.postMessage=post; for (const f of restores) f();}};
+    AtriumUndoStore.sync(h.project());
+    const r = await AtriumDRCView.run();
+    return {complete:r?.complete,clearance:r?.violations.filter(v => v.type === "clearance").length};
+  });
+  try {
+    assert.deepEqual(begin,{complete:true,clearance:0});
+    await page.evaluate(() => {
+      const h=AtriumNavHost;
+      h.edit(() => {h.doc().items[1].points = [[0,.05],[10,.05]];});
+    });
+    await page.waitForFunction(() => AtriumDRCView.violations("worker-board").some(v => v.type === "clearance"));
+    await page.evaluate(() => {
+      const h=AtriumNavHost;
+      h.edit(() => {h.doc().items[1].points = [[0,5],[10,5]];});
+    });
+    await page.waitForFunction(() => AtriumDRCView.status() === null &&
+      !AtriumDRCView.violations("worker-board").some(v => v.type === "clearance"));
+    const {local,calls,cached} = await page.evaluate(async () => {
+      const result = await AtriumDRCView.check();
+      return {local:workerChecks.local,calls:workerChecks.calls,cached:[result.mode,result.violations.length]};
+    });
+    assert.deepEqual(cached,["none",await page.evaluate(() => AtriumDRCView.violations("worker-board").length)]);
+    assert.deepEqual(local,[]);
+    assert.ok(calls.filter(c => c.operation === "online" && c.incremental && c.mode === "incremental").length >= 2,
+      "both edits must use the batch worker's mirror and incremental rules: " + JSON.stringify(calls));
+  } finally {await page.evaluate(() => workerChecks.restore());}
+}
+
+// Online DRC keeps one warm worker mirror per visible board: an idle pause, an edit during a check,
+// an undone delete and an edit to another document all stay incremental, with no reset and no
+// termination. Previous findings stay published (pending) until the new result replaces them, and
+// unchanged findings keep their editor objects.
+async function warmWorker(page) {
+  await page.evaluate(async () => {
+    const h = AtriumNavHost, A = Atrium, p = A.project("Warm worker", []), K = AtriumChecks;
+    const track = (id, net, y) => ({id,kind:"track",layer:"Top",net,width:.2,points:[[0,y],[10,y]]});
+    p.documents = [{...A.sheet("schematic","Warm sheet"),id:"warm-sheet",items:[]},
+      {...A.sheet("pcb","Warm board"),id:"warm-board",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+        items:[track("a","A",0),track("b","B",5),track("c","C",9),track("d","D",11)]}];
+    const log = window.warm = {calls:[], resets:0, terminated:0, idle:[], converted:0, held:null};
+    // Count conversions to the check store's shape: the board's adapter reads this object.
+    globalThis.AtriumChecks = {...K, fromDRC(...args) {log.converted++; return K.fromDRC(...args);}};
+    const W = Worker.prototype, post = W.postMessage, terminate = W.terminate, setTimer = window.setTimeout;
+    W.postMessage = function (data, ...rest) {
+      if (data?.type === "reset") log.resets++;
+      if (data?.type === "drc") {
+        const call = {operation:data.operation, incremental:data.incremental};
+        log.calls.push(call);
+        const reply = e => {
+          if (e.data.type !== "result" || e.data.id !== data.id) return;
+          call.mode = e.data.result?.mode;
+          this.removeEventListener("message", reply);
+        };
+        this.addEventListener("message", reply);
+        if (log.hold && data.operation === "online") {
+          // Hold this reply until the test releases it.
+          log.hold = false;
+          const target = this, receive = this.onmessage;
+          this.onmessage = e => {
+            if (e.data.id === data.id && e.data.type === "result") log.held = () => {target.onmessage = receive; receive.call(target, e);};
+            else receive.call(target, e);
+          };
+        }
+      }
+      return post.call(this, data, ...rest);
+    };
+    W.terminate = function () {log.terminated++; return terminate.call(this);};
+    window.setTimeout = function (fn, ms, ...rest) {
+      const id = setTimer.call(this, fn, ms, ...rest);
+      if (ms === 30000) log.idle.push({id, fn});
+      return id;
+    };
+    log.restore = () => {W.postMessage = post; W.terminate = terminate; window.setTimeout = setTimer; globalThis.AtriumChecks = K;};
+    await h.replaceProject(p,{force:true,dirty:false});
+    log.terminated = 0; // the replaced project's worker
+    h.selectDocument("warm-board");
+    AtriumUndoStore.sync(h.project());
+    await AtriumDRCView.run();
+  });
+  const settle = want => page.waitForFunction(want => AtriumDRCView.status() === null &&
+    AtriumDRCView.violations("warm-board").some(v => v.type === "clearance") === want, want);
+  const edit = (y, id = "b") => page.evaluate(([y, id]) => {
+    const h = AtriumNavHost;
+    h.edit(() => {h.doc().items.find(i => i.id === id).points = [[0,y],[10,y]];});
+  }, [y, id]);
+  const marks = () => page.evaluate(() => warm.converted);
+  try {
+    await edit(.05); await settle(true);
+    // A 30 s pause: the idle timer fires, but Online DRC keeps the visible board's worker.
+    await page.evaluate(() => {for (const t of warm.idle.splice(0)) {clearTimeout(t.id); t.fn();}});
+    await edit(5); await settle(false);
+    await edit(.05); await settle(true);
+    // An unrelated edit: unchanged findings keep their converted form, and while the check is
+    // on its way the previous findings stay published as pending.
+    const before = await page.evaluate(() => ({converted:warm.converted, n:AtriumDRCView.violations("warm-board").length}));
+    await page.evaluate(() => {warm.hold = true;});
+    await edit(9.2, "c");
+    await page.waitForFunction(() => !!warm.held);
+    const during = await page.evaluate(() => ({pending:AtriumChecks.meta("warm-board","drc")?.pending, n:AtriumDRCView.published("warm-board").length,
+      status:AtriumDRCView.status()}));
+    assert.deepEqual(during, {pending:true, n:before.n, status:"Checking…"}, "the previous findings stay until the new result");
+    // An edit while that check is in flight supersedes it without terminating the worker.
+    await edit(9.4, "c");
+    await page.evaluate(() => warm.held());
+    await settle(true);
+    const after = await page.evaluate(() => ({converted:warm.converted, n:AtriumDRCView.violations("warm-board").length}));
+    assert.equal(after.n, before.n);
+    console.log("DRC findings converted for an unrelated edit:", after.converted - before.converted, "of", after.n);
+    assert.ok(after.converted - before.converted < after.n, "unchanged findings keep their converted form");
+    // Undo of a delete reinserts a row in the middle of the list.
+    await page.evaluate(() => {const h = AtriumNavHost; h.edit(() => {h.doc().items.splice(2, 1);});});
+    await page.waitForFunction(() => AtriumDRCView.status() === null);
+    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.waitForFunction(() => AtriumDRCView.status() === null && AtriumNavHost.doc().items[2]?.id === "c");
+    // An edit to another document, from the board and after visiting that document.
+    await page.evaluate(() => {
+      const h = AtriumNavHost, sheet = h.project().documents.find(d => d.id === "warm-sheet");
+      h.edit(() => {sheet.items.push({id:"note-1",kind:"label",x:1,y:1,text:"n"});});
+    });
+    await edit(5); await settle(false);
+    await page.evaluate(async () => {
+      const h = AtriumNavHost, sheet = h.project().documents.find(d => d.id === "warm-sheet");
+      await h.selectDocument("warm-sheet");
+      h.edit(() => {sheet.items.push({id:"note-2",kind:"label",x:2,y:2,text:"n"});});
+      await h.selectDocument("warm-board");
+    });
+    await edit(.05); await settle(true);
+    const log = await page.evaluate(() => ({calls:warm.calls, resets:warm.resets, terminated:warm.terminated}));
+    console.log("warm DRC worker:", JSON.stringify(log));
+    assert.equal(log.terminated, 0, "no worker was terminated");
+    assert.equal(log.resets, 1, "only Manual DRC sent the board");
+    const online = log.calls.filter(c => c.operation === "online");
+    assert.ok(online.length >= 8 && online.every(c => c.incremental), "every online check used the mirror");
+    assert.ok(online.every(c => c.mode == null || c.mode === "incremental" || c.mode === "none"),
+      "every completed online check was incremental: " + JSON.stringify(online));
+  } finally {await page.evaluate(() => warm.restore());}
+}
+
+// The first Manual DRC after opening a board, before anything recorded the journal.
+async function freshManual(page) {
+  const r = await page.evaluate(async () => {
+    const h = AtriumNavHost, p = Atrium.project("Fresh", []);
+    p.documents = [{...Atrium.sheet("pcb","Fresh board"),id:"fresh",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+      items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
+        {id:"b",kind:"track",layer:"Top",net:"B",width:.2,points:[[0,.05],[10,.05]]}]}];
+    await h.replaceProject(p,{force:true,dirty:false});
+    const unrecorded = !AtriumUndoStore.documentVersions(h.doc(), h.project(), true);
+    const result = await AtriumDRCView.run();
+    return {unrecorded, total:result?.total ?? null, clearance:result?.violations.some(v => v.type === "clearance"),
+      foot:document.querySelector(".msg-foot")?.textContent || ""};
+  });
+  assert.equal(r.unrecorded, true, "the board has no journal versions yet");
+  assert.ok(r.total > 0 && r.clearance && !/Run DRC to check this revision/.test(r.foot), "the first Manual DRC publishes: " + JSON.stringify(r));
+}
+
+// With Online DRC off, the PCB HUD reads the last Manual DRC's findings after an edit.
+async function hudAfterManual(page) {
+  const r = await page.evaluate(async () => {
+    const h = AtriumNavHost;
+    AtriumDRCView.setEnabled(false);
+    try {
+      await AtriumDRCView.run();
+      const id = h.doc().id, n = AtriumDRCView.published(id).length;
+      h.edit(() => {h.doc().items[0].width = .21;});
+      return {n, after:AtriumDRCView.published(id).length, current:AtriumDRCView.violations(id).length};
+    } finally {AtriumDRCView.setEnabled(true);}
+  });
+  assert.ok(r.n > 0 && r.after === r.n && r.current === 0, "the HUD keeps the last manual findings: " + JSON.stringify(r));
+}
+
+// With Online DRC off, a Manual DRC superseded by an edit leaves no check coming: the findings
+// kept for it are withdrawn instead of staying published.
+async function supersededManualOffline(page) {
+  const r = await page.evaluate(async () => {
+    const h = AtriumNavHost, p = Atrium.project("Superseded", []), K = AtriumChecks;
+    p.documents = [{...Atrium.sheet("pcb","Superseded"),id:"superseded",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+      items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
+        {id:"b",kind:"track",layer:"Top",net:"B",width:.2,points:[[0,.05],[10,.05]]}]}];
+    await h.replaceProject(p,{force:true,dirty:false});
+    AtriumDRCView.setEnabled(false);
+    try {
+      await AtriumDRCView.run();
+      const before = K.violations({scope:"superseded", source:"drc"}).length;
+      const second = AtriumDRCView.run();
+      h.edit(() => {h.doc().items.find(i => i.id === "b").points = [[0,5],[10,5]];});
+      const out = await second;
+      return {before, out:out ?? null, after:K.violations({scope:"superseded", source:"drc"}).length, status:AtriumDRCView.status()};
+    } finally {AtriumDRCView.setEnabled(true);}
+  });
+  assert.ok(r.before > 0);
+  assert.deepEqual({out:r.out, after:r.after, status:r.status}, {out:null, after:0, status:null}, "the superseded run's findings are withdrawn");
+}
+
+// A page whose board worker cannot start checks on the editor thread.
+async function workerless(browser) {
+  const fixture = async () => {
+    const h = AtriumNavHost, p = Atrium.project("No worker", []);
+    p.documents = [{...Atrium.sheet("pcb","No worker"),id:"nw",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+      items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
+        {id:"b",kind:"track",layer:"Top",net:"B",width:.1,points:[[0,.05],[10,.05]]},
+        {id:"v",kind:"via",layer:"Multi",net:"A",x:5,y:3,diameter:.3,drill:.25}]}];
+    await AtriumLazy.need(["AtriumDRCView", "AtriumDRC", "AtriumMessages", "AtriumEditorWorkflows"]);
+    await h.replaceProject(p,{force:true,dirty:false});
+    const key = v => [v.type, v.ruleId, v.id, v.otherId].join("|");
+    const manual = await AtriumDRCView.run();
+    const macro = (await AtriumButter.run("butter.macros.check-design-rules", {})).result;
+    return {manual:manual && manual.violations.map(key).sort(), total:manual?.total, macro:macro.total};
+  };
+  const open = async block => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(20000);
+    if (block) await page.addInitScript(() => {
+      const Real = window.Worker;
+      window.Worker = function () {throw new DOMException("blocked", "SecurityError");};
+      window.Worker.prototype = Real.prototype;
+    });
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.evaluate(() => AtriumPrefs.set("butter.macros", true));
+    await page.waitForFunction(() => Boolean(globalThis.AtriumKeymap?.command("butter.macros.check-design-rules")));
+    return page;
+  };
+  const normal = await open(false), blocked = await open(true);
+  try {
+    const expected = await normal.evaluate(fixture), actual = await blocked.evaluate(fixture);
+    assert.ok(expected.total > 0);
+    assert.deepEqual(actual, expected, "the editor thread finds what the worker finds");
+    await blocked.evaluate(() => {const h = AtriumNavHost; h.edit(() => {h.doc().items[1].points = [[0,5],[10,5]];});});
+    await blocked.waitForFunction(() => AtriumDRCView.status() === null && !AtriumDRCView.violations("nw").some(v => v.type === "clearance"));
+    await blocked.evaluate(() => {const h = AtriumNavHost; h.edit(() => {h.doc().items[1].points = [[0,.05],[10,.05]];});});
+    await blocked.waitForFunction(() => AtriumDRCView.status() === null && AtriumDRCView.violations("nw").some(v => v.type === "clearance"));
+  } finally {await normal.close(); await blocked.close();}
+}
+
 async function insightStatus(page) {
   await page.evaluate(async () => {
     await AtriumLazy.need(["AtriumDRCView", "AtriumInsightsUI", "AtriumChecks"]);
@@ -113,10 +423,14 @@ async function run(browser) {
     await page.evaluate(async () => {
       await AtriumLazy.need(["AtriumDRCView", "AtriumDRC", "AtriumMessages", "AtriumEditorWorkflows"]);
       await AtriumNavHost.act("drc");
-      const prepare = AtriumDRC.prepare;
+      const client = AtriumLivePourClient;
       let release;
-      AtriumDRC.prepare = () => new Promise(resolve => {release = resolve;});
-      window.releaseDRC = () => {AtriumDRC.prepare = prepare; release();};
+      const held = new Promise(resolve => {release=resolve;});
+      globalThis.AtriumLivePourClient = {...client, async check(...args) {
+        if (args[4].operation === "batch") await held;
+        return client.check(...args);
+      }};
+      window.releaseDRC = () => {globalThis.AtriumLivePourClient=client; release();};
       window.drc = AtriumDRCView.run({});
     });
     const messages = page.locator(".msg-panel");
@@ -211,8 +525,15 @@ async function run(browser) {
     });
     assert.match(await messages.locator(".msg-foot").innerText(), /Open a board in the editor/);
     assert.equal(await page.locator("dialog[open]").count(), 0);
+    await supersedeRunningBatch(page);
+    await incrementalWorker(page);
+    await warmWorker(page);
+    await freshManual(page);
+    await hudAfterManual(page);
+    await supersededManualOffline(page);
     await insightStatus(page);
     assert.deepEqual(errors, []);
+    await workerless(page.context().browser());
     console.log("PASS hosted DRC waits for its revision, filters, locates both objects, changes units, discloses rules and runs from Rules");
   } finally {await page.close();}
 }
