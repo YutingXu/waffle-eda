@@ -111,7 +111,7 @@ Architecture: all
 Maintainer: Waffle EDA maintainers <waffle@localhost>
 Installed-Size: {installed_kib}
 Depends: python3 (>= 3.9), python3-gi, gir1.2-gtk-3.0, python3-gi-cairo, gir1.2-poppler-0.18, heif-gdk-pixbuf, libheif-plugin-libde265 | libheif1 (<< 1.16), webp-pixbuf-loader, gir1.2-webkit2-4.1 (>= 2.42) | gir1.2-webkit2-4.0 (>= 2.42), shared-mime-info, desktop-file-utils, hicolor-icon-theme
-Recommends: git, libsecret-tools
+Recommends: git, libsecret-tools, fonts-dejavu-core
 Conflicts: waffle (= 0.5.0)
 Replaces: waffle (= 0.5.0)
 Description: Waffle EDA schematic and PCB editor
