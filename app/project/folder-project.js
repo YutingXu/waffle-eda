@@ -453,6 +453,30 @@ globalThis.AtriumFolderProject = (() => {
       return lease ? gather(lease) : withLease({signal, purpose}, gather);
     }
     const verifySavedVersion = ({purpose = "project verification",signal,localSources} = {}) => savedClosure({purpose,signal,localSources,verifyOnly:true});
+    async function archiveSaved({signal} = {}) {
+      if (!folder.temporary) throw Error("A browser project is required for this ZIP download.");
+      const purpose = "project ZIP";
+      return withLease({signal,purpose},async reader => {
+        const [record] = await reader.read([manifestPath],{signal,purpose});
+        const job = (o.workerFactory || workerIO)();
+        const stop = () => job.close();
+        signal?.addEventListener("abort",stop);
+        readAbort.signal.addEventListener("abort",stop);
+        try {
+          check(signal); check(readAbort.signal);
+          const ignore = globalThis.AtriumImportSidecars.IGNORE;
+          const result = await job.run("archiveSaved",{record,strictModels:!!globalThis.AtriumFormat2Models},
+            async path => (await reader.read([path],{signal,purpose,optional:path === ignore}))[0],
+            paths => reader.readBatch(paths,{signal,purpose}));
+          check(signal); check(readAbort.signal);
+          return result;
+        } finally {
+          signal?.removeEventListener("abort",stop);
+          readAbort.signal.removeEventListener("abort",stop);
+          stop();
+        }
+      });
+    }
     function cancelBackground() {
       if (idle !== undefined) {
         if (globalThis.AtriumIdle) AtriumIdle.cancel(idle); else clearTimeout(idle);
@@ -1316,7 +1340,7 @@ globalThis.AtriumFolderProject = (() => {
       offPower?.(); listeners.clear();
       await host.folderClose?.({grant});
     }
-    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,metrics,close,setView,
+    const api = {ensureDocument,activate,focus,presented,record,save,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,
       importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
       workspaceDocuments,

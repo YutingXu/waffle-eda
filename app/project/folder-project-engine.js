@@ -118,8 +118,7 @@ globalThis.AtriumFolderProjectEngine = (() => {
       }
       return {before,changes};
     }
-    function applyManifest(record, install = true) {
-      const item = parsedMember(record, codec, model, {kind: "project"});
+    function applyManifest(record, install = true, item = parsedMember(record, codec, model, {kind: "project"})) {
       const projection = model.manifest(item.file);
       if (projection.releases?.length) projection.project.releaseDescriptors = model.releaseDescriptors(projection.releases);
       const indexed = projection.members.map(r => r.name ? r : {...r,name:stem(r.path)});
@@ -150,15 +149,18 @@ globalThis.AtriumFolderProjectEngine = (() => {
         readOnly: !!file.readOnly, unsupportedFeatures:file.unsupportedFeatures ?? [],
         formatDiagnostic:codec.unsupportedMessage?.(file), upgradePending:!!item.upgrade};
     }
-    function readOwner(record, ref, install = true) {
-      const item = parsedMember(record, codec, model, {kind:ref.kind, id:ref.id});
-      codec.checkMemberVersion(manifest.file, item.file);
+    function projectSavedOwner(ref, item) {
       if (isDoc(ref.kind) && !item.file.readOnly && !item.file.retainsSyntax &&
           upgrades?.pending(item.file.header.formatVersion)) {
         const {header, records} = upgrades.project(item.file.header, item.file.records());
         item.upgrade = codec.create(header, records, model.readOptions(ref.kind, ref.id));
       }
-      const result = projected(ref, item);
+      return projected(ref, item);
+    }
+    function readOwner(record, ref, install = true) {
+      const item = parsedMember(record, codec, model, {kind:ref.kind, id:ref.id});
+      codec.checkMemberVersion(manifest.file, item.file);
+      const result = projectSavedOwner(ref, item);
       if (install) saved.set(ref.id, item);
       else external.set(ref.id, {ref,item});
       return result;
@@ -452,10 +454,39 @@ globalThis.AtriumFolderProjectEngine = (() => {
       }
       return true;
     }
+    function closureOwnerList(ref) {
+      return ref?.kind === "library" ? "library" : ref?.kind === "block" ? "layoutBlocks" :
+        isDoc(ref?.kind) ? "documents" : null;
+    }
+    async function archiveSaved({record,read,readBatch,strictModels}) {
+      if (!globalThis.AtriumProjectArchive && typeof importScripts === "function")
+        importScripts("../formats/import-sidecars.js","../formats/format-2-closure.js","../core/zip.js","../project/project-archive.js");
+      const archive = globalThis.AtriumProjectArchive, side = globalThis.AtriumImportSidecars;
+      const {path:manifestPath} = record;
+      let refs;
+      const checked = await archive.verifyClosure({manifestPath,
+        read:async path => bytesOf(path === manifestPath ? record : await read(path)),
+        readBatch:readBatch && (async paths => (await readBatch(paths)).map(bytesOf)),
+        loadModels:strictModels ? () => loadModelCodec(false) : undefined,
+        onManifest(file) {
+          const root = applyManifest(record,true,{...record,file});
+          refs = new Map(root.members.map(ref => [ref.path,ref]));
+        },
+        onNative(file, ref) {
+          const live = refs.get(ref.path);
+          // Preserve saved owner and upgrade validation using the parsed closure file.
+          if (closureOwnerList(live)) projectSavedOwner(live,{file});
+        }
+      });
+      return archive.archive({...checked,read:async path => {
+        if (path !== side.IGNORE) return checked.files.get(path);
+        const ignore = await read(path);
+        return ignore == null ? side.ignoreText : bytesOf(ignore);
+      }});
+    }
     async function readClosure({record,full,read,readBatch,verifyOnly,proveModels}) {
       const root = applyManifest(record), refs = new Map(root.members.map(r => [r.path,r]));
-      const kindOf = ref => ref?.kind === "library" ? "library" : ref?.kind === "block" ? "layoutBlocks" :
-        isDoc(ref?.kind) ? "documents" : null;
+      const kindOf = closureOwnerList;
       if (full) {
         const owners = new Map();
         if (!globalThis.AtriumFormat2Closure && typeof importScripts === "function")
@@ -621,6 +652,7 @@ globalThis.AtriumFolderProjectEngine = (() => {
         case "accepted": return accepted(m.token, m.hashes || {});
         case "aborted": return drafts.delete(m.token);
         case "closure": return readClosure(m);
+        case "archiveSaved": return archiveSaved(m);
         case "copy": return copyPlan(m);
         case "convert": {
           if (m.project.revisions?.length && typeof importScripts === "function") importScripts("../project/revisions.js");

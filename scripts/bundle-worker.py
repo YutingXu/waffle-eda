@@ -22,7 +22,7 @@ FOLDER_WORKER = (
     "core/base64.js", "core/sha256.js", "project/source-file.js", "core/uuid-v7.js", "pcb/pour-marker.js", "formats/format-2-codec.js", "formats/format-2-upgrades.js", "formats/format-2-units.js", "formats/format-2-values.js", "project/link-record.js", "formats/format-2-model.js",
     "project/folder-project-engine.js", "formats/format-2-closure.js", "formats/import-sidecars.js", "formats/format-2-models.js", "checks/design-query-record.js", "notebook/datasheet-record.js",
     "notebook/notebook-image-format.js", "notebook/notebook.js", "notebook/table-data.js", "notebook/table-format.js",
-    "project/revisions.js", "formats/translator-provenance.js", "core/zip.js", "formats/sexpr.js", "vendor/zipjs-deflate.js",
+    "project/revisions.js", "formats/translator-provenance.js", "core/zip.js", "project/project-archive.js", "formats/sexpr.js", "vendor/zipjs-deflate.js",
 )
 
 

@@ -212,11 +212,21 @@ globalThis.AtriumProjectArchiveUI = (() => {
     return acquireSavedExportSnapshot({project,host,signal});
   }
   async function save({host=G.AtriumNavHost,current=false}={}) {
+    async function download({name,bytes}) {
+      const saved=await G.AtriumIO.exportFile(name,bytes);
+      if(saved)host.info("Saved "+name+".");
+      return !!saved;
+    }
+    const folder=host.folderProject?.();
+    if(current && folder?.temporary) {
+      const result=await folder.archiveSaved();
+      check(host.folderProject()===folder,"The saved export snapshot is stale.");
+      return download(result);
+    }
     const input={project:host.project(),host,purpose:"zip"};
     const lease=await (current ? acquireSavedExportSnapshot(input) : chooseSavedExportSnapshot(input));
     if(!lease)return false;
-    try {const result=await lease.projectArchive();const saved=await G.AtriumIO.exportFile(result.name,result.bytes);
-      if(saved)host.info("Saved "+result.name+".");return !!saved;}finally{await lease.release();}
+    try {return await download(await lease.projectArchive());}finally{await lease.release();}
   }
   async function discard({host=G.AtriumNavHost}={}) {
     await host.folderProject?.()?.ensureImportReports?.();

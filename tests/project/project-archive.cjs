@@ -89,6 +89,28 @@ async function main(){
   assert.deepEqual(got.files.get(r.path),all.get(r.path));assert.equal(dec.decode(got.files.get(S.IGNORE)),S.ignoreText+"# team comment\n");
   assert.ok(!dec.decode(got.files.get("Layout.wpcb")).includes("sourceRules"));
   assert.equal((await S.originalFiles(binding,async f=>got.files.get(f.sourcePath))).length,2);
+
+  require("../../app/project/folder-project-engine.js");
+  const manifestPath="Board.waffle", boardPath="Layout.wpcb";
+  const receipts=new Map([...all,[S.logical(sha),source]].map(([path,bytes])=>[path,{path,bytes}]));
+  function archiveSaved() {
+    const get=path=>receipts.get(path);
+    const batch=paths=>paths.map(path=>{
+      assert.notEqual(path,S.logical(sha),"Retained inputs are read individually.");
+      return get(path);
+    });
+    return AtriumFolderProjectEngine.create().run({op:"archiveSaved",record:get(manifestPath),read:get,readBatch:batch});
+  }
+  assert.deepEqual((await archiveSaved()).bytes,a.bytes,"Browser Save produces the same ZIP and includes the retained release and original.");
+  const olderBoard=enc.encode(dec.decode(all.get(boardPath)).replaceAll("\n","\r\n"));
+  receipts.set(boardPath,{path:boardPath,bytes:olderBoard});
+  const legacyZip=Z.zipDirectory((await archiveSaved()).bytes);
+  const legacyProject=await Z.extract(legacyZip,(await legacyZip.projects())[0],Z.verifyClosure);
+  assert.equal(legacyProject.version,checked.version);
+  assert.deepEqual(legacyProject.files.get(boardPath),olderBoard,"The earlier CRLF representation is retained exactly.");
+  receipts.set(assetPath,{path:assetPath,bytes:Uint8Array.of(1,2,20)});
+  await assert.rejects(archiveSaved(),/failed verification.*assets/);
+
   // The saved PDF and optional attached ZIP share an opaque read lease. A PDF-only lease
   // must not visit original inputs, models or release payloads until their use is requested.
   require("../../app/project/project-archive-ui.js");
