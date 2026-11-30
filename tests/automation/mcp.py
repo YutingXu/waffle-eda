@@ -1614,22 +1614,34 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(preview["inputSchema"]["properties"]["mode"]["enum"], ["preview"])
         with self.assertRaisesRegex(ValueError, "read-only"):
             server.call("import_design", {"paths":[self.path.name], "mode":"save-as"})
-        # Graduated Butter features (links) and pure read commands are on by default, so run_command
+        # Graduated Butter features (links, query) and pure read commands are on by default, so run_command
         # advertises PURE_READ_COMMANDS + Butter read/state commands, while edit commands and export_dxf are refused.
         from commands import PURE_READ_COMMANDS
         run = next(t for t in server.tool_list() if t["name"] == "run_command")
         self.assertTrue(run["annotations"]["readOnlyHint"])
         cmd_enum = run["inputSchema"]["properties"]["command"]["enum"]
         self.assertTrue(set(PURE_READ_COMMANDS).issubset(cmd_enum))
-        self.assertTrue(all(c in PURE_READ_COMMANDS or c.startswith("butter.links.") for c in cmd_enum))
+        for read_q in ("butter.query.plan", "butter.query.search", "butter.query.count",
+                       "butter.query.list-saved", "butter.query.get-saved", "butter.query.rule-applicability"):
+            self.assertIn(read_q, cmd_enum)
+        for write_q in ("butter.query.save-query", "butter.query.delete-saved"):
+            self.assertNotIn(write_q, cmd_enum)
+        self.assertTrue(all(c in PURE_READ_COMMANDS or c.startswith(("butter.links.", "butter.query.")) for c in cmd_enum))
         self.assertNotIn("export_dxf", cmd_enum)
         self.assertEqual(run["inputSchema"]["properties"]["mode"]["enum"], ["read", "plan"])
         self.assertGreaterEqual(server.call("run_command", {"command": "select", "args": {"kinds": ["part"]}, "mode": "read"})["total"], 1)
+        q_search = server.call("run_command", {"command": "butter.query.search", "args": {"source": "part"}, "mode": "read"})
+        self.assertGreaterEqual(q_search["count"], 1)
+        q_count = server.call("run_command", {"command": "butter.query.count", "args": {"source": "part"}, "mode": "read"})
+        self.assertGreaterEqual(q_count["count"], 1)
         self.assertIn("variants", server.call("run_command", {"command": "list_variants"})["untrusted_design_text"])
-        for bad_cmd in ({"command": "set_locked"}, {"command": "add_items"}, {"command": "export_dxf"}):
+        for bad_cmd in ({"command": "set_locked"}, {"command": "add_items"}, {"command": "export_dxf"},
+                        {"command": "butter.query.save-query", "args": {"name": "Blocked", "source": "part"}},
+                        {"command": "butter.query.delete-saved", "args": {"id": "01900000-0000-7000-8000-000000000001"}}):
             with self.assertRaisesRegex(ValueError, "read-only") as denied:
                 server.call("run_command", bad_cmd)
             self.assertEqual(denied.exception.code, "read_only")
+        self.assertEqual(authored_files(self.dir), self.fixture)
         # Dual-mode inspection tools are narrowed to their read-only actions under --read-only.
         for dual_name in ("pour_polygons", "constraints", "signals", "waivers"):
             tool_spec = next(t for t in server.tool_list() if t["name"] == dual_name)
