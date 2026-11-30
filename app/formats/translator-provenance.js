@@ -135,6 +135,9 @@ globalThis.AtriumTranslatorProvenance = (() => {
         take(output, ["output", scope, job.name, name], ["output", exact, index, ordinal]);
       }
     }
+    for (const [index, variant] of (project.variants ?? []).entries()) {
+      take(variant, ["variant", exact, variant.name], ["variant", exact, index]);
+    }
     for (const {stable} of proposed) if (stable) counts.set(stable, (counts.get(stable) || 0) + 1);
     const ids = new Map(), priorOwners = new Set(), used = new Set(), identityBindings = [];
     for (const {owner} of proposed) {
@@ -170,6 +173,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
       }
       for (const row of provenance.classRuleDefaults || []) row.documentId = ids.get(row.documentId) ?? row.documentId;
       for (const row of provenance.libraryAlternatives || []) row.id = ids.get(row.id) ?? row.id;
+      if (typeof project.activeVariant === "string" && ids.has(project.activeVariant)) project.activeVariant = ids.get(project.activeVariant);
     }
     provenance.identityBindings = identityBindings;
     if (generated) provenance.generatedSignals = clone(project.signals);

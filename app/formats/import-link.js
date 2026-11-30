@@ -145,5 +145,181 @@ globalThis.AtriumImportLink=(()=>{
     }
     return out;
   }
-  return {placeholder,preferred:A.preferredDocument,reconcile,manifestScope,settleComponentClasses};
+  const VARIANT_LIMIT={variants:64,name:80,parts:100000,params:200,key:300,text:1000};
+  const UNSAFE_PARAM_KEY=/^(?:__proto__|constructor|prototype)$/;
+  const cleanVariantText=(v,max)=>String(v??"").replace(/[\x00-\x1f\x7f]/g," ").replace(/\s+/g," ").trim().slice(0,max);
+  const cleanParamKey=k=>{
+    const s=String(k??"").replace(/[\x00-\x1f\x7f]/g,"").trim();
+    return s&&s.length<=VARIANT_LIMIT.name&&!UNSAFE_PARAM_KEY.test(s)?s:"";
+  };
+  const cleanParamVal=v=>String(v??"").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"").slice(0,VARIANT_LIMIT.text);
+  const lookupParamCI=(map,targetLower)=>{
+    for(const [k,v] of Object.entries(map))if(k.toLowerCase()===targetLower)return v;
+    return undefined;
+  };
+  function applyVariants(project,manifest,fidelity,fileName){
+    if(!project||!Array.isArray(manifest?.variants)||!manifest.variants.length)return {variants:0,matched:0,unmatched:0,notes:[]};
+    // @ts-ignore: CommonJS (tests, tools); the browser/worker loads it first
+    if(!globalThis.AtriumAltiumIds&&typeof require==="function")require("./altium-ids.js");
+    const Ids=globalThis.AtriumAltiumIds,defs=new Map((project.library||[]).map(d=>[d.id,d]));
+    const bySourceId=new Map(),byRef=new Map(),itemsByKey=new Map();
+    for(const doc of project.documents||[]){
+      for(const item of doc.items||[]){
+        if(item.kind!=="part")continue;
+        const k=item.link||item.id;
+        if(!k||String(k).length>VARIANT_LIMIT.key)continue;
+        const refKey=key(item.ref),rec={item,doc,key:k,refKey};
+        if(!itemsByKey.has(k))itemsByKey.set(k,[]);
+        itemsByKey.get(k).push(rec);
+        if(item.altiumSourceId){
+          if(!bySourceId.has(item.altiumSourceId))bySourceId.set(item.altiumSourceId,[]);
+          bySourceId.get(item.altiumSourceId).push(rec);
+        }
+        if(refKey){
+          if(!byRef.has(refKey))byRef.set(refKey,[]);
+          byRef.get(refKey).push(rec);
+        }
+      }
+    }
+    const matchKeys=(uniqueId,designator)=>{
+      const refKey=key(designator);
+      const sid=uniqueId&&Ids?.sourceLink?Ids.sourceLink(uniqueId):"";
+      let hits=sid?bySourceId.get(sid)||[]:[];
+      if(hits.length){
+        const distinct=new Set(hits.map(h=>h.key));
+        if(distinct.size>1&&refKey){
+          const narrowed=hits.filter(h=>h.refKey===refKey);
+          hits=narrowed.length?narrowed:[];
+        }
+      }
+      if(!hits.length&&refKey)hits=byRef.get(refKey)||[];
+      return [...new Set(hits.map(h=>h.key))];
+    };
+    const baseParamsOf=k=>{
+      const recs=itemsByKey.get(k)||[];
+      const ordered=[...recs.filter(r=>r.doc.kind==="schematic"),...recs.filter(r=>r.doc.kind!=="schematic")];
+      const out={};
+      for(const r of ordered.slice().reverse()){
+        const def=defs.get(r.item.def);
+        for(const src of [def?.parameters,r.item.parameters]){
+          if(src&&typeof src==="object")for(const [pk,pv] of Object.entries(src)){
+            const ck=cleanParamKey(pk);
+            if(ck&&pv!=null&&typeof pv!=="object")out[ck]=cleanParamVal(pv);
+          }
+        }
+      }
+      return out;
+    };
+    const existing=Array.isArray(project.variants)?project.variants.slice(0,VARIANT_LIMIT.variants):[];
+    const merged=[...existing];
+    const usedIds=new Set(existing.map(v=>v?.id).filter(Boolean));
+    const usedNames=new Set(existing.map(v=>cleanVariantText(v?.name,VARIANT_LIMIT.name).toUpperCase()).filter(Boolean));
+    const uniqueName=raw=>{
+      const base=cleanVariantText(raw,VARIANT_LIMIT.name)||"Variant";
+      let name=base,n=1;
+      while(usedNames.has(name.toUpperCase())){
+        const suffix=" "+(++n);
+        name=(base.slice(0,Math.max(1,VARIANT_LIMIT.name-suffix.length)).trimEnd()||"Variant")+suffix;
+      }
+      usedNames.add(name.toUpperCase());
+      return name;
+    };
+    const nextId=()=>{let id=A.id();while(usedIds.has(id))id=A.id();usedIds.add(id);return id;};
+    const notes=[],srcFile=fileName||(manifest.name?manifest.name+".PrjPcb":"Project.PrjPcb");
+    let added=0,matched=0,unmatchedTotal=0;
+    for(const sv of manifest.variants){
+      if(!sv||typeof sv!=="object")continue;
+      if(merged.length>=VARIANT_LIMIT.variants){
+        const note="Only the first "+VARIANT_LIMIT.variants+" assembly variants were imported.";
+        notes.push(note);
+        fidelity?.add("Assembly variant","dropped",{file:srcFile,object:cleanVariantText(sv.name,VARIANT_LIMIT.name)||"Variant"},note);
+        continue;
+      }
+      const name=uniqueName(sv.name||"Variant "+(merged.length+1));
+      const variationByKey=new Map(),paramVarsByKey=new Map(),varByDesig=new Map();
+      const unmatched=[],unmatchedSet=new Set();
+      const noteUnmatched=label=>{
+        const text=String(label||"").trim()||"Component";
+        if(!unmatchedSet.has(text)){unmatchedSet.add(text);unmatched.push(text);}
+        unmatchedTotal++;
+      };
+      for(const v of sv.variations||[]){
+        const desigKey=key(v?.designator);
+        if(desigKey&&!varByDesig.has(desigKey))varByDesig.set(desigKey,v);
+        const keys=matchKeys(v?.uniqueId,v?.designator);
+        if(!keys.length){noteUnmatched(v?.designator||v?.uniqueId);continue;}
+        matched++;
+        for(const k of keys)variationByKey.set(k,v);
+      }
+      for(const pv of sv.paramVariations||[]){
+        if(!pv?.name)continue;
+        const uid=pv.uniqueId||varByDesig.get(key(pv.designator))?.uniqueId;
+        const keys=matchKeys(uid,pv.designator);
+        if(!keys.length){noteUnmatched(pv.designator||pv.uniqueId||pv.name);continue;}
+        matched++;
+        for(const k of keys){
+          if(!paramVarsByKey.has(k))paramVarsByKey.set(k,[]);
+          paramVarsByKey.get(k).push(pv);
+        }
+      }
+      const parts={};
+      for(const k of new Set([...variationByKey.keys(),...paramVarsByKey.keys()])){
+        if(Object.keys(parts).length>=VARIANT_LIMIT.parts)break;
+        const v=variationByKey.get(k),pvs=paramVarsByKey.get(k)||[];
+        if(v?.kind===1){
+          parts[k]={fitted:false};
+        }else if(v?.kind===2){
+          const altParams={};
+          let commentVal;
+          for(const pv of pvs){
+            const pk=cleanParamKey(pv.name);
+            if(!pk)continue;
+            if(pk.toLowerCase()==="comment"){commentVal=cleanParamVal(pv.value);continue;}
+            if(Object.keys(altParams).length<VARIANT_LIMIT.params)altParams[pk]=cleanParamVal(pv.value);
+          }
+          const baseParams=baseParamsOf(k);
+          const resolveExpr=expr=>{
+            const s=cleanParamVal(expr).trim();
+            if(!s)return "";
+            if(s.startsWith("=")){
+              const target=s.slice(1).trim().toLowerCase();
+              if(!target)return "";
+              const hit=lookupParamCI(altParams,target)??lookupParamCI(baseParams,target);
+              return hit!=null?cleanParamVal(hit):"";
+            }
+            return s;
+          };
+          const resolvedValue=(commentVal!=null?resolveExpr(commentVal):"")||resolveExpr(v.alternatePart);
+          if(resolvedValue||Object.keys(altParams).length){
+            const alt={};
+            if(resolvedValue)alt.value=resolvedValue;
+            if(Object.keys(altParams).length)alt.params=altParams;
+            parts[k]={alternate:alt};
+          }else parts[k]={fitted:true};
+        }else{
+          const params={};
+          for(const pv of pvs){
+            const pk=cleanParamKey(pv.name);
+            if(pk&&Object.keys(params).length<VARIANT_LIMIT.params)params[pk]=cleanParamVal(pv.value);
+          }
+          if(v)parts[k]=Object.keys(params).length?{fitted:true,params}:{fitted:true};
+          else if(Object.keys(params).length)parts[k]={params};
+        }
+      }
+      merged.push({id:nextId(),name,parts});
+      added++;
+      if(unmatched.length){
+        const note="Assembly variant \""+name+"\" could not match "+unmatched.length+" component"+(unmatched.length===1?"":"s")+": "+
+          unmatched.slice(0,10).join(", ")+(unmatched.length>10?", …":"")+".";
+        notes.push(note);
+        fidelity?.add("Assembly variant","approximated",{file:srcFile,object:name},note);
+      }else{
+        fidelity?.add("Assembly variant","kept",{file:srcFile,object:name});
+      }
+    }
+    if(merged.length)project.variants=merged;
+    globalThis.AtriumVariants?.validate?.(project.variants);
+    return {variants:added,matched,unmatched:unmatchedTotal,notes};
+  }
+  return {placeholder,preferred:A.preferredDocument,reconcile,manifestScope,settleComponentClasses,applyVariants};
 })();

@@ -210,6 +210,8 @@ globalThis.AtriumTranslatorAdapters = (() => {
     AtriumPCB.addProfileJobs(p,manifest);
     P().adoptIdentities(p, provenance, options.identityBindings);
     const linked = AtriumImportLink.reconcile(p, docs, manifest?.netScope);
+    const appliedVariants = AtriumImportLink.applyVariants(p, manifest, sink, manifestFile && fileName(manifestFile));
+    for (const note of appliedVariants?.notes || []) { notes.push(note); sink.note(note); }
     // Altium's per-sheet component classes that equal the classes Waffle generates from the linked sheets.
     for (const {board, note} of AtriumImportLink.settleComponentClasses(p, docs) || []) {
       const line = (board.sourceName || board.name) + " — " + note; notes.push(line); sink.note(line);
