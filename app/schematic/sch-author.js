@@ -85,14 +85,24 @@ globalThis.AtriumSchAuthor = (() => {
     const at = snapPt(doc, a.x, a.y, a.snap);
     const item = A.instantiate(p, def, at, angleOf(a.rotation));
     item.ref = ref;
+    if (a.mirror) item.mirror = true;
     if (a.value != null) item.value = String(a.value);
     if (package_) { item.link = package_.link || item.link; item.value = a.value != null ? String(a.value) : package_.value; }
+    if (typeof a.link === "string" && a.link.trim()) item.link = a.link.trim();
+    if (a.refAt != null) {
+      if (!Array.isArray(a.refAt) || a.refAt.length !== 2 || !num(a.refAt[0]) || !num(a.refAt[1])) fail("ref_at must be [dx, dy] in mm.");
+      item.refAt = [Number(a.refAt[0]), Number(a.refAt[1])];
+    }
+    if (a.valueAt != null) {
+      if (!Array.isArray(a.valueAt) || a.valueAt.length !== 2 || !num(a.valueAt[0]) || !num(a.valueAt[1])) fail("value_at must be [dx, dy] in mm.");
+      item.valueAt = [Number(a.valueAt[0]), Number(a.valueAt[1])];
+    }
     if (unit != null && gates > 1) item.unit = unit;
     if (a.parameters && typeof a.parameters === "object") item.parameters = Object.fromEntries(Object.entries(a.parameters).map(([k, v]) => [String(k), String(v)]));
     delete item.pinNets;
     doc.items.push(item);
     return {id: item.id, document_id: doc.id, ref: item.ref, unit: item.unit || null, label: A.gateLabel ? A.gateLabel(item, def).ref : item.ref,
-      def: def.id, def_name: def.name, value: item.value, link: item.link, at: [round(item.x), round(item.y)], rotation: item.angle, pins: pinList(item, def)};
+      def: def.id, def_name: def.name, value: item.value, link: item.link, mirror: !!item.mirror, at: [round(item.x), round(item.y)], rotation: item.angle, pins: pinList(item, def)};
   }
   // Where a pin of a placed part is. A multi-gate part looks in the gate that owns the pin.
   function pinAt(p, doc, designator, pin) {
@@ -186,8 +196,10 @@ globalThis.AtriumSchAuthor = (() => {
       if (hit.length) fail("The wire would connect to " + hit.slice(0, 12).join("; ") + (hit.length > 12 ? " and " + (hit.length - 12) + " more" : "") + ". Pass allow_join to connect them.");
     }
     const wire = {id: A.id(), kind: "wire", points: pts};
+    const net = typeof a.net === "string" ? a.net.trim() : "";
+    if (net) wire.net = net;
     doc.items.push(wire);
-    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire)};
+    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire), ...(wire.net ? {net: wire.net} : {})};
   }
   const dedupe = pts => pts.filter((q, i) => !i || !A.same(q, pts[i - 1]));
   function placeAt(p, doc, a) {

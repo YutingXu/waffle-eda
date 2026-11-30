@@ -176,6 +176,14 @@ MODULES = {
     "widget-fallback": _app("notebook/widget-fallback"),
     "widget-catalogue": _app("notebook/widget-catalogue", "widget-fallback"),
     "sheet-widgets": _app("notebook/sheet-widgets", "widget-catalogue"),
+    "extension-widget-declarations": _app("extension-host/extension-widget-declarations", "widget-fallback"),
+    "extension-widgets": _app("extension-host/extension-widgets", "extension-widget-declarations", "sheet-widgets"),
+    "extension-host-worker": _app("workers/extension-host-worker"),
+    "extension-palette-declarations": _app("extension-host/extension-palette-declarations"),
+    "extension-notebook-host": _app("extension-host/extension-notebook-host", "extension-palette-declarations", "extension-widget-declarations"),
+    "extensions": _app("extension-host/extensions", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
+    "extension-manifests": _app("extensions/manifests", optional=True),
+    "extension-bundled": _app("extensions/bundled", optional=True),
     "table-data": _app("notebook/table-data", "source-file"),
     "table-format": _app("notebook/table-format", "table-data", "format-2-codec", "notebook"),
     "table-exchange": _app("notebook/table-exchange", "table-data"),
@@ -1108,10 +1116,10 @@ class TranslationCancelled(ValueError):
     code = "cancelled"
 
 
-def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None, memory=None):
+def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None, memory=None, env=None):
     """Run with a hard deadline (and optional RSS limit). Return stdout text, or just its header if files are spooled."""
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE if output is None else output, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
+                               start_new_session=True, env=env)
     finished = None
     oom = None
     if cancel_event is not None or memory is not None:
@@ -1162,15 +1170,22 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
 
 
 @lru_cache(maxsize=8)
-def _node_sandbox_flags(node, memory=SCRIPT_MEMORY):
-    """Node's permission model: no child processes, workers, native addons or writes; reads only the app."""
-    flags = ["--max-old-space-size=%d" % (memory >> 20)]
+def _node_major(node):
     try:
-        major = int(subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True, timeout=10).stdout.split(".")[0])
+        return int(subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True, timeout=10).stdout.split(".")[0])
     except (OSError, ValueError, subprocess.SubprocessError):
-        return flags
-    if major >= 20:
+        return None
+
+
+@lru_cache(maxsize=16)
+def _node_sandbox_flags(node, memory=SCRIPT_MEMORY, allow_child_process=False):
+    """Node's permission model: no child processes (unless opted in), workers, native addons or writes; reads only the app."""
+    flags = ["--max-old-space-size=%d" % (memory >> 20)]
+    major = _node_major(node)
+    if major is not None and major >= 20:
         flags += ["--permission" if major >= 22 else "--experimental-permission", "--allow-fs-read=" + str(APP), "--allow-fs-read=" + str(HERE)]
+        if allow_child_process:
+            flags.append("--allow-child-process")
     return flags
 
 

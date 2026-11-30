@@ -74,6 +74,7 @@ STEP_TOOLS = STEP_TOOLS + ("create_symbol_from_table",)  # Symbol Wizard (app/li
 STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic parts (app/library/generic-parts.js)
 STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
 STEP_TOOLS = STEP_TOOLS + ("dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
+STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
 SHEET = {"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name. Defaults to the first sheet."}
 PIN = {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number (or pin name)."}
 PIN_REF = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
@@ -792,6 +793,7 @@ class Automation:
              "(std-r, std-c, std-opamp, std-j2, std-j3, std-tp). Positions in mm snap to the sheet grid. Reusing a multi-gate part's designator places its next gate. "
              "Returns the designator and every pin's position." + ids_note,
              dict(sheet=SHEET, **{"def": {"type": "string", "minLength": 1, "maxLength": 256}}, x=NUMBER, y=NUMBER, rotation={"enum": [0, 90, 180, 270]},
+                  mirror=BOOL, ref_at=XY, value_at=XY, link={"type": "string", "maxLength": 256},
                   designator={"type": "string", "maxLength": 64}, value={"type": "string", "maxLength": 256}, unit={"type": "integer", "minimum": 1, "maximum": 64},
                   parameters={"type": "object", "maxProperties": 64, "additionalProperties": {"type": "string", "maxLength": 512}},
                   snap=BOOL, **author), ["def", "x", "y"], "edit")
@@ -799,7 +801,7 @@ class Automation:
              "Junctions are added where a wire ends on another wire. A route that would pass over another pin, wire end, label or port "
              "tries the other elbow, else is refused with what it would hit." + ids_note,
              dict(sheet=SHEET, points={"type": "array", "items": XY, "minItems": 2, "maxItems": 1000}, **{"from": WIRE_END, "to": WIRE_END},
-                  via={"type": "array", "items": XY, "maxItems": 100}, snap=BOOL,
+                  via={"type": "array", "items": XY, "maxItems": 100}, net={"type": "string", "maxLength": 256}, snap=BOOL,
                   allow_join={"type": "boolean", "description": "Connect pins, wire ends, labels or ports the route passes over (refused by default)."}, **author), (), "edit")
         tool("add_net_label", "Place a net label at a point or on a pin. Signal directives act on the board at once (no update_pcb): signal names the signal "
              "this net belongs to (with polarity 1 or -1 for a differential leg; no naming rule, polarity is guessed from the names and reported when it can't be), "
@@ -994,6 +996,32 @@ class Automation:
              "Later steps see earlier edits. All edits finish as one proposal (or one write). Stops at the first failing step without changing anything. "
              "A step's argument may be {\"$ref\": \"step1.result.id\"} (or <id>.result..., with an id on the earlier step): the value at that path in an earlier step's result.",
              dict(steps={"type": "array", "items": step, "minItems": 1, "maxItems": 32}, **edit), ["steps"], "edit")
+        tool("notebook_widgets", "Inspect, create, update, toggle or trigger schematic notebook widgets (todo, table, pin-map, power-budget, bode, calculator, link, and trusted ext.* extension widgets)." + UNTRUSTED_NOTE,
+             dict(action={"enum": ["types", "list", "get", "add", "update", "toggle_todo", "trigger", "remove"]},
+                  document_id=SHEET, widget_id=STRING, type={"type": "string", "maxLength": 128},
+                  x=NUMBER, y=NUMBER, w=NUMBER, h=NUMBER, title=STRING,
+                  state={"type": "object", "maxProperties": 64}, replace_state=BOOL,
+                  fallback={"type": "object", "maxProperties": 16},
+                  items={"type": "array", "maxItems": 256, "items": {"type": ["string", "object"], "maxLength": 2048, "maxProperties": 16}},
+                  columns={"type": "array", "maxItems": 16, "items": {"type": ["string", "object"], "maxLength": 512, "maxProperties": 8}},
+                  rows={"type": "array", "maxItems": 256, "items": {"type": ["array", "object"], "maxItems": 16, "maxProperties": 20}},
+                  part={"type": "string", "maxLength": 128}, calculator={"type": "string", "maxLength": 64},
+                  inputs={"type": "object", "maxProperties": 32}, url={"type": "string", "maxLength": 2048}, caption=STRING,
+                  sources={"type": "array", "maxItems": 256, "items": {"type": "object", "maxProperties": 16}},
+                  bench={"type": "string", "maxLength": 128}, probe={"type": "string", "maxLength": 200},
+                  channel={"enum": ["both", "db", "phase"]},
+                  row_id={"type": "string", "maxLength": 128}, row_index={"type": "integer", "minimum": 0, "maximum": 255},
+                  done=BOOL, event_type={"enum": ["touch", "key", "activate"]},
+                  action_key={"type": "string", "maxLength": 64}, key={"type": "string", "maxLength": 32},
+                  **page, mode=plan_mode, source_sha256=SHA), ["action"], "edit")
+        tool("list_extensions", "List built-in, local (--extension) and project-bundled extensions with permissions, commands, contributed widgets, panels and trust status (never executes untrusted project code)." + UNTRUSTED_NOTE,
+             {}, (), "read")
+        tool("run_extension_command", "Run a command from a built-in, local (--extension) or trusted (--trust-extension ID@SHA256) extension in an isolated sandbox. Untrusted project extensions are refused. mode read/plan previews proposed edits without changing the project; proposal/write adopt edits." + UNTRUSTED_NOTE,
+             dict(command={"type": "string", "minLength": 1, "maxLength": 128},
+                  args={"type": ["array", "object", "string", "number", "boolean", "null"]},
+                  document_id=DOC,
+                  mode={"enum": ["read", "plan", "proposal", "write"] if self.allow_write else ["read", "plan", "proposal"]},
+                  source_sha256=SHA), ["command"], "edit")
         T.extend(__import__("commands").tools(edit))  # headless-parity: run_command, list_commands
         T.extend(__import__("diff_designs").tools(page))  # design diff: diff_designs (diff_designs.py, app/history/diff.js)
         T.extend(__import__("review").tools(edit, page))  # review comments: list_comments, add_comment, resolve_comment (review.py)
@@ -1030,6 +1058,21 @@ class Automation:
             lambda props, req: ({**{k: v for k, v in props.items() if k in ("action", "offset", "limit")},
                                  "action": {"enum": ["list", "stale"]}}, []),
         ),
+        "notebook_widgets": (
+            ("list", "get", "types"),
+            {"mode", "source_sha256", "x", "y", "w", "h", "type", "title", "state", "replace_state", "fallback",
+             "items", "columns", "rows", "part", "calculator", "inputs", "url", "caption", "sources", "bench",
+             "probe", "channel", "row_id", "row_index", "done", "event_type", "action_key", "key"},
+            lambda props, req: ({**{k: v for k, v in props.items()
+                                    if k in ("action", "document_id", "widget_id", "offset", "limit")},
+                                 "action": {"enum": ["list", "get", "types"]}}, ["action"]),
+        ),
+        "run_extension_command": (
+            (),
+            {"source_sha256"},
+            lambda props, req: ({**{k: v for k, v in props.items() if k != "source_sha256"},
+                                 "mode": {"enum": ["read", "plan"]}}, req),
+        ),
     }
 
     def butter_read_commands(self):
@@ -1044,6 +1087,8 @@ class Automation:
                 return True
             from commands import PURE_READ_COMMANDS
             return cmd in PURE_READ_COMMANDS and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
+        if name == "run_extension_command":
+            return args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
         spec = self.READ_ONLY_ACTIONS.get(name)
         if spec is None:
             return False
@@ -1131,7 +1176,7 @@ class Automation:
     # capped and configurable (ATRIUM_MCP_TIMEOUT_S, ATRIUM_MCP_MEMORY_MB).
     SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
                 "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120,
-                "export": 180, "folder_project": 180}
+                "export": 180, "folder_project": 180, "extension": 120}
 
     def limits(self, op):
         def env(name, default, top):
@@ -1646,10 +1691,121 @@ class Automation:
     def tool_list_notebook(self, a):
         from board_runner import MODULES
         needs = self.js("notebook_modules", a, modules=("notebook",))[0]["names"]
-        readers = {"AtriumCalculations": "calculations", "AtriumSheetWidgets": "sheet-widgets", "AtriumMarkup": "review-notes-model"}
+        readers = {"AtriumCalculations": "calculations", "AtriumSheetWidgets": "sheet-widgets", "AtriumTableVisual": "table-visual", "AtriumMarkup": "review-notes-model"}
         modules = ("notebook",) + tuple(readers[name] for name in needs if readers.get(name) in MODULES)
         result = self.js("list_notebook", a, modules=modules)[0]
         return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
+
+    WIDGET_MODULES = ("sheet-widgets", "table-visual", "table-query", "calculations", "calculators", "review-comments", "note-fields", "notebook", "extension-widget-declarations")
+
+    def tool_notebook_widgets(self, a):
+        import extensions as EXT
+        action = a["action"]
+        mode = a.get("mode", "proposal")
+        if action == "types":
+            res = self.js("notebook_widgets", {"action": "types"}, modules=self.WIDGET_MODULES)[0]
+            _, project_json = self.js("export")
+            ext_list, _ = EXT.run_host(self, "list", {}, project_json.encode("utf-8"))
+            ext_types = [w for w in ext_list.get("widget_types", ()) if w.get("trusted")]
+            res["extension_types"] = ext_types
+            for w in ext_types:
+                res["types"][w["type"]] = w["name"]
+            return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+        if action == "list":
+            res = self.js("notebook_widgets", a, modules=self.WIDGET_MODULES)[0]
+            ext_items = res.pop("ext_items", ())
+            if ext_items:
+                _, project_json = self.js("export")
+                views_res, _ = EXT.run_host(self, "widget", {"subop": "render_batch", "items": ext_items}, project_json.encode("utf-8"))
+                views = views_res.get("views", {})
+                for item in res.get("items", ()):
+                    if item["id"] in views:
+                        item["view"] = views[item["id"]]
+            return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+        if action == "get":
+            res = self.js("notebook_widgets", a, modules=self.WIDGET_MODULES)[0]
+            if str(res.get("type", "")).startswith("ext."):
+                _, project_json = self.js("export")
+                views_res, _ = EXT.run_host(self, "widget", {"subop": "render_batch", "items": [{"doc_id": res["document_id"], "widget_id": res["id"]}]}, project_json.encode("utf-8"))
+                if res["id"] in views_res.get("views", {}):
+                    res["view"] = views_res["views"][res["id"]]
+            return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+        if action == "trigger":
+            if "widget_id" not in a:
+                raise ValueError("trigger requires widget_id.")
+            _, project_json = self.js("export")
+            payload = {"subop": "trigger", "widget_id": a["widget_id"], "event_type": a.get("event_type", "touch")}
+            if "action_key" in a:
+                payload["action_key"] = a["action_key"]
+            if "key" in a:
+                payload["key"] = a["key"]
+            res, body = EXT.run_host(self, "widget", payload, project_json.encode("utf-8"), document_id=a.get("document_id"), mode=mode)
+            if mode == "plan":
+                return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+            if body:
+                self.js("adopt", {}, body.encode("utf-8"))
+            return dict(self.edited("notebook_widgets", dict(a, mode=mode), res), untrusted_design_text=True)
+        def _resolve_ext_widget(widget_type):
+            _, project_json = self.js("export")
+            ext_list, _ = EXT.run_host(self, "list", {}, project_json.encode("utf-8"))
+            wt = next((w for w in ext_list.get("widget_types", ()) if w["type"] == widget_type), None)
+            if wt is None:
+                raise ToolError(f"Unknown extension widget type: {widget_type}", "not_found")
+            if not wt.get("trusted"):
+                if wt.get("conflicted"):
+                    raise ToolError(
+                        f"Project extension {wt['owner']} conflicts with an active extension or has a duplicate manifest.id and is quarantined.",
+                        "untrusted_extension",
+                    )
+                owner = next((e for e in ext_list.get("extensions", ()) if e["id"] == wt["owner"]), None)
+                pin = f"{wt['owner']}@{owner['hash']}" if owner and owner.get("hash") else wt["owner"]
+                raise ToolError(f"Project extension {wt['owner']} is untrusted; pass --trust-extension {pin} to allow running it.", "untrusted_extension")
+            return wt
+
+        args_js = dict(self.args(a), plan=mode == "plan")
+        if action == "add" and str(a.get("type", "")).startswith("ext."):
+            wt = _resolve_ext_widget(a["type"])
+            args_js["ext_defaults"] = {
+                "w": wt["size"]["preferred"][0], "h": wt["size"]["preferred"][1],
+                "title": wt["name"], "fallback": wt["fallback"], "state": wt.get("default_state", {}),
+            }
+            args_js["ext_state_schema"] = wt.get("state_schema", {})
+        elif action == "update" and "widget_id" in a and "state" in a:
+            cur_args = {"action": "get", "widget_id": a["widget_id"]}
+            if "document_id" in a:
+                cur_args["document_id"] = a["document_id"]
+            cur = self.js("notebook_widgets", cur_args, modules=self.WIDGET_MODULES)[0]
+            if str(cur.get("type", "")).startswith("ext."):
+                wt = _resolve_ext_widget(cur["type"])
+                args_js["ext_state_schema"] = wt.get("state_schema", {})
+        res = self.js("notebook_widgets", args_js, modules=self.WIDGET_MODULES)[0]
+        if action in ("add", "update") and str(res.get("type", "")).startswith("ext.") and mode != "plan":
+            _, project_json = self.js("export")
+            views_res, _ = EXT.run_host(self, "widget", {"subop": "render_batch", "items": [{"doc_id": res["document_id"], "widget_id": res["widget_id"]}]}, project_json.encode("utf-8"))
+            if res["widget_id"] in views_res.get("views", {}):
+                res["view"] = views_res["views"][res["widget_id"]]
+        if mode == "plan":
+            return dict(res, mode="plan", untrusted_design_text=True, file_revision=self.server.digest)
+        return dict(self.edited("notebook_widgets", dict(a, mode=mode), res), untrusted_design_text=True)
+
+    def tool_list_extensions(self, a):
+        import extensions as EXT
+        _, project_json = self.js("export")
+        res, _ = EXT.run_host(self, "list", {}, project_json.encode("utf-8"))
+        return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+
+    def tool_run_extension_command(self, a):
+        import extensions as EXT
+        mode = a.get("mode", "read" if self.server.read_only else "proposal")
+        raw_args = a.get("args")
+        cmd_args = [] if raw_args is None else (raw_args if isinstance(raw_args, list) else [raw_args])
+        _, project_json = self.js("export")
+        res, body = EXT.run_host(self, "execute", {"command": a["command"], "args": cmd_args}, project_json.encode("utf-8"), document_id=a.get("document_id"), mode=mode)
+        if mode in ("read", "plan") or not res.get("changed"):
+            return dict(res, untrusted_design_text=True, file_revision=self.server.digest,
+                        **({"changes": 0} if mode in ("proposal", "write") and not res.get("changed") else {}))
+        self.js("adopt", {}, body.encode("utf-8"))
+        return dict(self.edited("run_extension_command", dict(a, mode=mode), res), untrusted_design_text=True)
 
     def tool_list_insights(self, a):
         result = self.js("list_insights", a, modules=("insights", "insights-intent", "creepage"))[0]

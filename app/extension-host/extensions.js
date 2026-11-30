@@ -2323,9 +2323,14 @@ globalThis.AtriumExtensions = (() => {
 
   // Project-bundled extensions: project.extensions = [{manifest, files}] (opt-in trust).
   function projectPackages() {
-    const out = new Map();
+    const out = new Map(), seen = new Set();
     for (const b of host?.project().extensions || []) {
       try {
+        const id = b?.manifest?.id;
+        if (typeof id === "string") {
+          if (seen.has(id)) { out.delete(id); continue; }
+          seen.add(id);
+        }
         const files = {...(b.files || {}), "waffle-extension.json": JSON.stringify(b.manifest)};
         validateManifest(b.manifest,files,{parked:true});
         out.set(b.manifest.id, {manifest: b.manifest, files, hash: bundleDigest(b.manifest, b.files)});
@@ -2686,7 +2691,7 @@ globalThis.AtriumExtensions = (() => {
         return () => listeners.delete(listener);
       }};
     },
-    list: () => [...exts.values()].map(e => ({id: e.id, name: e.manifest.name, version: e.manifest.version, origin: e.origin, enabled: e.enabled, status: e.status, errors: [...e.errors], ...(e.manifest.contributes?.externalTools ? {externalTools: clone(e.manifest.contributes.externalTools)} : {}), ...(e.origin === "dev" ? {developer: true, hash: e.hash} : {})})),
+    list: () => [...exts.values()].map(e => ({id: e.id, name: e.manifest.name, version: e.manifest.version, origin: e.origin, enabled: e.enabled, status: e.status, errors: [...e.errors], ...(e.manifest.contributes?.externalTools ? {externalTools: clone(e.manifest.contributes.externalTools)} : {}), ...(e.origin === "dev" ? {developer: true} : {}), ...((e.origin === "dev" || e.origin === "project") && e.hash ? {hash: e.hash} : {})})),
     logs: id => [...(exts.get(id)?.logs || [])],
     commands: () => registry ? [...registry.commands.values()].map(c => ({id: c.id, title: c.title, owner: c.owner, when: c.when})) : [],
     get attached() { return !!host; },

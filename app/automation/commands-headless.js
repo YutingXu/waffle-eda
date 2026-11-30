@@ -203,15 +203,16 @@ globalThis.AtriumCommandsHeadless = (() => {
           "boardClearance", "pourIndex", "priority", "cutout", "shelved", "fillMode", "hatchPitch", "hatchWidth", "hatchAngle", "neckWidth",
           "connectOverrides", "sourcePourOver", "powerPlane", "regionShape", "closed", "poured", "regions", "islands", "pourSignature"]),
         via: new Set(["x", "y", "diameter", "drill", "fromLayer", "toLayer", "stackMode", "padStack", "backdrill", "tent", "microvia",
-          "viaInPad", "ipc4761", "fabTestpoint", "sourceDrillTool", "plugged", "filled", "capped"]),
+          "viaInPad", "ipc4761", "fabTestpoint", "sourceDrillTool", "plugged", "filled", "capped", "maskExpansion", "shape", "ipcSides"]),
         pad: new Set(["x", "y", "angle", "w", "h", "drill", "shape", "number", "plated", "holeOnly", "slotLength", "slotAngle",
           "roundrectRadiusRatio", "poly", "padStack", "stackMode", "tent", "backdrill", "fabTestpoint", "sourceDrillTool", "thermal",
-          "relief", "expansion", "paste", "solderMask", "thermalVia"]),
+          "relief", "expansion", "paste", "solderMask", "thermalVia", "maskExpansion", "pasteExpansion"]),
         part: new Set(["x", "y", "angle", "def", "ref", "value", "pinNets", "mirror", "unit", "part", "alt", "parameters", "paramShow",
-          "channel", "sourceLink", "dnp", "excluded", "boardLabels", "hiddenBoardLabels", "bodies3d", "schPaint"]),
+          "channel", "sourceLink", "link", "refAt", "valueAt", "model3d", "dnp", "excluded", "boardLabels", "hiddenBoardLabels", "bodies3d", "schPaint"]),
         label: new Set(["x", "y", "angle", "text", "size", "fontWidth", "width", "font", "strokeFont", "family", "bold", "italic",
           "justify", "align", "mirrored", "upright", "lineSpacing", "inverted", "frame", "margin", "barcode", "sourceTextBox", "schPaint"]),
-        netlabel: new Set(["x", "y", "angle", "text", "signal", "polarity", "tags", "netClass", "diffPair", "autoName", "schPaint"]),
+        netlabel: new Set(["x", "y", "angle", "text", "size", "fontWidth", "width", "font", "strokeFont", "justify", "align",
+          "signal", "polarity", "tags", "netClass", "diffPair", "autoName", "schPaint"]),
         power: new Set(["x", "y", "angle", "text", "style", "direction", "showName", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
         port: new Set(["x", "y", "angle", "text", "io", "width", "height", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
         offsheet: new Set(["x", "y", "angle", "text", "io", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
@@ -228,6 +229,7 @@ globalThis.AtriumCommandsHeadless = (() => {
         const i = JSON.parse(JSON.stringify(a.items[idx]));
         if (i.id == null) i.id = A().id(); else if (typeof i.id !== "string" || used.has(i.id)) fail("Item id " + i.id + " is not a new string id.");
         used.add(i.id);
+        if (i.kind === "polygon" && Object.hasOwn(i, "fill") && !Object.hasOwn(i, "fillMode")) { i.fillMode = i.fill; delete i.fill; }
         if ((i.kind === "track" || i.kind === "graphic") && i.arc != null && typeof i.arc === "object") {
           if (!validArc(i.arc)) fail(i.kind + " item[" + idx + "]: arc must be {kind: 'arc', c: [cx, cy], r > 0, start, end, ccw: boolean}.");
           if (i.points == null) i.points = A().arcProjection(i.arc);
@@ -284,6 +286,90 @@ globalThis.AtriumCommandsHeadless = (() => {
       if (typeof S.syncEntries !== "function") fail("Sheet entry sync is not available in this build.");
       return {document_id: doc.id, ...S.syncEntries(s, child, doc, defsOf(p))};
     }},
+    edit_components: {run(p, a) {
+      if (!Array.isArray(a.changes) || !a.changes.length) fail("Give at least one component change.");
+      const scopedDoc = a.document_id != null ? docOf(p, a) : null;
+      const fallbackDoc = scopedDoc || docOf(p, a);
+      const defs = defsOf(p), PE = globalThis.AtriumPCBEdit, updated = [];
+      const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt"];
+      for (let idx = 0; idx < a.changes.length; idx++) {
+        const c = a.changes[idx];
+        if (!c || typeof c !== "object") fail("changes[" + idx + "] must be an object.");
+        if (!editKeys.some(k => Object.hasOwn(c, k))) fail("changes[" + idx + "] has no fields to update.");
+        let targetDoc = null, matches = [];
+        if (c.component_id != null) {
+          for (const d of scopedDoc ? [scopedDoc] : p.documents) {
+            const hit = d.items.find(i => i.kind === "part" && i.id === c.component_id);
+            if (hit) { targetDoc = d; matches = [hit]; break; }
+          }
+          if (!matches.length) fail((scopedDoc ? "Document " + scopedDoc.name : "Project") + " has no component " + c.component_id + ".");
+        } else if (c.designator != null) {
+          targetDoc = fallbackDoc;
+          const want = String(c.designator).toUpperCase();
+          matches = targetDoc.items.filter(i => i.kind === "part" && String(i.ref).toUpperCase() === want);
+          if (!matches.length) fail("Document " + targetDoc.name + " has no component " + c.designator + ".");
+        } else {
+          fail("changes[" + idx + "] requires component_id or designator.");
+        }
+        for (const item of matches) {
+          if (item.locked === true && !a.include_locked)
+            fail("Component " + (item.ref || item.id) + " is locked. Pass include_locked or unlock it.");
+          if (c.layer != null) {
+            if (targetDoc.kind !== "pcb") fail("layer applies to PCB components only.");
+            if (c.layer !== "Top" && c.layer !== "Bottom") fail("layer must be Top or Bottom.");
+            if ((item.layer || "Top") !== c.layer) {
+              if (PE?.flip) PE.flip(targetDoc, p, [item.id], {});
+              else if (c.layer === "Top") delete item.layer;
+              else item.layer = c.layer;
+            }
+          }
+          const pos = {};
+          if (c.x != null) pos.x = c.x;
+          if (c.y != null) pos.y = c.y;
+          if (c.angle != null) pos.angle = ((((c.angle % 360) + 360) % 360) + 0);
+          if (c.mirror != null) pos.mirror = !!c.mirror;
+          if (Object.keys(pos).length) {
+            A().transformPart(targetDoc, item, defs.get(item.def), pos, undefined, {defs});
+            if (c.mirror === false) delete item.mirror;
+          }
+          if (c.ref != null) {
+            const r = String(c.ref).trim();
+            if (!r || /\s/.test(r)) fail("Invalid designator.");
+            item.ref = r;
+          }
+          if (c.value != null) item.value = String(c.value);
+          if (c.link != null) {
+            const lk = String(c.link).trim();
+            if (lk) item.link = lk; else delete item.link;
+          }
+          if (c.dnp != null) { if (c.dnp) item.dnp = true; else delete item.dnp; }
+          if (Object.hasOwn(c, "parameters")) {
+            if (c.parameters === null) delete item.parameters;
+            else {
+              const next = {...(item.parameters || {})};
+              for (const [k, v] of Object.entries(c.parameters)) {
+                if (v == null) delete next[k]; else next[k] = String(v);
+              }
+              if (Object.keys(next).length) item.parameters = next; else delete item.parameters;
+            }
+          }
+          if (Object.hasOwn(c, "refAt")) {
+            if (c.refAt === null) delete item.refAt; else item.refAt = [Number(c.refAt[0]), Number(c.refAt[1])];
+          }
+          if (Object.hasOwn(c, "valueAt")) {
+            if (c.valueAt === null) delete item.valueAt; else item.valueAt = [Number(c.valueAt[0]), Number(c.valueAt[1])];
+          }
+          updated.push({id: item.id, document_id: targetDoc.id, ref: item.ref, value: item.value});
+        }
+      }
+      const touchedDocs = new Set(updated.map(u => u.document_id));
+      for (const docId of touchedDocs) {
+        const d = p.documents.find(x => x.id === docId);
+        if (d?.kind === "pcb" && PE?.settle) try { PE.settle(d, p, defs); } catch {}
+      }
+      A().validate(p, {normalize: false});
+      return {document_id: scopedDoc ? scopedDoc.id : touchedDocs.size === 1 ? updated[0].document_id : null, updated, count: updated.length};
+    }},
 
     // ---------------------------------------------------------------- document settings
     set_grid: {run(p, a) {
@@ -303,7 +389,8 @@ globalThis.AtriumCommandsHeadless = (() => {
     }},
     add_document: {run(p, a) {
       const name = a.name.trim() || fail("Give the document a name.");
-      if (p.documents.some(d => d.name === name)) fail("A document is already named " + name + ".");
+      const key = name.toLowerCase();
+      if (p.documents.some(d => String(d.name || "").toLowerCase() === key)) fail("A document is already named " + name + ".");
       const d = A().sheet ? A().sheet(a.kind, name) : null;
       if (!d) fail("This build cannot create documents.");
       p.documents.push(d);
