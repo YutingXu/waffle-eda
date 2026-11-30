@@ -56,14 +56,15 @@ and exports cleanly to vector Smart PDF and visual comparison:
 - **Math and live calculations.** LaTeX equations and unit-aware calculation blocks that read
   component values, compute formulas with SI units, propagate tolerances and flag failed design
   assertions right on the sheet.
-- **Sheet widgets.** Interactive to-do lists, auto-populated pin-map tables and reusable sheet
-  templates placed directly on the schematic.
-- **Review markup and `@mentions`.** Callouts, leaders, highlights, stamps, redline clouds,
-  sticky notes and clickable `@ref` / `@net` mentions that cross-probe to the part or net.
-- **Images and media.** Drop in reference photos, scope captures, block diagrams and PDF pages
-  with crop, opacity and aspect lock.
-- **Sheet overview and touch/pen input.** A collapsible sheet outline for jumping between notes,
-  widgets and markup, plus ink and highlighter tools for pen and touch screens.
+- **Sheet widgets.** Interactive to-do lists, tables, auto-populated pin-map tables, power
+  budgets, Bode plots, calculators and link cards placed directly on the schematic.
+- **Review markup and `@mentions`.** Anchored callouts with leaders, sticky notes, review
+  checklists, pen and highlighter sketches (with line, circle and rectangle snapping), and
+  clickable `@ref` / `@net` mentions that cross-probe to the part or net.
+- **Images and media.** Drop in reference photos, scope captures, block diagrams and PDF
+  datasheet clips with crop, rotation, captions and on-image markup.
+- **Sheet overview and touch/pen input.** A read-only sheet overview showing schematic hierarchy
+  and inter-sheet connections, plus pen and highlighter tools for stylus and touch screens.
 
 ## Install
 
