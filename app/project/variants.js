@@ -482,53 +482,145 @@ globalThis.AtriumVariants = (() => {
   // ---- Variant Management dialog
   function open(ctx) {
     if (!hasDOM()) throw Error("The variant manager needs a window.");
+    document.querySelector("dialog.variants-dialog[open]")?.close();
     const c = contextFrom(ctx);
-    const d = el("dialog", null, "work-dialog ui-dialog variants-dialog");
+    const d = el("dialog", null, "ui-dialog ui-split-dialog variants-dialog");
     d.setAttribute("aria-labelledby", "variants-heading");
-    const heading = el("h2", "Variant Management"); heading.id = "variants-heading";
-    const summary = el("p", null, "variants-summary"); summary.setAttribute("role", "status");
-    const titleBox = el("div"); titleBox.append(heading, summary);
-    const closeX = btn("×", () => d.close(), "ui-close variants-close"); closeX.setAttribute("aria-label", "Close variant management"); closeX.title = "Close";
-    const top = el("header", null, "variants-head"); top.append(titleBox, closeX);
 
-    const state = {focus: list(c.live())[0]?.id ?? null, sel: new Set(), anchor: null, cursor: {r: 0, c: 1}, query: "", compareA: "", compareB: "", diffOnly: false, panel: null};
-    // Toolbar: variant operations (on the focused column) and comparison.
-    const bNew = btn("New", () => run(p => { const v = create(p); state.focus = v.id; return "Added " + v.name + "."; }));
-    const bDup = btn("Duplicate", () => run(p => { const v = duplicate(p, state.focus); state.focus = v.id; return "Duplicated as " + v.name + "."; }));
-    const bRename = btn("Rename…", () => showPanel("rename"));
-    const bDelete = btn("Delete", () => showPanel("delete"));
-    const bActive = btn("Make active", () => { activate(c, state.focus); paint_(); });
-    for (const b of [bNew, bDup, bRename, bDelete, bActive]) b.dataset.role = "variant-op";
-    bNew.title = "Add a variant (all parts fitted as in the base design)";
-    bDup.title = "Copy the selected variant"; bActive.title = "Show this variant in the editor and use it for outputs";
-    const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter designators"; search.setAttribute("aria-label", "Filter designators");
-    const cmpA = el("select", null, "ui-field"), cmpB = el("select", null, "ui-field"); cmpA.setAttribute("aria-label", "Compare variant"); cmpB.setAttribute("aria-label", "With variant");
-    const diffOnly = el("input", null, "ui-checkbox"); diffOnly.type = "checkbox";
-    const diffLabel = el("label", null, "variants-check"); diffLabel.append(diffOnly, el("span", "Differences only"));
-    const cmpBox = el("div", null, "variants-compare"); cmpBox.append(el("span", "Compare"), cmpA, el("span", "with"), cmpB, diffLabel);
-    const tools = el("div", null, "variants-toolbar");
-    const ops = el("div", null, "variants-ops"); ops.append(bNew, bDup, bRename, bDelete, bActive);
-    tools.append(ops, AtriumUI.searchField(search), cmpBox);
+    const head = el("header", null, "ui-split-head"), headMain = el("div", null, "ui-split-head-main");
+    const heading = el("h2", "Variant Management", "ui-dialog-title"); heading.id = "variants-heading";
+    const activeBadge = el("span", "Active: Base design", "ui-badge"); activeBadge.dataset.tone = "accent";
+    headMain.append(heading, activeBadge);
+    const closeX = btn("×", () => d.close(), "ui-close"); closeX.setAttribute("aria-label", "Close Variant Management");
+    head.append(headMain, closeX);
+
+    const state = {
+      tab: "assembly",
+      selectedId: list(c.live())[0]?.id ?? null, // null = Base design
+      selRows: new Set(),
+      anchorRow: -1,
+      query: "",
+      modOnly: false,
+      compareA: "@base",
+      compareB: list(c.live())[0]?.id ?? "",
+      diffOnly: false,
+      panel: null,
+    };
+
+    const tabs = el("div", null, "ui-tabs");
+    tabs.dataset.strip = ""; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Variant Management views");
+    const asmCount = el("span", "1", "ui-count");
+    const tabAsm = el("button", null, "ui-tab"); tabAsm.type = "button"; tabAsm.setAttribute("role", "tab");
+    tabAsm.append("Assembly ", asmCount);
+    const tabCmp = el("button", "Compare", "ui-tab"); tabCmp.type = "button"; tabCmp.setAttribute("role", "tab");
+    tabs.append(tabAsm, tabCmp);
+    function switchTab(next) {
+      if (next === state.tab) return;
+      state.tab = next; state.panel = null; panel.hidden = true; panel.replaceChildren();
+      paint_();
+    }
+    tabAsm.onclick = () => switchTab("assembly");
+    tabCmp.onclick = () => switchTab("compare");
+    tabs.onkeydown = e => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const next = e.key === "Home" ? "assembly" : e.key === "End" ? "compare" : (state.tab === "assembly" ? "compare" : "assembly");
+      switchTab(next);
+      (next === "assembly" ? tabAsm : tabCmp).focus();
+    };
+
+    // Tab 1: Assembly Master-Detail (.ui-split-manager)
+    const split = el("div", null, "ui-split-manager");
+    const side = el("div", null, "ui-manager-side");
+    const sideList = el("div", null, "ui-list ui-manager-side-list");
+    sideList.setAttribute("role", "listbox"); sideList.setAttribute("aria-label", "Assembly variants");
+    const sideFoot = el("div", null, "ui-manager-side-foot");
+    const newInput = el("input", null, "ui-field");
+    newInput.placeholder = "New variant name…"; newInput.setAttribute("aria-label", "New variant name");
+    const createNew = () => {
+      const name = newInput.value.trim();
+      run(p => {
+        const v = create(p, name ? {name} : {});
+        state.selectedId = v.id; state.selRows.clear(); state.tab = "assembly";
+        if (!state.compareB) state.compareB = v.id;
+        newInput.value = "";
+        return "Added " + v.name + ".";
+      });
+    };
+    newInput.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); createNew(); } };
+    const newBtn = btn("New", createNew);
+    sideFoot.append(newInput, newBtn);
+    side.append(sideList, sideFoot);
+
+    const main = el("div", null, "ui-manager-main");
+    const mainBar = el("div", null, "ui-manager-bar");
+    const mainBarLeft = el("div", null, "vr-bar-left");
+    const mainBarRight = el("div", null, "vr-bar-right");
+    const detailTitle = el("span", "Base design", "vr-title");
+    const detailActive = el("span", "Active", "ui-badge"); detailActive.dataset.tone = "accent";
+    const detailMeta = el("span", "", "ui-split-meta");
+    mainBarLeft.append(detailTitle, detailActive, detailMeta);
+
+    const search = el("input", null, "ui-field");
+    search.type = "search"; search.placeholder = "Filter designators…"; search.setAttribute("aria-label", "Filter designators");
+    const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(search, {cls: "vr-search"}) : search;
+    const modChip = el("button", "Modified 0", "ui-chip"); modChip.type = "button"; modChip.setAttribute("aria-pressed", "false");
+    modChip.onclick = () => { state.modOnly = !state.modOnly; state.selRows.clear(); paint_(); };
+    const makeActiveBtn = btn("Make active", () => { activate(c, state.selectedId); paint_(); });
+    const actionsBtn = btn("Actions", null);
+    actionsBtn.classList.add("action-menu-button");
+    globalThis.AtriumNavCommon?.actionMenu?.(actionsBtn, () => {
+      const p = c.live(), v = state.selectedId ? find(p, state.selectedId) : null;
+      if (!v) return [];
+      const isAct = p.activeVariant === v.id;
+      return [
+        {label: isAct ? "Active variant" : "Make active", disabled: isAct, run: () => { activate(c, v.id); paint_(); }},
+        {label: "Duplicate", run: () => run(pr => { const copy = duplicate(pr, v.id); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
+        {label: "Rename…", run: () => showPanel("rename")},
+        {label: "Delete", danger: true, run: () => showPanel("delete")},
+      ];
+    });
+    mainBarRight.append(searchWrap, modChip, makeActiveBtn, actionsBtn);
+    mainBar.append(mainBarLeft, mainBarRight);
 
     const panel = el("div", null, "variants-panel"); panel.hidden = true;
-    const table = el("table", null, "ui-table variants-grid"), thead = el("thead"), tbody = el("tbody");
-    table.append(thead, tbody); table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Parts by variant"); table.setAttribute("aria-multiselectable", "true");
-    const wrap = el("div", null, "variants-grid-wrap"); wrap.tabIndex = 0; wrap.append(table);
-    const empty = el("div", null, "ui-empty variants-empty");
+    const tableWrap = el("div", null, "ui-manager-table-wrap");
+    main.append(mainBar, panel, tableWrap);
+    split.append(side, main);
 
-    // Bulk actions on the selected cells.
-    const selInfo = el("span", null, "variants-selection");
-    const aFit = btn("Fitted", () => bulk({fitted: true}, "fitted")), aNot = btn("Not fitted", () => bulk({fitted: false}, "not fitted"));
-    const aAlt = btn("Alternate…", () => showPanel("alternate")), aPar = btn("Parameters…", () => showPanel("params"));
-    const aReset = btn("Reset", () => bulk({reset: true}, "reset to the base design"));
-    aFit.title = "Fitted (F)"; aNot.title = "Not fitted (N)"; aAlt.title = "Alternate part or comment (A)"; aPar.title = "Parameter overrides (P)"; aReset.title = "Inherit the base design (Delete)";
-    const status = el("span", null, "variants-status"); status.setAttribute("role", "status");
-    const foot = el("div", null, "work-actions ui-dialog-actions variants-actions");
-    const bulkBox = el("div", null, "variants-bulk"); bulkBox.append(selInfo, aFit, aNot, aAlt, aPar, aReset);
-    foot.append(bulkBox, status, btn("Close", () => d.close()));
-    d.append(top, tools, panel, wrap, empty, foot);
+    // Tab 2: Compare pane
+    const cmpPane = el("div", null, "vr-compare-pane"); cmpPane.hidden = true;
+    const cmpBar = el("div", null, "ui-manager-bar");
+    const cmpControls = el("div", null, "vr-cmp-bar");
+    const cmpA = el("select", null, "ui-field"), cmpB = el("select", null, "ui-field");
+    cmpA.setAttribute("aria-label", "Compare variant"); cmpB.setAttribute("aria-label", "With variant");
+    const diffOnly = el("input", null, "ui-checkbox"); diffOnly.type = "checkbox";
+    const diffLbl = el("label", null, "ui-checkbox-row"); diffLbl.append(diffOnly, el("span", "Differences only"));
+    const cmpCountBadge = el("span", "0 differences", "ui-badge");
+    cmpControls.append(el("span", "Compare", "vr-lbl"), cmpA, el("span", "with", "vr-lbl"), cmpB, diffLbl);
+    cmpBar.append(cmpControls, cmpCountBadge);
+    const cmpTableWrap = el("div", null, "ui-manager-table-wrap");
+    cmpPane.append(cmpBar, cmpTableWrap);
 
-    let model = {rows: [], variants: [], resolved: [], shown: [], diff: new Set()};
+    // Footer
+    const selInfo = el("span", "Select rows to edit", "vr-lbl");
+    const aFit = btn("Fitted", () => bulk({fitted: true}, "fitted"));
+    const aNot = btn("Not fitted", () => bulk({fitted: false}, "not fitted"));
+    const aAlt = btn("Alternate…", () => showPanel("alternate"));
+    const aPar = btn("Parameters…", () => showPanel("params"));
+    const aReset = btn("Reset", () => bulk({reset: true}, "reset to base design"));
+    aFit.title = "Fitted (F)"; aNot.title = "Not fitted (N)"; aAlt.title = "Alternate part or comment (A)"; aPar.title = "Parameter overrides (P)"; aReset.title = "Reset to base design (Delete)";
+    const bulkBox = el("div", null, "vr-bulk"); bulkBox.append(selInfo, aFit, aNot, aAlt, aPar, aReset);
+    const status = el("span", "", "vr-status"); status.setAttribute("role", "status");
+    const foot = el("footer", null, "ui-split-foot");
+    const footStart = el("div", null, "ui-split-foot-start"); footStart.append(bulkBox, status);
+    const footEnd = el("div", null, "work-actions ui-split-foot-end");
+    footEnd.append(btn("Done", () => d.close(), "primary"));
+    foot.append(footStart, footEnd);
+
+    d.append(head, tabs, split, cmpPane, foot);
+
+    let model = {rows: [], variants: [], resolvedBase: {}, resolvedById: new Map(), shown: []};
     function run(fn, after) {
       status.textContent = "";
       if (globalThis.AtriumRevisions?.locked?.(c.live())) { status.textContent = AtriumRevisions.message(c.live()); return false; }
@@ -538,54 +630,52 @@ globalThis.AtriumVariants = (() => {
       after?.();
       return true;
     }
-    // Columns: 0 Base, 1.. variants.
-    const colVariant = ci => ci === 0 ? null : model.variants[ci - 1]?.id;
-    function selectedCells() {
-      const out = [];
-      for (const s of state.sel) { const [r, ci] = s.split(":").map(Number); const row = model.shown[r]; if (row && ci <= model.variants.length) out.push({row, ci}); }
-      return out;
+    function selectedRowObjs() {
+      return model.shown.filter(r => state.selRows.has(r.id));
     }
     function bulk(change, what) {
-      const cells = selectedCells();
-      if (!cells.length) { status.textContent = "Select cells in the grid first."; return; }
-      if (cells.some(x => x.ci === 0) && typeof change.fitted !== "boolean" && !change.reset) { status.textContent = "The base design has only fitted and not fitted."; return; }
-      const byVariant = new Map();
-      for (const x of cells) { const v = colVariant(x.ci) ?? ""; if (!byVariant.has(v)) byVariant.set(v, []); byVariant.get(v).push(...x.row.keys); }
-      run(p => { for (const [v, keys] of byVariant) setParts(p, v || null, keys, change); return "Set " + cells.length + " cell" + (cells.length === 1 ? "" : "s") + " " + what + "."; });
+      const picked = selectedRowObjs();
+      if (!picked.length) { status.textContent = "Select component rows first."; return; }
+      if (!state.selectedId && typeof change.fitted !== "boolean" && !change.reset) {
+        status.textContent = "The base design only supports Fitted and Not fitted."; return;
+      }
+      const keys = picked.flatMap(r => r.keys);
+      run(p => { setParts(p, state.selectedId || null, keys, change); return "Set " + picked.length + " part" + (picked.length === 1 ? "" : "s") + " " + what + "."; });
     }
-
     function showPanel(kind) {
       state.panel = kind; panel.replaceChildren(); panel.hidden = false;
-      const close = () => { state.panel = null; panel.hidden = true; panel.replaceChildren(); wrap.focus(); };
+      const close = () => { state.panel = null; panel.hidden = true; panel.replaceChildren(); };
       const cancel = btn("Cancel", close);
       const field = (label, control, hint) => { const l = el("label", null, "variants-field"); l.append(el("span", label), control); if (hint) l.append(el("small", hint)); return l; };
-      const v = find(c.live(), state.focus);
+      const v = state.selectedId ? find(c.live(), state.selectedId) : null;
       if (kind === "rename" || kind === "delete") {
-        if (!v) { close(); status.textContent = "Add a variant first."; return; }
+        if (!v) { close(); return; }
         if (kind === "delete") {
-          const go = btn("Delete " + v.name, () => { close(); run(p => { remove(p, v.id); state.focus = list(p)[0]?.id ?? null; state.sel.clear(); return "Deleted " + v.name + "."; }); }, "danger");
+          const go = btn("Delete " + v.name, () => {
+            close();
+            run(p => { remove(p, v.id); state.selectedId = list(p)[0]?.id ?? null; state.selRows.clear(); return "Deleted " + v.name + "."; });
+          }, "danger");
           const box = el("div", null, "variants-confirm");
-          box.append(el("span", "Delete the variant " + v.name + " and its " + Object.keys(v.parts || {}).length + " part settings? Undo restores it."), cancel, go);
+          box.append(el("span", "Delete variant “" + v.name + "” and its " + Object.keys(v.parts || {}).length + " part override(s)? Undo restores it."), cancel, go);
           panel.append(box); go.focus(); return;
         }
         const name = el("input", null, "ui-field"); name.value = v.name; name.maxLength = LIMIT.name;
         const desc = el("textarea", null, "ui-field"); desc.value = v.description || ""; desc.rows = 2; desc.maxLength = LIMIT.description;
-        const ok = btn("Save", () => { if (run(p => { rename(p, v.id, {name: name.value, description: desc.value}); return "Renamed to " + clean(name.value) + "."; })) close(); });
-        ok.classList.add("primary"); ok.dataset.variant = "primary";
+        const ok = btn("Save", () => { if (run(p => { rename(p, v.id, {name: name.value, description: desc.value}); return "Renamed to " + clean(name.value) + "."; })) close(); }, "primary");
         name.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); ok.click(); } };
-        panel.append(field("Name", name), field("Description", desc), el("div", null, "variants-panel-actions"));
+        panel.append(el("strong", "Rename variant"), field("Name", name), field("Description", desc), el("div", null, "variants-panel-actions"));
         panel.lastChild.append(cancel, ok); name.focus(); name.select(); return;
       }
-      const cells = selectedCells().filter(x => x.ci > 0);
-      if (!cells.length) { close(); status.textContent = "Select cells in variant columns first (the base design has no alternates)."; return; }
-      const firstEntry = entryOf(find(c.live(), colVariant(cells[0].ci)), cells[0].row.keys[0]) || {};
-      const apply_ = btn("Apply to " + cells.length + " cell" + (cells.length === 1 ? "" : "s"), null, "primary");
+      const picked = selectedRowObjs();
+      if (!v || !picked.length) { close(); status.textContent = !v ? "Select an assembly variant first." : "Select component rows first."; return; }
+      const firstEntry = entryOf(v, picked[0].keys[0]) || {};
+      const apply_ = btn("Apply to " + picked.length + " part" + (picked.length === 1 ? "" : "s"), null, "primary");
       if (kind === "alternate") {
         const lib = el("select", null, "ui-field"), value = el("input", null, "ui-field"), params = el("textarea", null, "ui-field");
         params.spellcheck = false;
         const defs = (c.live().library || []).filter(x => x.symbol || x.footprint);
-        const prefix = cells[0].row.prefix;
-        lib.add(new Option("Keep the library part", ""));
+        const prefix = picked[0].prefix;
+        lib.add(new Option("Keep library part", ""));
         const near = el("optgroup"), rest = el("optgroup"); near.label = "Same prefix (" + (prefix || "?") + ")"; rest.label = "Library";
         for (const x of defs.sort((a, b) => natural(a.name, b.name))) (x.prefix && x.prefix === prefix ? near : rest).append(new Option(x.name + (x.description ? " — " + clean(x.description).slice(0, 50) : ""), x.id));
         if (near.childElementCount) lib.append(near);
@@ -597,8 +687,9 @@ globalThis.AtriumVariants = (() => {
           let p;
           try { p = parseParams(params.value); } catch (e) { status.textContent = e.message; return; }
           const alt = {def: lib.value || undefined, value: value.value.trim() || undefined, params: p};
-          if (!alt.def && !alt.value && !Object.keys(p).length) { status.textContent = "Choose a library part, a comment or parameters."; return; }
-          if (bulkCells(cells, {alternate: alt}, "an alternate part")) close();
+          if (!alt.def && !alt.value && !Object.keys(p).length) { status.textContent = "Choose a library part, comment, or parameters."; return; }
+          const keys = picked.flatMap(r => r.keys);
+          if (run(pr => { setParts(pr, v.id, keys, {alternate: alt}); return "Set alternate on " + picked.length + " part" + (picked.length === 1 ? "" : "s") + "."; })) close();
         };
         panel.append(el("strong", "Alternate part"), field("Library part", lib), field("Comment", value), field("Parameters", params, "One per line: Name = value. -Name removes a parameter."));
         lib.focus();
@@ -608,195 +699,283 @@ globalThis.AtriumVariants = (() => {
         apply_.onclick = () => {
           let p;
           try { p = parseParams(params.value); } catch (e) { status.textContent = e.message; return; }
-          if (bulkCells(cells, {params: p}, Object.keys(p).length ? "parameter overrides" : "no parameter overrides")) close();
+          const keys = picked.flatMap(r => r.keys);
+          if (run(pr => { setParts(pr, v.id, keys, {params: p}); return "Updated parameter overrides on " + picked.length + " part" + (picked.length === 1 ? "" : "s") + "."; })) close();
         };
-        panel.append(el("strong", "Parameter overrides"), field("Parameters", params, "One per line: Name = value. -Name removes a parameter. Empty clears the overrides."));
+        panel.append(el("strong", "Parameter overrides"), field("Parameters", params, "One per line: Name = value. -Name removes a parameter. Empty clears overrides."));
         params.focus();
       }
-      const actions = el("div", null, "variants-panel-actions"); actions.append(cancel, apply_); panel.append(actions);
+      const pActs = el("div", null, "variants-panel-actions"); pActs.append(cancel, apply_); panel.append(pActs);
       panel.onkeydown = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
     }
-    function bulkCells(cells, change, what) {
-      const byVariant = new Map();
-      for (const x of cells) { const v = colVariant(x.ci); if (!byVariant.has(v)) byVariant.set(v, []); byVariant.get(v).push(...x.row.keys); }
-      return run(p => { for (const [v, keys] of byVariant) setParts(p, v, keys, change); return "Set " + what + " on " + cells.length + " cell" + (cells.length === 1 ? "" : "s") + "."; });
+
+    function stateNode(resolved, variant, key) {
+      const box = el("span", null, "vr-state");
+      if (!resolved) { box.append(el("span", "—", "vr-muted")); return box; }
+      if (!resolved.fitted) {
+        const b = el("span", "Not fitted", "ui-badge"); b.dataset.tone = "warning"; box.append(b);
+      } else if (resolved.alternate) {
+        const b = el("span", "Alternate · " + (resolved.value || "part"), "ui-badge"); b.dataset.tone = "info"; box.append(b);
+      } else if (variant && resolved.overridden && resolved.fitted !== resolved.baseFitted) {
+        const b = el("span", "Fitted (override)", "ui-badge"); b.dataset.tone = "success"; box.append(b);
+      } else {
+        box.append(el("span", variant ? "Fitted (base)" : "Fitted", "vr-muted"));
+      }
+      if (variant) {
+        const entry = entryOf(variant, key);
+        if (entry?.params && Object.keys(entry.params).length) {
+          const pb = el("span", "+P", "ui-badge"); pb.dataset.tone = "accent";
+          pb.title = "Parameters: " + formatParams(entry.params).replace(/\n/g, "; ");
+          box.append(pb);
+        }
+      }
+      return box;
     }
 
-    function cellState(r, key) {
-      if (!r) return {text: "—", cls: "na"};
-      if (!r.fitted) return {text: "Not fitted", cls: "nf", icon: "✕"};
-      if (r.alternate) return {text: r.value || "Alternate", cls: "alt", icon: "⇄"};
-      return {text: "Fitted", cls: "fit"};
-    }
     function rebuild() {
       const p = c.live();
       model.variants = list(p);
-      if (state.focus && !find(p, state.focus)) state.focus = model.variants[0]?.id ?? null;
+      if (state.selectedId && !find(p, state.selectedId)) state.selectedId = model.variants[0]?.id ?? null;
       model.rows = rows(p);
-      model.resolved = [resolve(p, null), ...model.variants.map(v => resolve(p, v.id))];
-      const opt = (s, val) => { s.replaceChildren(new Option("—", ""), new Option("Base design", "@base"), ...model.variants.map(v => new Option(v.name, v.id))); s.value = [...s.options].some(o => o.value === val) ? val : ""; };
-      opt(cmpA, state.compareA); opt(cmpB, state.compareB);
-      state.compareA = cmpA.value; state.compareB = cmpB.value;
-      model.diff = new Set();
-      if (state.compareA && state.compareB && state.compareA !== state.compareB) {
-        const id = x => x === "@base" ? null : x;
-        for (const x of compare(p, id(state.compareA), id(state.compareB))) model.diff.add(x.key);
-      }
-      const q = state.query.trim().toLowerCase();
-      model.shown = model.rows.filter(r => (!q || r.ref.toLowerCase().includes(q) || r.comment.toLowerCase().includes(q)) &&
-        (!state.diffOnly || !model.diff.size && !(state.compareA && state.compareB) || r.keys.some(k => model.diff.has(k))));
+      model.resolvedBase = resolve(p, null);
+      model.resolvedById = new Map();
+      for (const v of model.variants) model.resolvedById.set(v.id, resolve(p, v.id));
     }
+
+    function variantStats(v) {
+      const res = v ? model.resolvedById.get(v.id) : model.resolvedBase;
+      let dnp = 0, alt = 0, mods = 0;
+      for (const r of model.rows) {
+        const st = res[r.keys[0]];
+        if (!st) continue;
+        if (!st.fitted) dnp++;
+        if (st.alternate) alt++;
+        if (v && st.overridden) mods++;
+      }
+      return {dnp, alt, mods};
+    }
+
+    function paintSelection() {
+      const n = state.selRows.size, isBase = !state.selectedId;
+      selInfo.textContent = n ? n + " selected" : "Select rows";
+      for (const b of [aFit, aNot, aReset]) b.disabled = !n;
+      aAlt.disabled = aPar.disabled = !n || isBase;
+      for (const tr of tableWrap.querySelectorAll("tbody tr[data-id]")) {
+        const on = state.selRows.has(tr.dataset.id);
+        tr.setAttribute("aria-selected", String(on));
+        const cb = tr.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = on;
+      }
+      const allCb = tableWrap.querySelector('thead input[type="checkbox"]');
+      if (allCb) {
+        allCb.checked = model.shown.length > 0 && model.shown.every(r => state.selRows.has(r.id));
+        allCb.indeterminate = n > 0 && !allCb.checked;
+      }
+    }
+
     function paint_() {
       rebuild();
       const p = c.live(), active = find(p, p.activeVariant);
-      const nf = model.variants.map((v, i) => model.rows.filter(r => model.resolved[i + 1][r.keys[0]]?.fitted === false).length);
-      summary.textContent = model.rows.length + " parts · " + model.variants.length + " variant" + (model.variants.length === 1 ? "" : "s") +
-        " · Active: " + (active ? active.name : "base design") + (model.diff.size ? " · " + model.rows.filter(r => r.keys.some(k => model.diff.has(k))).length + " differ" : "");
-      for (const b of [bDup, bRename, bDelete, bActive]) b.disabled = !state.focus;
-      bActive.textContent = state.focus && active?.id === state.focus ? "Active" : "Make active";
-      if (state.focus && active?.id === state.focus) bActive.disabled = true;
-      // Header
-      thead.replaceChildren();
-      const hr = el("tr");
-      for (const [t, cls] of [["Designator", "ref"], ["Comment", "comment"], ["Footprint", "fp"]]) { const th = el("th", t, "fixed " + cls); th.scope = "col"; hr.append(th); }
-      const baseTh = el("th", null, "var base" + (!active ? " is-active" : "")); baseTh.scope = "col";
-      baseTh.append(el("span", "Base design"), el("small", model.rows.filter(r => model.resolved[0][r.keys[0]]?.fitted === false).length + " not fitted"));
-      baseTh.title = "The design without variations: parts marked DNP are not fitted.";
-      hr.append(baseTh);
-      model.variants.forEach((v, i) => {
-        const th = el("th", null, "var" + (v.id === state.focus ? " is-focus" : "") + (v.id === active?.id ? " is-active" : "")); th.scope = "col";
-        const name = el("span", v.name); th.append(name, el("small", nf[i] + " not fitted" + (v.id === active?.id ? " · active" : "")));
-        th.title = (v.description ? v.description + "\n" : "") + "Click to select this variant; double-click to rename.";
-        th.onclick = e => { state.focus = v.id; if (e.shiftKey || e.metaKey || e.ctrlKey) selectColumn(i + 1, true); paint_(); };
-        th.ondblclick = () => { state.focus = v.id; paint_(); showPanel("rename"); };
-        hr.append(th);
-      });
-      if (!model.variants.length) { const th = el("th", null, "var add"); th.append(btn("+ New variant", () => bNew.click())); hr.append(th); }
-      thead.append(hr);
-      // Body
-      tbody.replaceChildren();
-      const frag = document.createDocumentFragment();
-      model.shown.forEach((row, ri) => {
-        const tr = el("tr");
-        if (row.keys.some(k => model.diff.has(k))) tr.classList.add("is-diff");
-        const refTd = el("th", row.ref, "fixed ref"); refTd.scope = "row"; refTd.title = "Select this row";
-        refTd.onclick = e => { selectRow(ri, e.shiftKey || e.metaKey || e.ctrlKey); paintSelection(); };
-        tr.append(refTd, el("td", row.comment, "fixed comment"), el("td", row.footprint, "fixed fp"));
-        for (let ci = 0; ci <= model.variants.length; ci++) {
-          const r = model.resolved[ci][row.keys[0]], s = cellState(r);
-          const mixed = row.keys.slice(1).some(k => model.resolved[ci][k]?.fitted !== r?.fitted);
-          const td = el("td", null, "cell " + s.cls + (ci === 0 ? " base" : ""));
-          td.setAttribute("role", "gridcell"); td.dataset.r = ri; td.dataset.c = ci;
-          if (s.icon) td.append(el("span", s.icon, "icon"));
-          td.append(el("span", mixed ? "Mixed" : s.text, "label"));
-          if (r?.overridden && ci > 0) {
-            const e = entryOf(model.variants[ci - 1], row.keys[0]);
-            if (e?.params && Object.keys(e.params).length) { const b = el("span", "P", "ui-badge badge"); b.dataset.tone = "accent"; td.append(b); }
-            const tip = [];
-            if (r.alternate) { const ad = (p.library || []).find(x => x.id === r.def); tip.push("Alternate: " + (ad ? ad.name : r.def) + " · " + r.value); }
-            if (e?.params) tip.push("Parameters: " + formatParams(e.params).replace(/\n/g, "; "));
-            if (e && !r.alternate && r.fitted !== r.baseFitted) tip.push(r.fitted ? "Fitted (overrides DNP)" : "Not fitted");
-            td.title = tip.join("\n");
-          } else if (ci > 0) { td.classList.add("inherit"); td.title = "Inherited from the base design"; }
-          tr.append(td);
-        }
-        frag.append(tr);
-      });
-      tbody.append(frag);
-      empty.hidden = !!model.rows.length;
-      empty.textContent = "No physical components yet. Place parts with footprints to manage variants.";
-      if (!model.variants.length && model.rows.length) { empty.hidden = false; empty.textContent = "No variants yet. New adds one with every part fitted as in the base design; then mark parts Not fitted or give them an alternate."; }
-      paintSelection();
-    }
-    function paintSelection() {
-      for (const td of tbody.querySelectorAll("td.cell")) {
-        const k = td.dataset.r + ":" + td.dataset.c, on = state.sel.has(k);
-        td.classList.toggle("is-selected", on); td.setAttribute("aria-selected", String(on));
-        td.classList.toggle("is-cursor", +td.dataset.r === state.cursor.r && +td.dataset.c === state.cursor.c);
+      activeBadge.textContent = "Active: " + (active ? active.name : "Base design");
+      asmCount.textContent = String(1 + model.variants.length);
+      tabAsm.setAttribute("aria-selected", String(state.tab === "assembly"));
+      tabAsm.tabIndex = state.tab === "assembly" ? 0 : -1;
+      tabCmp.setAttribute("aria-selected", String(state.tab === "compare"));
+      tabCmp.tabIndex = state.tab === "compare" ? 0 : -1;
+
+      split.hidden = state.tab !== "assembly";
+      cmpPane.hidden = state.tab !== "compare";
+      bulkBox.hidden = state.tab !== "assembly" || !model.rows.length;
+
+      if (state.tab === "compare") { paintCompare(); return; }
+
+      // Sidebar list: Base design + separator + assembly variants
+      sideList.replaceChildren();
+      const baseBtn = el("button", null, "ui-row vr-row"); baseBtn.type = "button";
+      baseBtn.setAttribute("role", "option"); baseBtn.setAttribute("aria-selected", String(state.selectedId === null));
+      baseBtn.onclick = () => { state.selectedId = null; state.modOnly = false; state.selRows.clear(); paint_(); };
+      baseBtn.append(el("span", "Base design", "vr-row-name"));
+      if (!active) { const ab = el("span", "Active", "ui-badge"); ab.dataset.tone = "accent"; baseBtn.append(ab); }
+      baseBtn.append(el("span", String(model.rows.length), "ui-row-meta"));
+      sideList.append(baseBtn);
+
+      if (model.variants.length) sideList.append(el("div", null, "ui-manager-side-sep"));
+      for (const v of model.variants) {
+        const st = variantStats(v);
+        const b = el("button", null, "ui-row vr-row"); b.type = "button";
+        b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(state.selectedId === v.id));
+        b.onclick = () => { state.selectedId = v.id; state.selRows.clear(); paint_(); };
+        b.append(el("span", v.name, "vr-row-name"));
+        if (active?.id === v.id) { const ab = el("span", "Active", "ui-badge"); ab.dataset.tone = "accent"; b.append(ab); }
+        b.append(el("span", String(st.mods), "ui-row-meta"));
+        sideList.append(b);
       }
-      const n = state.sel.size, cells = selectedCells(), base = cells.some(x => x.ci === 0);
-      selInfo.textContent = n ? n + " cell" + (n === 1 ? "" : "s") + " selected" : "Select cells to set them";
-      for (const b of [aFit, aNot, aReset]) b.disabled = !n;
-      aAlt.disabled = aPar.disabled = !n || base && cells.every(x => x.ci === 0);
-    }
-    function selectRow(ri, add) {
-      if (!add) state.sel.clear();
-      for (let ci = 1; ci <= model.variants.length; ci++) state.sel.add(ri + ":" + ci);
-      if (!model.variants.length) state.sel.add(ri + ":0");
-      state.cursor = {r: ri, c: Math.max(1, Math.min(state.cursor.c, model.variants.length))};
-    }
-    function selectColumn(ci, add) {
-      if (!add) state.sel.clear();
-      for (let r = 0; r < model.shown.length; r++) state.sel.add(r + ":" + ci);
+
+      // Right detail bar
+      const curVar = state.selectedId ? find(p, state.selectedId) : null;
+      const isCurActive = curVar ? active?.id === curVar.id : !active;
+      const st = variantStats(curVar);
+      detailTitle.textContent = curVar ? curVar.name : "Base design";
+      detailActive.hidden = !isCurActive;
+      detailMeta.textContent = curVar
+        ? [st.dnp ? st.dnp + " DNP" : "", st.alt ? st.alt + " alt" : ""].filter(Boolean).join(" · ") || "Matches base"
+        : (model.rows.length - st.dnp) + " fitted" + (st.dnp ? " · " + st.dnp + " DNP" : "");
+      modChip.hidden = !curVar;
+      modChip.textContent = "Modified " + st.mods;
+      modChip.setAttribute("aria-pressed", String(state.modOnly));
+      makeActiveBtn.hidden = !!curVar || isCurActive;
+      actionsBtn.hidden = !curVar;
+
+      // Table
+      const res = curVar ? model.resolvedById.get(curVar.id) : model.resolvedBase;
+      const q = state.query.trim().toLowerCase();
+      model.shown = model.rows.filter(r => {
+        if (q && !r.ref.toLowerCase().includes(q) && !r.comment.toLowerCase().includes(q) && !r.footprint.toLowerCase().includes(q)) return false;
+        if (curVar && state.modOnly && !res[r.keys[0]]?.overridden) return false;
+        return true;
+      });
+      for (const id of [...state.selRows]) if (!model.shown.some(r => r.id === id)) state.selRows.delete(id);
+
+      tableWrap.replaceChildren();
+      if (!model.rows.length) {
+        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
+        emp.append(el("p", "No physical components yet", "ui-empty-title"), el("p", "Place parts with footprints to manage assembly variants."));
+        tableWrap.append(emp);
+        paintSelection();
+        return;
+      }
+      if (!model.shown.length) {
+        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
+        emp.append(el("p", "No matching components", "ui-empty-title"), el("p", state.modOnly ? "This variant currently matches the base design." : "Try clearing the filter."));
+        tableWrap.append(emp);
+        paintSelection();
+        return;
+      }
+      const tbl = el("table", null, "ui-table vr-table"); tbl.dataset.flush = "";
+      const thead = el("thead"), htr = el("tr");
+      const thCb = el("th"); thCb.style.width = "36px";
+      const allCb = el("input", null, "ui-checkbox"); allCb.type = "checkbox"; allCb.setAttribute("aria-label", "Select all components");
+      allCb.onchange = () => {
+        if (allCb.checked) for (const r of model.shown) state.selRows.add(r.id);
+        else state.selRows.clear();
+        paintSelection();
+      };
+      thCb.append(allCb);
+      htr.append(thCb, el("th", "Designator"), el("th", "Base value"), el("th", "Footprint"), el("th", "Variant state"));
+      thead.append(htr); tbl.append(thead);
+
+      const tbody = el("tbody");
+      model.shown.forEach((row, idx) => {
+        const rState = res[row.keys[0]];
+        const tr = el("tr"); tr.dataset.id = row.id;
+        const cbTd = el("td");
+        const cb = el("input", null, "ui-checkbox"); cb.type = "checkbox"; cb.setAttribute("aria-label", "Select " + row.ref);
+        cb.onclick = e => e.stopPropagation();
+        cb.onchange = () => {
+          if (cb.checked) state.selRows.add(row.id); else state.selRows.delete(row.id);
+          state.anchorRow = idx;
+          paintSelection();
+        };
+        cbTd.append(cb);
+        tr.onclick = e => {
+          if (e.target.closest("input,button")) return;
+          if (e.shiftKey && state.anchorRow >= 0) {
+            const lo = Math.min(state.anchorRow, idx), hi = Math.max(state.anchorRow, idx);
+            for (let k = lo; k <= hi; k++) state.selRows.add(model.shown[k].id);
+          } else if (e.metaKey || e.ctrlKey) {
+            if (state.selRows.has(row.id)) state.selRows.delete(row.id); else state.selRows.add(row.id);
+          } else {
+            state.selRows.clear(); state.selRows.add(row.id);
+          }
+          state.anchorRow = idx;
+          paintSelection();
+        };
+        tr.ondblclick = () => {
+          state.selRows.clear(); state.selRows.add(row.id);
+          bulk({fitted: rState?.fitted === false}, rState?.fitted === false ? "fitted" : "not fitted");
+        };
+        const refTd = el("td", null, "vr-mono"); refTd.append(el("strong", row.ref));
+        const stTd = el("td"); stTd.append(stateNode(rState, curVar, row.keys[0]));
+        tr.append(cbTd, refTd, el("td", row.comment || "—"), el("td", row.footprint || "—", "vr-mono vr-muted"), stTd);
+        tbody.append(tr);
+      });
+      tbl.append(tbody); tableWrap.append(tbl);
       paintSelection();
     }
-    function selectRange(a, b, add) {
-      if (!add) state.sel.clear();
-      for (let r = Math.min(a.r, b.r); r <= Math.max(a.r, b.r); r++) for (let ci = Math.min(a.c, b.c); ci <= Math.max(a.c, b.c); ci++) state.sel.add(r + ":" + ci);
+
+    function paintCompare() {
+      const p = c.live();
+      const fillSel = (sel, val) => {
+        sel.replaceChildren(new Option("Base design", "@base"), ...model.variants.map(v => new Option(v.name, v.id)));
+        sel.value = [...sel.options].some(o => o.value === val) ? val : sel.options[0]?.value || "@base";
+      };
+      fillSel(cmpA, state.compareA);
+      fillSel(cmpB, state.compareB || model.variants[0]?.id || "@base");
+      state.compareA = cmpA.value; state.compareB = cmpB.value;
+      diffOnly.checked = state.diffOnly;
+      cmpTableWrap.replaceChildren();
+      if (!model.variants.length) {
+        cmpCountBadge.textContent = "0 variants"; delete cmpCountBadge.dataset.tone;
+        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
+        emp.append(el("p", "Create a variant to compare", "ui-empty-title"),
+          el("p", "Add an assembly variant on the Assembly tab, then compare fitted parts, alternates, and parameter overrides side by side."));
+        cmpTableWrap.append(emp);
+        return;
+      }
+      const idOf = v => v === "@base" ? null : v;
+      const diffs = state.compareA !== state.compareB ? compare(p, idOf(state.compareA), idOf(state.compareB)) : [];
+      const diffSet = new Set(diffs.map(x => x.key));
+      cmpCountBadge.textContent = diffs.length + " difference" + (diffs.length === 1 ? "" : "s");
+      if (diffs.length) cmpCountBadge.dataset.tone = "warning"; else delete cmpCountBadge.dataset.tone;
+
+      const vA = idOf(state.compareA) ? find(p, state.compareA) : null;
+      const vB = idOf(state.compareB) ? find(p, state.compareB) : null;
+      const resA = vA ? model.resolvedById.get(vA.id) : model.resolvedBase;
+      const resB = vB ? model.resolvedById.get(vB.id) : model.resolvedBase;
+      const rowsShown = model.rows.filter(r => !state.diffOnly || r.keys.some(k => diffSet.has(k)));
+      if (!rowsShown.length) {
+        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
+        emp.append(el("p", "No differences found", "ui-empty-title"), el("p", "Both selected configurations have identical part states."));
+        cmpTableWrap.append(emp);
+        return;
+      }
+      const tbl = el("table", null, "ui-table vr-table"); tbl.dataset.flush = "";
+      const thead = el("thead"), htr = el("tr");
+      for (const h of ["Designator", "Base value", vA ? vA.name : "Base design", vB ? vB.name : "Base design"]) htr.append(el("th", h));
+      thead.append(htr); tbl.append(thead);
+      const tbody = el("tbody");
+      for (const row of rowsShown) {
+        const tr = el("tr");
+        if (row.keys.some(k => diffSet.has(k))) tr.dataset.diff = "true";
+        const refTd = el("td", null, "vr-mono"); refTd.append(el("strong", row.ref));
+        const tdA = el("td"); tdA.append(stateNode(resA[row.keys[0]], vA, row.keys[0]));
+        const tdB = el("td"); tdB.append(stateNode(resB[row.keys[0]], vB, row.keys[0]));
+        tr.append(refTd, el("td", row.comment || "—"), tdA, tdB);
+        tbody.append(tr);
+      }
+      tbl.append(tbody); cmpTableWrap.append(tbl);
     }
-    tbody.addEventListener("mousedown", e => {
-      const td = e.target.closest("td.cell"); if (!td) return;
-      e.preventDefault(); wrap.focus();
-      const at = {r: +td.dataset.r, c: +td.dataset.c}, k = at.r + ":" + at.c;
-      if (e.shiftKey && state.anchor) selectRange(state.anchor, at, e.metaKey || e.ctrlKey);
-      else if (e.metaKey || e.ctrlKey) { if (state.sel.has(k)) state.sel.delete(k); else state.sel.add(k); state.anchor = at; }
-      else { state.sel.clear(); state.sel.add(k); state.anchor = at; }
-      state.cursor = at;
-      if (at.c > 0) state.focus = colVariant(at.c);
-      const drag = ev => {
-        const t = document.elementFromPoint(ev.clientX, ev.clientY)?.closest?.("td.cell"); if (!t) return;
-        selectRange(state.anchor, {r: +t.dataset.r, c: +t.dataset.c}, false); state.cursor = {r: +t.dataset.r, c: +t.dataset.c}; paintSelection();
-      };
-      const up = () => { removeEventListener("mousemove", drag); removeEventListener("mouseup", up); };
-      addEventListener("mousemove", drag); addEventListener("mouseup", up);
-      paintFocus(); paintSelection();
-    });
-    tbody.addEventListener("dblclick", e => {
-      const td = e.target.closest("td.cell"); if (!td) return;
-      const ci = +td.dataset.c, r = model.resolved[ci][model.shown[+td.dataset.r]?.keys[0]];
-      bulk({fitted: r?.fitted === false}, r?.fitted === false ? "fitted" : "not fitted");
-    });
-    function paintFocus() { for (const th of thead.querySelectorAll("th.var")) th.classList.remove("is-focus"); const th = thead.querySelectorAll("th.var")[model.variants.findIndex(v => v.id === state.focus) + 1]; th?.classList.add("is-focus"); }
-    wrap.addEventListener("keydown", e => {
-      if (e.target !== wrap) return;
-      const cols = model.variants.length, rowsN = model.shown.length;
-      const move = (dr, dc) => {
-        const next = {r: Math.max(0, Math.min(rowsN - 1, state.cursor.r + dr)), c: Math.max(0, Math.min(cols, state.cursor.c + dc))};
-        if (e.shiftKey) { state.anchor ??= state.cursor; selectRange(state.anchor, next, false); }
-        else { state.sel.clear(); state.sel.add(next.r + ":" + next.c); state.anchor = next; }
-        state.cursor = next; if (next.c > 0) state.focus = colVariant(next.c);
-        paintFocus(); paintSelection();
-        tbody.querySelector('td[data-r="' + next.r + '"][data-c="' + next.c + '"]')?.scrollIntoView?.({block: "nearest", inline: "nearest"});
-      };
-      const keys = {ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1]};
-      if (keys[e.key]) { e.preventDefault(); move(...keys[e.key]); return; }
-      if (e.metaKey || e.ctrlKey) { if (e.key.toLowerCase() === "a") { e.preventDefault(); for (let r = 0; r < rowsN; r++) for (let ci = 1; ci <= cols; ci++) state.sel.add(r + ":" + ci); paintSelection(); } return; }
+
+    search.oninput = () => { state.query = search.value; paint_(); };
+    cmpA.onchange = () => { state.compareA = cmpA.value; paintCompare(); };
+    cmpB.onchange = () => { state.compareB = cmpB.value; paintCompare(); };
+    diffOnly.onchange = () => { state.diffOnly = diffOnly.checked; paintCompare(); };
+    d.addEventListener("keydown", e => {
+      if (e.target.closest("input,textarea,select,button")) return;
+      if (state.tab !== "assembly" || !state.selRows.size) return;
       const k = e.key.toLowerCase();
-      if (!state.sel.size && rowsN) state.sel.add(state.cursor.r + ":" + state.cursor.c);
       if (k === "f") { e.preventDefault(); bulk({fitted: true}, "fitted"); }
       else if (k === "n") { e.preventDefault(); bulk({fitted: false}, "not fitted"); }
-      else if (k === " ") {
-        e.preventDefault();
-        const x = selectedCells()[0], r = x && model.resolved[x.ci][x.row.keys[0]];
-        if (r) bulk({fitted: r.fitted === false}, r.fitted === false ? "fitted" : "not fitted");
-      }
       else if (k === "a") { e.preventDefault(); showPanel("alternate"); }
       else if (k === "p") { e.preventDefault(); showPanel("params"); }
-      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); bulk({reset: true}, "reset to the base design"); }
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); bulk({reset: true}, "reset to base design"); }
     });
-    search.oninput = () => { state.query = search.value; state.sel.clear(); paint_(); };
-    cmpA.onchange = () => { state.compareA = cmpA.value; paint_(); };
-    cmpB.onchange = () => { state.compareB = cmpB.value; paint_(); };
-    diffOnly.onchange = () => { state.diffOnly = diffOnly.checked; state.sel.clear(); paint_(); };
-    d.oncancel = e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; wrap.focus(); } };
+    d.oncancel = e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; } };
     d.onclose = () => d.remove();
     document.body.append(d);
-    globalThis.AtriumShell.adoptDialog(d, {title: heading, body: wrap, actions: foot, initialFocus: wrap});
+    globalThis.AtriumShell.adoptDialog(d, {title: heading, body: split, actions: footEnd, order: "provided", defaultAction: false});
     d.showModal();
-    if (list(c.live()).length) { state.compareA = "@base"; state.compareB = state.focus || ""; }
     paint_();
-    if (model.shown.length && model.variants.length) { state.sel.add("0:1"); state.anchor = {r: 0, c: 1}; state.cursor = {r: 0, c: 1}; paintSelection(); }
-    wrap.focus();
     return d;
   }
 
