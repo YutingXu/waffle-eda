@@ -1073,7 +1073,8 @@ void main(){
   // canvas-source upload path throughout.
   const ua = G.navigator?.userAgent || "";
   const READBACK = /AppleWebKit/.test(ua) && !/Chrome\/|Chromium\//.test(ua);
-  const webKitGTK = READBACK && /^Linux\b/.test(G.navigator?.platform || "") && !/Android/.test(ua);
+  // canvas.js loads first and defines the WebKitGTK test that also picks its caption font.
+  const webKitGTK = !!G.AtriumCanvas?.webKitGTK?.(G.navigator);
   const directStrips = !READBACK && /(?:Chrome|Chromium)\//.test(ua);
   function emptyRGBA(pixels) {
     if (!pixels?.byteLength || pixels.byteOffset % 4 || pixels.byteLength % 4) return false;

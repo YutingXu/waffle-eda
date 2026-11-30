@@ -1240,7 +1240,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const W=47,H=31, gtk={platform:"Linux aarch64",userAgent:"AppleWebKit/605.1 Safari/605.1"};
   for (const [navigator, direct] of [[gtk,true],[{...gtk,platform:"MacIntel"},false],
     [{...gtk,userAgent:"Android AppleWebKit/605.1"},false],[{userAgent:gtk.userAgent},false]]) {
-    const context=vm.createContext({AtriumPCBAppearance,navigator});
+    const context=vm.createContext({AtriumPCBAppearance,AtriumCanvas:{webKitGTK:AtriumCanvas.webKitGTK},navigator});
     vm.runInContext(gpuCode.replace(sceneExport,"{uploadCanvas, render, damage, stats,"),context);
     const area=[], transfers=[], stores=new Map(), data={};
     const canvas={width:W,height:H,getContext:()=>({getImageData(...rect){area.push(rect);return data;}})};
@@ -2635,7 +2635,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     };
     const ctx = vm.createContext({...fixture,navigator:{userAgent:ua,platform},
       AtriumPower:{visible:()=>!hidden},
-      AtriumCanvas:{resizeBacking(c,w,h){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}},
+      AtriumCanvas:{webKitGTK:AtriumCanvas.webKitGTK,resizeBacking(c,w,h){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}},
       pourCoverage(I){I.onCoverage?.();}
     });
     vm.runInContext(gpuCode.replace("  return Object.freeze("+sceneExport,

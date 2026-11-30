@@ -1494,12 +1494,12 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     if (!gl) { view.dispose(); stage.remove(); failLifecycle(name,"no GPU drawing context"); return; }
     const upload = gl.texSubImage2D, fillText = ctx.fillText;
     let full = false, uploads, captions;
-    const linuxHost = globalThis.AtriumHost && /^Linux\b/.test(navigator.platform);
+    const webKitGTK = AtriumCanvas.webKitGTK();
     try {
       ctx.fillText = function(text,x,y,...more) {
         if (captions) {
-          if (linuxHost && !/px\s+["']?DejaVu Sans Mono["']?,/.test(ctx.font))
-            throw Error("Native Linux captions must try DejaVu Sans Mono before the fallback faces: " + ctx.font);
+          if (webKitGTK && !/px\s+["']?DejaVu Sans Mono["']?,/.test(ctx.font))
+            throw Error("WebKitGTK captions must try DejaVu Sans Mono before the fallback faces: " + ctx.font);
           const {a,b,c,d} = ctx.getTransform();
           captions.push({text,upright:a>0 && d>0 && Math.abs(b)+Math.abs(c)<.001});
         }
@@ -2188,7 +2188,7 @@ function gpuEmptyBandPan(GPU) {
         pan(-570);
         const jumpMatches = afterRefill === GPU.composite(I)?.toDataURL();
         const layerBytes = canvas.width * canvas.height * 4;
-        const gtk = /^Linux\b/.test(navigator.platform) && !/Android/.test(navigator.userAgent);
+        const gtk = AtriumCanvas.webKitGTK();
         const validJump = jumpMatches && jumpBytes > 0 && (!gtk || jumpBytes < layerBytes / 4);
         return {...result,refilled,restored,clearedInk,beforeRefill,afterRefill,jumpBytes,jumpMatches,validJump};
       } finally { gl.clearBufferfv = clear; }
