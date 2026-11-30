@@ -332,8 +332,8 @@ async function demoLeftByPress(browser) {
   assert.equal(await page.evaluate(()=>AtriumNavHost.currentId()),boardId);
   assert.notDeepEqual((await items(sheetId,"wire"))[wire].points,wires[wire].points,"a wire vertex left through the Projects tree was dropped");
   await undoOn(sheetId);assert.deepEqual(await items(sheetId,"wire"),wires,"one Undo reverts the vertex");
-  // A rotation over locked parts, left by a click on the canvas, asks about the locks over the same
-  // selection. "Rotate anyway" rotates them as one Undo step, and the next selection asks again.
+  // A rotation over locked parts, left by a click on the canvas, refuses in place with a padlock
+  // cue and leaves the parts and undo stack unchanged.
   const boardParts=Object.keys(await items(boardId,"part")),rotated=boardParts.slice(0,2);
   await page.evaluate(([d,ids])=>{const h=AtriumNavHost;h.selectDocument(d);h.edit(()=>{for(const i of h.doc().items)if(ids.includes(i.id))i.locked=true;},"Lock");},[boardId,rotated]);
   const locked=await items(boardId,"part"),angle=[90,180,270,45].find(a=>rotated.every(id=>locked[id].angle!==a));
@@ -342,18 +342,16 @@ async function demoLeftByPress(browser) {
   const empty=await page.evaluate(()=>{const h=AtriumNavHost,c=h.canvas(),b=c.getBoundingClientRect();
     for(let sy=40;sy<c.clientHeight-40;sy+=20)for(let sx=40;sx<c.clientWidth-40;sx+=20)if(!h.hitAt(h.view().screenToWorld([sx,sy])))return [sx+b.left,sy+b.top];return null;});
   await page.mouse.click(...empty);
-  const lockDialog=page.locator("dialog.pcb-edit-lock[open]");
-  await lockDialog.waitFor({timeout:3000}).catch(()=>assert.fail("a rotation over locked parts left by a click skipped the lock question"));
-  assert.equal(await page.evaluate(()=>AtriumNavHost.selection().join()),rotated.join(),"the click does not clear the selection under the question");
-  await lockDialog.getByRole("button",{name:"Rotate anyway"}).click();await settled();
-  const turned=await items(boardId,"part");
-  assert.ok(rotated.every(id=>turned[id].angle===angle && turned[id].locked),"Rotate anyway rotates the locked parts it asked about");
+  assert.equal(await page.locator("dialog.pcb-edit-lock[open]").count(),0,"locked rotation refuses in place without a modal dialog");
+  await page.locator(".pcb-lock-cue").waitFor({timeout:3000});
+  assert.match(await page.locator("#status").textContent(),/locked/i);
+  assert.deepEqual(await items(boardId,"part"),locked,"a rotation over locked parts left by a click leaves them unchanged");
   await page.evaluate(ids=>AtriumNavHost.select(ids),rotated);
   const again=page.locator('#inspector input[aria-label^="Rotation"]').first();
   await again.fill(String((angle+90)%360));await again.press("Tab");
-  await lockDialog.waitFor({timeout:3000}).catch(()=>assert.fail("Rotate anyway on a question asked by a click bypassed the next lock check"));
-  await lockDialog.getByRole("button",{name:"Cancel"}).click();await settled();
-  await undoOn(boardId);assert.deepEqual(await items(boardId,"part"),locked,"one Undo reverts the rotation");
+  await settled();
+  assert.equal(await page.locator("dialog.pcb-edit-lock[open]").count(),0);
+  assert.deepEqual(await items(boardId,"part"),locked,"pressing Tab over locked parts also refuses in place");
   // Restoring a rejected draft on a type="number" part field converts it to text without stealing focus, then restores type="number" on Escape + blur.
   await page.evaluate(id=>AtriumNavHost.select([id]),boardParts[0]);
   const numRot=page.locator('#inspector input[aria-label^="Rotation"]').first();
