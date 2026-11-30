@@ -113,6 +113,7 @@ def fixture(root):
 
 
 def main():
+    subprocess.run(["node", "tests/notebook/datasheet-search.mjs"], cwd=ROOT, check=True, timeout=60)
     with tempfile.TemporaryDirectory(prefix="waffle-datasheets-") as scratch:
         top = Path(scratch).resolve()
         os.environ["XDG_CACHE_HOME"] = str(top / "private-cache")
@@ -159,6 +160,8 @@ def main():
             link = data(run(client, "assign-part", {"id":identity,"definitionId":existing["def_id"]}, "write"), "record")
             assert link["target"]["objectId"] == identity and link["target"]["fragment"] == "datasheet:page=1"
             assert [r["page"] for r in data(run(client, "search", {"id": identity, "query": "ground", "maxPages": 2}), "matches")] == [1]
+            resumed = run(client, "search", {"id": identity, "query": "ground", "start": 1, "offset": 1, "maxPages": 2})
+            assert resumed["nextPage"] == 3 and resumed["nextOffset"] == 0 and data(resumed, "matches") == []
             url = data(run(client, "page-link", {"id": identity, "page": 1}), "url")
             assert url.endswith(identity + "#datasheet:page=1")
             page_three = data(run(client,"page-link",{"id":identity,"page":3}),"url")

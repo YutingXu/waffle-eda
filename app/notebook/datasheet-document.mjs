@@ -423,25 +423,34 @@ function matchRects(ranges, matchStart, matchEnd) {
   return rects;
 }
 
-export async function search(pdf,{query,start=1,maxPages=16,limit=64},signal) {
+// Paging is lossless: when `limit` stops a scan part-way through a page, `nextPage` stays on that
+// page and `nextOffset` counts the matches on it that were already returned, so the next call
+// with {start:nextPage, offset:nextOffset} resumes exactly where this one stopped.
+export async function search(pdf,{query,start=1,offset=0,maxPages=16,limit=64},signal) {
   if (typeof query !== "string" || !query.trim() || query.length>200 ||
       !Number.isSafeInteger(start) || start<1 || start>pdf.numPages ||
+      !Number.isSafeInteger(offset) || offset<0 || offset>1000000 ||
       !Number.isSafeInteger(maxPages) || maxPages<1 || maxPages>64 ||
       !Number.isSafeInteger(limit) || limit<1 || limit>200) throw Error("Invalid datasheet search.");
   const needle = query.trim().toLowerCase(), matches = [];
-  let page = start, partial = false;
-  for (; page <= pdf.numPages && page < start+maxPages && matches.length<limit; page++) {
+  let page = start, partial = false, nextOffset = 0;
+  for (; page <= pdf.numPages && page < start+maxPages; page++) {
     check(signal);
     const {text,folded,ranges,partial: incomplete} = await searchText(pdf,page,signal);
     partial ||= incomplete;
-    let from = 0;
-    while (matches.length < limit) {
+    let from = 0, seen = 0;
+    const skip = page === start ? offset : 0;
+    for (;;) {
       const at = folded.indexOf(needle, from);
       if (at < 0) break;
+      if (matches.length >= limit) { nextOffset = seen; break; }
+      from = at + Math.max(1, needle.length);
+      if (seen++ < skip) continue;
       const end = at + needle.length;
       matches.push({page, excerpt:text.slice(Math.max(0,at-48),end+48), rects:matchRects(ranges,at,end)});
-      from = at + Math.max(1, needle.length);
     }
+    if (nextOffset) break;
+    if (matches.length >= limit) { page++; break; }
   }
-  return {pages:pdf.numPages,matches,partial,nextPage:page<=pdf.numPages ? page : null};
+  return {pages:pdf.numPages,matches,partial,nextPage:page<=pdf.numPages ? page : null,nextOffset};
 }

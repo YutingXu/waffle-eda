@@ -751,11 +751,11 @@ globalThis.AtriumDatasheetReader = (() => {
   }
   async function runSearch(o, query, signal) {
     try {
-      for (let start = 1; start && !signal.aborted && o.matches.length < 1000;) {
+      for (let start = 1, offset = 0; start && !signal.aborted && o.matches.length < 1000;) {
         status("Searching page " + start + " of " + o.pages + "…", true);
-        const r = await o.pagesReader.search({query, start, maxPages: 8, signal});
+        const r = await o.pagesReader.search({query, start, offset, maxPages: 8, signal});
         if (signal.aborted) return;
-        start = r.nextPage;
+        start = r.nextPage; offset = r.nextOffset || 0;
         if (!r.matches.length) continue;
         const room = 1000 - o.matches.length;
         o.matches.push(...r.matches.slice(0, room));
