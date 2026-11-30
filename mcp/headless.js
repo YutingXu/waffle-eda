@@ -334,6 +334,19 @@ globalThis.AtriumHeadless = (() => {
       type: {key: r.type, title: t.title, category: t.category, help: t.help, two_scopes: !!t.two, fields: fieldsOf(r.type)}};
   }
   const SCOPE_KEYS = ["name", "comment", "enabled", "priority", "scope", "scope2"];
+  const SCOPE_ALIASES = {
+    all: "all", net: "net", netclass: "netclass", diffpair: "diffpair", diffpairclass: "diffpairclass",
+    layer: "layer", component: "component", componentclass: "componentclass", signal: "signal",
+    tag: "tag", xsignal: "xsignal", xsignalclass: "xsignalclass"
+  };
+  function normalizeScope(v) {
+    if (!plain(v) || typeof v.kind !== "string" || v.languageVersion != null) return v;
+    if (v.kind === "query") return v;
+    const kind = SCOPE_ALIASES[v.kind.toLowerCase()];
+    if (!kind) fail("Unknown rule scope kind " + JSON.stringify(v.kind) + ". Valid selector kinds: " + Object.values(SCOPE_ALIASES).join(", ") + ".");
+    try { return AtriumDesignQueryRecord.fromSelector({kind, value: v.value}); }
+    catch (e) { fail("Invalid rule scope: " + (e?.message || "check selector kind and value.") + " Valid selector kinds: " + Object.values(SCOPE_ALIASES).join(", ") + "."); }
+  }
   function ruleChange(a) {
     const p = mutable(), doc = board(p, a.document_id), R = AtriumRules;
     // The board's rules in the project rule book; net classes and pairs are the signal model's (R.effective).
@@ -344,7 +357,7 @@ globalThis.AtriumHeadless = (() => {
       const keys = new Set([...SCOPE_KEYS, ...R.types[r.type].fields.map(f => f.key)]);
       for (const [k, v] of Object.entries(values || {})) {
         if (!keys.has(k) || k === "scope2" && !R.types[r.type].two) fail("A " + r.type + " rule has no setting " + k + ".");
-        r[k] = k === "priority" && Number.isInteger(v) ? v - 0.5 : v;  // Sort before the rule now at that priority.
+        r[k] = k === "priority" && Number.isInteger(v) ? v - 0.5 : (k === "scope" || k === "scope2") ? normalizeScope(v) : v;  // Sort before the rule now at that priority.
       }
     };
     const done = [];
@@ -1261,8 +1274,9 @@ globalThis.AtriumHeadless = (() => {
   function libraryCreateSymbol(a) {
     const L = need("AtriumLibrary", "library/library-panel.js"), p = mutable(), r = L.createSymbol(p, a);
     touched();
-    return {...defSummary(r.def), added: r.report.added, parts_updated: r.report.parts, wires_followed: r.report.rewired, warnings: r.report.warnings,
-      pin_list: r.def.symbol.pins.slice(0, 500).map(x => ({number: x.number, name: x.name, type: L.ELECTRICAL[x.electrical ?? 4], side: x.orientation, gate: x.part || 0, hidden: !!x.hidden}))};
+    return {...defSummary(r.def), footprint_name: r.def.footprintName || r.def.footprint?.name || null,
+      added: r.report.added, parts_updated: r.report.parts, wires_followed: r.report.rewired, warnings: r.report.warnings,
+      pin_list: r.def.symbol.pins.slice(0, 500).map(x => ({number: x.number, name: x.name, type: L.ELECTRICAL[x.electrical ?? 4], side: x.orientation, gate: x.part || 0, hidden: !!x.hidden, hideName: !!x.hideName, hideNumber: !!x.hideNumber, inverted: !!x.inverted, clock: !!x.clock}))};
   }
   function libraryValidate(a) {
     const L = need("AtriumLibrary", "library/library-panel.js"), p = project();
@@ -1456,7 +1470,7 @@ globalThis.AtriumHeadless = (() => {
   };
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/schematic/netlist.js, app/pcb/multi-route.js).
   for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("AtriumMCADHeadless", "formats/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
-  for (const op of ["find_parts", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("AtriumAuthorV2", "authoring.js")
+  for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("AtriumAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan}, body);
   // Materialise affected fields on a detached copy before a working edit can
   // be reported, proposed or saved. Projects without bindings skip this path.

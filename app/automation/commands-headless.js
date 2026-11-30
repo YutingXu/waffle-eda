@@ -27,8 +27,10 @@ globalThis.AtriumCommandsHeadless = (() => {
   // Without document_id, the document that holds the given item (`id`, else the first of `ids`).
   function docOf(p, a, kind) {
     const fits = x => !kind || x.kind === kind, item = typeof a.id === "string" ? a.id : Array.isArray(a.ids) ? a.ids[0] : null;
+    const ref = a.document_id != null ? String(a.document_id).toLowerCase() : null;
     const d = a.document_id != null
-      ? p.documents.find(x => x.id === a.document_id) || p.documents.find(x => x.name === a.document_id)
+      ? p.documents.find(x => x.id === a.document_id) || p.documents.find(x => x.name === a.document_id) ||
+        p.documents.find(x => String(x.name || "").toLowerCase() === ref)
       : item != null && p.documents.find(x => fits(x) && x.items.some(i => i.id === item)) || p.documents.find(fits) || p.documents[0];
     if (!d) fail(a.document_id != null ? "The project has no document " + a.document_id + "." : "The project has no " + (kind === "pcb" ? "PCB layout." : kind === "schematic" ? "schematic." : "documents."));
     if (kind && d.kind !== kind) fail(kind === "pcb" ? "Choose a PCB document." : "Choose a schematic document.");
@@ -184,11 +186,88 @@ globalThis.AtriumCommandsHeadless = (() => {
     // ---------------------------------------------------------------- objects
     add_items: {run(p, a) {
       const doc = docOf(p, a), used = new Set(p.documents.flatMap(d => d.items.map(i => i.id))), added = [];
-      for (const raw of a.items) {
-        const i = JSON.parse(JSON.stringify(raw));
+      const numOk = v => typeof v === "number" && Number.isFinite(v);
+      const strOk = v => typeof v === "string" && v.length > 0;
+      const ptsOk = (pts, min) => Array.isArray(pts) && pts.length >= min && pts.every(q => Array.isArray(q) && q.length === 2 && numOk(q[0]) && numOk(q[1]));
+      const validArc = s => s && typeof s === "object" && s.kind === "arc" && Array.isArray(s.c) && s.c.length === 2 &&
+        numOk(s.c[0]) && numOk(s.c[1]) && numOk(s.r) && s.r > 0 && numOk(s.start) && numOk(s.end) && typeof s.ccw === "boolean";
+      const commonKeys = new Set(["id", "kind", "layer", "net", "locked", "groupId", "unionId", "sourceId", "sourceOrder", "order",
+        "keepout", "keepoutRestrictions", "planeVoid"]);
+      const kindKeys = {
+        track: new Set(["points", "width", "arc", "teardrop", "sourcePour", "meander", "length"]),
+        wire: new Set(["points", "width", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
+        bus: new Set(["points", "width", "schPaint"]),
+        graphic: new Set(["points", "width", "arc", "closed", "fill", "strokeOutline", "regionShape", "teardrop", "sourcePour", "fillRect", "r", "style", "schPaint"]),
+        polygon: new Set(["points", "outline", "name", "clearance", "pourOverSameNet", "removeDeadCopper", "connectStyle", "viaConnectStyle",
+          "reliefConductorWidth", "reliefEntries", "reliefAirGap", "reliefAngle", "minPrimLength", "arcApproximation", "islandAreaThreshold",
+          "boardClearance", "pourIndex", "priority", "cutout", "shelved", "fillMode", "hatchPitch", "hatchWidth", "hatchAngle", "neckWidth",
+          "connectOverrides", "sourcePourOver", "powerPlane", "regionShape", "closed", "poured", "regions", "islands", "pourSignature"]),
+        via: new Set(["x", "y", "diameter", "drill", "fromLayer", "toLayer", "stackMode", "padStack", "backdrill", "tent", "microvia",
+          "viaInPad", "ipc4761", "fabTestpoint", "sourceDrillTool", "plugged", "filled", "capped"]),
+        pad: new Set(["x", "y", "angle", "w", "h", "drill", "shape", "number", "plated", "holeOnly", "slotLength", "slotAngle",
+          "roundrectRadiusRatio", "poly", "padStack", "stackMode", "tent", "backdrill", "fabTestpoint", "sourceDrillTool", "thermal",
+          "relief", "expansion", "paste", "solderMask", "thermalVia"]),
+        part: new Set(["x", "y", "angle", "def", "ref", "value", "pinNets", "mirror", "unit", "part", "alt", "parameters", "paramShow",
+          "channel", "sourceLink", "dnp", "excluded", "boardLabels", "hiddenBoardLabels", "bodies3d", "schPaint"]),
+        label: new Set(["x", "y", "angle", "text", "size", "fontWidth", "width", "font", "strokeFont", "family", "bold", "italic",
+          "justify", "align", "mirrored", "upright", "lineSpacing", "inverted", "frame", "margin", "barcode", "sourceTextBox", "schPaint"]),
+        netlabel: new Set(["x", "y", "angle", "text", "signal", "polarity", "tags", "netClass", "diffPair", "autoName", "schPaint"]),
+        power: new Set(["x", "y", "angle", "text", "style", "direction", "showName", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
+        port: new Set(["x", "y", "angle", "text", "io", "width", "height", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
+        offsheet: new Set(["x", "y", "angle", "text", "io", "signal", "polarity", "tags", "netClass", "diffPair", "schPaint"]),
+        sheetsymbol: new Set(["x", "y", "w", "h", "name", "sheet", "file", "entries", "repeat", "schPaint"]),
+        junction: new Set(["x", "y", "schPaint"]),
+        busentry: new Set(["x", "y", "angle", "size", "schPaint"]),
+        noerc: new Set(["x", "y", "angle", "schPaint"]),
+        textframe: new Set(["x", "y", "w", "h", "angle", "text", "size", "role", "note", "border", "fill", "math", "richText",
+          "calculation", "widget", "sticky", "callout", "ink", "schPaint"]),
+        image: new Set(["x", "y", "w", "h", "angle", "src", "asset", "name", "extent", "crop", "caption", "alt", "clip", "schPaint"]),
+        imageMarkup: new Set(["x", "y", "imageId", "shape", "at", "to", "width", "colour", "points", "richText"]),
+      };
+      for (let idx = 0; idx < a.items.length; idx++) {
+        const i = JSON.parse(JSON.stringify(a.items[idx]));
         if (i.id == null) i.id = A().id(); else if (typeof i.id !== "string" || used.has(i.id)) fail("Item id " + i.id + " is not a new string id.");
         used.add(i.id);
-        if (i.kind === "part" && !p.library.some(d => d.id === i.def)) fail("Part " + (i.ref || i.id) + " needs a library def_id (list_library).");
+        if ((i.kind === "track" || i.kind === "graphic") && i.arc != null && typeof i.arc === "object") {
+          if (!validArc(i.arc)) fail(i.kind + " item[" + idx + "]: arc must be {kind: 'arc', c: [cx, cy], r > 0, start, end, ccw: boolean}.");
+          if (i.points == null) i.points = A().arcProjection(i.arc);
+        }
+        if (i.kind === "via" && (Object.hasOwn(i, "layers") || Object.hasOwn(i, "span")))
+          fail("via item[" + idx + "]: use fromLayer and toLayer (not layers/span), with x, y, diameter, drill, net.");
+        if (i.kind === "label" && Object.hasOwn(i, "height"))
+          fail("label item[" + idx + "]: use size (text height in mm) and width (stroke width in mm), not height.");
+        if (i.kind === "track" && Object.hasOwn(i, "bulge"))
+          fail("track item[" + idx + "]: use arc: {kind: 'arc', c: [cx, cy], r, start, end, ccw} instead of bulge.");
+        if ((i.kind === "graphic" || i.kind === "polygon") && Object.hasOwn(i, "isKeepout"))
+          fail(i.kind + " item[" + idx + "]: use keepout: true (and optional keepoutRestrictions: 0..31), not isKeepout.");
+        if (doc.kind === "pcb" && (i.layer === "Top Overlay" || i.layer === "Bottom Overlay"))
+          fail("item[" + idx + "]: use canonical layer name 'Silk' or 'Bottom silk' instead of '" + i.layer + "'.");
+        if (["track", "wire", "graphic", "bus"].includes(i.kind) && !ptsOk(i.points, 2))
+          fail(i.kind + " item[" + idx + "]: requires points as [[x, y], ...] with at least 2 points" + (i.kind === "track" || i.kind === "graphic" ? " (or arc)" : "") + ".");
+        if (i.kind === "polygon" && !ptsOk(i.points, 3))
+          fail("polygon item[" + idx + "]: requires points as [[x, y], ...] with at least 3 points.");
+        if (i.kind === "via" && (!numOk(i.x) || !numOk(i.y) || !numOk(i.diameter) || i.diameter <= 0))
+          fail("via item[" + idx + "]: requires x, y, and diameter > 0.");
+        if (i.kind === "pad" && (!numOk(i.x) || !numOk(i.y) || !numOk(i.w) || i.w <= 0 || !numOk(i.h) || i.h <= 0))
+          fail("pad item[" + idx + "]: requires x, y, w > 0, and h > 0.");
+        if ((i.kind === "label" || i.kind === "netlabel") && (!numOk(i.x) || !numOk(i.y) || !strOk(i.text)))
+          fail(i.kind + " item[" + idx + "]: requires x, y, and non-empty text.");
+        if (i.kind === "power") {
+          if (!numOk(i.x) || !numOk(i.y) || (!strOk(i.text) && !strOk(i.net)))
+            fail("power item[" + idx + "]: requires x, y, and text/net.");
+          if (!strOk(i.text) && strOk(i.net))
+            fail("power item[" + idx + "]: use text (not net) for the power port name, or use add_power_port.");
+        }
+        if (i.kind === "part") {
+          if (!numOk(i.x) || !numOk(i.y) || typeof i.ref !== "string" || typeof i.value !== "string")
+            fail("part item[" + idx + "]: requires x, y, string ref, and string value.");
+          if (!p.library.some(d => d.id === i.def)) fail("Part " + (i.ref || i.id) + " needs a library def_id (list_library).");
+        }
+        const allowed = Object.hasOwn(kindKeys, i.kind) ? kindKeys[i.kind] : null;
+        if (allowed) {
+          const unknown = Object.keys(i).filter(k => !commonKeys.has(k) && !allowed.has(k));
+          if (unknown.length) fail(i.kind + " item[" + idx + "]: unknown key(s): " + unknown.join(", ") + ".");
+        }
         added.push(i);
       }
       const draft = {...doc, items: doc.items.concat(added)};
@@ -232,9 +311,30 @@ globalThis.AtriumCommandsHeadless = (() => {
     }},
     rename_document: {run(p, a) {
       const doc = docOf(p, a), name = a.name.trim() || fail("Give the document a name.");
-      if (p.documents.some(d => d !== doc && d.name === name)) fail("A document is already named " + name + ".");
+      const key = name.toLowerCase();
+      if (p.documents.some(d => d !== doc && String(d.name || "").toLowerCase() === key))
+        fail("A document is already named " + name + ".");
       const before = doc.name; doc.name = name;
       return {document_id: doc.id, before, name};
+    }},
+    delete_document: {run(p, a) {
+      const doc = docOf(p, a);
+      if (p.documents.length <= 1) fail("Cannot delete the last remaining document in the project.");
+      for (const other of p.documents) {
+        if (other === doc) continue;
+        if (other.items.some(i => i.kind === "sheetsymbol" && i.sheet === doc.id))
+          fail("Cannot delete " + doc.name + ": referenced by a sheet symbol on " + other.name + ".");
+        if ((other.kind === "panel" && other.panel?.board === doc.id) ||
+            (other.kind === "drawing" && other.drawing?.board === doc.id))
+          fail("Cannot delete " + doc.name + ": referenced by " + other.kind + " " + other.name + ".");
+      }
+      p.documents = p.documents.filter(d => d !== doc);
+      return {document_id: doc.id, kind: doc.kind, name: doc.name, remaining: p.documents.length};
+    }},
+    rename_project: {run(p, a) {
+      const name = String(a.name ?? "").trim() || fail("Give the project a name.");
+      const before = p.name; p.name = name;
+      return {before, name};
     }},
     list_variants: {run(p) {
       const V = need("AtriumVariants", "project/variants.js");
