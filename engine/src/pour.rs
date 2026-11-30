@@ -393,7 +393,12 @@ fn visit_sub(x1: f64, y1: f64, x2: f64, y2: f64, g: &Sub, f: &mut impl FnMut(usi
     }
 }
 
-fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
+/// Most grid entries (cell visits, or padded items) one arrangement may hold: 1 GiB of u32.
+const GRID_ITEMS: usize = 256 << 20;
+
+/// `CAP` bounds the cell visits; the visit list grows only up to it (and only through a
+/// fallible reservation), so an oversized arrangement falls back before allocating past it.
+fn grid<const CAP: usize>(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
     let (x1, y1, x2, y2) = (&e.x1, &e.y1, &e.x2, &e.y2);
     let n = x1.len();
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -420,14 +425,23 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
         start = Vec::<u32>::new();
         edge_cells.clear();
         let grid = (min_x, min_y, cs);
+        let mut over = false;
         for i in 0..n {
             supercover(x1[i] as f64, y1[i] as f64, x2[i] as f64, y2[i] as f64, grid, &mut |x, y| {
+                if over { return; }
+                let len = edge_cells.len();
+                // Grow by doubling, clamped to CAP, so capacity never exceeds CAP entries.
+                if len == edge_cells.capacity()
+                    && (len >= CAP || edge_cells.try_reserve_exact(len.max(1024).min(CAP - len)).is_err()) {
+                    over = true;
+                    return;
+                }
                 let c = cells.insert(x, y);
                 if c >= start.len() { start.resize(cells.len, 0); }
                 start[c] += 1;
                 edge_cells.push(c as u32);
             });
-            if edge_cells.len() > 256 << 20 { return Err(Error::Fallback); }
+            if over { return Err(Error::Fallback); }
             edge_start[i + 1] = edge_cells.len();
         }
         work = 0.0f64;
@@ -438,7 +452,7 @@ fn grid(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
     let dense = work > limit;
     // Fill from the end so each cell stays in source order using its own
     // counter. SIMD cells leave their padding after the real entries.
-    let boxed = want_boxes && !dense && edge_cells.len() + 3 * cells.len <= 256 << 20;
+    let boxed = want_boxes && !dense && edge_cells.len() + 3 * cells.len <= CAP;
     let mut total = 0u32;
     for end in &mut start {
         let count = *end;
@@ -586,7 +600,7 @@ fn intersections(e: &Edges, blocked: bool, cuts: bool) -> Result<Found, Error> {
     let n = e.len();
     let mut found = Found::new(if cuts { n } else { 0 });
     if n < 2 { return Ok(found); }
-    let g = grid(e, blocked)?;
+    let g = grid::<GRID_ITEMS>(e, blocked)?;
     if g.boxes[0].is_empty() { candidates(e, &g, &mut found); } else { candidates_boxed(e, &g, &mut found); }
     Ok(found)
 }
@@ -1576,6 +1590,28 @@ mod tests {
             let hits = intersections(&e, blocked, true).unwrap();
             assert!(matches!(sweep::split::<6>(&e, &hits, &[], 4, &|_|false, &mut stats), Err(Error::Fallback)));
         }
+    }
+
+    #[test]
+    fn grid_falls_back_before_its_visit_list_passes_the_cap() {
+        // A long diagonal fan crosses many cells; the visit list must stop at CAP entries
+        // and report Fallback rather than grow (on wasm32 that growth aborted the module).
+        let mut fan = Edges::default();
+        for i in 0..200 {
+            fan.push(0, i * 7, 5000, 5000 - i * 11, 0, 1, -1);
+        }
+        let full = grid::<GRID_ITEMS>(&fan, false).ok().expect("fits the real cap");
+        let visits = full.edge_cells.len();
+        assert!(visits > 64, "{visits}");
+        assert!(full.edge_cells.capacity() <= GRID_ITEMS);
+        for boxed in [false, true] {
+            assert!(matches!(grid::<64>(&fan, boxed), Err(Error::Fallback)));
+        }
+        let mut pair = Edges::default();
+        pair.push(0, 0, 10, 10, 0, 1, -1);
+        pair.push(0, 10, 10, 0, 0, 1, -1);
+        let small = grid::<64>(&pair, false).ok().expect("under the cap");
+        assert!(small.edge_cells.len() <= 64 && small.edge_cells.capacity() <= 64);
     }
 
     #[test]
