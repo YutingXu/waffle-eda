@@ -219,3 +219,166 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
   assert.deepEqual(topPinRefs2.map(a => [a.componentRef, a.pin]), [["U2", "1"], ["U2", "UNNUMBERED"], ["U2", "UNNUMBERED"]]);
   console.log("PASS ipc2581 unnumbered exposed pad and thermalVia checks.");
 }
+
+// ---- Polygon/Cutout closure: arc/line drift, zero-length/sliver segments, 360° circle ----
+{
+  const polyChildren = node => node.children;
+  const checkClosed = node => {
+    const pts = polyChildren(node);
+    assert.ok(pts.length >= 2, node.name + " has at least PolyBegin + 1 step");
+    assert.equal(pts[0].name, "PolyBegin");
+    assert.equal(pts.at(-1).attrs.x, pts[0].attrs.x, node.name + " closes X");
+    assert.equal(pts.at(-1).attrs.y, pts[0].attrs.y, node.name + " closes Y");
+    return pts;
+  };
+
+  // 1. Arc-ending boardShape.contour with 1e-6 mm drift + single 360° circle arc cutout.
+  {
+    const p = A.project("ArcDrift1um", []), pcb = p.documents.find(d => d.kind === "pcb");
+    const contour = [
+      S.line([3, 0], [20, 0]),
+      S.line([20, 0], [20, -20]),
+      S.line([20, -20], [0, -20]),
+      S.line([0, -20], [0, -3]),
+      S.arc([3 + 1e-6, -3], 3, 180, 270, true)
+    ];
+    const circle360 = [S.arc([10, -10], 2, 0, 0, false)];
+    const flat = S.flattenContour(contour);
+    pcb.outline = flat;
+    pcb.boardShape = {version: 1, contour, cutouts: [circle360], sig: S.signature(flat)};
+    const out = X.build(p, pcb, {date, origin: "board"}), chk = X.check(out.content), t = X.parse(out.content);
+    assert.deepEqual(chk.errors, []);
+    assert.ok(chk.ok);
+    const prof = child(all(t, "Step")[0], "Profile");
+    const pg = checkClosed(child(prof, "Polygon"));
+    // PolyBegin + 4 lines + 1 curve + 1 closing PolyStepSegment = 7 children; curve endpoint stays drifted by 1e-6 mm.
+    assert.equal(pg.length, 7);
+    assert.equal(pg[5].name, "PolyStepCurve");
+    assert.ok(Math.abs(+pg[5].attrs.x - +pg[0].attrs.x - 1e-6) < 1e-9);
+    assert.equal(pg[5].attrs.y, pg[0].attrs.y);
+    assert.equal(pg[6].name, "PolyStepSegment");
+    assert.equal(pg[6].attrs.x, pg[0].attrs.x);
+    assert.equal(pg[6].attrs.y, pg[0].attrs.y);
+    // Full 360° circle arc cutout: not skipped, emits PolyBegin + single PolyStepCurve.
+    const co = checkClosed(child(prof, "Cutout"));
+    assert.equal(co.length, 2);
+    assert.equal(co[1].name, "PolyStepCurve");
+    assert.equal(co[1].attrs.clockwise, "true");
+    assert.equal(co[1].attrs.x, co[0].attrs.x);
+    assert.equal(co[1].attrs.y, co[0].attrs.y);
+  }
+
+  // 2. Arc-ending paste & copper contour regions with 5e-3 mm (5 µm) drift and arc-drifting cutout.
+  {
+    const p = A.project("ArcDrift5um", []), pcb = p.documents.find(d => d.kind === "pcb");
+    pcb.outline = [[0, 0], [30, 0], [30, -30], [0, -30]];
+    const makeDriftedContour = (ox, oy) => [
+      S.line([ox + 5, oy - 5], [ox + 15, oy - 5]),
+      S.line([ox + 15, oy - 5], [ox + 15, oy - 15]),
+      S.line([ox + 15, oy - 15], [ox + 2, oy - 15]),
+      S.line([ox + 2, oy - 15], [ox + 2, oy - 8]),
+      S.arc([ox + 5 + 5e-3, oy - 8], 3, 180, 270, true)
+    ];
+    const cuContour = makeDriftedContour(0, 0);
+    const cuHole = [
+      S.line([7, -8], [11, -8]),
+      S.line([11, -8], [11, -12]),
+      S.line([11, -12], [6, -12]),
+      S.line([6, -12], [6, -9]),
+      S.arc([7 + 5e-3, -9], 1, 180, 270, true)
+    ];
+    const pasteContour = makeDriftedContour(12, -12);
+    const cuPts = S.flattenContour(cuContour);
+    const pastePts = S.flattenContour(pasteContour);
+    pcb.items.push(
+      {id: "g-cu", kind: "graphic", layer: "Top", fill: true, points: cuPts,
+        regionShape: {version: 1, contour: cuContour, cutouts: [cuHole], sig: S.signature(cuPts)}},
+      {id: "g-paste", kind: "graphic", layer: "Top paste", fill: true, points: pastePts,
+        regionShape: {version: 1, contour: pasteContour, cutouts: [], sig: S.signature(pastePts)}},
+      {id: "g-360", kind: "graphic", layer: "Top", fill: true, points: S.flattenContour([S.arc([25, -5], 2, 0, 0, false)]),
+        regionShape: {version: 1, contour: [S.arc([25, -5], 2, 0, 0, false)], cutouts: [], sig: S.signature(S.flattenContour([S.arc([25, -5], 2, 0, 0, false)]))}}
+    );
+    const out = X.build(p, pcb, {date, origin: "board"}), chk = X.check(out.content), t = X.parse(out.content);
+    assert.deepEqual(chk.errors, []);
+    assert.ok(chk.ok);
+    const topLF = all(t, "LayerFeature").find(n => n.attrs.layerRef === "TOP");
+    const pasteLF = all(t, "LayerFeature").find(n => n.attrs.layerRef === "SOLDERPASTE_TOP");
+    const topContours = all(topLF, "Contour"), pasteContours = all(pasteLF, "Contour");
+    assert.equal(topContours.length, 2);
+    assert.equal(pasteContours.length, 1);
+    for (const node of [child(topContours[0], "Polygon"), child(topContours[0], "Cutout"), child(pasteContours[0], "Polygon")]) {
+      const pts = checkClosed(node);
+      assert.equal(pts.at(-2).name, "PolyStepCurve", node.name + " keeps PolyStepCurve before closing segment");
+      assert.notEqual(pts.at(-2).attrs.x, pts[0].attrs.x, node.name + " does not mutate PolyStepCurve endpoint");
+      assert.equal(pts.at(-1).name, "PolyStepSegment", node.name + " closes with PolyStepSegment");
+    }
+    const cu360 = checkClosed(child(topContours[1], "Polygon"));
+    assert.equal(cu360.length, 2);
+    assert.equal(cu360[1].name, "PolyStepCurve");
+  }
+
+  // 3. Line-ending contour with 3e-6 mm drift -> snaps final PolyStepSegment without duplicate step.
+  {
+    const p = A.project("LineDrift3nm", []), pcb = p.documents.find(d => d.kind === "pcb");
+    const contour = [
+      S.line([0, 0], [10, 0]),
+      S.line([10, 0], [10, -10]),
+      S.line([10, -10], [0, -10]),
+      S.line([0, -10], [0, -3e-6])
+    ];
+    const flat = S.flattenContour(contour);
+    pcb.outline = flat;
+    pcb.boardShape = {version: 1, contour, cutouts: [], sig: S.signature(flat)};
+    const out = X.build(p, pcb, {date, origin: "board"}), chk = X.check(out.content), t = X.parse(out.content);
+    assert.deepEqual(chk.errors, []);
+    assert.ok(chk.ok);
+    const pg = checkClosed(child(child(all(t, "Step")[0], "Profile"), "Polygon"));
+    assert.equal(pg.length, 5, "snaps final PolyStepSegment cleanly without adding an extra step");
+    assert.equal(pg[4].name, "PolyStepSegment");
+  }
+
+  // 4. Zero-length trailing line segment (oak-ng2092 pattern), trailing sub-1e-4 sliver after returning to first,
+  //    sub-180° zero-length arc, and completely degenerate contour.
+  {
+    const p = A.project("DegenerateSteps", []), pcb = p.documents.find(d => d.kind === "pcb");
+    const contour = [
+      S.line([0, 0], [10, 0]),
+      S.line([10, 0], [10, -10]),
+      S.line([10, -10], [0, -10]),
+      S.line([0, -10], [0, 0]),
+      S.line([0, 0], [0, 0])
+    ];
+    const flat = S.flattenContour(contour);
+    pcb.outline = flat;
+    pcb.boardShape = {version: 1, contour, cutouts: [], sig: S.signature(flat)};
+
+    const sliverContour = [
+      S.line([2, -2], [8, -2]),
+      S.line([8, -2], [8, -8]),
+      {kind: "arc", c: [8, -8], r: 1e-8, start: 0, end: 1, ccw: true},
+      S.line([8, -8], [2, -2]),
+      S.line([2, -2], [2 + 3e-6, -2])
+    ];
+    const sliverFlat = S.flattenContour(sliverContour);
+    const emptyContour = [S.line([1, -1], [1, -1]), S.line([1, -1], [1 + 1e-7, -1])];
+    pcb.items.push(
+      {id: "g-sliver", kind: "graphic", layer: "Top", fill: true, points: sliverFlat,
+        regionShape: {version: 1, contour: sliverContour, cutouts: [], sig: S.signature(sliverFlat)}},
+      {id: "g-empty", kind: "graphic", layer: "Top", fill: true, points: [[1, -1], [1, -1], [1, -1]],
+        regionShape: {version: 1, contour: emptyContour, cutouts: [], sig: S.signature([[1, -1], [1, -1], [1, -1]])}}
+    );
+
+    const out = X.build(p, pcb, {date, origin: "board"}), chk = X.check(out.content), t = X.parse(out.content);
+    assert.deepEqual(chk.errors, []);
+    assert.ok(chk.ok);
+    const profPg = checkClosed(child(child(all(t, "Step")[0], "Profile"), "Polygon"));
+    assert.equal(profPg.length, 5, "zero-length trailing segment skipped");
+    const topLF = all(t, "LayerFeature").find(n => n.attrs.layerRef === "TOP");
+    const topContours = all(topLF, "Contour");
+    assert.equal(topContours.length, 1, "completely degenerate contour omitted");
+    const sliverPg = checkClosed(child(topContours[0], "Polygon"));
+    assert.equal(sliverPg.length, 4, "sub-180° zero-length arc skipped and trailing sliver popped");
+    assert.ok(sliverPg.every(n => n.name !== "PolyStepCurve"));
+  }
+  console.log("PASS ipc2581 polygon/cutout closure checks.");
+}

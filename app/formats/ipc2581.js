@@ -189,20 +189,42 @@ globalThis.AtriumIPC2581 = (() => {
     const shapeLoop = (c, el) => {
       const S = globalThis.AtriumBoardShape;
       if (!c.length) return "";
-      const out = ["<" + el + ">", tag("PolyBegin", xy(S.head(c[0])))];
+      const firstPt = c[0].kind === "arc" && c[0].sweep != null ? A.arcPoint({c: c[0].center, r: c[0].radius}, c[0].start) : S.head(c[0]);
+      const first = xy(firstPt);
+      const out = ["<" + el + ">", tag("PolyBegin", first)];
+      let prev = first, lastKind = null, prevBeforeLast = null;
       for (const g of c) {
         if (g.kind === "arc") {
           const cc = xy(g.center ?? g.c), cutter = g.sweep != null;
-          const q = xy(cutter ? A.arcPoint({c:g.center, r:g.radius}, g.start + g.sweep) : S.tail(g));
+          const sweep = cutter ? g.sweep : A.arcSweep(g);
+          const q = xy(cutter ? A.arcPoint({c: g.center, r: g.radius}, g.start + g.sweep) : S.tail(g));
+          if (q.x === prev.x && q.y === prev.y && Math.abs(sweep) < 180) continue;
           out.push(tag("PolyStepCurve", {...q, centerX: cc.x, centerY: cc.y, clockwise: String(cutter ? g.sweep < 0 : !g.ccw)}));
-        } else out.push(tag("PolyStepSegment", xy(g.b)));
+          prevBeforeLast = prev; prev = q; lastKind = "curve";
+        } else {
+          const q = xy(g.b);
+          if (q.x === prev.x && q.y === prev.y) continue;
+          out.push(tag("PolyStepSegment", q));
+          prevBeforeLast = prev; prev = q; lastKind = "segment";
+        }
       }
+      if (out.length === 2) return "";
+      if (prev.x !== first.x || prev.y !== first.y) {
+        const gap = Math.hypot(Number(prev.x) - Number(first.x), Number(prev.y) - Number(first.y));
+        if (lastKind === "segment" && gap <= 1e-4) {
+          if (prevBeforeLast && prevBeforeLast.x === first.x && prevBeforeLast.y === first.y) out.pop();
+          else out[out.length - 1] = tag("PolyStepSegment", first);
+        } else out.push(tag("PolyStepSegment", first));
+      }
+      if (out.length === 2) return "";
       return out.join("") + "</" + el + ">";
     };
     function profile() {
       const shape = model.boardShape;
-      if (shape && globalThis.AtriumBoardShape)
-        return shapeLoop(shape.contour, "Polygon") + (shape.cutouts || []).map(c => shapeLoop(c, "Cutout")).join("");
+      if (shape && globalThis.AtriumBoardShape) {
+        const p = shapeLoop(shape.contour, "Polygon");
+        if (p) return p + (shape.cutouts || []).map(c => shapeLoop(c, "Cutout")).join("");
+      }
       if (model.outline.length) return poly(model.outline);
       const b = model.extents || [0, 0, 1, 1];
       warnings.push("The board has no closed outline; the IPC-2581 profile is the design extents.");
@@ -337,7 +359,8 @@ globalThis.AtriumIPC2581 = (() => {
           const c = contour(rings[0], rings.slice(1));
           if (c) { set("pour|" + net, {net: net || undefined, geometry: "POUR"}).features.push(feature(c)); stats.contours++; }
         } else if (f.t === "region") {
-          const c = f.contour ? "<Contour>" + shapeLoop(f.contour,"Polygon") + (f.holeContours ? f.holeContours.map(h=>shapeLoop(h,"Cutout")) : (f.holes||[]).map(h=>poly(h,"Cutout"))).join("") + "</Contour>" : contour(f.points,f.holes);
+          const p = f.contour ? shapeLoop(f.contour, "Polygon") : "";
+          const c = f.contour ? (p ? "<Contour>" + p + (f.holeContours ? f.holeContours.map(h => shapeLoop(h, "Cutout")) : (f.holes || []).map(h => poly(h, "Cutout"))).join("") + "</Contour>" : "") : contour(f.points, f.holes);
           if (c) { artwork().features.push(feature(c)); stats.contours++; }
         } else if (f.t === "stroke") {
           const body = f.arc ? arcFeature(f.arc, f.width) : polyline(f.points, f.width);
