@@ -321,11 +321,11 @@ async function schematic(page, cdp) {
 async function eco(page, cdp) {
   await page.evaluate(() => AtriumLazy.need(["AtriumECO", "AtriumSyncStatus", "AtriumChecks", "AtriumDesignWorker"]));
   await rendererProbes(cdp, ["AtriumECO.plan", "AtriumECO.planAsync"]);
-  const ready = (text, previousCount) => page.waitForFunction(({text, previousCount}) => {
-    const status = AtriumSyncStatus.state();
+  const ready = (text, previousCount, removed) => page.waitForFunction(({text, previousCount, removed}) => {
+    const status = AtriumSyncStatus.state(), findings = AtriumChecks.violations({check:"cross.sync"});
     return status.checked && status.count !== previousCount &&
-      AtriumChecks.violations({source:"cross"}).some(v => v.check === "cross.sync" && v.text.includes(text));
-  }, {text, previousCount});
+      findings.some(v => v.text.includes(text)) && (!removed || !findings.some(v => v.text.includes(removed)));
+  }, {text, previousCount, removed});
   async function parity() {
     const result = await page.evaluate(() => {
       const p = AtriumNavHost.project(), board = p.documents.find(d => d.kind === "pcb");
@@ -339,11 +339,11 @@ async function eco(page, cdp) {
     assert.deepEqual(result.actual, result.expected, "The online findings equal the full plan, including their locations");
     assert.deepEqual(result.counts, result.summary, "The status counts equal the full plan");
   }
-  async function check(name, text, action) {
+  async function check(name, text, action, removed) {
     const previousCount = await page.evaluate(() => AtriumSyncStatus.state().count);
     await observed(page, name, {operations:["eco-compare"]}, async () => {
       await action();
-      await ready(text, previousCount);
+      await ready(text, previousCount, removed);
     });
     await parity();
   }
@@ -373,10 +373,8 @@ async function eco(page, cdp) {
   await check("eco-library-undo", "Board comment edit", () => page.evaluate(async () => {
     const h = AtriumNavHost;
     await h.act("undo");
-    AtriumChecks.scheduler.plan("cross", {now:true});
-    await AtriumSyncStatus.refresh();
     if (h.project().library.find(d => d.id === "worker-board-resistor").footprint.name === "Alternate footprint") throw Error("The footprint definition was not restored by Undo.");
-  }));
+  }), "Alternate footprint");
   await page.evaluate(async () => {
     const h = AtriumNavHost;
     await h.replaceProject(Atrium.project("Empty replacement"), {force:true});
