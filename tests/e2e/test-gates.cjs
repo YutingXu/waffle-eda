@@ -127,6 +127,45 @@ const P = require("./pipeline.cjs");
   assert.equal(badMpn.pass, false);
   assert.equal(badMpn.metric.mpnMismatch, 2);
   assert.equal(badMpn.metric.wrong, 2);
+
+  // Negative / non-numeric shipped Qty must fail rather than falling back to refs.length.
+  const negQty = P.bomCheck(gen, [
+    ["Designator", "Quantity"],
+    ["R1", "-1"],
+    ["R2", "1"],
+    ["C1", "1"],
+  ]);
+  assert.equal(negQty.pass, false);
+  assert.ok(negQty.metric.qtyMismatch > 0);
+
+  // Missing generated mpn or quantity columns must fail rather than silently skipping checks.
+  const genNoMpn = {
+    bom: {
+      columns: [{key: "designator"}, {key: "quantity"}],
+      rows: [["R1, R2", 2], ["C1", 1]],
+    },
+  };
+  const missingMpnCol = P.bomCheck(genNoMpn, [
+    ["Designator", "Quantity", "Manufacturer Part Number"],
+    ["R1, R2", "2", "RC0402-10K"],
+    ["C1", "1", "CC0402-100N"],
+  ]);
+  assert.equal(missingMpnCol.pass, false);
+  assert.ok(missingMpnCol.metric.mpnMismatch > 0);
+
+  const genNoQty = {
+    bom: {
+      columns: [{key: "designator"}, {key: "mpn"}],
+      rows: [["R1, R2", "RC0402-10K"], ["C1", "CC0402-100N"]],
+    },
+  };
+  const missingQtyCol = P.bomCheck(genNoQty, [
+    ["Designator", "Quantity"],
+    ["R1, R2", "2"],
+    ["C1", "1"],
+  ]);
+  assert.equal(missingQtyCol.pass, false);
+  assert.ok(missingQtyCol.metric.qtyMismatch > 0);
 }
 
 // 4. run.py worse() and summarise() enforcement against known-failures.json
@@ -155,11 +194,15 @@ assert run.worse({"xorMm2": 52.50, "missingMm2": 0.003, "addedMm2": 52.439}, {"x
 assert run.worse({"missing": 0, "extra": 5, "wrongSize": 0}, {"missing": 0, "extra": 4, "wrongSize": 0})
 assert run.worse({"files": 8, "errors": 2}, {"errors": 1})
 
-# Nested dict limit and unexpected error key
+# Nested dict limit, empty limit with nested dict metric, dotted 0.05 slack, and unexpected error/reason
 assert run.worse({"xorMm2": {"GTL": 2.0}}, {"xorMm2": {"GTL": 1.5}})
+assert run.worse({"xorMm2": {"GTL": 2.0}}, {})
+assert run.worse({"xorMm2": {"GTL": 1.04}}, {"xorMm2.GTL": 1.0}) == []
+assert run.worse({"xorMm2": {"GTL": 1.07}}, {"xorMm2.GTL": 1.0})
 assert run.worse({"error": "crash"}, {"errors": 1})
+assert run.worse({"xorMm2": None, "missingMm2": None, "addedMm2": None, "reason": "layer absent from export"}, {"xorMm2": 52.442, "missingMm2": 0.003, "addedMm2": 52.439})
 
-# summarise() turns known -> FAIL (exit status 1) on regression, 0 within limit
+# summarise() turns known -> FAIL (exit status 1) on regression or missing layer, 0 within limit
 proj = {"id": "cm4-5-shim"}
 ok_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
     {"id": "drill", "pass": False, "gating": True, "metric": {"referenceHits": 222, "missing": 0, "extra": 4, "wrongSize": 0}, "detail": []}
@@ -167,8 +210,12 @@ ok_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
 bad_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
     {"id": "drill", "pass": False, "gating": True, "metric": {"referenceHits": 222, "missing": 0, "extra": 5, "wrongSize": 0}, "detail": []}
 ]}
+absent_rep = {"id": "cm4-5-shim", "seconds": 0.1, "results": [
+    {"id": "plot.G1", "pass": False, "gating": True, "metric": {"xorMm2": None, "missingMm2": None, "addedMm2": None, "reason": "layer absent from export"}, "detail": []}
+]}
 assert run.summarise(ok_rep, known, proj) == 0
 assert run.summarise(bad_rep, known, proj) == 1
+assert run.summarise(absent_rep, known, proj) == 1
 `;
   execFileSync("python3", ["-B", "-c", pyScript], {encoding: "utf8"});
 }

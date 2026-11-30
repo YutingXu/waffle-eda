@@ -247,6 +247,19 @@ def extract_limit(metric):
     return out
 
 
+def _check_extra_worse(prefix, val, limit, out):
+    """Check numeric leaves in val not explicitly bounded in limit against 0 (+0.05 mm2 slack)."""
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        slack = 0.05 if prefix.endswith("Mm2") or prefix.split(".")[-1].endswith("Mm2") else 0
+        if val > slack:
+            out.append(f"{prefix} {val} > 0")
+    elif isinstance(val, dict):
+        for sk, sv in val.items():
+            sub_key = f"{prefix}.{sk}"
+            if sub_key not in limit:
+                _check_extra_worse(sub_key, sv, limit, out)
+
+
 def worse(metric, limit):
     """Return regression descriptions when metric exceeds limit (0.05 mm2 slack on Mm2 keys)."""
     if limit is None:
@@ -254,40 +267,45 @@ def worse(metric, limit):
     out = []
     if "error" in metric and "error" not in limit:
         out.append("error: " + str(metric["error"])[:120])
+    if "reason" in metric and "reason" not in limit:
+        out.append("reason: " + str(metric["reason"])[:120])
     for k, bound in limit.items():
         if isinstance(bound, dict):
             sub = metric.get(k)
             if not isinstance(sub, dict):
+                out.append(f"{k} missing/null (limit {bound})")
                 continue
+            for sk, b in bound.items():
+                if isinstance(b, (int, float)) and not isinstance(b, bool):
+                    sv = sub.get(sk)
+                    if not isinstance(sv, (int, float)) or isinstance(sv, bool):
+                        out.append(f"{k}.{sk} missing/null (limit {b})")
+                    else:
+                        slack = 0.05 if k.endswith("Mm2") or sk.endswith("Mm2") else 0
+                        if sv > b + slack:
+                            out.append(f"{k}.{sk} {sv} > {b}")
             for sk, sv in sub.items():
-                if isinstance(sv, (int, float)) and not isinstance(sv, bool):
-                    b = bound.get(sk, 0)
-                    slack = 0.05 if k.endswith("Mm2") or sk.endswith("Mm2") else 0
-                    if sv > b + slack:
-                        out.append(f"{k}.{sk} {sv} > {b}")
+                if sk not in bound:
+                    _check_extra_worse(f"{k}.{sk}", sv, limit, out)
         elif isinstance(bound, (int, float)) and not isinstance(bound, bool):
             val = metric.get(k)
             if val is None and "." in k:
                 parent, child = k.split(".", 1)
                 sub = metric.get(parent)
-                if isinstance(sub, dict):
-                    val = sub.get(child)
-                    slack = (0.05 if bound == 0 else 0.25) if parent.endswith("Mm2") or child.endswith("Mm2") else 0
-                    if isinstance(val, (int, float)) and not isinstance(val, bool) and val > bound + slack:
-                        out.append(f"{k} {val} > {bound}")
-                    continue
-            if isinstance(val, (int, float)) and not isinstance(val, bool):
-                slack = 0.05 if k.endswith("Mm2") else 0
+                val = sub.get(child) if isinstance(sub, dict) else None
+                is_mm2 = parent.endswith("Mm2") or child.endswith("Mm2")
+            else:
+                is_mm2 = k.endswith("Mm2")
+            if not isinstance(val, (int, float)) or isinstance(val, bool):
+                out.append(f"{k} missing/null (limit {bound})")
+            else:
+                slack = 0.05 if is_mm2 else 0
                 if val > bound + slack:
                     out.append(f"{k} {val} > {bound}")
     for k in WORSE:
         if k in limit:
             continue
-        val = metric.get(k)
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            slack = 0.05 if k.endswith("Mm2") else 0
-            if val > slack:
-                out.append(f"{k} {val} > 0")
+        _check_extra_worse(k, metric.get(k), limit, out)
     return out
 
 

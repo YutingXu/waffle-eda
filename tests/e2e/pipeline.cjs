@@ -527,9 +527,13 @@ function bomCheck(gen, referenceRows) {
     const rawQty = qtyCol >= 0 ? String(r[qtyCol] ?? "").trim() : "";
     const hasNumericQty = qtyCol >= 0 && /^\d+$/.test(rawQty);
     const statedQty = hasNumericQty ? +rawQty : refs.length;
-    if (isUnpopulated(dnpCol >= 0 ? r[dnpCol] : "", statedQty)) continue;
-    if (hasNumericQty && statedQty !== refs.length)
+    if (isUnpopulated(dnpCol >= 0 ? r[dnpCol] : "", hasNumericQty ? +rawQty : null)) continue;
+    if (qtyCol >= 0 && rawQty !== "" && !hasNumericQty) {
+      if (/^(dnp|dni|dnf|no\s*pop|not\s*fitted|do\s*not\s*(?:populate|fit))$/i.test(rawQty)) continue;
+      qtyErrors.push(refs.join(",") + ": invalid shipped BOM quantity " + JSON.stringify(rawQty));
+    } else if (hasNumericQty && statedQty !== refs.length) {
       qtyErrors.push(refs.join(",") + ": shipped BOM row quantity " + statedQty + " != " + refs.length + " designators");
+    }
     refTotalQty += statedQty;
     const perRefQty = statedQty / refs.length;
     const mpn = mpnCol >= 0 ? normMpn(r[mpnCol]) : "";
@@ -542,6 +546,8 @@ function bomCheck(gen, referenceRows) {
   const col2 = gen.bom.columns.findIndex(c => c.key === "designator");
   const qtyCol2 = gen.bom.columns.findIndex(c => c.key === "quantity");
   const mpnCol2 = gen.bom.columns.findIndex(c => c.key === "mpn");
+  if (col2 < 0) return check("bom", false, {reason:"the generated BOM has no designator column"}, ["generated BOM is missing the designator column"]);
+  if (qtyCol2 < 0) qtyErrors.push("generated BOM is missing the quantity column");
   const have = new Set(), haveQty = new Map(), haveMpn = new Map();
   let genTotalQty = 0;
   for (const r of gen.bom.rows) {
@@ -568,7 +574,9 @@ function bomCheck(gen, referenceRows) {
   if (refTotalQty !== genTotalQty && !qtyErrors.length)
     qtyErrors.push("total quantity " + genTotalQty + " != shipped " + refTotalQty);
   const mpnErrors = [];
-  if (mpnCol >= 0 && mpnCol2 >= 0) {
+  if (wantMpn.size > 0 && mpnCol2 < 0) {
+    mpnErrors.push("generated BOM is missing the mpn column");
+  } else if (mpnCol >= 0 && mpnCol2 >= 0) {
     for (const [d, expectedMpn] of wantMpn) {
       if (!have.has(d)) continue;
       const actualMpn = haveMpn.get(d) || "";
