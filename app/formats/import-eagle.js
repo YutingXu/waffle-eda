@@ -200,6 +200,32 @@ globalThis.AtriumEagleImport = (() => {
     F().spend(out.length);
     return out.map(mapping);
   }
+  // export-eagle.js writes pins every gate shares to a pin-only power gate (addlevel request)
+  // placed exactly on another gate of the same part. Such a gate imports as shared pins, not as a
+  // gate of its own: per device set, every instance of it must sit on another gate of its part.
+  function sharedPowerGates(sheets, parts, lib) {
+    const candidates = new Map();
+    for (const sheet of sheets) {
+      const instances = kids(kid(sheet, "instances"), "instance"), pose = i => [i.attrs.part, num(i.attrs.x), num(i.attrs.y), i.attrs.rot || "R0"].join("\u001f");
+      const gatesAt = new Map();
+      for (const i of instances) {
+        if (!gatesAt.has(pose(i))) gatesAt.set(pose(i), new Set());
+        gatesAt.get(pose(i)).add(i.attrs.gate);
+      }
+      for (const i of instances) {
+        const part = parts.get(i.attrs.part)?.attrs, library = part && lib(part.library, part.library_urn), set = library?.devicesets.get(part.deviceset);
+        const gateList = kids(kid(set, "gates"), "gate"), gate = gateList.find(g => g.attrs.name === i.attrs.gate);
+        const sym = gate && library.symbols.get(gate.attrs.symbol);
+        if (gate?.attrs.addlevel !== "request" || gateList.length < 3 || !sym?.children.length || !sym.children.every(c => c.name === "pin")) continue;
+        if (!candidates.has(set)) candidates.set(set, new Map());
+        const onGate = [...gatesAt.get(pose(i))].some(name => name !== i.attrs.gate), seen = candidates.get(set);
+        seen.set(gate.attrs.name, (seen.get(gate.attrs.name) ?? true) && onGate);
+      }
+    }
+    const shared = new Map();
+    for (const [set, seen] of candidates) if (seen.size === 1 && [...seen.values()][0]) shared.set(set, [...seen.keys()][0]);
+    return shared;
+  }
   function libraries(drawingEl) {
     const libs = new Map();
     for (const lib of kids(path(drawingEl, "libraries"), "library")) {
@@ -350,7 +376,7 @@ globalThis.AtriumEagleImport = (() => {
     const supplyNet = new Map();
     for (const s of sheets) for (const net of kids(kid(s, "nets"), "net")) for (const seg of kids(net, "segment"))
       for (const pr of kids(seg, "pinref")) supplyNet.set(pr.attrs.part + "\u001f" + pr.attrs.gate + "\u001f" + pr.attrs.pin, net.attrs.name);
-    const gateDefs = new Map();
+    const gateDefs = new Map(), sharedGates = sharedPowerGates(sheets, parts, lib);
     sheets.forEach((sheet, index) => {
       const doc = A.sheet("schematic", sheets.length > 1 ? base + " " + (index + 1) : base);
       doc.sourceName = name; doc.grid = 2.54;
@@ -368,7 +394,14 @@ globalThis.AtriumEagleImport = (() => {
         // Eagle turns an instance by θ and then mirrors it (MR90 = rotate 90°, then mirror X).
         // Waffle mirrors local X and then rotates, so a mirrored instance turns the other way.
         const rot = rotOf(a.rot), x = num(a.x), y = -num(a.y), angle = r4(norm(rot.mirror ? rot.angle : -rot.angle));
-        const symPins = kids(sym, "pin");
+        const symPins = kids(sym, "pin"), sharedGate = sharedGates.get(set);
+        if (a.gate === sharedGate) {
+          // The power gate sits on another gate of its part: its pins are that gate's shared pins.
+          const at = {x: r4(x), y: r4(y), angle, ...(rot.mirror ? {mirror: true} : {})};
+          for (const pin of symPins) pinAt.set(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name, A.world([num(pin.attrs.x), -num(pin.attrs.y)], at).map(r4));
+          evidence?.use(inst, null, "The power gate is placed on another gate of its part, so its pins import as pins every gate shares.");
+          return;
+        }
         const supply = !device?.attrs.package && symPins.length > 0 && symPins.every(p => p.attrs.direction === "sup");
         if (supply) {
           const pin = symPins[0], net = supplyNet.get(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name) || pinLabel(pin.attrs.name);
@@ -388,7 +421,9 @@ globalThis.AtriumEagleImport = (() => {
         }
         // One definition per device: each gate's symbol becomes gate n (part n), drawn
         // in the gate's own frame; the placed instance names its gate with item.unit.
-        const gateList = kids(kid(set, "gates"), "gate"), gates = gateList.length, unit = Math.max(1, gateList.findIndex(g => g.attrs.name === a.gate) + 1);
+        // A shared power gate (sharedPowerGates) is no gate of its own: its pins belong to every gate.
+        const allGates = kids(kid(set, "gates"), "gate"), gateList = allGates.filter(g => g.attrs.name !== sharedGate);
+        const gates = gateList.length, unit = Math.max(1, gateList.findIndex(g => g.attrs.name === a.gate) + 1);
         const ref = a.part, value = part.value ?? (yesno(set.attrs.uservalue) ? "" : part.deviceset + (part.device || ""));
         // The chosen technology's attributes are the device's parameters; the part's own attribute
         // rows set or override values for this placement. NAME, VALUE, PART and GATE are placeholders.
@@ -401,20 +436,21 @@ globalThis.AtriumEagleImport = (() => {
         if (!entry) {
           const symbol = {shapes: [], pins: []}, fields = [];
           const connectSources = evidence && new Map(kids(kid(device, "connects"), "connect").map(c => [c.attrs.gate + "\u001f" + c.attrs.pin, c]));
-          gateList.forEach((g, i) => {
-            const gs = library.symbols.get(g.attrs.symbol);
+          allGates.forEach(g => {
+            const gs = library.symbols.get(g.attrs.symbol), shared = g.attrs.name === sharedGate, i = gateList.indexOf(g);
             if (!gs) return;
             const pinNumber = n => {
               const key = g.attrs.name + "\u001f" + n, number = connects.get(key);
               if (number && connectSources) evidence.use(connectSources.get(key), null, connectSources.get(key).attrs.route === "any" ? REASON_SCH.route : undefined);
               return number || pinLabel(n);
             };
-            const geo = symbolGeometry(gs, false, pinNumber, notes, n => (padLists.get(g.attrs.name + "\u001f" + n) || []).slice(1), evidence, always), tag = gates > 1 ? {part: i + 1} : {};
+            const geo = symbolGeometry(gs, false, pinNumber, notes, n => (padLists.get(g.attrs.name + "\u001f" + n) || []).slice(1), evidence, always), tag = gates > 1 && !shared ? {part: i + 1} : {};
             for (const sh of geo.shapes) symbol.shapes.push(Object.assign(sh, tag));
             for (const pin of geo.pins) symbol.pins.push(Object.assign(pin, tag));
-            evidence?.use(g, null, [g.attrs.addlevel && g.attrs.addlevel !== "next" ? REASON_SCH.addlevel : undefined, g.attrs.swaplevel && g.attrs.swaplevel !== "0" ? REASON_SCH.gateSwap : undefined].filter(Boolean).join(" ") || undefined);
+            evidence?.use(g, null, shared ? "The power gate's pins are shared by every gate." :
+              [g.attrs.addlevel && g.attrs.addlevel !== "next" ? REASON_SCH.addlevel : undefined, g.attrs.swaplevel && g.attrs.swaplevel !== "0" ? REASON_SCH.gateSwap : undefined].filter(Boolean).join(" ") || undefined);
             evidence?.use(gs);
-            fields[i + 1] = geo.fields;
+            if (!shared) fields[i + 1] = geo.fields;
           });
           if (gates > 1) symbol.parts = gates;
           // Two technologies of one device are two definitions: name them apart, the technology in

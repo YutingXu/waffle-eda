@@ -484,7 +484,7 @@ globalThis.AtriumEagleExport = (() => {
       container("signals",[...signals].map(([name,s])=>el("signal",{name,class:assigned.get(name) ?? 0},[...s.contacts,...s.wires,...s.vias,...s.polygons])))]);
     return {content:out,catalogue,layers:[...new Set([...usedLayers,...Object.keys(palette).map(Number).filter(l=>l>16&&l<91)])].sort((a,b)=>a-b)};
   }
-  const direction = ["in","io","out","oc","pas","hiz","pas","pwr"];
+  const direction = ["in","io","out","oc","pas","hiz","pas","pwr"], POWER_GATE = "P";
   function pinSymbols(geo,pkg,gate,doc,id,sink,def) {
     const reserve = names(), groups = new Map(), byNumber = new Map(), nodes = [], connects = [];
     const mapped = number => globalThis.Atrium?.padsForPin && def ? Atrium.padsForPin(def, number) : [number];
@@ -581,10 +581,14 @@ globalThis.AtriumEagleExport = (() => {
       const key = JSON.stringify([def.id,pkg?.name || "",alternate]), saved = devices.get(key);
       if (saved) return saved;
       const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map();
+      // A pad connects to one gate pin. Pins shared by every gate of a multi-gate symbol go to a
+      // separate power gate (EAGLE's supply-pin pattern) that is placed with one of the part's gates.
+      const multi = (def.symbol.parts || 1) > 1, inStyle = row => row.alt == null || !!row.alt === alternate;
+      const shared = multi ? (def.symbol.pins || []).filter(row=>!row.part && inStyle(row)) : [];
       for (let unit=1;unit<=Math.max(1,def.symbol.parts || 1);unit++) {
         const gate = "G$"+unit, symbol = reserveSymbol(def.name+"-"+unit,"Symbol");
-        const ofView = (row, shared = true) => ((!row.part && shared) || row.part === unit) && (row.alt == null || !!row.alt === alternate);
-        const geo = {pins:(def.symbol.pins || []).filter(row=>ofView(row,unit === 1)),shapes:(def.symbol.shapes || []).filter(row=>ofView(row,true))};
+        const ofView = row => (!row.part || row.part === unit) && inStyle(row);
+        const geo = {pins:(def.symbol.pins || []).filter(row=>ofView(row) && !shared.includes(row)),shapes:(def.symbol.shapes || []).filter(ofView)};
         const {nodes,byNumber,connects:links} = pinSymbols(geo,pkg,gate,doc,def.id,sink,def);
         connects.push(...links);
         const shapes = geo.shapes.flatMap((shape,index)=>{
@@ -601,11 +605,20 @@ globalThis.AtriumEagleExport = (() => {
         gates.push(el("gate",{name:gate,symbol,x:0,y:0,addlevel:unit === 1 ? "next" : "request"}));
         pinMaps.set(unit,byNumber);
       }
+      let power = null;
+      if (shared.length) {
+        const symbol = reserveSymbol(def.name+"-"+POWER_GATE,"Symbol");
+        const {nodes,byNumber,connects:links} = pinSymbols({pins:shared},pkg,POWER_GATE,doc,def.id,sink,def);
+        connects.push(...links);
+        symbols.push(el("symbol",{name:symbol},nodes));
+        gates.push(el("gate",{name:POWER_GATE,symbol,x:0,y:0,addlevel:"request"}));
+        power = byNumber;
+      }
       const device = el("device",{name:"",package:pkg?.name},[...(pkg && connects.length ? [container("connects",connects)] : []),
         container("technologies",[el("technology",{name:""})])]);
       sets.push(el("deviceset",{name,prefix:token(def.prefix,"U"),uservalue:"yes"},[
         container("gates",gates),container("devices",[device])]));
-      const record = {name,pinMaps};
+      const record = {name,pinMaps,power};
       devices.set(key,record);
       if (def.symbol.netTie)
         say(sink,doc,{id:def.id},"approximated","The symbol and pins are retained without a native net-tie exemption.","Net tie");
@@ -660,7 +673,7 @@ globalThis.AtriumEagleExport = (() => {
       const nativeAngle = item.angle || 0, angle = Math.round(nativeAngle/90)*90;
       const instance = el("instance",{part:part.name,gate,...pos(item.x,item.y),rot:rotation(item.mirror ? angle : -angle,!!item.mirror),
         smashed:attributes.length ? "yes" : undefined},attributes);
-      placements.set(item.id,{name:part.name,gate,pins,instance});
+      placements.set(item.id,{name:part.name,gate,pins,instance,...(chosen.power ? {power:chosen.power,item,doc} : {})});
       const approximation = Math.abs(nativeAngle-angle) > 1e-6 ? "EAGLE schematic instances can only rotate in 90-degree steps." :
         part.name !== item.ref ? "The reference was assigned a unique EAGLE name." : item.alt ? "The placed alternate symbol was written as a separate EAGLE device." : undefined;
       say(sink,doc,item,approximation ? "approximated" : "kept",approximation);
@@ -672,12 +685,36 @@ globalThis.AtriumEagleExport = (() => {
     for (const library of list(body(source?.drawing,"schematic","libraries"),"library")) for (const set of list(get(library,"devicesets"),"deviceset"))
       for (const gate of list(get(set,"gates"),"gate")) if (parseFloat(gate.attrs.x) || parseFloat(gate.attrs.y))
         say(sink,docs[0],{id:"source/"+gate.sourceOffset},"approximated","The gate's offset from its device origin (where EAGLE places it when the device is added) is written as 0, 0.","Original EAGLE gate offset");
-    const sheetNodes = docs.map(doc=>sheet(doc,defs,sink,placements,source));
+    const graphs = new Map(docs.map(doc=>[doc,AtriumERC.graph(doc,defs)]));
+    powerGates(placements,graphs);
+    const sheetNodes = docs.map(doc=>sheet(doc,defs,sink,placements,source,graphs.get(doc)));
     return el("schematic",retained.crossReferences,[
       ...retained.descriptions,container("libraries",[library]),container("parts",parts),container("sheets",sheetNodes)]);
   }
-  function sheet(doc,defs,sink,placements,source) {
-    const graph = AtriumERC.graph(doc,defs), nets = new Map(), logical = new Set(graph.nets);
+  // Each part with shared pins places its power gate once, on the gate that wires the most of
+  // them, so those pins land where the schematic draws them. Every gate then refers its shared
+  // pins to that one power-gate instance.
+  function powerGates(placements,graphs) {
+    const wired = new Map(), byPart = new Map();
+    for (const graph of graphs.values()) {
+      const logical = new Set(graph.nets);
+      for (const {i,pin,key} of graph.contacts) {
+        const place = placements.get(i.id);
+        if (place?.power?.has(String(pin.number ?? "")) && logical.has(graph.netOf(key))) wired.set(i.id,(wired.get(i.id) || 0)+1);
+      }
+    }
+    for (const place of placements.values()) if (place.power) {
+      if (!byPart.has(place.name)) byPart.set(place.name,[]);
+      byPart.get(place.name).push(place);
+    }
+    for (const group of byPart.values()) {
+      const host = group.reduce((best,p)=>(wired.get(p.item.id) || 0) > (wired.get(best.item.id) || 0) ? p : best);
+      host.powerInstance = el("instance",{part:host.name,gate:POWER_GATE,x:host.instance.attrs.x,y:host.instance.attrs.y,rot:host.instance.attrs.rot});
+      for (const place of group) place.host = host;
+    }
+  }
+  function sheet(doc,defs,sink,placements,source,graph = AtriumERC.graph(doc,defs)) {
+    const nets = new Map(), logical = new Set(graph.nets), sharedNet = new Map();
     const instances = [], plain = [], busses = [], busName = names();
     const add = (net,key,kind,node) => {
       if (!nets.has(net)) nets.set(net,new Map());
@@ -696,15 +733,34 @@ globalThis.AtriumEagleExport = (() => {
       return {key:graph.physicalOf(key) || key,net:logical.has(net) ? net.name : null};
     };
     for (const {i,pin,key} of graph.contacts) {
-      const place = placements.get(i.id), name = place?.pins.get(String(pin.number ?? "")), net = graph.netOf(key);
-      if (!name || !logical.has(net)) continue;
-      add(net.name,graph.physicalOf(key),"pinref",el("pinref",{part:place.name,gate:place.gate,pin:name}));
+      const number = String(pin.number ?? ""), place = placements.get(i.id), net = graph.netOf(key);
+      if (!place || !logical.has(net)) continue;
+      const ref = {id:i.id+"/pin/"+number}, kind = "Pin connection";
+      let name = place.pins.get(number), gate = place.gate;
+      if (!name && place.power?.has(number)) {
+        name = place.power.get(number); gate = POWER_GATE;
+        const shared = place.name+"\u001f"+name, earlier = sharedNet.get(shared);
+        if (place.host.doc !== doc) {
+          say(sink,doc,ref,"dropped","The shared pin is wired on a gate placed on another sheet than the part's EAGLE power gate. This connection is not written.",kind);
+          continue;
+        }
+        if (earlier != null && earlier !== net.name) {
+          say(sink,doc,ref,"dropped","The shared pin is also wired to net "+earlier+" on another gate. An EAGLE pin belongs to one net, so this connection is not written.",kind);
+          continue;
+        }
+        sharedNet.set(shared,net.name);
+        if (place.host !== place) say(sink,doc,ref,"approximated","The shared pin connects through the EAGLE power gate placed with another gate of this part. The wire end stays at this gate.",kind);
+        if (earlier != null) continue;
+      }
+      if (!name) {say(sink,doc,ref,"dropped","The connected pin has no EAGLE pin on its gate. This connection is not written.",kind);continue;}
+      add(net.name,graph.physicalOf(key),"pinref",el("pinref",{part:place.name,gate,pin:name}));
     }
     for (const item of doc.items) {
       const placed = placements.get(item.id);
       if (item.kind === "part" || item.kind === "power") {
         if (placed) {
           instances.push(placed.instance);
+          if (placed.powerInstance) instances.push(placed.powerInstance);
           if (placed.pin) {
             const {key,net} = fromKey([item.x,item.y]);
             add(net || item.text,key,"pinref",el("pinref",{part:placed.name,gate:placed.gate,pin:placed.pin}));

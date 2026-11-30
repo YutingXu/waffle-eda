@@ -322,7 +322,7 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   const connects = allOf(dualSet,"connect");
   const pads = connects.map(c=>c.attrs.pad);
   assert.equal(connects.length,6);assert.equal(new Set(pads).size,pads.length,"zero duplicate pad connects in multi-gate device");
-  assert.deepEqual(connects.filter(c=>c.attrs.pad==="5"||c.attrs.pad==="6").map(c=>c.attrs.gate),["G$1","G$1"]);
+  assert.deepEqual(connects.filter(c=>c.attrs.pad==="5"||c.attrs.pad==="6").map(c=>c.attrs.gate),["P","P"],"shared pins connect through the power gate");
   const u1Elem = allOf(brdXml,"element").find(e=>e.attrs.name==="U1");
   const u1Pkg = allOf(brdXml,"package").find(k=>k.attrs.name===u1Elem.attrs.package);
   const silkText = allOf(u1Pkg,"text").find(t=>t.attrs.layer==="21");
@@ -342,6 +342,62 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.equal(rtSilk.mirrored,false);assert.equal(rtSilk.angle,30);
   const rtU2 = rtBrd.items.find(i=>i.ref==="U2");
   assert.ok(rtU2.boardLabels.every(l=>l.mirrored===true && l.angle===0));
-  assert.ok(symByName);
+  const powerGate = allOf(dualSet,"gate").find(g=>g.attrs.name==="P");
+  assert.equal(powerGate.attrs.addlevel,"request");
+  assert.deepEqual(symByName(powerGate.attrs.symbol).children.map(c=>[c.name,c.attrs.name,c.attrs.direction]),[["pin","VCC","pwr"],["pin","GND","pwr"]],"power gate symbol holds only the shared pins");
+  assert.ok(allOf(dualSet,"gate").filter(g=>g.attrs.name!=="P").every(g=>allOf(symByName(g.attrs.symbol),"pin").every(n=>!["VCC","GND"].includes(n.attrs.name))));
+  const instAt = (part,gate) => allOf(schXml,"instance").find(n=>n.attrs.part===part && n.attrs.gate===gate);
+  assert.deepEqual(["x","y","rot"].map(k=>instAt("U1","P").attrs[k]),["x","y","rot"].map(k=>instAt("U1","G$1").attrs[k]),"unwired power gate is placed on the first gate");
+  const rtDual = rt.library.find(d=>d.id===rtSch.items.find(i=>i.kind==="part").def);
+  assert.equal(rtDual.symbol.parts,2);
+  assert.deepEqual(rtDual.symbol.pins.filter(q=>q.number==="5"||q.number==="6").map(q=>q.part ?? 0),[0,0],"shared pins import back shared");
+}
+{
+  // A shared pin wired on gate 2 only: the power gate goes with gate 2 and the pin reference exists.
+  const dual = {
+    id:"dual",name:"DUAL",prefix:"U",value:"OP2",
+    symbol:{parts:2,shapes:[{kind:"path",points:[[-2.54,-2.54],[2.54,-2.54],[2.54,2.54],[-2.54,2.54]],closed:true}],pins:[
+      {x:-5.08,y:0,number:"1",name:"IN1",part:1,electrical:0},{x:5.08,y:0,number:"2",name:"OUT1",part:1,electrical:2},
+      {x:-5.08,y:0,number:"3",name:"IN2",part:2,electrical:0},{x:5.08,y:0,number:"4",name:"OUT2",part:2,electrical:2},
+      {x:0,y:-5.08,number:"5",name:"VCC",electrical:7},{x:0,y:5.08,number:"6",name:"GND",electrical:7}]},
+    footprint:{name:"SOIC6",pads:["1","2","3","4","5","6"].map((number,k)=>({number,x:k<3?-2:2,y:k%3-1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}
+  };
+  const build = gndOnGate1 => {
+    const p = A.project("EagleShared"), sDoc = p.documents[0];
+    p.library.push(structuredClone(dual));
+    sDoc.items.push(
+      {id:"u1-a",kind:"part",def:"dual",ref:"U1",value:"OP2",unit:1,x:20,y:0,angle:0},
+      {id:"u1-b",kind:"part",def:"dual",ref:"U1",value:"OP2",unit:2,x:40,y:0,angle:0},
+      {id:"vcc",kind:"power",text:"VCC",style:"bar",x:40,y:-10},
+      {id:"w-vcc",kind:"wire",points:[[40,-5.08],[40,-10]]},
+      ...(gndOnGate1 ? [{id:"gnd",kind:"power",text:"GND",style:"gnd",x:20,y:10},{id:"w-gnd",kind:"wire",points:[[20,5.08],[20,10]]}] : []));
+    assert.equal(A.connectivity(sDoc,new Map(p.library.map(d=>[d.id,d]))).byPin.get("u1-b/5"),"VCC");
+    const out = write(p,undefined,{scope:"project"}), text = out.files.find(f=>f.name.endsWith(".sch")).text;
+    const xml = AtriumEagleImport.parseXML(text);
+    const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+    const net = name => allOf(xml,"net").find(n=>n.attrs.name===name);
+    const instAt = gate => allOf(xml,"instance").find(n=>n.attrs.part==="U1" && n.attrs.gate===gate);
+    return {p,out,text,xml,allOf,net,instAt};
+  };
+  {
+    const {out,text,allOf,net,instAt} = build(false);
+    assert.deepEqual(allOf(net("VCC"),"pinref").map(r=>[r.attrs.part,r.attrs.gate,r.attrs.pin]).filter(r=>r[0]==="U1"),[["U1","P","VCC"]],"pinref for the gate-2 shared pin");
+    assert.ok(allOf(net("VCC"),"wire").length,"the VCC net keeps its wire");
+    assert.deepEqual(["x","y","rot"].map(k=>instAt("P").attrs[k]),["x","y","rot"].map(k=>instAt("G$2").attrs[k]),"power gate is placed on the gate that wires it");
+    assert.ok(!out.rows.some(r=>r.kind==="Pin connection"),"a host-gate shared pin needs no loss row");
+    const rt = importPair([file("Shared.sch",text)]).model, rtSch = rt.documents[0], defs = new Map(rt.library.map(d=>[d.id,d]));
+    const gate2 = rtSch.items.find(i=>i.kind==="part" && i.unit===2);
+    assert.equal(rtSch.items.filter(i=>i.kind==="part").length,2);
+    assert.equal(A.connectivity(rtSch,defs).byPin.get(gate2.id+"/5"),"VCC","the gate-2 shared pin is still on VCC after import");
+  }
+  {
+    const {out,allOf,net,instAt} = build(true);
+    assert.deepEqual(allOf(net("VCC"),"pinref").filter(r=>r.attrs.part==="U1").map(r=>r.attrs.gate+"/"+r.attrs.pin),["P/VCC"]);
+    assert.deepEqual(allOf(net("GND"),"pinref").filter(r=>r.attrs.part==="U1").map(r=>r.attrs.gate+"/"+r.attrs.pin),["P/GND"]);
+    assert.ok(instAt("P"));
+    const row = out.rows.find(r=>r.kind==="Pin connection");
+    assert.equal(row?.status,"approximated","a shared pin wired away from the power gate is reported");
+    assert.ok(!out.rows.some(r=>r.kind==="Pin connection" && r.status==="dropped"));
+  }
 }
 console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks, lands, keep-outs and exact loss rows");
