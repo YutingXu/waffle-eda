@@ -1122,6 +1122,31 @@ globalThis.AtriumAPI = (() => {
       const f = host.folderProject?.() ?? globalThis.AtriumNavHost?.folderProject?.();
       return f && (globalThis.AtriumNavHost?.project?.() === p || host.project?.() === p) ? f : null;
     }
+    // A waffle:// link to the slide, or null (no link at all) when the project or slide id
+    // cannot form a valid record link; never a hand-built link that would not open.
+    const slideLink = (V, p, id) => V.pageSourceLink?.(p, id) ?? null;
+    // The options slides.render accepts, each checked; anything else is refused rather than
+    // passed on to the print pipeline.
+    const SLIDE_RENDER_OPTIONS = {
+      width: v => Number.isFinite(v) && v >= 64 && v <= 3840 || "a number of pixels from 64 to 3840",
+      height: v => Number.isFinite(v) && v >= 64 && v <= 3840 || "a number of pixels from 64 to 3840",
+      color: v => ["color", "grey", "mono"].includes(v) || "\"color\", \"grey\" or \"mono\"",
+      includeTitle: v => typeof v === "boolean" || "true or false",
+      includeTables: v => typeof v === "boolean" || "true or false",
+      recordLinks: v => typeof v === "boolean" || "true or false"
+    };
+    function slideRenderOptions(o) {
+      const out = {};
+      for (const [key, value] of Object.entries(o)) {
+        if (value === undefined) continue;
+        const check = Object.prototype.hasOwnProperty.call(SLIDE_RENDER_OPTIONS, key) ? SLIDE_RENDER_OPTIONS[key] : null;
+        if (!check) throw Error("slides.render: unknown option " + key + " (use " + Object.keys(SLIDE_RENDER_OPTIONS).join(", ") + ").");
+        const ok = check(value);
+        if (ok !== true) throw Error("slides.render: " + key + " must be " + ok + ".");
+        out[key] = value;
+      }
+      return out;
+    }
     async function slidesList(o = {}) {
       if (o != null && !plain(o)) throw Error("slides.list expects an options object.");
       o = o || {};
@@ -1131,7 +1156,7 @@ globalThis.AtriumAPI = (() => {
       if (!(p.slides?.length) && !globalThis.AtriumSlides && !globalThis.AtriumLazy?.need) {
         return {projectId: p.id ?? null, projectName: p.name ?? "Waffle", slides: []};
       }
-      await needModules(["AtriumSavedViews", "AtriumSlides"]);
+      await needModules(["AtriumSavedViews", "AtriumSlides", "AtriumLinkRecord"]);
       const S = globalThis.AtriumSlides, V = globalThis.AtriumSavedViews;
       if (!S || !V) throw Error("Slides support is unavailable in this build.");
       const refs = slideRefs();
@@ -1152,7 +1177,7 @@ globalThis.AtriumAPI = (() => {
             if (!frame || !(globalThis.AtriumSchObjects?.isFrame ? globalThis.AtriumSchObjects.isFrame(frame) : frame.kind === "textframe" && frame.role === "frame"))
               status = "missing-frame";
           }
-          const uri = V.pageSourceLink?.(p, slide.id) ?? (p.id && slide.id ? "waffle://" + p.id + "/" + slide.id : null);
+          const uri = slideLink(V, p, slide.id);
           return {
             id: slide.id,
             name: slide.name,
@@ -1171,8 +1196,8 @@ globalThis.AtriumAPI = (() => {
     async function slidesRender(id, o = {}) {
       if (typeof id !== "string" || !id) throw Error("slides.render expects a slide id.");
       if (o != null && !plain(o)) throw Error("slides.render expects an options object.");
-      o = o || {};
-      await needModules(["AtriumSavedViews", "AtriumSlides", "AtriumPrint"]);
+      o = slideRenderOptions(o || {});
+      await needModules(["AtriumSavedViews", "AtriumSlides", "AtriumPrint", "AtriumLinkRecord"]);
       const S = globalThis.AtriumSlides, V = globalThis.AtriumSavedViews, P = globalThis.AtriumPrint;
       if (!S || !V || !P?.renderPresentationSlide) throw Error("Slide rendering is unavailable in this build.");
       const p = project(), slide = S.find(p, id);
@@ -1195,7 +1220,7 @@ globalThis.AtriumAPI = (() => {
       const notes = [];
       if (view.missingSelection?.length) notes.push(slide.name + ": some highlighted objects are missing.");
       if (view.filter && view.filter.status !== "complete") notes.push(slide.name + ": the saved filter could not finish.");
-      const job = {...view, title: slide.name, camera: V.restore(view.camera), aspect: slide.aspect || "16:9", margin: 0, uri: V.pageSourceLink(p, id)};
+      const job = {...view, title: slide.name, camera: V.restore(view.camera), aspect: slide.aspect || "16:9", margin: 0, uri: slideLink(V, p, id)};
       const rendered = await P.renderPresentationSlide(p, job, {...o, includeTitle: o.includeTitle === true});
       const png = cleanBinaryPayload(rendered.png, "slides.render png");
       return {
@@ -1423,6 +1448,14 @@ globalThis.AtriumAPI = (() => {
       "outputs.gerber": [R, (o = {}) => then(handlers["outputs.build"][1](o), r => { r.files = r.files.filter(f => /gerber|copper|mask|paste|silk|outline|mech/i.test(f.kind + " " + f.name) && !/drill|\.drl|\.xln/i.test(f.name)); return r; })],
       "outputs.drill": [R, (o = {}) => then(handlers["outputs.build"][1](o), r => { r.files = r.files.filter(f => /drill|\.drl|\.xln/i.test(f.kind + " " + f.name)); return r; })]
     };
+    // Throws unless the extension holds the permission `method` needs (the host checks this
+    // before size work that only a permitted caller may ask for).
+    function assertAllowed(method) {
+      const h = handlers[method];
+      if (!h) throw Error("Unknown API method " + method + ".");
+      const perm = h[0];
+      if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
+    }
     // `inProcess` callers get copies so a script can never mutate the live model.
     function call(method, args = [], inProcess = true) {
       const h = handlers[method];
@@ -1430,7 +1463,7 @@ globalThis.AtriumAPI = (() => {
       if (options.deadline && Date.now() > options.deadline) throw Error("The script exceeded its time limit.");
       const [perm, fn] = h;
       if (method === "proposals.review" && !allowed(perm)) { forget(args[0]); return {applied:0, revoked:true}; }
-      if (!allowed(perm)) throw Error(ext.id + " needs the " + (perm === "edit" ? "propose:edits or write:edits" : perm === "ui" ? "ui:panel or ui:command" : perm) + " permission for " + method + ".");
+      assertAllowed(method);
       const value = fn(...(Array.isArray(args) ? args : [args]));
       if (!inProcess) return value;
       return value && typeof value.then === "function" ? value.then(clone) : clone(value);
@@ -1442,7 +1475,7 @@ globalThis.AtriumAPI = (() => {
     };
     if (!options.localCommands) options.localCommands = env.commands;
     const api = facade((method, args) => call(method, args, true), env);
-    return {api, call, registry, handlers, env};
+    return {api, call, assertAllowed, registry, handlers, env};
   }
 
   // ------------------------------------------------------------ headless host

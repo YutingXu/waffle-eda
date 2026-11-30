@@ -47,8 +47,8 @@ globalThis.AtriumExtensions = (() => {
     : p === "write:edits" ? ["Changes", "warning"] : p === "run:external" ? ["Runs programs", "danger"] : AtriumAPI.isNetworkPermission(p) ? ["Network", "warning"]
     : p === "outputs:write" ? ["Saves files", "info"] : ["Interface", "muted"];
   const describePermission = p => AtriumAPI.describePermission(p);
-  const LIMITS = {callsPerSecond: 2000, logsPerSecond: 50, messageChars: 16e6, batchMessages: 5000, viewChars: 1e6, slowMs: 1000};
-  const MAX_EXPORT_BYTES = 128e6;
+  // exportBytes: a binary files.export payload (bytes, not text) may exceed messageChars up to this.
+  const LIMITS = {callsPerSecond: 2000, logsPerSecond: 50, messageChars: 16e6, exportBytes: 128e6, batchMessages: 5000, viewChars: 1e6, slowMs: 1000};
   const MENUS = ["file", "edit", "view", "project", "place", "tools", "reports", "help", "panels", "activeBar"];
   const LONG_TIMEOUT = 600000, MAX_PACKAGE = 32e6, BUILTIN_STATE = "atrium.ext.builtin-state";
   const DEFAULT_TIMEOUT = 5000, ACTIVATE_TIMEOUT = 5000, MAX_TIMEOUT = 120000;
@@ -645,7 +645,7 @@ globalThis.AtriumExtensions = (() => {
   }
 
   // Approximate message size in characters/bytes, without serialising binary data.
-  function sizeOf(v, depth = 0, limit = LIMITS.messageChars) {
+  function sizeOf(v, depth = 0) {
     if (v == null || typeof v === "boolean" || typeof v === "number") return 8;
     if (typeof v === "string") return v.length;
     if (typeof SharedArrayBuffer === "function" && v instanceof SharedArrayBuffer) throw Error("SharedArrayBuffer is not allowed in API calls.");
@@ -659,9 +659,21 @@ globalThis.AtriumExtensions = (() => {
     if (depth > 64 || typeof v !== "object") throw Error("API arguments must be plain data.");
     // Objects count 16 even when empty, so a view of many empty cells is not "small".
     let n = 16;
-    for (const k in v) { n += k.length + 2 + sizeOf(v[k], depth + 1, limit); if (n > limit) return n; }
+    for (const k in v) { n += k.length + 2 + sizeOf(v[k], depth + 1); if (n > LIMITS.messageChars) return n; }
     return n;
   }
+  const isBinary = v => v instanceof ArrayBuffer || ArrayBuffer.isView(v) || (typeof SharedArrayBuffer === "function" && v instanceof SharedArrayBuffer);
+  // files.export(name, data): bytes may reach LIMITS.exportBytes; text and everything else in the
+  // call stay within the ordinary message limit.
+  function checkExportSize(args) {
+    const binary = isBinary(args[1]);
+    const bytes = binary ? sizeOf(args[1]) : 0;
+    if (bytes > LIMITS.exportBytes) throw Error("The exported file is too large (" + bytes + " bytes; the limit is " + LIMITS.exportBytes / 1e6 + " MB).");
+    const size = sizeOf(binary ? [args[0], ...args.slice(2)] : args);
+    if (size > LIMITS.messageChars) throw Error("The API call is too large (" + size + " characters).");
+  }
+  // Buffers a reply may move instead of copying: a whole ArrayBuffer or a view that spans its
+  // whole buffer, as the value itself or as `value.png` (slides.render).
   function replyTransfers(value) {
     const valid = v => {
       const buf = v instanceof ArrayBuffer ? v : ArrayBuffer.isView(v) && v.byteOffset === 0 && v.byteLength === v.buffer.byteLength ? v.buffer : null;
@@ -693,15 +705,19 @@ globalThis.AtriumExtensions = (() => {
       if (now - rate.at > 1000) { rate.at = now; rate.calls = 0; }
       if (++rate.calls > (p.search || p.ai ? 64 : LIMITS.callsPerSecond)) throw Error("Too many API calls; the limit is " + LIMITS.callsPerSecond + " per second.");
       if (typeof m.method !== "string" || !Array.isArray(m.args)) throw Error("Malformed API call.");
-      const maxChars = m.method === "files.export" ? MAX_EXPORT_BYTES : LIMITS.messageChars;
-      const size = sizeOf(m.args, 0, maxChars);
-      if (size > maxChars) throw Error("The API call is too large (" + size + " characters).");
+      const exporting = m.method === "files.export";
+      if (!exporting) {
+        const size = sizeOf(m.args);
+        if (size > LIMITS.messageChars) throw Error("The API call is too large (" + size + " characters).");
+      }
       if (m.method.startsWith("net.")) { net(p, m.method, m.args).then(x => reply(true, x), e => reply(false, undefined, {message: e.message})); return; }
       if (p.ai) throw Error("AI providers receive project data only from the approved tool broker.");
       if (p.search) throw Error("Search providers have read-only access to their declared hosts.");
       const e = exts.get(p.owner);
       if (e && e.writeTarget !== writeTarget()) syncPerms(e);
       const perm = c.core.handlers[m.method]?.[0];
+      // The larger export limit is only for callers allowed to export: check the permission first.
+      if (exporting) { c.core.assertAllowed(m.method); checkExportSize(m.args); }
       // Replies already queued hold live references; send them before an edit.
       if (perm === "edit") flush(p);
       const v = hold(p, c.core.call(m.method, m.args, false));
@@ -2752,7 +2768,7 @@ globalThis.AtriumExtensions = (() => {
     commands: () => registry ? [...registry.commands.values()].map(c => ({id: c.id, title: c.title, owner: c.owner, when: c.when})) : [],
     get attached() { return !!host; },
     get workers() { return [...pools.values()].filter(p => p.worker).map(p => ({pool: p.key, inline: p.inline, members: [...p.members]})); },
-    _when: when, _sha256: sha256, _digest: bundleDigest,
+    _when: when, _sha256: sha256, _digest: bundleDigest, _replyTransfers: replyTransfers,
     _panel: (id, panel) => exts.get(id)?.panels.get(panel)?.view ?? null
   });
   return api;
