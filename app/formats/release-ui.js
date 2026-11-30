@@ -499,7 +499,7 @@ globalThis.AtriumReleaseUI = (() => {
       if (out.kind === "odb") odbCard(C => {
         if (inspEntry !== entry) return;
         C.fill(entry, row, {project: live(), retry: schedule,
-          act: action => { if (action === "labs") globalThis.AtriumPrefs?.open?.("labs"); else { d.close(); globalThis.AtriumNavHost?.act(action); } }});
+          act: action => { d.close(); globalThis.AtriumNavHost?.act(action); }});
       });
     }
     function fill(out, row, files) {

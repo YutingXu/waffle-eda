@@ -1047,10 +1047,10 @@ globalThis.AtriumPrint = (() => {
       const jobs=plan(project,settle(o)).filter(j=>j.kind==="schematic");
       if (jobs.length) {
         const documentIds=[...new Set(jobs.map(j=>j.doc.id))];
-        if (providers.loadNotebookModules && notebook)
+        if (providers.loadNotebookModules)
           await providers.loadNotebookModules(globalThis.AtriumNotebookOutput?.roots(project,documentIds) ?? []);
         checkCancel();
-        await prepareNotebook(project,documentIds,resolveAsset,{includeNotes:o.includeNotes});
+        await prepareNotebook(project,documentIds,resolveAsset);
         checkCancel();
         const windows=jobs.map(j=>({sheetId:j.doc.id,clip:j.viewport ? viewportBounds(j) : j.box || SCH()?.pageBounds(j.doc),purpose:"print"}));
         const clipsBySheet=new Map();
@@ -1068,9 +1068,9 @@ globalThis.AtriumPrint = (() => {
           for (const item of doc.items) {
             if (o.links!==false && ["port","offsheet","sheetsymbol"].includes(item.kind)) modules.add("AtriumSheetConnections");
             if (item.kind==="image" && item.asset || item.widget?.fallback?.assetRef ||
-                notebook && item.widget?.state?.tableVersion===1 && item.widget.state.cells.some(c=>c.content?.kind==="image")) modules.add("AtriumNotebookImages");
-            if (!notebook && item.kind==="imageMarkup") modules.add("AtriumSchNoteMarkup");
-            if (!notebook || !(item.widget || item.calculation || item.kind==="calculation") || !visible(item)) continue;
+                item.widget?.state?.tableVersion===1 && item.widget.state.cells.some(c=>c.content?.kind==="image")) modules.add("AtriumNotebookImages");
+            if (item.kind==="imageMarkup") modules.add("AtriumSchNoteMarkup");
+            if (!(item.widget || item.calculation || item.kind==="calculation") || !visible(item)) continue;
             if (item.widget) {
               if (!widgetItems.has(doc.id)) widgetItems.set(doc.id,[]);
               widgetItems.get(doc.id).push(item);
@@ -1088,7 +1088,7 @@ globalThis.AtriumPrint = (() => {
         }
         const recordAPI=globalThis.AtriumCalculationRecords, records=providers.frozenCalculations || recordAPI?.frozen;
         const revision=o.snapshotId ?? o.revision;
-        if (notebook && records) {
+        if (records) {
           o.calculationRecords=new Map();
           for (const job of jobs) {
             if (!calculationSheets.has(job.doc.id)) continue;
@@ -1098,7 +1098,7 @@ globalThis.AtriumPrint = (() => {
           }
         }
         const widgets=globalThis.AtriumSheetWidgets;
-        const calculations=notebook ? recordAPI?.forOutput(project,revision,o.calculationRecords) : null;
+        const calculations=recordAPI?.forOutput(project,revision,o.calculationRecords);
         const defs=new Map(project.library.map(def=>[def.id,def]));
         o.widgetViews=new Map();
         if (widgets) for (const [sheetId,items] of widgetItems) {
@@ -1112,7 +1112,7 @@ globalThis.AtriumPrint = (() => {
           o.widgetViews.set(sheetId,views);
         }
         const scene = providers.notebookScene || globalThis.AtriumMarkup?.notebookScene;
-        if (notebook && !o.notebook && scene && o.includeNotes !== false) {
+        if (!o.notebook && scene && o.includeNotes !== false) {
           o.notebook=await scene(project,{documentIds,windows,signal:o.signal,widgetViews:o.widgetViews,frozen:true});
         }
       }
@@ -1421,7 +1421,7 @@ globalThis.AtriumPrint = (() => {
         if (media) {
           pages=await prepareDocument(project,{...selected,includeProject:false,attachments:false,signal:opened.signal},providers,record);
         } else {
-          await prepareNotebook(project,selected.documents,providers.resolveAsset,{includeNotes:selected.includeNotes});
+          await prepareNotebook(project,selected.documents,providers.resolveAsset);
           if (opened.signal.aborted || !d.open) return;
           pages=record(build(project,selected));
         }

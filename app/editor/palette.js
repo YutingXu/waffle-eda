@@ -830,7 +830,9 @@ globalThis.AtriumPalette = (() => {
         const e = results[i];
         const retiredStream = e.stream && !IX.has(e.key);
         const retiredFamily = e.kind === "library" && e.family && !fresh.has(e.key) && IX.get(e.key)?.family !== e.family;
-        if (!retiredStream && !retiredFamily) continue;
+        const retiredDesign = !e.provider && !e.stream && !fresh.has(e.key) && !IX.has(e.key) &&
+          ["component","net","netclass","port","pin","document","notebook"].includes(e.kind);
+        if (!retiredStream && !retiredFamily && !retiredDesign) continue;
         results.splice(i,1); removed++;
       }
       if (!removed) continue;

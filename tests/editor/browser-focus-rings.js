@@ -72,13 +72,13 @@ module.exports = async function focusRings(browser) {
       await page.waitForFunction(() => !document.getElementById("palette").open && document.activeElement?.id === "canvas");
       await noRing(page, label);
     };
-    // / opens the insert palette at the pointer, and Escape returns focus without a stray ring.
+    // / opens the palette cleanly, and Escape returns focus without a stray ring.
     await canvas.click({position:{x:520, y:360}});
     await page.mouse.move(520, 360);
     await page.keyboard.press("/");
     await page.waitForFunction(() => document.getElementById("palette").open);
     const box = await palette.boundingBox();
-    assert.ok(box && Math.abs(box.x - 520) < box.width && Math.abs(box.y - 360) < 400, "the insert palette opens near the pointer");
+    assert.ok(box && Math.abs(box.x - 520) < box.width && Math.abs(box.y - 360) < 400, "the / palette opens within bounds");
     await closePalette("Escape from the / palette");
 
     // Clicking a tab, then a tab-switch shortcut, leaves no ring on the tab or canvas.

@@ -89,7 +89,7 @@ module.exports = async function paletteLifecycle(browser) {
     const url = route.request().url();
     return url.startsWith(origin) || /^(data|blob):/.test(url) ? route.continue() : route.abort();
   });
-  await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never"}})));
+  await page.addInitScript(() => { if (window === top) localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never"}})); });
   await page.addInitScript(observeSandbox);
   const palette = page.locator("#palette"), screen = palette.locator(".nav-palette-screen:not([hidden])");
   const manager = page.getByRole("dialog", {name: "Extensions", exact: true});

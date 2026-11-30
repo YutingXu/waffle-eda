@@ -162,7 +162,7 @@ async function run(){
       if(process.env.APRICOT_NOTEBOOK_PDF)fs.writeFileSync(process.env.APRICOT_NOTEBOOK_PDF,pdf);
       pdfProof.sha256=hash(pdf);pdfProof.bytes=pdf.length;
     }finally{await cold.close();}
-    assert.deepEqual(errors,[]);console.log(JSON.stringify({before,protectedItems:JSON.parse(initial).length,changedMembers:writes[0].map(i=>i.path),changedRows:1,firstEquation,coldPDF:pdfProof,errors}));
+    assert.deepEqual(errors,[]);console.log(JSON.stringify({before,notebookItems:JSON.parse(initial).length,changedMembers:writes[0].map(i=>i.path),changedRows:1,firstEquation,coldPDF:pdfProof,errors}));
   }finally{await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

@@ -229,7 +229,7 @@ globalThis.AtriumNotebookImageUI = (() => {
       }
       if(meta.omitted)host.info?.("Placed the supported SVG graphics. Unsupported elements were omitted.");
       return row;
-    } finally {stopDoc?.();stopProject?.();originalSignal?.removeEventListener("abort",cancel);labs?.removeEventListener("abort",cancel);for(const t of temps)await Promise.resolve(session.releaseAsset?.({assetToken:t.assetToken})).catch(()=>{});}
+    } finally {stopDoc?.();stopProject?.();originalSignal?.removeEventListener("abort",cancel);for(const t of temps)await Promise.resolve(session.releaseAsset?.({assetToken:t.assetToken})).catch(()=>{});}
   }
   async function editOnSheet(row,host=G.AtriumNavHost) {
     const doc=host.doc(),session=host.folderProject?.();current(host,doc,session);

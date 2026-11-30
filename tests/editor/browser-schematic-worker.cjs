@@ -430,7 +430,7 @@ module.exports = async function run(browser, {suite = "search,schematic,git", tr
       const file = trace && path.join(trace, name + ".trace.json.gz");
       let stop;
       try {
-        await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"butter.query":true}})));
+        await page.addInitScript(() => { if (window === top) localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"butter.query":true}})); });
         await page.addInitScript(installProbe);
         await page.goto(server.url);
         await page.waitForFunction(() => globalThis.AtriumNavHost && document.readyState === "complete");

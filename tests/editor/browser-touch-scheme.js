@@ -406,7 +406,7 @@ module.exports = async function touchScheme(browser) {
     assert.equal(cue, false, "reduced motion: the lift cue shows without a scale pulse");
     assert.equal(await page.locator(".touch-lift").count(),0,"cancelling a held touch removes the lift cue");
   } finally { await page.close(); }
-  console.log("PASS touch scheme on a dense board: pan anywhere unselected, tap select and cycle, drag the selection, hold to pick up or box-select, hold for the menu, pinch, two/three-finger undo/redo, tools, stylus, no touch hover, light/dark, Preview/Labs, reduced motion");
+  console.log("PASS touch scheme on a dense board: pan anywhere unselected, tap select and cycle, drag the selection, hold to pick up or box-select, hold for the menu, pinch, two/three-finger undo/redo, tools, stylus, no touch hover, light/dark, reduced motion");
 };
 
 if (require.main === module) {

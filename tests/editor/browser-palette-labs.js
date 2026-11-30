@@ -20,22 +20,24 @@ async function emptyStockBrowse(browser,url) {
       },progress);
       h.act("goto-object");
     });
-    const dialog=page.locator("#palette[open]"), empty=dialog.locator(".nav-palette-empty");
+    const dialog=page.locator("#palette[open]"), empty=dialog.locator(".nav-palette-empty"), box=dialog.getByRole("combobox");
     await empty.filter({hasText:/^Searching…$/}).waitFor();
     await page.waitForFunction(()=>typeof globalThis.finishPaletteIndex==="function");
     await page.evaluate(()=>finishPaletteIndex());
+    await box.fill("@missing");
     await empty.filter({hasText:/^No matching designator, net or pad\.$/}).waitFor();
+    await box.fill("@");
     await page.evaluate(()=>{
       const h=AtriumNavHost,doc=h.doc();
       const label={id:"palette-fixture",kind:"netlabel",x:10,y:10,text:"FixtureNet"};
       h.edit(()=>doc.items.push(label),"Add fixture net",[label]);
     });
-    await dialog.locator(".nav-palette-label").filter({hasText:/^FixtureNet$/}).waitFor();
+    await dialog.locator(".nav-palette-label").filter({hasText:/^FixtureNet$/}).first().waitFor();
     await page.evaluate(()=>{
       const h=AtriumNavHost,label=h.doc().items.find(item=>item.id==="palette-fixture");
       h.edit(()=>{label.text="RenamedFixtureNet";},"Rename fixture net",[label]);
     });
-    await dialog.locator(".nav-palette-label").filter({hasText:/^RenamedFixtureNet$/}).waitFor();
+    await dialog.locator(".nav-palette-label").filter({hasText:/^RenamedFixtureNet$/}).first().waitFor();
     assert.equal(await dialog.locator(".nav-palette-label").filter({hasText:/^FixtureNet$/}).count(),0);
   } finally {await page.close();}
 }
@@ -113,7 +115,7 @@ module.exports=async function paletteLabs(browser) {
     assert.equal(await scope.isVisible(),false);
     assert.equal(await box.evaluate(node=>node===document.activeElement),true);
     await box.fill(":10,20"); await selected.filter({hasText:/10.*20/}).waitFor();
-    for (const script of ["palette-actions.js","palette-personal.js","extension-notebook-host.js","extension-palette.js","calculation-intent.js"]) assert.ok(!scripts.has(script),script+" stayed unloaded for coordinate lookup");
+    for (const script of ["extension-notebook-host.js","extension-palette.js"]) assert.ok(!scripts.has(script),script+" stayed unloaded with no notebook extensions installed");
     await box.press("Escape");
     await page.waitForFunction(()=>globalThis.AtriumExtensions?.attached);
     const installing = page.evaluate(()=>{

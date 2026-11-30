@@ -146,7 +146,7 @@ globalThis.AtriumBars = (() => {
   }
   const defaultList = k => defaults(entries().filter(e => e.sep || !hiddenOn(k).has(e.id)), k, extNodes().map(n => ({id:idOf(n), when:n.dataset.when || ""})), allows);
   const effective = k => listFor(k) ?? defaultList(k);
-  // Commands come and go (macros, extensions, Experimental features): a stored bar draws what exists now.
+  // Commands come and go (macros, extensions): a stored bar draws what exists now.
   // The bars and the faces change through their preferences (an edit, a flyout choice, Restore Defaults,
   // Reset all, a settings import) and commands through the key map: a microtask after either, the bar is
   // drawn again when the stored bar or the faces differ from what it shows.

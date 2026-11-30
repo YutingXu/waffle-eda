@@ -249,7 +249,7 @@ async function pointerDrag(browser) {
     assert.ok(["pointerup", "lostpointercapture"].includes(removed.ends[0]), "it ends on the release or the lost capture: " + removed.ends[0]);
 
     // The notebook table's column grip resizes on release.
-    const table = await demo(browser, {notebook:true});
+    const table = await demo(browser);
     pages.push(table);
     await openTable(table);
     done(await stolen(table, "notebook table column grip", ".table-resize", [40, 0], {where:tableWidth, live:false}));
