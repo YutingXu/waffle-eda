@@ -933,29 +933,28 @@ globalThis.AtriumSI = (() => {
     const prefs = {...loadPrefs()};
     const U = globalThis.Atrium?.units, unit = U ? U.normal(host.project()?.units) : "mm";
     const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 1 : 3) : r4(mm) + " mm";
-    const d = el("dialog", null, "work-dialog ui-dialog si-dialog", {"aria-labelledby": "si-heading"});
+    const d = el("dialog", null, "work-dialog ui-dialog ui-split-dialog si-dialog", {"aria-labelledby": "si-heading"});
     dlg = d;
 
-    // Header: title + findings badge, tabular summary, Dock toggle, Close.
-    const title = el("h2", "Signal Integrity Analysis", null, {id: "si-heading"});
+    // Header: title + findings badge + tabular summary, Dock toggle, Close.
+    const title = el("h2", "Signal Integrity Analysis", "ui-dialog-title", {id: "si-heading"});
     const statusBadge = el("span", "Analysing…", "ui-badge");
-    const titleRow = el("div", null, "si-title-row"); titleRow.append(title, statusBadge);
-    const summary = el("p", null, "si-summary", {role: "status", "aria-live": "polite"});
-    const headText = el("div", null, "si-head-text"); headText.append(titleRow, summary);
+    const summary = el("span", null, "si-summary", {role: "status", "aria-live": "polite"});
+    const headMain = el("div", null, "ui-split-head-main"); headMain.append(title, statusBadge, summary);
 
     const dockBtn = el("button", null, "ui-icon-button", {type: "button", "aria-label": "Dock Signal Integrity to side", "aria-pressed": "false", title: "Dock to side"});
     dockBtn.append(AtriumNavCommon.icon("right"));
     dockBtn.onclick = () => {
       const docked = d.dataset.docked === "true";
-      d.dataset.docked = docked ? "false" : "true";
+      if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
       dockBtn.setAttribute("aria-pressed", docked ? "false" : "true");
       dockBtn.title = docked ? "Dock to side" : "Float dialog";
       dockBtn.setAttribute("aria-label", docked ? "Dock Signal Integrity to side" : "Float Signal Integrity dialog");
     };
-    const closeX = el("button", "×", "ui-close", {type: "button", "aria-label": "Close Signal Integrity"});
+    const closeX = el("button", "", "ui-close", {type: "button", "aria-label": "Close Signal Integrity"});
     closeX.onclick = () => d.close();
-    const headTools = el("div", null, "si-head-tools"); headTools.append(dockBtn, closeX);
-    const head = el("div", null, "si-head"); head.append(headText, headTools);
+    const headTools = el("div", null, "ui-split-head-actions"); headTools.append(dockBtn, closeX);
+    const head = el("header", null, "ui-split-head"); head.append(headMain, headTools);
 
     // Top strip: SI physics (3 aligned .ui-prop-row > .ui-field-measure) + Layer Stack targets + Overlays chips.
     const inputs = {};
@@ -1057,7 +1056,9 @@ globalThis.AtriumSI = (() => {
     workspace.append(mainPane, detailPane);
 
     // Footer: Send to Messages + Analyse selected net on left; Close + Analyse board on right.
-    const footer = el("div", null, "work-actions ui-dialog-actions si-foot");
+    const footer = el("footer", null, "ui-split-foot si-foot");
+    const footStart = el("div", null, "ui-split-foot-start");
+    const footEnd = el("div", null, "ui-split-foot-end work-actions");
     const toMessages = button("Send to Messages", () => {
       const M = globalThis.AtriumMessages;
       if (!M || !last) { host.info("Messages are not available."); return; }
@@ -1071,7 +1072,9 @@ globalThis.AtriumSI = (() => {
     closeBtn.dataset.variant = "secondary";
     const analyseBtn = button("Analyse board", () => run(), "ui-button is-primary");
     analyseBtn.dataset.variant = "primary";
-    footer.append(toMessages, analyseSelBtn, el("span", null, "si-foot-spacer"), closeBtn, analyseBtn);
+    footStart.append(toMessages, analyseSelBtn);
+    footEnd.append(closeBtn, analyseBtn);
+    footer.append(footStart, footEnd);
 
     d.append(head, topStrip, tabs, workspace, footer);
     d.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); d.close(); } });
@@ -1139,7 +1142,7 @@ globalThis.AtriumSI = (() => {
         eb.append(el("p", emptyMsg || "Nothing to report", "ui-empty-title"), el("p", "No findings in this category for the current board."));
         ew.append(eb); return ew;
       }
-      const wrap = el("div", null, "si-table-wrap"), t = el("table", null, "ui-table si-table"), th = el("thead"), hr = el("tr"), tb = el("tbody");
+      const wrap = el("div", null, "si-table-wrap"), t = el("table", null, "ui-table si-table", {"data-flush": ""}), th = el("thead"), hr = el("tr"), tb = el("tbody");
       for (const c of cols) {
         const numCol = Array.isArray(c) && c[1] === "num";
         hr.append(el("th", Array.isArray(c) ? c[0] : c, numCol ? "is-number" : null));
@@ -1222,6 +1225,7 @@ globalThis.AtriumSI = (() => {
       }
       mainPane.setAttribute("aria-labelledby", tabButtons[tab].id);
       mainPane.replaceChildren();
+      toMessages.disabled = !last;
       if (!last) {
         const ew = el("div", null, "si-empty-wrap"), eb = el("div", null, "ui-empty", {"data-centred": ""});
         eb.append(el("p", "Ready to analyse", "ui-empty-title"), el("p", "Run board analysis or select a track to inspect its net."));
@@ -1261,7 +1265,7 @@ globalThis.AtriumSI = (() => {
       if (tab === "nets") mainPane.append(el("p", "* Fallback target (no Layer Stack impedance profile assigned to this net's rule).", "si-hint"));
       paintDetail(R);
     }
-    globalThis.AtriumShell.adoptDialog(d, {title, body: [workspace], actions: footer, modeless: true, order: "provided", defaultAction: false});
+    globalThis.AtriumShell.adoptDialog(d, {title, body: [workspace], actions: footEnd, modeless: true, order: "provided", defaultAction: false});
     document.body.append(d); d.show(); paint();
     const sel = selectedNet();
     if (sel) quick(sel); else run();
