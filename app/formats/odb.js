@@ -290,13 +290,17 @@ globalThis.AtriumODB = (() => {
   }
   function cleanProfileRing(points,xy) {
     const {orient}=G.AtriumGeometry;
-    let pts=points.slice(), changed=true;
+    const dedup=[];
+    for (const p of points) if (!dedup.length || !same(xy.raw(dedup[dedup.length-1]),xy.raw(p))) dedup.push(p);
+    if (dedup.length>1 && same(xy.raw(dedup[dedup.length-1]),xy.raw(dedup[0]))) dedup.pop();
+    let pts=dedup, changed=true;
     while (changed && pts.length>=3) {
       changed=false;
       const next=[];
       for (let i=0; i<pts.length; i++) {
+        if (i===pts.length-1 && !next.length) break;
         const a=next.length?next[next.length-1]:pts[pts.length-1];
-        const b=pts[i], c=pts[(i+1)%pts.length];
+        const b=pts[i], c=i+1<pts.length?pts[i+1]:next[0];
         const qa=xy.raw(a), qb=xy.raw(b), qc=xy.raw(c);
         if (same(qa,qb) || same(qb,qc) || orient(qa,qb,qc)===0) {changed=true; continue;}
         next.push(b);
@@ -335,11 +339,12 @@ globalThis.AtriumODB = (() => {
     const cutPts=new Map();
     for (let i=1; i<profile.length; i++) cutPts.set(i,flattenPts(profile[i],info.intersecting(i,i)));
 
+    let onlyOutline=null;
     if (info.outlineSelfCross) {
-      const onlyOutline=nonSliver(P.union([outerPts]));
+      onlyOutline=nonSliver(P.union([outerPts]));
       if (!onlyOutline.length) throw Error("The ODB++ board shape is degenerate.");
       if (onlyOutline.length!==1 || onlyOutline[0].holes.length>0 ||
-          Math.abs(Math.abs(S.polyArea(onlyOutline[0].outline))-Math.abs(S.polyArea(outerPts)))>0.05)
+          Math.abs(Math.abs(S.polyArea(onlyOutline[0].outline))-Math.abs(S.polyArea(outerPts)))>1e-3)
         throw Error(selfCrossError);
     }
 
@@ -354,15 +359,12 @@ globalThis.AtriumODB = (() => {
     addCutoutCluster(edgeCutouts,initialSeeds,profile.length,info.intersecting);
 
     for (let iter=0; iter<=profile.length; iter++) {
-      const islands=nonSliver(edgeCutouts.size
-        ? P.difference([outerPts],[...edgeCutouts].map(i=>cutPts.get(i)))
-        : P.union([outerPts]));
+      const islands=edgeCutouts.size
+        ? nonSliver(P.difference([outerPts],[...edgeCutouts].map(i=>cutPts.get(i))))
+        : (onlyOutline || nonSliver(P.union([outerPts])));
       if (!islands.length) throw Error("The ODB++ board shape is degenerate.");
       if (islands.length>1) throw Error(edgeCutouts.size?islandError:selfCrossError);
       const isl=islands[0];
-      if (info.outlineSelfCross && !edgeCutouts.size &&
-          (isl.holes.length>0 || Math.abs(Math.abs(S.polyArea(isl.outline))-Math.abs(S.polyArea(outerPts)))>0.05))
-        throw Error(selfCrossError);
 
       const cleanOuter=cleanProfileRing(isl.outline,xy);
       if (cleanOuter.length<3) throw Error("The ODB++ board shape is degenerate.");

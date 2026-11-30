@@ -779,6 +779,8 @@ function profileNormalization() {
     assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
     board.outline = [[0,0],[20,0],[20,14],[0,14],[0,10],[6,10],[6,4],[10,4],[10,8],[0,8]];
     assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
+    board.outline = [[0,0],[20,0],[20,14],[0,14],[0,8.001],[9.8,8.001],[9.8,7.801],[10,7.801],[10,8.000],[0,8.000]];
+    assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
   }
 
   // 5. Cutout bisecting the board into two material islands still throws.
@@ -822,6 +824,24 @@ function profileNormalization() {
     assert.ok(built.warnings.some(w => w.includes("Intersecting cutout paths")));
     const contours = R.read(built.bytes).steps.get("pcb").profile.features[0].contours;
     assert.deepEqual(contours.map(c => c.kind), ["I", "H"]);
+  }
+
+  // 8. Wraparound duplicate vertices under imperial quantization do not drop both corner endpoints.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[100,0],[100,50],[0,50]];
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline),
+      cutouts:[poly([[-1,51],[-1,1e-5],[1e-5,1e-5],[20,20],[20,51]])],
+      sig:S.signature(board.outline)
+    });
+    for (const units of ["in", "mm"]) {
+      const built = O.build(project, board.id, {date, origin:"absolute", units});
+      const contours = R.read(built.bytes).steps.get("pcb").profile.features[0].contours;
+      assert.deepEqual(contours.map(c => c.kind), ["I"], units);
+      const area = Math.abs(S.polyArea(contours[0].points));
+      assert.ok(Math.abs(area - 4200) < 0.05, units + " area: " + area);
+    }
   }
 }
 
