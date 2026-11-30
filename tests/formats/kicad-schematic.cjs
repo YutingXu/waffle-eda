@@ -127,6 +127,17 @@ try{
   const x=extra.out.offset[0]-35,y=extra.out.offset[1]-5;
   assert.ok(children(extra.root,"wire").every(w=>children(child(w,"pts"),"xy").every(xy=>key(xy.slice(1).map(Number))!==key([x,y]))),"bare crossing stays separate");
   assert.equal(children(extra.root,"text")[0][1],'Quote " and slash \\');
+  {
+    const pwr=A.project("PowerPin"), ps=pwr.documents[0];
+    pwr.library.push({id:"reg",name:"REG",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[
+      {x:-2.54,y:0,number:"1",name:"VIN",electrical:7},
+      {x:2.54,y:0,number:"2",name:"VOUT",electrical:2}]},footprint:null});
+    ps.items.push({id:"u1",kind:"part",def:"reg",ref:"U1",value:"LDO",x:0,y:0,angle:0});
+    const res=verify(pwr,ps,dir), sym=children(child(res.root,"lib_symbols"),"symbol")[0], unit=children(sym,"symbol")[0];
+    const pins=children(unit,"pin"), vin=pins.find(n=>child(n,"number")[1]==="1"), vout=pins.find(n=>child(n,"number")[1]==="2");
+    assert.equal(vin[1],"power_in");assert.equal(vout[1],"output");
+    assert.ok(!res.out.diagnostics.some(d=>/unspecified/.test(d)));
+  }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
     global.CFB=require("../../app/vendor/cfb.min.js");require("../../app/formats/sch-import.js");require("../../app/formats/io.js");

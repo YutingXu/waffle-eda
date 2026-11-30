@@ -3,7 +3,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
   const basic={Top:1,Bottom:2,Silk:3,"Bottom silk":4,"Top mask":5,"Bottom mask":6,"Top paste":7,"Bottom paste":8,"Mechanical 13":9,"Mechanical 14":10,Outline:11,Multi:12,Mechanical:13};
   const titles={1:"TOP",2:"BOTTOM",3:"TOP_SILK",4:"BOTTOM_SILK",5:"TOP_SOLDER_MASK",6:"BOTTOM_SOLDER_MASK",7:"TOP_PASTE_MASK",8:"BOTTOM_PASTE_MASK",9:"TOP_ASSEMBLY",10:"BOTTOM_ASSEMBLY",11:"OUTLINE",12:"MULTI",13:"DOCUMENT"};
   const palette={1:"#ff0000",2:"#0000ff",3:"#ffcc00",4:"#33cc66",11:"#cc00cc"};
-  const types={0:1,1:3,2:2,7:0}, loc=i=>[i.x,i.y];
+  const types={0:1,1:3,2:2,7:4}, loc=i=>[i.x,i.y];
   const encode=rows=>rows.map(r=>JSON.stringify(r)).join("\n")+"\n";
   const uuid=key=>AtriumSourceFile.sha256(AtriumZip.utf8(key)).slice(0,32);
   const font=["FONTSTYLE","st2",null,null,null,7,null,null,null,null,0,0];
@@ -87,7 +87,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
       return ["PAD",id(),0,String(net || ""),l,String(p.number ?? ""),...bp(point),c.round(-angle),drill?["ROUND",p.slotLength>p.drill?mil(p.slotLength):drill,drill]:null,shape,[],0,0,-(p.slotAngle || 0),p.plated===false?0:1,0,mask,mask,paste,paste,0,null,null,null,null,[]];
     }
     function drawing(rows,sh,point,layer,angle=0) {
-      if(!layer)return false;
+      if(!layer || sh.keepout || sh.layer==="Keepout")return false;
       if(sh.kind==="text" || sh.kind==="label"){
         rows.push(["STRING",id(),0,layer,...bp(point(loc(sh))),String(sh.text || ""),"default",mil(sh.size || 1),mil(sh.width || .13),0,0,3,c.round(-angle-(sh.angle || 0)),0,0,0,0]);return true;
       }
@@ -131,7 +131,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
       const symbolDef=matched?p.sym:def, footprintDef=matched?p.fp:def;
       const sid=symbolDef?.symbol?symbol(symbolDef):null, fp=footprint(footprintDef,matched?p.pcb.layer==="Bottom":side==="Bottom",matched?p.pcb.mirror===true:mirror);
       const key=matched?p.key:uuid("instance/"+i.id);
-      return {sid,fp,key,did:device(symbolDef,sid,fp),part:(symbolDef.name || symbolDef.id)+"."+(i.unit || 1)};
+      return {sid,fp,key,did:device(symbolDef,sid,fp),part:(symbolDef.name || symbolDef.id)+"."+(i.unit || i.part || 1)};
     }
     function schematic(d) {
       const rows=[...header("SCH","1.1",{originX:0,originY:0,version:"2"}),lineStyle,font];
@@ -195,7 +195,11 @@ globalThis.AtriumEasyEDAProWriter = (() => {
       const layer=name=>{const l=layerNumber(name);if(l)usedLayers.add(l);return l;};
       const pcbAttr=(parent,key,val,l=3,x=null,y=null,show=false)=>["ATTR",id(),0,parent,l,x,y,key,String(val??""),0,+show,"default",45,6,0,0,3,0,0,0,0,0];
       for(const i of d.items){
-        c.check();owner=i;let ok=true,why;const net=String(i.net || "");if(net)nets.add(net);
+        c.check();owner=i;let ok=true,why;
+        if(i.kind==="keepout" || i.keepout===true || i.layer==="Keepout"){
+          add(i.kind,"dropped","EasyEDA Pro export has no board keepout or cutout primitive.");continue;
+        }
+        const net=String(i.net || "");if(net)nets.add(net);
         const raw=c.source(d)?.record(i);
         if(raw){const r=JSON.parse(raw);if(!r[2] && (r[0]!=="VIA" || !r[4]) && ["LINE","ARC","PAD","VIA","POLY","FILL","POUR"].includes(r[0])){out.push(r);if(i.layer)layer(i.layer);add(i.kind,"kept","Verified unchanged original Pro record retained.");continue;}}
         const l=layer(i.layer || "Top");
@@ -213,7 +217,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
           const ps=i.points.map(bp);
           out.push(["POUR",id(),0,net,l,.2,String(i.name || ""),i.pourIndex || 0,[[...ps[0],"L",...ps.slice(1).flat()]],["SOLID",0],0,0]);
           why="Pour outline, layer and net retained; fill must be regenerated under the target rules.";
-        }else if(["track","graphic","label","text","circle"].includes(i.kind)) {ok=drawing(out,i,p=>p,l);if(i.arc)why="Curved artwork emitted from its editable point projection.";}
+        }else if(["track","graphic","label","text","circle"].includes(i.kind)) {ok=drawing(out,i,p=>p,l);if(ok && i.arc)why="Curved artwork emitted from its editable point projection.";}
         else ok=false;
         add(i.kind,ok?(why?"approximated":"kept"):"dropped",why || (ok?undefined:"No corresponding Pro board primitive or physical layer."));
       }

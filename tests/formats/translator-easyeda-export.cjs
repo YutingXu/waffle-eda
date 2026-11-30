@@ -107,6 +107,72 @@ const native=copy(standard.model);assert.equal(save({model:native},{edition:"pro
 const one=save(pro,{scope:"document",documentId:ps.id}),selfContained=proGraph(one.files[0].bytes);assert.equal(selfContained.boardFiles.length,0);assert.equal(selfContained.sheetFiles.length,1);
 assert.ok(Object.keys(selfContained.manifest.symbols).length>0);
 console.log("PASS edited Pro project and selected sheet, package owners, linked devices and footprint-pad-net references, mil/inch axes, named wires/buses, Unicode, mirrored symbol pins and bottom footprints");
+{
+  const p=Atrium.project("EasyEDAOracles"), sDoc=sheet(p), bDoc=board(p);
+  p.library.push({
+    id:"dual",name:"DUAL_OP",prefix:"U",value:"LM358",
+    symbol:{parts:2,shapes:[],pins:[
+      {x:-2.54,y:0,number:"1",name:"OUTA",part:1,electrical:2},
+      {x:2.54,y:0,number:"3",name:"INA+",part:1,electrical:0},
+      {x:-2.54,y:0,number:"7",name:"OUTB",part:2,electrical:2},
+      {x:2.54,y:0,number:"5",name:"INB+",part:2,electrical:0},
+      {x:0,y:-2.54,number:"8",name:"VCC",part:0,electrical:7}
+    ]},
+    footprint:{name:"KO_PKG",pads:[{x:0,y:0,number:"1",w:1,h:1,shape:"rect",layer:"Top",drill:0}],
+      shapes:[{kind:"path",points:[[1,1],[3,1],[3,3],[1,3]],layer:"Top",keepout:true,fill:true,closed:true}]}
+  });
+  sDoc.items.push(
+    {id:"g1",kind:"part",def:"dual",ref:"U1",value:"LM358",part:1,x:0,y:0,angle:0},
+    {id:"g2",kind:"part",def:"dual",ref:"U1",value:"LM358",part:2,x:20,y:0,angle:0}
+  );
+  bDoc.items.push(
+    {id:"u1-pcb",kind:"part",def:"dual",ref:"U1",value:"LM358",x:0,y:0,angle:0,layer:"Top",pinNets:{}},
+    {id:"ko-layer",kind:"graphic",layer:"Keepout",closed:true,width:.1,points:[[0,0],[5,0],[5,5],[0,5]]},
+    {id:"ko-top",kind:"graphic",layer:"Top",keepout:true,fill:true,closed:true,width:0,points:[[10,0],[15,0],[15,5],[10,5]]},
+    {id:"ko-open",kind:"graphic",layer:"Keepout",closed:false,width:.1,points:[[20,0],[25,0]]}
+  );
+  const std=save({model:p},{edition:"standard"}), stdSch=JSON.parse(std.files.find(f=>f.name.endsWith("Schematic.json") || JSON.parse(f.text).head.docType==="1").text);
+  const stdPcb=JSON.parse(std.files.find(f=>JSON.parse(f.text).head.docType==="3").text);
+  const stdLibs=stdSch.shape.filter(s=>s.startsWith("LIB~"));
+  assert.equal(stdLibs.length,2);
+  assert.ok(stdLibs.some(s=>s.includes("T~P~") && s.includes("~U1.1~")) && stdLibs.some(s=>s.includes("T~P~") && s.includes("~U1.2~")));
+  assert.ok(stdLibs.some(s=>s.includes("P~show~2~7~")),"Gate 2 pin 7 exported when item.part===2 without item.unit");
+  assert.ok(stdLibs.every(s=>s.includes("P~show~4~8~")),"Power pin electrical 7 exports as EasyEDA type 4");
+  assert.ok(!std.report.some(r=>r.kind==="Symbol pin" && r.status!=="kept"));
+  const stdCutouts=stdPcb.shape.filter(s=>s.startsWith("SOLIDREGION~") && s.includes("~cutout~"));
+  assert.equal(stdCutouts.length,2,"closed Keepout and Top keepout export as cutout SOLIDREGIONs");
+  assert.ok(!stdPcb.shape.some(s=>s.includes("~solid~")),"keepouts never export as solid copper fills");
+  assert.ok(!stdPcb.shape.some(s=>s.startsWith("TRACK~")),"non-closed keepout is not emitted as copper track");
+  assert.equal(std.report.find(r=>r.ref.object==="ko-layer").status,"approximated");
+  assert.equal(std.report.find(r=>r.ref.object==="ko-top").status,"approximated");
+  assert.equal(std.report.find(r=>r.ref.object==="ko-open").status,"dropped");
+  assert.ok(stdPcb.shape.find(s=>s.startsWith("LIB~")).includes("~cutout~") && !stdPcb.shape.find(s=>s.startsWith("LIB~")).includes("~solid~"));
+  assert.equal(std.report.find(r=>r.kind==="Footprint artwork").status,"approximated");
+  const stdRe=open(std.files).model, stdReSch=sheet(stdRe), stdRePcb=board(stdRe);
+  assert.equal(stdReSch.items.filter(i=>i.kind==="part").length,2);
+  assert.ok(stdReSch.items.some(i=>i.kind==="part" && i.unit===2));
+  assert.ok(Atrium.pins(stdReSch.items.find(i=>i.unit===2),stdRe.library.find(d=>d.id===stdReSch.items.find(x=>x.unit===2).def),"schematic").some(q=>q.number==="7"));
+  assert.ok(stdReSch.items.every(i=>Atrium.pins(i,stdRe.library.find(d=>d.id===i.def),"schematic").find(q=>q.number==="8").electrical===7));
+  assert.equal(stdRePcb.items.filter(i=>i.kind==="graphic" && i.layer==="Keepout").length,2,"board keepouts round-trip as Keepout outlines");
+  assert.equal(stdRe.library.find(d=>d.id===stdRePcb.items.find(i=>i.kind==="part").def).footprint.shapes.filter(s=>s.layer==="Keepout").length,1,"footprint keepout round-trips as Keepout shape");
+
+  const proOut=save({model:p},{edition:"pro"}), pg=proGraph(proOut.files[0].bytes);
+  const symName=[...pg.files.keys()].find(n=>n.startsWith("SYMBOL/"));
+  const symRows=pg.rows(symName), pin8=symRows.find((r,idx)=>r[0]==="PIN" && symRows[idx+1]?.[4]==="8");
+  assert.equal(pin8[3],4,"Pro PIN electrical type 7 exports as 4");
+  assert.equal(pg.sheetFiles[0].filter(r=>r[0]==="COMPONENT").length,2);
+  assert.ok(pg.sheetFiles[0].some(r=>r[0]==="COMPONENT" && String(r[2]).endsWith(".2")),"Pro gate 2 uses .2 when item.part===2");
+  assert.ok(!pg.boardFiles[0].some(r=>["FILL","LINE","POLY"].includes(r[0])),"Pro board never emits FILL/LINE/POLY for keepouts");
+  const fooName=[...pg.files.keys()].find(n=>n.startsWith("FOOTPRINT/"));
+  assert.ok(!pg.rows(fooName).some(r=>["FILL","LINE","POLY"].includes(r[0])),"Pro footprint never emits FILL/LINE/POLY for keepouts");
+  for(const koId of ["ko-layer","ko-top","ko-open"])assert.equal(proOut.report.find(r=>r.ref.object===koId).status,"dropped");
+  assert.equal(proOut.report.find(r=>r.kind==="Footprint artwork").status,"dropped");
+  const proRe=open(proOut.files).model, proReSch=sheet(proRe);
+  assert.equal(proReSch.items.filter(i=>i.kind==="part").length,2);
+  assert.ok(proReSch.items.some(i=>i.kind==="part" && i.unit===2));
+  assert.ok(Atrium.pins(proReSch.items.find(i=>i.unit===2),proRe.library.find(d=>d.id===proReSch.items.find(x=>x.unit===2).def),"schematic").some(q=>q.number==="7"));
+  console.log("PASS EasyEDA power pins (type 4), item.part multi-unit gates, and keepout cutouts/drops in Standard & Pro");
+}
 
 async function usedRulesInFirstSave() {
   for(const n of ["i18n","i18n-core","import-export","design-query-record","format-2-codec","format-2-units","format-2-values","format-2-model","import-sidecars"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));

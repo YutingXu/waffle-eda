@@ -17,7 +17,7 @@ globalThis.AtriumKiCadSchematic = (() => {
     rounded(size) + " " + rounded(size) + "))" + (align ? " (justify " + align + ")" : "") + (hide ? " hide" : "") + ")";
   const property = (name, value, location, angle, size, hide, align = "") =>
     "(property " + q(name) + " " + q(value || "") + " " + pos(location, angle) + " " + effects(size, align, hide) + ")";
-  const electrical = ["input", "bidirectional", "output", "open_collector", "passive", "tri_state", "open_emitter", "unspecified"];
+  const electrical = ["input", "bidirectional", "output", "open_collector", "passive", "tri_state", "open_emitter", "power_in"];
   const same = (a,b) => point(a) === point(b);
 
   function makeLibrary(def, entry, local, pinPoints, report) {

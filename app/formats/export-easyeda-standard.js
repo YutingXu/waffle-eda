@@ -3,7 +3,7 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
   const layers={"Top":1,"Bottom":2,"Silk":3,"Bottom silk":4,"Top paste":5,"Bottom paste":6,"Top mask":7,"Bottom mask":8,"Outline":10,"Multi":11,"Mechanical":12,"Mechanical 13":13,"Mechanical 14":14};
   const layerNames={1:"TopLayer",2:"BottomLayer",3:"TopSilkLayer",4:"BottomSilkLayer",5:"TopPasteMaskLayer",6:"BottomPasteMaskLayer",7:"TopSolderMaskLayer",8:"BottomSolderMaskLayer",10:"BoardOutLine",11:"Multi-Layer",12:"Document",13:"Mechanical 13",14:"Mechanical 14"};
   const colors={1:"#FF0000",2:"#0000FF",3:"#FFCC00",4:"#66CC33",10:"#CC00CC"};
-  const U=.254, electric={0:1,1:3,2:2,7:0};
+  const U=.254, electric={0:1,1:3,2:2,7:4};
   const loc=o=>[o.x,o.y];
   function documentFile(c,d) {
     const pcb=d.kind==="pcb", source=c.source(d), old=source?.data;
@@ -31,7 +31,7 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
     const poly=(ps,closed,fill,width)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),0,fill?"#FFFFFF":"none",id(),0);
     function symbol(item,def) {
       const geo=Atrium.gate(def?.symbol,item); if(!geo)return null;
-      const abs=p=>Atrium.world(p,item), unit=geo!==def.symbol && (item.unit || 1);
+      const abs=p=>Atrium.world(p,item), unit=geo!==def.symbol && (item.unit || item.part || 1);
       const refs=item.ref+(unit?"."+unit:""), prefix=(def.prefix || "U")+"?"+(unit?"."+unit:"");
       const params=["package",def.footprint?.name || def.footprintName || "","pre",prefix,"spiceSymbolName",def.name,"value",item.value ?? def.value ?? ""];
       for(const [k,v] of Object.entries({...def.parameters,...item.parameters}))if(typeof v==="string" || typeof v==="number")params.push(k,v);
@@ -90,6 +90,13 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
       return row("PAD",shape,...pt(at),n(p.w),n(p.h),l,clean(net),clean(p.number),n(r/2),pts,c.round(sourceAngle),id(),half?n(p.slotLength):0,slot,p.plated===false?"N":"Y",0,Number.isFinite(p.pasteExpansion)?n(p.pasteExpansion):"",Number.isFinite(p.maskExpansion)?n(p.maskExpansion):"");
     }
     function boardGraphic(i,abs,inside) {
+      if(i.keepout || i.layer==="Keepout"){
+        if(!((i.closed || i.fill) && i.points?.length>=3))return null;
+        let ps=i.points.map(abs);
+        if(Atrium.same(ps[0],ps.at(-1)))ps=ps.slice(0,-1);
+        if(ps.length<3)return null;
+        return row("SOLIDREGION",layer(i.layer) || 1,"",path(ps)+" Z","cutout",id(),"",0);
+      }
       const l=layer(i.layer || (i.style==="package"?"Mechanical 13":"Silk"));if(!l)return null;
       if(i.kind==="circle")return row("CIRCLE",...pt(abs(loc(i))),n(i.r),n(i.width || .15),l,id(),0);
       if(i.kind==="label" || i.kind==="text")return boardText("L",abs(loc(i)),i.text,(i.angle||0)+(inside?.angle||0),l,i.size);
@@ -111,7 +118,11 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
         if(l){sub.push(pad(p,local(loc(p)),(p.angle || 0)+angle,l,i.pinNets?.[p.number] || p.net));add("Footprint pad","kept");}
         else add("Footprint pad","dropped","Unmapped pad layer.");
       }
-      for(const sh of fp.shapes || []) {const val=boardGraphic(sh,local,frame);if(val)sub.push(val);add("Footprint artwork",val?"kept":"dropped",val?undefined:"Unsupported artwork or layer.");}
+      for(const sh of fp.shapes || []) {
+        const val=boardGraphic(sh,local,frame), approx=val && (sh.keepout || sh.layer==="Keepout");
+        if(val)sub.push(val);
+        add("Footprint artwork",!val?"dropped":approx?"approximated":"kept",!val?"Unsupported artwork or layer.":approx?"Keepout exported as an EasyEDA cutout region.":undefined);
+      }
       return sub.join("#@$");
     }
     function boardItem(i,def) {
@@ -119,7 +130,7 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
       if(i.kind==="via")return row("VIA",...pt(loc(i)),n(i.diameter),clean(i.net),n(i.drill/2),id(),0);
       if(i.kind==="pad"){const l=layer(i.layer || (i.drill?"Multi":"Top"));return l?pad(i,loc(i),i.angle || 0,l,i.net):null;}
       if(i.kind==="polygon") {const l=layer(i.layer);return l && i.points?.length>=3 ? row("COPPERAREA",1,l,clean(i.net),path(i.points)+" Z",n(i.clearance || 0),"solid",id(),i.connectStyle==="direct"?"direct":"spoke",i.removeDeadCopper===false?"yes":"none","",0,"",0,1,1,0,"yes"):null;}
-      if(i.kind==="keepout" && i.points?.length>=3) return row("SOLIDREGION",layer(i.layer || "Multi") || 11,"",path(i.points)+" Z","cutout",id(),"",0);
+      if(i.kind==="keepout")return boardGraphic({...i,closed:true,keepout:true},p=>p,null);
       if(["track","graphic","circle","label","text"].includes(i.kind))return boardGraphic(i,p=>p,null);
       return null;
     }
@@ -133,7 +144,7 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
         const value=pcb?boardItem(item,c.defs.get(item.def)):sheetItem(item,c.defs.get(item.def));
         if(!value){add(item.kind,"dropped","No corresponding editable Standard primitive for this geometry or layer.");continue;}
         out.push(value);
-        const approx=["polygon","keepout","port"].includes(item.kind) || item.arc;
+        const approx=["polygon","keepout","port"].includes(item.kind) || item.keepout || item.layer==="Keepout" || item.arc;
         add(item.kind,approx?"approximated":"kept",approx?"Boundary or connection retained with the available Standard representation.":undefined);
         if(!pcb && item.kind==="wire" && item.net && item.points?.length) {
           const at=item.points[0];

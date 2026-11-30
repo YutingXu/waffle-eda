@@ -277,4 +277,71 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.deepEqual([want.J1.pads.find(p=>p.n === "3").shape,have.J1.pads.find(p=>p.n === "3").shape],["oval","round"]);
   assert.equal(out.rows.filter(r=>r.kind === "Footprint pad" && r.status === "approximated").length,1,"only the offset pad is reported");
 }
+{
+  const p = A.project("EagleOracles"), [sDoc,bDoc] = p.documents;
+  p.library.push({
+    id:"dual",name:"DUAL",prefix:"U",value:"OP2",
+    symbol:{parts:2,shapes:[{kind:"path",points:[[-2.54,-2.54],[2.54,-2.54],[2.54,2.54],[-2.54,2.54]],closed:true,part:0}],pins:[
+      {x:-5.08,y:0,number:"1",name:"IN1",part:1,electrical:0},
+      {x:5.08,y:0,number:"2",name:"OUT1",part:1,electrical:2},
+      {x:-5.08,y:0,number:"3",name:"IN2",part:2,electrical:0},
+      {x:5.08,y:0,number:"4",name:"OUT2",part:2,electrical:2},
+      {x:0,y:-5.08,number:"5",name:"VCC",part:0,electrical:7},
+      {x:0,y:5.08,number:"6",name:"GND",electrical:7}
+    ]},
+    footprint:{name:"SOIC6",pads:[
+      {number:"1",x:-2,y:-1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"2",x:-2,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"3",x:-2,y:1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"4",x:2,y:1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"5",x:2,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0},
+      {number:"6",x:2,y:-1,w:.6,h:.6,shape:"rect",layer:"Top",drill:0}
+    ],shapes:[{kind:"text",x:1,y:2,text:"PIN1",size:1,angle:30,layer:"Silk",style:"silk"}]}
+  });
+  sDoc.items.push(
+    {id:"vcc",kind:"power",text:"VCC",style:"bar",x:0,y:0},
+    {id:"gnd",kind:"power",text:"GND",style:"gnd",x:10,y:0},
+    {id:"u1-a",kind:"part",def:"dual",ref:"U1",value:"OP2",unit:1,x:20,y:0,angle:0},
+    {id:"u1-b",kind:"part",def:"dual",ref:"U1",value:"OP2",unit:2,x:40,y:0,angle:0}
+  );
+  bDoc.items.push(
+    {id:"u1-top-mir",kind:"part",def:"dual",ref:"U1",value:"OP2",x:10,y:10,angle:90,layer:"Top",mirror:true,pinNets:{}},
+    {id:"u2-bot-fb",kind:"part",def:"dual",ref:"U2",value:"OP2",x:30,y:10,angle:90,layer:"Bottom",refAt:[1,2],valueAt:[-1,-2],pinNets:{}}
+  );
+  const exp = write(p,undefined,{scope:"project"});
+  const schXml = AtriumEagleImport.parseXML(exp.files.find(f=>f.name.endsWith(".sch")).text);
+  const brdXml = AtriumEagleImport.parseXML(exp.files.find(f=>f.name.endsWith(".brd")).text);
+  const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  const symByName = name => allOf(schXml,"symbol").find(s=>s.attrs.name===name);
+  const vccSyms = allOf(schXml,"symbol").filter(s=>s.attrs.name.startsWith("VCC-supply"));
+  const gndSyms = allOf(schXml,"symbol").filter(s=>s.attrs.name.startsWith("GND-supply"));
+  assert.equal(vccSyms.length,1);assert.equal(gndSyms.length,1);
+  assert.ok(allOf(vccSyms[0],"wire").every(w=>+w.attrs.y1>=0 && +w.attrs.y2>=0) && allOf(vccSyms[0],"wire").some(w=>+w.attrs.y2===2.54));
+  assert.ok(allOf(gndSyms[0],"wire").every(w=>+w.attrs.y1<=0 && +w.attrs.y2<=0) && allOf(gndSyms[0],"wire").some(w=>+w.attrs.y2===-3.81));
+  const dualSet = allOf(schXml,"deviceset").find(d=>d.attrs.name==="DUAL");
+  const connects = allOf(dualSet,"connect");
+  const pads = connects.map(c=>c.attrs.pad);
+  assert.equal(connects.length,6);assert.equal(new Set(pads).size,pads.length,"zero duplicate pad connects in multi-gate device");
+  assert.deepEqual(connects.filter(c=>c.attrs.pad==="5"||c.attrs.pad==="6").map(c=>c.attrs.gate),["G$1","G$1"]);
+  const u1Elem = allOf(brdXml,"element").find(e=>e.attrs.name==="U1");
+  const u1Pkg = allOf(brdXml,"package").find(k=>k.attrs.name===u1Elem.attrs.package);
+  const silkText = allOf(u1Pkg,"text").find(t=>t.attrs.layer==="21");
+  assert.ok(silkText && !/M/.test(silkText.attrs.rot),"Top mirrored footprint silkscreen text has no MR flag");
+  assert.equal(silkText.attrs.rot,"R330");
+  const u2Elem = allOf(brdXml,"element").find(e=>e.attrs.name==="U2");
+  const u2Attrs = allOf(u2Elem,"attribute");
+  assert.equal(u2Attrs.find(a=>a.attrs.name==="NAME").attrs.layer,"26");
+  assert.equal(u2Attrs.find(a=>a.attrs.name==="NAME").attrs.rot,"MR90");
+  assert.equal(u2Attrs.find(a=>a.attrs.name==="VALUE").attrs.layer,"28");
+  assert.equal(u2Attrs.find(a=>a.attrs.name==="VALUE").attrs.rot,"MR90");
+  const rt = importPair(exp.files.map(f=>file(f.name,f.text))).model, [rtSch,rtBrd] = rt.documents;
+  assert.equal(rtSch.items.filter(i=>i.kind==="power").length,2);
+  assert.equal(rtSch.items.filter(i=>i.kind==="part").length,2);
+  const rtU1 = rtBrd.items.find(i=>i.ref==="U1"), rtU1Def = rt.library.find(d=>d.id===rtU1.def);
+  const rtSilk = rtU1Def.footprint.shapes.find(s=>s.kind==="text");
+  assert.equal(rtSilk.mirrored,false);assert.equal(rtSilk.angle,30);
+  const rtU2 = rtBrd.items.find(i=>i.ref==="U2");
+  assert.ok(rtU2.boardLabels.every(l=>l.mirrored===true && l.angle===0));
+  assert.ok(symByName);
+}
 console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks, lands, keep-outs and exact loss rows");

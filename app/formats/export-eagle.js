@@ -88,7 +88,7 @@ globalThis.AtriumEagleExport = (() => {
     return el("text",{...pt(map([item.x,item.y])),size:n(size),layer,...(styled ? textStyle(item,size) : {}),
       rot:styled ? textRotation(item,angle,mirrored) : rotation(angle)},[String(item.text ?? "")]);
   }
-  // flip: the map mirrors X (a bottom package written unmirrored), so a text's mirror flag turns over too.
+  // flip: the element is mirrored onto the bottom side in EAGLE, so a text's mirror flag turns over too.
   // board: a PCB text, which has a stroke and an anchor; schematic text keeps its plain record.
   const mirroredText = item => typeof item.mirrored === "boolean" ? item.mirrored : /^Bottom/.test(item.layer || "");
   function art(item,layer,map = xy,angleFactor = -1,flip = false,board = false) {
@@ -208,9 +208,9 @@ globalThis.AtriumEagleExport = (() => {
     for (const [index,shape] of (footprint.shapes || []).entries()) {
       const restrict = restrictLayers(shape);
       const layer = layerNumber(shape.layer) || (shape.style === "package" ? (bottom ? 52 : 51) : (bottom ? 22 : 21));
-      const flip = bottom !== mirror;
-      const out = restrict ? restrict.layers.flatMap(l=>art({...shape,fill:shape.fill || shape.closed},bottom ? swaps[l] || l : l,transform,angleFactor,flip,true)) :
-        shape.layer && !layerNumber(shape.layer) ? [] : art(shape,bottom ? swaps[layer] || layer : layer,transform,angleFactor,flip,true);
+      const flip = bottom, textAngleFactor = bottom ? 1 : -1;
+      const out = restrict ? restrict.layers.flatMap(l=>art({...shape,fill:shape.fill || shape.closed},bottom ? swaps[l] || l : l,transform,textAngleFactor,flip,true)) :
+        shape.layer && !layerNumber(shape.layer) ? [] : art(shape,bottom ? swaps[layer] || layer : layer,transform,textAngleFactor,flip,true);
       children.push(...out);
       const reason = !out.length ? "The footprint graphic or its layer has no EAGLE counterpart." : restrict && !restrict.exact ? RESTRICT :
         out.length > 1 && !restrict ? "The footprint graphic was split into EAGLE wire segments." : undefined;
@@ -294,8 +294,8 @@ globalThis.AtriumEagleExport = (() => {
       // A part drawn by its own labels shows no field it has no label for: not the package's placeholder either.
       if (labels.length) return [el("attribute",{name,...pt(A.world([0,0],item)),size:"1.27",layer,rot:rotation(0),display:"off"})];
       if (!where && show !== false) return [];
-      const at = A.world(where || [0,0],item);
-      return [el("attribute",{name,...pt(at),size:1.27,layer,rot:rotation(-(item.angle || 0)),display:show === false ? "off" : "value"})];
+      const at = A.world(where || [0,0],item), bottom = item.layer === "Bottom";
+      return [el("attribute",{name,...pt(at),size:1.27,layer,rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom),display:show === false ? "off" : "value"})];
     });
   }
   function outline(doc,sink) {
@@ -583,8 +583,8 @@ globalThis.AtriumEagleExport = (() => {
       const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map();
       for (let unit=1;unit<=Math.max(1,def.symbol.parts || 1);unit++) {
         const gate = "G$"+unit, symbol = reserveSymbol(def.name+"-"+unit,"Symbol");
-        const ofView = row => (!row.part || row.part === unit) && (row.alt == null || !!row.alt === alternate);
-        const geo = {pins:(def.symbol.pins || []).filter(ofView),shapes:(def.symbol.shapes || []).filter(ofView)};
+        const ofView = (row, shared = true) => ((!row.part && shared) || row.part === unit) && (row.alt == null || !!row.alt === alternate);
+        const geo = {pins:(def.symbol.pins || []).filter(row=>ofView(row,unit === 1)),shapes:(def.symbol.shapes || []).filter(row=>ofView(row,true))};
         const {nodes,byNumber,connects:links} = pinSymbols(geo,pkg,gate,doc,def.id,sink,def);
         connects.push(...links);
         const shapes = geo.shapes.flatMap((shape,index)=>{
@@ -623,8 +623,8 @@ globalThis.AtriumEagleExport = (() => {
       let spec = supplies.get(key);
       if (!spec) {
         const name = reserveSet(net+"-supply","Supply"), symbol = reserveSymbol(net+"-supply","Supply");
-        const lines = inferred === "bar" ? [[[0,0],[0,2.54]],[[-1.27,2.54],[1.27,2.54]]] :
-          [[[0,0],[0,-2.54]],[[-1.27,-2.54],[1.27,-2.54]],[[-.8,-3.175],[.8,-3.175]],[[-.35,-3.81],[.35,-3.81]]];
+        const lines = inferred === "bar" ? [[[0,0],[0,-2.54]],[[-1.27,-2.54],[1.27,-2.54]]] :
+          [[[0,0],[0,2.54]],[[-1.27,2.54],[1.27,2.54]],[[-.8,3.175],[.8,3.175]],[[-.35,3.81],[.35,3.81]]];
         const pin = token(net,"SUPPLY");
         symbols.push(el("symbol",{name:symbol},[...lines.map(([a,b])=>wire(a,b,.1524,94)),
           el("pin",{name:pin,x:0,y:0,direction:"sup",length:"point",visible:"off"})]));
