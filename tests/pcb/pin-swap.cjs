@@ -2,7 +2,9 @@
 // Pin and gate swapping: library equivalence, board swaps (with connected copper),
 // back-annotation through the reverse ECO, and the net/pin optimiser.
 const assert = require("node:assert/strict");
-for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+const {appFile} = require("../support/app-source-paths.cjs");
+globalThis.CFB = require(appFile("vendor/cfb.min.js"));
+for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "altium-export"]) require(appFile(m + ".js"));
 const A = Atrium, E = AtriumECO, W = AtriumSchAuthor, PS = AtriumPinSwap;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -199,6 +201,23 @@ test("a dead-end stub follows a pad swapped onto an unconnected pin", () => {
   assert.equal(part.pinNets["1"] || "", "");
   const stub = board.items.find(i => i.id === "stub");
   assert.equal(stub?.net, "", "the dead-end copper stays in place and follows the disconnected pad");
+});
+
+test("Altium SWAPIDPIN=0 imports without swapGroup and produces no swappable peers", () => {
+  const sch = [
+    "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
+    "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial",
+    "|RECORD=1|LIBREFERENCE=TPS564247|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100",
+    "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=100|NAME=VIN|DESIGNATOR=1|SWAPIDPIN=0",
+    "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=7|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=80|NAME=GND|DESIGNATOR=2|SWAPIDPIN=0"
+  ].join("\r\n");
+  const {documents, library} = AtriumSCH.read("Buck.SchDoc", null, sch);
+  assert.ok(library[0].symbol.pins.every(pin => pin.swapGroup === undefined));
+  assert.deepEqual(PS.peers(library[0], "1"), []);
+  assert.equal(PS.info(library[0]).swappable, false);
+  const p = A.project("ZeroExport"); p.documents = documents; p.library = library;
+  const out = AtriumAltiumExport.exportSchematic(p, documents[0]);
+  assert.ok(out.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l)).every(l => !l.includes("SWAPIDPIN=")));
 });
 
 for (const c of cases) {

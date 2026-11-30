@@ -113,7 +113,12 @@ globalThis.AtriumQueryFields=(()=>{
       const initial=at(subject,key) ?? at(item,key);
       if(initial!=null && (typeof initial!=="object" || field.type==="reference" || initial.kind==="quantity"))return initial;
     }
-    if(field.id==="component.designator")return item.ref ?? subject.component;
+    if(field.id==="component.designator" || field.id==="designator")return subject.component ?? item.ref ?? subject.part?.ref;
+    if(field.id==="sheet.name")return subject.doc?.name ?? (typeof subject.sheet==="string" ? subject.sheet : undefined);
+    if(field.id==="layer.name")return subject.layer ?? item.layer;
+    if(field.id==="width")return subject.width ?? item.width ?? subject.w ?? item.w;
+    if(field.id==="height")return subject.height ?? item.height ?? subject.h ?? item.h;
+    if(field.id==="diameter")return subject.diameter ?? item.diameter ?? ((subject.kind==="pad" || item.kind==="pad") ? Math.max(subject.w ?? item.w ?? 0, subject.h ?? item.h ?? 0) || undefined : undefined);
     if(field.id==="net.name" || field.id==="sheet.name" || field.id==="layer.name" || field.id==="signal.name") {
       const parent=subject[field.id.split(".")[0]];if(typeof parent==="string")return parent;
     }
@@ -128,7 +133,7 @@ globalThis.AtriumQueryFields=(()=>{
       for(const k of field.keys || [field.id]) {const p=parameter(source,k);if(p?.value!=null)return p.value;}
     }
   }
-  function fieldValue(subject,key,declaration) {
+  function fieldValue(subject,key,declaration,options) {
     let field=declaration || describe(subject.project,{...subject,field:key});
     if(field.type==="unavailable" || field.type==="invalid")return {ok:false,field,diagnostic:field.diagnostic};
     if(field.type==="polymorphic" || field.type==="undeclared") {
@@ -136,6 +141,10 @@ globalThis.AtriumQueryFields=(()=>{
     }
     const raw=read(subject,field);
     if(raw==null)return {ok:false,field,missing:true};
+    if(options?.rawText) {
+      const text=typeof raw==="object" ? (raw.text ?? raw.raw ?? (raw.value!=null ? String(raw.value) : undefined)) : String(raw);
+      return text==null ? {ok:false,field,missing:true} : {ok:true,value:text,field};
+    }
     if(["text","boolean","reference"].includes(field.type))return {ok:true,value:raw,field};
     if(raw.kind==="quantity")return {ok:true,quantity:raw,field};
     // Raw component markings (including 4k7) are data, never executable expressions.
@@ -144,7 +153,10 @@ globalThis.AtriumQueryFields=(()=>{
       return {ok:true,field,quantity,value:quantity.value};
     }
     const quantity=core().parseBoundValue(raw,{unit:field.unit || "",...(field.unit?{fieldUnit:field.unit}:{})});
-    if(!quantity.ok)return {ok:false,field,diagnostic:quantity.diagnostic};
+    if(!quantity.ok) {
+      if(!field.unit && typeof raw==="string" && ["polymorphic","undeclared"].includes(field.type))return {ok:true,value:raw,field};
+      return {ok:false,field,diagnostic:quantity.diagnostic};
+    }
     if(!field.unit && !quantity.inputUnit && !quantity.tag && quantity.dimensions.every(n=>n===0))return {ok:false,field,missing:true};
     if(field.unit)try{core().as(quantity,field.unit);}catch(e){return {ok:false,field,diagnostic:e.diagnostic};}
     return {ok:true,field,quantity,value:quantity.value};

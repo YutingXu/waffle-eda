@@ -228,6 +228,7 @@ class Smoke(unittest.TestCase):
             ("union", {"document_id": P, "designators": ["R1", "C1"], "op": "create"}, "plan", True),
             ("duplicate", {"document_id": P, "designators": ["R1"], "dx": 5}, "plan", True),
             ("add_items", {"document_id": P, "items": [{"kind": "via", "x": 20, "y": 15, "diameter": 0.6, "drill": 0.3, "net": "GND", "layer": "Multi"}]}, "plan", True),
+            ("edit_components", {"document_id": P, "changes": [{"designator": "R1", "value": "12k", "dnp": True}]}, "plan", True),
             ("sync_sheet_entries", {"document_id": S, "id": "smoke-sheet"}, "plan", True),
             ("query", {"document_id": P, "expression": "IsComponent Or InNet('GND')"}, None, True),
             ("set_grid", {"document_id": P, "grid": 0.5}, "plan", True),

@@ -440,12 +440,12 @@ globalThis.AtriumPCBDraw = (() => {
   }
   function graphicFeatures(shape, layers, frame) {
     const C = AtriumGeometryCurves, out = [], width = shape.width || 0;
-    const points = edges => C.flatten(frame ? edges.map(edge => C.placeEdge(edge, frame)) : edges, .002);
+    const points = (edges, closed = false) => C.project(frame ? edges.map(edge => C.placeEdge(edge, frame)) : edges, .002, {closed});
     const emit = (ink, kind) => {
       if (ink.kind === "stroke") {
-        out.push({pts: points(ink.centerline), r: ink.width / 2, layers});
+        out.push({pts: points(ink.centerline, kind === "outline" || kind === "ring" || !!shape.closed), r: ink.width / 2, layers});
       } else for (const {outer, holes} of ink.islands) {
-        out.push({pts: points(outer).slice(0, -1), holes: holes.map(loop => points(loop).slice(0, -1)),
+        out.push({pts: points(outer, true).slice(0, -1), holes: holes.map(loop => points(loop, true).slice(0, -1)),
           r: kind === "disk" ? 0 : width / 2, filled: true, layers});
       }
     };
@@ -808,7 +808,19 @@ globalThis.AtriumPCBDraw = (() => {
   const copperLayers = () => { try { return H.copperLayers() || ["Top", "Bottom"]; } catch { return ["Top", "Bottom"]; } };
   const activeCopper = () => { const l = H.activeLayer?.(); return isCopper(l) ? l : copperLayers()[0] || "Top"; };
   const OTHER_LAYERS = ["Silk", "Bottom silk", "Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Drill drawing", "Drill guide", KEEPOUT];
-  const lineLayer = () => prefs.line.layer || activeCopper();
+  function otherLayers() {
+    let extra = [];
+    try { extra = globalThis.AtriumPCBLayerBar?.otherLayers?.(H) || []; } catch {}
+    return [...new Set([...OTHER_LAYERS, ...extra.filter(l => l && l !== "Multi")])];
+  }
+  const allDrawLayers = () => [...copperLayers(), ...otherLayers()];
+  const dimLayers = extra => [...new Set([...(extra ? [extra] : []), "Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", ...otherLayers().filter(l => /^Mechanical/.test(l)), "Silk", "Bottom silk", "Drill drawing"])];
+  const activeDrawLayer = () => { const l = H?.activeLayer?.(); return l && l !== "Multi" ? l : activeCopper(); };
+  // A Layer preference outlives the board it was chosen on (switching boards keeps it when the current layer
+  // is unchanged), so it counts only while this board has that layer.
+  const onBoard = l => l && allDrawLayers().includes(l) ? l : null;
+  const lineLayer = () => onBoard(prefs.line.layer) || activeDrawLayer();
+  const regionLayer = () => onBoard(prefs.copper.layer) || activeDrawLayer();
   const isPcb = () => H?.doc?.()?.kind === "pcb";
 
   function ensureBoard() {
@@ -874,16 +886,31 @@ globalThis.AtriumPCBDraw = (() => {
   function commit(items, msg) {
     const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
     if (!list.length) return;
-    try { H.edit(() => { H.doc().items.push(...list); }); H.info(msg || (session?.def.title.replace(/^Place /, "") + " placed. " + prompt(session))); }
+    try {
+      H.edit(() => { H.doc().items.push(...list); });
+      const hidden = H.hiddenLayers?.();
+      if (hidden) {
+        let unhid = false;
+        for (const it of list) if (it.layer && hidden.has(it.layer)) { hidden.delete(it.layer); unhid = true; }
+        if (unhid) {
+          try { globalThis.dispatchEvent?.(new Event("atrium-pcb-appearance")); } catch { H.redraw?.(); }
+        }
+      }
+      H.info(msg || (session?.def.title.replace(/^Place /, "") + " placed. " + prompt(session)));
+    }
     catch (e) { H.info(e.message); }
   }
   // Copper fills and regions take the Net preference, else the net of the copper under the first click.
-  const copperOpts = s => ({layer: prefs.copper.layer && copperLayers().includes(prefs.copper.layer) ? prefs.copper.layer : activeCopper(), net: prefs.copper.net || s?.net || ""});
+  const copperOpts = s => {
+    const l = regionLayer();
+    return {layer: l, net: isCopper(l) ? (prefs.copper.net || s?.net || "") : ""};
+  };
   function netUnder(e) {
     const it = e && H.hit?.(H.canvas(), e.clientX, e.clientY)?.item;
     if (!it || isKeepout(it) || it.holeOnly) return "";
     if (it.kind !== "part" && it.kind !== "pad") return it.net || "";
-    const q = worldOf(e), layer = activeCopper(), defs = H.defs();
+    const q = worldOf(e), layer = regionLayer(), defs = H.defs();
+    if (!isCopper(layer)) return "";
     const parent = it.kind === "part" ? it : null;
     const pads = parent ? defs.get(it.def)?.footprint?.pads || [] : [it];
     for (const p of pads) for (const f of padFeatures(p, parent, H.doc(), defs)) {
@@ -921,7 +948,8 @@ globalThis.AtriumPCBDraw = (() => {
   }
   function regionMessage(s) {
     const o = copperOpts(s);
-    return (s.def.id === "pcb-fill" ? "Fill" : "Region") + " placed on " + layerName(o.layer) + (o.net ? " · net " + o.net : " · no net: it joins every net it touches") + ". " + prompt(s);
+    return (s.id === "pcb-fill" ? "Fill" : "Region") + " placed on " + layerName(o.layer) +
+      (isCopper(o.layer) ? (o.net ? " · net " + o.net : " · no net: it joins every net it touches") : "") + ". " + prompt(s);
   }
   function finishLine(s) {
     const pts = s.pts.slice(); s.pts = [];
@@ -958,7 +986,7 @@ globalThis.AtriumPCBDraw = (() => {
       return;
     }
     if (k === "rect") {
-      if (!s.pts.length && s.def.group === "copper") s.net = netUnder(e);
+      if (!s.pts.length && s.def.group === "copper" && isCopper(regionLayer())) s.net = netUnder(e);
       s.pts.push(q);
       if (s.pts.length === 2) {
         const [a, b] = s.pts; s.pts = [];
@@ -974,7 +1002,7 @@ globalThis.AtriumPCBDraw = (() => {
       // Clicking the first vertex, or clicking the last one again (the second click of a double-click), closes.
       if (n >= 3 && (nearScreen(raw, s.pts[0], 7) || dist(q, s.pts[n - 1]) < EPS)) { closePoly(s); return; }
       if (n && dist(q, s.pts[n - 1]) < EPS) return;
-      if (!n && s.def.group === "copper") s.net = netUnder(e);
+      if (!n && s.def.group === "copper" && isCopper(regionLayer())) s.net = netUnder(e);
       for (const v of n ? legs(s, q) : [P(q)]) if (!s.pts.length || dist(v, s.pts.at(-1)) > EPS) s.pts.push(v);
       s.kept = false; H.info(prompt(s)); H.redraw(); return;
     }
@@ -1453,17 +1481,18 @@ globalThis.AtriumPCBDraw = (() => {
         {label: "Rotation (°)", value: s.angle, set: v => { s.angle = mod(v, 360); pp.angle = s.angle; }, type: "number",unit:"deg"});
       if(pp.shape === "roundrect")out.push(cornerField(pp,r=>pp.roundrectRadiusRatio=r));
     } else if (g === "copper") {
-      out.push({label: "Layer", value: copperOpts().layer, set: v => prefs.copper.layer = v, type: "select", values: layerChoices(copperLayers())},
-        {label: "Net", value: prefs.copper.net, set: v => prefs.copper.net = v, type: "net"});
+      const rl = regionLayer();
+      out.push({label: "Layer", value: rl, set: v => { prefs.copper.layer = v; H.inspect?.(); }, type: "select", values: layerChoices(allDrawLayers())});
+      if (isCopper(rl)) out.push({label: "Net", value: prefs.copper.net, set: v => prefs.copper.net = v, type: "net"});
     } else if (g === "keepout") {
       out.push({label: "Keep-out layer", value: prefs.keepout.layer, set: v => prefs.keepout.layer = v, type: "select", values: [[KEEPOUT, "All layers (Keep-Out Layer)"], ...layerChoices(copperLayers())]});
       if (s.def.shape === "track" || s.def.shape === "arc") out.push({label: "Width", value: prefs.keepout.width, set: v => prefs.keepout.width = v, type: "length"});
     } else if (g === "line") {
-      out.push({label: "Layer", value: lineLayer(), set: v => prefs.line.layer = v, type: "select", values: layerChoices([...copperLayers(), ...OTHER_LAYERS])},
+      out.push({label: "Layer", value: lineLayer(), set: v => prefs.line.layer = v, type: "select", values: layerChoices(allDrawLayers())},
         {label: "Width", value: prefs.line.width, set: v => prefs.line.width = v, type: "length", min: 0});
     } else if (g === "dimension") {
       const dp = prefs.dimension;
-      out.push({label: "Layer", value: dp.layer, set: v => dp.layer = v, type: "select", values: layerChoices(["Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", "Silk", "Bottom silk", "Drill drawing"])},
+      out.push({label: "Layer", value: dp.layer, set: v => dp.layer = v, type: "select", values: layerChoices(dimLayers())},
         {label: "Line width", value: dp.width, set: v => dp.width = v, type: "length", min: .001}, {label: "Text height", value: dp.textHeight, set: v => dp.textHeight = v, type: "length", min: .05},
         {label: "Units", value: dp.units, set: v => dp.units = v, type: "select", values: [["auto", "Board units"], ["mm", "mm"], ["mil", "mil"], ["in", "in"]]},
         {label: "Decimals", value: dp.precision ?? "", set: v => dp.precision = v === "" ? null : Math.max(0, Math.min(6, Math.round(+v))), type: "text"},
@@ -1548,7 +1577,7 @@ globalThis.AtriumPCBDraw = (() => {
     if (item.dimension) {
       const dim = item.dimension, g = dimensionGeometry(item, {units: displayUnits()});
       AtriumNavCommon.appendPropertyRow(sec, "Dimension", dim.type[0].toUpperCase() + dim.type.slice(1)); AtriumNavCommon.appendPropertyRow(sec, "Value", g.label);
-      add({label: "Layer", value: item.layer, set: v => edit(() => item.layer = v), type: "select", values: layerChoices(["Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", "Silk", "Bottom silk", "Drill drawing"])});
+      add({label: "Layer", value: item.layer, set: v => edit(() => item.layer = v), type: "select", values: layerChoices(dimLayers(item.layer))});
       add({label: "Text height", value: dim.textHeight || 1, set: v => edit(() => dim.textHeight = v), type: "length", min: .05});
       add({label: "Line width", value: item.width || .1, set: v => edit(() => item.width = v), type: "length", min: .001});
       if (dim.type === "linear" || dim.type === "aligned") add({label: "Offset", value: dim.offset || 0, set: v => edit(() => { dim.offset = v; }), type: "length", min: -1e6});
@@ -1562,7 +1591,7 @@ globalThis.AtriumPCBDraw = (() => {
     if (isKeepout(item)) {
       add({label: "Keep-out layer", value: item.layer, set: v => edit(() => { item.layer = v; if (v === KEEPOUT) delete item.keepout; else item.keepout = true; }), type: "select", values: [[KEEPOUT, "All layers"], ...layerChoices(copperLayers())]});
     } else {
-      add({label: "Layer", value: item.layer, set: v => edit(() => { item.layer = v; if (!isCopper(v)) delete item.net; }), type: "select", values: layerChoices([...new Set([item.layer, ...copperLayers(), ...OTHER_LAYERS.filter(l => l !== KEEPOUT)])])});
+      add({label: "Layer", value: item.layer, set: v => edit(() => { item.layer = v; if (!isCopper(v)) delete item.net; }), type: "select", values: layerChoices([...new Set([item.layer, ...allDrawLayers().filter(l => l !== KEEPOUT)])])});
       if (isCopper(item.layer)) add({label: "Net", value: item.net || "", set: v => edit(() => { if (v) item.net = v; else delete item.net; }), type: "net"});
     }
     if (!item.fill) add({label: "Width", value: item.width || 0, set: v => edit(() => item.width = v), type: "length"});
@@ -1594,6 +1623,7 @@ globalThis.AtriumPCBDraw = (() => {
       try { const d = H.doc(); if (d.kind === "pcb" && syncDimensions(d)) { H.view()?.invalidate?.(d); } } catch {}
     });
     host.on("selection", () => { hover = null; });
+    host.on("layer", () => { prefs.line.layer = null; prefs.copper.layer = null; });
     host.on("document", () => { session = null; vdrag = null; result = null; hover = null; });
     if (typeof window !== "undefined") {
       window.addEventListener("pointerdown", onPointerDown, true);

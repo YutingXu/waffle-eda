@@ -44,7 +44,7 @@ globalThis.AtriumDesignQueryParser = (() => {
           const t = tokens[i];
           if (t.kind === "end") return i;
           if(afterRelation && !depth && i>at && (word(i)==="near" || word(i)==="on" && word(i+1)==="layer" ||
-              word(i)==="in" && Object.hasOwn(families,word(i+1))))return i;
+              word(i)==="in" && (Object.hasOwn(families,word(i+1)) || word(i+1)==="differential" && word(i+2)==="pair")))return i;
           if (!depth && (t.value === ")" || ["and","or"].includes(word(i)) || stopAtCompare && comparison(i))) return i;
           if (t.value === "(") { if (++depth > 40) expected("Query nesting exceeds 40 levels.",t); }
           else if (t.value === ")") depth--;
@@ -101,7 +101,11 @@ globalThis.AtriumDesignQueryParser = (() => {
           if (peek().value !== ")") expected("Close the grouped condition.");
           at++; return arg;
         }
-        if (relationAhead()) return relation();
+        if (relationAhead()) {
+          const items = [relation()];
+          while (relationAhead()) items.push(relation());
+          return items.length === 1 ? items[0] : {type:"and",args:items,span:[items[0].span[0],items.at(-1).span[1]]};
+        }
         const start = at;
         at = scalarEnd(true);
         const left = operand(start, at);

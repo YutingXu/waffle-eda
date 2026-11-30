@@ -47,6 +47,8 @@ def verify(package, stage=None):
                                                         "python3-gi-cairo", "heif-gdk-pixbuf", "libheif-plugin-libde265", "webp-pixbuf-loader"))
         # The editor's CSS needs WebKitGTK 2.42+ (color-mix(), :has()); 4.1 is preferred.
         assert "gir1.2-webkit2-4.1 (>= 2.42) | gir1.2-webkit2-4.0 (>= 2.42)" in fields["Depends"], fields["Depends"]
+        # Pad captions try DejaVu Sans Mono first on WebKitGTK; the editor still runs without it.
+        assert "fonts-dejavu-core" in fields["Recommends"] and "dejavu" not in fields["Depends"], fields["Recommends"]
         checksums = dict(line.split("  ", 1)[::-1] for line in tar.extractfile("./md5sums").read().decode().splitlines())
     with (tempfile.TemporaryDirectory() if held is None else nullcontext(held)) as directory:
         root = Path(directory).resolve()

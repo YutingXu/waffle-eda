@@ -41,7 +41,8 @@ globalThis.AtriumRouteFeel = (() => {
 
   // ---------------------------------------------------------------- preferences and motion
   const PREF_DEFAULTS = {"routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
-    "routing.cornerStyle": "last", "routing.neckDown": true, "routing.jitterTolerance": 100};
+    "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
+    "routing.neckDown": true, "routing.jitterTolerance": 100};
   function pref(key) {
     const P = globalThis.AtriumPrefs;
     try { if (P?.get) { const v = P.get(key); if (v !== undefined) return v; } } catch {}
@@ -49,9 +50,15 @@ globalThis.AtriumRouteFeel = (() => {
     try { const v = globalThis.AtriumPref?.legacyValue?.(key); if (v !== undefined) return v; } catch {}
     return PREF_DEFAULTS[key];
   }
-  function routeOptions(lastCorner) {
+  function routeOptions(lastCorner, lastMode) {
     const corner = pref("routing.cornerStyle"), percent = pref("routing.jitterTolerance");
-    return {corner: Object.hasOwn(CORNER_NAMES, corner) ? corner : lastCorner, neckDown: pref("routing.neckDown") !== false,
+    const mode = pref("routing.conflictMode"), gloss = pref("routing.glossEffort");
+    return {corner: Object.hasOwn(CORNER_NAMES, corner) ? corner : lastCorner,
+      ...(globalThis.AtriumRouter?.modes?.includes(mode) ? {mode} : lastMode ? {mode: lastMode} : {}),
+      neckDown: pref("routing.neckDown") !== false,
+      glossEffort: gloss === "strong" || gloss === "off" ? gloss : "weak",
+      pushVias: pref("routing.pushVias") !== false,
+      interactive: true,
       sideSlack: Number.isFinite(percent) ? Math.min(300, Math.max(0, percent)) / 100 : 1};
   }
   let reduceQuery;
@@ -420,6 +427,25 @@ globalThis.AtriumRouteFeel = (() => {
     if (sp.pads !== false) for (const pad of padList || pads(p, r)) if (!hidden?.has?.(pad.layer)) add(pad.at, "pad", pad.id, pad.net, pad.layer, pad.label + " · centre");
     return out;
   }
+  // Nearest point on a visible same-net, same-layer track segment (for clean T-junctions).
+  function trackSegmentSnap(p, r, ok, heldKey) {
+    const h = host(), d = h.doc(), defs = h.defs(), view = h.view(), hidden = h.hiddenLayers?.();
+    const visible = i => (!h.selectable || h.selectable(i)) && (!hidden || !i.layer || i.layer === "Multi" || !hidden.has(i.layer));
+    const items = view.query ? view.query(d, defs, [p[0] - r * 1.6, p[1] - r * 1.6, p[0] + r * 1.6, p[1] + r * 1.6]) : d.items;
+    let best = null;
+    for (const i of items) {
+      if (i.kind !== "track" || !i.points || i.points.length < 2 || !visible(i)) continue;
+      if (!ok({net: i.net ?? "", layer: i.layer})) continue;
+      const key = "track-seg:" + i.id, lim = key === heldKey ? r * 1.6 : r;
+      for (let k = 1; k < i.points.length; k++) {
+        const a = i.points[k - 1], b = i.points[k], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const t = l2 > 1e-18 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+        const q = [a[0] + dx * t, a[1] + dy * t], dist = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (dist <= lim && (!best || dist < best.dist)) best = {point: q, kind: "track", label: "Track", key, dist};
+      }
+    }
+    return best;
+  }
   function snapGrid(p, g, scale) {
     const A = globalThis.Atrium, sn = (v) => A?.snap ? A.snap(v, g) : Math.round(v / g) * g;
     const q = [sn(p[0]), sn(p[1])], cur = S.snap.grid;
@@ -456,7 +482,8 @@ globalThis.AtriumRouteFeel = (() => {
       const keyOf = c => (c.kind === "pad" ? "pad:" : c.kind + ":") + c.id + ":" + c.point;
       let best = cands.find(c => keyOf(c) === S.snap.key) || null;
       if (!best) for (const c of cands) if (c.dist <= R && (!best || c.dist < best.dist)) best = c;
-      if (best) { S.snap.grid = null; S.snap.ray = null; return setSnap(best.point, best.kind, best.label, keyOf(best)); }
+      if (!best && ok && sp.tracks !== false) best = trackSegmentSnap(p, R, ok, S.snap.key);
+      if (best) { S.snap.grid = null; S.snap.ray = null; return setSnap(best.point, best.kind, best.label, best.key || keyOf(best)); }
       // 3. Straight out of the last anchor (not for any-angle routing): onto the nearest 45° ray,
       //    rounded per axis, so a ray from an on-grid anchor ends on the grid. Near a grid crossing
       //    the crossing wins unless the ray passes through it.
@@ -500,8 +527,10 @@ globalThis.AtriumRouteFeel = (() => {
       if (i.kind !== "part") continue;
       for (const pin of A.pins(i, c.defs.get(i.def), "pcb")) {
         if (pin.hidden || !globalThis.AtriumCanvas.canContact(pin, i, c.opts)) continue;
-        const r = Math.max(+pin.w || 0, +pin.h || 0, +pin.size || 0, +pin.diameter || 0) / 2 || .4, d = Math.hypot(pin.at[0] - q[0], pin.at[1] - q[1]);
-        if (d <= r && (!best || d < best.d)) best = {d, net: i.pinNets?.[pin.number] ?? pin.net ?? "", point: pin.at};
+        const w = +pin.w || +pin.size || +pin.diameter || .8, h = +pin.h || +pin.size || +pin.diameter || .8;
+        const a = -((pin.angle || 0) + (i.angle || 0)) * Math.PI / 180, dx = q[0] - pin.at[0], dy = q[1] - pin.at[1];
+        const u = dx * Math.cos(a) - dy * Math.sin(a), v = dx * Math.sin(a) + dy * Math.cos(a), d = Math.hypot(dx, dy);
+        if (Math.abs(u) <= w / 2 && Math.abs(v) <= h / 2 && (!best || d < best.d)) best = {d, net: i.pinNets?.[pin.number] ?? pin.net ?? "", point: pin.at};
       }
     }
     if (best) return {net: best.net, point: best.point};

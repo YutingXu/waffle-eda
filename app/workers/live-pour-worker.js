@@ -6,7 +6,6 @@
   let project, board, defs, positions, area, pending, lastRow, previousCopper, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
-  const pause = () => new Promise(resolve => setTimeout(resolve, 0));
   function load() {
     if (ready || G.AtriumDRCWorker) return;
     importScripts("../translator-worker-modules.js");
@@ -98,10 +97,11 @@
           r = g.next(solved);
         } else r = g.next();
       } while (!r.done && performance.now()-t < 8);
-      await pause();
+      // Yield for cancellations without a nested timer's delay.
+      if (!r.done) await P._internal.yieldTurn();
       if (cancelled.has(id)) {area.sessions.clear();return;}
     }
-    await pause();
+    await P._internal.yieldTurn();
     if (cancelled.has(id)) {area.sessions.clear();return;}
     const {drawing, ...result} = r.value;
     if (drawing) {

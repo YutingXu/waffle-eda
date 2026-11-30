@@ -66,8 +66,32 @@
     if (s.dc != null && !Number.isFinite(s.dc)) fail(where + ": bad DC value.");
     return s;
   }
+  function line1CardWarning(text) {
+    const rawFirst = (String(text).replace(/\r\n?/g, "\n").split("\n")[0] || "").trim();
+    if (!rawFirst || rawFirst[0] === "*") return null;
+    let looksCard = /^\.(?:op|dc|ac|tran|model|subckt|ends|param|ic|options?|probe|print|plot|save|include|lib|end)\b/i.test(rawFirst);
+    if (!looksCard) {
+      const stripped = rawFirst.replace(/;.*$/, "").replace(/\s\$.*$/, "").trim();
+      const tk = tokens(stripped);
+      const prosePrep = /^(?:is|are|was|with|and|or|for|to|of)$/i;
+      const proseTail = /^(?:and|or|the|test|circuit|clamp|stage|filter)$/i;
+      looksCard = tk.length >= 4 && (
+        (/^B\w*$/i.test(tk[0]) && /^[VIQ]=/i.test(tk[3])) ||
+        (/^[VI](?:\d[A-Za-z0-9_]*|[A-Za-z0-9_]{0,3})$/i.test(tk[0]) && (isNum(tk[3]) || /^(dc|ac|pulse|sin|exp|pwl)$/i.test(tk[3]))) ||
+        (/^[RCL]\d+[A-Za-z0-9_]*$/i.test(tk[0]) && isNum(tk[3])) ||
+        (/^D\d+[A-Za-z0-9_]*$/i.test(tk[0]) && !prosePrep.test(tk[1]) && !prosePrep.test(tk[2]) && (isNum(tk[3]) || !proseTail.test(tk[3]))) ||
+        (tk.length >= 5 && /^[QM]\d+[A-Za-z0-9_]*$/i.test(tk[0]) && !prosePrep.test(tk[1]) && !prosePrep.test(tk[2]) && !proseTail.test(tk[3])) ||
+        (tk.length >= 5 && /^[EG]\d+[A-Za-z0-9_]*$/i.test(tk[0]) && isNum(tk[4])) ||
+        (tk.length >= 5 && /^[FH]\d+[A-Za-z0-9_]*$/i.test(tk[0]) && /^[VI]\w*$/i.test(tk[3]) && isNum(tk[4]))
+      );
+    }
+    if (!looksCard) return null;
+    return "line 1 was read as the SPICE title card (\"" + rawFirst.slice(0, 80) + "\") and ignored as a circuit element; prepend a title line (e.g. \"* Circuit\") if this was meant to be a netlist card.";
+  }
   function parse(text) {
     const all = cards(text), deck = {title: all[0]?.title || "", elements: [], models: {}, subckts: {}, analyses: [], ic: {}, options: {}, params: {}, probes: [], warnings: []};
+    const line1Warn = line1CardWarning(text);
+    if (line1Warn) deck.warnings.push(line1Warn);
     let target = deck.elements, sub = null;
     for (const c of all.slice(1)) {
       const t = c.text, where = "line " + c.line;

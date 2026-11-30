@@ -243,8 +243,8 @@ globalThis.AtriumLazy = (() => {
     AtriumDesignQueryParser: {scripts:["checks/design-query-parser.js"]},
     AtriumQueryPresentation: {scripts:["checks/query-presentation.js"]},
     AtriumDesignQuery: {scripts:["checks/design-query-parser.js","checks/design-query-geometry.js","checks/design-query-context.js","checks/design-query-index.js","checks/design-query.js"],
-      deps:["AtriumDesignQueryRecord","AtriumQueryFields"]},
-    AtriumQueryService: {scripts:["checks/query-service.js"],deps:["AtriumDesignQuery","AtriumFormat2Closure","AtriumMultichannel"]},
+      deps:["AtriumDesignQueryRecord","AtriumQueryFields","AtriumQueryPresentation"]},
+    AtriumQueryService: {scripts:["checks/query-service.js"],deps:["AtriumDesignQuery","AtriumFormat2Closure","AtriumMultichannel","AtriumQueryPresentation"]},
     AtriumQueryFieldUI: {scripts:["checks/query-field-ui.js"],css:["checks/query-field-ui.css"],deps:["AtriumQueryFields"]},
     AtriumQueryExchange: {scripts:["checks/query-exchange.js"], deps:["AtriumDesignQueryRecord"]},
     AtriumQuery: {scripts: ["checks/query.js"], css: ["checks/query.css"], deps: ["AtriumGeometry", "AtriumDesignQuery", "AtriumQueryExchange"]},
@@ -1136,7 +1136,7 @@ globalThis.AtriumLazy = (() => {
   // clipboard keys, Select All and shortcuts run through the keymap).
   const pressable="button,summary,a[href]";
   function topModal() {
-    try {return [...doc().querySelectorAll("dialog:modal")].at(-1) || null;} catch {return null;}
+    try {return /** @type {HTMLDialogElement | null} */ ([...doc().querySelectorAll("dialog:modal")].at(-1) || null);} catch {return null;}
   }
   function tabOrder(scope) {
     const radios=new Map(),order=[];
@@ -1162,7 +1162,7 @@ globalThis.AtriumLazy = (() => {
     } else if(key.key==="Escape"){
       const dialog=topModal();
       if(dialog){if(dialog.requestClose)dialog.requestClose();else if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();}
-      else {try {[...d.querySelectorAll(":popover-open")].at(-1)?.hidePopover();} catch {/* no popovers here */}}
+      else {try {/** @type {HTMLElement | undefined} */ ([...d.querySelectorAll(":popover-open")].at(-1))?.hidePopover();} catch {/* no popovers here */}}
     } else if((key.key==="Enter" || key.key===" ") && focused.matches?.(key.key===" " ? "button,summary" : pressable) && !focused.disabled) {
       focused.click();
     }
@@ -1209,7 +1209,7 @@ globalThis.AtriumLazy = (() => {
     const before=openModals();
     if(leaves){
       globalThis.AtriumNumericFields?.pressed?.(active,e);
-      active.blur(); // as Tab: change commits the value
+      /** @type {HTMLElement} */ (active).blur(); // as Tab: change commits the value
     }
     if(numericBusy()){
       if(typing(e))return;

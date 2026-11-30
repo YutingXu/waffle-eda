@@ -373,9 +373,9 @@ globalThis.AtriumERC = (() => {
   function* steps(project, options = {}) {
     options = {...options, entries:new Map()};
     const cfg = options.settings || settings(project), now = options.time || new Date();
-    const defs = options.defs || new Map(project.library.map(d => [d.id, d]));
-    const sheets = project.documents.filter(d => d.kind === "schematic");
-    const boards = project.documents.filter(d => d.kind === "pcb");
+    const defs = options.defs || new Map((project.library || []).map(d => [d.id, d]));
+    const sheets = (project.documents || []).filter(d => d.kind === "schematic");
+    const boards = (project.documents || []).filter(d => d.kind === "pcb");
     const messages = [];
     const reuse = list => { for (const m of list) messages.push(m.time === now ? m : {...m, time:now}); };
     // Scoped ERC rules of the project rule book (project-rules.js): the first matching rule of a check sets
