@@ -504,10 +504,22 @@ globalThis.AtriumReviewComments = (() => {
     const s = line(v, MAX_AUTHOR);
     try { if (globalThis.AtriumPref?.set) AtriumPref.set(PREF_AUTHOR, s); else localStorage.setItem("atrium." + PREF_AUTHOR, s); } catch {}
   }
-  // Comment text into a node: plain text runs and mention spans, textContent only.
-  function textNode(text, cls) {
+  // Comment text into a node: plain text runs and mention spans/buttons, textContent only.
+  function textNode(text, cls, doc) {
     const p = el("p", null, cls);
-    for (const s of segments(text)) p.append(s.mention ? el("span", s.text, "rc-mention") : document.createTextNode(s.text));
+    const M = globalThis.AtriumMentions;
+    for (const s of segments(text)) {
+      if (!s.mention) { p.append(document.createTextNode(s.text)); continue; }
+      const target = M?.resolveTarget?.(host?.project?.(), doc || host?.doc?.(), s.mention);
+      if (target) {
+        const b = el("button", s.text, "ui-mention rc-mention");
+        b.type = "button";
+        b.onclick = () => M.jump(host, target);
+        p.append(b);
+      } else {
+        p.append(el("span", s.text, "rc-mention"));
+      }
+    }
     return p;
   }
   function when(iso) {
@@ -598,7 +610,8 @@ globalThis.AtriumReviewComments = (() => {
     if (t.status === "resolved") badge("Resolved", "success");
     top.onclick = () => focus(t.id, true);
     const meta = el("div", null, "rc-meta"); meta.append(el("strong", t.author), el("span", when(t.created)));
-    c.append(top, meta, textNode(t.text, "rc-text"));
+    const tDoc = host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc?.();
+    c.append(top, meta, textNode(t.text, "rc-text", tDoc));
     if (t.id !== selected) {
       if (t.replies.length) c.append(el("p", t.replies.length + (t.replies.length === 1 ? " reply" : " replies"), "rc-replies-count"));
       return c;
@@ -606,7 +619,7 @@ globalThis.AtriumReviewComments = (() => {
     for (const r of t.replies) {
       const rr = el("div", null, "rc-reply"), m = el("div", null, "rc-meta");
       m.append(el("strong", r.author), el("span", when(r.created)));
-      rr.append(m, textNode(r.text, "rc-text"));
+      rr.append(m, textNode(r.text, "rc-text", tDoc));
       c.append(rr);
     }
     if (t.status === "resolved" && t.resolved) c.append(el("p", "Resolved by " + t.resolved.by + " · " + when(t.resolved.at), "rc-note"));
@@ -617,7 +630,8 @@ globalThis.AtriumReviewComments = (() => {
       const text = box.value; if (!clean(text).trim()) { box.focus(); return; }
       host.edit(() => reply(host.project(), t.id, {text, author: author()})); host.info("Reply added"); paint();
     }, "is-primary");
-    box.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } };
+    globalThis.AtriumMentions?.attachInput?.(box, {host, project: () => host.project(), doc: () => host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc()});
+    box.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } };
     const status = btn(t.status === "resolved" ? "Reopen" : "Resolve", () => {
       host.edit(() => setStatus(host.project(), t.id, t.status === "resolved" ? "open" : "resolved", {author: author()}));
       host.info(t.status === "resolved" ? "Comment reopened" : "Comment resolved"); paint(); host.invalidate?.();
@@ -722,7 +736,8 @@ globalThis.AtriumReviewComments = (() => {
     d.append(title, form, status, foot);
     const adoptDialog = globalThis.AtriumShell?.adoptDialog;
     adoptDialog?.(d, {title, body: form, actions: foot, initialFocus: text});
-    for (const f of [text]) f.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.click(); } };
+    globalThis.AtriumMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => doc});
+    for (const f of [text]) f.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.click(); } };
     d.onclose = () => { d.remove(); host.canvas?.()?.focus?.(); };
     document.body.append(d); d.showModal();
     if (!adoptDialog) text.focus();

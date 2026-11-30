@@ -709,6 +709,11 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-error-span) {text-decoration:underline wavy var(--error);text-decoration-skip-ink:none;text-underline-offset:var(--s-2)}
 :is(.ui-code) {font:var(--fs-11)/var(--lh) var(--mono);padding-inline:var(--s-2);border-radius:var(--r-sm);background:var(--button-face,var(--soft))}
 
+/* ---- Mentions (@part, @net, @person): interactive jump buttons and inert person spans ----------- */
+:is(.ui-mention) {color:var(--accent-text);font-weight:var(--fw-medium)}
+button:is(.ui-mention) {appearance:none;display:inline;border:0;border-radius:var(--r-sm);background:var(--tint-accent);color:var(--accent-text);font:inherit;line-height:inherit;padding-inline:var(--s-2);transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear}
+button:is(.ui-mention):hover {background:var(--selection);color:var(--selection-ink)}
+
 /* ---- Transcript: AI requests and answers, tool evidence and citations --------------------------- */
 :is(.ui-transcript) {display:grid;gap:var(--s-12);align-content:start;min-inline-size:0}
 :is(.ui-turn) {display:grid;gap:var(--s-4);min-inline-size:0;font-size:var(--fs-12);line-height:var(--lh-loose)}

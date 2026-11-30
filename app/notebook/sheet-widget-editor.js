@@ -32,11 +32,13 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
     done.classList.add("is-primary");actions.append(done);head.append(el("h2",W.types[found.widget.type] || found.text),actions);
     dlg.setAttribute("aria-label",head.firstChild.textContent);status.setAttribute("role","status");dlg.append(head,body,status);document.body.append(dlg);
     const get=()=>!signal?.aborted && h.project()===project && find(h,doc.id,itemId);
-    let detached=false, frame=0, authored=false;
+    let detached=false, frame=0, authored=false, selfWriting=0;
     const schedule=(force=false)=>{
+      if(selfWriting && force!==true)return;
       authored ||= force===true;
       if(!detached && !frame)frame=requestAnimationFrame(()=>{
-        frame=0;const editing=body.contains(document.activeElement) && document.activeElement?.waffleNumeric;
+        frame=0;const active=document.activeElement;
+        const editing=body.contains(active) && (active?.waffleNumeric || active?.tagName==="INPUT" || active?.tagName==="TEXTAREA");
         if(!detached && !G.AtriumNumericFields?.pending(body) && (authored || !editing))render();
         authored=false;
       });
@@ -47,7 +49,9 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
         const previous=JSON.stringify(item.widget.state), next=JSON.parse(previous);fn(next);
         if (JSON.stringify(next)===previous && !G.AtriumNumericFields?.editingBinding()) return;
         if (!W.valid({...item,widget:{...item.widget,state:next}})) throw Error("This value falls outside the widget’s allowed bounds.");
-        h.edit(()=>{const live=get();if(!live)throw Error("Widget unavailable.");live.widget.state=next;} ,label,[item]);
+        if(!rebuild)selfWriting++;
+        try{h.edit(()=>{const live=get();if(!live)throw Error("Widget unavailable.");live.widget.state=next;} ,label,[item]);}
+        finally{if(!rebuild)selfWriting--;}
         status.textContent="";if(rebuild)schedule(true);
       } catch(e){status.textContent=e.message;}
     };
@@ -65,7 +69,7 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
         choices.push([JSON.stringify([d.id,i.id]),d.name+" · "+(i.ref || i.name || i.text || i.kind)+" · "+i.id]);
       }
       if(current&&!choices.some(c=>c[0]===JSON.stringify([current.docId,current.itemId]))) choices.push([JSON.stringify([current.docId,current.itemId]),"Unavailable object"]);
-      input(form,"Linked object",current?JSON.stringify([current.docId,current.itemId]):"",v=>{const pair=v?JSON.parse(v):null;fn(pair?{docId:pair[0],itemId:pair[1]}:null);},{options:choices});
+      return input(form,"Linked object",current?JSON.stringify([current.docId,current.itemId]):"",v=>{const pair=v?JSON.parse(v):null;fn(pair?{docId:pair[0],itemId:pair[1]}:null);},{options:choices});
     }
     function cell(form,data,replace) {
       const v=data || {kind:"literal",text:""}, choices=[["literal","Text or quantity"],["field","Design field"],["calculation","Calculation"]];
@@ -89,11 +93,28 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
     function todo(item,s) {
       for(const r of s.rows) {
         const box=el("fieldset"),check=el("input",null,"ui-checkbox");check.type="checkbox";check.checked=W.checked(project,r)===true;check.disabled=W.checked(project,r)===null;
-        const label=el("label",null,"sw-check");label.append(check,el("span",r.text));box.append(label);
+        const label=el("label",null,"sw-check"), rowTitle=el("span",r.text);label.append(check,rowTitle);box.append(label);
         check.onchange=()=>{const live=get();try{h.edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?undefined:[live]);}catch(e){status.textContent=e.message;}};
-        const prop=(k,v)=>write("Edit checklist row",n=>{const live=n.rows.find(x=>x.id===r.id);if(v==null||v===""&&k!=="text")delete live[k];else live[k]=v;});
-        input(box,"Item",r.text,v=>prop("text",v));input(box,"Assignee",r.assignee,v=>prop("assignee",v),{max:128});input(box,"Due",r.due,v=>prop("due",v),{type:"date"});
-        links(box,r.link,v=>prop("link",v));
+        const prop=(k,v)=>write("Edit checklist row",n=>{const live=n.rows.find(x=>x.id===r.id);if(v==null||v===""&&k!=="text")delete live[k];else live[k]=v;if(k==="text")rowTitle.textContent=v;});
+        const itemInput=input(box,"Item",r.text,v=>prop("text",v));
+        const assigneeInput=input(box,"Assignee",r.assignee,v=>prop("assignee",v),{max:128});
+        input(box,"Due",r.due,v=>prop("due",v),{type:"date"});
+        const linkSelect=links(box,r.link,v=>prop("link",v));
+        G.AtriumMentions?.attachInput?.(itemInput,{host:h,project:()=>project,doc:()=>doc,onPick:picked=>{
+          const refTarget=picked?.target || picked?.binding || picked;
+          const nextLink=refTarget?.docId && refTarget?.itemId ? {docId:refTarget.docId,itemId:refTarget.itemId} : null;
+          write("Edit checklist row",n=>{
+            const live=n.rows.find(x=>x.id===r.id);
+            live.text=itemInput.value;rowTitle.textContent=itemInput.value;
+            if(nextLink)live.link=nextLink;
+          });
+          if(nextLink){
+            const val=JSON.stringify([nextLink.docId,nextLink.itemId]);
+            if(![...linkSelect.options].some(o=>o.value===val))linkSelect.append(new Option(picked.label || nextLink.itemId,val));
+            linkSelect.value=val;
+          }
+        }});
+        G.AtriumMentions?.attachInput?.(assigneeInput,{host:h,project:()=>project,doc:()=>doc,kinds:["person"],onPick:()=>prop("assignee",assigneeInput.value)});
         G.AtriumReviewNotes?.links(box,{project,doc,item,row:r,input,closeDialog:close,refresh:schedule,edit(fn){
           const live=get(),target=live?.widget.state.rows.find(v=>v.id===r.id);
           if(!target)throw Error("Checklist row unavailable.");
@@ -180,8 +201,8 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
     function cleanup(){detached=true;cancelAnimationFrame(frame);offChange?.();off?.();dlg.remove();if(session?.dialog===dlg)session=null;}
     globalThis.AtriumShell?.adoptDialog?.(dlg, {title:head.firstElementChild, body:[body,status], actions, defaultAction:false});
     dlg.addEventListener("close",cleanup,{once:true});session={dialog:dlg,close};dlg.showModal();render();
-    Promise.all(["AtriumCalc","AtriumNoteFields","AtriumReviewComments","AtriumReviewNotes"].filter(n=>G.AtriumLazy.modules().includes(n) && !G[n] &&
-      (found.widget.type==="calculator"?n==="AtriumCalc":found.widget.type==="todo"?["AtriumReviewComments","AtriumReviewNotes"].includes(n):n==="AtriumNoteFields")).map(n=>G.AtriumLazy.need(n))).then(schedule);
+    Promise.all(["AtriumCalc","AtriumNoteFields","AtriumReviewComments","AtriumReviewNotes","AtriumMentions"].filter(n=>G.AtriumLazy.modules().includes(n) && !G[n] &&
+      (found.widget.type==="calculator"?n==="AtriumCalc":found.widget.type==="todo"?["AtriumReviewComments","AtriumReviewNotes","AtriumMentions"].includes(n):n==="AtriumNoteFields")).map(n=>G.AtriumLazy.need(n))).then(schedule);
     return true;
   }
   return Object.freeze({open});

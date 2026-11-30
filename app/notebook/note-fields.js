@@ -9,7 +9,7 @@ globalThis.AtriumNoteFields = (() => {
   const docsOf = p => p.documents || [];
   const fieldName = k => ({value:"Value",description:"Description",revision:"Revision",title:"Title",currentdate:"CurrentDate",name:"Name",designator:"Designator"})[lower(k)] || k;
   const prefix = b => b?.scope || (b?.itemId ? "item" : b?.signalId ? "signal" : b?.docId ? "sheet" : "project");
-  const key = b => b ? JSON.stringify([prefix(b),b.docId || "",b.itemId || b.signalId || "",b.instanceId || "",b.parameterId ? "@"+b.parameterId : lower(b.field)]) : "";
+  const key = b => b ? JSON.stringify([prefix(b),b.docId || "",b.itemId || b.signalId || "",b.instanceId || "",b.parameterId ? "@"+b.parameterId : lower(b.field), ...(b.pin != null ? [String(b.pin)] : [])]) : "";
   function parameters(source) {
     if (Array.isArray(source)) return source.filter(v=>typeof v?.name==="string").map(v=>[v.name,v.value,v.unit,v.id]);
     return Object.entries(source || {}).map(([k,v])=>[k,v?.value ?? v,v?.unit,v?.id]);
@@ -99,6 +99,7 @@ globalThis.AtriumNoteFields = (() => {
     if (field==="value" && item.kind==="part") return direct(item,"value","placement","Value") || placed || direct(def,"value","library","Value") || lib;
     if (field==="description") return placed || direct(item,"description","placement","Description") || direct(def,"description","library","Description") || lib;
     if (field==="designator" || field==="ref") return direct(item,"ref","placement","Designator");
+    if (field==="net") return direct(item,"net","placement","Net") || direct(item,"text","placement","Net") || direct(item,"name","placement","Net");
     if (field==="name") return direct(item,"name","placement","Name") || direct(item,"text","placement","Name");
     return placed || lib || property(item.schPaint?.parameters && Object.fromEntries(Object.entries(item.schPaint.parameters).map(([k,v])=>[k,v?.text])),field,"placement");
   }
@@ -145,11 +146,22 @@ globalThis.AtriumNoteFields = (() => {
       else {
         const item=sheetIndex(project,scope).byId.get(b.itemId)?.item;
         if (!item) return result;
-        const def=definition(project,scope,item.def); owner=nameOf(item); val=itemValue(item,def,field);tables=[[item.parameters,"placement"],[def?.parameters,"library"]];
-        if (opts.describeField) fieldContext={kind:item.kind,item,definition:def,documentId:scope.id};
-        if (field==="value" && item.kind==="part") {
-          kind=partType(item,def);const tol=itemValue(item,def,"tolerance");
-          result.tolerance=tol?.raw ?? null;result.toleranceSource=tol?.provenance || null;
+        const def=definition(project,scope,item.def); owner=nameOf(item);
+        if (field==="pin") {
+          const pinRef=String(b.pin ?? "").trim();
+          const pins=pinRef && (globalThis.Atrium?.pins?.(item,def,scope.kind) || def?.symbol?.pins || def?.footprint?.pads || []) || [];
+          const pin=pins.find(p=>String(p.number)===pinRef) || pins.find(p=>lower(p.name)===lower(pinRef));
+          if (pin) {
+            const ref=item.ref || owner, num=pin.number ?? pinRef;
+            val={raw:ref+"."+num,name:"Pin "+(pin.name && pin.name!==String(num)?num+" "+pin.name:num),provenance:"pin"};
+          }
+        } else {
+          val=itemValue(item,def,field);tables=[[item.parameters,"placement"],[def?.parameters,"library"]];
+          if (opts.describeField) fieldContext={kind:item.kind,item,definition:def,documentId:scope.id};
+          if (field==="value" && item.kind==="part") {
+            kind=partType(item,def);const tol=itemValue(item,def,"tolerance");
+            result.tolerance=tol?.raw ?? null;result.toleranceSource=tol?.provenance || null;
+          }
         }
       }
     } else if (s==="signal") {
@@ -162,9 +174,10 @@ globalThis.AtriumNoteFields = (() => {
     if (!val) return result;
     if(val.parameterId && !b.parameterId) {result.binding={...b,parameterId:val.parameterId};result.sourceId=key(result.binding);}
     normalized=val.name || fieldName(field);
-    if (["description","title","name","ref","designator","currentdate"].includes(field)) kind="text";
+    if (["description","title","name","ref","designator","currentdate","net","pin"].includes(field)) kind="text";
     const declaration=fieldContext && opts.describeField(project,{...fieldContext,field:normalized,parameterId:b.parameterId});
-    return {...result,raw:val.raw,kind,authoredUnit:val.unit || "",defaultUnit:val.unit || (kind==="voltage" ? "" : units[kind]) || "",text:String(val.raw),label:owner+"."+normalized,
+    const text=String(label || "").startsWith("@") && !String(val.raw).startsWith("@") ? "@"+String(val.raw) : String(val.raw);
+    return {...result,raw:val.raw,kind,authoredUnit:val.unit || "",defaultUnit:val.unit || (kind==="voltage" ? "" : units[kind]) || "",text,label:owner+"."+normalized,
       broken:false,code:null,provenance:val.provenance,...(declaration ? {declaration} : {})};
   }
   function formatSignal(name) {
@@ -212,6 +225,10 @@ globalThis.AtriumNoteFields = (() => {
   function resolve(project,doc,expression,prior,opts={}) {
     const q=parse(expression);
     if (prior) return read(project,doc,prior,q.text,opts);
+    if (q.text.startsWith("@") && globalThis.AtriumMentions?.resolveTarget) {
+      const hit=globalThis.AtriumMentions.resolveTarget(project,doc,q.text);
+      if (hit?.binding) return read(project,doc,hit.binding,q.text,opts);
+    }
     const candidates=matches(project,doc,q,opts);
     if(candidates.length===1) return read(project,doc,candidates[0],q.text,opts);
     return {text:"⟦"+q.text+"⟧",broken:true,code:candidates.length?"ambiguous":"missing",binding:null,sourceId:"",label:q.text,
@@ -248,17 +265,51 @@ globalThis.AtriumNoteFields = (() => {
   }
   function follow(host,result) {
     if (!host || result?.broken) return false;
-    if (result.signalId) {host.act?.("signals-panel");const sig=host.project()?.signals?.signals?.find(s=>s.id===result.signalId);
-      if (sig) host.setHighlight?.(sig.legs?.[0]?.nets?.[0] || sig.name);return !!sig;}
-    const doc=host.project()?.documents?.find(d=>d.id===result.docId);
+    const project=host.project?.();
+    if (result.signalId) {
+      const sig=project?.signals?.signals?.find(s=>s.id===result.signalId);
+      if (!sig) return false;
+      const netName=sig.legs?.[0]?.nets?.[0] || sig.name;
+      if (!result.docId) {
+        host.act?.("signals-panel");
+        if (netName) host.setHighlight?.(netName);
+        return true;
+      }
+    }
+    const doc=project?.documents?.find(d=>d.id===result.docId);
     if (!doc) return false;
     const move=()=>{
       if(host.currentId?.()!==doc.id) host.selectDocument?.(doc.id);
       if(result.instanceId) globalThis.AtriumConnectionPreview?.activateInstance?.(doc.id,result.instanceId);
-      if(result.itemId) {host.select?.([result.itemId]); const item=doc.items.find(i=>i.id===result.itemId),nav=globalThis.AtriumNavCommon;
-        const box=nav?.itemBox(doc,host.defs?.(),item),view=host.view?.(),canvas=host.canvas?.();
-        if(box && view && canvas) view.restoreCamera(nav.cameraFor(box,canvas.clientWidth,canvas.clientHeight,view.camera(),{maxFactor:4}));
-        host.redraw?.();}
+      const nav=globalThis.AtriumNavCommon,view=host.view?.(),canvas=host.canvas?.(),camera=/** @type {any} */ (globalThis.AtriumCamera);
+      let pulseBox=null;
+      if(result.itemId) {
+        host.select?.([result.itemId]);
+        const item=doc.items.find(i=>i.id===result.itemId),defs=host.defs?.();
+        if (item && (result.field==="pin" || result.binding?.field==="pin") && result.binding?.pin!=null) {
+          const pinRef=String(result.binding.pin);
+          const pins=globalThis.Atrium?.pins?.(item,defs?.get?.(item.def),doc.kind) || [];
+          const pin=pins.find(p=>String(p.number)===pinRef) || pins.find(p=>lower(p.name)===lower(pinRef));
+          if (pin) {
+            const r=Math.max(pin.w||0,pin.h||0,1.2)*1.5;
+            pulseBox=[pin.at[0]-r,pin.at[1]-r,pin.at[0]+r,pin.at[1]+r];
+          }
+        }
+        pulseBox ||= item && nav?.itemBox?.(doc,defs,item);
+        if (result.field==="net" && result.raw) host.setHighlight?.(String(result.raw));
+        if(pulseBox && view && canvas && nav) {
+          const target=nav.cameraFor(pulseBox,canvas.clientWidth,canvas.clientHeight,view.camera(),{maxFactor:4});
+          if (camera?.flyTo) camera.flyTo(target,{view,canvas}); else view.restoreCamera(target);
+        }
+      } else {
+        const box=globalThis.Atrium?.docBounds?.(doc,host.defs?.());
+        if(box && view && canvas && nav) {
+          const target=nav.cameraFor(box,canvas.clientWidth,canvas.clientHeight,view.camera());
+          if (camera?.flyTo) camera.flyTo(target,{view,canvas}); else view.restoreCamera(target);
+        }
+      }
+      host.redraw?.();
+      if (pulseBox) globalThis.AtriumMentions?.pulse?.(host,doc.id,pulseBox);
     };
     const camera=/** @type {any} */ (globalThis.AtriumCamera);
     if(camera?.jump) camera.jump(doc.id,move);else move();

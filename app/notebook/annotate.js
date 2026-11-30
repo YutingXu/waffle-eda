@@ -239,8 +239,9 @@ globalThis.AtriumAnnotate=(()=>{
    * boards: "*" (all), a board id, an array of ids, or null/false for none.
    */
   function prepare(project,result,options={}){
+    const docOfItem=new Map();
     const items=new Map();
-    for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items)if(i.kind==="part")items.set(i.id,i);
+    for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items)if(i.kind==="part"){items.set(i.id,i);docOfItem.set(i.id,d.id);}
     for(const c of result.changes){
       const i=items.get(c.id);
       if(!i||i.ref!==c.current)throw Error("The schematic changed since these designators were proposed. Update the change list and try again.");
@@ -252,12 +253,56 @@ globalThis.AtriumAnnotate=(()=>{
     }
     const board=options.boards?backAnnotation(project,result.changes,options.boards):{rows:[],issues:[]};
     const boardParts=new Map();
-    for(const d of project.documents)if(d.kind==="pcb")for(const i of d.items)if(i.kind==="part")boardParts.set(i.id,i);
+    for(const d of project.documents)if(d.kind==="pcb")for(const i of d.items)if(i.kind==="part"){boardParts.set(i.id,i);docOfItem.set(i.id,d.id);}
+    const rewriteMentions=()=>{
+      const byDoc=new Map(), globalMap=new Map();
+      const recordRename=(docId,oldRef,newRef)=>{
+        if(!oldRef||!newRef||oldRef===newRef)return;
+        if(docId){if(!byDoc.has(docId))byDoc.set(docId,new Map());byDoc.get(docId).set(oldRef,newRef);}
+        if(!globalMap.has(oldRef))globalMap.set(oldRef,newRef);
+        else if(globalMap.get(oldRef)!==newRef)globalMap.set(oldRef,null);
+      };
+      for(const c of result.changes)recordRename(docOfItem.get(c.id),c.current,c.proposed);
+      for(const r of board.rows)recordRename(docOfItem.get(r.targetId),r.before,r.after);
+      if(!globalMap.size)return;
+      const rx=/(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+      const rewrite=(text,docId)=>{
+        if(typeof text!=="string"||!text.includes("@"))return text;
+        const local=docId?byDoc.get(docId):null;
+        return text.replace(rx,(full,pre,raw)=>{
+          const token=raw.replace(/[._-]+$/,""), suffix=raw.slice(token.length);
+          const direct=local?.get(token) ?? globalMap.get(token);
+          if(direct)return pre+"@"+direct+suffix;
+          const dot=token.lastIndexOf(".");
+          if(dot>0){
+            const head=token.slice(0,dot), rest=token.slice(dot);
+            const mapped=local?.get(head) ?? globalMap.get(head);
+            if(mapped)return pre+"@"+mapped+rest+suffix;
+          }
+          return full;
+        });
+      };
+      const recs=project.review?.records;
+      if(recs)for(const rec of Object.values(recs)){
+        if(!rec||typeof rec.text!=="string")continue;
+        const docId=rec.doc ?? (rec.type==="reply"?recs[rec.thread]?.doc:null);
+        const next=rewrite(rec.text,docId);
+        if(next!==rec.text)rec.text=next;
+      }
+      for(const d of project.documents)for(const it of d.items||[]){
+        if(it?.widget?.type!=="todo")continue;
+        for(const row of it.widget.state?.rows||[]){
+          const next=rewrite(row?.text,d.id);
+          if(next!==row.text)row.text=next;
+        }
+      }
+    };
     const execute=()=>{
       for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}}
       for(const [i,lock] of lockChanges){if(lock)i.designatorLocked=true;else delete i.designatorLocked;}
       for(const r of board.rows)boardParts.get(r.targetId).ref=r.after;
       if(options.boards)globalThis.AtriumMultichannel?.renameChannels(project,options.boards);
+      rewriteMentions();
       return {schematic:result.changes.length,board:board.rows.length,locks:lockChanges.length};
     };
     return {schematic:result.changes,board:board.rows,locks:lockChanges.length,issues:board.issues,execute};

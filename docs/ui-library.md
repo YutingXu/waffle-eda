@@ -489,6 +489,15 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 
 - **Use** for proposed edits (AI, macros), previews and compare views. `.ui-diff` contains `del.ui-diff-before`, an arrow and `ins.ui-diff-after`. `K.diff(before, after)`. Use `.ui-error-span` for a located error in query or formula text, and `.ui-code` for inline source.
 
+<a id="mention"></a>
+### Mentions
+
+Inline `@reference` chips for design objects (`<button type="button" class="ui-mention">`) and inert collaborator or unresolved handles (`<span class="ui-mention">`).
+
+![Mentions](ui-library/mention.png)
+
+- **Use** in review comments and text surfaces where `@part`, `@net`, `@sheet`, or `@person` appears inline. Resolved targets use `<button type="button" class="ui-mention">` so keyboard focus and jump actions work cleanly; unresolved handles stay a plain `<span>`.
+
 <a id="transcript"></a>
 ### Transcript
 

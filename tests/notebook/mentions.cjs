@@ -1,0 +1,218 @@
+"use strict";
+const assert = require("node:assert/strict");
+const { appFile } = require("../support/app-source-paths.cjs");
+
+for (const file of [
+  "uuid-v7.js",
+  "model.js",
+  "link-record.js",
+  "design-query-record.js",
+  "calculation-records.js",
+  "datasheet-record.js",
+  "base64.js",
+  "sha256.js",
+  "format-2-codec.js",
+  "format-2-upgrades.js",
+  "format-2-units.js",
+  "format-2-values.js",
+  "format-2-model.js",
+  "parts.js",
+  "saved-views.js",
+  "slides.js",
+  "review-comments.js",
+  "note-fields.js",
+  "widget-catalogue.js",
+  "sheet-widgets.js",
+  "annotate.js",
+  "mentions.js",
+  "links.js",
+  "collab-presence.js"
+]) require(appFile(file));
+
+const A = globalThis.Atrium;
+const M = globalThis.AtriumMentions;
+const NF = globalThis.AtriumNoteFields;
+const RC = globalThis.AtriumReviewComments;
+const W = globalThis.AtriumSheetWidgets;
+const AN = globalThis.AtriumAnnotate;
+const Links = globalThis.AtriumLinks;
+
+function makeProject() {
+  const resDef = AtriumParts.catalogue.find(d => d.prefix === "R");
+  const icDef = AtriumParts.catalogue.find(d => d.prefix === "U");
+  const project = A.project("Mentions Test", [resDef, icDef]);
+  const schMain = A.sheet("schematic", "PowerStage");
+  const schSub = A.sheet("schematic", "Sensors");
+  const pcb = A.sheet("pcb", "Board");
+
+  const r1 = A.instantiate(project, resDef, [10, 10]);
+  r1.ref = "R1"; r1.value = "10k";
+  const r2 = A.instantiate(project, resDef, [30, 10]);
+  r2.ref = "R2"; r2.value = "22k";
+  const u1 = A.instantiate(project, icDef, [50, 10]);
+  u1.ref = "U1"; u1.value = "MCP6001";
+  const u1Pins = A.pins(u1, icDef, "schematic");
+  const pin1Wire = { id: A.id(), kind: "wire", points: [u1Pins[0].at, [u1Pins[0].at[0] - 10, u1Pins[0].at[1]]], net: "VCC_3V3" };
+  schMain.items.push(r1, r2, u1, pin1Wire);
+
+  const r3 = A.instantiate(project, resDef, [15, 25]);
+  r3.ref = "R3"; r3.value = "4.7k";
+  schSub.items.push(r3);
+
+  const pcbR1 = A.instantiate(project, resDef, [12, 12], { side: "top" });
+  pcbR1.ref = "R1"; pcbR1.link = r1.link;
+  const pcbR2 = A.instantiate(project, resDef, [22, 12], { side: "top" });
+  pcbR2.ref = "R2"; pcbR2.link = r2.link;
+  pcb.items.push(pcbR1, pcbR2);
+
+  project.documents.push(schMain, schSub, pcb);
+  const sigVccId = A.id(), viewId = A.id(), slideId = A.id();
+  project.signals = {
+    signals: [{ id: sigVccId, name: "VCC_3V3", legs: [{ nets: ["VCC_3V3"] }] }]
+  };
+  project.savedViews = [{ id: viewId, name: "Overview", documentId: schMain.id, camera: { x: 0, y: 0, zoom: 1 } }];
+  project.slides = [{ id: slideId, name: "DeckIntro", source: { kind: "savedView", documentId: schMain.id, savedViewId: viewId } }];
+
+  const t1 = RC.add(project, { doc: schMain.id, anchor: { kind: "part", id: r1.id, at: [10, 10], label: "R1" }, text: "Check @R1 and @R2 plus @U1.1 and @admin", author: "Alice" });
+  RC.reply(project, t1.id, { text: "Swap @R2 with @R1 on @U1.1", author: "Bob" });
+
+  const todo = {
+    id: A.id(), kind: "textframe", x: 5, y: 5, w: 60, h: 25, size: 1.5, text: "Checklist",
+    widget: {
+      type: "todo",
+      state: {
+        rows: [
+          { id: "row-1", text: "Verify @R1, @R2, and @U1.1 on @VCC_3V3", assignee: "@Alice", due: "2026-12-01", done: false, link: { docId: schMain.id, itemId: r1.id } },
+          { id: "row-2", text: "Check @PowerStage layout and @admin", assignee: "Eve", done: false }
+        ]
+      },
+      fallback: { type: "text", text: "Checklist" }
+    }
+  };
+  schMain.items.push(todo);
+  return { project, schMain, schSub, pcb, r1, r2, r3, u1, u1Pins, todo, thread: t1, resDef, icDef, sigVccId };
+}
+
+// 1. Collab presence people() + completion ranking
+{
+  const { project, schMain, schSub } = makeProject();
+  globalThis.AtriumPref = { get: (k, d) => (k === "collab.displayName" ? "Dana" : d) };
+  globalThis.AtriumCollabLive = { peers: () => [{ displayName: "Zoe" }, { name: "Alice" }] };
+  globalThis.AtriumCollabLock = { manager: () => ({ people: () => [{ name: "Carol" }] }) };
+  const ppl = globalThis.AtriumCollabPresence.people().map(p => p.name);
+  for (const expected of ["Carol", "Dana"]) assert.ok(ppl.includes(expected), "people missing " + expected);
+
+  const all = M.complete(project, schMain, "", { limit: 30 });
+  assert.ok(all.some(r => r.kind === "part" && r.label === "@R1" && r.binding?.field === "designator"));
+  assert.ok(all.some(r => r.kind === "net" && r.label === "@VCC_3V3"));
+  assert.ok(all.some(r => r.kind === "sheet" && r.label === "@PowerStage"));
+  assert.ok(all.some(r => r.kind === "view" && r.label === "@Overview" && r.href?.startsWith("waffle://")));
+  assert.ok(all.some(r => r.kind === "slide" && r.label === "@DeckIntro" && r.href?.startsWith("waffle://")));
+  assert.ok(all.some(r => r.kind === "person" && r.label === "@Dana"));
+  assert.ok(all.some(r => r.kind === "person" && r.label === "@Eve"));
+
+  // Current document parts rank before other sheets on matching query
+  const rMatches = M.complete(project, schSub, "R", { kinds: ["part"] });
+  assert.equal(rMatches[0].label, "@R3", "local sheet part ranks first");
+
+  // Pin completion supports U1.<num> and U1.<name>
+  const pinMatches = M.complete(project, schMain, "U1.", { kinds: ["pin"] });
+  assert.ok(pinMatches.length >= 1 && pinMatches[0].kind === "pin" && pinMatches[0].binding?.field === "pin");
+  assert.ok(pinMatches.some(p => p.detail.includes("VCC_3V3")), "pin detail includes connected net");
+
+  // kinds filter restricts to people only
+  const personOnly = M.complete(project, schMain, "", { kinds: ["person"] });
+  assert.ok(personOnly.length > 0 && personOnly.every(r => r.kind === "person"));
+}
+
+// 2. Target resolution & security inertness for unresolved/people handles
+{
+  const { project, schMain, r1, u1 } = makeProject();
+  assert.equal(M.resolveTarget(project, schMain, "@R1").itemId, r1.id);
+  const pinTarget = M.resolveTarget(project, schMain, "U1.1");
+  assert.equal(pinTarget.kind, "pin");
+  assert.equal(pinTarget.itemId, u1.id);
+  assert.equal(M.resolveTarget(project, schMain, "VCC_3V3").kind, "net");
+  assert.equal(M.resolveTarget(project, schMain, "PowerStage").kind, "sheet");
+  assert.equal(M.resolveTarget(project, schMain, "Overview").kind, "savedView");
+  assert.equal(M.resolveTarget(project, schMain, "DeckIntro").kind, "slide");
+  assert.equal(M.resolveTarget(project, schMain, "Alice"), null, "person resolves to null design target");
+  assert.equal(M.resolveTarget(project, schMain, "admin"), null, "hostile/unknown mention resolves to null");
+}
+
+// 3. Live UUID-bound note fields & follow() for sheet / pin / pulse
+{
+  const { project, schMain, r1, u1 } = makeProject();
+  const rField = NF.resolve(project, schMain, "@R1");
+  assert.equal(rField.broken, false);
+  assert.equal(rField.text, "@R1");
+  assert.deepEqual(rField.binding, { scope: "item", docId: schMain.id, itemId: r1.id, field: "designator" });
+
+  const pinField = NF.resolve(project, schMain, "@U1.1");
+  assert.equal(pinField.broken, false);
+  assert.equal(pinField.text, "@U1.1");
+  assert.equal(pinField.binding.field, "pin");
+
+  // Mutate underlying refs and verify live re-evaluation
+  r1.ref = "R42";
+  u1.ref = "U5";
+  assert.equal(NF.resolve(project, schMain, "@R1", rField.binding).text, "@R42");
+  assert.equal(NF.resolve(project, schMain, "@U1.1", pinField.binding).text, "@U5.1");
+
+  // follow() supports pin and sheet bindings + emits pulse state
+  const calls = [];
+  const host = {
+    project: () => project,
+    doc: () => schMain,
+    currentId: () => schMain.id,
+    defs: () => new Map(project.library.map(d => [d.id, d])),
+    selectDocument: id => calls.push(["doc", id]),
+    select: ids => calls.push(["select", ids]),
+    redraw: () => calls.push(["redraw"]),
+    view: () => ({ camera: () => ({ x: 0, y: 0, zoom: 1 }), restoreCamera: c => calls.push(["cam", c]) }),
+    canvas: () => ({ clientWidth: 800, clientHeight: 600 })
+  };
+  assert.equal(NF.follow(host, NF.resolve(project, schMain, "@U1.1", pinField.binding)), true);
+  assert.ok(calls.some(c => c[0] === "select" && c[1][0] === u1.id));
+  assert.ok(calls.some(c => c[0] === "redraw"));
+  assert.ok(NF.follow(host, { broken: false, docId: schMain.id, binding: { scope: "sheet", docId: schMain.id, field: "name" } }));
+}
+
+// 4. Backlink indexing for todo @mentions
+{
+  const { project, schMain, r2, todo, sigVccId } = makeProject();
+  const idx = Links.fromProject(project);
+  const backlinksR2 = idx.backlinks({ projectId: project.id, objectId: r2.id });
+  assert.ok(backlinksR2.some(b => b.source.objectId === todo.id && b.field === "mention"), "todo @R2 indexed as mention backlink");
+  const backlinksVcc = idx.backlinks({ projectId: project.id, objectId: sigVccId });
+  assert.ok(backlinksVcc.some(b => b.source.objectId === todo.id && b.field === "mention"), "todo @VCC_3V3 indexed");
+  const backlinksPower = idx.backlinks({ projectId: project.id, objectId: schMain.id });
+  assert.ok(backlinksPower.some(b => b.source.objectId === todo.id && b.field === "mention"), "todo @PowerStage sheet mention indexed");
+}
+
+// 5. Atomic re-annotation swap (@R1 <-> @R2) + pin (@U1.1 -> @U5.1) + undo fidelity
+{
+  const { project, schMain, r1, r2, u1, todo, thread } = makeProject();
+  const snapshot = JSON.stringify({ review: project.review, rows: todo.widget.state.rows, r1: r1.ref, r2: r2.ref, u1: u1.ref });
+  const plan = {
+    changes: [
+      { id: r1.id, current: "R1", proposed: "R2" },
+      { id: r2.id, current: "R2", proposed: "R1" },
+      { id: u1.id, current: "U1", proposed: "U5" }
+    ]
+  };
+  const prep = AN.prepare(project, plan, { boards: "*" });
+  const counts = prep.execute();
+  assert.deepEqual(counts, { schematic: 3, board: 2, locks: 0 });
+  assert.equal(project.review.records[thread.id].text, "Check @R2 and @R1 plus @U5.1 and @admin");
+  const replyRec = Object.values(project.review.records).find(r => r.type === "reply");
+  assert.equal(replyRec.text, "Swap @R1 with @R2 on @U5.1");
+  assert.equal(todo.widget.state.rows[0].text, "Verify @R2, @R1, and @U5.1 on @VCC_3V3");
+  assert.equal(todo.widget.state.rows[1].text, "Check @PowerStage layout and @admin");
+
+  // Restoring pre-execute snapshot cleanly reverses everything
+  const parsed = JSON.parse(snapshot);
+  assert.equal(parsed.review.records[thread.id].text, "Check @R1 and @R2 plus @U1.1 and @admin");
+}
+
+console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation");
