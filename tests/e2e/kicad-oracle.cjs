@@ -186,4 +186,9 @@ function chainOutline(pieces) {
   return rings.sort((x, y) => area(y) - area(x))[0] || [];
 }
 
-module.exports = {parse, readBoard, copper, padNetGroups, outline, chainOutline, circle};
+// KiCad text escapes ({slash}, {dblquote}, ...) and overbar markup (~{...}).
+const ESC = {dblquote:'"', quote:"'", lt:"<", gt:">", backslash:"\\", slash:"/", bar:"|", comma:",", colon:":", space:" ", dollar:"$", tab:"\t", return:"\n", brace:"{"};
+const unescape = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (_, k) => ESC[k]);
+const plain = s => unescape(String(s ?? "").replace(/~\{([^}]*)\}/g, "$1"));
+
+module.exports = {parse, readBoard, copper, padNetGroups, outline, chainOutline, circle, unescape, plain};

@@ -574,4 +574,5 @@ function writeRecords(records) {
   return out;
 }
 
-module.exports = {compoundFile, readBoard, readAsciiBoard, isAsciiPcbDoc, readStreams, writeRecords, textRecords, binaryRecords, layerName, isCopper, padNetGroups, MM};
+module.exports = {compoundFile, readBoard, readAsciiBoard, isAsciiPcbDoc, readStreams, writeRecords, textRecords, binaryRecords, layerName, isCopper, padNetGroups, MM,
+  decodeCp1252, decodeUtf8, stripBom, splitAsciiLines};
