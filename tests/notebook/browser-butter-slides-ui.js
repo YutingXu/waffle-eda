@@ -19,6 +19,35 @@ module.exports = async function slidesUI(browser) {
     assert.equal(await tiles.first().getAttribute("aria-current"), "true");
     await pane.locator(".docs-strip .ui-thumb canvas[data-ready=true]").first().waitFor();
 
+    // The shared strip keeps one tab stop through selection, replacement, and an empty list.
+    const states = await page.evaluate(async () => {
+      const kit = await AtriumLazy.need("AtriumUIKit"), picks = [];
+      const strip = AtriumDocsFamily.strip(kit, {onPick: id => picks.push(id)});
+      const rows = ["a", "b", "c"].map(id => ({id, label: id}));
+      document.body.append(strip.node);
+      const state = () => [strip.node.querySelector("[tabindex='0']")?.dataset.id, strip.node.querySelector("[aria-current=true]")?.dataset.id];
+      const observer = new MutationObserver(() => {});
+      try {
+        strip.update(rows);
+        const initial = state();
+        strip.select("b", {reveal: false});
+        observer.observe(strip.node, {subtree: true, attributes: true, attributeFilter: ["tabindex", "aria-current"]});
+        strip.select("c", {reveal: false});
+        const touched = [...new Set(observer.takeRecords().map(record => record.target.dataset.id))].sort();
+        const oldTile = strip.tile("c");
+        strip.update([rows[0], rows[1], {...rows[2], version: "new"}]);
+        const replaced = oldTile !== strip.tile("c") && state();
+        strip.update([rows[1], rows[0]]);
+        const fallback = state();
+        strip.tile("b").dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}));
+        const routed = [document.activeElement.dataset.id, ...picks];
+        strip.update([]);
+        return {initial, touched, replaced, fallback, routed, empty: strip.node.childElementCount};
+      } finally { observer.disconnect(); strip.close(); strip.node.remove(); }
+    });
+    assert.deepEqual(states, {initial: ["a", undefined], touched: ["b", "c"], replaced: ["c", "c"],
+      fallback: ["b", undefined], routed: ["a", "a"], empty: 0});
+
     // Inspector: title edits are one Undo step; aspect switches in place.
     await tiles.nth(1).click();
     await pane.locator(".ui-section-title", {hasText:"Slide 2 of 3"}).waitFor();
@@ -35,6 +64,39 @@ module.exports = async function slidesUI(browser) {
     await page.waitForFunction(() => AtriumNavHost.project().slides[2].name === "Sensor input, close");
     await page.evaluate(() => AtriumNavHost.act("undo"));
     await page.waitForFunction(() => AtriumNavHost.project().slides[1].name === "Sensor input, close");
+    // The tile menu shows the strip's keys from the keymap.
+    await tiles.nth(1).click({button:"right"});
+    const menu = page.locator(".nav-menu[role=menu]").last();
+    await menu.waitFor();
+    const keys = await menu.locator("[role=menuitem]").evaluateAll(items => Object.fromEntries(items.map(item =>
+      [item.querySelector(":scope > span")?.textContent, item.querySelector(":scope > .ui-shortcut")?.dataset.binding || null])));
+    assert.deepEqual([keys["Move earlier"], keys["Move later"], keys["Present from here"], keys["Remove"], keys["Show slide"]],
+      ["Alt+Left", "Alt+Right", "F5", "Backspace", null]);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({state:"detached"});
+
+    // Context menu: a right-click on a tile opens its menu 2 px up and left of the pointer; Escape closes it.
+    {
+      const box = await tiles.first().boundingBox(), at = [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
+      await page.mouse.click(...at, {button:"right"});
+      const menu = page.locator(".nav-menu[role=menu]", {has:page.getByRole("menuitem", {name:"Show slide", exact:true})});
+      await menu.waitFor();
+      assert.deepEqual(await menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]), [at[0] - 2, at[1] - 2],
+        "a slide's context menu starts 2 px up and left of the pointer");
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"hidden"});
+      await tiles.first().focus();
+      for (const key of ["Shift+F10", "ContextMenu"]) {
+        await page.keyboard.press(key);
+        await menu.waitFor();
+        const pos = await menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]);
+        assert.ok(Math.abs(pos[0] - (box.x + 8)) < 0.05, `${key} menu hangs from tile left without pointer inset (${pos[0]} vs ${box.x + 8})`);
+        assert.ok(Math.abs(pos[1] - (box.y + box.height)) < 0.05, `${key} menu hangs flush below the tile (${pos[1]} vs ${box.y + box.height})`);
+        await page.keyboard.press("Escape");
+        await menu.waitFor({state:"hidden"});
+        assert.equal(await tiles.first().evaluate(node => node === document.activeElement), true, `${key} menu Escape returns focus to the tile`);
+      }
+    }
 
     // Presentation: chrome hides, the bar steps, notes show as text, End returns the camera.
     const before = await page.evaluate(() => ({doc:AtriumNavHost.currentId(), cx:AtriumNavHost.view().camera().cx}));

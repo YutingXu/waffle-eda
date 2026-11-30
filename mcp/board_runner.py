@@ -41,7 +41,7 @@ MODULES = {
     "link-record": _app("project/link-record", "uuid-v7"),
     "datasheet-record": _app("notebook/datasheet-record"),
     "links": _app("project/links", "link-record", "model", "datasheet-record", "design-query-record", "calculation-records"),
-    "format-2-model": _app("formats/format-2-model", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
+    "format-2-model": _app("formats/format-2-model", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("formats/format-2-git", "format-2-model"),
     "saved-views": _app("project/saved-views", "format-2-model"),
     "slides": _app("notebook/slides", "saved-views", "sch-objects"),
@@ -53,7 +53,6 @@ MODULES = {
     "collab-crdt": _app("project/collab-crdt"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models"), False),
     # The format registry and native editor validation are shared with the desktop.
-    "obsolete-project": _app("project/obsolete-project"),
     "uuid-v7": _app("core/uuid-v7"),
     "pour-marker": _app("pcb/pour-marker"),
     "model": _app("core/model", "uuid-v7"),
@@ -117,7 +116,7 @@ MODULES = {
     "zip": _app("core/zip"),
     "zipjs-deflate": _app("vendor/zipjs-deflate"),
     "format-2-models": _app("formats/format-2-models", "zipjs-deflate", "source-file", "sexpr", "zip"),
-    "pcb-pours": _app("pcb/pcb-pours"),
+    "pcb-pours": _app("pcb/pcb-pours", "base64"),
     "pcb-net-labels": _app("canvas/pcb-net-labels", "pcb-pours"),
     "stackup": _app("pcb/stackup", "model"),
     "mask-openings": _app("pcb/mask-openings", "pcb-appearance", "rules", "viastack"),
@@ -164,14 +163,14 @@ MODULES = {
     "pdf": _app("formats/pdf", "path-record"),
     "notebook-output": _app("formats/notebook-output"),
     "stix-math-data": _app("vendor/stix-two-math"),
-    "math-font": _app("notebook/math-font", "stix-math-data"),
+    "math-font": _app("notebook/math-font", "base64", "stix-math-data"),
     "math-tex": _app("notebook/math-tex"),
     "math-pdf": _app("notebook/math-pdf"),
     "math": _app("notebook/math", "math-font", "math-tex", "math-pdf"),
     "note-fields": _app("notebook/note-fields", "model", "hierarchy"),
     "notebook": _app("notebook/notebook", "note-fields", "link-record"),
     "notebook-font-data": _app("vendor/notebook-fonts/faces"),
-    "notebook-fonts": _app("notebook/notebook-fonts", "notebook-font-data"),
+    "notebook-fonts": _app("notebook/notebook-fonts", "base64", "notebook-font-data"),
     "rich-text-view": _app("notebook/rich-text-view", "note-fields", "notebook-fonts"),
     "rich-text": _app("notebook/rich-text", "notebook", "rich-text-view"),
     "widget-fallback": _app("notebook/widget-fallback"),
@@ -192,17 +191,17 @@ MODULES = {
     "print": _app("formats/print", "notebook-output", "pdf", "pdf-fonts", "pcb-text", "canvas", "fab-outputs", "sheet-connections"),
     # Embedded Unicode font for PDF output and drawing documents (draftsman).
     "dejavu": _app("vendor/dejavu-sans"),
-    "pdf-fonts": _app("formats/pdf-fonts", "pdf", "dejavu"),
-    "drawing-views": _app("formats/drawing-views", "print", "bom", "stackup", "board-shape", "step-export", optional=True),
+    "pdf-fonts": _app("formats/pdf-fonts", "base64", "pdf", "dejavu"),
+    "drawing-views": _app("formats/drawing-views", "geometry", "print", "bom", "stackup", "board-shape", "step-export", optional=True),
     "drawing": _app("formats/drawing", "drawing-views", optional=True),
     "messages": _app("editor/messages"),
-    "sexpr": _app("formats/sexpr", "model", "geometry-curves"),
+    "sexpr": _app("formats/sexpr", "base64", "model", "geometry-curves"),
     "import-kicad": _app("formats/import-kicad", "sexpr"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("library/library-import-kicad", "import-kicad", "library-store"),
     "catalogue": _app("library/catalogue", "model", "component-families"),
-    "library-sources": _app("library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io"),
-    "import-eagle": _app("formats/import-eagle", "sexpr"),
+    "library-sources": _app("library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle"),
+    "import-eagle": _app("formats/import-eagle", "sexpr", "component-families"),
     "import-easyeda": _app("formats/import-easyeda", "sexpr"),
     "export-eagle": _app("formats/export-eagle", "model", "erc", "board-shape", "import-eagle", "source-file", "translator-provenance"),
     "export-easyeda-standard": _app("formats/export-easyeda-standard"),
@@ -217,10 +216,12 @@ MODULES = {
     "altium-ids": _app("formats/altium-ids"),  # stable ids of imported Altium objects
     "sch-import": _app("formats/sch-import", "model", "sch-objects", "altium-ids", "altium-records"),
     "altium-typefaces": _app("formats/altium-typefaces", "sexpr", "typeface-reader"),
-    "typeface-reader": _app("formats/pdf-fonts"),
+    "typeface-reader": _app("formats/pdf-fonts", "base64"),
     "pcb-import": _app("formats/pcb-import", "altium-typefaces", "model", "pcb-pours", "altium-rules", "board-shape-sources", "stackup", "altium-ids"),
-    "altium-io": _app("formats/io", "model", "cfb", "source-file", "sch-import", "pcb-import", "library-import-altium"),
+    "altium-io": _app("formats/io", "model", "cfb", "source-file", "sexpr", "sch-import", "pcb-import", "library-import-altium"),
     "library-import-altium": _app("library/library-import-altium", "library-pairing"),  # SchLib + PcbLib pairs into components
+    "release-preview": _app("formats/release-preview"),
+    "library-import-dblib": _app("library/library-import-dblib", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
     "sch-patch": _app("formats/sch-patch", "source-file", "altium-records"),
     "pcb-patch": _app("formats/pcb-patch", "source-file", "altium-records"),
     "source-copy": _app("formats/source-copy", "altium-io", "sch-patch", "pcb-patch", "pour-marker"),
@@ -235,7 +236,7 @@ MODULES = {
     "mcad-idf": _app("formats/mcad-idf", "mcad", "mcad-idx", optional=True),
     "mcad-step": _app("formats/mcad-step", "mcad", "step-import", "collision-3d", optional=True),
     "translator-table": _app("translator-table"),
-    "translator-registry": _app("formats/translator-registry", "translator-table", "obsolete-project"),
+    "translator-registry": _app("formats/translator-registry", "translator-table"),
     "translator-precision": _app("formats/translator-precision", "format-2-model"),
     "translator-provenance": _app("formats/translator-provenance"),
     "import-export": _app("formats/import-export", "model", "translator-registry"),
@@ -259,7 +260,7 @@ MODULES = {
     "dfa": _app("checks/dfa", "rules", optional=True),
     "constraints": _app("checks/constraints", "rules", "stackup", "impedance", "dfa", "length", optional=True),
     # Optional modules: skipped when this build does not include them.
-    "z-clearance": _app("checks/z-clearance", "rules", "stackup", optional=True),
+    "z-clearance": _app("checks/z-clearance", "geometry", "rules", "stackup", optional=True),
     "flex-drc": _app("checks/flex-drc", "rigid-flex", "rules", optional=True),
     "flex-fold": _app("canvas/flex-fold", "rigid-flex", optional=True),
     "collision-3d": _app("canvas/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
@@ -294,7 +295,7 @@ MODULES = {
     "length": _app("pcb/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
     "query-exchange": _app("checks/query-exchange"),
-    "query": _app("checks/query", "model", "design-query", "query-exchange", optional=True),
+    "query": _app("checks/query", "geometry", "model", "design-query", "query-exchange", optional=True),
     "xsignals": _app("pcb/xsignals", "rules", "query", optional=True),
     "signals-panel": _app("editor/signals-panel", "rules", "signals", "net-intent", "net-intent-index", optional=True),
     "topology": _app("pcb/topology", "rules", optional=True),
@@ -357,7 +358,7 @@ def translator_table():
 
 def translator_modules(entries, direction):
     roots = tuple(dict.fromkeys(root for entry in entries for root in entry["modules"][direction]))
-    return ("headless", "translators", "model") + (("obsolete-project",) if direction == "import" else ()) + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
+    return ("headless", "translators", "model") + roots + ("translator-adapters", "translator-exports", "translator-manufacturing")
 
 
 def load_jsc():
@@ -633,22 +634,36 @@ def jsc_cli_path():
 
     ATRIUM_MCP_ENGINE=inprocess keeps every call in the server's own JavaScriptCore context;
     ATRIUM_JSC_CLI names another jsc binary."""
-    if os.environ.get("ATRIUM_MCP_ENGINE", "").lower() in ("inprocess", "in-process", "jsc", "node"):
+    if os.environ.get("ATRIUM_MCP_ENGINE", "").strip().lower() in ("inprocess", "in-process", "jsc", "node"):
         return None
     path = os.environ.get("ATRIUM_JSC_CLI") or (JSC_HELPER if sys.platform == "darwin" else None)
     return path if path and os.path.isfile(path) and os.access(path, os.X_OK) else None
 
 
 def _resident(pid):
-    """Resident bytes of process `pid` (macOS proc_pid_rusage), or None."""
-    try:
-        lib = _resident.lib = getattr(_resident, "lib", None) or c.CDLL("/usr/lib/libproc.dylib")
-        info = (c.c_uint64 * 32)()
-        if lib.proc_pid_rusage(int(pid), 0, info) != 0:
+    """Resident bytes of process `pid` (macOS proc_pid_rusage, Linux /proc, or ps fallback), or None."""
+    if sys.platform == "darwin":
+        try:
+            lib = _resident.lib = getattr(_resident, "lib", None) or c.CDLL("/usr/lib/libproc.dylib")
+            info = (c.c_uint64 * 32)()
+            if lib.proc_pid_rusage(int(pid), 0, info) != 0:
+                return None
+            return int(info[8])  # rusage_info_v0: uuid (2 words), user, system, idle wakeups, interrupt wakeups, pageins, wired, resident
+        except (OSError, AttributeError):
             return None
-        return int(info[8])  # rusage_info_v0: uuid (2 words), user, system, idle wakeups, interrupt wakeups, pageins, wired, resident
-    except (OSError, AttributeError):
-        return None
+    if sys.platform.startswith("linux"):
+        try:
+            pages = int(Path("/proc/%d/statm" % int(pid)).read_text().split()[1])
+            return pages * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError):
+            pass
+    if os.name != "nt":
+        try:
+            out = subprocess.run(["ps", "-o", "rss=", "-p", str(int(pid))], capture_output=True, text=True, timeout=2).stdout.strip()
+            return int(out) * 1024 if out else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    return None
 
 
 class CliWorker:
@@ -752,10 +767,14 @@ def safe_which(name):
 
 class BoardRunner:
     def __init__(self, backend=None):
-        lib = load_jsc() if backend != "node" else None
+        env_engine = os.environ.get("ATRIUM_MCP_ENGINE", "").strip().lower()
+        want_node_only = backend == "node" or (backend is None and env_engine == "node")
+        want_jsc_only = backend == "jsc" or (backend is None and env_engine in ("inprocess", "in-process", "jsc"))
+        lib = load_jsc() if not want_node_only else None
         self.lib = lib
         self.jsc = JavaScriptCore(lib, ()) if lib else None
-        self.node = safe_which("node") if not self.jsc and backend != "jsc" else None
+        # Keep Node available for JIT _translate unless in-process JSC was explicitly chosen.
+        self.node = safe_which("node") if backend != "jsc" and (not self.jsc or not want_jsc_only) else None
         # Board calls run in the jsc helper when it is available (JIT); scripts keep their sandbox.
         self.cli = jsc_cli_path() if backend in (None, "jsc-cli") else None
         self.cli_worker = None
@@ -1043,15 +1062,16 @@ class BoardRunner:
 
     def _translate(self, request, modules, body, timeout, memory, companion, output, cancel_event=None):
         request["streamOutput"] = output is not None
-        if self.jsc:
-            request.update(modules=modules, timeoutS=timeout, memory=memory)
-            command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
-        else:
+        if self.node:
             request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
             command = [self.node, *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
+        else:
+            request.update(modules=modules, timeoutS=timeout, memory=memory)
+            command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
         head = json.dumps(request, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
         parts = (head, body) if companion is None else (head, body, companion)
-        response, data = _split(_run_child(command, parts, timeout, task="translation", output=output, cancel_event=cancel_event))
+        response, data = _split(_run_child(command, parts, timeout, task="translation", output=output,
+                                           cancel_event=cancel_event, memory=memory if self.node else None))
         if output is None:
             return response, data
         for file in response["files"]:
@@ -1089,19 +1109,27 @@ class TranslationCancelled(ValueError):
     code = "cancelled"
 
 
-def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None):
-    """Run with a hard deadline. Return stdout text, or just its header if files are spooled."""
+def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None, memory=None):
+    """Run with a hard deadline (and optional RSS limit). Return stdout text, or just its header if files are spooled."""
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE if output is None else output, stderr=subprocess.DEVNULL,
                                start_new_session=True)
     finished = None
-    if cancel_event is not None:
+    oom = None
+    if cancel_event is not None or memory is not None:
         from threading import Event, Thread
         finished = Event()
+        oom = Event()
         def monitor():
-            while not finished.wait(0.05):
-                if cancel_event.is_set():
+            while not finished.wait(0.02):
+                if cancel_event is not None and cancel_event.is_set():
                     process.kill()
                     return
+                if memory is not None:
+                    rss = _resident(process.pid)
+                    if rss is not None and rss > memory:
+                        oom.set()
+                        process.kill()
+                        return
         Thread(target=monitor, daemon=True).start()
     try:
         out, _ = process.communicate(_frames(parts), timeout=timeout + SCRIPT_GRACE)
@@ -1118,6 +1146,8 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
             finished.set()
     if cancel_event is not None and cancel_event.is_set():
         raise TranslationCancelled("Import cancelled before the destination was published.")
+    if oom is not None and oom.is_set():
+        raise ValueError("The %s used more than %d MB of memory and was stopped." % (task, memory >> 20))
     if output is not None:
         output.seek(0)
         out = output.readline()

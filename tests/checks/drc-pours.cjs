@@ -246,6 +246,23 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
       assert.equal(row.what,"Plane clearance");
       assert.equal(row.required,.6);
     }
+    // The online session gives what the batch gives: the plane's clearance is in its search distance too.
+    d.pcbDrawing = {pours:[region]};
+    const session = P.session(), defs = new Map();
+    const check = o => { const it = session.steps(d, defs, book, o); let step = it.next(); while (!step.done) step = it.next(); return step.value; };
+    const first = check({key:"plane", seq:1});
+    assert.deepEqual(first.violations, result.violations, "the online pour session reports the same plane clearance findings");
+    // A board that is opened and only looked at holds no copper index: the first run keeps its journal
+    // position alone, the next one builds the index, and the runs after that are incremental.
+    assert.equal(first.mode, "full");
+    assert.equal(session.size(), null, "the first run keeps no copper objects");
+    assert.equal(session.since(), 1, "the first run keeps its journal position");
+    const second = check({key:"plane", seq:2, changes:{ids:new Set(), items:new Map()}});
+    assert.equal(second.mode, "full", "the run after the first builds the index");
+    assert.ok(session.size().items > 0);
+    const third = check({key:"plane", seq:3, changes:{ids:new Set(), items:new Map()}});
+    assert.equal(third.mode, "incremental");
+    for (const run of [second, third]) assert.deepEqual(run.violations, result.violations);
   }
   delete plane.powerPlane;
   const book = R.create(), clearance = book.list.find(rule=>rule.type==="clearance");
@@ -315,6 +332,43 @@ test("verification runs in small steps (a large region is many idle slices)", ()
   const once = P.verify(d, new Map(), rules(.2));
   assert.ok(n > 6, "steps: " + n);
   assert.deepEqual(r.value.violations, once.violations);
+});
+
+test("pour gaps treat drill holes as voids rather than solid copper", () => {
+  const encodeIsland = (layer, net, pts) => {
+    const v = new DataView(new ArrayBuffer(4 + 16 * pts.length));
+    v.setUint32(0, pts.length, true);
+    pts.forEach(([x, y], i) => { v.setFloat64(4 + 16 * i, x / .00000254, true); v.setFloat64(12 + 16 * i, -y / .00000254, true); });
+    let s = ""; for (const b of new Uint8Array(v.buffer)) s += String.fromCharCode(b);
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    return {layer, net, bounds: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], count: 1, data: btoa(s)};
+  };
+  const d = board();
+  d.items.push(
+    {id: "big", kind: "pad", number: "1", net: "SIG", x: 15, y: 15, w: 6, h: 6, shape: "round", layer: "Multi", drill: 4},
+    {id: "slot", kind: "pad", number: "2", net: "SIG", x: 30, y: 15, w: 10, h: 6, shape: "oval", layer: "Multi", drill: 4, slotLength: 8}
+  );
+  // Two pour islands inside the 4 mm round and 8x4 mm slotted holes, 0.5 mm clear of the hole walls.
+  d.pcbDrawing = {pours: [
+    encodeIsland("Top", "GND", [[14, 14], [15, 14], [15, 15], [14, 15]]),
+    encodeIsland("Top", "GND", [[31, 14.5], [32, 14.5], [32, 15.5], [31, 15.5]])
+  ]};
+  // 0.3 mm rule passes (actual gap inside holes is 2 - sqrt(2) = 0.586 mm and 2 - sqrt(1^2 + 0.5^2) = 0.882 mm).
+  assert.deepEqual(P.verify(d, new Map(), rules(.3)).violations, []);
+  // 0.8 mm rule fails against round bore with actual ~0.586 mm (not 0!).
+  const v = P.verify(d, new Map(), rules(.8)).violations.find(x => x.otherId === "big");
+  assert.ok(v && Math.abs(v.actual - (2 - Math.SQRT2)) < .01, "round bore gap ~0.586, got " + v?.actual);
+
+  // Submerged obround pad with round drill and large-radius roundrect pad still report 0 mm shorts inside a solid pour.
+  const dSub = board();
+  dSub.items.push(
+    {id: "ob-round", kind: "pad", number: "1", net: "SIG", x: 15, y: 15, w: 10, h: 6, shape: "oval", layer: "Multi", drill: 4},
+    {id: "rr-large", kind: "pad", number: "2", net: "SIG", x: 35, y: 15, w: 6, h: 6, shape: "roundrect", roundrectRadiusRatio: .45, layer: "Multi", drill: 4}
+  );
+  dSub.pcbDrawing = {pours: [encodeIsland("Top", "GND", [[2, 2], [48, 2], [48, 28], [2, 28]])]};
+  const subs = P.verify(dSub, new Map(), rules(.2)).violations.filter(x => x.otherId === "ob-round" || x.otherId === "rr-large");
+  assert.equal(subs.length, 2);
+  assert.ok(subs.every(x => x.actual === 0), "submerged oval and large-radius roundrect report 0 mm shorts");
 });
 
 console.log(passed + " pour clearance tests passed");

@@ -238,13 +238,7 @@ globalThis.AtriumPourManager = (() => {
   let host = null, panel = null, ui = null, timer = 0, busy = false, lastClick = null;
   const selected = new Set();
   let rowsNow = [];
-  function el(tag, text, cls, attrs) {
-    const n = document.createElement(tag);
-    if (text != null) n.textContent = text;
-    if (cls) n.className = cls;
-    for (const [k, v] of Object.entries(attrs || {})) if (v != null && v !== false) n.setAttribute(k, v === true ? "" : v);
-    return n;
-  }
+  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {booleanAttrs: true}); }
   const btn = (text, fn, cls) => { const b = el("button", text, cls || "pm-btn ui-button", {type: "button"}); b.onclick = fn; return b; };
   const boardDoc = () => { const d = host?.doc?.(); return d?.kind === "pcb" ? d : null; };
   const U = () => G.Atrium?.units, unit = () => host?.units?.() === "mil" ? "mil" : "mm";
@@ -317,7 +311,7 @@ globalThis.AtriumPourManager = (() => {
   const ago = at => { try { return new Date(at).toLocaleTimeString(); } catch { return ""; } };
   function row(r) {
     const displayState = r.state === "poured" && !r.regions ? (r.fill === "outline" ? "outline" : "empty") : r.state;
-    const on = selected.has(r.id), node = el("div", null, "ui-row pm-row pm-" + (displayState === "empty" ? "empty-copper" : displayState === "outline" ? "outlines-only" : displayState) + (on ? " is-selected" : ""), {role: "option", "aria-selected": String(on), "data-id": r.id, id: "pm-opt-" + r.id});
+    const on = selected.has(r.id), node = el("div", null, "ui-row pm-row pm-" + (displayState === "empty" ? "empty-copper" : displayState === "outline" ? "outlines-only" : displayState), {role: "option", "aria-selected": String(on), "data-id": r.id, id: "pm-opt-" + r.id});
     const line = el("div", null, "pm-line");
     line.append(el("span", r.cutout ? "–" : String(r.priority), "pm-order"), el("span", nameOf(r), "pm-name"));
     if (r.locked) line.append(el("span", t("pours.locked"), "ui-badge"));
@@ -382,7 +376,7 @@ globalThis.AtriumPourManager = (() => {
   }
   function syncSelection() {
     if (!ui) return;
-    for (const n of ui.list.children) { const on = selected.has(n.dataset?.id); n.classList.toggle("is-selected", on); n.setAttribute?.("aria-selected", String(on)); }
+    for (const n of ui.list.children) { const on = selected.has(n.dataset?.id); n.setAttribute?.("aria-selected", String(on)); }
     ui.sel.disabled = !selected.size;
     const first = [...selected][0];
     if (first) { ui.list.setAttribute("aria-activedescendant", "pm-opt-" + first); ui.list.querySelector('[data-id="' + CSS.escape(first) + '"]')?.scrollIntoView?.({block: "nearest"}); }

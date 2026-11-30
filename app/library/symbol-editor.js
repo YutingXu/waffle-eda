@@ -242,7 +242,9 @@ globalThis.AtriumSymbolEditor = (() => {
       if (tool === "rect" || tool === "circle" || (tool === "arc" && drawing.points.length === 3)) finishDrawing();
       stage.render();
     }
-    canvas.addEventListener("pointercancel", () => {
+    // A capture taken mid-move or mid-marquee cancels it (after a release there is no drag left).
+    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, e => {
+      if (e.type === "lostpointercapture" && !drag) return;
       const before=drag?.moved && drag.before; drag=null;
       if(before)restore(before);else stage.render();
     });
@@ -378,7 +380,7 @@ globalThis.AtriumSymbolEditor = (() => {
     // ---------------- pin table
     function pinTable() {
       const s = el("div", null, "se-table-wrap");
-      const table = el("table", null, "se-table ui-sheet-fields"), head = el("tr");
+      const table = el("table", null, "ui-table se-table ui-sheet-fields"), head = el("tr");
       table.dataset.checkboxCells = "";
       const cols = [["number", "#"], ["name", "Name"], ["electrical", "Type"], ["orientation", "Side"], ["length", "Len"], ...(model.parts > 1 ? [["part", "Gate"]] : []), ["swapGroup", "Swap"], ["hidden", "Hid"], ["", ""]];
       for (const [, t] of cols) head.append(el("th", t));
@@ -499,8 +501,18 @@ globalThis.AtriumSymbolEditor = (() => {
       if (!v.ok) { hint.textContent = v.errors[0]; hint.classList.add("bad"); return; }
       saved = state(); dlg.close(); ctx.commit?.(d, place);
     }
-    function tryClose() { if (state() !== saved && typeof confirm === "function" && !confirm("Discard the changes to this symbol?")) return; dlg.close(); }
+    // Unsaved changes ask first: closing the editor, or a project switch closing its tab (dlg.mayDiscard).
+    // A switch may ask again before it commits; "Discard" holds for the same draft until keepDraft().
+    let discarded = null;
+    const unsaved = () => { const s = state(); return s !== saved && s !== discarded; };
+    function mayDiscard() {
+      if (!unsaved()) return true;
+      if (typeof confirm === "function" && !confirm("Discard the changes to this symbol?")) return false;
+      discarded = state(); return true;
+    }
+    function tryClose() { if (mayDiscard()) dlg.close(); }
     dlg.requestClose = () => tryClose();
+    Object.assign(dlg, {unsaved, mayDiscard, keepDraft: () => { discarded = null; }});
     ui.paletteSurface(dlg, "symbol", canvas, stage, {
       pins: () => model.pins,
       select: i => { clearSel(); gate = model.pins[i].part || gate; selection.pins.add(i); refresh(); },

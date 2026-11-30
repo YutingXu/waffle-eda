@@ -495,9 +495,6 @@
     "app/analysis/sim-menu.js": {
       "TS2339": 1
     },
-    "app/project/source-file.js": {
-      "TS2339": 1
-    },
     "app/pcb/stackup.js": {
       "TS2339": 2,
       "TS2353": 2,

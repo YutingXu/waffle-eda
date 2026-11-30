@@ -36,7 +36,7 @@ for _name, _spec in {
     "teardrops": _mod("pcb/teardrops", "model", "rules", "router"),
     "via-fence": _mod("pcb/via-fence", "geometry", "model", "rules", "router", "stackup", "board-shape", "polygon-pour"),
     "designator-place": _mod("pcb/designator-place", "model", "rules"),
-    "designator-plan": _mod("pcb/designator-plan", "designator-place"),
+    "designator-plan": _mod("pcb/designator-plan", "geometry", "designator-place"),
     "component-swap": _mod("library/component-swap", "model"),
     "diffpair": _mod("pcb/diffpair", "router", "rules"),
     "impedance": _mod("analysis/impedance"),
@@ -45,7 +45,7 @@ for _name, _spec in {
     "route-planner": _mod("pcb/route-planner", "autoplace", "autorouter", "fanout"),
     "plane-planner": _mod("pcb/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
     "dynamic-symbol": _mod("schematic/dynamic-symbol", "model", "library", "footprint-wizard"),
-    "query": _mod("checks/query", "model", "hierarchy", "component-classes"),
+    "query": _mod("checks/query", "geometry", "model", "hierarchy", "component-classes"),
     "legacy-command-contract": _mod("automation/legacy-command-contract", optional=False),
     "commands-headless": _mod("automation/commands-headless", "model", "legacy-command-contract", optional=False),
     "checks": _mod("checks/checks", "model", "waivers"),  # unified checks: check, waive, waivers
@@ -57,7 +57,7 @@ for _name, _spec in {
     "hdi": _mod("pcb/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("editor/support-placement", "model", "connectivity", "pcb-edit"),  # sync-placement
     "revisions": _mod("project/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
-    "diff": _mod("history/diff", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
+    "diff": _mod("history/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
     "rule-groups": _mod("checks/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("library/related-parts", "model"),  # parity-coming-soon: related components
 }.items():
@@ -65,7 +65,7 @@ for _name, _spec in {
 
 # ---------------------------------------------------------------- schema pieces
 S = lambda n=256, **k: dict({"type": "string", "maxLength": n}, **k)  # noqa: E731
-DOC = S(description="Document ID or name. Defaults to the first document the command applies to.")
+DOC = S(description="Document ID or name. Defaults to the document holding id (or the first of ids), else the first document the command applies to.")
 IDS = {"type": "array", "items": S(), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Object IDs (see select)."}
 REFS = {"type": "array", "items": S(64), "minItems": 1, "maxItems": 5000, "uniqueItems": True, "description": "Component designators."}
 SEL = {"document_id": DOC, "ids": IDS, "designators": REFS}
@@ -135,8 +135,18 @@ COMMANDS = {
     "duplicate": cmd("Duplicate objects (Paste Array): count copies offset by dx, dy mm each, with new designators.", "edit", ("edit-selection",),
                      dict(SEL, dx=MM(-1000), dy=MM(-1000), count={"type": "integer", "minimum": 1, "maximum": 100})),
     # objects
-    "add_items": cmd("Add primitives (pads, fills, regions, lines, arcs, keepouts, dimensions, vias, text, schematic graphics, ...) in the "
-                     "model's item format. The model validator refuses malformed items.", "edit", (),
+    "add_items": cmd("Add primitives in the model's item format (lengths in mm). Shapes by kind: "
+                     "track {kind:'track', points:[[x,y],...] or arc:{kind:'arc',c:[cx,cy],r,start,end,ccw}, layer, width, net?}; "
+                     "via {kind:'via', x, y, diameter, drill, net?, fromLayer?, toLayer?}; "
+                     "pad {kind:'pad', x, y, w, h, shape?, drill?, plated?, holeOnly?, slotLength?, slotAngle?, layer?, net?, number?}; "
+                     "label {kind:'label', x, y, text, layer?, size?, width?, angle?, justify?, mirrored?} (size=height, width=stroke); "
+                     "graphic {kind:'graphic', points:[[x,y],...] or arc:{kind:'arc',...}, layer?, width?, fill?, closed?, keepout?, keepoutRestrictions?}; "
+                     "polygon {kind:'polygon', points:[[x,y],...], layer, net?, name?, priority?, connectStyle?, clearance?, fill?, keepout?, keepoutRestrictions?}; "
+                     "part {kind:'part', def, x, y, ref, value, angle?, layer?, pinNets?}; "
+                     "wire {kind:'wire', points:[[x,y],...]}; junction {kind:'junction', x, y}; "
+                     "netlabel {kind:'netlabel', x, y, text, angle?}; power {kind:'power', x, y, text, style?, direction?}; "
+                     "port {kind:'port', x, y, text, io?, angle?}. Canonical layers: Top, Bottom, Inner 1, Silk, Bottom silk, Keepout, Multi.",
+                     "edit", (),
                      dict(document_id=DOC, items={"type": "array", "minItems": 1, "maxItems": 500, "items": {
                          "type": "object", "required": ["kind"], "maxProperties": 64, "properties": {"kind": {"enum": sorted(set(ITEM_KINDS))}, "id": S()}}}),
                      ["items"]),
@@ -148,6 +158,8 @@ COMMANDS = {
     "set_hop_overs": cmd("Turn hop-over wire crossings on or off for a schematic.", "edit", (), dict(document_id=DOC, on=BOOL), ["on"]),
     "add_document": cmd("Add a schematic sheet or PCB layout.", "edit", (), dict(kind={"enum": ["schematic", "pcb"]}, name=S(200, minLength=1)), ["kind", "name"]),
     "rename_document": cmd("Rename a document.", "edit", (), dict(document_id=DOC, name=S(200, minLength=1)), ["document_id", "name"]),
+    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", (), dict(document_id=DOC), ["document_id"]),
+    "rename_project": cmd("Rename the project.", "edit", (), dict(name=S(200, minLength=1)), ["name"]),
     "list_variants": cmd("List assembly variants and the active one.", "read", (), {}),
     "set_variant": cmd("Switch the active assembly variant (null: the base design).", "edit", (),
                        dict(variant={"type": ["string", "null"], "maxLength": 300}), ["variant"], allows_locked_revision=True),
@@ -298,6 +310,8 @@ COVERAGE = {
     "reveal-project": I("shows the project file in the desktop file manager, which only the desktop host has."),
     "add-existing": I("adds files through the editor's file panel; headless, import_design converts a design file."),
     "import-dxf": (T, "set_board_outline"), "export-dxf": (C, "export_dxf"), "import-altium": (T, "import_design"),
+    "import-rules": I("picks an external Altium .RUL file in the editor; headless rule changes use propose_rule_change."),
+    "import-stackup": I("picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose."),
     "import-report": (T, "import_design"),
     "panelize": (T, "panelize"),
     # drawings (draftsman): created and edited with edit_drawing, exported with export_drawing (and export_pdf)
@@ -309,7 +323,7 @@ COVERAGE = {
     "drawing-table": (T, "edit_drawing"), "drawing-text": (T, "edit_drawing"), "drawing-line": (T, "edit_drawing"),
     "fab": (T, "generate_fabrication"), "fab-outputs": (T, "generate_fabrication"), "output-jobs": (T, "run_output_job"), "step": (T, "export_step"),
     "print": (T, "export_pdf"), "export-pdf": (T, "export_pdf"), "export": (T, "export_kicad"), "export-altium": (T, "export_altium"),
-    "preferences": I(PREF), "preferences-page": I(PREF),
+    "preferences": I(PREF), "preferences-page": I(PREF), "customise-active-bar": I(PREF),
     "query-panel": (C, "query"), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
     "sheet-overview": I("Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist."),
     "navigator-panel": I(VIEW + " Navigator: list_nets, list_components and query."), "layer-sets": I(VIEW + " Layer visibility is view state; render takes layers."),
@@ -373,6 +387,12 @@ COVERAGE = {
     # design
     "library-panel": (T, "list_library"), "library-workspace": (T, "list_library"), "library-sources": (T, "list_library"), "related-components": (C, "related_components"), "symbol-editor": (T, "create_symbol"), "edit-symbol": (T, "create_symbol"),
     "footprint-editor": (T, "create_footprint"), "edit-footprint": (T, "create_footprint"), "footprint-wizard": (T, "create_footprint"),
+    # Keys of the focused Library list (lazy.js LIST_COMMANDS; app/library/library-ui.js listCommand).
+    "library-edit-symbol": (T, "create_symbol"), "library-edit-footprint": (T, "create_footprint"),
+    "library-duplicate": I("copies the component focused in the Library list into a new project-library definition. No headless tool duplicates a definition; "
+                           "create_symbol and create_footprint build one (footprint_def_id copies a footprint)."),
+    "library-delete": I("deletes the unused component focused in the Library list from the project library. No headless tool removes a library definition; "
+                        "list_library reports each definition and its use."),
     "rules": (T, "propose_rule_change"), "stackup": (T, "stackup_propose"), "hdi-setup": (C, "hdi_setup"), "fab-preset": (T, "apply_fab_preset"), "dfm-check": (T, "dfm_check"),
     "split-region": I("pointer drawing of rigid-flex regions; the stack is edited with stackup_propose."),
     "add-bend-line": I("pointer drawing of flex bend lines; the stack is edited with stackup_propose."),
@@ -390,6 +410,7 @@ COVERAGE = {
     "drc-next": I(VIEW + " Violations and their locations come from run_drc."), "drc-prev": I(VIEW + " Violations and their locations come from run_drc."),
     "insights-panel": (T, "list_insights"), "insights-next": I(VIEW + " Insights and their locations come from list_insights."),
     "insights-prev": I(VIEW + " Insights and their locations come from list_insights."), "insights-markers": I(VIEW + " list_insights returns the same insights."),
+    "close": I("closes the Insights card open over the canvas (app/checks/insights-ui.js). " + VIEW),
     "lasso-select": (C, "select"),
     "pin-swap": I("interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps."),
     "gate-swap": I("interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps."),
@@ -474,7 +495,10 @@ COVERAGE.update({"clipboard-panel": I(VIEW + " The clipboard history is per-user
                  "clipboard-picker": I("pastes an earlier copy from the per-user clipboard history; covered by duplicate and add_items.")})
 COVERAGE.update({"comments-panel": (T, "list_comments"), "comment-add": (T, "add_comment"), "comment-add-area": (T, "add_comment"),
                  "comments-show": I(VIEW + " Comment pins are an editor overlay; list_comments returns their locations."),
-                 "review-changes": (T, "diff_designs"), "diff-compare": (T, "diff_designs"), "diff-compare-with": (T, "diff_designs"), "compare-pick": (T, "diff_designs"), "compare-branches": (T, "diff_designs"), "changes-since-opened": (T, "diff_designs"), "comment-mode": (T, "add_comment")})
+                 "review-changes": (T, "diff_designs"), "diff-compare": (T, "diff_designs"), "diff-compare-with": (T, "diff_designs"), "compare-pick": (T, "diff_designs"), "compare-branches": (T, "diff_designs"), "changes-since-opened": (T, "diff_designs"), "comment-mode": (T, "add_comment"),
+                 "gerber-viewer": I(VIEW + " Displays Gerber/Excellon CAM layers interactively; fabrication packages are generated by generate_fabrication and checked via AtriumGerberParser."),
+                 "gerber-overlay": I(VIEW + " Live Gerber-over-PCB overlay is editor viewport state; generate_fabrication produces the matching CAM outputs."),
+                 "gerber-diff": I(VIEW + " Visual Gerber/Excellon diff runs in the interactive viewer; headless comparisons use diff_designs and AtriumGerberParser.compareLayer.")})
 # Netlists and Interactive Multi-Routing (app/schematic/netlist.js, app/pcb/multi-route.js; mcp/authoring.py).
 # Symbol Wizard (app/library/symbol-wizard.js): a symbol from a datasheet pin table.
 COVERAGE.update({"symbol-wizard": (T, "create_symbol_from_table")})
@@ -500,6 +524,20 @@ COVERAGE.update({"quick-open": I(NAV + " Quick open searches documents, recent f
                  "doc-next": I(NAV), "doc-prev": I(NAV), "close-document": I(NAV + " Closing hides the tab; the document stays in the project."),
                  "reopen-document": I(NAV), "focus-projects": I(VIEW), "cheatsheet": I(VIEW + " The key map is per-user; docs/shortcuts.md lists it."),
                  "rename-object": I("focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.")})
+# Keys of the focused Saved views and Slides lists (lazy.js LIST_COMMANDS; app/project/views-panel.js). The panel runs the optional
+# Butter commands, which are not in COMMANDS: run_command offers them only when the server starts with --enable-butter savedViews / slides.
+BUTTER_LIST = "acts on the row focused in the Views panel; headless, with --enable-butter %s, run_command %s takes %s."
+COVERAGE.update({
+    "views-rename": I(BUTTER_LIST % ("savedViews", "butter.savedViews.rename", "the view id and the new name")),
+    "views-remove": I(BUTTER_LIST % ("savedViews", "butter.savedViews.remove", "one view id per call")),
+    "views-copy-link": I("copies the focused saved view's waffle:// link to the system clipboard; headless, with --enable-butter savedViews, "
+                         "run_command butter.savedViews.list returns the view ids."),
+    "slides-move-earlier": I(BUTTER_LIST % ("slides", "butter.slides.reorder", "the slide ids in their new order")),
+    "slides-move-later": I(BUTTER_LIST % ("slides", "butter.slides.reorder", "the slide ids in their new order")),
+    "slides-remove": I(BUTTER_LIST % ("slides", "butter.slides.remove", "the slide id")),
+    "slides-present": I("presents full screen in the editor window from the focused slide; headless, with --enable-butter slides, run_command "
+                        "butter.slides.start takes the starting index and butter.slides.export-pdf renders the deck."),
+})
 # Schematic drawing and placement tools.
 COVERAGE["sch-noerc-unused"] = I("Finds unused pins on selected components or the current editor sheet. Headless add_items places No ERC markers at supplied coordinates.")
 for _a in ("sch-port", "sch-offsheet", "sch-sheet-symbol", "sch-sheet-entry", "sch-bus", "sch-bus-entry", "sch-noerc", "sch-text", "sch-textframe", "sch-frame",
@@ -568,11 +606,14 @@ def coverage(action):
     return {"status": hit[0], "target": hit[1]}
 
 
+PURE_READ_COMMANDS = sorted(n for n, s in COMMANDS.items() if s["kind"] == "read" and n != "export_dxf")
+
+
 # ---------------------------------------------------------------- MCP tools
 def tools(edit):
     """(name, description, props, required, kind) rows for automation.build_tools."""
-    mode = dict(edit["mode"], enum=["plan"] + edit["mode"]["enum"],
-                description="plan reports the change without writing anything. " + edit["mode"]["description"])
+    mode = dict(edit["mode"], enum=["read", "plan"] + edit["mode"]["enum"],
+                description="read runs read-only commands; plan reports the change without writing anything. " + edit["mode"]["description"])
     names = sorted(COMMANDS) + sorted(ALIASES)
     return [
         ("run_command", "Run one editor command headlessly, as the menu or key action would (see list_commands for each command's argument schema). "
@@ -638,8 +679,8 @@ def run_command(automation, a):
         raise ValueError("Set mode and source_sha256 on run_command, not in args.")
     validate(schema(name, automation), args, "args")
     mode = a.get("mode")
-    if mode == "read":
-        raise ValueError("Read mode is available only to Butter read commands.")
+    if mode == "read" and name not in PURE_READ_COMMANDS:
+        raise ValueError("Read mode is available only to read-only commands.")
     if name in ALIASES:
         tool = ALIASES[name]
         props = automation.tools[tool][1]

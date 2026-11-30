@@ -23,8 +23,6 @@ globalThis.AtriumCalculationSheet = (() => {
     return records().indexEvaluations(snapshot,instanceId).get(item.id);
   }
   function request(host, doc, item, update) {
-    const signal = G.AtriumLabs?.notebookSignal();
-    if (signal?.aborted) return null;
     const project = host.project(), revision = host.revision(), instanceId = actions().activeInstance(host,doc);
     const opts = {documentId:doc.id,blockId:item.id,instanceId,revision,host};
     const cached = recordOf(calc().peek(project,opts),item,doc.id,instanceId);
@@ -48,8 +46,6 @@ globalThis.AtriumCalculationSheet = (() => {
     if (other?.revision === revision && !other.controller.signal.aborted) { if (update && !other.record) other.updates.add(update); return other.record; }
     other?.controller.abort();
     const controller = new AbortController(), state = {revision,controller,updates:new Set(update ? [update] : [])};
-    const stop = () => controller.abort();
-    signal?.addEventListener("abort", stop, {once:true});
     instances.set(key,state); states.pending.add(controller);
     const active = () => !controller.signal.aborted && host.project() === project && host.revision() === revision && instances.get(key) === state;
     Promise.resolve(calc().evaluate(project,{...opts,signal:controller.signal})).then(snapshot => {
@@ -64,7 +60,7 @@ globalThis.AtriumCalculationSheet = (() => {
       for (const fn of state.updates) fn(state.record);
       state.updates.clear();
       host.invalidateDocument?.(doc.id,true);
-    }).finally(() => {states.pending.delete(controller); signal?.removeEventListener("abort", stop);});
+    }).finally(() => {states.pending.delete(controller);});
     return null;
   }
   function draw(ctx, item, o = {}) {
@@ -239,7 +235,6 @@ globalThis.AtriumCalculationSheet = (() => {
   }
 
   function compose(host = G.AtriumNavHost, existing = null, context = {}) {
-    if (G.AtriumLabs?.notebookEnabled() === false) return false;
     const project = host.project(), doc = host.doc(), revision = host.revision(), selection = host.selection();
     const instanceId = context.instanceId ?? actions().activeInstance(host,doc);
     if (!actions().writable(project,doc,host) || existing?.locked) locks();

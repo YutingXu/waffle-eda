@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const name of ["model","source-file","sexpr","revisions","zip","vendor/zipjs-deflate",
   "format-2-codec","format-2-units","format-2-values","format-2-model","format-2-models","format-2-closure",
-  "folder-project-engine","import-sidecars","obsolete-project","project-archive","step-import"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  "folder-project-engine","import-sidecars","project-archive","step-import"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const F = AtriumFormat2, M = AtriumFormat2Model, Z = AtriumProjectArchive, I = AtriumImportSidecars;
 const fixture = path.join(__dirname, "../fixtures/format-2/instrument"), manifest = "Instrument.waffle";
 const version = "6079a174015d0392a30cfb55e0dbb8d6f17e33eab740ba5850c5857998febf87";

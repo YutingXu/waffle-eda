@@ -516,7 +516,7 @@ globalThis.AtriumPCBEdit = (() => {
     // ctx: doc, defs, project, pcb, view, canvas, stage, selection, primary, select(ids,primary),
     // edit, info, draw, inspect, refreshDefs, unit, len, parseLength, layers, layerName, mode, drag, revision, hit(p), netAt(p)
     let ghostFlip = false, hud = globalThis.AtriumPref?.get("pcb.hud", false) === true, lastPointer = null, origin = null, snapMark = null, overlay = null, overlayCanvas = null;
-    let lockBypass = -1, modHeld = false;
+    let lockCue = null, lockCueTimer = 0, modHeld = false;
     // Ctrl (Cmd on macOS) held suspends object snap everywhere, as it does while dragging.
     const modifiers = e => { modHeld = !!(e.ctrlKey || e.metaKey); };
     for (const type of ["keydown", "keyup", "pointermove", "pointerdown"]) globalThis.addEventListener?.(type, modifiers, true);
@@ -583,25 +583,63 @@ globalThis.AtriumPCBEdit = (() => {
     function pointerDown(p) { origin = p; }
 
     // ---------- locks
-    function guardLocked(ids, label, proceed) {
+    function lockedItemLabel(item) {
+      if (!item) return "Object";
+      if (item.ref) return item.ref;
+      if (item.kind === "via") return item.net ? item.net + " via" : "Via";
+      const k = item.kind ? item.kind[0].toUpperCase() + item.kind.slice(1) : "Object";
+      return item.net ? k + " (" + item.net + ")" : k;
+    }
+    function lockedAnchor(item) {
+      if (!item) return null;
+      if (Number.isFinite(item.x) && Number.isFinite(item.y)) return [item.x, item.y];
+      if (Array.isArray(item.points) && item.points.length) {
+        const a = item.points[0], b = item.points[item.points.length - 1];
+        if (a && b && Number.isFinite(a[0]) && Number.isFinite(b[0])) return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      }
+      if (Array.isArray(item.a) && Array.isArray(item.b)) return [(item.a[0] + item.b[0]) / 2, (item.a[1] + item.b[1]) / 2];
+      return null;
+    }
+    function lockGlyph() {
+      const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("class", "icon"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+      const rect = document.createElementNS(ns, "rect");
+      rect.setAttribute("x", "5"); rect.setAttribute("y", "11"); rect.setAttribute("width", "14"); rect.setAttribute("height", "9"); rect.setAttribute("rx", "1.5");
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("d", "M8 11V8a4 4 0 0 1 8 0v3");
+      svg.append(rect, path);
+      return svg;
+    }
+    function showLockCue(locked) {
+      if (lockCueTimer) { clearTimeout(lockCueTimer); lockCueTimer = 0; }
+      lockCue?.remove(); lockCue = null;
+      const stage = ctx.stage?.(), v = ctx.view?.();
+      if (!stage || typeof document === "undefined") return;
+      const pt = lockedAnchor(locked[0]);
+      const screen = pt && v?.worldToScreen ? v.worldToScreen(pt) : null;
+      const w = stage.clientWidth || 0, h = stage.clientHeight || 0;
+      const sx = screen ? Math.max(24, Math.min((w || screen[0] + 24) - 24, screen[0])) : Math.round(w / 2);
+      const sy = screen ? Math.max(28, Math.min((h || screen[1] + 16) - 16, screen[1])) : Math.round(h / 2);
+      const cue = el("span", null, "ui-overlay-label pcb-lock-cue");
+      cue.setAttribute("aria-hidden", "true");
+      cue.style.setProperty("--cue-x", Math.round(sx) + "px");
+      cue.style.setProperty("--cue-y", Math.round(sy) + "px");
+      cue.append(lockGlyph(), el("span", locked.length === 1 ? (locked[0].ref || "Locked") : locked.length + " locked"));
+      const M = globalThis.AtriumMotionUI;
+      if (!M || M.moves("pointer")) cue.dataset.motion = "shake";
+      else if (M.enabled("pointer")) cue.dataset.motion = "fade";
+      stage.append(cue);
+      lockCue = cue;
+      lockCueTimer = setTimeout(() => { if (lockCue === cue) lockCue = null; cue.remove(); lockCueTimer = 0; }, 1100);
+    }
+    function guardLocked(ids) {
       const d = ctx.doc(), locked = lockedIn(d, ids);
-      if (!locked.length || lockBypass === ctx.selectionVersion()) return true;
-      const dlg = el("dialog", null, "ui-dialog message-dialog pcb-edit-lock"); dlg.setAttribute("aria-label", "Locked objects");
-      const title = el("h2", "Locked objects", "ui-dialog-title");
-      const body = el("p", locked.length + (locked.length === 1 ? " selected object is" : " selected objects are") + " locked. " + label + " anyway?", "ui-dialog-body");
-      const cancel = button("Cancel", () => dlg.close());
-      const go = button(label + " anyway", () => { lockBypass = ctx.selectionVersion(); dlg.close(); proceed?.(); });
-      const unlock = button("Unlock all in selection", () => { dlg.close(); ctx.edit(() => applyLock(ctx.doc(), lockPlan(ctx.doc(), ids, false)), undefined, locked); ctx.info(locked.length + " objects unlocked."); proceed?.(); });
-      const actions = el("div", null, "ui-dialog-actions");
-      for (const action of [cancel, go, unlock]) action.classList.add("ui-button");
-      go.dataset.variant = label === "Delete" ? "danger" : "primary";
-      go.dataset.uiDefault = "false";
-      actions.append(cancel, go, unlock);
-      dlg.append(title, body, actions);
-      document.body.append(dlg);
-      dlg.addEventListener("close", () => dlg.remove(), {once: true});
-      globalThis.AtriumShell?.adoptDialog?.(dlg, {initialFocus: cancel});
-      dlg.showModal(); cancel.focus();
+      if (!locked.length) return true;
+      showLockCue(locked);
+      const msg = locked.length === 1 ?
+        lockedItemLabel(locked[0]) + " is locked — unlock in Inspector" :
+        plural(locked.length, "object") + " are locked — unlock in Inspector";
+      ctx.info(msg);
       return false;
     }
 
@@ -629,7 +667,7 @@ globalThis.AtriumPCBEdit = (() => {
         }
         ctx.view().invalidate(); ctx.draw(); return;
       }
-      if (!guardLocked(plan.parts.map(p => p.id), "Flip", () => run())) return;
+      if (!guardLocked(plan.parts.map(p => p.id))) return;
       run();
       function run() {
         let refreshed = [], changed = [];
@@ -783,7 +821,7 @@ globalThis.AtriumPCBEdit = (() => {
         case "lock": case "unlock": {
           const plan = lockPlan(d, ctx.selection(), a === "lock");
           if (plan.ids.length) ctx.edit(() => applyLock(ctx.doc(), plan));
-          ctx.info(plan.ids.length + (a === "lock" ? " objects locked." : " objects unlocked.")); return true;
+          ctx.info(plural(plan.ids.length, "object") + (a === "lock" ? " locked." : " unlocked.")); return true;
         }
         case "union-create": case "union-break": case "union-add": {
           const plan = unionPlan(d, ctx.selection(), a.slice(6), ctx.primary());

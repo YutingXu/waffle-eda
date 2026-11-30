@@ -1390,7 +1390,7 @@ globalThis.AtriumBOMOptimiser = (() => {
     function update(collected, pre) {
       try {
         analysis = pre || analyse(host.project(), {collected, source: collected?.source, board: collected?.board?.id});
-      } catch (e) { left.replaceChildren(el("p", e.message, "bomopt-empty")); return; }
+      } catch (e) { left.replaceChildren(el("p", e.message, "ui-empty bomopt-empty")); return; }
       chosen = new Set(analysis.proposals.filter(p => p.selected).map(p => p.id));
       costing = null;
       paint(); paintCost();
@@ -1410,14 +1410,14 @@ globalThis.AtriumBOMOptimiser = (() => {
       const props = analysis.proposals;
       const head = el("h3", "Proposals"); head.append(el("span", " " + props.length, "bomopt-count"));
       left.append(head);
-      if (!props.length) left.append(el("p", "No consolidation found. Every passive line is already distinct by value, package or rating.", "bomopt-empty"));
+      if (!props.length) left.append(el("p", "No consolidation found. Every passive line is already distinct by value, package or rating.", "ui-empty bomopt-empty"));
       const list = el("ul", null, "bomopt-list");
       for (const p of props.slice(0, 300)) list.append(proposalRow(p));
       if (props.length > 300) list.append(el("li", "Showing 300 of " + props.length + ".", "bomopt-more"));
       left.append(list);
       const ch = el("h3", "Checks"); ch.append(el("span", " " + analysis.checks.length, "bomopt-count"));
       left.append(ch);
-      if (!analysis.checks.length) left.append(el("p", "No issues found.", "bomopt-empty"));
+      if (!analysis.checks.length) left.append(el("p", "No issues found.", "ui-empty bomopt-empty"));
       for (const c of analysis.checks) {
         const box = el("details", null, "bomopt-check sev-" + c.severity);
         box.dataset.id = c.id;
@@ -1586,9 +1586,9 @@ globalThis.AtriumBOMOptimiser = (() => {
     const fmt = (n, cur) => (cur ? cur + " " : "") + (n >= 100 ? n.toFixed(2) : n >= 1 ? n.toFixed(3) : n.toFixed(4));
     function paintResults(out) {
       out.replaceChildren();
-      if (!costing) { out.append(el("p", activeProviders().length ? "Choose Get prices to look up the optimised BOM." : "No supplier is enabled. Waffle stays offline until you set one up.", "bomopt-empty")); return; }
+      if (!costing) { out.append(el("p", activeProviders().length ? "Choose Get prices to look up the optimised BOM." : "No supplier is enabled. Waffle stays offline until you set one up.", "ui-empty bomopt-empty")); return; }
       const c = costing;
-      const t = el("table", null, "bomopt-table");
+      const t = el("table", null, "ui-table bomopt-table");
       const h = el("tr"); for (const x of ["Supplier", "Lines", "Per build", "Per board"]) h.append(el("th", x));
       const tb = el("tbody");
       for (const s of c.suppliers) { const r = el("tr"); r.append(el("td", s.supplier), el("td", s.lines + "/" + c.lineCount, "num"), el("td", fmt(s.total, ""), "num"), el("td", fmt(s.perBoard, ""), "num")); tb.append(r); }
@@ -1607,7 +1607,7 @@ globalThis.AtriumBOMOptimiser = (() => {
       }
       const det = el("details", null, "bomopt-lines");
       det.append(el("summary", "Chosen offers"));
-      const lt = el("table", null, "bomopt-table"), lh = el("tr");
+      const lt = el("table", null, "ui-table bomopt-table"), lh = el("tr");
       for (const x of ["Designators", "Qty", "Supplier", "SKU", "Unit", "Line"]) lh.append(el("th", x));
       const lhead = el("thead"); lhead.append(lh); const lb = el("tbody");
       for (const r of c.rows.slice(0, 500)) {

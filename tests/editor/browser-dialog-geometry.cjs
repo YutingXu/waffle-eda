@@ -19,7 +19,7 @@ const profiles = [
 ];
 const surfaces = '[data-geometry-surface]';
 const modal = 'dialog[open]:visible';
-const fixtureGroups = ["core", "native", "library", "canvas", "extensions", "review", "pcb-tools", "notebook"];
+const fixtureGroups = ["core", "native", "library", "canvas", "extensions", "review", "pcb-tools", "notebook", "automation", "workflows", "narrow"];
 const platformPanels = [
   {platform:"macOS", source:"native/macos/main.swift", flow:"Native save confirmation, imported first Save, stale member decision and system file/directory pickers"},
   {platform:"Linux", source:"native/linux/waffle.py", flow:"GTK confirmation and system file/directory pickers"},
@@ -157,19 +157,19 @@ async function preferences(page, session, profile, report, save) {
   const surface = (await snapshotSurfaces(page)).find(item => item.sources.includes("app/editor/prefs.js"));
   if (surface) report.dialogs.push({...surface, action:"Preferences", context:"preferences", fields:0, sections:0, failures:[]});
   const builtIn = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard",
-    "extensions", "library", "collaboration", "labs"];
-  for (const state of ["preview", "labs"]) {
-    if (state === "labs") await page.evaluate(() => AtriumPrefs.set("labs.notebook", true));
+    "toolbars", "extensions", "library", "collaboration"];
+  for (const state of ["default"]) {
     const pages = await page.evaluate(() => AtriumPrefs.pages());
     for (const entry of pages) {
       const repeat = seen.has(entry.id);
-      if (repeat && !(state === "labs" && ["keyboard","mouse"].includes(entry.id))) continue;
+      if (repeat) continue;
       const button = dialog.getByRole("button", {name:entry.title, exact:true}).first();
       if (await button.isVisible()) await button.click();
       else await page.evaluate(id => { AtriumPrefs.open(id); }, entry.id);
       await scope.locator(".prf-page-body").waitFor();
       if (entry.id === "keyboard") await page.waitForFunction(() => !/Loading search preferences/.test(document.querySelector(".prf-page-body")?.textContent));
       if (entry.id === "appearance") await scope.locator(".thp-group").first().waitFor();
+      if (entry.id === "toolbars") await scope.locator(".prf-page-body input").first().waitFor();
       assert.equal(await scope.getAttribute("data-shown"), entry.id);
       const title = scope.locator(".prf-page-title:visible");
       assert.equal(await title.count(), 1, "The selected Preferences page has one visible title.");
@@ -177,18 +177,19 @@ async function preferences(page, session, profile, report, save) {
       const restore = scope.getByRole("button", {name:"Restore Defaults…", exact:true});
       const quiet = await restore.evaluate(node => {
         const style = getComputedStyle(node);
-        return style.backgroundColor === "rgba(0, 0, 0, 0)" && parseFloat(style.borderLeftWidth) === 0;
+        return node.dataset.variant === "quiet" && style.backgroundColor === "rgba(0, 0, 0, 0)" &&
+          (parseFloat(style.borderLeftWidth) === 0 || style.borderLeftColor === "rgba(0, 0, 0, 0)");
       });
       assert.ok(quiet, "Restore Defaults is a quiet action.");
       const renderProblems = await scope.getByText(/^This page failed to load:/).allTextContents();
       if (renderProblems.length) report.errors.push(...renderProblems.map(problem => `${entry.title}: ${problem}`));
       const items = await G.fields(page, session, scope), geometry = await G.preferenceGeometry(page);
-      const textBaselines = await G.textBaselines(page, session, scope);
-      const {census, metrics:coverage} = await fieldCoverage(scope,textBaselines);
-      const measurements = [...G.fieldResults(items), ...G.baselineResults(textBaselines), ...coverage, ...geometry.result, ...await G.keyListGeometry(scope)];
+      const fieldText = await G.measureFieldText(page, session, scope);
+      const {census, metrics:coverage} = await fieldCoverage(scope,fieldText);
+      const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...geometry.result, ...await G.keyListGeometry(scope), ...await G.viewportGeometry(dialog)];
       const visit = repeat ? (report.preferenceStates ||= []) : report.preferences;
       visit.push({id:entry.id, name:entry.title, state, fields:items.length, rows:geometry.rows, groups:geometry.groups,
-        renderProblems, textBaselines, census, measurements, failures:G.failures(measurements)});
+        renderProblems, fieldText, census, measurements, failures:G.failures(measurements)});
       if (surface) {
         const coverage = report.dialogs.find(item => item.id === surface.id);
         coverage.fields += items.length;
@@ -219,13 +220,13 @@ async function appearanceSystemFields(page, session, scope, report) {
     for (const name of ["Preferred light theme","Preferred dark theme"])
       await themes.getByRole("combobox", {name, exact:true}).waitFor();
     const items = await G.fields(page, session, themes);
-    const textBaselines = await G.textBaselines(page, session, themes);
-    const {census, metrics:coverage} = await fieldCoverage(themes,textBaselines);
-    assert.equal(textBaselines.length, 2);
-    assert.ok(textBaselines.every(field => field.mode === "inline" && field.disposition === "measured"));
-    const measurements = [...G.fieldResults(items), ...G.baselineResults(textBaselines), ...coverage];
-    report.preferenceStates.push({id:"appearance", name:"Appearance (system themes)", state:"system-theme",
-      fields:items.length, textBaselines, census, measurements, failures:G.failures(measurements)});
+    const fieldText = await G.measureFieldText(page, session, themes);
+    const {census, metrics:coverage} = await fieldCoverage(themes,fieldText);
+    assert.equal(fieldText.length, 2);
+    assert.ok(fieldText.every(field => field.mode === "inline" && field.disposition === "measured"));
+    const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage];
+    (report.preferenceStates ||= []).push({id:"appearance", name:"Appearance (system themes)", state:"system-theme",
+      fields:items.length, fieldText, census, measurements, failures:G.failures(measurements)});
   } finally {
     await follow.uncheck();
   }
@@ -269,9 +270,9 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
     try { report.controls.push(await probe()); }
     catch (error) { report.errors.push(`One-pixel Preferences control: ${error.message}`); }
   }
-  const autosaveText = async () => (await G.textBaselines(page,session,scope))
+  const autosaveText = async () => (await G.measureFieldText(page,session,scope))
     .find(item => item.control === "prf-general-autosaveMinutes");
-  try { report.controls.push(...await G.assertBaselinePerturbations(number, autosaveText)); }
+  try { report.controls.push(...await G.assertFieldTextPerturbations(number, autosaveText, {move:"value"})); }
   catch (error) { report.errors.push(`Preferences compound field text mutation: ${error.message}`); }
   const original = Number(await number.inputValue());
   const unit = stepper.locator(".prf-unit");
@@ -307,6 +308,13 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   await warning.getByRole("button", {name:"Restore Defaults", exact:true}).click();
   await page.waitForFunction(expected => AtriumPrefs.get("general.autosaveMinutes") === expected, original);
   assert.equal(Number(await number.inputValue()), original, "Confirming Restore Defaults restores the page's value.");
+  const beforeReset = new Set((await snapshotSurfaces(page)).map(surface => surface.id));
+  await scope.getByRole("button", {name:"Reset all settings…", exact:true}).click();
+  const resetWarning = page.getByRole("dialog", {name:"Reset all settings?", exact:true});
+  await resetWarning.waitFor();
+  await auditDialogs(page, session, report, "Reset all settings", "preferences", beforeReset);
+  await resetWarning.getByRole("button", {name:"Cancel", exact:true}).click();
+  await resetWarning.waitFor({state:"hidden"});
 
   await dialog.evaluate(dialog => {
     const node = document.createElement("kbd"); node.dataset.geometryStray = "true";
@@ -336,9 +344,10 @@ async function narrowPreferences(page, session, dialog, scope, report) {
       expanded += await scope.locator(".prf-page-title,.prf-label,.prf-help").evaluateAll(nodes =>
         nodes.filter(node => /^\[[^\]]+\]$/.test(node.textContent.trim())).length);
       const items = await G.fields(page, session, scope), geometry = await G.preferenceGeometry(page, {narrow:true});
-      const textBaselines = await G.textBaselines(page, session, scope);
-      const {census, metrics:coverage} = await fieldCoverage(scope,textBaselines);
-      const measurements = [...G.fieldResults(items), ...G.baselineResults(textBaselines), ...coverage, ...geometry.result];
+      const fieldText = await G.measureFieldText(page, session, scope);
+      const {census, metrics:coverage} = await fieldCoverage(scope,fieldText);
+      const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...geometry.result,
+        ...await G.viewportGeometry(dialog)];
       const accessibleHelp = await scope.locator(".prf-row:has(.prf-help)").evaluateAll(rows => rows.flatMap(row => {
         const help = row.querySelector(".prf-help");
         const input = row.querySelector("input[aria-describedby],select[aria-describedby]");
@@ -348,11 +357,11 @@ async function narrowPreferences(page, session, dialog, scope, report) {
       }));
       assert.ok(accessibleHelp.length && accessibleHelp.every(item => item.complete), "The full narrow-layout help stays available to its control.");
       report.narrowPreferences ||= [];
-      report.narrowPreferences.push({id, name:`${id} (390px pseudo-locale)`, locale, width:390, fields:items.length, accessibleHelp:accessibleHelp.length, textBaselines, census,
+      report.narrowPreferences.push({id, name:`${id} (390px pseudo-locale)`, locale, width:390, fields:items.length, accessibleHelp:accessibleHelp.length, fieldText, census,
         measurements, failures:G.failures(measurements)});
       if (id === "general") {
         const caption = scope.locator('label[for="prf-general-language"]');
-        const languageText = async () => (await G.textBaselines(page,session,scope))
+        const languageText = async () => (await G.measureFieldText(page,session,scope))
           .find(item => item.control === "prf-general-language");
         report.controls.push(await G.assertStackedCaptionPerturbation(caption,languageText));
       }
@@ -504,7 +513,9 @@ async function shortcuts(page, session, profile, report) {
   await saveDescription.scrollIntoViewIfNeeded();
   samples.push(await renderedShortcut(saveDescription.locator("xpath=following-sibling::dd[1]").locator(shortcut).first(), "Shortcut reference"));
   await auditDialogs(page, session, report, "Shortcut reference", "shortcuts", new Set());
-  await reference.getByRole("button", {name:"Done", exact:true}).click();
+  // The cheat sheet has no action footer, so it closes with its heading's Close button (docs/ui-library.md#close).
+  await reference.getByRole("button", {name:"Close keyboard shortcuts", exact:true}).click();
+  await reference.waitFor({state:"hidden"});
 
   await page.evaluate(() => AtriumNavHost.act("keyboard-shortcuts"));
   const editor = page.getByRole("dialog", {name:"Keyboard shortcuts editor"});
@@ -600,27 +611,29 @@ async function auditDialogs(page, session, report, action, context, original) {
     if (!await locator.isVisible()) continue;
     try {
       const items = await G.fields(page, session, locator), sections = await G.dialogSections(locator);
-      const textBaselines = await G.textBaselines(page, session, locator);
-      const {census, metrics:coverage} = await fieldCoverage(locator,textBaselines);
-      const measurements = [...G.fieldResults(items), ...G.baselineResults(textBaselines), ...coverage, ...sections, ...await G.keyListGeometry(locator)];
+      const fieldText = await G.measureFieldText(page, session, locator);
+      const {census, metrics:coverage} = await fieldCoverage(locator,fieldText);
+      const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...sections, ...await G.keyListGeometry(locator), ...await G.viewportGeometry(locator)];
       const strays = await strayShortcuts(locator);
       report.dialogs.push({...surface, action, context, fields:items.length, sections:sections.length,
-        textBaselines, census, measurements, failures:G.failures(measurements)});
-      if (surface.name === "Insert palette" && !report.controls.some(probe => probe.label === "Insert palette provider refresh")) {
+        fieldText, census, measurements, failures:G.failures(measurements)});
+      if ((surface.name === "Insert palette" || action === "insert-palette") && !report.controls.some(probe => probe.label === "Insert palette provider refresh")) {
         const refresh = await locator.evaluate(async dialog => {
           const input = dialog.querySelector("input[role=combobox]");
           const results = document.getElementById(input.getAttribute("aria-controls"));
           const before = input.placeholder, records = [];
           const observer = new MutationObserver(changes => records.push(...changes));
           observer.observe(input,{attributes:true,attributeFilter:["placeholder"]});
-          observer.observe(results,{childList:true});
+          observer.observe(results,{childList:true, subtree:true});
+          let off = () => {};
           try {
-            AtriumPalette.invalidateProvider("extensions");
-            await new Promise(resolve => requestAnimationFrame(resolve));
+            off = AtriumPalette.registerProvider("geometry-probe", () => [{key:"insert:geometry-probe", kind:"insert", label:"Geometry probe item", boost:1000, run:()=>{}}]);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             records.push(...observer.takeRecords());
-            return {before, after:input.placeholder, rendered:records.some(record => record.target === results),
+            return {before, after:input.placeholder,
+              rendered:records.some(record => results.contains(record.target)) && results.textContent.includes("Geometry probe item"),
               writes:records.filter(record => record.target === input).length};
-          } finally { observer.disconnect(); }
+          } finally { off(); observer.disconnect(); }
         });
         assert.ok(refresh.rendered, "The open Insert palette rendered the provider refresh.");
         assert.ok(refresh.before, "The Insert palette has a visible search hint.");
@@ -629,27 +642,35 @@ async function auditDialogs(page, session, report, action, context, original) {
         report.controls.push({label:"Insert palette provider refresh", ...refresh});
       }
       if (surface.name === "Add Comment" && !report.controls.some(probe => probe.label.startsWith("Comment caption text"))) {
-        const readComment = async () => (await G.textBaselines(page,session,locator)).find(item => item.control === "Comment");
-        const comment = textBaselines.find(item => item.control === "Comment");
-        assert.equal(comment?.mode,"multiline","The review form pairs its caption with its first visible textarea line.");
+        const readComment = async () => (await G.measureFieldText(page,session,locator)).find(item => item.control === "Comment");
+        const comment = fieldText.find(item => item.control === "Comment");
+        assert.equal(comment?.mode,"multiline","The review form centres its caption on its first visible textarea line.");
         const field = locator.getByRole("textbox",{name:"Comment",exact:true}), originalValue = await field.inputValue();
         const caption = locator.locator("label > span", {hasText:/^Comment$/});
         await field.fill("Review this connection.\nConfirm before release.");
         try {
-          assert.deepEqual(G.failures(G.baselineResults([await readComment()])),[]);
-          report.controls.push(...await G.assertBaselinePerturbations(caption,readComment,{captionOnly:true}));
+          assert.deepEqual(G.failures(G.fieldTextResults([await readComment()])),[]);
+          report.controls.push(...await G.assertFieldTextPerturbations(caption,readComment,{move:"caption"}));
         } finally { await field.fill(originalValue); }
+      }
+      if (surface.name === "Edit table" && !report.controls.some(probe => probe.label.startsWith("Column width (mm) "))) {
+        // An 11 px caption beside a 12 px field: centred on the field's box, so a 1px move of either must fail.
+        const readWidth = async () => (await G.measureFieldText(page,session,locator)).find(item => item.label === "Column width (mm)");
+        const caption = locator.locator("label.table-field > span", {hasText:/^Column width \(mm\)$/});
+        assert.deepEqual(G.failures(G.fieldTextResults([await readWidth()])),[]);
+        report.controls.push(...await G.assertFieldTextPerturbations(caption,readWidth,{move:"caption"}));
+        report.controls.push(...await G.assertFieldTextPerturbations(caption.locator("xpath=following-sibling::input[1]"),readWidth,{move:"field"}));
       }
       if (surface.name === "Auto Place (Proposal)" && report.profile === "touch") {
         // The draft opens before the proposal arrives. Check the enlarged, settled form as well.
         await locator.locator(".autoplace-alt").first().waitFor();
-        const current = () => G.textBaselines(page,session,locator);
+        const current = () => G.measureFieldText(page,session,locator);
         const prepared = (await current()).filter(row => ["Place","Strategy","Seed"].includes(row.label));
         assert.equal(prepared.length,3);
-        assert.deepEqual(G.failures(G.baselineResults(prepared)),[]);
+        assert.deepEqual(G.failures(G.fieldTextResults(prepared)),[]);
         const readPlace = async () => (await current()).find(item => item.label === "Place");
         const caption = locator.locator("label.autoplace-field > span",{hasText:/^Place$/});
-        report.controls.push(...await G.assertBaselinePerturbations(caption,readPlace,{captionOnly:true}));
+        report.controls.push(...await G.assertFieldTextPerturbations(caption,readPlace,{move:"caption"}));
       }
       report.strays.push(...strays.map(issue => ({...issue, surface:surface.name})));
     } catch (error) {

@@ -16,14 +16,12 @@
 #collab-share {gap:var(--s-4);font-weight:var(--fw-medium);white-space:nowrap}
 #collab-share .icon {width:15px;height:15px}
 .collab-person {position:relative;display:flex}
-.collab-face,#collab-more {display:inline-grid;place-items:center;flex:none;width:24px;height:24px;border:1px solid currentColor;border-radius:var(--r-pill);
-  font-size:var(--fs-11);font-weight:var(--fw-semibold);line-height:1}
-#collab-more {grid-template:minmax(0,1fr) / minmax(0,1fr);padding:0;border-color:var(--line-strong);background:var(--raised);color:var(--ink)}
-#collab-more.is-wide {width:33px}
+.collab-face,#collab-more {flex:none}
+#collab-more {grid-template:minmax(0,1fr) / minmax(0,1fr);padding:0}
+#collab-more.is-wide {inline-size:33px}
 #collab-people button:focus-visible {outline:2px solid var(--focus);outline-offset:1px}
 .collab-person-tip {display:none;position:absolute;z-index:var(--z-popover);inset-block-start:calc(100% + 5px);inset-inline-end:0;width:max-content;
-  max-width:min(280px,65vw);gap:var(--s-2);padding:var(--s-6) var(--s-8);border:1px solid var(--line-strong);border-radius:var(--r-md);
-  background:var(--menu-bg);color:var(--ink);box-shadow:var(--elev-2);font-size:var(--fs-12);text-align:start;overflow-wrap:anywhere}
+  max-width:min(280px,65vw);gap:var(--s-2);text-align:start;overflow-wrap:anywhere}
 .collab-person-tip::before {content:"";position:absolute;inset-inline:0;bottom:100%;height:6px}
 /* Focus only, never hover (a click opens People here). */
 .collab-person:focus-within:not(.is-dismissed) > .collab-person-tip {display:grid}

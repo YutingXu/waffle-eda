@@ -6,7 +6,6 @@ const {pathToFileURL} = require("node:url");
 
 module.exports = async function touchPrecision(browser) {
   const page = await browser.newPage({viewport:{width:1450,height:950},hasTouch:true,deviceScaleFactor:1.5});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   const errors=[];
   page.on("pageerror",e=>errors.push(e.stack));
   try {
@@ -212,6 +211,22 @@ module.exports = async function touchPrecision(browser) {
       f.remove();delete vv.height;return {y,pan:cam.cy!==end.cy,unchanged:length===h.undoSteps().history.length};
     });
     assert.ok(inline.y<320&&inline.pan&&inline.unchanged,"inline text camera scrolls above keyboard without editing the design");
+    // A focused field removed under the keyboard (an inspector rebuilt on Return) sends no focusout in
+    // WebKit (the Mac and iPad apps); Chromium sends one, so the window swallows it here. The keyboard
+    // closing still lets the viewport go.
+    const removed=await page.evaluate(async()=>{
+      const vv=window.visualViewport,box=AtriumNavHost.canvas().parentNode,f=document.createElement("textarea");
+      const webkit=e=>{if(e.target===f)e.stopImmediatePropagation();};addEventListener("focusout",webkit,true);
+      f.style.cssText="position:absolute;left:36%;bottom:4%;width:100px;height:30px";box.append(f);f.focus();
+      Object.defineProperty(vv,"height",{configurable:true,value:320});vv.dispatchEvent(new Event("resize"));
+      await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+      const squeezed=document.body.classList.contains("touch-keyboard");
+      f.remove();delete vv.height;vv.dispatchEvent(new Event("resize"));
+      await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+      removeEventListener("focusout",webkit,true);
+      return {squeezed,reset:!document.body.classList.contains("touch-keyboard")&&!document.body.style.getPropertyValue("--touch-viewport-bottom")};
+    });
+    assert.deepEqual(removed,{squeezed:true,reset:true},"a removed field's keyboard lets the viewport go");
     const stable=await page.evaluate(()=>touchSamples);await frame();await frame();assert.equal(await page.evaluate(()=>touchSamples),stable,"idle has no loupe frames");
     assert.deepEqual(errors,[]);
     console.log("PASS touch precision: cold grip, loupe, cancellation, modifiers, two library editors, pen tolerance, keyboard viewport and idle");

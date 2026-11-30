@@ -605,7 +605,9 @@ globalThis.AtriumPCB = (() => {
     const item=regionItem("region","Multi",g);
     const path=globalThis.AtriumBoardShapeSources?.cutInContours(outer,g.rings.slice(1).map(linesOf))||linesOf(item.points),ring=S?S.orient(path,false):path,index=shape.cutouts.length;
     shape.cutouts.push(ring);
-    (shape.cutoutRegions||={})[index]={...item.regionShape,sig:S?.signature(S.flattenContour(ring))};
+    const cutout={...item.regionShape};
+    if(S)cutout.sig=S.signature(S.flattenContour(ring));else delete cutout.sig;
+    (shape.cutoutRegions||={})[index]=cutout;
   }
   function asciiRegion(p){
     const holes=Number(p.HOLECOUNT||0),native=p.MAINCONTOURVERTEXCOUNT!=null;
@@ -742,16 +744,232 @@ globalThis.AtriumPCB = (() => {
       const key="Mechanical "+(id-56),raw=String(p["LAYER"+id+"NAME"]??"").replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
       if(raw&&raw!==key&&raw.toLowerCase()!==key.toLowerCase())out[key]=raw;
     }
+    // Mechanical 17-32 have no V7 slot; the V8 table names them by LAYERID 0x1020000 + k. Their objects keep the
+    // source layer name (MECHANICAL26), so their names are reported with them (highMechanical), not kept.
+    for(let n=0;p["LAYER_V8_"+n+"NAME"]!=null;n++){
+      const k=Number(p["LAYER_V8_"+n+"LAYERID"])-0x1020000,key="Mechanical "+k;
+      const raw=String(p["LAYER_V8_"+n+"NAME"]).replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
+      if(k>=17&&k<=32&&raw&&raw.toLowerCase()!==key.toLowerCase())(out[HIGH]||={})["MECHANICAL"+k]=raw;
+    }
     return out;
+  }
+  // Altium's unions (UNIONINDEX, a track's or an arc's union word) group objects for selection and moving. A free
+  // object, a part or a pour keeps its membership in the editor's unionId (pcb-edit.js), one id per union index.
+  // A footprint primitive has no unionId, so those are counted in the notes. Accordion SmartUnions map into
+  // doc.lengthTuning.meanders with their union names from UnionNames.
+  const UNION_NOTE="Objects in Altium unions inside components, which Waffle does not keep as unions";
+  const unionIndex=p=>{const v=String(p?.UNIONINDEX??"").trim();return /^[1-9]\d{0,9}$/.test(v)?Number(v):0;};
+  function readUnionNames(bytes){
+    const out=new Map();if(!bytes||bytes.length<4)return out;
+    const v=view(bytes),n=v.getUint32(0,true);let at=4;
+    for(let i=0;i<n&&at+8<=bytes.length;i++){
+      const idx=v.getUint32(at,true),len=v.getUint32(at+4,true);at+=8;
+      if(len>bytes.length-at)break;
+      let s="";for(let k=0;k+1<len;k+=2){const ch=v.getUint16(at+k,true);if(ch===0)break;s+=String.fromCharCode(ch);}
+      s=s.replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,128);
+      if(idx&&s)out.set(idx,s);
+      at+=len;
+    }
+    return out;
+  }
+  function smartDim(raw){
+    if(raw==null||raw==="")return null;
+    const s=String(raw).trim();if(!s)return null;
+    if(/\s*(?:mil|mm)\s*$/i.test(s)){try{const v=mm(s);return Number.isFinite(v)?v:null;}catch{return null;}}
+    if(/^-?\d+$/.test(s))return tickMM(Number(s));
+    try{const v=mm(s);return Number.isFinite(v)?v:null;}catch{return null;}
+  }
+  function isAccordionSmartUnion(p){
+    const ut=/^\d+$/.test(String(p.UNIONTYPE??"").trim())?Number(p.UNIONTYPE):null;
+    if(ut===9||p.CHAMFERFILLETSIZE!=null||p.HOLDASPECTRATIO!=null)return false;
+    if(p.VIAPADCLEARANCE!=null||p.STAGGER!=null||p.ISCONSTRAINAREA!=null||p.STEP!=null||
+      (p.DIAMETER!=null&&p.HOLESIZE!=null&&p.STARTLAYER!=null))return false;
+    if(ut===4||ut===1)return true;
+    if(/^(?:accordion|meander|lengthtun)/i.test(String(p.OBJECTKIND||p.OBJECTID||p.TYPE||"")))return true;
+    return p.TRACETUNINGVALID!=null||p.ACCORDIONLENGTH!=null||p.ACCLIST0!=null||p.TUNEDOBJECT!=null||
+      p.AMPLITUDE!=null||p.MAXAMPLITUDE!=null||p.SINGLEENDEDMAXAMPLITUDE!=null||p.DIFFPAIRMAXAMPLITUDE!=null||
+      p.TARGETLENGTH!=null||p.CLIPSTYLE!=null||p.MITTERRADIUSRATIO!=null;
+  }
+  function hashSmartItems(items){
+    const r6=v=>Math.round(v*1e6)/1e6+0;
+    const hashVal=v=>{
+      let h1=2166136261,h2=5381;
+      const text=s=>{for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,16777619);h2=Math.imul(h2,33)^c;}};
+      const val=x=>{
+        if(Array.isArray(x)){text("[");for(const e of x)val(e);text("]");}
+        else if(x&&typeof x==="object"){text("{");for(const k of Object.keys(x).sort())if(x[k]!==undefined){text(k);text(":");val(x[k]);text(",");}text("}");}
+        else if(typeof x==="number")text(Number.isFinite(x)?String(r6(x)):"nan");
+        else text(String(x));
+      };
+      val(v);
+      return (h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0");
+    };
+    const itemHashes=items.map(it=>hashVal([it.kind,it.net||"",it.layer||"",it.width??null,it.points||null,it.arc||null])).sort();
+    return hashVal(itemHashes);
+  }
+  function chainEndpoints(items){
+    const key=p=>Math.round(p[0]*1e4)+","+Math.round(p[1]*1e4),deg=new Map(),pts=new Map();
+    let copperLen=0,hasArc=false;
+    for(const it of items){
+      if(!Array.isArray(it.points)||it.points.length<2)continue;
+      if(it.arc)hasArc=true;
+      for(let i=1;i<it.points.length;i++)copperLen+=Math.hypot(it.points[i][0]-it.points[i-1][0],it.points[i][1]-it.points[i-1][1]);
+      for(const p of [it.points[0],it.points[it.points.length-1]]){const k=key(p);deg.set(k,(deg.get(k)||0)+1);if(!pts.has(k))pts.set(k,p);}
+    }
+    const ends=[];for(const [k,c] of deg)if(c===1)ends.push(pts.get(k));
+    if(ends.length>=2){
+      let a=ends[0],b=ends[1],bd=-1;
+      for(let i=0;i<ends.length;i++)for(let j=i+1;j<ends.length;j++){const d=Math.hypot(ends[j][0]-ends[i][0],ends[j][1]-ends[i][1]);if(d>bd){bd=d;a=ends[i];b=ends[j];}}
+      return {a,b,copperLen,hasArc};
+    }
+    return {a:null,b:null,copperLen,hasArc};
+  }
+  function parseSmartUnions(doc,streams,unionNames,unionOf,ids,notes,evidence){
+    const bytes=streams?.get("smartunions/data");
+    if(!bytes?.length)return {meanders:[],other:0,usedUnions:new Set()};
+    const r6=v=>Math.round(v*1e6)/1e6+0;
+    const meanders=[],usedUnions=new Set();let other=0;
+    const byUnion=new Map();
+    for(const it of doc.items)if(it.unionId&&(it.kind==="track"||it.kind==="graphic")&&Array.isArray(it.points)&&it.points.length>=2){
+      if(!byUnion.has(it.unionId))byUnion.set(it.unionId,[]);
+      byUnion.get(it.unionId).push(it);
+    }
+    const c={i:0};let index=0;
+    while(c.i<bytes.length){
+      const src="smartunions/data#"+index++;
+      const b=block(bytes,c);if(!b.length)continue;
+      const p=props(AtriumAltiumRecords.textLine(b,true));
+      const uIdx=unionIndex({UNIONINDEX:p.UNIONINDEX??p.FUNIONINDEX});
+      const uType=/^\d+$/.test(String(p.UNIONTYPE??"").trim())?Number(p.UNIONTYPE):null;
+      if(!isAccordionSmartUnion(p)){
+        other++;evidence?.("SmartUnion",src,"dropped",null,"Unsupported SmartUnion type "+(uType??"unknown")+".");continue;
+      }
+      if(uIdx)usedUnions.add(uIdx);
+      const members=uIdx?(byUnion.get(unionOf(uIdx))||[]):[];
+      const byNet=new Map();
+      for(const it of members){const k=it.net||"";if(!byNet.has(k))byNet.set(k,[]);byNet.get(k).push(it);}
+      const netKeys=[...byNet.keys()].filter(Boolean);
+      const isPair=uType===2||truth(p.ISDIFFPAIR)||!!(p.DIFFPAIR||p.PAIR||p.PARTNERNET)||netKeys.length===2;
+      const kind=isPair&&netKeys.length>=2?"pair":"single";
+      const net=netKeys[0]||String(p.NETNAME||p.NET||"").trim()||"";
+      const partner=kind==="pair"?(netKeys[1]||String(p.PARTNERNET||"").trim()||undefined):undefined;
+      const netItems=net&&byNet.has(net)?byNet.get(net):members;
+      const partnerItems=partner&&byNet.has(partner)?byNet.get(partner):[];
+      const c1=chainEndpoints(netItems),c2=kind==="pair"?chainEndpoints(partnerItems):null;
+      let a=c1.a,b1=c1.b;
+      if((!a||!b1)&&p.SX!=null&&p.SY!=null&&p.EX!=null&&p.EY!=null){
+        try{
+          const sx=mm(p.SX),sy=-mm(p.SY),ex=mm(p.EX),ey=-mm(p.EY);
+          if(Math.hypot(ex-sx,ey-sy)>1e-6){a=[sx,sy];b1=[ex,ey];}
+        }catch{/* ignore unreadable endpoints */}
+      }
+      if((!a||!b1)&&p.X1!=null&&p.Y1!=null&&p.X2!=null&&p.Y2!=null){
+        try{a=[mm(p.X1),-mm(p.Y1)];b1=[mm(p.X2),-mm(p.Y2)];}catch{/* ignore unreadable box */}
+      }
+      const pa=c2?.a||null,pb=c2?.b||null;
+      const netLayer=members.find(m=>m.layer)?.layer||(p.LAYER?layer(p.LAYER):"Top");
+      const width=members.find(m=>m.width>0)?.width??null;
+      const hasArc=c1.hasArc||!!c2?.hasArc;
+      const baseLen1=a&&b1?Math.hypot(b1[0]-a[0],b1[1]-a[1]):0;
+      const baseLen2=pa&&pb?Math.hypot(pb[0]-pa[0],pb[1]-pa[1]):0;
+      const added=kind==="pair"&&pa&&pb?((c1.copperLen-baseLen1)+(c2.copperLen-baseLen2))/2:Math.max(0,c1.copperLen-baseLen1);
+      // Detect one- vs two-sided excursions from member vertices across baseline a..b.
+      let sides=p.SIDES==="2"||/^double|both/i.test(p.SIDES||"")||(p.SINGLESIDE!=null&&!truth(p.SINGLESIDE))?2:1;
+      if(sides===1&&a&&b1&&baseLen1>1e-6){
+        const ux=(b1[0]-a[0])/baseLen1,uy=(b1[1]-a[1])/baseLen1,thr=(width||0.15)/2+0.01;
+        let pos=false,neg=false;
+        for(const it of netItems)for(const pt of it.points){const lat=(pt[0]-a[0])*-uy+(pt[1]-a[1])*ux;if(lat>thr)pos=true;if(lat<-thr)neg=true;}
+        if(pos&&neg)sides=2;
+      }
+      const styleRaw=String(p.STYLE||p.TUNINGSTYLE||p.PATTERN||"").trim();
+      const style=/trombone/i.test(styleRaw)?"trombone":/sawtooth/i.test(styleRaw)?"sawtooth":/arc/i.test(styleRaw)?"arcs":/round/i.test(styleRaw)?"rounded":/miter/i.test(styleRaw)?"mitered":"accordion";
+      const cornerRaw=String(p.CORNERSTYLE??p.SINGLEENDEDCORNERSTYLE??p.DIFFPAIRCORNERSTYLE??p.CORNERMODE??"").trim();
+      const corner=cornerRaw==="0"||/90|square/i.test(cornerRaw)?"square":cornerRaw==="1"||/miter|45/i.test(cornerRaw)?"mitered":cornerRaw==="2"||/arc/i.test(cornerRaw)?"arc":cornerRaw==="3"||/round/i.test(cornerRaw)?"round":hasArc?"arc":"mitered";
+      const amplitude=smartDim(p.AMPLITUDE??p.MAXAMPLITUDE??(isPair?p.DIFFPAIRMAXAMPLITUDE:p.SINGLEENDEDMAXAMPLITUDE));
+      const maxAmplitude=smartDim(p.MAXAMPLITUDE??(isPair?p.DIFFPAIRMAXAMPLITUDE:p.SINGLEENDEDMAXAMPLITUDE));
+      const minAmplitude=smartDim(p.MINAMPLITUDE);
+      const gap=smartDim(p.GAP??p.SPACE??p.MINSPACE??p.GAPWIDTH??(isPair?p.DIFFPAIRMINSPACE:p.SINGLEENDEDMINSPACE));
+      const miterRaw=p.MITER??p.MITERPERCENT??p.MITTERRADIUSRATIO??p.MITERRADIUSRATIO;
+      const miter=miterRaw!=null&&Number.isFinite(Number(miterRaw))?Math.max(0,Math.min(1,Number(miterRaw)>1?Number(miterRaw)/100:Number(miterRaw))):(corner==="square"?0:0.5);
+      const target=smartDim(p.TARGETLENGTH??p.TARGET);
+      const tolerance=smartDim(p.TOLERANCE);
+      const rawName=unionNames.get(uIdx)||String(p.NAME||"").replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,128);
+      const name=rawName||((kind==="pair"?"Pair accordion ":"Accordion ")+(net||"#"+uIdx));
+      const id=ids?ids.link("meander:"+(uIdx||index)):"altium-meander-"+(uIdx||index);
+      const def={
+        id,kind,name,net,...(partner?{partner}:{}),layer:netLayer,...(width!=null?{width:r6(width)}:{}),
+        source:{
+          origin:"altium",...(uIdx?{unionId:unionOf(uIdx),unionIndex:uIdx}:{}),...(uType!=null?{unionType:uType}:{}),
+          itemIds:members.map(m=>m.id),
+          ...(a&&b1?{a:[r6(a[0]),r6(a[1])],b:[r6(b1[0]),r6(b1[1])]}:{}),
+          ...(pa&&pb?{pa:[r6(pa[0]),r6(pa[1])],pb:[r6(pb[0]),r6(pb[1])]}:{}),
+          itemHash:hashSmartItems(members),
+        },
+        params:{
+          style,sides,corner,miter,
+          ...(amplitude!=null&&amplitude>0?{amplitude:r6(amplitude)}:{}),
+          ...(maxAmplitude!=null&&maxAmplitude>0?{maxAmplitude:r6(maxAmplitude)}:{}),
+          ...(minAmplitude!=null&&minAmplitude>=0?{minAmplitude:r6(minAmplitude)}:{}),
+          ...(gap!=null&&gap>0?{gap:r6(gap)}:{}),
+          ...(target!=null&&target>0?{target:r6(target)}:{}),
+          ...(tolerance!=null&&tolerance>=0?{tolerance:r6(tolerance)}:{}),
+        },
+        added:r6(added),
+      };
+      meanders.push(def);
+      evidence?.("SmartUnion",src,"kept",null,"Parametric meander '"+name+"' ("+members.length+" object(s)).");
+    }
+    return {meanders,other,usedUnions};
+  }
+  // Component record fields naming the library a part came from (counted in the notes, not kept).
+  const LIBRARY_LINK=["SOURCEFOOTPRINTLIBRARY","SOURCECOMPONENTLIBRARY","SOURCELIBREFERENCE","SOURCEDESCRIPTION","FOOTPRINTDESCRIPTION",
+    "SOURCECOMPLIBRARYIDENTIFIER"];
+  // Board6 settings Waffle has no place for, named in the import notes. Mechanical layer kinds
+  // (V7 LAYER<57..72>MECHKIND, V8 LAYER_V8_<n>MECHKIND by its LAYERID 0x1020001 + k - 1) and the
+  // MECHPAIR<n>L1/L2 pairs that swap on a flip; the Layer Stack Manager document
+  // (V9_STACKCUSTOMDATA) and the per-layer copper orientation.
+  function unkeptBoardSettings(p,notes){
+    if(!p)return;
+    const kinds=new Map(),pairs=[];
+    for(let id=57;id<=72;id++)if(truth(p["LAYER"+id+"MECHENABLED"])&&p["LAYER"+id+"MECHKIND"])kinds.set(id-56,p["LAYER"+id+"MECHKIND"]);
+    for(let n=0;p["LAYER_V8_"+n+"NAME"]!=null;n++){
+      const k=Number(p["LAYER_V8_"+n+"LAYERID"])-0x1020000;
+      if(k>=1&&k<=32&&truth(p["LAYER_V8_"+n+"MECHENABLED"])&&p["LAYER_V8_"+n+"MECHKIND"]&&!kinds.has(k))kinds.set(k,p["LAYER_V8_"+n+"MECHKIND"]);
+    }
+    const mech=s=>{const m=/^MECHANICAL(\d+)$/i.exec(String(s||"").trim());return m?"Mechanical "+m[1]:null;};
+    for(let n=0;p["MECHPAIR"+n+"L1"]!=null;n++){const a=mech(p["MECHPAIR"+n+"L1"]),b=mech(p["MECHPAIR"+n+"L2"]);if(a&&b)pairs.push(a+" and "+b);}
+    const clean=s=>String(s).replace(/[\x00-\x1f\x7f]/g,"").slice(0,64);
+    if(kinds.size)notes.push("Mechanical layer kinds are not kept: "+[...kinds].sort((a,b)=>a[0]-b[0]).map(([k,v])=>"Mechanical "+k+" "+clean(v)).join(", ")+".");
+    if(pairs.length)notes.push("Mechanical layer pairs are not kept: "+pairs.join(", ")+". Flipping a part in Waffle leaves its mechanical shapes on their layer.");
+    if(p.V9_STACKCUSTOMDATA||Object.keys(p).some(k=>/COPPERORIENTATION$/.test(k)))
+      notes.push("The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores.");
+  }
+  // Objects on Mechanical 17-32 keep the source layer name (MECHANICAL26): Waffle's "Mechanical 17".."19" are
+  // KiCad's and Eagle's technical layers (adhesive, margin, glue), and every earlier import kept the raw name,
+  // which an Altium copy of it compares. The notes name each such layer, its Altium name and its object count.
+  const HIGH=Symbol("mechanical 17-32 names");
+  function highMechanical(doc,library,names,notes){
+    const counts=new Map(),take=o=>{const m=/^MECHANICAL(1[7-9]|2\d|3[0-2])$/i.exec(o?.layer||"");if(m)counts.set("MECHANICAL"+m[1],(counts.get("MECHANICAL"+m[1])||0)+1);};
+    doc.items.forEach(take);(doc.bodies3d||[]).forEach(take);for(const i of doc.items)(i.bodies3d||[]).forEach(take);
+    for(const def of library){def.footprint?.pads?.forEach(take);def.footprint?.shapes?.forEach(take);}
+    if(!counts.size)return;
+    const own=names?.[HIGH]||{};
+    notes.push("Objects on Altium mechanical layers above 16 keep their source layer name: "+[...counts].sort((a,b)=>a[0].localeCompare(b[0],"en",{numeric:true}))
+      .map(([k,n])=>k+(own[k]?" \""+own[k]+"\"":"")+" ("+n+")").join(", ")+". Waffle's Mechanical 17 to 19 are other formats' adhesive, margin and glue layers.");
   }
   // Names for the layers this board uses. A name shared by two used layers
   // (Altium allows it) gets its layer number so the layer bar stays unambiguous.
-  function layerNames(doc,library,names){
+  function layerNames(doc,library,names,notes){
     const used=new Set(),take=o=>{if(o?.layer&&Object.hasOwn(names,o.layer))used.add(o.layer);};
     doc.items.forEach(take);for(const def of library){def.footprint?.pads?.forEach(take);def.footprint?.shapes?.forEach(take);}
     const keys=[...used],out={};
     for(const k of keys)out[k]=keys.some(o=>o!==k&&names[o]===names[k])?names[k]+" ("+k+")":names[k];
     if(keys.length)doc.layerNames=out;
+    // A layer that only 3D bodies use is not named here (an Altium copy of an earlier import compares
+    // doc.layerNames), so its name is reported.
+    const bodies=new Set();
+    for(const b of [...doc.items.flatMap(i=>i.bodies3d||[]),...(doc.bodies3d||[])])if(Object.hasOwn(names,b.layer)&&!used.has(b.layer))bodies.add(b.layer);
+    if(bodies.size&&notes)notes.push("Names of layers that hold only 3D bodies are not kept: "+[...bodies].sort().map(k=>k+" "+names[k]).join(", ")+".");
   }
   // The Board6 record keeps the legacy (V7) layer stack as a linked list from
   // the top layer: LAYER<id>NAME/PREV/NEXT/COPTHICK, with the dielectric below
@@ -997,7 +1215,10 @@ globalThis.AtriumPCB = (() => {
     }
     if(geom[2]===2&&Object.hasOwn(keepoutMaskOffset,type))
       obj=keepoutObject(obj,keepoutExtension?binaryKeepoutMask(geom,type,l,report):undefined);
-    return {owner,net,obj,locked:primitiveLocked(geom),mirrored:type===5&&!!geom[35],polygon:type===1||type===4?polygon:noOwner};
+    // Union index (u32) three bytes after the width: at 36 of a track, at 48 of an arc. (At 45 an arc of a
+    // polygon outline keeps its sub-polygon index, u16; a track keeps it at 33.)
+    const union=type===4&&geom.length>=40?v.getUint32(36,true):type===1&&geom.length>=52?v.getUint32(48,true):0;
+    return {owner,net,obj,locked:primitiveLocked(geom),mirrored:type===5&&!!geom[35],polygon:type===1||type===4?polygon:noOwner,union};
   }
   // LettersGeometry is the board's saved tessellation of the characters actually
   // used. A set ends with its Texts6 record indices. Its contours are already
@@ -1196,7 +1417,7 @@ globalThis.AtriumPCB = (() => {
       const mask=/^\d+$/.test(p.KEEPOUTRESTRICTIONS?.trim())?Number(p.KEEPOUTRESTRICTIONS):undefined;
       obj=keepoutObject(obj,mask);
     }
-    return {owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,obj,locked:yes(p.LOCKED),mirrored:type==="text"&&!!obj.mirrored};
+    return {owner:p.COMPONENT!=null?Number(p.COMPONENT):noOwner,net:p.NET!=null?Number(p.NET):noOwner,obj,locked:yes(p.LOCKED),mirrored:type==="text"&&!!obj.mirrored,union:unionIndex(p)};
   }
 
   function newPart(params,index) {
@@ -1212,16 +1433,19 @@ globalThis.AtriumPCB = (() => {
   // PrimitiveParameters/Data: a header row per component (ID=Component#<Components6 row>, COUNT=n)
   // followed by its n NAME/VALUE rows; UNICODE__<key> carries the exact text as character codes.
   // Rows without APPURTENANCE are the component's own parameters (datasheet and supplier links
-  // among them). System rows hold vault GUIDs and Footprint rows the library's; neither is kept.
+  // among them). System rows hold vault GUIDs and Footprint rows the library's; neither is kept, and
+  // a component with Footprint rows is counted in the notes.
   // The values go on the placement's own footprint definition, as a schematic symbol keeps its
   // parameters on its definition, so the ECO does not see them as per-placement edits.
-  function componentParameters(rows,placed) {
+  function componentParameters(rows,placed,report) {
     let target=null,left=0;
     const field=(r,key)=>r["UNICODE__"+key]!=null&&/^\d+(,\d+)*$/.test(r["UNICODE__"+key])?String.fromCharCode(...r["UNICODE__"+key].split(",").map(Number)):r[key];
     for(const r of rows){
       if(r.PRIMITIVEID!=null){
         const m=/^Component#(\d+)$/i.exec(r.ID||"");
-        target=m&&r.APPURTENANCE==null?placed[+m[1]]:null;left=Math.max(0,Number(r.COUNT)||0);continue;
+        target=m&&r.APPURTENANCE==null?placed[+m[1]]:null;left=Math.max(0,Number(r.COUNT)||0);
+        if(left&&/^footprint$/i.test(r.APPURTENANCE||""))report("Footprint parameters of components not kept");
+        continue;
       }
       if(!left)continue;left--;
       const name=field(r,"NAME"),value=field(r,"VALUE");
@@ -1243,7 +1467,8 @@ globalThis.AtriumPCB = (() => {
       if(regionShape){
         const tr=q=>local(q,item),S=globalThis.AtriumBoardShape;
         const map=c=>S?S.placeContour(c,tr,-item.angle):c.map(s=>s.kind==="line"?{kind:"line",a:tr(s.a),b:tr(s.b)}:{...s,c:tr(s.c),start:s.start+item.angle,end:s.end+item.angle});
-        regionShape={version:1,contour:map(regionShape.contour),cutouts:regionShape.cutouts.map(map),sig:globalThis.AtriumBoardShape?.signature(points)};
+        const sig=S?.signature(points);
+        regionShape={version:1,contour:map(regionShape.contour),cutouts:regionShape.cutouts.map(map),...(sig!==undefined?{sig}:{})};
       }
       fp.shapes.push({kind:"path",points,style:obj.layer==="Silk"?"silk":"body",
         width:obj.width,layer:obj.layer,closed:!!obj.closed,fill:!!obj.fill,net:obj.net,...(obj.arc?{arc:A.transformArc(obj.arc,p=>local(p,item),-item.angle)}:{}),...(obj.cutout?{cutout:true}:{}),...(obj.keepoutRestrictions!=null?{keepoutRestrictions:obj.keepoutRestrictions}:{}),...(regionShape?{regionShape}:{}),...(obj.keepout?{keepout:true}:{}),
@@ -1320,6 +1545,7 @@ globalThis.AtriumPCB = (() => {
       } else if (body.type === "unsupported") body.modelType = type;
       ((item || doc).bodies3d ||= []).push(body);
       counts[body.type]++;
+      if (unionIndex(p)) counts.union = (counts.union || 0) + 1;
       const mapped = body.type !== "unsupported";
       evidence?.("3D body", sourceRecord, mapped ? "kept" : "approximated", body,
         mapped ? undefined : "Placement and outline retained without an editable model of this type.");
@@ -1411,8 +1637,9 @@ globalThis.AtriumPCB = (() => {
     if (counts.step || counts.extruded) notes.push("Imported 3D bodies (" + counts.extruded + " extruded, " + counts.step + " STEP references).");
     if (counts.missing) notes.push(counts.missing + " STEP body reference(s) need a matching project model.");
     if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
+    if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -1429,6 +1656,8 @@ globalThis.AtriumPCB = (() => {
     const counts=new Map(),notes=[],library=[],parts=new Map(),nets=new Map(),zoneIds=[];
     let ruleRefs,libraryRules;
     const report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
+    // One unionId per source union index, the same on every read of the file (the Altium copy re-reads it).
+    const unionOf=n=>"union:"+(ids?ids.link("union:"+n):"altium-"+n);
     const evidence=fidelity && ((kind,ref,status,target,reason)=>{
       const src={file:name,object:ref};
       if(target)fidelity.track(kind,status,src,target,reason);
@@ -1480,6 +1709,12 @@ globalThis.AtriumPCB = (() => {
       }
       if(sourceRecord)part.item.sourceRecord=sourceRecord;
       if(yes(p.LOCKED))part.item.locked=true;
+      if(!isLib){
+        // Fields of the component record Waffle has no place for, counted in the notes.
+        if(LIBRARY_LINK.some(k=>p[k]))report("Components with Altium library links (source libraries, library reference, descriptions), which Waffle does not keep");
+        if(unionIndex(p))part.item.unionId=unionOf(unionIndex(p));
+        if(p.NAMEAUTOPOSITION!=null||p.COMMENTAUTOPOSITION!=null)report("Components with an Altium designator or comment autoposition, which Waffle does not keep");
+      }
       if(drawing && sourceRecord || preserveText && ascii!=null && !isLib){
         part.showDesignator=!/^(false|0)$/i.test(p.NAMEON||"");
         part.showComment=/^(true|1)$/i.test(p.COMMENTON||"");
@@ -1521,6 +1756,7 @@ globalThis.AtriumPCB = (() => {
       if(part){
         // A footprint's primitives and a part's designator and comment strings have no lock of their own.
         if(row.locked&&!isLib&&locks)report("Locks on primitives inside components not kept");
+        if(row.union&&!isLib&&unions)report(UNION_NOTE);
         if(obj.sourceTextBox && /^\.(?:designator|comment)$/i.test(obj.text))
           obj.sourceTextBox.text=/^\.designator$/i.test(obj.text)?part.item.ref:part.item.value;
         if(obj.role && obj.size>0 && (drawing && part.item.sourceRecord || preserveText && ascii!=null && !isLib)){
@@ -1535,7 +1771,7 @@ globalThis.AtriumPCB = (() => {
         return addToFootprint(part,obj);
       }
       if(!isLib){
-        const item={id:ids?stableId(obj,sourceRecord,row.uid):A.id(),...obj,...(sourceRecord?{sourceRecord}:{}),...(row.locked?{locked:true}:{})};
+        const item={id:ids?stableId(obj,sourceRecord,row.uid):A.id(),...obj,...(sourceRecord?{sourceRecord}:{}),...(row.locked?{locked:true}:{}),...(row.union?{unionId:unionOf(row.union)}:{})};
         doc.items.push(item);produced(item,ref);return item;
       }
     }
@@ -1696,6 +1932,7 @@ globalThis.AtriumPCB = (() => {
       const board=records(get("board"))[0];setBoardGeometry(doc,board,legacyArcPaths);
       if(doc.boardShape&&!legacyArcPaths)doc.sourceArcVersion=1;
       readStack(board);mechNames=mechanicalNames(board);
+      if(!isLib)unkeptBoardSettings(board,notes);
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
@@ -1705,7 +1942,7 @@ globalThis.AtriumPCB = (() => {
       }
       const placed=records(get("components")).map((p,i)=>component(p,i,dataPath("components")+"#"+i));
       if(!isLib&&get("primitiveparameters")?.length){
-        try{componentParameters(records(get("primitiveparameters")),placed);}
+        try{componentParameters(records(get("primitiveparameters")),placed,report);}
         catch(error){notes.push("Component parameters unavailable. "+error.message);}
       }
       // Polygons6: each copper pour becomes a Waffle polygon pour (outline,
@@ -1729,8 +1966,12 @@ globalThis.AtriumPCB = (() => {
         let item=null;
         try{item=polygon(p,{toLayer:layer,netName:n=>nets.get(n)||"",planes:stack?.planes,binary:true});}catch{item=null;}
         if(!item){evidence?.("Polygon pour",src,"dropped",null,"Non-copper or invalid polygon.");return;}
-        item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item};zoneIds[i]=item.id;doc.items.push(item);converted++;
+        item={id:ids?stableId(item,src,p.UNIQUEID):A.id(),sourceRecord:src,...item,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})};zoneIds[i]=item.id;doc.items.push(item);converted++;
         produced(item,src);evidence?.("Polygon pour",src,"kept",item);
+        // Altium's pour-over styles: 0 none, 1 all same-net objects (pourOverSameNet), 2 same-net polygons only, which
+        // pourOverSameNet cannot say; the style is kept only with the import provenance (sourcePourOver).
+        if(/^\s*2\s*$/.test(p.POUROVERSTYLE||""))report("Pours set to pour over same-net polygons only (Altium's pour-over style 2), which Waffle does not keep");
+        if(truth(p.OPTIMALVOIDROTATION))report("Pours with Altium's Optimal Void Rotation setting, which Waffle does not keep");
         if(item.fillMode==="hatched")hatched++;
         if(/^(true|1)$/i.test(p.REMOVENECKS||""))necks++;
       });
@@ -1842,7 +2083,7 @@ globalThis.AtriumPCB = (() => {
             }
             if(kind==="board cutout"){addBoardCutout(doc,g);boards++;evidence?.("Region",ref,warning?"approximated":"kept",null,warning);continue;}
             const obj=regionItem(kind,r.layer,g,p);
-            const target=put({obj,owner,net,locked:r.locked},null,ref);evidence?.(overlay?"Silkscreen polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
+            const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);evidence?.(overlay?"Silkscreen polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
             if(kind==="polygon cutout")cutouts++;
             else if(kind==="keepout")keepouts++;
             else if(overlay)artwork.regions++;
@@ -1917,6 +2158,20 @@ globalThis.AtriumPCB = (() => {
       if(otherClasses)notes.push("Omitted "+otherClasses+" other class(es) (pad, layer, polygon, from-to).");
       if(streams.get("pinpairssection/data")?.length)notes.push("PinPairsSection records were not read (their layout is not known); xSignals come from the board record.");
       mapped.add("pinpairssection");
+      if(!isLib&&smartUnions&&streams.get("smartunions/data")?.length){
+        try{
+          const namesMap=readUnionNames(streams.get("unionnames/data"));
+          const su=parseSmartUnions(doc,streams,namesMap,unionOf,ids,notes,evidence);
+          if(su.meanders.length){
+            (doc.lengthTuning||={version:1,groups:[],targets:{}}).meanders=su.meanders;
+            doc.sourceMeanderVersion=1;
+            notes.push(su.meanders.length+" parametric meander"+(su.meanders.length===1?"":"s")+" imported from Altium SmartUnions.");
+            if(namesMap.size&&[...namesMap.keys()].every(idx=>su.usedUnions.has(idx)))mapped.add("unionnames");
+          }
+          if(su.other)notes.push("Omitted "+su.other+" unsupported SmartUnion record(s).");
+          mapped.add("smartunions");
+        }catch(error){notes.push("SmartUnion records could not be read: "+error.message);}
+      }
       for(const [key,bytes] of streams.entries()){
         if(!bytes?.length)continue;
         const m=/^([^/]+)\/data$/.exec(key);if(!m)continue;
@@ -1951,7 +2206,16 @@ globalThis.AtriumPCB = (() => {
       renumber(doc,library,keys,new Set(Object.keys(keys).filter(k=>/^PLANE|^Layer /.test(k))));
       if(Object.keys(stack.keys).length)notes.push("Mid layers were renumbered to their stack order: "+Object.entries(stack.keys).map(([a,b])=>a+" → "+b).join(", ")+".");
     }
-    if(!isLib)layerNames(doc,library,mechNames);
+    if(!isLib){layerNames(doc,library,mechNames,notes);highMechanical(doc,library,mechNames,notes);}
+    if(!isLib&&doc.lengthTuning?.meanders?.length){
+      const byId=new Map(doc.items.map(i=>[i.id,i]));
+      for(const def of doc.lengthTuning.meanders){
+        const members=(def.source?.itemIds||[]).map(id=>byId.get(id)).filter(Boolean);
+        const lyr=members.find(m=>m.layer)?.layer;
+        if(lyr)def.layer=lyr;
+        def.source.itemHash=hashSmartItems(members);
+      }
+    }
     // An Altium hatch can be stored entirely as source-owned tracks and arcs.
     if(!isLib&&appearance&&globalThis.AtriumPCBPours&&doc.items.some(i=>i.sourcePour!=null)){
       (doc.pcbDrawing||={annotations:{}}).sourceFill=true;
@@ -1979,6 +2243,10 @@ globalThis.AtriumPCB = (() => {
     // source the same way (source-copy.js passes locks: false).
     if(!locks)for(const i of doc.items)delete i.locked;
     else if(!isLib&&doc.items.some(i=>i.locked===true))doc.sourceLockVersion=1;
+    // Unions, the same way: a board with source unions is stamped, so that breaking or changing one later is a
+    // change from the source; an import made before unions were read has neither (source-copy.js passes unions: false).
+    if(!unions){for(const i of doc.items)delete i.unionId;counts.delete(UNION_NOTE);}
+    else if(!isLib&&doc.items.some(i=>i.unionId!=null))doc.sourceUnionVersion=1;
     for(const [label,n] of counts)notes.push(label+" ("+n+").");
     notes.push((doc.bodyModelVersion ? "PCB import includes 3D bodies. " : "PCB import projects 2D geometry. ") + "Layer-specific pad stacks, pours and manufacturing settings require review in the source design.");
     doc.notes=notes.slice();
@@ -1987,5 +2255,13 @@ globalThis.AtriumPCB = (() => {
   function netNames(streams){
     return records(streams.get("nets6/data")||streams.get("nets/data")).map((p,i)=>p.NAME||"Net "+i);
   }
-  return {read,asciiRuleRecords,netNames,primitiveLocked,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
+  // The Regions6 and ShapeBasedRegions6 records that hold one region, paired as read() pairs them:
+  // [{flat, shape}] of record indexes (either may be missing). Null when either stream is damaged.
+  function regionTwins(streams){
+    const get=key=>streams.get(key+"6/data")||streams.get(key+"/data");
+    const flats=regionRecords(get("regions"),false,()=>{}),shapes=regionRecords(get("shapebasedregions"),true,()=>{});
+    if(flats.damaged||shapes.damaged)return null;
+    return pairedRegions(flats.rows,shapes.rows).map(({flat,shape})=>({flat:flat?.index,shape:shape?.index}));
+  }
+  return {read,asciiRuleRecords,netNames,primitiveLocked,regionTwins,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
 })();

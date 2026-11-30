@@ -485,19 +485,12 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
     ["multichannel:room-replicate","D M C","pcb"],["bus:neck","N","routing"],["bus:via-pattern","B","routing"],["bus:reverse","Alt+/","routing"]])
     if(!KM.command(id))KM.registerCommand({id,title:id,category:"Test",when,defaultKeys:[{key,when}]});
   for(const p of KM.presets()){KM.setPreset(p.id);for(const mac of [false,true]){KM.setPlatform(mac);assert.deepEqual(KM.conflicts().map(c=>c.message),[],p.id+" with lazy module keys ("+(mac?"Mac":"PC")+")");}}
-  const help = () => KM.cheatSheet("pcb").flatMap(group=>group.rows.map(row=>row.id));
-  for(const p of KM.presets()){
-    KM.setPreset(p.id);
-    assert.notEqual(KM.resolve("/",pcb),"insert-palette",p.id+" preserves the ordinary slash while Labs is off");
-    const rows=help();
-    assert.ok(rows.includes("command-palette") && !rows.includes("insert-palette"),p.id+" documents the available commands");
-  }
-  require("../fixtures/notebook-labs.cjs").enable();
   KM.setPreset("altium");
+  const help = () => KM.cheatSheet("pcb").flatMap(group=>group.rows.map(row=>row.id));
   const power=net=>({dataset:{action:"sch-power",powerNet:net}});
   assert.equal(KM.menuHintKey(power("GND"),"schematic"),"","a net placement cannot advertise the generic Power Port picker");
   let placed=0;
-  const port=KM.registerCommand({id:"power:GND",title:"Place Power Port: GND",defaultKeys:"Alt+F12",when:"schematic",notebook:true,run:()=>placed++});
+  const port=KM.registerCommand({id:"power:GND",title:"Place Power Port: GND",defaultKeys:"Alt+F12",when:"schematic",run:()=>placed++});
   assert.equal(KM.menuHintKey(power("GND"),"schematic"),"Alt+F12");
   assert.equal(KM.menuHintKey(power("VCC"),"schematic"),"");
   assert.ok(KM.hintKey("sch-power","schematic"),"the picker keeps its own shortcut");
@@ -508,7 +501,7 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
     // The default and the presets built on it search everything with / (insert-aware on notebook sheets); Classic keeps Insert.
     assert.ok(["insert-palette","search"].includes(KM.resolve("/",pcb)),p.id+" inserts at the pointer or searches");
     assert.equal(KM.resolve("F1",sch),"command-palette",p.id+" searches commands");
-    assert.ok(help().includes("insert-palette")||help().includes("search"),p.id+" documents Insert or Search when Labs is enabled");
+    assert.ok(help().includes("insert-palette")||help().includes("search"),p.id+" documents Insert or Search");
   }
   KM.setPlatform(false);KM.setPreset(before);
 }

@@ -74,7 +74,6 @@ GENERATED = {
     "app/extensions/bundled.js",
     "app/folder-copper-worker-source.js",
     "app/folder-project-worker-source.js",
-    "app/ui/connection-card.js",
     "app/worker-source.js",
 }
 SOURCE_ROOTS = ("app/", "extensions/", "integrations/vscode/", "ui/")

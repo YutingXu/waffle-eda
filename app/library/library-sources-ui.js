@@ -250,13 +250,13 @@ globalThis.AtriumLibrarySourcesUI = (() => {
   }
   // Files [{name, path?, bytes}] -> {library, report} with KiCad and Altium pairs each inside their own files.
   async function pairFiles(files, project) {
-    const kicad = files.filter(f => /\.kicad_(sym|mod)$/i.test(f.name)), altium = files.filter(f => /\.(schlib|pcblib)$/i.test(f.name));
+    const kicad = files.filter(f => /\.kicad_(sym|mod)$/i.test(f.name)), altium = files.filter(f => /\.(schlib|pcblib|intlib)$/i.test(f.name)), eagle = files.filter(f => /\.lbr$/i.test(f.name));
     const client = globalThis.AtriumTranslatorClient || await AtriumLazy.need("AtriumTranslatorClient");
     const projection = globalThis.AtriumTranslatorProvenance || await AtriumLazy.need("AtriumTranslatorProvenance");
     const existing = projection.toLegacy({documents:[],library:project.library.map(d => ({id:d.id,...(d.source ? {source:d.source} : {})}))},
       globalThis.AtriumImportReports?.provenance()).library;
-    const out = {library:[],translations:[],report:{components:0,paired:0,symbolOnly:0,footprintOnly:0,mismatches:[],unmatched:[],ambiguous:[],notes:[]}};
-    for (const [translator,group] of [["kicad",kicad],["altium",altium]]) {
+    const out = {library:[],translations:[],componentFamilies:[],report:{components:0,paired:0,symbolOnly:0,footprintOnly:0,mismatches:[],unmatched:[],ambiguous:[],notes:[]}};
+    for (const [translator,group] of [["kicad",kicad],["altium",altium],["eagle",eagle]]) {
       if (!group.length) continue;
       // Full desktop paths are used only to look up installation-held licence notices.
       // The decoder receives the selected bytes and portable relative names.
@@ -278,6 +278,7 @@ globalThis.AtriumLibrarySourcesUI = (() => {
         }
       }
       out.library.push(...result.model.library);
+      if (result.model.componentFamilies?.length) out.componentFamilies.push(...result.model.componentFamilies);
       out.translations.push(result);
       for (const k of ["components","paired","symbolOnly","footprintOnly"]) out.report[k] += summary[k] || 0;
       for (const k of ["mismatches","unmatched","ambiguous","notes"]) out.report[k].push(...(summary[k] || []));
@@ -286,7 +287,7 @@ globalThis.AtriumLibrarySourcesUI = (() => {
   }
   async function importFiles(ctx, o = {}) {
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
-    const picked = o.files || await pickFiles(".kicad_sym,.kicad_mod,.SchLib,.schlib,.PcbLib,.pcblib");
+    const picked = o.files || await pickFiles(".kicad_sym,.kicad_mod,.SchLib,.schlib,.PcbLib,.pcblib,.IntLib,.intlib,.lbr");
     if (!picked?.length) return null;
     const files = [];
     for (const f of picked) {
@@ -299,13 +300,13 @@ globalThis.AtriumLibrarySourcesUI = (() => {
     return review(ctx, result, o);
   }
   // The pairing report as a table; nothing joins the project until Add.
-  function review(ctx, {library, report, translations = []}, o = {}) {
+  function review(ctx, {library, componentFamilies = [], report, translations = []}, o = {}) {
     const U = ui(), el = U.el, d = U.dialog("Import library components", "lib-small lib-import");
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
     const body = el("div", null, "lib-diff");
     body.append(el("p", n(library.length, "component") + ": " + report.paired + " paired, " + report.symbolOnly + " symbol only, " + report.footprintOnly + " footprint only. Every component starts as a draft.", "fe-note"));
     const notes = el("ul"); for (const t of report.notes) notes.append(el("li", t)); body.append(notes);
-    const table = el("table", null, "lib-import-table"), head = el("tr");
+    const table = el("table", null, "ui-table lib-import-table"), head = el("tr");
     for (const t of ["", "Component", "Symbol", "Footprint", "Pins / pads"]) head.append(el("th", t));
     const thead = el("thead"); thead.append(head); table.append(thead);
     const tbody = el("tbody"), checks = [];
@@ -328,7 +329,16 @@ globalThis.AtriumLibrarySourcesUI = (() => {
       const defs = chosen(), project = ctx.currentProject ? ctx.currentProject() : ctx.project;
       try {
         if (owner !== project || revision !== ctx.revision?.()) throw Error("The project changed. Reopen Import library files.");
-        ctx.edit(() => { for (const def of defs) { project.library.push(def); globalThis.AtriumLibraryStore?.hoist(project, def); } });
+        ctx.edit(() => {
+          const kept = new Set();
+          for (const def of defs) { project.library.push(def); globalThis.AtriumLibraryStore?.hoist(project, def); kept.add(def.id); }
+          if (componentFamilies.length && globalThis.AtriumComponentFamilies) {
+            for (const fam of componentFamilies) {
+              const members = fam.members.filter(m => kept.has(m.defId));
+              if (members.length > 1) AtriumComponentFamilies.create(project, fam.name, members);
+            }
+          }
+        });
         status(ctx, n(defs.length, "component") + " added to the project library as drafts.");
         d.close(); o.done?.("project");
         const h = globalThis.AtriumNavHost, session = h?.fileSession?.(), selected = new Set(defs.map(def => def.id));

@@ -10,9 +10,7 @@ At a secure web address, browsers with a system file picker can open several fil
 
 Waffle implements these formats from design files their owners can share, public specifications and compatibly licensed open-source readers. It does not decompile vendor software ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 
-## Projects from pre-release Waffle builds
-
-Re-import the original Altium, KiCad or other supported EDA files using **File → Open…**. Keep the original source files together so Waffle can resolve their documents and library references. Waffle 0.7.0 Apricot Preview opens and saves native format 2.0.
+## Native projects
 
 To reopen a native project, select the project folder or its `.waffle` manifest. Keep the entire project folder when copying or sharing it. [Native format and release support](format-versioning.md)
 

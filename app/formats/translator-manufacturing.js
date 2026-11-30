@@ -331,10 +331,9 @@ globalThis.AtriumTranslatorManufacturing = (() => {
       const indices = new WeakMap();
       for (const def of project.library) (def.footprint?.pads || []).forEach((pad, index) => indices.set(pad, index + 1));
       o.mechanicalHole = (pad, owner, included) => {
-        const slot = pad.slotLength > pad.drill;
-        sink.add("Drilled hole", !included ? "dropped" : slot ? "approximated" : "kept",
+        sink.add("Drilled hole", !included ? "dropped" : "kept",
           ref(doc.name, owner ? owner.id + "/pad/" + indices.get(pad) : pad.id),
-          !included ? "The selected exchange options exclude this pin or via hole." : slot ? "The exchange carries the round drill diameter of the slot." : undefined);
+          !included ? "The selected exchange options exclude this pin or via hole." : undefined);
       };
     }
     const result = id === "idf" ? G.AtriumIDF.write(project, doc, o) : G.AtriumIDX[mode](project, doc, o);
@@ -403,7 +402,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     const {project, doc} = designFor(model, opt), defs = new Map(project.library.map(d => [d.id, d]));
     const r = G.AtriumDXF.exportBoard(doc, defs, {...opt, sourceEntity(kind, id, status) {
       sink.add(kind, status, ref(doc.name, id), status === "approximated" ?
-        (kind === "Hole" ? "The drawing contains the drill diameter of the slot." : "The drawing carries the centreline or boundary without fill or stroke width.") : undefined);
+        "The drawing carries the centreline or boundary without fill or stroke width." : undefined);
     }});
     const name = (opt.nameStyle === "command" ? (doc.name || "board").replace(/[^\w.-]+/g, "_") : String(doc.name || "Board").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim()) + ".dxf";
     return {files:[{name, text:r.text}], details:{document_id:doc.id, name, entities:r.entities}};

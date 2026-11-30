@@ -334,6 +334,19 @@ globalThis.AtriumHeadless = (() => {
       type: {key: r.type, title: t.title, category: t.category, help: t.help, two_scopes: !!t.two, fields: fieldsOf(r.type)}};
   }
   const SCOPE_KEYS = ["name", "comment", "enabled", "priority", "scope", "scope2"];
+  const SCOPE_ALIASES = {
+    all: "all", net: "net", netclass: "netclass", diffpair: "diffpair", diffpairclass: "diffpairclass",
+    layer: "layer", component: "component", componentclass: "componentclass", signal: "signal",
+    tag: "tag", xsignal: "xsignal", xsignalclass: "xsignalclass"
+  };
+  function normalizeScope(v) {
+    if (!plain(v) || typeof v.kind !== "string" || v.languageVersion != null) return v;
+    if (v.kind === "query") return v;
+    const kind = SCOPE_ALIASES[v.kind.toLowerCase()];
+    if (!kind) fail("Unknown rule scope kind " + JSON.stringify(v.kind) + ". Valid selector kinds: " + Object.values(SCOPE_ALIASES).join(", ") + ".");
+    try { return AtriumDesignQueryRecord.fromSelector({kind, value: v.value}); }
+    catch (e) { fail("Invalid rule scope: " + (e?.message || "check selector kind and value.") + " Valid selector kinds: " + Object.values(SCOPE_ALIASES).join(", ") + "."); }
+  }
   function ruleChange(a) {
     const p = mutable(), doc = board(p, a.document_id), R = AtriumRules;
     // The board's rules in the project rule book; net classes and pairs are the signal model's (R.effective).
@@ -344,7 +357,7 @@ globalThis.AtriumHeadless = (() => {
       const keys = new Set([...SCOPE_KEYS, ...R.types[r.type].fields.map(f => f.key)]);
       for (const [k, v] of Object.entries(values || {})) {
         if (!keys.has(k) || k === "scope2" && !R.types[r.type].two) fail("A " + r.type + " rule has no setting " + k + ".");
-        r[k] = k === "priority" && Number.isInteger(v) ? v - 0.5 : v;  // Sort before the rule now at that priority.
+        r[k] = k === "priority" && Number.isInteger(v) ? v - 0.5 : (k === "scope" || k === "scope2") ? normalizeScope(v) : v;  // Sort before the rule now at that priority.
       }
     };
     const done = [];
@@ -780,7 +793,6 @@ globalThis.AtriumHeadless = (() => {
   }
   function translatedImport(translator, options, body) {
     const files = JSON.parse(body).map(translationInput);
-    for (const {bytes,name} of files) AtriumObsoleteProject.reject(bytes,name);
     if (options.boundSource) {
       const bound = AtriumTranslators.detect(files[0].name, files[0].bytes);
       if (bound?.group !== "design" || translator != null && translator !== bound.id)
@@ -1262,8 +1274,9 @@ globalThis.AtriumHeadless = (() => {
   function libraryCreateSymbol(a) {
     const L = need("AtriumLibrary", "library/library-panel.js"), p = mutable(), r = L.createSymbol(p, a);
     touched();
-    return {...defSummary(r.def), added: r.report.added, parts_updated: r.report.parts, wires_followed: r.report.rewired, warnings: r.report.warnings,
-      pin_list: r.def.symbol.pins.slice(0, 500).map(x => ({number: x.number, name: x.name, type: L.ELECTRICAL[x.electrical ?? 4], side: x.orientation, gate: x.part || 0, hidden: !!x.hidden}))};
+    return {...defSummary(r.def), footprint_name: r.def.footprintName || r.def.footprint?.name || null,
+      added: r.report.added, parts_updated: r.report.parts, wires_followed: r.report.rewired, warnings: r.report.warnings,
+      pin_list: r.def.symbol.pins.slice(0, 500).map(x => ({number: x.number, name: x.name, type: L.ELECTRICAL[x.electrical ?? 4], side: x.orientation, gate: x.part || 0, hidden: !!x.hidden, hideName: !!x.hideName, hideNumber: !!x.hideNumber, inverted: !!x.inverted, clock: !!x.clock}))};
   }
   function libraryValidate(a) {
     const L = need("AtriumLibrary", "library/library-panel.js"), p = project();
@@ -1457,7 +1470,7 @@ globalThis.AtriumHeadless = (() => {
   };
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/schematic/netlist.js, app/pcb/multi-route.js).
   for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("AtriumMCADHeadless", "formats/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
-  for (const op of ["find_parts", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("AtriumAuthorV2", "authoring.js")
+  for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("AtriumAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan}, body);
   // Materialise affected fields on a detached copy before a working edit can
   // be reported, proposed or saved. Projects without bindings skip this path.
@@ -1560,10 +1573,34 @@ globalThis.AtriumHeadlessDiagnostics = (() => {
       const id = S.headlessStart(JSON.stringify({code: h.code, timeoutMs: h.timeoutMs, args: h.args ?? null}), projectText, value => finish(value, omitUnchanged));
       return globalThis.AtriumHeadlessScriptTake(id);
     }
+    const plainObj = x => x !== null && typeof x === "object" && !Array.isArray(x) &&
+      (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null) && !Object.prototype.hasOwnProperty.call(x, "key");
+    const toPlainLocal = (v, depth = 0, path = new Set()) => {
+      if (typeof v === "bigint") return String(v);
+      if (v == null || typeof v !== "object") return typeof v === "function" || typeof v === "symbol" ? undefined : v;
+      if (depth > 40 || path.has(v)) return null;
+      path.add(v);
+      try {
+        const d = depth + 1;
+        if (v instanceof Map) return [...v].map(([k, x]) => plainObj(x) ? {key: toPlainLocal(k, d, path), ...toPlainLocal(x, d, path)} : [toPlainLocal(k, d, path), toPlainLocal(x, d, path)]);
+        if (v instanceof Set) return [...v].map(x => toPlainLocal(x, d, path));
+        if (ArrayBuffer.isView(v)) {
+          const wide = typeof BigInt64Array === "function" && (v instanceof BigInt64Array || v instanceof BigUint64Array);
+          const list = v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : v;
+          return wide ? Array.from(list, String) : Array.from(list);
+        }
+        if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+        if (Array.isArray(v)) return v.map(x => toPlainLocal(x, d, path));
+        const out = {};
+        for (const k of Object.keys(v)) { const x = toPlainLocal(v[k], d, path); if (x !== undefined) out[k] = x; }
+        return out;
+      } finally { path.delete(v); }
+    };
+    const plainOf = v => globalThis.AtriumAPI?.toPlain ? globalThis.AtriumAPI.toPlain(v, true) : toPlainLocal(v);
     const log = [], project = JSON.parse(projectText);
     const write = (level, args) => {
       if (log.length >= 2000) return;
-      log.push({level, text: args.map(v => typeof v === "string" ? v : (() => { try { return JSON.stringify(v); } catch { return String(v); } })()).join(" ").slice(0, 4000)});
+      log.push({level, text: args.map(v => typeof v === "string" ? v : v instanceof Error ? v.message : (() => { try { const s = JSON.stringify(plainOf(v)); return s === undefined ? String(v) : s; } catch { return String(v); } })()).join(" ").slice(0, 4000)});
     };
     const sink = Object.freeze({log: (...a) => write("info", a), info: (...a) => write("info", a), warn: (...a) => write("warn", a), error: (...a) => write("error", a)});
     try {
@@ -1571,7 +1608,7 @@ globalThis.AtriumHeadlessDiagnostics = (() => {
       const result = new Function("project", "Waffle", "api", "console", "args", "\"use strict\";\n" + h.code)(project, globalThis.Atrium, globalThis.AtriumAPI, sink, h.args ?? null);
       if (result && typeof result.then === "function") return finish({ok: false, log, error: "Without the scripting module, scripts must finish synchronously."});
       let shown = null;
-      try { shown = result === undefined ? null : JSON.parse(JSON.stringify(result)); } catch { shown = String(result); }
+      try { shown = result === undefined ? null : JSON.parse(JSON.stringify(plainOf(result))); } catch { shown = String(result); }
       return finish({ok: true, log, result: shown, project});
     } catch (e) {
       return finish({ok: false, log, error: e && e.message ? e.message : String(e)});

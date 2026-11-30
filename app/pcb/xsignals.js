@@ -435,7 +435,55 @@ globalThis.AtriumXSignals = (() => {
 
   // ------------------------------------------------------------------ wizard dialog
   function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
-  function button(text, fn, title, cls) { const b = el("button", text, cls); b.classList.add("ui-button"); if (cls?.includes("is-primary")) b.dataset.variant = "primary"; b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; }
+  function button(text, fn, title, variant = "secondary", size = null) {
+    const b = el("button", text, "ui-button");
+    b.dataset.variant = variant;
+    if (size) b.dataset.size = size;
+    b.type = "button";
+    b.onclick = fn;
+    if (title) b.title = title;
+    return b;
+  }
+  function topologySvg(sourceRef, loadRefs, preset) {
+    const NS = "http://www.w3.org/2000/svg";
+    const s = (tag, attrs, txt) => {
+      const n = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, String(v));
+      if (txt != null) n.textContent = txt;
+      return n;
+    };
+    const svg = s("svg", {viewBox: "0 0 264 68", "aria-hidden": "true"});
+    const src = (sourceRef || "Source").slice(0, 8);
+    const l1 = (loadRefs[0] || "Load 1").slice(0, 10);
+    const l2 = loadRefs[1] ? loadRefs[1].slice(0, 10) : loadRefs.length > 2 ? "+" + (loadRefs.length - 1) + " more" : "";
+    const multi = !!l2;
+    svg.append(
+      s("rect", {x: 6, y: 17, width: 58, height: 34, rx: 4, fill: "var(--tint-accent)", stroke: "var(--accent)", "stroke-width": 1.2}),
+      s("text", {x: 35, y: 31, "text-anchor": "middle", "font-size": 9.5, "font-weight": 600, fill: "var(--accent-text)", "font-family": "var(--font-ui)"}, src),
+      s("text", {x: 35, y: 43, "text-anchor": "middle", "font-size": 8, fill: "var(--muted)", "font-family": "var(--font-ui)"}, "Source"),
+      s("line", {x1: 64, y1: 34, x2: 102, y2: 34, stroke: "var(--accent)", "stroke-width": 1.5}),
+      s("rect", {x: 102, y: 25, width: 46, height: 18, rx: 3, fill: "var(--surface)", stroke: "var(--line-strong)", "stroke-width": 1.1}),
+      s("text", {x: 125, y: 37, "text-anchor": "middle", "font-size": 8.5, "font-weight": 600, fill: "var(--ink)", "font-family": "var(--font-ui)"}, "Series"),
+      s("line", {x1: 148, y1: 34, x2: 186, y2: multi ? 22 : 34, stroke: "var(--accent)", "stroke-width": 1.5})
+    );
+    if (multi) {
+      const dash = preset?.topology ? "2.5 2" : "none";
+      svg.append(
+        s("line", {x1: 168, y1: 28, x2: 168, y2: 50, stroke: "var(--accent)", "stroke-width": 1.2, "stroke-dasharray": dash}),
+        s("line", {x1: 168, y1: 50, x2: 186, y2: 50, stroke: "var(--accent)", "stroke-width": 1.2, "stroke-dasharray": dash}),
+        s("rect", {x: 186, y: 10, width: 72, height: 23, rx: 4, fill: "var(--surface)", stroke: "var(--line-strong)", "stroke-width": 1.1}),
+        s("text", {x: 222, y: 25, "text-anchor": "middle", "font-size": 9, "font-weight": 600, fill: "var(--ink)", "font-family": "var(--font-ui)"}, l1),
+        s("rect", {x: 186, y: 39, width: 72, height: 22, rx: 4, fill: "var(--surface)", stroke: "var(--line-strong)", "stroke-width": 1.1}),
+        s("text", {x: 222, y: 53, "text-anchor": "middle", "font-size": 9, "font-weight": 600, fill: "var(--ink)", "font-family": "var(--font-ui)"}, l2)
+      );
+    } else {
+      svg.append(
+        s("rect", {x: 186, y: 20, width: 72, height: 28, rx: 4, fill: "var(--surface)", stroke: "var(--line-strong)", "stroke-width": 1.1}),
+        s("text", {x: 222, y: 37, "text-anchor": "middle", "font-size": 9.5, "font-weight": 600, fill: "var(--ink)", "font-family": "var(--font-ui)"}, l1)
+      );
+    }
+    return svg;
+  }
   let dlg = null;
   function open(host) {
     if (dlg?.open) { dlg.focus?.(); return dlg; }
@@ -446,71 +494,179 @@ globalThis.AtriumXSignals = (() => {
     const defs = val(host.defs);
     const parts = [...partsByRef(board).values()].sort((a, b) => natural(a.ref, b.ref));
     const ics = parts.filter(p => Object.keys(p.pinNets || {}).length >= 8);
-    const d = el("dialog", null, "ui-dialog work-dialog xs-dialog"); d.setAttribute("aria-label", "xSignals Wizard");
+    const pool = ics.length ? ics : parts;
+    const d = el("dialog", null, "ui-dialog ui-split-dialog xs-dialog"); d.setAttribute("aria-label", "xSignals Wizard");
     dlg = d;
-    const head = el("div", null, "xs-head"); head.append(el("h2", "xSignals Wizard", "ui-dialog-title"), el("p", "Builds source-to-load signal paths through series parts, groups them into classes and adds matching rules.", "xs-note"));
-    const form = el("div", null, "work-form xs-form");
-    const preset = el("select"); for (const [k, v] of Object.entries(PRESETS)) preset.add(new Option(v.label, k)); preset.value = "ddr4";
-    const from = el("select"); for (const p of ics.length ? ics : parts) from.add(new Option(p.ref + (p.value ? " · " + p.value : ""), p.ref));
+
+    const head = el("header", null, "ui-split-head");
+    const headMain = el("div", null, "ui-split-head-main");
+    headMain.append(el("h2", "xSignals Wizard", "ui-dialog-title"));
+    const closeX = el("button", "", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", "Close xSignals Wizard"); closeX.onclick = () => d.close();
+    head.append(headMain, closeX);
+
+    const body = el("div", null, "ui-split-workspace");
+    const side = el("div", null, "ui-workspace-controls xs-side");
+
+    // Section 1: Topology
+    const secTopo = el("div", null, "ui-workspace-sec");
+    const tolBadge = el("span", "", "ui-badge");
+    const topoHd = el("div", null, "ui-workspace-sec-hd"); topoHd.append(el("span", "Topology"), tolBadge);
+    const preset = el("select", null, "ui-field"); preset.setAttribute("aria-label", "Interface");
+    for (const [k, v] of Object.entries(PRESETS)) preset.add(new Option(v.label, k));
+    preset.value = "ddr4";
+    const presetRow = el("label", null, "ui-prop-row"); presetRow.append(el("span", "Interface"), preset);
+    const topoBox = el("div", null, "xs-topo");
+    secTopo.append(topoHd, presetRow, topoBox);
+
+    // Section 2: Endpoints
+    const secEnd = el("div", null, "ui-workspace-sec");
+    const endHd = el("div", null, "ui-workspace-sec-hd"); endHd.append(el("span", "Endpoints"));
+    const from = el("select", null, "ui-field"); from.setAttribute("aria-label", "Source");
+    for (const p of pool) from.add(new Option(p.ref + (p.value ? " · " + p.value : ""), p.ref));
     from.value = (ics.slice().sort((a, b) => Object.keys(b.pinNets || {}).length - Object.keys(a.pinNets || {}).length)[0] || parts[0])?.ref || "";
-    const to = el("select"); to.multiple = true; to.size = Math.min(6, Math.max(3, ics.length));
-    const fillTo = () => { to.replaceChildren(); for (const p of ics.length ? ics : parts) if (p.ref !== from.value) to.add(new Option(p.ref + (p.value ? " · " + p.value : ""), p.ref)); if (to.options.length) to.options[0].selected = true; };
-    fillTo();
-    const prefix = el("input"); prefix.type = "text"; prefix.placeholder = "DDR4_"; prefix.setAttribute("aria-label", "Class prefix");
-    const rulesBox = el("input", null, "ui-checkbox"); rulesBox.type = "checkbox"; rulesBox.checked = true;
-    const row = (label, ctl) => { const l = el("label", label); ctl.classList.add("ui-field"); ctl.setAttribute("aria-label", label); form.append(l, ctl); };
-    row("Interface", preset); row("Source (controller)", from); row("Loads", to); row("Class prefix", prefix);
-    const rl = el("label", null, "xs-check"); rl.append(rulesBox, el("span", "Add matching and topology rules")); form.append(el("label", "Rules"), rl);
-    const status = el("p", null, "xs-status"); status.setAttribute("role", "status");
-    const out = el("div", null, "xs-preview ui-dialog-body");
-    let current = null;
-    function preview() {
-      try {
-        const sel = [...to.selectedOptions].map(o => o.value);
-        current = plan(board, defs, {preset: preset.value, from: from.value, to: sel, classPrefix: prefix.value || undefined});
-        status.textContent = current.summary; status.classList.remove("bad");
-        out.replaceChildren();
-        const table = el("table", null, "xs-table"), thead = el("thead"), tr = el("tr");
-        for (const h of ["Class", "xSignal", "From", "To", "Through"]) tr.append(el("th", h));
-        thead.append(tr); table.append(thead);
-        const body = el("tbody");
-        for (const x of current.xSignals.slice(0, 600)) {
-          const r = el("tr"); r.dataset.role = x.role || "other";
-          r.append(el("td", x.class || "—"), el("td", x.name), el("td", x.from.ref + "." + x.from.pin), el("td", x.to.ref + "." + x.to.pin), el("td", (x.through || []).join(", ") || "—"));
-          body.append(r);
-        }
-        table.append(body); out.append(table);
-        if (current.rules.length) {
-          const ul = el("ul", null, "xs-rules");
-          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "matchedLengths" ? "Matched Lengths ±" + r.tolerance + " mm" : "Routing Topology " + r.topology + ", max stub " + r.maxStub + " mm")));
-          out.append(el("p", "Rules", "xs-sub"), ul);
-        }
-        if (!current.xSignals.length) out.append(el("p", "No paths found between these components. Check that the board has nets from the schematic.", "empty-state"));
-      } catch (e) { current = null; status.textContent = e.message; status.classList.add("bad"); out.replaceChildren(); }
+    const fromRow = el("label", null, "ui-prop-row"); fromRow.append(el("span", "Source"), from);
+
+    const loadsCount = el("span", "0", "ui-count");
+    const loadsLabel = el("span", null, "xs-loads-label"); loadsLabel.append(el("span", "Loads"), loadsCount);
+    const toggleAll = button("Select all", () => {
+      const boxes = [...loadsList.querySelectorAll('input[type="checkbox"]')];
+      const allOn = boxes.length && boxes.every(b => b.checked);
+      for (const b of boxes) b.checked = !allOn;
+      preview();
+    }, null, "quiet", "sm");
+    const loadsHd = el("div", null, "xs-loads-hd"); loadsHd.append(loadsLabel, toggleAll);
+    const loadsList = el("div", null, "xs-loads"); loadsList.setAttribute("role", "group"); loadsList.setAttribute("aria-label", "Load components");
+    const selectedLoads = () => [...loadsList.querySelectorAll('input[type="checkbox"]:checked')].map(b => b.value);
+    function fillTo() {
+      const prev = new Set(selectedLoads());
+      loadsList.replaceChildren();
+      const candidates = pool.filter(p => p.ref !== from.value);
+      candidates.forEach((p, idx) => {
+        const lbl = el("label", null, "ui-checkbox-row");
+        const cb = el("input", null, "ui-checkbox"); cb.type = "checkbox"; cb.value = p.ref;
+        cb.checked = prev.size ? prev.has(p.ref) : idx === 0;
+        cb.onchange = preview;
+        lbl.append(cb, el("span", p.ref + (p.value ? " · " + p.value : "")));
+        loadsList.append(lbl);
+      });
     }
-    preset.onchange = preview; from.onchange = () => { fillTo(); preview(); }; to.onchange = preview; prefix.oninput = preview;
-    const foot = el("div", null, "work-actions ui-dialog-actions");
+    fillTo();
+    secEnd.append(endHd, fromRow, loadsHd, loadsList);
+
+    // Section 3: Rules
+    const secRules = el("div", null, "ui-workspace-sec");
+    const rulesHd = el("div", null, "ui-workspace-sec-hd"); rulesHd.append(el("span", "Rules"));
+    const prefix = el("input", null, "ui-field"); prefix.type = "text"; prefix.placeholder = "DDR4_"; prefix.setAttribute("aria-label", "Class prefix");
+    const prefixRow = el("label", null, "ui-prop-row"); prefixRow.append(el("span", "Class prefix"), prefix);
+    const rulesBox = el("input", null, "ui-switch"); rulesBox.type = "checkbox"; rulesBox.setAttribute("role", "switch"); rulesBox.checked = true;
+    const rulesRow = el("label", null, "ui-switch-row"); rulesRow.append(el("span", "Add matching & topology rules"), rulesBox);
+    secRules.append(rulesHd, prefixRow, rulesRow);
+    side.append(secTopo, secEnd, secRules);
+
+    // Right pane: Discovered paths
+    const main = el("div", null, "ui-manager-main");
+    const mainHd = el("div", null, "ui-manager-bar");
+    const mainTitle = el("div", null, "xs-main-title");
+    const xsBadge = el("span", "0 xSignals", "ui-badge");
+    const clsBadge = el("span", "0 classes", "ui-badge");
+    mainTitle.append(el("span", "Discovered Paths"), xsBadge, clsBadge);
+    const statusSr = el("span", "", "xs-status-sr"); statusSr.setAttribute("role", "status");
+    mainHd.append(mainTitle, statusSr);
+
+    const out = el("div", null, "ui-manager-table-wrap xs-preview");
+    const rulesSummary = el("div", null, "xs-rules-box"); rulesSummary.hidden = true;
+    main.append(mainHd, out, rulesSummary);
+    body.append(side, main);
+
+    let current = null;
+    const foot = el("footer", null, "ui-split-foot");
     const create = button("Create xSignals", () => {
       if (!current?.xSignals.length) return;
       let res = null;
       try { host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }); }
-      catch (e) { status.textContent = e.message; status.classList.add("bad"); return; }
+      catch (e) { statusSr.textContent = e.message; return; }
       host.info?.("Created " + res.added + " xSignals (" + res.updated + " updated) in " + res.classes + " classes" + (res.rules ? ", " + res.rules + " rules" : "") + ".");
       host.invalidate?.(); d.close();
-    }, "Write the xSignals, classes and rules to the board", "is-primary");
+    }, "Write the xSignals, classes and rules to the board", "primary");
+
     const importBtn = button("Import pin delays…", async () => {
       try {
         const f = await (host.pickFile || globalThis.AtriumIO?.pickFile)?.({accept: ".csv,.tsv,.txt"});
         const text = typeof f === "string" ? f : await f?.text?.();
         if (!text) return;
         let r = null; host.edit(() => { r = importPinDelays(board, text); });
-        status.textContent = "Imported " + r.pins + " pin delays for " + r.parts.length + " parts" + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
-      } catch (e) { status.textContent = e.message; status.classList.add("bad"); }
+        const msg = "Imported " + r.pins + " pin delays for " + r.parts.length + " parts" + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
+        statusSr.textContent = msg; host.info?.(msg);
+      } catch (e) { statusSr.textContent = e.message; host.info?.(e.message); }
     }, "Package pin delays (CSV: Designator, Pin, Delay ps or Length mm)");
-    foot.append(importBtn, button("Cancel", () => d.close()), create);
-    d.append(head, form, status, out, foot);
+
+    function preview() {
+      const p = PRESETS[preset.value] || PRESETS.ddr4;
+      tolBadge.textContent = p.basis === "delay" ? "±" + p.lane + " ps match" : "±" + +(p.lane * 0.15).toFixed(2) + " mm match";
+      prefix.placeholder = p.label.replace(/\W/g, "") + "_";
+      const sel = selectedLoads();
+      loadsCount.textContent = String(sel.length);
+      const boxes = [...loadsList.querySelectorAll('input[type="checkbox"]')];
+      toggleAll.textContent = boxes.length && boxes.every(b => b.checked) ? "Clear" : "Select all";
+      topoBox.replaceChildren(topologySvg(from.value, sel, p));
+      rulesSummary.hidden = true; rulesSummary.replaceChildren();
+      try {
+        current = plan(board, defs, {preset: preset.value, from: from.value, to: sel, classPrefix: prefix.value || undefined});
+        const clsCount = Object.keys(current.classes).length;
+        xsBadge.textContent = current.xSignals.length + " xSignal" + (current.xSignals.length === 1 ? "" : "s");
+        if (current.xSignals.length) xsBadge.dataset.tone = "accent";
+        else delete xsBadge.dataset.tone;
+        clsBadge.textContent = clsCount + " class" + (clsCount === 1 ? "" : "es");
+        statusSr.textContent = current.summary;
+        create.disabled = !current.xSignals.length;
+        create.textContent = current.xSignals.length ? "Create " + current.xSignals.length + " xSignals" : "Create xSignals";
+        out.replaceChildren();
+        if (!current.xSignals.length) {
+          const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
+          emp.append(el("p", "No paths found between these components", "ui-empty-title"),
+            el("p", "Check that the selected source and load components share nets or series passives from the schematic."));
+          out.append(emp);
+        } else {
+          const table = el("table", null, "ui-table xs-table"), thead = el("thead"), tr = el("tr");
+          table.dataset.flush = "";
+          for (const h of ["Class", "xSignal", "From", "To", "Through"]) tr.append(el("th", h));
+          thead.append(tr); table.append(thead);
+          const tbody = el("tbody");
+          for (const x of current.xSignals.slice(0, 600)) {
+            const r = el("tr"); r.dataset.role = x.role || "other";
+            const cTd = el("td");
+            if (x.class) cTd.append(el("span", x.class, "ui-badge")); else cTd.textContent = "—";
+            r.append(cTd, el("td", x.name, "xs-mono"), el("td", x.from.ref + "." + x.from.pin, "xs-mono"),
+              el("td", x.to.ref + "." + x.to.pin, "xs-mono"), el("td", (x.through || []).join(", ") || "—", "xs-muted"));
+            tbody.append(r);
+          }
+          table.append(tbody); out.append(table);
+        }
+        if (current.rules.length && rulesBox.checked) {
+          const ul = el("ul", null, "xs-rules");
+          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "matchedLengths" ? "Matched Lengths ±" + r.tolerance + " mm" : "Routing Topology " + r.topology + ", max stub " + r.maxStub + " mm")));
+          rulesSummary.append(el("p", "Rules to create", "xs-rules-title"), ul);
+          rulesSummary.hidden = false;
+        }
+      } catch (e) {
+        current = null;
+        xsBadge.textContent = "0 xSignals"; delete xsBadge.dataset.tone; clsBadge.textContent = "0 classes";
+        statusSr.textContent = e.message;
+        create.disabled = true; create.textContent = "Create xSignals";
+        const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
+        emp.append(el("p", e.message, "ui-empty-title"));
+        out.replaceChildren(emp);
+      }
+    }
+    preset.onchange = preview; from.onchange = () => { fillTo(); preview(); }; prefix.oninput = preview; rulesBox.onchange = preview;
+    const footStart = el("div", null, "ui-split-foot-start");
+    footStart.append(importBtn);
+    const footRight = el("div", null, "ui-split-foot-end");
+    footRight.append(button("Cancel", () => d.close()), create);
+    foot.append(footStart, footRight);
+    d.append(head, body, foot);
     d.addEventListener("close", () => { dlg = null; d.remove(); }, {once: true});
-    document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false}); d.showModal?.();
+    document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false, actions: footRight, order: "provided"}); d.showModal?.();
     preview();
     return d;
   }

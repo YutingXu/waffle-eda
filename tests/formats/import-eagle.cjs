@@ -2,7 +2,7 @@
 // Eagle 6–9 XML import (app/formats/import-eagle.js). Fixtures in tests/fixtures/import are
 // synthetic designs written for this test (MIT, like the rest of the repository).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-eagle", "net-intent", "signals", "rules", "import-link"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-eagle", "net-intent", "signals", "rules", "import-link", "library-pairing", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Atrium, I = AtriumImportFormats, enc = new TextEncoder();
 const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8");
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
@@ -39,6 +39,8 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.ok(tracks.every(t => t.net === "SIG" && t.width === .254));
   const vias = board.items.filter(i => i.kind === "via");
   assert.ok(near(vias.find(v => !v.fromLayer).diameter, .8064));
+  // Restring wins over a smaller library diameter (0.6 mm), and the unnamed inner rule defaults to the outer 8 mil.
+  assert.ok(near(vias.find(v => v.fromLayer).diameter, .7064) && !vias.some(v => v.padStack));
   assert.deepEqual([vias.find(v => v.fromLayer).fromLayer, vias.find(v => v.fromLayer).toLayer], ["Top", "Inner 1"]);
   const pour = board.items.find(i => i.kind === "polygon");
   assert.deepEqual([pour.layer, pour.net, pour.clearance, pour.pourIndex, pour.removeDeadCopper], ["Bottom", "GND", .4, 1, true]);
@@ -157,7 +159,8 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   const board = result.documents[0], {pads, shapes} = result.library[0].footprint;
   assert.deepEqual(pads.map(p => [p.x, p.drill, p.w].map(v => +v.toFixed(4))), [[0, .8128, 1.524], [2.54, 1.016, 1.016]]);
   assert.deepEqual(shapes.map(s => [s.r, s.width].map(v => +v.toFixed(4))), [[1.27, .254]]);
-  assert.deepEqual(board.items.filter(i => i.kind === "via").map(v => [v.drill, v.diameter].map(n => +n.toFixed(4))), [[.3048, .6096]]);
+  // With no design rules the default via restring (8 mil, unverified against Eagle) makes the 24 mil land 28 mil.
+  assert.deepEqual(board.items.filter(i => i.kind === "via").map(v => [v.drill, v.diameter].map(n => +n.toFixed(4))), [[.3048, .7112]]);
   assert.deepEqual(board.items.filter(i => i.kind === "pad").map(h => +h.drill.toFixed(4)), [3.175]);
   assert.equal(board.boardShape.contour[0].r, 25.4);
   const silk = board.items.find(i => i.kind === "graphic");
@@ -186,4 +189,25 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.ok(r.notes.some(note => /malformed required values/.test(note)));
 }
 
-assert.throws(() => I.read("lib.sch", enc.encode('<?xml version="1.0"?><eagle><drawing><library/></drawing></eagle>')), /libraries/);
+// Pin functions draw through the symbol editor's own pin art (Atrium.pinArt, marked pinArt): an
+// inverted or clock pin keeps its length, and opening and saving the symbol in the editor
+// (AtriumLibrary.symbolModel, buildSymbol) draws each bubble and wedge once.
+{
+  const [r] = I.readSet([{name: "census.sch", bytes: fs.readFileSync(path.join(__dirname, "../fixtures/census/eagle/census.sch"))}]);
+  const def = r.library.find(d => d.symbol?.pins.some(p => p.inverted)), L = AtriumLibrary;
+  const art = sym => ({bubbles: sym.shapes.filter(s => s.kind === "circle" && s.pinArt).length, wedges: sym.shapes.filter(s => s.kind === "path" && s.pinArt && s.points.length === 3).length,
+    lengths: L.symbolModel(sym).pins.filter(p => p.inverted || p.clock).map(p => p.length)});
+  const imported = art(def.symbol);
+  assert.deepEqual(imported, {bubbles: 2, wedges: 2, lengths: [7.62, 2.54, 2.54]}, "EN (clk, long), IO (dotclk) and OUT (dot) keep their lengths");
+  assert.ok(def.symbol.pins.every(p => p.orientation && Number.isFinite(p.length)), "every pin has the editor's orientation and length");
+  let sym = def.symbol;
+  for (let save = 1; save <= 2; save++) {
+    sym = L.buildSymbol(L.symbolModel(sym)).symbol;
+    assert.deepEqual(art(sym), imported, "editor save " + save + " draws the pin art once");
+  }
+}
+
+assert.throws(() => I.read("lib.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library/></drawing></eagle>')), /No supported documents/);
+const sampleLbr = I.read("sample.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library><packages><package name="P1"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages><symbols><symbol name="S1"><pin name="A" x="0" y="0" length="short"/></symbol></symbols><devicesets><deviceset name="DEV1" prefix="U"><gates><gate name="G$1" symbol="S1" x="0" y="0"/></gates><devices><device name="" package="P1"><connects><connect gate="G$1" pin="A" pad="1"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>'));
+assert.equal(sampleLbr.library.length, 1);
+assert.equal(sampleLbr.library[0].footprint.name, "P1");

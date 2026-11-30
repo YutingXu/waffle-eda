@@ -143,7 +143,6 @@ async function savedProject(uri) {
   let doc = vscode.window.activeTextEditor?.document || activePreview;
   try {
     if (uri?.scheme === "file") doc = await vscode.workspace.openTextDocument(vscode.Uri.file(Folder.selection(uri.fsPath)));
-    if (/\.atrium$/i.test(doc?.uri?.path || "")) throw Error(Folder.core().obsolete.note);
     if (!isManifest(doc) || doc.uri.scheme !== "file") throw Error("Choose the .waffle manifest in the project folder.");
     Folder.manifest(doc.getText(), doc.uri.path);
     const dir = path.dirname(doc.uri.fsPath);
@@ -374,7 +373,6 @@ function activate(context) {
     if (!target || target.scheme !== "file") return vscode.window.showInformationMessage("Choose the .waffle manifest in the project folder.");
     try {
       const file = Folder.selection(target.fsPath);
-      if (/\.atrium$/i.test(file)) throw Error(Folder.core().obsolete.note);
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
       Folder.manifest(doc.getText(), file);
       return vscode.commands.executeCommand("vscode.openWith", doc.uri, "waffle.preview", vscode.ViewColumn.Beside);

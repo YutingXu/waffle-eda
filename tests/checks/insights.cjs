@@ -230,6 +230,10 @@ test("viaInPad, ringMin and edgeCopper, with fixes", () => {
   I.analyze(project(ring), ring, defs, {checks: ["ringMin"]}).insights[0].fix.apply(ring);
   assert.equal(run(ring, "ringMin").length, 0);
   assert.equal(run(board([via("A", 10, 10, {diameter: .45, drill: .3})], {rules: rr}), "ringMin").length, 0, "below the minimum is DRC's");
+  const slotNear = board([{id: "sp1", kind: "pad", number: "1", x: 10, y: 10, w: 2.04, h: 1.6, drill: .8, slotLength: 1.8, shape: "oval", layer: "Multi", net: "A"}], {rules: rr});
+  assert.equal(run(slotNear, "ringMin").length, 1, "slot end ring 0.12 mm near 0.10 mm min triggers ringMin");
+  const slotUnder = board([{id: "sp2", kind: "pad", number: "1", x: 10, y: 10, w: 1.9, h: 1.6, drill: .8, slotLength: 1.8, shape: "oval", layer: "Multi", net: "A"}], {rules: rr});
+  assert.equal(run(slotUnder, "ringMin").length, 0, "slot end ring 0.05 mm below min is DRC's");
   const er = ruleSet([rule("boardOutlineClearance", "BO", {gap: .25})]);
   pair("edgeCopper", board([track("A", "Top", [[5, .4], [30, .4]], .2)], {rules: er}), board([track("A", "Top", [[5, 1.5], [30, 1.5]], .2)], {rules: er}));
 });
@@ -676,6 +680,33 @@ test("cost on the 25.6k-object board: full run and an incremental edit", () => {
   console.log("  25.6k board: full " + full.toFixed(0) + " ms (" + r.value.insights.length + " insights), incremental " + inc.toFixed(1) + " ms");
   assert.equal(r.value.mode, "incremental");
   assert.ok(inc < 400, "an edit re-checks quickly: " + inc.toFixed(1) + " ms");
+});
+
+test("engine: heavy checks an Efficiency-mode pass skips are owed and re-run by the next pass without skipHeavy", () => {
+  // A heavy check of its own (registered last, so the other tests never see it).
+  I.register({id: "testHeavyThin", kind: "pcb", severity: "tip", title: "Thin", why: "test", scope: "net", heavy: true,
+    run: (ctx, scope) => ctx.doc.items.filter(i => i.kind === "track" && i.width < .15 && (!scope || scope.nets.has(i.net)))
+      .map(i => ({objects: [i.id], at: i.points[0], net: i.net, message: "thin " + i.id, sig: "thin"}))});
+  const a = track("A", "Top", [[5, 5], [15, 5]]), b = track("B", "Top", [[5, 15], [15, 15]], .1), doc = board([a, b]);
+  const p = project(doc), e = I.engine(), checks = ["testHeavyThin", "acuteAngle"];
+  const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+  const keys = r => r.insights.map(x => x.key).sort(), full = () => I.analyze(p, doc, defs, {checks}).insights.map(x => x.key).sort();
+  let r = drain(e.update(p, doc, defs, {from: null, to: 1, ids: null, items: null}, {prefs: false, checks, skipHeavy: true}));
+  assert.deepEqual(keys(r), full(), "a first pass runs heavy checks too");
+  assert.deepEqual(r.owed, []);
+  a.width = .1;
+  r = drain(e.update(p, doc, defs, {from: 1, to: 2, ids: new Set([a.id]), items: new Map([[a.id, a]])}, {prefs: false, checks, skipHeavy: true}));
+  assert.equal(r.mode, "incremental"); assert.deepEqual(r.owed, ["testHeavyThin"], "the skipped heavy check is owed");
+  assert.equal(r.insights.filter(x => x.check === "testHeavyThin").length, 1, "until then its result is the cached one");
+  // Nothing changed since: an Efficiency-mode pass still owes it; the heavy pass runs it whole.
+  r = drain(e.update(p, doc, defs, {from: 2, to: 2, ids: new Set(), items: new Map()}, {prefs: false, checks, skipHeavy: true}));
+  assert.equal(r.mode, "none"); assert.deepEqual(r.owed, ["testHeavyThin"]);
+  r = drain(e.update(p, doc, defs, {from: 2, to: 2, ids: new Set(), items: new Map()}, {prefs: false, checks}));
+  assert.equal(r.mode, "incremental"); assert.deepEqual(r.ran.map(x => x.id), ["testHeavyThin"], "only the owed check runs");
+  assert.deepEqual(keys(r), full(), "the heavy pass catches up with a full run");
+  assert.deepEqual(r.owed, []); assert.equal(e.state(doc.id).owed.size, 0);
+  r = drain(e.update(p, doc, defs, {from: 2, to: 2, ids: new Set(), items: new Map()}, {prefs: false, checks}));
+  assert.equal(r.mode, "none", "and then nothing runs");
 });
 
 console.log(passed + " insight tests passed");

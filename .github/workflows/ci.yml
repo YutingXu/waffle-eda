@@ -191,8 +191,9 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 8.0.x
-      - name: Install the pinned Rust toolchain for application assets
-        run: rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown --no-self-update
+      # The runner has no Python or Rust of its own (scripts/ci/windows-tools.ps1).
+      - name: Install isolated Python and the pinned Rust toolchain for application assets
+        run: ./scripts/ci/windows-tools.ps1
       # WINDOWS-HOST: native/windows (WebView2 host on .NET Framework 4.8); see native/windows/README.md.
       - name: Windows host core tests
         timeout-minutes: 10

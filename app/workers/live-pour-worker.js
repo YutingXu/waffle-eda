@@ -3,7 +3,7 @@
 // has been checked and committed. A dropped reply can never become the next job's stored copper.
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
-  let project, board, defs, positions, area, pending, lastRow, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
+  let project, board, defs, positions, area, pending, lastRow, previousCopper, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
   const pause = () => new Promise(resolve => setTimeout(resolve, 0));
   function load() {
     if (ready || G.AtriumDRCWorker) return;
@@ -13,7 +13,7 @@
   }
   function reset(message) {
     project = {...message.fields, documents:[], library:[]};
-    board = message.board; defs = new Map(); positions = null; pending = null; mirrorSignatures = null;
+    board = message.board; defs = new Map(); positions = null; pending = previousCopper = null; mirrorSignatures = null;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
   }
   function bounds(row) {
@@ -96,22 +96,46 @@
     const {drawing, ...result} = r.value;
     if (drawing) {
       const previous = new Map((doc.pcbDrawing?.pours || []).map((region, k) => [region, k]));
-      const {pours} = drawing, rows = [];
-      let weight = 0;
+      const {pours} = drawing, rows = [], P = G.AtriumPCBPours;
+      let weight = 0, runs = [];
       pending = {id, drawing, stamp:result.stamp};
       result.drawing = {};
       for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"])
         if (Object.hasOwn(drawing, key)) result.drawing[key] = drawing[key];
       result.hasPours = !!pours;
+      // A new region held as runs (AtriumPCBPours) goes as its fields and run keys: only the runs the
+      // editor does not hold travel (those of the regions it has now, which this mirror shares, do not).
+      const known = P.runIds([...previous.keys()]);
+      const LIMIT = 131072, flush = () => { G.postMessage({type:"regions", id, rows:rows.splice(0), runs:runs.splice(0)}); weight = 0; };
+      // A new run travels with the rows before it, a message at most LIMIT bytes of copper. A run larger
+      // than that goes alone: its tables first, then its arcs and bytes in parts the editor joins (a
+      // record with more: true is continued by the next one of its id). slice, not subarray: a view
+      // would carry its whole buffer in every message.
+      const send = record => {
+        const n = record.bytes.byteLength + (record.arcs?.byteLength || 0) + 12 * record.n + 64;
+        if ((rows.length || runs.length) && weight + n > LIMIT) flush();
+        if (n <= LIMIT) {runs.push(record); weight += n; return;}
+        const chunks = [];
+        if (record.arcs) for (let k = 0; k < record.arcs.length; k += LIMIT / 8) chunks.push(["arcs", record.arcs.slice(k, k + LIMIT / 8)]);
+        for (let k = 0; k < record.bytes.byteLength; k += LIMIT) chunks.push(["bytes", record.bytes.slice(k, k + LIMIT)]);
+        runs.push({...record, bytes:new Uint8Array(0), arcs:record.arcs ? new Float64Array(0) : null, more:true}); flush();
+        chunks.forEach(([field, value], i) => { runs.push({id:record.id, [field]:value, more:i < chunks.length - 1}); flush(); });
+      };
       for (const region of pours || []) {
-        const retained = previous.get(region);
-        const size = retained != null ? 16 : (region.data?.length || 0) + (region.links?.length || 0) * 32 + (region.arcs?.length || 0) * 8;
+        const retained = previous.get(region), copper = retained == null ? P.copperOf(region) : null;
+        let row = retained ?? region, size = 16;
+        if (copper) {
+          row = {fields:P.fieldsOf(region), runs:copper.runs.map(run => run.id)};
+          size = 64 + (region.links?.length || 0) * 32 + row.runs.reduce((n, key) => n + key.length + 8, 0);
+          for (const run of copper.runs) if (!known.has(run.id)) {known.add(run.id); send(P.runRecord(run));}
+        } else if (retained == null) size = P.dataLength(region) + (region.links?.length || 0) * 32 + (region.arcs?.length || 0) * 8;
         if (rows.length && (rows.length >= 64 || weight + size > 131072)) {
-          G.postMessage({type:"regions", id, rows:rows.splice(0)}); weight = 0;
+          // Runs go with any message: the editor builds the regions once every message has come.
+          G.postMessage({type:"regions", id, rows:rows.splice(0), runs:runs.splice(0)}); weight = 0;
         }
-        if (size <= 131072) {rows.push(retained ?? region);weight += size;continue;}
+        if (copper || size <= 131072) {rows.push(row);weight += size;continue;}
         const {data, links, arcs, ...small} = region;
-        G.postMessage({type:"regions", id, rows:[small]});
+        G.postMessage({type:"regions", id, rows:[small], runs:runs.splice(0)});
         for (const [field, value, step] of [["data",data,131072], ["links",links,4096], ["arcs",arcs,4096]]) {
           if (value == null) continue;
           if (!value.length) G.postMessage({type:"regionField",id,field,value});
@@ -119,7 +143,7 @@
             G.postMessage({type:"regionField",id,field,value:value.slice(k,k+step)});
         }
       }
-      if (rows.length) G.postMessage({type:"regions", id, rows});
+      if (rows.length || runs.length) G.postMessage({type:"regions", id, rows, runs});
     }
     G.postMessage({type:"result", id, result});
   }
@@ -135,10 +159,18 @@
         else if (m.type === "document") {
           const {fields, drawing} = m;
           project.documents[m.index] = {...fields, items:[], ...(drawing ? {pcbDrawing:drawing} : {})};
+        } else if (m.type === "drawing") {
+          const d = project.documents[m.index];
+          previousCopper = d.pcbDrawing?.pours;
+          if (m.drawing) d.pcbDrawing = {...m.drawing,...(m.hasPours && {pours:[]})};
+          else delete d.pcbDrawing;
+          if (m.stamp == null) delete d.sourcePourSignature;
+          else d.sourcePourSignature = m.stamp;
         } else if (m.type === "items" || m.type === "copper") {
           const d = project.documents[m.index];
           const rows = m.type === "items" ? d.items : (d.pcbDrawing.pours ??= []);
-          rows.push(...m.rows); lastRow = rows[rows.length-1];
+          rows.push(...(previousCopper && m.type === "copper" ? m.rows.map(row => typeof row === "number" ? previousCopper[row] : row) : m.rows));
+          lastRow = rows[rows.length-1];
         } else if (m.type === "definitions") {
           mirrorSignatures = null; // Footprint geometry also contributes to a part's signature.
           for (const row of m.rows) { defs.set(row.id, row); project.library.push(row); }
@@ -154,6 +186,7 @@
         } else if (m.type === "append" || m.type === "remove" || m.type === "replace") patch(m);
         else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
+          previousCopper = null;
           // Detached query indexes observe the item-array identity between reads. Retain the
           // unchanged rows and give a committed delta its own array, even for an in-place move.
           if (ids.size) doc.items = doc.items.slice();

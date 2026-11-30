@@ -26,7 +26,7 @@
   // ---------------------------------------------------------------- the engine
   // waivers.js: the engine lists waivers (added, removed, changed, stale) in their own category.
   // net-intent.js + signals.js: signals and tags (format 1.4) compare as models, as in the app.
-  const GLOBALS = {"core/model.js": "Atrium", "schematic/sch-objects.js": "AtriumSchObjects", "project/hierarchy.js": "AtriumHierarchy", "checks/waivers.js": "AtriumWaivers",
+  const GLOBALS = {"core/base64.js": "AtriumBase64", "core/geometry.js": "AtriumGeometry", "core/model.js": "Atrium", "schematic/sch-objects.js": "AtriumSchObjects", "project/hierarchy.js": "AtriumHierarchy", "checks/waivers.js": "AtriumWaivers",
     "checks/net-intent.js": "AtriumNetIntent", "core/signals.js": "AtriumSignals", "library/component-match.js": "AtriumComponentMatch", "history/diff.js": "AtriumDiff"};
   function engine() {
     if (globalThis.AtriumDiff && typeof globalThis.AtriumDiff.compare === "function") return globalThis.AtriumDiff;

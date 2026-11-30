@@ -86,16 +86,13 @@ globalThis.AtriumProjectArchive = (() => {
     }
     async function projects({signal}={}) {
       const found=[];
-      let obsolete=false;
-      for(const path of entries.keys())if(/\.(waffle|atrium)$/i.test(path)&&!path.split("/").includes(".waffle")){
+      for(const path of entries.keys())if(/\.waffle$/i.test(path)&&!path.split("/").includes(".waffle")){
         signal?.throwIfAborted();const raw=await read(path,{signal}),lf=raw.indexOf(10);
-        if(G.AtriumObsoleteProject.recognize(raw,path)){obsolete=true;continue;}
-        if(!/\.waffle$/i.test(path)||lf<1||lf>1048576)continue;
+        if(lf<1||lf>1048576)continue;
         let h;try{h=JSON.parse(decode.decode(raw.subarray(0,lf)));}catch{continue;}
         if(h.kind==="project" && /^2(?:\.[0-9]+)+$/.test(h.formatVersion) && typeof h.id==="string")
           found.push({manifest:path.split("/").pop(),prefix:path.slice(0,path.lastIndexOf("/")+1),name:h.name||path.split("/").pop()});
       }
-      if(!found.length && obsolete)throw G.AtriumObsoleteProject.error();
       return found.sort((a,b)=>side().cmp(a.prefix+a.manifest,b.prefix+b.manifest));
     }
     return {entries,read,projects};

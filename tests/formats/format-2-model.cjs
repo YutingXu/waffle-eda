@@ -473,6 +473,56 @@ async function main() {
   assert.notEqual(worker.dispatch({op: "serialize", key: "board", cursor: delta.cursor}).sha256, load.physicalSha256);
   worker.dispatch({op: "release", key: "board", cursor: load.cursor});
   assert.throws(() => worker.dispatch({op: "serialize", key: "board", cursor: load.cursor}), /expired/);
+  {
+    for (const name of ["parts", "spatial", "stackup", "impedance", "pcb-pours", "pcb-appearance", "altium-rules",
+      "pcb-draw", "component-classes", "design-query-record", "query", "net-intent", "signals", "rules", "viastack",
+      "polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+    const P = AtriumPolygonPour, R = AtriumPCBPours, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+    const def = {id: AtriumUUID.next(), kind: "component", name: "R", footprint: {name: "R0603", pads: [
+      {number: "1", x: -0.75, y: 0, w: 0.8, h: 0.9, shape: "rect", layer: "Top"},
+      {number: "2", x: 0.75, y: 0, w: 0.8, h: 0.9, shape: "rect", layer: "Top"},
+    ], shapes: []}};
+    const proj = Atrium.project("Multi-sheet sheet class", [def]);
+    const [power, board] = proj.documents;
+    power.name = "Power.SchDoc";
+    const logic = Atrium.sheet("schematic", "Logic.SchDoc");
+    proj.documents.push(logic);
+    const linkPower = AtriumUUID.next(), linkLogic = AtriumUUID.next();
+    power.items.push({id: AtriumUUID.next(), kind: "part", def: def.id, ref: "R1", x: 5, y: 5, angle: 0, link: linkPower});
+    logic.items.push({id: AtriumUUID.next(), kind: "part", def: def.id, ref: "R2", x: 5, y: 5, angle: 0, link: linkLogic});
+    board.outline = rect(0, 0, 40, 30);
+    const poly = P.make(rect(1, 1, 39, 29), {id: AtriumUUID.next(), net: "GND", layer: "Top"});
+    board.items = [
+      {id: AtriumUUID.next(), kind: "part", def: def.id, ref: "R1", link: linkPower, x: 15, y: 15, angle: 0, layer: "Top", pinNets: {1: "VCC", 2: "GND"}},
+      {id: AtriumUUID.next(), kind: "part", def: def.id, ref: "R2", link: linkLogic, x: 25, y: 15, angle: 0, layer: "Top", pinNets: {1: "VCC", 2: "GND"}},
+      poly,
+    ];
+    proj.rules = AtriumRules.create();
+    proj.rules.list.push({
+      id: AtriumUUID.next(), type: "clearance", name: "PowerSheetClearance", comment: "", enabled: true, priority: 1, gap: 0.8,
+      scope: AtriumDesignQueryRecord.selector("componentclass", "Power.SchDoc"),
+      scope2: AtriumDesignQueryRecord.selector("all")
+    });
+    AtriumSignals.attach(proj);
+    const defs = new Map(proj.library.map(d => [d.id, d]));
+    P.apply(board, defs, {project: proj, reuse: false});
+    R.storeSignature(board, defs, proj);
+    const saved = M.fromEditor(proj);
+    const mem = new Map(saved.files.map(f => [f.path, F.serialize(f.file)]));
+    const parsedManifest = M.manifest(M.parse(mem.get(saved.manifestPath), {kind: "project"}));
+    const reopened = {...parsedManifest.project, documents: [], library: []};
+    for (const ref of parsedManifest.members) {
+      const parsed = M.parse(mem.get(ref.path), {kind: ref.kind, id: ref.id});
+      if (ref.kind === "library") reopened.library.push(M.library(parsed));
+      else if (["pcb", "schematic"].includes(ref.kind)) reopened.documents.push(M.document(parsed, {name: ref.name}));
+    }
+    const rdefs = new Map(reopened.library.map(d => [d.id, d]));
+    const rboard = reopened.documents.find(d => d.kind === "pcb");
+    AtriumSignals.attach(reopened);
+    assert.equal(P.inspectCopper(rboard, rdefs, {project: reopened}).state, "current");
+    assert.equal(P.state(rboard, rdefs, {project: reopened}), "source");
+    assert.equal(R.matchesSignature(rboard, rdefs, reopened), true);
+  }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }
 globalThis.__testDone=main().catch(error => { console.error(error); process.exitCode = 1; });

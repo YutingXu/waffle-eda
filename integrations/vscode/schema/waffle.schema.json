@@ -1284,6 +1284,9 @@
         "sourceLockVersion": {
           "const": 1
         },
+        "sourceUnionVersion": {
+          "const": 1
+        },
         "bodyModelVersion": {
           "const": 1
         },

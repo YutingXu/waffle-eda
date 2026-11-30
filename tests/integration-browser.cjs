@@ -360,6 +360,7 @@ async function installedExtensionStartup(browser){
 
 async function firstUseDialogs(browser){
   await require("./library/browser-component-demand.js")(browser);
+  await require("./editor/browser-active-bar.cjs")(browser);
   await require("./library/browser-library-drag.cjs")(browser);
   await require("./formats/browser-step-worker.cjs")(browser);
   const prefsPage=await browser.newPage(),errors=[];
@@ -521,6 +522,7 @@ async function main(){
     ]},
     {name:"audits", run:auditChecks},
     {name:"resolved-geometry", run:()=>require("./e2e/a1-resolved-geometry.cjs").checkResolvedGeometry(browser)},
+    {name:"saveback", run:()=>require("./formats/browser-saveback-journey.js")(browser,{screenshotDir:snapshot})},
     {name:"titlebar", run:async()=>{await require("./editor/browser-titlebar-safe-area.cjs")(browser);await require("./editor/browser-titlebar-safe-area.cjs")(browser,{platform:"windows",viewports:[{width:770,height:500}]});await require("./editor/browser-windows-caption.cjs")(browser);await require("./editor/browser-appbar-contrast.js")(browser);await require("./editor/browser-search-keys.js")(browser);await require("./project/browser-split-controls.js")(browser);}},
   ];
   const expand=entries=>entries.flatMap(group=>group.parts||group);
@@ -570,6 +572,7 @@ async function main(){
     if(process.argv.includes("--panel-chrome-only")){await require("./editor/browser-panel-chrome.js")(browser);return;}
     if(process.argv.includes("--review-composer-only")){await require("./history/browser-review-composer.js")(browser);return;}
     if(process.argv.includes("--compare-release-only")){await require("./history/browser-compare-release.js")(browser);return;}
+    if(process.argv.includes("--pointer-drag-only")){await require("./ui/browser-pointer-drag.js")(browser);return;}
     if(process.argv.includes("--calculators-only")){await require("./analysis/browser-calculators.js")(browser);return;}
     if(process.argv.includes("--import-only")){await importSurfaces(browser);return;}
     if(process.argv.includes("--demo-workflow-only")){await demoProjectWorkflow();return;}
@@ -577,6 +580,7 @@ async function main(){
     if(process.argv.includes("--welcome-only")){await require("./project/browser-welcome-open.js")(browser);return;}
     if(process.argv.includes("--frames-only")){await require("./notebook/browser-infinite-frames.js")(browser);return;}
     if(process.argv.includes("--editing-only")){await require("./editor/browser-editing-input.js")(browser);return;}
+    if(process.argv.includes("--cold-drag-reroute-only")){await require("./pcb/browser-cold-drag-reroute.js")(browser);return;}
     if(process.argv.includes("--schematic-terminal-drag-only")){await require("./schematic/browser-sch-terminal-drag.js")(browser);return;}
     const zoomCase=["settle","surfaces"].find(name=>process.argv.includes("--zoom-"+name+"-only"));
     if(zoomCase){await require("./canvas/browser-zoom-geometry.js")([zoomCase]);return;}
@@ -873,10 +877,13 @@ async function main(){
     await require("./checks/browser-drc-messages.js")(browser);
     await require("./checks/browser-show-in-messages.js")(browser);
     await require("./canvas/browser-schematic-net-navigation.js")(browser);
+    await require("./canvas/browser-minimap-clusters.js")(browser);
+    await require("./editor/browser-schematic-worker.cjs")(browser);
     await require("./canvas/browser-view3d-open.js")(browser,["navigation","open","folder"]);
     await require("./editor/browser-editing-input.js")(browser);
     await require("./schematic/browser-sch-terminal-drag.js")(browser);
     await require("./pcb/browser-route-no-op.cjs")(browser);
+    await require("./pcb/browser-cold-drag-reroute.js")(browser);
     await require("./canvas/browser-dense-edit-refresh.js")(browser);
   }
 
@@ -893,6 +900,7 @@ async function main(){
     await require("./project/browser-welcome-open.js")(browser);
     await require("./library/browser-library-families.js")(browser);
     await require("./library/browser-library-preview.js")(browser);
+    await require("./library/browser-symbol-wizard.js")(browser);
     await require("./library/browser-library-demand.js")(browser);
     await require("./library/browser-group-library.js")(browser);
     await require("./library/browser-component-match.js")(browser);
@@ -909,6 +917,7 @@ async function main(){
     await require("./editor/browser-inline-stack.js")(browser);
     await require("./editor/browser-panel-chrome.js")(browser);
     await require("./ui/browser-owner-layers.cjs")(browser);
+    await require("./ui/browser-pointer-drag.js")(browser);
     await require("./editor/browser-scripting-console.cjs")(browser);
   }
 
@@ -924,6 +933,7 @@ async function main(){
     await require("./editor/browser-inspector-layout.js")(browser);
     await require("./checks/browser-class-filter.js")(browser);
     await require("./formats/browser-bom-ui.js")(browser);
+    await require("./formats/browser-gerber-tools.js")(browser);
     await require("./editor/browser-interface-field-alignment.js")(browser);
     await require("./editor/browser-workbench-tree.js")(browser);
     await require("./editor/browser-panels-menu.js")(browser);

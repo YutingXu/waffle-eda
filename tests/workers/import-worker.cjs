@@ -27,7 +27,7 @@ if (!isMainThread) {
   vm.runInContext(workerData.source ?? fileText("import-worker.js"),w,{filename:"import-worker.js"});
 } else {
   globalThis.CFB = require("../../app/vendor/cfb.min.js");
-  for(const module of ["model","design-query-record","signals","obsolete-project","source-file","altium-ids","altium-rules","pcb-pours","pcb-import","sch-import","pcb-patch","sch-patch","source-copy","io","translator-table","translator-registry","panel","import-sidecars"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+  for(const module of ["model","design-query-record","signals","source-file","altium-ids","altium-rules","pcb-pours","pcb-import","sch-import","pcb-patch","sch-patch","source-copy","io","translator-table","translator-registry","panel","import-sidecars"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 
   const workers = [];
   function host({bundle=true, broken=false, crash=false, noWorker=false, recording=false}={}) {
@@ -64,7 +64,6 @@ if (!isMainThread) {
       AtriumSourceCopy:{usedLibrary:AtriumSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return AtriumSourceCopy.prepare(...args);}},
       TextDecoder, location:{href:"file:///application/index.html"}, AtriumIO:{read(name,bytes){stats.fallback++;return AtriumIO.read(name,bytes);}}});
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
-    vm.runInContext(fileText("obsolete-project.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
     vm.runInContext(fileText("import-worker-client.js"),page);
@@ -134,6 +133,25 @@ if (!isMainThread) {
     const second = await imported.api.export("altium",opened.model,options);
     assert.deepEqual(pcbFile(first),pcbFile(second));
     assert.deepEqual(fs.readFileSync(fixture),original);
+    // Cold source-copy with {project} must load polygon-pour + component-classes in the isolated worker.
+    {
+      for (const m of ["component-classes", "import-link"]) require(appFile(m + ".js"));
+      const cf = AtriumSourceFile.open(original), clsRaw = cf.read("Classes6/Data");
+      const part = board.items.find(i => i.kind === "part");
+      const rec = "|RECORD=Class|NAME=SheetOne|KIND=1|SUPERCLASS=FALSE|M0=" + part.ref + "|";
+      const enc = Buffer.alloc(4 + rec.length + 1);
+      enc.writeUInt32LE(rec.length + 1, 0); enc.write(rec, 4, "latin1"); enc[4 + rec.length] = 0;
+      const withClass = cf.write(new Map([["classes6/data", Buffer.concat([Buffer.from(clsRaw), enc])]]));
+      const prj = AtriumIO.read(path.basename(fixture), withClass);
+      const d = prj.documents[0], pItem = d.items.find(i => i.kind === "part" && i.ref === part.ref);
+      pItem.link = "link-1";
+      prj.documents.push({id: "sch-1", kind: "schematic", name: "SheetOne", items: [{id: "sp-1", kind: "part", ref: part.ref, def: pItem.def, link: "link-1"}]});
+      AtriumImportLink.settleComponentClasses(prj, prj.documents);
+      const trk = d.items.find(i => i.kind === "track" && i.sourceRecord?.startsWith("tracks6/data#") && !i.sourcePour);
+      trk.width += 0.0254;
+      const copyRes = await host({bundle: true}).api.prepareSource(d, prj.library, withClass, {project: prj});
+      assert.ok(copyRes.records.includes(trk.sourceRecord) && copyRes.changes.length >= 1 && copyRes.bytes.byteLength > 0);
+    }
 
     for (const name of ["parts","sch-objects","hierarchy","multichannel","erc","netlist"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
     const project = AtriumParts.example(), child = project.documents.find(d => d.kind === "schematic");
@@ -266,9 +284,9 @@ if (!isMainThread) {
       await verifyImportedScope(api);
       const largeHeader = new Uint8Array(1024*1024);
       largeHeader.set(new TextEncoder().encode('{"format":"atrium","name":"header"}'));
-      await assert.rejects(api.detect("renamed.json",largeHeader),{code:AtriumObsoleteProject.code,message:AtriumObsoleteProject.note});
+      await api.detect("renamed.json",largeHeader);
       assert.equal(largeHeader.length,1024*1024);
-      assert.deepEqual(stats.probes,[AtriumObsoleteProject.limit],"the isolated chooser receives only the bounded signature");
+      assert.deepEqual(stats.probes,[AtriumTranslatorRegistry.limits.sniffBytes],"the isolated chooser receives only the bounded signature");
       const result = await api.import([{name:"one.PcbDoc",bytes:view}]);
       const [board] = result.model.documents;
       assert.ok(board.items.some(item => item.kind === "track" && item.net === "CLK"));
@@ -369,17 +387,9 @@ if (!isMainThread) {
     }
     await verifyColdDesignExports();
     const {api: translator} = host();
-    const fixtures = path.join(__dirname,"../fixtures/compat/projects");
-    const index = JSON.parse(fs.readFileSync(path.join(fixtures,"..","index.json"),"utf8"));
-    const rejection = {code:AtriumObsoleteProject.code,message:AtriumObsoleteProject.note};
-    for (const {file:name} of index.projects) {
-      const bytes = fs.readFileSync(path.join(fixtures,name)), exact = Buffer.from(bytes);
-      await assert.rejects(translator.import([{name,bytes}]),rejection,name);
-      assert.deepEqual(bytes,exact,name);
-    }
     const manifest = new TextEncoder().encode('{"kind":"project","formatVersion":"2.0"}\n{"id":"doc"}\n');
     assert.equal(await translator.detect("folder.waffle",manifest),null,"the import worker leaves native manifests to folder Open");
-    console.log("PASS real worker rejection of the historical project corpus and foreign Altium and KiCad export.");
+    console.log("PASS real worker foreign Altium and KiCad export.");
     for(const opts of [{broken:true},{crash:true}]){
       const {api,stats}=host(opts);
       if (opts.crash) {

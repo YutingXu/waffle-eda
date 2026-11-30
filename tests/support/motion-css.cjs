@@ -7,6 +7,9 @@ const syntax = /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|[(){};\
 const delimiter = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|[(),\s]/g;
 const numeric = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(ms|s|deg|rad|turn|px|em|rem|%)?$/i;
 const movement = new Set(["transform", "translate", "scale", "rotate", "offset-distance", "offset-position"]);
+// What a transition moves (Reduced drops it): the movement properties, a clip-path slide or wipe, and a
+// background grow (only the input glyphs may transition it; see inputGlyphs).
+const travel = new Set([...movement, "clip-path", "background-size", "background-position"]);
 
 function readStyles(app, explicitFiles) {
   function files(dir) {
@@ -149,6 +152,9 @@ const transitionProperties = new Set([...frameProperties, "none", "color", "back
 // Decision 1 (2026-11-23): loading indicators may loop past 300 ms. Only these library selectors, and
 // only when Reduced and the system setting both hold them still (Off stops every animation).
 const loaders = new Set([":is(.ui-spinner)", ":is(.ui-progress)[data-indeterminate]::before"]);
+// The library's checkbox tick and radio dot grow in with background-size (docs/motion.md › Which properties):
+// WebKit paints no pseudo-element on an input, so there is no layer to scale. Only this ui/controls.css rule.
+const inputGlyphs = new Set([":where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio)"]);
 const looping = value => split(value, ",").some(item => split(item, " ").some(word => /^infinite$/i.test(word) || /^(?:\d+\.?\d*|\.\d+)$/.test(word) && Number(word) > 1));
 const timingKeywords = /^(?:ease(?:-in|-out|-in-out)?|linear|step-start|step-end|normal|allow-discrete|inherit|initial|unset|revert|revert-layer)$/i;
 
@@ -283,8 +289,9 @@ function motionProblems(styles) {
         if (property === "transition" || property === "transition-property") {
           const target = words.find(word => /^[a-z-]+$/i.test(word) && !timingKeywords.test(word))?.toLowerCase();
           const disclosure = target === "grid-template-rows" && rule.file === "style.css" && selectors(rule).join(",") === ".ui-collapse";
+          const glyph = target === "background-size" && rule.file === "ui/controls.css" && selectors(rule).every(part => inputGlyphs.has(part));
           if (target === "all") report(rule, "transition: all is forbidden");
-          else if (target && !transitionProperties.has(target) && !disclosure) report(rule, `transition property ${target} is forbidden`);
+          else if (target && !transitionProperties.has(target) && !disclosure && !glyph) report(rule, `transition property ${target} is forbidden`);
           else if (!target && property === "transition" && words.some(word => time.test(word))) {
             report(rule, "name the transition properties instead of defaulting to all");
           }
@@ -300,19 +307,27 @@ function motionProblems(styles) {
       }
     }
   }
-  // A transition that moves (transform, translate, scale, rotate) keeps only its fade under Reduced:
-  // both Preferences › Motion › Reduce and the system setting must narrow it, or its duration must scale
-  // with --motion-move. Off already stops every transition.
+  // A transition that moves keeps only its fade under Reduced: both Preferences › Motion › Reduce and the
+  // system setting must narrow it, or every moving item's duration must come to 0 when --motion-move is 0
+  // (and both preference paths set it to 0). Moving means transform, translate, scale and rotate, a
+  // clip-path (the segmented thumb's slide, a reveal's wipe) and the input glyphs' background-size grow.
+  // Off already stops every transition.
+  const movesItem = item => split(item, " ").some(word => travel.has(word.toLowerCase()));
+  const movingItems = value => split(value, ",").filter(movesItem);
+  const scaled = rule => gatesMovement && expand(rule.value, reducedVariables, false).every(value => movingItems(value).every(item => {
+    const duration = split(item, " ").find(word => time.test(word));
+    return duration !== undefined && math(duration) === 0;
+  }));
   const reducedBase = selector => selector.replace(/^:root:is\([^)]*\)\s*/i, "").replace(reducedRoot, "").replace(/^:root\s+/i, "").trim();
   const narrows = rule => (rule.property === "transition" || rule.property === "transition-property") &&
-    !expand(rule.value, variables).some(value => split(value, ",").some(item => split(item, " ").some(word => movement.has(word.toLowerCase()))));
+    !expand(rule.value, variables).some(value => movingItems(value).length);
   for (const rule of rules) {
     if (rule.property !== "transition" && rule.property !== "transition-property") continue;
     if (inManualReduce(rule) || mediaRequires(rule.stack, reducedMedia) || rule.stack.some(part => /^@keyframes/i.test(part))) continue;
     if (selectors(rule).some(part => /data-motion|data-efficient/.test(part))) continue;
     const values = expand(rule.value, variables);
-    if (!values.some(value => split(value, ",").some(item => split(item, " ").some(word => movement.has(word.toLowerCase()))))) continue;
-    if (/--motion-move/.test(rule.value)) continue;
+    if (!values.some(value => movingItems(value).length)) continue;
+    if (rule.property === "transition" && scaled(rule)) continue;
     for (const selector of selectors(rule)) {
       const overrides = rules.filter(candidate => narrows(candidate) && selectors(candidate).some(part => reducedBase(part) === selector));
       const manual = overrides.some(inManualReduce), system = overrides.some(candidate => mediaRequires(candidate.stack, reducedMedia));

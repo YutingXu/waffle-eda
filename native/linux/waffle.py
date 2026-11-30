@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "app" / "index.html"
 sys.path.insert(0, str(ROOT / "native"))
 sys.path.insert(0, str(ROOT / "native" / "linux"))
-from git_head import ProjectHistory, baseline, query as git_query, validate_query, SOURCE_EXTENSIONS as HISTORY_TYPES, SOURCE_QUERIES, FOLDER_QUERIES
+from git_head import ProjectHistory, baseline, query as git_query, SOURCE_EXTENSIONS as HISTORY_TYPES, SOURCE_QUERIES, FOLDER_QUERIES
 
 
 AI_CREDENTIAL_MAX_BYTES = 4096
@@ -59,7 +59,6 @@ def ai_secret_tool(operation, provider, secret=None):
         raise ValueError("The system Secret Service could not change this credential.")
     return {"available": True, "configured": operation == "configure", "maxBytes": AI_CREDENTIAL_MAX_BYTES}
 import external_tools
-from obsolete_project import NOTE as PRE_RELEASE_MESSAGE, ObsoleteProject, reject_path
 import folder_project
 import import_export
 import notebook_media
@@ -102,7 +101,7 @@ def regular_document(path):
         return False
 
 def native_project_name(path):
-    return Path(path).suffix.lower() in {".waffle", ".atrium"}
+    return Path(path).suffix.lower() in {".waffle"}
 
 
 def check_open_selection(paths):
@@ -118,10 +117,7 @@ def check_open_selection(paths):
         for path in candidates:
             if not native_project_name(path):
                 continue
-            if path.suffix.lower() == ".atrium":
-                raise ObsoleteProject()
             if path.is_file():
-                reject_path(path)
                 if not folder_project.is_manifest(path):
                     raise HostError("Choose a Waffle folder-format project manifest.")
 
@@ -328,7 +324,6 @@ def read_regular(path, cap, *, cancelled=None):
     return payload, info.st_mtime
 
 
-# ---- format upgrade backup (app/compat.js, docs/format-versioning.md) --------------------------
 def private_atomic_write(destination, payload):
     """Write a fresh 0600 temporary file beside destination, fsync it, then rename it into place.
     rename(2) replaces a symlink rather than following it, so nothing is written elsewhere."""
@@ -2157,8 +2152,6 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             paths = panel.get_filenames() if panel.run() == Gtk.ResponseType.ACCEPT else []
         finally:
             panel.destroy()
-        if any(Path(p).suffix.lower() == ".atrium" for p in paths):
-            raise HostError(PRE_RELEASE_MESSAGE)
         if any(Path(p).suffix.lower() not in extensions for p in paths):
             raise HostError("Choose one of the requested document types.")
         if detached or picking:
@@ -2434,34 +2427,35 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             else:
                 callback(*args)
             return False
-        try:
-            if action == "gitHistory" or (action == "gitQuery" and op != "read"):
-                # gitQuery: git_head.query checks the operation and arguments (validate_query),
-                # the same rules as the macOS and Windows hosts.
-                if saved_folder is not None:
-                    def read_saved_git():
-                        # Acquire and release in one queued operation. A writer queued in between
-                        # could otherwise wait for a shared lock that this queue must release.
-                        lease = saved_folder.acquire(recover=False)
-                        try:
-                            result = git_query(binding[1], op, query_args)
-                            saved_folder.verify_lease(lease)
-                            return result
-                        finally:
-                            saved_folder.release(lease)
-                    value = folder_queue.submit(read_saved_git).result()
-                else:
-                    value = ProjectHistory(binding[1]).history() if action == "gitHistory" else git_query(binding[1], op, query_args)
-                GLib.idle_add(deliver, reply, request_id, value)
-                return
+        def read():
+            if action == "gitQuery":
+                return git_query(binding[1], op, query_args)
+            if action == "gitHistory":
+                return ProjectHistory(binding[1]).history()
             if action == "gitRevision" and not isinstance(revision,str):
                 raise ValueError("Choose a full commit identifier from the project history.")
-            if action == "gitQuery":
-                value = git_query(binding[1], "read", query_args)
+            # Any locally reachable commit can be used, including a branch or tag tip.
+            return ProjectHistory(binding[1]).read(revision if action == "gitRevision" else None, None, False, None, any_ref=True)
+
+        try:
+            if closed or renderer_failed:
+                return
+            if saved_folder is None:
+                value = read()
             else:
-                # Any commit reachable from HEAD or a branch, remote branch or tag (as the macOS and Windows hosts' CLI reads).
-                value = ProjectHistory(binding[1]).read(revision if action=="gitRevision" else None, None, False, None, any_ref=True)
-            if async_git_reply:
+                if folder_current != binding[0]:
+                    GLib.idle_add(reply, request_id, None, "The active project changed. Open revision review again.")
+                    return
+                # This whole operation runs on the folder executor so no writer can
+                # get between the shared lock and its release on the same queue.
+                lease = saved_folder.acquire(recover=False)
+                try:
+                    value = read()
+                    saved_folder.verify_lease(lease)
+                finally:
+                    saved_folder.release(lease)
+            listing = action == "gitHistory" or (action == "gitQuery" and op != "read")
+            if async_git_reply and not listing:
                 if "\0" in value["text"]:
                     raise ValueError("The selected commit contains invalid project JSON.")
                 args = {k:GLib.Variant("s",v) for k,v in value.items() if isinstance(v,str)}
@@ -2472,12 +2466,11 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     "window.__atriumReceive(id, {" + fields + "}, null)", -1,
                     arguments, None, None, None, None, None))
             else:
-                # Older WebKitGTK has only a source-string API. Quote the
-                # untrusted text once, away from the UI thread.
+                # Encode before crossing onto GTK, including large history listings.
                 script = "window.__atriumReceive(%d,%s,null)" % (request_id, json.dumps(value,ensure_ascii=True))
                 GLib.idle_add(deliver, lambda: editor.run_javascript(script, None, None, None))
         except (OSError, ValueError, RuntimeError) as error:
-            GLib.idle_add(reply, request_id, None, str(error))
+            GLib.idle_add(deliver, reply, request_id, None, str(error))
 
     def on_message(_manager, result):
         nonlocal dirty, project_name, foreign_import_id, startup, git_source, picked_history
@@ -2642,21 +2635,29 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             if action in ("gitHead", "gitHistory", "gitRevision"):
                 if folder_current is None or request.get("token") != folder_current:
                     raise ValueError("Save or open a Waffle project to compare its Git revision.")
-                binding = (folder_current, current_project())
-                threading.Thread(target=read_git, args=(request["id"],action,binding,request.get("revision")), daemon=True).start()
+                root = folder_service(folder_current)
+                binding = (folder_current, root.directory / root.manifest)
+                folder_queue.submit(read_git, request["id"], action, binding, request.get("revision"), saved_folder=root)
                 return
             if action == "gitQuery":
                 token, op = request.get("token"), request.get("op")
                 record = folders.get(folder_current) if token == folder_current else None
                 saved_folder = record["root"] if record else None
+                if not isinstance(op, str):
+                    raise ValueError("Waffle does not run that Git query.")
                 if saved_folder is not None and op not in FOLDER_QUERIES:
                     raise ValueError("This Git command is unavailable for a folder project.")
                 binding = (token, saved_folder.directory / saved_folder.manifest) if saved_folder is not None else (
                     git_source if git_source and token == git_source[0] and op in SOURCE_QUERIES else None)
                 if binding is None or request.get("token") != binding[0]:
                     raise ValueError("Save or open a Waffle project to compare its Git revision.")
-                query_args = validate_query(op, request.get("args"))
-                threading.Thread(target=read_git, args=(request["id"],action,binding,None,op,query_args,saved_folder), daemon=True).start()
+                # This host calls the shared helper in process. Its worker validates
+                # the query arguments without a second pass on GTK's thread.
+                args = (request["id"], action, binding, None, op, request.get("args"), saved_folder)
+                if saved_folder is None:
+                    threading.Thread(target=read_git, args=args, daemon=True).start()
+                else:
+                    folder_queue.submit(read_git, *args)
                 return
             if action == "open" and startup and request.get("into") is not True:
                 paths, startup = startup, []
@@ -3096,10 +3097,12 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         for grant in list(folders):
             close_folder(grant)
         notebook.shutdown()
-        folder_queue.shutdown(wait=True)
         for _, document in native_members.values():
-            document.close()
+            folder_queue.submit(document.close)
         native_members.clear()
+        # Let ordered writes, Git reads and their queued resource cleanup drain
+        # without holding GTK's thread while a window closes.
+        folder_queue.shutdown(wait=False)
         collab_queue.shutdown(wait=True)
         # A previously queued lanStart may still have been running when the window closed.
         lan.stop()

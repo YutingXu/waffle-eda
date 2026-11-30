@@ -143,7 +143,7 @@ globalThis.AtriumMergeUI = (() => {
     function chip(c) { const v = choices[c.id]; return v ? ({ours: "Ours", theirs: "Theirs", both: "Both"})[v] : "Unresolved"; }
     function paintList() {
       conflictList.replaceChildren();
-      if (!result.conflicts.length) { conflictList.append(el("p", "No conflicts: every change merged by itself.", "mg-empty")); return; }
+      if (!result.conflicts.length) { conflictList.append(el("p", "No conflicts: every change merged by itself.", "ui-empty mg-empty")); return; }
       result.conflicts.forEach((c, i) => {
         const r = el("div", null, "ui-row mg-row" + (choices[c.id] ? " is-done" : ""));
         r.setAttribute("role", "option"); r.id = "mg-opt-" + i; r.setAttribute("aria-selected", String(i === selected));
@@ -184,7 +184,7 @@ globalThis.AtriumMergeUI = (() => {
       const cols = el("div", null, "mg-cols");
       const picture = sketch(c);
       if (picture) { const fig = el("figure", null, "mg-figure"); fig.append(picture, el("figcaption", "Base (dashed), Ours and Theirs overlaid")); cols.append(fig); }
-      const t = el("table", null, "mg-fields"), hr = el("tr");
+      const t = el("table", null, "ui-table mg-fields"), hr = el("tr");
       for (const h of ["Field", labels.base, labels.ours, labels.theirs]) { const th = el("th", h); th.scope = "col"; hr.append(th); }
       t.append(el("thead")); t.firstChild.append(hr);
       const tb = el("tbody");

@@ -21,7 +21,7 @@ globalThis.AtriumLazy = (() => {
   const MODULES = {
     AtriumTouchPrecision: {scripts: ["editor/touch-precision.js"], css: ["editor/touch-precision.css"]},
     // The option list every single-line <select> opens (ui/dialog.js routes presses and keys here).
-    AtriumSelectPopup: {scripts: ["ui/select-popup.js"]},
+    AtriumSelectPopup: {scripts: ["ui/select-popup.js"], deps: ["AtriumLayer"]},
     AtriumWholePixels: {scripts: ["ui/whole-pixels.js"]},
     // The UI library builders (docs/ui-library.md) and its living gallery (index.html#ui-gallery).
     AtriumUIKit: {scripts:["ui/kit.js"]},
@@ -31,21 +31,21 @@ globalThis.AtriumLazy = (() => {
     AtriumUIGallery: {scripts:["ui/gallery.js"],css:["ui/gallery.css","ui/analysis-panels.css"],deps:["AtriumUIKit"]},
     AtriumPlacement: {scripts:["pcb/placement.js"]},
     AtriumPastePlan: {scripts:["editor/paste-plan.js"],deps:["AtriumPlacement"]},
-    AtriumNotebookCompat: {scripts:["notebook/notebook-compat.js"],deps:["AtriumLinkRecord"]},
-    AtriumNotebook: {scripts:["notebook/notebook.js"],deps:["AtriumNoteFields","AtriumLinkRecord"]},
-    AtriumNotebookFonts: {scripts:["vendor/notebook-fonts/faces.js","notebook/notebook-fonts.js"]},
-    AtriumRichTextView: {scripts:["notebook/rich-text-view.js"],deps:["AtriumNotebookFonts","AtriumNoteFields"]},
+    AtriumNotebook: {scripts:["notebook/notebook.js"],deps:["AtriumNoteFields","AtriumLinkRecord","AtriumMentions"]},
+    AtriumNotebookFonts: {scripts:["vendor/notebook-fonts/faces.js","notebook/notebook-fonts.js"],deps:["AtriumBase64"]},
+    AtriumRichTextView: {scripts:["notebook/rich-text-view.js"],deps:["AtriumNotebookFonts","AtriumNoteFields","AtriumMentions"]},
     AtriumRichText: {scripts:["notebook/rich-text.js"],deps:["AtriumNotebook","AtriumRichTextView"]},
-    AtriumRichTextEditor: {scripts:["notebook/rich-text-editor.js"],css:["notebook/rich-text-editor.css"],deps:["AtriumLayer","AtriumRichText"]},
+    AtriumRichTextEditor: {scripts:["notebook/rich-text-editor.js"],css:["notebook/rich-text-editor.css"],deps:["AtriumLayer","AtriumRichText","AtriumMentions"]},
     AtriumWireEdit: {scripts: ["schematic/wire-edit.js"]}, AtriumSchCurves: {scripts: ["schematic/sch-curves.js"]},
+    AtriumSchClusters: {scripts: ["schematic/sch-clusters.js"]},
     AtriumCanvasInput: {scripts: ["canvas/canvas-input.js"], deps:["AtriumWireEdit"]},
-    AtriumActiveBarMenu: {scripts: ["editor/active-bar-menu.js"]},
+    AtriumActiveBarMenu: {scripts: ["editor/active-bar-menu.js", "editor/bars.js"], deps:["AtriumLayer"]},
+    AtriumToolbarsPage: {scripts: ["editor/toolbars-page.js"], deps: ["AtriumUIKit", "AtriumActiveBarMenu"]},
     AtriumNavigator: {scripts: ["editor/navigator.js"]},
     AtriumProjectTree: {scripts: ["project/project-tree.js"], deps:["AtriumSpatialMotion"]},
     AtriumProjectConnections: {scripts: ["project/project-connections.js"], css: ["project/project-connections.css"]},
     AtriumDocumentInspector: {scripts: ["project/document-inspector.js"]},
-    AtriumObsoleteProject: {scripts:["project/obsolete-project.js"]},
-    AtriumTranslatorRegistry: {scripts: ["translator-table.js", "formats/translator-registry.js"], deps:["AtriumObsoleteProject"]},
+    AtriumTranslatorRegistry: {scripts: ["translator-table.js", "formats/translator-registry.js"]},
     AtriumLinkRecord: {scripts:["project/link-record.js"]},
     AtriumLinksDesktop: {scripts:["project/links.js","native-bridge/links-desktop.js"], deps:["AtriumLinkRecord","AtriumUndoStore","AtriumFormat2Closure","AtriumDatasheetRecord","AtriumDesignQueryRecord","AtriumCalculationRecords"]},
     AtriumDesignQueryRecord: {scripts:["checks/design-query-record.js"]},
@@ -53,9 +53,9 @@ globalThis.AtriumLazy = (() => {
     AtriumSlides: {scripts:["notebook/slides.js"],deps:["AtriumSavedViews"]},
     AtriumDatasheetRecord: {scripts:["notebook/datasheet-record.js"]},
     AtriumPourMarker: {scripts:["pcb/pour-marker.js"]},
-    AtriumFormat2Closure: {scripts:["formats/format-2-codec.js","formats/format-2-units.js","formats/format-2-values.js","formats/format-2-model.js","formats/format-2-closure.js"],deps:["AtriumDesignQueryRecord","AtriumLinkRecord","AtriumDatasheetRecord","AtriumSourceFile","AtriumPourMarker"]},
+    AtriumFormat2Closure: {scripts:["formats/format-2-codec.js","formats/format-2-units.js","formats/format-2-values.js","formats/format-2-model.js","formats/format-2-closure.js"],deps:["AtriumBase64","AtriumDesignQueryRecord","AtriumLinkRecord","AtriumDatasheetRecord","AtriumSourceFile","AtriumPourMarker"]},
     AtriumImportSidecars: {scripts:["formats/import-sidecars.js"],deps:["AtriumSourceFile","AtriumBase64"]},
-    AtriumProjectArchive: {scripts:["project/project-archive.js"],deps:["AtriumImportSidecars","AtriumZip","AtriumObsoleteProject"]},
+    AtriumProjectArchive: {scripts:["project/project-archive.js"],deps:["AtriumImportSidecars","AtriumZip"]},
     AtriumProjectArchiveUI: {scripts:["project/project-archive-ui.js"],deps:["AtriumProjectArchive","AtriumImportReports"]},
     AtriumFolderProjectWorkerSource: {scripts:["folder-project-worker-source.js"]},
     AtriumFolderCopperWorkerSource: {scripts:["folder-copper-worker-source.js"]},
@@ -66,7 +66,7 @@ globalThis.AtriumLazy = (() => {
     AtriumImportWorkerSource: {scripts: ["worker-source.js"]},
     AtriumTranslatorProvenance: {scripts: ["formats/translator-provenance.js"]},
     AtriumDesignReader: {scripts: ["formats/design-reader.js"], deps: ["AtriumTranslatorClient"]},
-    AtriumEditorFiles: {scripts: ["project/editor-files.js"], deps:["AtriumObsoleteProject"]},
+    AtriumEditorFiles: {scripts: ["project/editor-files.js"]},
     AtriumNativeMemberUI: {scripts:["project/native-member-ui.js"],deps:["AtriumFormat2Closure"]},
     AtriumImportSaveView: {scripts:["formats/import-save-view.js"],css:["formats/import-save-view.css"]},
     AtriumImportExport: {scripts:["formats/import-export.js"],deps:["AtriumTranslatorRegistry"]},
@@ -78,12 +78,12 @@ globalThis.AtriumLazy = (() => {
     AtriumConnectivity: {scripts: ["checks/connectivity.js"], deps: ["AtriumGeometryCurves"]},
     AtriumNetsPanel: {scripts: ["editor/nets-panel.js"]},
     AtriumCrossProbe: {scripts: ["editor/crossprobe.js"], deps:["AtriumNetsPanel"]},
-    AtriumContextMenu: {scripts: ["editor/context-menu.js"]},
+    AtriumContextMenu: {scripts: ["editor/context-menu.js"], deps:["AtriumLayer"]},
     AtriumWindowedTable: {scripts: ["editor/windowed-table.js"]},
-    AtriumNetsTable: {scripts: ["editor/nets-table.js"], deps: ["AtriumCrossProbe", "AtriumWindowedTable", "AtriumDesignQueryRecord"]},
+    AtriumNetsTable: {scripts: ["editor/nets-table.js"], deps: ["AtriumCrossProbe", "AtriumWindowedTable", "AtriumDesignQueryRecord", "AtriumLiveSchematic"]},
     AtriumPartInspector: {scripts: ["library/part-inspector.js"]},
     AtriumFrameConversion: {scripts: ["formats/frame-conversion.js"], deps: ["AtriumERC"]},
-    AtriumMath: {scripts: ["vendor/stix-two-math.js", "notebook/math-font.js", "notebook/math-tex.js", "notebook/math.js", "notebook/math-pdf.js"]},
+    AtriumMath: {scripts: ["vendor/stix-two-math.js", "notebook/math-font.js", "notebook/math-tex.js", "notebook/math.js", "notebook/math-pdf.js"], deps: ["AtriumBase64"]},
     AtriumMathEditor: {scripts: ["notebook/math-editor.js"], css: ["notebook/math-editor.css"], deps: ["AtriumMath"]},
     AtriumSchObjectForms: {scripts: ["schematic/sch-object-forms.js"]},
     AtriumTableData: {scripts:["notebook/table-data.js"],deps:["AtriumSourceFile"]},
@@ -92,18 +92,18 @@ globalThis.AtriumLazy = (() => {
     AtriumTableFormulas: {scripts:["notebook/table-formulas.js"],deps:["AtriumCalculationIntent","AtriumCalculationDesign","AtriumTableData"]},
     AtriumTableVisual: {scripts:["notebook/table-visual.js"],deps:["AtriumTableFormulas","AtriumTableExchange","AtriumSheetWidgets"]},
     AtriumTableQuery: {scripts:["notebook/table-query.js"],deps:["AtriumTableData","AtriumDesignQuery"]},
-    AtriumTableEditor: {scripts:["notebook/table-editor.js"],css:["notebook/table-editor.css"],deps:["AtriumTableVisual","AtriumNotebook"]},
+    AtriumTableEditor: {scripts:["notebook/table-editor.js"],css:["notebook/table-editor.css"],deps:["AtriumTableVisual","AtriumNotebook","AtriumUndoStore"]},
     AtriumWidgetCatalogue: {scripts:["notebook/widget-fallback.js","notebook/widget-catalogue.js"]},
-    AtriumSheetWidgets: {scripts:["notebook/sheet-widgets.js"],deps:["AtriumWidgetCatalogue","AtriumNoteFields"]},
+    AtriumSheetWidgets: {scripts:["notebook/sheet-widgets.js"],deps:["AtriumWidgetCatalogue","AtriumNoteFields","AtriumMentions"]},
     AtriumExtensionWidgetDeclarations: {scripts:["notebook/widget-fallback.js","extension-host/extension-widget-declarations.js"]},
     AtriumExtensionWidgets: {scripts:["extension-host/extension-widgets.js"],deps:["AtriumExtensionWidgetDeclarations","AtriumSheetWidgets"]},
-    AtriumSheetWidgetRuntime: {scripts:["notebook/sheet-widget-runtime.js"],deps:["AtriumSheetWidgets"]},
-    AtriumSheetWidgetEditor: {scripts:["notebook/sheet-widget-editor.js"],css:["notebook/sheet-widgets.css"],deps:["AtriumSheetWidgetRuntime"]},
+    AtriumSheetWidgetRuntime: {scripts:["notebook/sheet-widget-runtime.js"],deps:["AtriumSheetWidgets","AtriumMentions"]},
+    AtriumSheetWidgetEditor: {scripts:["notebook/sheet-widget-editor.js"],css:["notebook/sheet-widgets.css"],deps:["AtriumSheetWidgetRuntime","AtriumMentions"]},
     // Placing schematic objects (Place › Power Port, Port, Bus, Sheet Symbol...): sch-objects.js forwards to it.
     AtriumSchObjectTools: {scripts: ["schematic/sch-object-tools.js"]},
     AtriumNotebookImages: {scripts:["notebook/notebook-images.js"]},
     AtriumNotebookForeign: {scripts:["notebook/notebook-foreign.js"],deps:["AtriumNotebookImages","AtriumSchNoteMarkup"]},
-    AtriumNotebookMedia: {scripts:["notebook/notebook-image-format.js","notebook/notebook-media.js"], deps:["AtriumWorkerPool"]},
+    AtriumNotebookMedia: {scripts:["notebook/notebook-image-format.js","notebook/notebook-media.js"], deps:["AtriumBase64","AtriumWorkerPool"]},
     AtriumDatasheetWorkerSource: {scripts:["datasheet-worker-source.js"]},
     AtriumDatasheets: {scripts:["notebook/datasheets.js"], deps:["AtriumDatasheetRecord"]},
     AtriumNotebookImageUI: {scripts:["notebook/notebook-image-ui.js"], css:["notebook/notebook-image.css"], deps:["AtriumNotebookImages","AtriumNotebookMedia","AtriumSchNoteMarkup"]},
@@ -112,7 +112,7 @@ globalThis.AtriumLazy = (() => {
     AtriumSheetConnections: {scripts: ["schematic/sheet-connections.js"]},
     AtriumConnectionThumbnails: {scripts: ["schematic/connection-thumbnails.js"]},
     AtriumCanvasHover: {scripts: ["canvas/canvas-hover.js"]},
-    AtriumConnectionPreview: {scripts: ["schematic/connection-preview.js"], css:["schematic/connection-preview.css"], deps:["AtriumLayer","AtriumSheetConnections","AtriumConnectionThumbnails","AtriumCamera","AtriumCanvasHover"]},
+    AtriumConnectionPreview: {scripts: ["schematic/connection-preview.js"], css:["schematic/connection-preview.css"], deps:["AtriumLayer","AtriumSheetConnections","AtriumConnectionThumbnails","AtriumCamera","AtriumCanvasHover","AtriumLiveSchematic"]},
     AtriumSheetInspector: {scripts: ["schematic/sheet-inspector.js"]},
     AtriumStrokeFont: {scripts: ["canvas/stroke-font.js"]},
     AtriumPCBText: {scripts: ["pcb/pcb-text.js"], deps: ["AtriumStrokeFont"]},
@@ -124,11 +124,12 @@ globalThis.AtriumLazy = (() => {
     AtriumPCBEdit: {scripts: ["pcb/pcb-edit.js"]},
     AtriumFindSimilarDialog: {scripts: ["editor/find-similar-dialog.js"], deps: ["AtriumUIKit"]},
     AtriumPCBSelectionInspector: {scripts: ["pcb/pcb-selection-inspector.js"], deps: ["AtriumPCBEdit", "AtriumFindSimilarDialog"]},
-    AtriumPCBPours: {scripts: ["pcb/pcb-pours.js"]},
+    AtriumPCBPours: {scripts: ["pcb/pcb-pours.js"], deps: ["AtriumBase64"]},
     AtriumProjectWindows: {scripts: ["native-bridge/project-windows.js"]},
     AtriumImportLink: {scripts: ["formats/import-link.js"], deps: ["AtriumRules"]},
     AtriumAltiumRecords: {scripts: ["formats/altium-records.js"]},
     AtriumAltiumRules: {scripts: ["checks/altium-rules.js"], deps: ["AtriumAltiumRecords"]},
+    AtriumAltiumStackup: {scripts: ["formats/altium-stackup.js"], deps: ["AtriumStackup"]},
     AtriumGeometry: {scripts: ["core/geometry.js"]},
     AtriumLandContours: {scripts: ["pcb/land-contours.js"], deps: ["AtriumGeometryCurves"]},
     AtriumGeometryMaterial: {scripts: ["pcb/geometry-material.js"], deps: ["AtriumGeometryCurves", "AtriumPolygonPour", "AtriumBoardShapeAuthoring", "AtriumStackup", "AtriumViaStack"]},
@@ -137,16 +138,18 @@ globalThis.AtriumLazy = (() => {
     AtriumSHA256: {scripts:["core/sha256.js"]},
     AtriumSourceFile: {scripts:["project/source-file.js"],deps:["AtriumSHA256"]},
     AtriumImport: {scripts: ["vendor/cfb.min.js", "formats/altium-records.js", "formats/altium-ids.js", "formats/sch-import.js", "formats/sexpr.js", "formats/pdf-fonts.js", "formats/altium-typefaces.js", "formats/pcb-import.js", "formats/sch-patch.js", "formats/pcb-patch.js",
-      "formats/source-copy.js", "library/library-import-altium.js"], deps: ["AtriumTranslatorClient", "AtriumImportLink", "AtriumAltiumRules", "AtriumBoardShapeSources", "AtriumSourceFile", "AtriumPCBPours", "AtriumPourMarker", "AtriumLibraryPairing"]},
-    AtriumImportFormats: {scripts: ["formats/sexpr.js", "formats/import-kicad.js", "formats/import-eagle.js", "formats/import-easyeda.js", "library/library-import-kicad.js"], deps:["AtriumBoardShapeSources", "AtriumPCBPours", "AtriumLibraryPairing"]},
+      "formats/source-copy.js", "library/library-import-altium.js"], deps: ["AtriumBase64", "AtriumTranslatorClient", "AtriumImportLink", "AtriumAltiumRules", "AtriumBoardShapeSources", "AtriumSourceFile", "AtriumPCBPours", "AtriumPourMarker", "AtriumLibraryPairing"]},
+    AtriumImportFormats: {scripts: ["formats/sexpr.js", "formats/import-kicad.js", "formats/import-eagle.js", "formats/import-easyeda.js", "library/library-import-kicad.js"], deps:["AtriumBase64", "AtriumBoardShapeSources", "AtriumPCBPours", "AtriumLibraryPairing", "AtriumComponentFamilies"]},
     // Folder libraries and library import (Library panel).
     AtriumKiCadModels: {scripts: ["formats/kicad-models.js"]},
     AtriumCatalogue: {scripts: ["library/catalogue.js"], css: ["library/catalogue.css"], deps: ["AtriumComponentFamilies", "AtriumPCBText"]},
+    AtriumReleasePreview: {scripts: ["formats/release-preview.js"]},
+    AtriumLibraryImportDbLib: {scripts: ["library/library-import-dblib.js"], deps: ["AtriumLibrary", "AtriumImport", "AtriumImportFormats", "AtriumReleasePreview", "AtriumXML", "AtriumUIKit"]},
     AtriumLibrarySourcesUI: {scripts: ["library/library-sources.js", "library/library-sources-ui.js"], deps: ["AtriumLibrary", "AtriumImportFormats", "AtriumCatalogue", "AtriumWorkerPool"]},
     AtriumSymbols: {scripts: ["library/symbols.js"]},
     AtriumBlocks: {scripts: ["schematic/blocks.js"], deps:["AtriumPlacement"]},
     AtriumImpedance: {scripts: ["analysis/impedance.js"]},
-    AtriumRigidFlex: {scripts: ["pcb/rigid-flex.js"], deps: ["AtriumRules"]},
+    AtriumRigidFlex: {scripts: ["pcb/rigid-flex.js"], deps: ["AtriumGeometry", "AtriumRules"]},
     // Flex routing/construction DRC (flex-drc.js) and the 3D fold of bend lines (flex-fold.js).
     AtriumFlexDRC: {scripts: ["checks/flex-drc.js"], deps: ["AtriumRigidFlex"]},
     AtriumFlexFold: {scripts: ["canvas/flex-fold.js"], deps: ["AtriumRigidFlex"]},
@@ -181,7 +184,7 @@ globalThis.AtriumLazy = (() => {
     // Pressing a part's Designator, Comment or visible parameter on a sheet takes that text (editor.js).
     AtriumSchFields: {scripts: ["schematic/sch-fields.js"]},
     AtriumTabDrop: {scripts: ["project/tab-drop.js"]},
-    AtriumDesignatorPlan: {scripts: ["pcb/designator-plan.js"], deps: ["AtriumDesignators"]},
+    AtriumDesignatorPlan: {scripts: ["pcb/designator-plan.js"], deps: ["AtriumGeometry", "AtriumDesignators"]},
     AtriumPalette: {scripts: ["editor/palette.js"], deps: ["AtriumCrossProbe"]},
     AtriumPalettePersonal: {scripts: ["editor/palette-personal.js"], css: ["editor/palette-personal.css"]},
     // i18n: plurals, Intl formatting and other locales (the eager i18n.js shim is English only).
@@ -204,6 +207,9 @@ globalThis.AtriumLazy = (() => {
     AtriumPolygonPour: {scripts: ["pcb/polygon-pour.js"], css: ["pcb/polygon-pour.css"], deps: ["AtriumGeometryCurves", "AtriumGeometry", "AtriumNetIntent", "AtriumViaStack", "AtriumPCBPours", "AtriumPourMarker"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
     AtriumWorkerPool: {scripts: ["workers/worker-pool.js"]},
+    AtriumLiveSchematic: {scripts: ["schematic/schematic-wire.js", "schematic/live-schematic.js"], deps: ["AtriumDesignWorker", "AtriumDesignQueryRecord"]},
+    AtriumDesignWorker: {scripts:["workers/design-worker-client.js"],deps:["AtriumWorkerPool","AtriumUndoStore"]},
+    AtriumDesignWorkerSource: {scripts:["design-worker-source.js"]},
     AtriumDRCWorkerSource: {scripts:["drc-worker-source.js"]},
     AtriumLivePourClient: {scripts: ["workers/live-pour-client.js"], deps: ["AtriumWorkerPool"]},
     // Repour All's progress animation, fetched with the worker pool.
@@ -228,19 +234,21 @@ globalThis.AtriumLazy = (() => {
     AtriumNotebookOutput: {scripts:["formats/notebook-output.js"]},
     // Embedded Unicode font for PDF output (vendored DejaVu Sans subset) and drawing documents
     // (Project › Add New Drawing…: fabrication and assembly drawings, drawing-views.js + drawing.js).
-    AtriumPDFFonts: {scripts: ["vendor/dejavu-sans.js", "formats/pdf-fonts.js"], deps: ["AtriumPDF"]},
-    AtriumDrawing: {scripts: ["formats/drawing-views.js", "formats/drawing.js"], css: ["formats/drawing.css"], deps: ["AtriumPrint", "AtriumStackup"]},
+    AtriumPDFFonts: {scripts: ["vendor/dejavu-sans.js", "formats/pdf-fonts.js"], deps: ["AtriumBase64", "AtriumPDF"]},
+    AtriumDrawing: {scripts: ["formats/drawing-views.js", "formats/drawing.js"], css: ["formats/drawing.css"], deps: ["AtriumGeometry", "AtriumPrint", "AtriumStackup"]},
     // Component classes (Design › Classes…, InComponentClass rule scopes) and dynamic connectors.
     AtriumComponentClasses: {scripts: ["pcb/component-classes.js"]},
     AtriumDynamicSymbol: {scripts: ["schematic/dynamic-symbol.js"], deps: ["AtriumLibrary"]},
     AtriumQueryFields: {scripts:["checks/query-fields.js"],deps:["AtriumCalculationCore","AtriumNoteFields"]},
+    AtriumDesignQueryParser: {scripts:["checks/design-query-parser.js"]},
+    AtriumQueryPresentation: {scripts:["checks/query-presentation.js"]},
     AtriumDesignQuery: {scripts:["checks/design-query-parser.js","checks/design-query-geometry.js","checks/design-query-context.js","checks/design-query-index.js","checks/design-query.js"],
       deps:["AtriumDesignQueryRecord","AtriumQueryFields"]},
     AtriumQueryService: {scripts:["checks/query-service.js"],deps:["AtriumDesignQuery","AtriumFormat2Closure","AtriumMultichannel"]},
     AtriumQueryFieldUI: {scripts:["checks/query-field-ui.js"],css:["checks/query-field-ui.css"],deps:["AtriumQueryFields"]},
     AtriumQueryExchange: {scripts:["checks/query-exchange.js"], deps:["AtriumDesignQueryRecord"]},
-    AtriumQuery: {scripts: ["checks/query.js"], css: ["checks/query.css"], deps: ["AtriumDesignQuery","AtriumQueryExchange"]},
-    AtriumNavigatorPanel: {scripts: ["editor/navigator-panel.js"], css: ["checks/query.css"], deps: ["AtriumQuery", "AtriumCrossProbe"]},
+    AtriumQuery: {scripts: ["checks/query.js"], css: ["checks/query.css"], deps: ["AtriumGeometry", "AtriumDesignQuery", "AtriumQueryExchange"]},
+    AtriumNavigatorPanel: {scripts: ["editor/navigator-panel.js"], css: ["checks/query.css"], deps: ["AtriumQuery", "AtriumCrossProbe", "AtriumLiveSchematic"]},
     AtriumPCBLayerBar: {scripts: ["pcb/pcb-layer-bar.js"]},
     AtriumLayerSets: {scripts: ["pcb/layer-sets.js"], css: ["checks/query.css"], deps: ["AtriumStackup"]},
     AtriumNetIntent: {scripts: ["checks/net-intent.js", "checks/net-intent-index.js"]},
@@ -263,14 +271,14 @@ globalThis.AtriumLazy = (() => {
     AtriumECO: {scripts: ["schematic/eco.js"], css: ["schematic/eco.css"], deps: ["AtriumNetIntent", "AtriumMultichannel", "AtriumComponentMatch"]},
     AtriumSyncStatus: {scripts: ["project/sync-status.js"], css: ["project/sync.css"]},
     AtriumSupportPlace: {scripts: ["editor/support-placement.js"], css: ["editor/support-placement.css"], deps: ["AtriumNetIntent"]},
-    AtriumArrange: {scripts: ["pcb/arrange.js"]},
+    AtriumArrange: {scripts: ["pcb/arrange.js"], deps: ["AtriumGeometry"]},
     AtriumAnnotate: {scripts: ["notebook/annotate.js"], css: ["notebook/annotate.css"], deps: ["AtriumECO"]},
     AtriumAutorouter: {scripts: ["pcb/autorouter.js", "pcb/fanout.js"], css: ["pcb/autorouter.css"], deps: ["AtriumRules", "AtriumConnectivity"]},
     AtriumFabProfiles: {scripts: ["formats/fab-profiles.js"], deps: ["AtriumRules", "AtriumFabPresetsJLCPCB"]},
     AtriumViaStubs: {scripts: ["pcb/via-stubs.js"], css: ["pcb/via-stubs.css"], deps: ["AtriumRules"]},
     AtriumRuleSets: {scripts: ["checks/rule-sets.js"], css: ["checks/rule-sets.css"], deps: ["AtriumFabProfiles", "AtriumRuleGroups"]},
     AtriumRuleGroups: {scripts: ["checks/rule-groups.js"], css: ["ui/rule-set-lists.css", "checks/rule-groups.css"], deps: ["AtriumRules"]},
-    AtriumZClearance: {scripts: ["checks/z-clearance.js"], deps: ["AtriumRules", "AtriumStackup"]},
+    AtriumZClearance: {scripts: ["checks/z-clearance.js"], deps: ["AtriumGeometry", "AtriumRules", "AtriumStackup"]},
     AtriumDRC: {scripts: ["checks/drc.js"], deps: ["AtriumConnectivity", "AtriumImpedance", "AtriumRules", "AtriumPCBDraw", "AtriumZClearance", "AtriumFlexDRC", "AtriumPCBTextRich", "AtriumMaskOpenings"]},
     // DFA spacing matrix (dfa.js): the dfaSpacing DRC rule and the live placement overlay.
     AtriumDFA: {scripts: ["checks/dfa.js"], deps: ["AtriumRules"]},
@@ -289,11 +297,11 @@ globalThis.AtriumLazy = (() => {
     AtriumSchematicOutput: {scripts: ["formats/schematic-output.js"], deps: ["AtriumSchCurves"]},
     AtriumKiCad: {scripts: ["formats/kicad-export.js", "formats/kicad-schematic.js"], deps: ["AtriumSchematicOutput", "AtriumRules", "AtriumPCBDraw", "AtriumZip", "AtriumVariants", "AtriumPCBTextRich"]},
     AtriumRevisionReview: {scripts: ["history/revision-review.js", "history/revision-present.js", "history/revision-geometry.js", "history/revision-panel.js"], deps: ["AtriumDiff", "AtriumLandContours"]},
-    AtriumDesignReview: {scripts: ["history/design-review.js"], css: ["formats/fab-outputs.css"], deps: ["AtriumTranslatorClient", "AtriumZip", "AtriumSchematicOutput", "AtriumConnectivity"]},
+    AtriumDesignReview: {scripts: ["history/design-review.js"], css: ["formats/fab-outputs.css", "history/design-review.css"], deps: ["AtriumTranslatorClient", "AtriumZip", "AtriumSchematicOutput", "AtriumConnectivity"]},
     AtriumZip: {scripts: ["core/zip.js"]},
-    AtriumFormat2Models: {scripts: ["formats/sexpr.js", "vendor/zipjs-deflate.js", "formats/format-2-models.js"], deps: ["AtriumZip", "AtriumSourceFile"]},
+    AtriumFormat2Models: {scripts: ["formats/sexpr.js", "vendor/zipjs-deflate.js", "formats/format-2-models.js"], deps: ["AtriumBase64", "AtriumZip", "AtriumSourceFile"]},
     AtriumBOM: {scripts: ["formats/bom.js", "formats/bom-optimiser.js"], css: ["ui/spreadsheet.css", "formats/bom.css", "formats/bom-optimiser.css"], deps: ["AtriumZip", "AtriumVariants", "AtriumMultichannel"]},
-    AtriumSTEP: {scripts: ["formats/sexpr.js", "formats/step-export.js"], css: ["formats/fab-outputs.css"], deps: ["AtriumRigidFlex", "AtriumVariants", "AtriumBoardShapeAuthoring", "AtriumGeometryMaterial", "AtriumSTEPImport"]},
+    AtriumSTEP: {scripts: ["formats/sexpr.js", "formats/step-export.js"], css: ["formats/fab-outputs.css"], deps: ["AtriumBase64", "AtriumRigidFlex", "AtriumVariants", "AtriumBoardShapeAuthoring", "AtriumGeometryMaterial", "AtriumSTEPImport"]},
     // STEP component models for the 3D view (step-import.js: bounded reader and tessellator, run in a
     // worker) and 3D component clearance (collision-3d.js: the componentClearance rule, 3D view collisions).
     AtriumSTEPImport: {scripts: ["formats/step-import.js"], deps: ["AtriumWorkerPool"]},
@@ -305,6 +313,7 @@ globalThis.AtriumLazy = (() => {
     AtriumChecks: {scripts: ["checks/problem-marks.js", "checks/checks.js", "schematic/sch-markers.js", "checks/checks-cross.js", "checks/problem-hover.js"], deps: ["AtriumCanvasHover"]},
     AtriumERC: {scripts: ["checks/erc.js"], deps: ["AtriumMessages", "AtriumMultichannel"]},
     AtriumNoteFields: {scripts: ["notebook/note-fields.js"]},
+    AtriumMentions: {scripts: ["notebook/mentions.js"], css: ["notebook/mentions.css"], deps: ["AtriumNoteFields", "AtriumLinkRecord"]},
     AtriumCalculationIntent: {scripts: ["notebook/calculation-intent.js"]},
     AtriumCalculationCore: {scripts: ["notebook/calculation-core.js"], deps: ["AtriumCalculationIntent"]},
     AtriumPreferredValues: {scripts: ["notebook/preferred-values.js"]},
@@ -325,7 +334,7 @@ globalThis.AtriumLazy = (() => {
     AtriumSwap: {scripts: ["library/component-swap.js"]},
     AtriumExtensionPaletteDeclarations: {scripts:["extension-host/extension-palette-declarations.js"]},
     AtriumExtensionPalette: {scripts:["extension-host/extension-palette.js"],deps:["AtriumExtensionPaletteDeclarations"]},
-    AtriumExtensions: {scripts: ["core/atrium-api.js", "extensions/manifests.js", "history/diff-props.js", "native-bridge/external-tools.js", "extension-host/extensions.js", "automation/scripting.js"], css: ["history/diff-props.css", "extension-host/extensions.css"], deps: ["AtriumProposal", "AtriumMultichannel"]},
+    AtriumExtensions: {scripts: ["core/atrium-api.js", "extensions/manifests.js", "history/diff-props.js", "native-bridge/external-tools.js", "extension-host/extensions.js", "automation/scripting.js"], css: ["history/diff-props.css", "extension-host/extensions.css"], deps: ["AtriumProposal", "AtriumMultichannel", "AtriumSHA256", "AtriumBase64"]},
     AtriumTeardrops: {scripts: ["pcb/teardrops.js"], deps: ["AtriumRouter"]},
     AtriumAbout: {scripts: ["editor/about.js"], deps: ["AtriumCanvasGPUPref"]},
     AtriumInputDiagnostics: {scripts:["canvas/input-diagnostics.js"]},
@@ -368,6 +377,7 @@ globalThis.AtriumLazy = (() => {
   let registeringBuiltins = true;
   const on = (names, ...actions) => { builtinEntries.add(names); for (const a of actions) ACTIONS[a] = names; };
   on(["AtriumAbout"], "about", "licenses");
+  on(["AtriumActiveBarMenu"], "customise-active-bar");
   on(["AtriumCrossProbe"], "cross-probe", "cross-select", "context-menu");
   on(["AtriumNetsPanel"], "net-colours", "nets-panel");
   on({schematic:["AtriumWireEdit"]}, "junction", "split-wire");
@@ -421,7 +431,7 @@ globalThis.AtriumLazy = (() => {
   register("AtriumImpedanceChecks", {scripts: ["analysis/impedance-checks.js"], deps: ["AtriumSI"]}); // impedance window, neck-down, reference
   // Design Insights; prefetched when idle (below).
   register("AtriumInsights", {scripts: ["checks/insights.js", "checks/insights-pcb.js", "checks/insights-sch.js", "checks/insights-intent.js"], deps: ["AtriumGeometry", "AtriumLandContours", "AtriumNetIntent"]});
-  register("AtriumInsightsUI", {scripts: ["checks/insights-ui.js"], css: ["checks/insights.css"], deps: ["AtriumInsights", "AtriumChecks"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
+  register("AtriumInsightsUI", {scripts: ["checks/insights-ui.js"], css: ["checks/insights.css"], deps: ["AtriumInsights", "AtriumChecks", "AtriumDesignWorker"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
   register("AtriumRelated", {scripts: ["library/related-parts.js"], css: ["library/related-parts.css"], deps: []}, ["related-components"]);
   register("AtriumFieldSolver", {scripts: ["analysis/field-solver.js"], deps: ["AtriumWorkerPool", "AtriumImpedance"]});
   register("AtriumStress", {scripts: ["analysis/stress.js"], css: ["ui/analysis-panels.css", "analysis/stress.css"], deps: ["AtriumNetIntent", "AtriumVariants", "AtriumUIKit", "AtriumElectricalMaterial"]}, ["component-stress"]);
@@ -437,7 +447,7 @@ globalThis.AtriumLazy = (() => {
   // so the schematic module loads only for the action on a sheet).
   register("AtriumImportReports", {scripts: ["formats/import-reports.js"], css: ["formats/import-reports.css"], deps: ["AtriumDocViews","AtriumTranslatorRegistry"]}, ["import-report"]);
   register("AtriumAltiumBridge", {scripts: ["formats/altium-bridge.js"], deps:["AtriumTranslatorRegistry"]}, ["import-altium"]);
-  register("AtriumAltiumExport", {scripts: ["formats/sexpr.js", "formats/altium-export.js"], deps: ["AtriumSchematicOutput", "AtriumSchCurves", "AtriumZip", "AtriumRules", "AtriumPCBDraw"]});
+  register("AtriumAltiumExport", {scripts: ["formats/sexpr.js", "formats/altium-export.js"], deps: ["AtriumBase64", "AtriumSchematicOutput", "AtriumSchCurves", "AtriumZip", "AtriumRules", "AtriumPCBDraw"]});
   register("AtriumAltiumProjectExport", {scripts: ["formats/altium-project-export.js"], deps: ["AtriumTranslatorClient", "AtriumZip", "AtriumSchematicOutput"]}, ["export-altium"]);
   // Design review comments (review-comments.js).
   register("AtriumSchNoteInk", {scripts:["notebook/sch-note-ink.js"]});
@@ -447,16 +457,20 @@ globalThis.AtriumLazy = (() => {
   register("AtriumMarkup", {scripts:["history/review-notes-model.js"], deps:["AtriumRichText","AtriumReviewComments","AtriumSheetWidgets","AtriumSchNoteInk","AtriumSchNoteLeader","AtriumSchNoteLayer"]});
   register("AtriumSketchShapes", {scripts:["notebook/sketch-shapes.js"]});
   register("AtriumReviewNotes", {scripts:["history/review-notes.js"], css:["history/review-notes.css"], deps:["AtriumMarkup","AtriumCanvasInput","AtriumSheetWidgetRuntime"]}, ["review-notes"]);
-  register("AtriumReviewComments", {scripts: ["history/review-comments.js"], css: ["ui/history-panels.css", "history/review.css"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
+  register("AtriumReviewComments", {scripts: ["history/review-comments.js"], css: ["ui/history-panels.css", "history/review.css"], deps: ["AtriumMentions"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
   // Annotate mode (review-annotate.js): click or drag to comment; C M, right-click › Add Comment.
-  register("AtriumReviewAnnotate", {scripts: ["history/review-annotate.js"], css: ["history/review.css"], deps: ["AtriumReviewComments", "AtriumCrossProbe"]}, ["comment-mode"]);
+  register("AtriumReviewAnnotate", {scripts: ["history/review-annotate.js"], css: ["history/review.css"], deps: ["AtriumGeometry", "AtriumReviewComments", "AtriumCrossProbe", "AtriumMentions"]}, ["comment-mode"]);
   // The design-diff engine (diff.js; diff-worker.js runs it off the UI thread).
-  register("AtriumDiff", {scripts: ["history/diff.js"], deps: ["AtriumWorkerPool", "AtriumWaivers", "AtriumSignals", "AtriumComponentMatch", "AtriumPourMarker"]}); // worker-pool.js starts diff-worker.js
+  register("AtriumDiff", {scripts: ["history/diff.js"], deps: ["AtriumWorkerPool", "AtriumBase64", "AtriumGeometry", "AtriumWaivers", "AtriumSignals", "AtriumComponentMatch", "AtriumPourMarker"]}); // worker-pool.js starts diff-worker.js
   /* diff-ui */// Visual diff: diff-model.js reads AtriumDiff (diff.js); diff-view.js is the UI,
   // diff-props.js its property tables; diff-export.js the PDF/HTML report.
   register("AtriumDiffModel", {scripts: ["history/diff-model.js"], deps: ["AtriumDiff"]});
   register("AtriumDiffView", {scripts: ["history/diff-props.js", "history/diff-view.js"], css: ["history/diff-props.css", "history/diff-view.css"], deps: ["AtriumDiffModel", "AtriumCamera", "AtriumPCBText"]}, ["diff-compare", "diff-compare-with"]);
   register("AtriumDiffExport", {scripts: ["formats/diff-export.js"], deps: ["AtriumDiffView", "AtriumPrint"]});
+  register("AtriumGerberParser", {scripts: ["formats/gerber-parse.js"]});
+  register("AtriumGerberViewer", {scripts: ["formats/gerber-view.js"], css: ["formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumFabOutputs", "AtriumUIKit", "AtriumCanvasGPU"]}, ["gerber-viewer"]);
+  register("AtriumGerberOverlay", {scripts: ["formats/gerber-overlay.js"], css: ["formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumFabOutputs", "AtriumUIKit"]}, ["gerber-overlay"]);
+  register("AtriumGerberDiff", {scripts: ["formats/gerber-diff.js"], css: ["history/diff-view.css", "formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumFabOutputs", "AtriumUIKit", "AtriumCanvasGPU"]}, ["gerber-diff"]);
   register("AtriumSchSimilar", {scripts: ["schematic/sch-similar.js"], deps: ["AtriumFindSimilarDialog"]});
   register("AtriumCollabLock", {scripts: ["project/collab-lock.js"]});
   register("AtriumCollabPresence", {scripts: ["project/collab-presence.js"], css: ["project/collab.css"], deps: ["AtriumCollabLock", "AtriumPCBTextRich"]},
@@ -551,7 +565,7 @@ globalThis.AtriumLazy = (() => {
     ...[..."123456789"].flatMap(n => ["camera-store-" + n, "camera-recall-" + n])]);
   register("AtriumSelectionMemory", {scripts: ["editor/selection-memory.js"], css: ["canvas/camera.css"], deps: ["AtriumCamera"]},
     ["selection-memory", ...[..."123456789"].flatMap(n => ["selmem-store-" + n, "selmem-add-" + n, "selmem-recall-" + n])]);
-  register("AtriumMinimap", {scripts: ["canvas/minimap.js"], css: ["canvas/camera.css"], deps: ["AtriumCamera"]}, ["minimap"]);
+  register("AtriumMinimap", {scripts: ["canvas/minimap.js"], css: ["canvas/camera.css"], deps: ["AtriumCamera", "AtriumSchClusters"]}, ["minimap"]);
   register("AtriumMotionUI", {scripts: ["ui/motion.js"]});
   register("AtriumSpatialMotion", {scripts: ["ui/spatial-motion.js"], css: ["ui/spatial-motion.css"], deps: ["AtriumMotionUI"]});
   register("AtriumTooltip", {scripts:["ui/tooltip.js"],deps:["AtriumMotionUI","AtriumCanvasHover"]});
@@ -575,8 +589,9 @@ globalThis.AtriumLazy = (() => {
   on(["AtriumAI"], "mcp");
   on(["AtriumMessages"], "messages");
   on(["AtriumChecks", "AtriumMessages"], "show-problems");
-  on(["AtriumRules", "AtriumImpedance", "AtriumQuery"], "rules");
+  on(["AtriumRules", "AtriumImpedance", "AtriumQuery"], "rules", "import-rules");
   on(["AtriumStackup", "AtriumImpedance", "AtriumRigidFlex"], "stackup");
+  on(["AtriumAltiumStackup", "AtriumStackup", "AtriumImpedance", "AtriumRigidFlex"], "import-stackup");
   on(["AtriumViaStack"], "viaStack", "viaTemplates");
   on(["AtriumComponentClasses"], "component-classes");
   on(["AtriumQuery"], "query-panel", "query-clear");
@@ -598,7 +613,7 @@ globalThis.AtriumLazy = (() => {
   on({pcb: ["AtriumViaStack","AtriumRules"]}, "via");
   on(["AtriumLibrary"], "library-panel", "library-workspace", "library-sources", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol");
   // Symbol Wizard (symbol-wizard.js): a symbol from a datasheet pin table.
-  register("AtriumSymbolWizard", {scripts: ["library/symbol-wizard.js"], css: ["library/symbol-wizard.css"], deps: ["AtriumLibrary"]}, ["symbol-wizard"]);
+  register("AtriumSymbolWizard", {scripts: ["library/symbol-wizard.js"], css: ["library/symbol-wizard.css"], deps: ["AtriumLibrary", "AtriumWindowedTable"]}, ["symbol-wizard"]);
   on(["AtriumSwap"], "swap-components", "swap-components-origin", "swap-library", "swap-variant", "swap-variant-back", "swap-variant-pick");
   on(["AtriumSymbols"], "symbols");
   on(["AtriumPCBEdit", "AtriumTeardrops"], "teardrops");
@@ -617,7 +632,7 @@ globalThis.AtriumLazy = (() => {
   const commandFamilies = {
     "save":"save","save-all":"save","save-as":"save","save-project-zip":"save",
     "open":"project","new":"project","drc":"drc","erc":"erc","connectivity":"connectivity","review-changes":"history",
-    "import-altium":"import","import-dxf":"import","export-dxf":"export","export":"export",
+    "import-altium":"import","import-dxf":"import","import-stackup":"import","import-rules":"import","export-dxf":"export","export":"export",
     "repour":"pours","repour-selected":"pours","polygon-pour":"pours","undo":"history","redo":"history",
     "view-3d":"3d","view-2d":"3d","panelize":"panel","mcp":"automation","preferences":"settings","preferences-page":"settings"
   };
@@ -777,7 +792,6 @@ globalThis.AtriumLazy = (() => {
     return stop;
   }
   function forAction(action, kind) {
-    if (globalThis.AtriumLabs?.allowsAction(action) === false) return null;
     const v = ACTIONS[action];
     if (!v) return null;
     const names = Array.isArray(v) ? v : v[kind];
@@ -819,13 +833,11 @@ globalThis.AtriumLazy = (() => {
     return out;
   }
   function validatorsFor(project) {
-    const documents = Array.isArray(project?.documents) ? project.documents : [], notebook = globalThis.AtriumLabs?.notebookEnabled() !== false;
+    const documents = Array.isArray(project?.documents) ? project.documents : [];
     const out = [];
-    if (!notebook && documents.some(d => d?.kind === "schematic" && d.items?.some(i => globalThis.Atrium?.notebookItemKind?.(i))))
-      out.push("AtriumNotebookCompat");
-    if (notebook && documents.some(d=>d?.items?.some?.(i=>i?.widget))) out.push("AtriumWidgetCatalogue");
-    if (notebook && documents.some(d=>d?.kind==="schematic" && d.items?.some?.(i=>i?.sticky || i?.callout || i?.ink))) out.push("AtriumReviewNotes");
-    if (notebook && documents.some(d=>d?.items?.some?.(i=>i?.widget?.state?.tableVersion===1))) out.push("AtriumTableData","AtriumNotebook");
+    if (documents.some(d=>d?.items?.some?.(i=>i?.widget))) out.push("AtriumWidgetCatalogue");
+    if (documents.some(d=>d?.kind==="schematic" && d.items?.some?.(i=>i?.sticky || i?.callout || i?.ink))) out.push("AtriumReviewNotes");
+    if (documents.some(d=>d?.items?.some?.(i=>i?.widget?.state?.tableVersion===1))) out.push("AtriumTableData","AtriumNotebook");
     if (project?.bomViews != null) out.push("AtriumBOM");
     if (project?.layoutBlocks != null) out.push("AtriumBlocks");
     if (project?.library?.some?.(d => d?.dynamic)) out.push("AtriumDynamicSymbol");
@@ -833,7 +845,7 @@ globalThis.AtriumLazy = (() => {
     if (documents.some(d => d?.kind === "panel")) out.push("AtriumPanel");
     if (documents.some(d => d?.kind === "drawing")) out.push("AtriumDrawing");
     if (project?.variants != null) out.push("AtriumVariants");
-    if (notebook && documents.some(d => d.kind === "schematic" &&
+    if (documents.some(d => d.kind === "schematic" &&
         d.items?.some?.(i => i?.kind === "calculation" || i?.kind === "textframe" && i.calculation != null))) out.push("AtriumCalculationRecords");
     if (project?.revision != null || project?.revisions != null || project?.revisionStore != null) out.push("AtriumRevisions");
     if (project?.multichannel != null || hierarchical(project)) out.push("AtriumMultichannel");
@@ -842,12 +854,10 @@ globalThis.AtriumLazy = (() => {
     if (AtriumRuleScopeDemand(project?.rules) || documents.some(d=>AtriumRuleScopeDemand(d?.rules))) out.push("AtriumDesignQuery");
     if (project?.signals != null) out.push("AtriumSignals");
     if (documents.some(d => d?.items?.some?.(i => i?.url))) out.push("AtriumSchObjectInspector");
-    if (notebook) {
-      if (documents.some(d => d?.kind === "schematic" && d.items?.some?.(i => i?.kind === "textframe" && i.math === true))) out.push("AtriumMath");
-      if (documents.some(d => d.items?.some(i => i.richText))) out.push("AtriumNotebook");
-      if (documents.some(d => d.items?.some(i => i.kind === "imageMarkup"))) out.push("AtriumSchNoteMarkup", "AtriumNotebookImages");
-      else if (documents.some(d => d.items?.some(i => i.kind === "image" && i.asset))) out.push("AtriumNotebookImages");
-    }
+    if (documents.some(d => d?.kind === "schematic" && d.items?.some?.(i => i?.kind === "textframe" && i.math === true))) out.push("AtriumMath");
+    if (documents.some(d => d.items?.some(i => i.richText))) out.push("AtriumNotebook");
+    if (documents.some(d => d.items?.some(i => i.kind === "imageMarkup"))) out.push("AtriumSchNoteMarkup", "AtriumNotebookImages");
+    else if (documents.some(d => d.items?.some(i => i.kind === "image" && i.asset))) out.push("AtriumNotebookImages");
     return out.concat(boardRenderers(project));
   }
   function register(name, spec, actions = []) {
@@ -878,6 +888,22 @@ globalThis.AtriumLazy = (() => {
     AtriumRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"], ["rooms-lock", "Lock or unlock rooms", null],
       ["rooms-show", "Show rooms", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"])
   };
+  // Keys of focused lists in lazy modules (registerCommand `focus`): [id, title, category, keys, focus, extra].
+  // The list runs them through AtriumKeymap.focusBinding, so they need no module code and are
+  // registered whether or not the module has loaded. Library: library-ui.js and library-workspace.js;
+  // views and slides: project/views-panel.js.
+  /** @type {[string, string, string, string[], string, {repeatable?: boolean}?][]} */
+  const LIST_COMMANDS = [["library-edit-symbol", "Library: edit symbol", "Edit", ["E"], "library"],
+    ["library-edit-footprint", "Library: edit footprint", "Edit", ["Shift+E"], "library"],
+    ["library-duplicate", "Library: duplicate component", "Edit", ["Mod+D"], "library"],
+    ["library-delete", "Library: delete component", "Edit", ["Backspace", "Delete"], "library"],
+    ["views-rename", "Saved views: rename view", "View", ["F2"], "views"],
+    ["views-copy-link", "Saved views: copy link", "View", ["Mod+C"], "views"],
+    ["views-remove", "Saved views: remove views", "View", ["Backspace", "Delete"], "views"],
+    ["slides-move-earlier", "Slides: move slide earlier", "View", ["Alt+Left"], "slides", {repeatable: true}],
+    ["slides-move-later", "Slides: move slide later", "View", ["Alt+Right"], "slides", {repeatable: true}],
+    ["slides-remove", "Slides: remove slide", "View", ["Backspace", "Delete"], "slides"],
+    ["slides-present", "Slides: present from this slide", "View", ["F5", "Mod+Enter"], "slides"]];
   // Menu items a lazy module adds when it loads (rooms.js install): [menu, action, label, options].
   const MENUS = {
     AtriumCollabPresence: [["project", "collab-status", "Collaboration…", {after: "review-changes", separator: true}],
@@ -892,7 +918,7 @@ globalThis.AtriumLazy = (() => {
     AtriumDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, scope: "pcb"}], ["tools", "drc-clear", "Clear DRC Markers", {after: "drc-online"}],
       ["tools", "drc-waivers", "DRC Waivers…", {after: "drc-clear", scope: "pcb"}], ["tools", "drc-next", "Next Violation", {after: "drc-waivers", scope: "pcb"}],
       ["tools", "drc-prev", "Previous Violation", {after: "drc-next", scope: "pcb"}]],
-    AtriumPalette: [["view", "command-palette", "Command Palette…", {after: null}], ["edit", "goto-object", "Jump to Object…", {after: "select-all"}],
+    AtriumPalette: [["edit", "goto-object", "Jump to Object…", {after: "select-all"}],
       ["edit", "goto-location", "Jump to Location…", {after: "goto-object"}]],
     AtriumMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update Board from Channels", {separator: true}],
       ["design", "room-replicate", "Rooms: Copy Room Formats…", {after: "mc-sync", scope: "pcb"}]],
@@ -907,6 +933,9 @@ globalThis.AtriumLazy = (() => {
       for (const [id, action, title, category, key, when] of list) {
         try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, ...(when ? {when} : {}), defaultKeys: key ? [key] : []}); } catch { /* built in */ }
       }
+    }
+    for (const [id, title, category, keys, focus, extra] of LIST_COMMANDS) {
+      try { if (!K.command?.(id)) K.registerCommand({id, title, category, action: id, focus, ...extra, defaultKeys: keys}); } catch { /* built in */ }
     }
     const N = globalThis.AtriumNavCommon;
     for (const [name, list] of Object.entries(MENUS)) if (globalThis[name] == null) for (const [menu, action, label, o] of list) N?.menuItem?.(menu, action, label, o);
@@ -941,17 +970,22 @@ globalThis.AtriumLazy = (() => {
   // Keep the evaluator and control implementation cold until a numeric entry is used.
   function numericField(input, options) {
     input.waffleNumeric=options;
+    const ui=globalThis.AtriumNumericFields;
+    if(options.target && ui?.hasRejected?.(options)){
+      queueMicrotask(()=>{if(input.isConnected && !ui.draft?.(input))ui.attach(input,options);});
+      return input;
+    }
     const entries=options.target && globalThis.AtriumNavHost?.project?.()?.numericExpressions;
-    if(Array.isArray(entries) && entries.length)need("AtriumNumericFields").then(ui=>ui.attach(input,options),err=>globalThis.AtriumNavHost?.info?.(err.message));
+    if(Array.isArray(entries) && entries.length)need("AtriumNumericFields").then(ui=>{if(input.isConnected)ui.attach(input,options);},err=>globalThis.AtriumNavHost?.info?.(err.message));
     return input;
   }
-  function numericText(input) {
+  function numericText(input, select = true) {
     input.dataset.numericNative="";
     input.setAttribute("role","spinbutton");
     input.type="text";
     input.inputMode="text";
     // Preserve the Preferences stepper's caret unless the numeric fields experiment is enabled.
-    if (!input.closest?.(".prf-stepper") || globalThis.AtriumLabs?.butterEnabled?.("numericFields")) input.select();
+    if (select && (!input.closest?.(".prf-stepper") || globalThis.AtriumLabs?.butterEnabled?.("numericFields"))) input.select();
   }
   function numericFocus(event) {
     const input=event.target;
@@ -983,17 +1017,215 @@ globalThis.AtriumLazy = (() => {
         edited=commit=false;input.removeEventListener("input",hold,true);
         input.dispatchEvent(new Event("input",{bubbles:true}));input.addEventListener("input",hold,true);return;
       }
-      edited=true;commit ||= e.type==="change";
+      edited=true;commit ||= e.type==="change";input.waffleNumericEdited=true;
+      if(commit)numericCommits.add(input);
       if(e.type!=="input" || !input.waffleNumeric?.nativeInput?.(input.value))e.stopImmediatePropagation();
     };
     const key=e=>{if(e.key==="Enter" && edited && !e.isComposing &&
       !(input.closest(".prf-stepper") && input.value.trim() && Number.isFinite(Number(input.value)))){e.preventDefault();e.stopImmediatePropagation();commit=true;submit=true;}};
     input.addEventListener("input",hold,true);input.addEventListener("change",hold,true);input.addEventListener("keydown",key,true);
-    const cleanup=()=>{input.removeEventListener("input",hold,true);input.removeEventListener("change",hold,true);input.removeEventListener("keydown",key,true);delete input.waffleNumericWaiting;};
-    need("AtriumNumericFields").then(module=>{
+    const cleanup=()=>{input.removeEventListener("input",hold,true);input.removeEventListener("change",hold,true);input.removeEventListener("keydown",key,true);delete input.waffleNumericWaiting;delete input.waffleNumericEdited;};
+    const ready=need("AtriumNumericFields").then(module=>{
       cleanup();const control=module.attach(input);
-      if(edited){control.changed();if(commit)control.commit().then(ok=>{if(ok && submit && input.isConnected)input.form?.requestSubmit?.();});}
-    },()=>{cleanup();input.type=input.waffleNumericType;});
+      if(edited){control.changed();if(commit)return control.commit().then(ok=>{if(ok && submit && input.isConnected)input.form?.requestSubmit?.();return ok;});}
+      return true;
+    },()=>{cleanup();input.type=input.waffleNumericType;return true;}).catch(()=>false);
+    numericLoads.add(ready);ready.then(()=>{numericLoads.delete(ready);numericCommits.delete(input);});
+  }
+  // Waits for every numeric draft to commit, including one typed while numeric-fields.js was still loading.
+  // Resolves false when a commit was rejected, so the caller keeps the field and its message for correction.
+  // numericCommits: fields left while numeric-fields.js was loading, whose commit waits for it.
+  const numericLoads=new Set(),numericCommits=new Set();
+  function finishNumericEdits(host=globalThis.AtriumNavHost) {
+    const finish=()=>globalThis.AtriumNumericFields?.finishEdits?.(host);
+    if(!numericLoads.size)return finish();
+    return Promise.all([...numericLoads]).then(async loaded=>{const ok=await finish();return loaded.every(Boolean) && ok!==false;});
+  }
+  // Leaving a number field by a press elsewhere (another object on the canvas, a document in the Projects
+  // tree, another rule) commits it as Tab does, before the press acts, while its field, document and
+  // selection are still current. A value still evaluating, or waiting for numeric-fields.js, holds the press
+  // and the input after it until the value has landed. Then that input is delivered in order, so the press
+  // selects, drags or opens what it pressed. A press whose value asked a question (a design rule, locked
+  // objects) is dropped, so it does not act under the question. Typing in a text field is never held.
+  // Holding lasts as long as the calculation, three seconds at most.
+  const leavingTypes=["pointerdown","pointermove","pointerup","pointercancel","mousedown","mousemove","mouseup",
+    "click","dblclick","auxclick","contextmenu","keydown","keypress","keyup","touchstart","touchmove","touchend","touchcancel",
+    "wheel","gesturestart","gesturechange","gestureend"];
+  const textField="input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=file],[type=image]),textarea,[contenteditable]:not([contenteditable=false])";
+  // A commit still running after the cap is abandoned: it no longer holds input.
+  const leavingReplays=new WeakSet(),abandoned=new WeakSet();
+  let leaving=null;
+  const runningCommits=()=>[...numericCommits,...globalThis.AtriumNumericFields?.inFlight?.() || []].filter(c=>!abandoned.has(c));
+  const numericBusy=()=>runningCommits().length>0;
+  const numericDraft=input=>input?.tagName==="INPUT" && !!(globalThis.AtriumNumericFields?.draft?.(input) || input.waffleNumericWaiting && input.waffleNumericEdited);
+  function openModals() {
+    try {return new Set(doc().querySelectorAll("dialog:modal"));} catch {return new Set(doc().querySelectorAll("dialog[open]"));}
+  }
+  const askedSince=before=>[...openModals()].find(dialog=>!before.has(dialog));
+  async function numericLanded() {
+    const deadline=Date.now()+3000;
+    while(numericBusy() && Date.now()<deadline)
+      await Promise.race([Promise.allSettled([...numericLoads,...globalThis.AtriumNumericFields?.inFlight?.() || []]),
+        new Promise(resolve=>setTimeout(resolve,Math.max(0,deadline-Date.now())))]);
+    for(const commit of runningCommits())abandoned.add(commit);
+  }
+  // A key in a form field acts on it natively (typing and its shortcuts and Undo in a text field, arrows on a
+  // radio, range or select), so it is never held; a click it causes still waits. Any other key waits.
+  const formField=textField+",input,select";
+  const typing=e=>e.type.startsWith("key") && !!e.target?.closest?.(formField);
+  function holdInput(e) {
+    if(typing(e))return;
+    if(leaving.dropping) {
+      // A press dropped under a question: the rest of it, through its click, goes nowhere.
+      const compat=/^(mouse|touch)/.test(e.type) || /click|contextmenu/.test(e.type);
+      if(!(e.pointerId!=null && leaving.dropping.has(e.pointerId)) && !compat)return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if((e.type==="pointerup" || e.type==="pointercancel") && leaving.dropping.delete(e.pointerId)){
+        // Only document-level watchers hear that the press ended (the preview line under the field is released).
+        const end=new PointerEvent("pointercancel",{pointerId:e.pointerId,pointerType:e.pointerType,bubbles:true});
+        leavingReplays.add(end);doc().dispatchEvent(end);
+        const done=leaving;if(!done.dropping.size)setTimeout(()=>{if(leaving===done)leaving=null;},0);
+      }
+      return;
+    }
+    e.stopImmediatePropagation();
+    // The browser must not act on input before it is delivered: a key (its replay does what the browser
+    // would, see keyAction), activation (a click toggles or submits only when delivered), its own context
+    // menu, autoscroll, history buttons, and scrolling, zooming or text selection on a design canvas.
+    const canvas=e.target?.tagName==="CANVAS";
+    if(e.type.startsWith("key") || /click|contextmenu/.test(e.type) || e.button===3 || e.button===4 ||
+      e.type==="mousedown" && (e.button!==0 || canvas) || canvas && /^(wheel|gesture)/.test(e.type))e.preventDefault();
+    leaving.queue.push({event:e,target:e.target,at:pressedAt(e)});
+  }
+  // Where a held pointer event pressed: the point on the design (the camera can move while it waits), or on
+  // the element it pressed (the layout can move).
+  function pressedAt(e) {
+    const t=e.target;
+    if(typeof e.clientX!=="number" || !t?.getBoundingClientRect)return null;
+    const r=t.getBoundingClientRect(),host=globalThis.AtriumNavHost,view=host?.canvas?.()===t ? host.view?.() : null;
+    return {left:r.left,top:r.top,view,world:view?.screenToWorld?.([e.clientX-r.left,e.clientY-r.top])};
+  }
+  // One shift per pressed element, taken before anything replays (a replayed pan or zoom moves the camera
+  // again): its first held event lands on the same design point, or the same place on the element, and the
+  // rest keep their offsets from it.
+  function shifts(queue) {
+    const out=new Map(),view=globalThis.AtriumNavHost?.view?.();
+    for(const {event,target,at} of queue){
+      if(!at || out.has(target) || !target.isConnected)continue;
+      const r=target.getBoundingClientRect(),screen=at.world && at.view===view && view.worldToScreen?.(at.world);
+      out.set(target,screen ? [r.left+screen[0]-event.clientX,r.top+screen[1]-event.clientY] : [r.left-at.left,r.top-at.top]);
+    }
+    return out;
+  }
+  function shifted(event,[dx,dy]=[0,0]) {
+    if(!dx && !dy)return event;
+    return new Proxy(event,{get:(e,k)=>k==="clientX" || k==="screenX" ? e[k]+dx : k==="clientY" || k==="screenY" ? e[k]+dy : e[k]});
+  }
+  function dropPresses(queue) {
+    const down=new Set();
+    for(const {event} of queue){
+      if(event.type==="pointerdown")down.add(event.pointerId);
+      else if(event.type==="pointerup" || event.type==="pointercancel")down.delete(event.pointerId);
+    }
+    const dropping=leaving=down.size ? {dropping:down} : null;
+    if(dropping)setTimeout(()=>{if(leaving===dropping)leaving=null;},3000);
+  }
+  // A replayed key that nothing took does what the browser would have done with it outside a form field:
+  // Tab moves focus in the browser's order, Enter or Space presses the focused button, Escape closes the top
+  // modal dialog or popover. Other keys have no action there that the app leaves to the browser (its
+  // clipboard keys, Select All and shortcuts run through the keymap).
+  const pressable="button,summary,a[href]";
+  function topModal() {
+    try {return [...doc().querySelectorAll("dialog:modal")].at(-1) || null;} catch {return null;}
+  }
+  function tabOrder(scope) {
+    const radios=new Map(),order=[];
+    for(const el of scope.querySelectorAll("a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]")){
+      if(el.tabIndex<0 || el.disabled || el.matches(":disabled") || el.closest("[inert]") || !el.getClientRects().length)continue;
+      if(el.type==="radio" && el.name){ // a radio group is one stop: its checked radio, else its first
+        const group=radios.get(el.form?.id+"\u0000"+el.name);
+        if(group){if(el.checked)order[group.at]=el;continue;}
+        radios.set(el.form?.id+"\u0000"+el.name,{at:order.length});
+      }
+      order.push(el);
+    }
+    // Positive tab indexes come first, in index order, then the rest in document order.
+    return order.map((el,i)=>[el,i]).sort(([a,i],[b,j])=>(a.tabIndex||Infinity)-(b.tabIndex||Infinity) || i-j).map(([el])=>el);
+  }
+  function keyAction(key,target) {
+    if(key.defaultPrevented || key.type!=="keydown" || key.ctrlKey || key.metaKey || key.altKey)return;
+    const d=doc(),focused=d.activeElement && d.activeElement!==d.body ? d.activeElement : target;
+    if(key.key==="Tab"){
+      const order=tabOrder(topModal() || d),step=key.shiftKey ? -1 : 1;
+      let at=order.indexOf(focused);if(at<0)at=key.shiftKey ? order.length : -1;
+      for(let i=at+step;i>=0 && i<order.length;i+=step){order[i].focus();if(d.activeElement===order[i])break;}
+    } else if(key.key==="Escape"){
+      const dialog=topModal();
+      if(dialog){if(dialog.requestClose)dialog.requestClose();else if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();}
+      else {try {[...d.querySelectorAll(":popover-open")].at(-1)?.hidePopover();} catch {/* no popovers here */}}
+    } else if((key.key==="Enter" || key.key===" ") && focused.matches?.(key.key===" " ? "button,summary" : pressable) && !focused.disabled) {
+      focused.click();
+    }
+  }
+  function replay(queue,before) {
+    const d=doc(),capture=new Map(),moved=shifts(queue);let quietMouse=false;
+    for(const {event,target:original,at} of queue){
+      if(askedSince(before)){dropPresses(queue.slice(queue.findIndex(q=>q.event===event)));return;}
+      const pointer=event.pointerId!=null,point=typeof event.clientX==="number";
+      if(quietMouse && /^mouse(down|move|up)$/.test(event.type))continue;
+      let target=event.type.startsWith("key") ? d.activeElement || d.body :
+        pointer && capture.get(event.pointerId)?.hasPointerCapture?.(event.pointerId) ? capture.get(event.pointerId) : original;
+      if(!target?.isConnected)target=point && d.elementFromPoint(event.clientX,event.clientY) || d.body;
+      let copy;
+      try {copy=new event.constructor(event.type,at ? shifted(event,moved.get(original)) : event);} catch {continue;}
+      leavingReplays.add(copy);target.dispatchEvent(copy);
+      keyAction(copy,target);
+      if(event.type==="pointerdown"){
+        capture.set(event.pointerId,target);
+        if(event.pointerType==="mouse")quietMouse=copy.defaultPrevented; // as the browser does after a cancelled pointerdown
+      } else if(event.type==="pointerup" || event.type==="pointercancel"){
+        if(target.hasPointerCapture?.(event.pointerId))target.releasePointerCapture(event.pointerId);
+        if(event.pointerType==="mouse")quietMouse=false;
+      }
+    }
+  }
+  // A press on a scroll bar scrolls: it does not leave the field.
+  function onScrollBar(e) {
+    const t=e.target;
+    if(t?.closest?.(".ui-scroll-thumb"))return true;
+    if(!t?.getBoundingClientRect || !t.clientWidth && !t.clientHeight)return false;
+    const r=t.getBoundingClientRect(),x=e.clientX-r.left-t.clientLeft,y=e.clientY-r.top-t.clientTop;
+    return x>=t.clientWidth && t.scrollHeight>t.clientHeight || y>=t.clientHeight && t.scrollWidth>t.clientWidth;
+  }
+  function leavingInput(e) {
+    if(leavingReplays.has(e))return;
+    if(leaving){holdInput(e);return;}
+    // A host's touch contacts arrive untrusted, from pointer id 1e6 (editor.js __waffleDirectTouch).
+    if(e.type!=="pointerdown" && e.type!=="keydown" || !e.isTrusted && !(e.pointerId>=1e6))return;
+    const active=doc().activeElement,target=e.target;
+    const leaves=e.type==="pointerdown" && numericDraft(active) && target!==active && !onScrollBar(e) &&
+      target?.closest?.(".numeric-field-chip")?.parentElement!==active.parentElement;
+    if(!leaves && !numericBusy())return;
+    const before=openModals();
+    if(leaves){
+      globalThis.AtriumNumericFields?.pressed?.(active,e);
+      active.blur(); // as Tab: change commits the value
+    }
+    if(numericBusy()){
+      if(typing(e))return;
+      leaving={queue:[],before};holdInput(e);
+      const held=leaving;
+      numericLanded().then(()=>{
+        if(leaving!==held)return;
+        leaving=null;
+        if(askedSince(before))dropPresses(held.queue);else replay(held.queue,before);
+      });
+      return;
+    }
+    if(e.type==="pointerdown" && askedSince(before)){leaving={queue:[],before};holdInput(e);dropPresses(leaving.queue);}
+  }
+  function watchLeavingPresses() {
+    for(const type of leavingTypes)globalThis.addEventListener(type,leavingInput,{capture:true,passive:type.startsWith("touch")});
   }
   function watchNumericInputs() {
     doc().addEventListener("focusin",numericFocus,true);
@@ -1076,6 +1308,8 @@ globalThis.AtriumLazy = (() => {
     start();
     power();
   }
+  // Before the editor's own listeners, so a press that leaves a number field waits for its value first.
+  if (doc()?.addEventListener && globalThis.addEventListener) watchLeavingPresses();
   if (doc()?.addEventListener) {
     const start = () => {
       stubCommands();
@@ -1127,6 +1361,6 @@ globalThis.AtriumLazy = (() => {
     };
     if (doc().readyState === "loading") doc().addEventListener("DOMContentLoaded", start, {once: true}); else setTimeout(start, 0);
   }
-  return Object.freeze({need, numericField, numericText, numericPresentation: () => sheet("editor/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.AtriumRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({need, numericField, numericText, finishNumericEdits, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("editor/numeric-fields.css"), appendOnLoad, has, pending, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.AtriumRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

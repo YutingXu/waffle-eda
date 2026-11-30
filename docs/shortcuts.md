@@ -12,7 +12,7 @@ How to read the tables:
 - **Context** says where a binding applies (for example only on boards, or only while routing).
 - Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.
 - Shortcuts contributed by bundled extensions apply while those extensions are enabled.
-- Commands without a key are still reachable from the menus and the command palette (`Mod+Shift+P` or F1).
+- Commands without a key are still reachable from the menus and Quick Search (`Mod+Shift+P` or F1).
 
 Presets: [Altium-style (default)](#altium-style-default), [Waffle Classic](#waffle-classic), [KiCad-like](#kicad-like), [VS Code-like](#vs-code-like), [Allegro-like](#allegro-like), [Modern (Mac)](#modern-mac), [Altium + RTS camera (WASD, edge scroll)](#altium--rts-camera-wasd-edge-scroll).
 
@@ -22,17 +22,17 @@ The *Altium-style*, *KiCad-like* and *VS Code-like* presets are named after the 
 
 ## Search
 
-There is one search surface, the palette. Each key opens it with a different starting filter, shown as a chip in its field; Backspace in the empty field or a click on the chip removes the filter and searches everything. The app bar has no search field (removed 2026-11-23).
+There is one search surface, **Quick Search**, with scope tabs (`All`, `Commands >`, `Project @`, `Documents`, `Insert`, `Library`). Each key opens it with a different starting scope; Backspace in the empty field or clicking `All` removes the scope and searches everything. The app bar has no search field (removed 2026-11-23).
 
-| Key (default) | Filter | Lists | Menu |
+| Key (default) | Scope | Lists | Menu |
 | --- | --- | --- | --- |
-| `/` | none | Everything: objects across the project, documents, commands, settings, library parts, help. | View › Search Everything… |
-| `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Command Palette… |
+| `/` | All | Everything: objects across the project, documents, commands, settings, library parts, help. | View › Quick Search… |
+| `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Quick Search… (`>`) |
 | `Mod+F` | Project | Components (designators), pins and pads, nets, ports, labels and text in every document of the project | Edit › Find… |
-| `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick Open… |
-| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of the same palette | Edit › Jump to… |
+| `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick Search… |
+| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick Search | Edit › Jump to… |
 
-Find and Replace Text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip Board on boards (Flip Board stays on `V` `B` and View › Flip Board), `Mod+P` was Print (File › Print…) and `/` opened the notebook Insert palette at the pointer (Place › Insert or Search…).
+Find and Replace Text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip Board on boards (Flip Board stays on `V` `B` and View › Flip Board), `Mod+P` was Print (File › Print…) and `/` opened Quick Search in Insert mode at the pointer (Place › Insert or Search…).
 
 ## VS Code keys
 
@@ -40,7 +40,7 @@ VS Code habits that apply to a schematic and PCB editor. The policy, per key: th
 
 | Key | In VS Code | Altium-style (default) | VS Code-like preset | Notes |
 | --- | --- | --- | --- | --- |
-| Mod+Shift+P / F1 | Command palette | Command palette | Command palette | Same meaning everywhere. |
+| Mod+Shift+P / F1 | Quick Search | Quick Search | Quick Search | Same meaning everywhere. |
 | Mod+P | Quick open | Quick open | Quick open | Quick open lists the project's documents and recent files (2026-11-23; was Print, as in Altium). Print stays on File › Print…. |
 | Mod+E | Quick open (Windows) | — | Quick open |  |
 | Mod+Shift+O | Go to symbol in editor | Jump to object | Jump to object | Free in Altium: added to the default. |
@@ -100,7 +100,7 @@ The *Allegro-like* preset builds on the Altium-style default and adds the functi
 | Right-click › Done / Oops / Cancel | finish, undo a pick, abort | F6 / F7 / F8 | Done / Oops / Cancel | Waffle's right-click ends the current stage, as in Altium; the Allegro pop-up menu is not reproduced. |
 | Right-click › Next | next candidate under the pointer | — | — | No equivalent: click again to cycle overlapping objects. |
 | Strokes (right-drag gestures) | stroke commands (copy, move, zoom, undo…) | — | — | Right-drag pans in Waffle; there is no stroke recogniser. |
-| Typed commands (add connect, slide, move, delete, show element, zoom fit…) | the command console | X, then the command | The command line maps the common ones | add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: the command palette. |
+| Typed commands (add connect, slide, move, delete, show element, zoom fit…) | the command console | X, then the command | The command line maps the common ones | add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: Quick Search. |
 | Environment aliases / funckey | user key bindings in the env file | — | Tools › Keyboard Shortcuts… | Waffle imports VS Code keybindings, not Allegro env files. |
 | Design Workflow / Options, Find and Visibility panes | the right-hand panes | — | Properties, Filter and View Configuration panels | Not key bindings. |
 
@@ -110,7 +110,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-308 of 469 commands have a default key.
+319 of 485 commands have a default key.
 
 ### File
 
@@ -246,6 +246,11 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Add selection to memory 9 | `Mod+Shift+9` | Always |
 | Recall selection memory 9 (twice: fly to it) | `Alt+9` | Always |
 | Rename designator or net | `F2` | Not placing |
+| Library: edit symbol | `E` | In the Library list |
+| Library: edit footprint | `Shift+E` | In the Library list |
+| Library: duplicate component | `Mod+D` | In the Library list |
+| Library: delete component | `Backspace` | In the Library list |
+|  | `Delete` | In the Library list |
 
 ### Place
 
@@ -374,7 +379,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Search everything… | `/` | Always |
+| Quick Search… | `/` | Always |
 | Flip board view | `V` `B` | On boards |
 | Toggle heads-up display | `Shift+H` | On boards |
 | Toggle object snap | `Shift+E` | On boards |
@@ -414,7 +419,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | 3D: flip board | `F` | On boards, view3d |
 | Cycle single-layer view | `Shift+S` | On boards |
 | Show unrouted connections | `N` | On boards, not placing |
-| Show all commands (command palette) | `Mod+Shift+P` | Always |
+| Show all commands (Quick Search) | `Mod+Shift+P` | Always |
 |  | `F1` | Always |
 | Jump to object… | `J` `C` | Always |
 |  | `Mod+Shift+O` | Always |
@@ -455,6 +460,16 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Go to saved view 9 | `J` `9` | Always |
 | Quick open (documents and recent files)… | `Mod+P` | Always |
 | Color theme… | `Mod+K` `Mod+T` | Always |
+| Saved views: rename view | `F2` | In the Saved views list |
+| Saved views: copy link | `Mod+C` | In the Saved views list |
+| Saved views: remove views | `Backspace` | In the Saved views list |
+|  | `Delete` | In the Saved views list |
+| Slides: move slide earlier | `Alt+Left` | In the Slides strip |
+| Slides: move slide later | `Alt+Right` | In the Slides strip |
+| Slides: remove slide | `Backspace` | In the Slides strip |
+|  | `Delete` | In the Slides strip |
+| Slides: present from this slide | `F5` | In the Slides strip |
+|  | `Mod+Enter` | In the Slides strip |
 
 ### Window
 
@@ -554,7 +569,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (166). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (167). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -646,6 +661,7 @@ Only the commands this preset changes are listed (166). Everything else is as in
 |  | `W` | Not routing |
 | Start wire at cursor | — | |
 | Interactive differential pair routing | `P` `I` | On boards |
+| Insert or Search… | `/` | Always |
 
 ### Routing (Waffle Classic)
 
@@ -686,7 +702,7 @@ Only the commands this preset changes are listed (166). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Search everything… | — | |
+| Quick Search… | — | |
 | Flip board view | `V` `B` | On boards |
 |  | `Ctrl+F` | On boards, canvas focused |
 | Zoom in | `+` | Always |
@@ -784,7 +800,7 @@ Only the commands this preset changes are listed (166). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (180). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (181). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -891,6 +907,7 @@ Only the commands this preset changes are listed (180). Everything else is as in
 | Place junction | `J` | On schematics, not placing |
 |  | `P` `J` | On schematics |
 | Interactive differential pair routing | `P` `I` | On boards |
+| Insert or Search… | `/` | Always |
 
 ### Routing (KiCad-like)
 
@@ -931,7 +948,7 @@ Only the commands this preset changes are listed (180). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Search everything… | — | |
+| Quick Search… | — | |
 | Flip board view | `V` `B` | On boards |
 |  | `Ctrl+F` | On boards, canvas focused |
 | Fit design | `Home` | Always |
@@ -1394,7 +1411,7 @@ Only the commands this preset changes are listed (253). Everything else is as in
 | Measure distance | `M` | Not placing |
 | View configuration… | `L` | On boards, not placing |
 | Cycle single-layer view | — | |
-| Show all commands (command palette) | `Mod+K` | Always |
+| Show all commands (Quick Search) | `Mod+K` | Always |
 |  | `Mod+Shift+P` | Always |
 |  | `F1` | Always |
 | Jump to object… | — | |

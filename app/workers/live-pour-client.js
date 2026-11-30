@@ -17,7 +17,7 @@ globalThis.AtriumLivePourClient = (() => {
     function ask(data, still, drive) {
       return new Promise((resolve, reject) => {
         const span = globalThis.AtriumDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
-        const request = {id:++sequence, resolve, reject, rows:[], receive:0, span};
+        const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
         active = request;
         if (data.type !== "drc") request.timer = setTimeout(() => close(Object.assign(Error("The live pour worker stopped responding."), {hung:true})), TIMEOUT_MS);
         drive(request.id).then(() => {
@@ -71,17 +71,38 @@ globalThis.AtriumLivePourClient = (() => {
         const request = active;
         if (worker !== opened || !request || data.id !== request.id) return;
         const t = performance.now();
-        if (data.type === "regions") request.rows.push(...data.rows);
-        else if (data.type === "regionField") {
+        // Bytes received for new copper (its data, links and arcs as cloned, and the run tables).
+        const weigh = value => typeof value === "string" ? value.length : ArrayBuffer.isView(value) ? value.byteLength :
+          Array.isArray(value) ? value.reduce((n, x) => n + (typeof x === "number" ? 8 : weigh(x)), 8) :
+          value && typeof value === "object" ? Object.values(value).reduce((n, x) => n + weigh(x), 8) : 8;
+        if (data.type === "regions") {
+          // Rows: a kept region's index, a region held as runs ({fields, runs: keys}), or a region.
+          request.rows.push(...data.rows);
+          // A run larger than a message comes in parts (more: true until the last): its arcs and bytes are joined.
+          for (const run of data.runs || []) {
+            const had = request.runs.get(run.id);
+            let next = run;
+            if (had?.more) {
+              next = {...had, more: !!run.more};
+              for (const field of ["bytes", "arcs"]) if (run[field]) {
+                const a = had[field], joined = new a.constructor(a.length + run[field].length);
+                joined.set(a); joined.set(run[field], a.length); next[field] = joined;
+              }
+            }
+            request.runs.set(run.id, next); request.bytes += weigh(run);
+          }
+          for (const row of data.rows) if (typeof row !== "number") request.bytes += weigh(row);
+        } else if (data.type === "regionField") {
           const row = request.rows.at(-1), field = row[data.field];
           if (field == null) row[data.field] = data.value;
           else if (Array.isArray(field)) field.push(...data.value);
           else row[data.field] += data.value;
+          request.bytes += weigh(data.value);
         } else if (data.error) {
           mirror = null; finish(request, Error(data.error));
         } else {
           request.span?.ready();
-          finish(request, null, {...data.result, rows:request.rows, request:request.id, receive:request.receive});
+          finish(request, null, {...data.result, rows:request.rows, runs:request.runs, request:request.id, receive:request.receive, bytes:request.bytes});
         }
         request.receive = Math.max(request.receive, performance.now() - t);
       };
@@ -90,7 +111,7 @@ globalThis.AtriumLivePourClient = (() => {
     function* batches(type, values, index, stats, ids) {
       let rows = [];
       for (const row of values) {
-        const huge = (row.points?.length || 0) > 4096 || (row.data?.length || 0) > 131072 ||
+        const huge = (row.points?.length || 0) > 4096 || (globalThis.AtriumPCBPours?.dataLength?.(row) ?? row.data?.length ?? 0) > 131072 ||
           (row.links?.length || 0) > 4096 || (row.arcs?.length || 0) > 4096;
         if (!huge) rows.push(row);
         if (rows.length && (huge || rows.length === ROWS)) {
@@ -128,16 +149,19 @@ globalThis.AtriumLivePourClient = (() => {
       }
       yield* batches("definitions", defs.values(), null, stats);
     }
-    function stableVersions(a, b, doc) {
+    function stableVersions(a, b, doc, check) {
       if (!a || !b || a.length !== b.length) return false;
       return a.every(([d, v], k) => {
         const [next, x] = b[k];
         return d === next && v && x && v.floor === x.floor && v.outer === x.outer &&
-          v.pours === x.pours && v.project === x.project && v.library === x.library &&
+          (v.pours === x.pours || check && d === doc) && v.project === x.project && v.library === x.library &&
           v.parameters === x.parameters && (d === doc || v.items === x.items);
       });
     }
-    const versionsFor = (project, journal) => project.documents.map(d => [d, journal?.documentVersions?.(d, project, true) ?? journal?.verifiedDocumentVersions?.(d, project)]);
+    function versionsFor(project, journal) {
+      const versions = journal?.projectDocumentVersions?.(project,true);
+      return project.documents.map((d,i) => [d,versions?.[i] ?? journal?.documentVersions?.(d,project,true) ?? journal?.verifiedDocumentVersions?.(d,project)]);
+    }
 
     async function send(doc, defs, project, journal, still, command) {
       if (!still()) throw moved();
@@ -146,10 +170,12 @@ globalThis.AtriumLivePourClient = (() => {
       clearTimeout(retire);
       const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
       const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = globalThis.AtriumPourMarker?.read(drawing);
-      const previous = mirror, scoped = command.type === "refill" && AtriumPolygonPour._internal.scopedWorkerSnapshot(doc,project);
-      const edits = !scoped && v && previous?.doc === doc && previous.project === project && previous.defs === defs &&
-        previous.pours === pours && previous.signatures === signatures && previous.unverified === unverified && previous.stamp === doc.sourcePourSignature &&
-        stableVersions(previous.versions, versions, doc) &&
+      const previous = mirror, check = command.type === "drc";
+      const scoped = !check && AtriumPolygonPour._internal.scopedWorkerSnapshot(doc,project);
+      const sameCopper = previous && previous.pours === pours && previous.signatures === signatures &&
+        previous.unverified === unverified && previous.stamp === doc.sourcePourSignature && previous.pourVersion === v?.pours;
+      const edits = !scoped && v && previous?.doc === doc && previous.project === project && (check || previous.defs === defs) &&
+        (check || sameCopper) && stableVersions(previous.versions, versions, doc, check) &&
         journal.orderedItemChanges?.(doc, previous.seq, id => previous.ids.has(id));
       const setup = performance.now() - start;
       const stats = {mode:edits ? "journal" : scoped ? "scoped-snapshot" : "snapshot", rows:0, messages:0, ms:setup, longest:setup, clone:0};
@@ -157,6 +183,15 @@ globalThis.AtriumLivePourClient = (() => {
       // Only small journal deltas go in one message. A larger delta can still use the mirror,
       // but each buffer must be posted in its own slice, just like a cold snapshot.
       function* changes() {
+        if (check && !sameCopper) {
+          const index = project.documents.indexOf(doc), {pours:regions,...fields} = drawing || {};
+          yield {type:"drawing",index,drawing:drawing ? fields : null,hasPours:!!regions,stamp:doc.sourcePourSignature};
+          // Refills replace changed regions. Send retained regions by their old position,
+          // preserving the identities used by the incremental copper checker.
+          const held = new Map();
+          if (previous.pours !== regions) previous.pours?.forEach((row,i) => held.set(row,i));
+          if (regions) yield* batches("copper",regions.map(row => held.get(row) ?? row),index,stats);
+        }
         const {change, append} = edits, added = new Set(append.map(row => row.id));
         for (const id of change.ids) {
           if (added.has(id)) continue;
@@ -192,7 +227,7 @@ globalThis.AtriumLivePourClient = (() => {
           for (const id of edits.change.ids) if (!edits.change.items.has(id)) ids.delete(id);
           for (const row of edits.append) ids.add(row.id);
         }
-        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,signatures,unverified,stamp:doc.sourcePourSignature};
+        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature};
       });
       return {...result, transport:{...stats, receive:result.receive}};
     }
@@ -200,7 +235,8 @@ globalThis.AtriumLivePourClient = (() => {
       if (!mirror || mirror.doc !== doc || !worker) return;
       worker.postMessage({type:"accept", id:request});
       const versions = versionsFor(project, journal);
-      Object.assign(mirror, {versions,seq:versions.find(([d]) => d === doc)?.[1]?.seq,defs,
+      const version = versions.find(([d]) => d === doc)?.[1];
+      Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
         pours:doc.pcbDrawing?.pours,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.AtriumPourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
     const refill = (doc, defs, project, journal, known, failed, still) =>

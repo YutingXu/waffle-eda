@@ -76,24 +76,8 @@ function cases(page) {
         await onBoard();
         await act("pcb-polygon");
         await page.locator("#inspector").getByRole("button",{name:"Pour the board outline…",exact:true}).click();
-        await dialog("Polygon Pour").getByRole("combobox",{name:"Connect to Net",exact:true}).selectOption("DATA0");
-        await dialog("Polygon Pour").getByRole("radio",{name:"Hatched (Tracks/Arcs)",exact:true}).check();
-      },
-    },
-    {
-      name:"Locked object confirmation from deleting a selected track",
-      async open() {
-        await onBoard();
-        await page.evaluate(() => {
-          const h = AtriumNavHost, track = h.doc().items.find(item => item.kind === "track");
-          h.edit(() => {track.locked = true;}, "Lock a timing trace");
-          h.select([track.id]);
-          h.act("delete");
-        });
-        const target = dialog("Locked objects");
-        const cancel = target.getByRole("button", {name:"Cancel",exact:true});
-        await cancel.waitFor();
-        assert.ok(await cancel.evaluate(button => button === document.activeElement));
+        await dialog("Polygon Pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
+        await dialog("Polygon Pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
       },
     },
     {

@@ -22,18 +22,12 @@ def sha(data):
 
 
 def corpus_files():
-    """Every corpus file (projects/ and stores/), by its path under tests/fixtures/compat."""
-    out = {p.name: sha(p.read_bytes()) for p in sorted((CORPUS / "projects").iterdir()) if p.suffix in (".waffle", ".atrium")}
-    out.update({"stores/" + p.name: sha(p.read_bytes()) for p in sorted((CORPUS / "stores").iterdir()) if p.is_file()})
-    return out
+    """Every corpus file (stores/), by its path under tests/fixtures/compat."""
+    return {"stores/" + p.name: sha(p.read_bytes()) for p in sorted((CORPUS / "stores").iterdir()) if p.is_file()}
 
 
 def corpus_digest():
-    parts = [sha(json.dumps(corpus_files(), sort_keys=True))]
-    for name in ("index.json", "snapshots.json", "files.json"):
-        path = CORPUS / name
-        parts.append(sha(path.read_bytes()) if path.exists() else "-")
-    return sha("|".join(parts))
+    return sha(json.dumps(corpus_files(), sort_keys=True))
 
 
 def folder_state():
@@ -128,8 +122,7 @@ def main(argv):
         # Retain the historical audit trail. Its version numbers describe retired preview builds.
         now["history"] = recorded.get("history", [])
         GUARD.write_text(json.dumps(now, indent=1, sort_keys=True) + "\n")
-    print("ok: %d immutable negative designs and native folder %s (%d physical fixtures)" %
-          (len([name for name in files if not name.startswith("stores/")]), folder["version"], len(folder["files"])))
+    print("ok: native folder %s (%d physical fixtures)" % (folder["version"], len(folder["files"])))
     return 0
 
 

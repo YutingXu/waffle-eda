@@ -26,7 +26,7 @@
     }
   }
   try {
-    scripts(["project/obsolete-project.js", "translator-table.js", "formats/translator-registry.js", "translator-worker-modules.js", "formats/translators.js"]);
+    scripts(["translator-table.js", "formats/translator-registry.js", "translator-worker-modules.js", "formats/translators.js"]);
   } catch (error) {
     self.postMessage({type: "unavailable", message: error.message});
     return;
@@ -103,8 +103,8 @@
         value = {sha256, size: bytes.byteLength};
         if (data.operation === "inspect-manifest") value.manifest = AtriumIO.read(data.name, bytes).manifest;
       } else if (data.operation === "source-copy") {
-        modules(["source-copy"]);
-        value = AtriumSourceCopy.prepare(data.doc, data.library, inputBytes(data.buffer));
+        modules(data.project ? ["source-copy", "polygon-pour"] : ["source-copy"]);
+        value = AtriumSourceCopy.prepare(data.doc, data.library, inputBytes(data.buffer), data.project ? {project: data.project} : {});
       } else if (data.operation == null) {
         modules(["altium-io"]);
         value = AtriumIO.read(data.name, inputBytes(data.buffer));

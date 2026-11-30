@@ -15,7 +15,8 @@ globalThis.AtriumWorkbench = (() => {
   // WebKit forwards a label's click with detail 0; after a press it is still a pointer action.
   let pointerAt=-Infinity;
   function motionInput(event){
-    if(!event.isTrusted&&event.type!=="keydown")return;
+    // Input that waited for a number field to commit is replayed (lazy.js) and still came from the person.
+    if(!event.isTrusted&&event.type!=="keydown"&&!globalThis.AtriumLazy?.isReplay?.(event))return;
     const state=document.documentElement.dataset;
     if(event.type==="pointerdown")pointerAt=event.timeStamp;
     if(event.type==="keydown" || event.detail===0&&event.type==="click"&&event.timeStamp-pointerAt>1000){
@@ -74,7 +75,7 @@ globalThis.AtriumWorkbench = (() => {
     if (!host) return;
     const entry = target.closest(".project-entry"), project = entry ? projectOwners.get(entry) : host.project();
     if (project && host.project() === project) globalThis.AtriumLazy.need("AtriumContextMenu").then(
-      menu => menu.explorer(host, target, x, y, {project, returnFocus:prior}), error => host.info(error.message));
+      menu => menu.explorer(host, target, x, y, {project, returnFocus:prior, pointer:!keyboard}), error => host.info(error.message));
   }
   // Read before the press focuses the row (Chrome focuses on mousedown; WebKit does not). A press while a
   // menu is open keeps the focus from before that menu.
@@ -102,7 +103,7 @@ globalThis.AtriumWorkbench = (() => {
     for (const type of ["beforeinput", "compositionstart"]) target.addEventListener(type, stop, {signal:request.signal});
     globalThis.AtriumLazy.need("AtriumContextMenu").then(menu => {
       if (!request.signal.aborted && target.isConnected && document.activeElement === focus)
-        menu.editing(target, field, keyboard ? box.left : e.clientX, keyboard ? box.bottom : e.clientY);
+        menu.editing(target, field, keyboard ? box.left : e.clientX, keyboard ? box.bottom : e.clientY, !keyboard);
     }, err => globalThis.AtriumNavHost?.info(err.message)).finally(() => {
       stop(); if (textMenuRequest === request) textMenuRequest = null;
     });
@@ -469,5 +470,5 @@ globalThis.AtriumWorkbench = (() => {
     if(readout.textContent!==label)readout.textContent=label;
   }
   // dismiss(): close the open menu (dock.js closes Window › Layouts after a saved layout is chosen).
-  return {sync,syncExplorer,wholePixels,reviewScope:(...args)=>globalThis.AtriumProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
+  return {sync,syncExplorer,wholePixels,fitMenu:fit,reviewScope:(...args)=>globalThis.AtriumProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
 })();

@@ -472,9 +472,8 @@ budget.
     (DDR), `ENC_A/ENC_B`, `UART_TX/UART_RX`, `V+/V-`, `+12V/-12V`, `SPEED_H/SPEED_L`, `XRST` vs `XIN`
   - each tool's auto-names
   - `~{CS}`, `R\S\T\`, overline, `/Power/3V3`, `3,3V`, full-width
-- **Real-world corpus.** Run over the net names in `scripts/compat-corpus.py`'s project set. The test
-  asserts no regressions against a checked-in snapshot of results; a diff must be reviewed and
-  re-snapshotted, like the compat guard.
+- **Real-world corpus.** Designed to run over net names in the project corpus against a checked-in
+  snapshot (note: the pre-release `scripts/compat-corpus.py` harness was retired with pre-release compat).
 - **Property tests.** For every `pairMember`: `partner(partner(n)) === n`, and polarity flips sign. For
   every rail: `voltage(read(n))` is stable under case changes and separator swaps (`3V3` = `3v3`;
   `VCC_3V3` = `VCC-3V3`).

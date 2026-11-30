@@ -24,7 +24,52 @@ globalThis.AtriumLinks = (() => {
   }
   const locationsOf = (targets, objectId) => [...targets.get(objectId)?.values() ?? []];
 
-  function recordTargets(record, projectId) {
+  const MENTION_RX = /(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
+  function mentionTargetIds(project, text) {
+    if (!project || typeof text !== "string" || !text.includes("@")) return [];
+    const ids = new Set();
+    if (G.AtriumMentions?.mentions && G.AtriumMentions?.resolveTarget) {
+      for (const m of G.AtriumMentions.mentions(text)) {
+        const t = G.AtriumMentions.resolveTarget(project, null, m);
+        const id = (t?.kind === "net" ? t?.signalId : null) ?? t?.itemId ?? t?.objectId ?? t?.signalId ?? t?.docId;
+        if (id) ids.add(id);
+      }
+      return [...ids];
+    }
+    for (const match of text.matchAll(MENTION_RX)) {
+      const token = match[2].replace(/[._-]+$/, "").toLowerCase();
+      if (!token) continue;
+      const dot = token.lastIndexOf(".");
+      const partKey = dot > 0 ? token.slice(0, dot) : token;
+      let hit = null;
+      for (const d of list(project.documents)) {
+        for (const it of list(d.items)) {
+          if (it.kind === "part" && typeof it.ref === "string" && it.ref.toLowerCase() === partKey) { hit = it.id; break; }
+        }
+        if (hit) break;
+      }
+      if (!hit && dot < 0) {
+        const sig = list(project.signals?.signals ?? project.signals).find(s => typeof s?.name === "string" && s.name.toLowerCase() === token);
+        if (sig?.id) hit = sig.id;
+      }
+      if (!hit && dot < 0) {
+        const d = list(project.documents).find(doc => typeof doc?.name === "string" && doc.name.toLowerCase() === token);
+        if (d?.id) hit = d.id;
+      }
+      if (!hit && dot < 0) {
+        const v = list(project.savedViews).find(x => typeof x?.name === "string" && x.name.toLowerCase() === token);
+        if (v?.id) hit = v.id;
+      }
+      if (!hit && dot < 0) {
+        const s = list(project.slides).find(x => typeof x?.name === "string" && x.name.toLowerCase() === token);
+        if (s?.id) hit = s.id;
+      }
+      if (hit) ids.add(hit);
+    }
+    return [...ids];
+  }
+
+  function recordTargets(record, projectId, project) {
     const found = new Map();
     function add(value, field) {
       if (!address(value)) return;
@@ -67,6 +112,7 @@ globalThis.AtriumLinks = (() => {
     if (record.widget?.type === "todo") for (const row of list(record.widget.state?.rows)) {
       local(row.link?.itemId, "item");
       local(row.threadId, "thread");
+      for (const targetId of mentionTargetIds(project, row.text)) local(targetId, "mention");
     }
     if (record.source?.kind === "savedView") local(record.source.savedViewId, "source");
     if (record.source?.kind === "frame") local(record.source.frameId, "source");
@@ -80,7 +126,8 @@ globalThis.AtriumLinks = (() => {
 
   // Each authored row owns its outgoing edges. Replacing one source rewrites only
   // that source and the affected incoming buckets. Neither query reruns the crawl.
-  function createIndex(projectId) {
+  function createIndex(projectId, project) {
+    let activeProject = project;
     const targets = new Map(), outgoing = new Map(), incoming = new Map(), owned = new Map(), pinned = new Map(), externals = new Map();
     const stats = {records:0, edges:0};
     function replaceEdges(key, edges) {
@@ -105,7 +152,7 @@ globalThis.AtriumLinks = (() => {
       const key = owner + "/" + objectId;
       if (!owned.has(owner)) owned.set(owner, new Set());
       owned.get(owner).add(objectId);
-      const references = refs ?? (record ? recordTargets(record, projectId) : []);
+      const references = refs ?? (record ? recordTargets(record, projectId, activeProject) : []);
       replaceEdges(key, references.map(([name, ref]) => ({key:key + "/" + name, source:sourceData(location), target:ref.target, field:ref.field})));
       stats.records++;
     }
@@ -171,6 +218,7 @@ globalThis.AtriumLinks = (() => {
           known.has(doc.id) && (owned.get(doc.id)?.size ?? 0) === list(doc.items).length);
       },
       backlinkPage, backlinks:target => backlinkPage(target).rows,
+      setProject(p) { activeProject = p; },
       stats:() => ({...stats})
     });
   }
@@ -223,7 +271,7 @@ globalThis.AtriumLinks = (() => {
     for (const [key] of projectCollections) addMetadata(index, project, key, matches);
   }
   function fromProject(project, previous) {
-    const index = createIndex(project.id);
+    const index = createIndex(project.id, project);
     addTargets(index, project);
     for (const record of entries(project.links)) index.relation(record);
     for (const value of entries(project.linkAnchors)) index.anchor(value);
@@ -249,6 +297,7 @@ globalThis.AtriumLinks = (() => {
     // The undo journal carries exact changed records in both directions, even if a
     // transient drag has since changed the live editor object's coordinates.
     if (!index || index.projectId !== project.id || records.some(row => row.t === "r")) return fromProject(project, index);
+    index.setProject?.(project);
     const changedMaps = new Set(), changedMetadata = new Set();
     const updateMap = (key, value, id) => {
       if (key === "links") index.relation(value, id);
@@ -430,6 +479,10 @@ globalThis.AtriumLinks = (() => {
         targets.map(target => ({target, field:"message"})));
     }
   }
-  return Object.freeze({parse, format, extract, address, validSource, validRecord, validAnchor, authoredRecord, createIndex,
+  // The name a link target's kind goes by in Properties and in messages.
+  const kindName = kind => ({part:"Component", schematic:"Sheet", pcb:"Board", savedQuery:"Saved query", savedView:"Saved view",
+    datasheet:"Datasheet", calculation:"Calculation", note:"Note", comment:"Comment", commit:"Git commit", rule:"Rule", net:"Net", pin:"Pin"}[kind] ??
+    (kind ? kind[0].toUpperCase() + kind.slice(1) : "Object"));
+  return Object.freeze({parse, format, extract, address, validSource, validRecord, validAnchor, authoredRecord, createIndex, kindName,
     fromProject, addDocument, addItem, addMetadata, update, resolve, resolveTargets, resolveFromOwner, gitReferences, anchorPlan});
 })();

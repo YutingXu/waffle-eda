@@ -3,7 +3,6 @@
 /* The selection filter and the multi-selection kind chips are library .ui-chip; these rules only place them. */
 .pcb-edit-chips{padding:var(--s-6) 0 var(--s-4)}
 .pcb-edit-check{display:flex;align-items:center;gap:6px;font-size:var(--fs-12);padding:4px 0}
-.pcb-edit-check:has(> input[type=number]){align-items:baseline}
 .pcb-edit-check input[type=number]{width:4.5em}
 .pcb-edit-similar-grid{display:grid;grid-template-columns:auto 1fr auto;gap:4px 8px;align-items:center;margin:6px 0 8px;font-size:var(--fs-12)}
 .pcb-edit-similar-grid strong{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:16em}
@@ -30,3 +29,19 @@
 /* Properties › Via Stack (pcb-selection-inspector.js): a check problem reads in the error ink. */
 .pcb-via-stack .side-note{margin-inline:0}
 .pcb-via-stack .side-note.ui-prop-error{color:var(--error)}
+/* Locked-object on-canvas padlock cue (pcb-edit.js): uses .ui-overlay-label surface tokens. */
+.pcb-lock-cue{left:var(--cue-x,50%);top:var(--cue-y,50%);inset-inline-end:auto;inset-block-end:auto;z-index:4;
+  display:inline-flex;align-items:center;gap:var(--s-4);padding-block:var(--s-2);padding-inline:var(--s-8);
+  box-shadow:var(--elev-1);translate:-50% calc(-100% - var(--s-8))}
+.pcb-lock-cue > svg.icon{inline-size:var(--s-12);block-size:var(--s-12);flex:none}
+.pcb-lock-cue[data-motion="shake"]{animation:pcb-lock-shake var(--motion-ambient) var(--ease-decelerate) 1}
+.pcb-lock-cue[data-motion="fade"]{animation:pcb-lock-fade var(--motion-fast) var(--ease-decelerate) 1}
+@keyframes pcb-lock-shake{
+  0%{opacity:0;transform:translateX(0)}
+  15%{opacity:1;transform:translateX(calc(-1 * var(--s-4) * var(--motion-move,1)))}
+  38%{transform:translateX(calc(var(--s-4) * var(--motion-move,1)))}
+  62%{transform:translateX(calc(-1 * var(--s-2) * var(--motion-move,1)))}
+  82%{transform:translateX(calc(var(--s-2) * var(--motion-move,1)))}
+  100%{opacity:1;transform:translateX(0)}
+}
+@keyframes pcb-lock-fade{from{opacity:0}to{opacity:1}}

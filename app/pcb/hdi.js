@@ -202,7 +202,7 @@ globalThis.AtriumHDI = (() => {
       for (const p of stored) if (!pairs.some(q => q.from === p.from && q.to === p.to)) {const s = H().spanStatus(b, p.from, p.to, defs, c); pairs.push({...p, kind:s.kind, method:s.method, ok:s.ok, extra:true});}
       right.replaceChildren(el("h3", "Layers and drill pairs", "hdi-h3"), diagram(b, defs, c, pairs),
         (() => {const l = el("p", null, "hdi-hint hdi-legend"); l.append(el("span", null, "hdi-swatch is-mech"), "Mechanical drill ", el("span", null, "hdi-swatch is-laser"), "Laser microvia"); return l;})());
-      const table = el("table", null, "vs-table hdi-table"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
+      const table = el("table", null, "ui-table vs-table hdi-table"), thead = el("thead"), hr = el("tr"), tbody = el("tbody");
       for (const h of ["Drill pair", "Type", "Drilled", "Layer stack"]) hr.append(el("th", h, null, {scope:"col"}));
       thead.append(hr); table.append(thead, tbody);
       for (const p of pairs) {

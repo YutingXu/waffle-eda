@@ -120,7 +120,7 @@ globalThis.AtriumRevisionsUI = (() => {
       // The working revision.
       const card = el("section", null, "revisions-working" + (w ? " is-" + w.status : ""), {"aria-label": "Working revision"});
       if (!w) {
-        const empty = el("div", null, "revisions-empty");
+        const empty = el("div", null, "ui-empty revisions-empty");
         empty.append(el("strong", "No revisions yet"),
           el("p", "A revision is a named, frozen copy of the board (A, B, C…). Start Rev A, edit as usual, then Release: Waffle runs the DRC and ERC, " +
             "writes the outputs to " + R.outputsFolder(p, "A") + "/ and freezes the design. Released revisions are read-only; New Revision From… starts the next one."));
@@ -158,7 +158,7 @@ globalThis.AtriumRevisionsUI = (() => {
       sec.append(el("h3", "Frozen revisions"));
       if (!revs.length) sec.append(el("p", "Nothing frozen yet. Release Rev " + w.letter + " to freeze it; it then appears here, read-only, with its checks and outputs.", "revisions-hint"));
       else {
-        const t = el("table", null, "revisions-table", {role: "grid", "aria-label": "Frozen revisions"}), th = el("thead"), tb = el("tbody"), hr = el("tr");
+        const t = el("table", null, "ui-table revisions-table", {role: "grid", "aria-label": "Frozen revisions"}), th = el("thead"), tb = el("tbody"), hr = el("tr");
         for (const h of ["Rev", "Status", "Date", "Notes", "Checks", "Stored", ""]) hr.append(el("th", h, null, {scope: "col"}));
         th.append(hr);
         revs.slice().reverse().forEach((r, i) => {

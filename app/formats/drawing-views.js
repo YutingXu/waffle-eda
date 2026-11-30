@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // AtriumDrawingViews: geometry and painting for drawing documents (drawing.js). DOM-free:
 // the same code paints a sheet on the editor canvas (sheet millimetres in world space) and
 // into AtriumPDF's recording context for vector PDF, so the screen and the PDF agree.
@@ -316,7 +317,7 @@ globalThis.AtriumDrawingViews = (() => {
     return {...out, cols, w, h, size, rowH, pad};
   }
   // Tables are rebuilt only when the drawing or the board changes (ctx.memo, kept by the editor).
-  const tab = (view, ctx) => ctx.memo ? ctx.memo("t|" + view.id + "|" + view.type + "|" + view.scale + "|" + (view.board || "") + "|" + JSON.stringify(view.options || {}), () => tableOf(view, ctx)) : tableOf(view, ctx);
+  const tab = (view, ctx) => ctx.memo ? ctx.memo(view, "t|" + view.type + "|" + view.scale + "|" + (view.board || "") + "|" + JSON.stringify(view.options || {}), () => tableOf(view, ctx)) : tableOf(view, ctx);
   function notesOf(view, ctx) {
     const k = view.scale > 0 ? view.scale : 1, size = TEXT * k, width = (view.options?.width > 20 ? view.options.width : 130) * k;
     const lines = [];
@@ -324,6 +325,7 @@ globalThis.AtriumDrawingViews = (() => {
     const rowH = size * 1.6;
     return {title: "NOTES", lines, size, rowH, w: width, h: rowH * (lines.length + 1.4) + (lines.length ? 0 : rowH)};
   }
+  const notes = (view, ctx) => ctx.memo ? ctx.memo(view, "n|" + view.scale + "|" + view.options?.width, () => notesOf(view, ctx)) : notesOf(view, ctx);
   // The box a view takes on the sheet.
   function box(view, ctx) {
     const k = view.scale > 0 ? view.scale : 1;
@@ -345,7 +347,7 @@ globalThis.AtriumDrawingViews = (() => {
       const w = I ? I.box[2] - I.box[0] : 60, h = I ? I.box[3] - I.box[1] : 40, cap = view.options?.caption === false ? 0 : 7;
       return [view.x, view.y, view.x + w * k, view.y + h * k + cap];
     }
-    if (view.type === "notes") { const n = notesOf(view, ctx); return [view.x, view.y, view.x + n.w, view.y + n.h]; }
+    if (view.type === "notes") { const n = notes(view, ctx); return [view.x, view.y, view.x + n.w, view.y + n.h]; }
     const t = tab(view, ctx);
     return [view.x, view.y, view.x + t.w, view.y + t.h];
   }
@@ -584,14 +586,7 @@ globalThis.AtriumDrawingViews = (() => {
     c.save(); c.strokeStyle = env.ink; c.lineWidth = lw(env, LW.medium); c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.stroke(); c.restore();
     caption(c, env, view, b, view.title || "DETAIL " + (view.label || "?") + "  " + ratio(s));
   }
-  function inside(poly2, p) {
-    let hit = false;
-    for (let i = 0, j = poly2.length - 1; i < poly2.length; j = i++) {
-      const a = poly2[i], b = poly2[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) hit = !hit;
-    }
-    return hit;
-  }
+  const inside = (poly2, p) => globalThis.AtriumGeometry.inRing(p, poly2);
   const COPPER = new Set(["Signal", "Plane"]), HATCHED = new Set(["Dielectric", "Coverlay", "Adhesive", "Core", "Prepreg"]);
   // The profile along a section's cutting line: solid board intervals (outline minus cutouts and
   // drilled holes), plated barrels, the components the line crosses with their heights, and the
@@ -644,8 +639,8 @@ globalThis.AtriumDrawingViews = (() => {
     return {a, b, u, L, s, zs, k, solid, cuts, parts, layers, scaleZ: sum > 0 ? T / sum : 1, T, Ht, Hb, top: Ht * k, w: L * s, h: (Ht + T + Hb) * k};
   }
   function sectionOf(view, ctx) {
-    const key = "s|" + view.id + "|" + JSON.stringify([view.a, view.b, view.scale, view.options || {}, view.parent || ""]);
-    return ctx.memo ? ctx.memo(key, () => sectionBuild(view, ctx)) : sectionBuild(view, ctx);
+    const key = "s|" + JSON.stringify([view.a, view.b, view.scale, view.options || {}, view.board || "", view.parent || ""]);
+    return ctx.memo ? ctx.memo(view, key, () => sectionBuild(view, ctx)) : sectionBuild(view, ctx);
   }
   function hatch(c, env, x0, y0, x1, y1, step) {
     if (x1 - x0 <= 0 || y1 - y0 <= 0) return;
@@ -770,7 +765,7 @@ globalThis.AtriumDrawingViews = (() => {
     if (t.note) text(c, env, t.note, x0 + t.pad, y0 + t.h - t.rowH * .35, t.size * .8, {ink: env.muted || env.ink});
   }
   function paintNotes(c, view, ctx, env) {
-    const n = notesOf(view, ctx);
+    const n = notes(view, ctx);
     c.fillStyle = env.ink;
     text(c, env, n.title, view.x, view.y + n.rowH * .8, n.size * 1.1, {bold: true});
     n.lines.forEach((l, i) => {

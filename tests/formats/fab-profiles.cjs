@@ -117,6 +117,10 @@ assert.equal(F.removeUser(saved.id),true);
   const c=F.compare(pb,"jlcpcb-2l",{defs:new Map([["tht",def]])});
   assert.ok(c.capability.some(x=>/1 plated component hole has an annular ring below 0.18 mm \(smallest 0.15 mm\)/.test(x.text)),JSON.stringify(c.capability));
   assert.ok(!F.compare(pb,"pcbway-standard",{defs:new Map([["tht",def]])}).capability.some(x=>/plated component/.test(x.text)),"profiles without pthRing skip the check");
+  const slotDef={id:"slot",name:"Slot",footprint:{pads:[{number:"1",x:0,y:0,w:2.0,h:1.6,drill:.8,slotLength:1.8,shape:"oval"}]}};
+  const sb=board([{kind:"part",id:"J2",ref:"J2",def:"slot",x:20,y:20}]);
+  const sc=F.compare(sb,"jlcpcb-2l",{defs:new Map([["slot",slotDef]])});
+  assert.ok(sc.capability.some(x=>/1 plated component hole has an annular ring below 0.18 mm \(smallest 0\.1 mm\)/.test(x.text)),JSON.stringify(sc.capability));
 }
 
 // ---- speed ------------------------------------------------------------------------

@@ -4,8 +4,6 @@ const assert=require("node:assert/strict"), path=require("node:path"), fs=requir
   const browser=await chromium.launch(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:"chrome"});
   const page=await browser.newPage({viewport:{width:1320,height:900},reducedMotion:"reduce",hasTouch:true});
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
-  // Rich engineering notes are part of the Notebook Experimental feature (labs.notebook); opt in.
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   const shot=async n=>{if(process.env.NOTEBOOK_SHOTS){await fs.mkdir(process.env.NOTEBOOK_SHOTS,{recursive:true});await page.screenshot({path:path.join(process.env.NOTEBOOK_SHOTS,n+".png")});}};
   try {
     await page.clock.install();

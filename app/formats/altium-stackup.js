@@ -1,0 +1,423 @@
+"use strict";
+// Standalone Altium V8 .stackup parser.
+// Reads pipe-delimited Layer Stack Manager files (|KEY=VALUE|), maps Altium V8
+// layers, dielectrics, drill pairs (VIASPAN_V8), impedance profiles
+// (IMPEDANCEPROFILE_V8 + TRACEIMPEDANCE_V8), and rigid-flex substacks into
+// AtriumStackup records, preserving Altium profile GUIDs and building
+// `ruleLayers` for Altium per-layer rules (MIDLAYER1_MAXWIDTH, etc.).
+globalThis.AtriumAltiumStackup = (() => {
+  const OZ = 0.035;
+  const TO_MM = {mm: 1, mil: 0.0254, in: 25.4, inch: 25.4, um: 0.001, "\u00b5m": 0.001, "\u03bcm": 0.001, oz: OZ};
+  const round = (v, digits = 6) => Number(v.toFixed(digits)) + 0;
+  const isCopperType = t => t === "Signal" || t === "Plane";
+  const keyAt = (i, n) => i === 0 ? "Top" : i === n - 1 ? "Bottom" : "Inner " + i;
+
+  // Known Altium V8 LAYER_V8_<n>TYPEID GUIDs (uppercase).
+  const TYPE_GUIDS = {
+    "{C7EF040E-8D00-490B-B00C-A7E7823FF174}": {type: "Overlay"},
+    "{7B384237-13D8-4318-8BCB-ACCD8D9A51E7}": {type: "Solder Mask"},
+    "{F4ECCD87-2CFB-4F37-BE50-4F3A272B4D01}": {type: "Signal"},
+    "{F59FAB94-C5ED-467D-94CD-F60A323C5D5B}": {type: "Plane"},
+    "{136C62EF-1FA6-4897-AE71-7E797B632B92}": {type: "Dielectric", dielectric: "Core"},
+    "{1A79611A-039D-4D40-A204-53C26C50F8B5}": {type: "Dielectric", dielectric: "Prepreg"}
+  };
+
+  const DEFAULT_THICKNESS = {
+    Signal: OZ, Plane: OZ, Dielectric: 0.2, "Solder Mask": 0.01016,
+    Overlay: 0, "Surface Finish": 0.0001, Coverlay: 0.0125, Adhesive: 0.025, Stiffener: 0.2
+  };
+  const DK_TYPES = new Set(["Dielectric", "Solder Mask", "Coverlay", "Adhesive", "Stiffener"]);
+  const DF_TYPES = new Set(["Dielectric", "Coverlay", "Adhesive"]);
+
+  function decodeInput(input) {
+    if (typeof input === "string") return input.replace(/^\uFEFF/, "");
+    let bytes = null;
+    if (input instanceof Uint8Array) bytes = input;
+    else if (input instanceof ArrayBuffer) bytes = new Uint8Array(input);
+    else if (ArrayBuffer.isView(input)) bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    if (!bytes) throw Error("Invalid Altium stackup input.");
+    let text;
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) text = new TextDecoder("utf-16le").decode(bytes);
+    else if (bytes[0] === 0xfe && bytes[1] === 0xff) text = new TextDecoder("utf-16be").decode(bytes);
+    else {
+      try { text = new TextDecoder("utf-8", {fatal: true}).decode(bytes); }
+      catch { text = new TextDecoder("windows-1252").decode(bytes); }
+    }
+    return text.replace(/^\uFEFF/, "");
+  }
+
+  function parseFields(text) {
+    const raw = Object.create(null);
+    for (const part of text.split(/[|\r\n]+/)) {
+      const s = part.trim();
+      if (!s) continue;
+      const eq = s.indexOf("=");
+      if (eq <= 0) continue;
+      const key = s.slice(0, eq).trim().toUpperCase();
+      if (key === "__PROTO__" || key === "CONSTRUCTOR" || key === "PROTOTYPE") continue;
+      raw[key] = s.slice(eq + 1).trim();
+    }
+    const fields = Object.create(null);
+    for (const k of Object.keys(raw)) {
+      if (k.startsWith("%UTF8%")) fields[k.slice(6)] = raw[k];
+      else if (!(("%UTF8%" + k) in raw)) fields[k] = raw[k];
+    }
+    return fields;
+  }
+
+  function parseLengthMm(text) {
+    if (text == null || text === "") return null;
+    const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mil|inch|in|um|\u00b5m|\u03bcm|oz)?\s*$/i.exec(String(text));
+    if (!m) return null;
+    const val = Number(m[1]);
+    if (!Number.isFinite(val) || val < 0) return null;
+    const factor = m[2] ? TO_MM[m[2].toLowerCase()] : 1;
+    if (!factor) return null;
+    return round(val * factor, 6);
+  }
+
+  function parseNumber(text, suffixRe) {
+    if (text == null || text === "") return null;
+    const cleaned = suffixRe ? String(text).replace(suffixRe, "").trim() : String(text).trim();
+    const n = Number(cleaned);
+    return cleaned !== "" && Number.isFinite(n) ? n : null;
+  }
+
+  function parseBool(v) {
+    return /^(?:true|t|1)$/i.test(String(v || "").trim());
+  }
+
+  function copperIndex(key) {
+    if (key === "Top") return 0;
+    if (key === "Bottom") return 127;
+    const m = /^Inner ([1-9]\d?|1[01]\d|12[0-6])$/.exec(key || "");
+    return m ? Number(m[1]) : -1;
+  }
+
+  // Maps Altium LAYERID to logical Waffle copper key ("Top", "Bottom", "Inner k") or null for planes/non-copper.
+  function logicalCopperKey(layerId) {
+    if (!Number.isInteger(layerId)) return null;
+    if (layerId === 0x01000001 || layerId === 1) return "Top";
+    if (layerId === 0x0100ffff || layerId === 32) return "Bottom";
+    if (layerId >= 0x01000002 && layerId <= 0x0100001f) return "Inner " + (layerId - 0x01000001);
+    if (layerId >= 2 && layerId <= 31) return "Inner " + (layerId - 1);
+    return null;
+  }
+
+  function isNonStackupLayer(raw) {
+    const typeId = (raw.TYPEID || "").toUpperCase();
+    if (typeId && Object.hasOwn(TYPE_GUIDS, typeId)) return false;
+    // Preserve records that carry physical stackup thickness or dielectric classification.
+    if (raw.COPTHICK != null || raw.DIELHEIGHT != null || raw.DIELTYPE != null) return false;
+    const lid = Number(raw.LAYERID);
+    if (Number.isInteger(lid)) {
+      // Mechanical layers (0x0102xxxx), Paste/Drill/KeepOut/MultiLayer/System (0x0103xxxx), and legacy IDs.
+      if (lid >= 0x01020000 && lid <= 0x0102ffff) return true;
+      if (lid === 0x01030008 || lid === 0x01030009 || (lid >= 0x0103000c && lid <= 0x0103ffff)) return true;
+      if (lid === 35 || lid === 36 || (lid >= 55 && lid <= 82)) return true;
+    }
+    const name = (raw.NAME || "").trim();
+    return /^(?:top|bottom)\s*paste$/i.test(name) ||
+      /^mechanical\s*\d*$/i.test(name) ||
+      /^keep[\s-]*out(?:\s*layer)?$/i.test(name) ||
+      /^drill\s*(?:guide|drawing)$/i.test(name) ||
+      /^multi[\s-]*layer$/i.test(name);
+  }
+
+  function mapLayerType(layer, warnings) {
+    const typeId = (layer.TYPEID || "").toUpperCase();
+    if (typeId && Object.hasOwn(TYPE_GUIDS, typeId)) return {...TYPE_GUIDS[typeId]};
+
+    const name = layer.NAME || "";
+    const dielType = layer.DIELTYPE;
+    const mat = layer.$LSM$MATERIAL || layer.DIELMATERIAL || "";
+    const lid = Number(layer.LAYERID);
+
+    if (/coverlay/i.test(name) || dielType === "4") return {type: "Coverlay"};
+    if (/adhesive/i.test(name) || dielType === "5") return {type: "Adhesive"};
+    if (/stiffener/i.test(name) || dielType === "6") return {type: "Stiffener"};
+    if (/surface\s*finish|\b(?:enig|immersion\s*(?:gold|silver|tin)|hasl|osp)\b/i.test(name)) return {type: "Surface Finish"};
+    if (/solder\s*(?:mask|resist)|\b(?:top|bottom)\s*solder\b/i.test(name) || dielType === "3" || lid === 0x0103000a || lid === 0x0103000b) return {type: "Solder Mask"};
+    if (/overlay|silkscreen|\bsilk\b/i.test(name) || lid === 0x01030006 || lid === 0x01030007) return {type: "Overlay"};
+    if ((lid >= 0x01010001 && lid <= 0x0101ffff) || (lid >= 39 && lid <= 54)) return {type: "Plane"};
+    if ((lid >= 0x01000001 && lid <= 0x0100ffff) || (lid >= 1 && lid <= 32)) return {type: "Signal"};
+    if (dielType === "2" || (layer.COPTHICK == null && /pre-?preg/i.test(mat + " " + name))) return {type: "Dielectric", dielectric: "Prepreg"};
+    if (dielType === "1" || (lid >= 0x01040000 && lid <= 0x0104ffff) || (parseLengthMm(layer.DIELHEIGHT) ?? 0) > 0 || layer.DIELCONST != null) {
+      return {type: "Dielectric", dielectric: "Core"};
+    }
+    if (/\bplane\b/i.test(name)) return {type: "Plane"};
+    if (layer.COPTHICK != null || layer.COMPONENTPLACEMENT != null) return {type: "Signal"};
+
+    warnings.push("Unrecognised Altium layer type for \"" + (name || "Layer") + "\"; treated as Core dielectric.");
+    return {type: "Dielectric", dielectric: "Core"};
+  }
+
+  function buildLayerRecord(raw, warnings, nameOverride) {
+    const mapped = mapLayerType(raw, warnings);
+    const type = mapped.type;
+    const name = String(nameOverride || raw.NAME || type).trim().slice(0, 80) || type;
+    const matRaw = raw.$LSM$MATERIAL ?? raw.DIELMATERIAL ?? "";
+    const material = (matRaw ? String(matRaw).trim() : isCopperType(type) ? "Copper" : type === "Solder Mask" ? "Solder Resist" : "").slice(0, 80);
+
+    let thickness = parseLengthMm(raw.$LSM$THICKNESS) ?? parseLengthMm(raw.COPTHICK) ?? parseLengthMm(raw.DIELHEIGHT);
+    if (thickness == null && isCopperType(type) && raw.$LSM$WEIGHT) thickness = parseLengthMm(raw.$LSM$WEIGHT);
+    if (thickness == null || (thickness <= 0 && (isCopperType(type) || type === "Dielectric" || type === "Coverlay" || type === "Adhesive" || type === "Stiffener"))) {
+      const def = DEFAULT_THICKNESS[type] ?? 0.1;
+      if (thickness != null || type !== "Overlay") {
+        if (type !== "Overlay" && type !== "Surface Finish") warnings.push(name + ": missing thickness; using " + def + " mm.");
+      }
+      thickness = def;
+    }
+
+    const out = {type, name, material, thickness: round(thickness, 6)};
+    if (type === "Dielectric") out.dielectric = mapped.dielectric || "Core";
+
+    if (DK_TYPES.has(type)) {
+      const dk = parseNumber(raw.$LSM$DIELECTRICCONSTANT ?? raw.DIELCONST);
+      if (dk != null && dk >= 1 && dk <= 20) out.dk = dk;
+    }
+    if (DF_TYPES.has(type)) {
+      const df = parseNumber(raw.$LSM$LOSSTANGENT);
+      if (df != null && df >= 0 && df <= 1) out.df = df;
+    }
+    return out;
+  }
+
+  function collectIndexed(fields, prefixRe) {
+    const map = new Map();
+    for (const [k, v] of Object.entries(fields)) {
+      const m = prefixRe.exec(k);
+      if (!m) continue;
+      const idx = Number(m[1]), prop = m[2];
+      let rec = map.get(idx);
+      if (!rec) map.set(idx, rec = Object.create(null));
+      rec[prop] = v;
+    }
+    return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+  }
+
+  function parse(input) {
+    const text = decodeInput(input);
+    const fields = parseFields(text);
+    const hasV8 = fields.STACKUPVERSION != null || Object.keys(fields).some(k => k.startsWith("LAYER_V8_") || k.startsWith("LAYERMASTERSTACK_V8"));
+    if (!hasV8) throw Error("No Altium V8 stackup records found in the file.");
+
+    const warnings = [];
+    const rawLayers = collectIndexed(fields, /^LAYER_V8_(\d+)(.+)$/).filter(l => !isNonStackupLayer(l));
+    if (!rawLayers.length) throw Error("No layers found in the Altium stackup file.");
+
+    const rawSubstacks = collectIndexed(fields, /^LAYERSUBSTACK_V8_(\d+)(.+)$/)
+      .map((s, i) => ({
+        index: i,
+        id: (s.ID || ("substack-" + i)).trim(),
+        idUpper: (s.ID || ("substack-" + i)).trim().toUpperCase(),
+        name: (s.NAME || (i === 0 ? "Main" : "Substack " + (i + 1))).trim().slice(0, 80),
+        isFlex: parseBool(s.ISFLEX)
+      }));
+
+    // Determine main substack: first non-flex substack if index 0 is flex and another is rigid, else index 0.
+    const mainSub = rawSubstacks.length > 1 && rawSubstacks[0].isFlex
+      ? (rawSubstacks.find(s => !s.isFlex) || rawSubstacks[0])
+      : (rawSubstacks[0] || null);
+    const extraSubs = rawSubstacks.filter(s => s !== mainSub);
+
+    const hasSubMembership = (rawLayer, subIdUpper) =>
+      Object.keys(rawLayer).some(k => k.startsWith("_" + subIdUpper));
+
+    // Build main stack layers: include layers belonging to mainSub (or all when single substack / no membership keys),
+    // plus any copper layer (AtriumStackup requires every substack copper layer to exist in the main stack).
+    const anyMainMembership = mainSub && rawLayers.some(l => hasSubMembership(l, mainSub.idUpper));
+    const mainRawLayers = [];
+    for (const raw of rawLayers) {
+      const mapped = mapLayerType(raw, []);
+      const inMain = !extraSubs.length || !anyMainMembership || hasSubMembership(raw, mainSub.idUpper) || isCopperType(mapped.type);
+      if (inMain) mainRawLayers.push(raw);
+    }
+
+    const mainLayers = mainRawLayers.map(raw => {
+      const subName = mainSub && raw["_" + mainSub.idUpper + "NAME"];
+      return buildLayerRecord(raw, warnings, subName || raw.NAME);
+    });
+
+    const copperLayers = mainLayers.filter(l => isCopperType(l.type));
+    const copperCount = copperLayers.length;
+    if (copperCount < 2) throw Error("Altium stackup needs at least two copper layers (found " + copperCount + ").");
+
+    // Assign Waffle copper keys and build GUID -> physical key & ruleLayers maps.
+    const layerGuidToKey = new Map();
+    const ruleLayers = {};
+    const mappedLogical = {};
+    let cuIdx = 0;
+    for (let i = 0; i < mainLayers.length; i++) {
+      const layer = mainLayers[i];
+      if (!isCopperType(layer.type)) continue;
+      const raw = mainRawLayers[i];
+      const physKey = keyAt(cuIdx++, copperCount);
+      layer.key = physKey;
+      const guid = (raw.ID || "").trim().toUpperCase();
+      if (guid) layerGuidToKey.set(guid, physKey);
+
+      const lid = Number(raw.LAYERID);
+      const logicalKey = logicalCopperKey(lid);
+      if (layer.type === "Plane" || (logicalKey && logicalKey !== physKey)) {
+        ruleLayers[physKey] = null;
+      }
+      if (logicalKey && logicalKey !== physKey) {
+        mappedLogical[logicalKey] = physKey;
+      }
+    }
+    Object.assign(ruleLayers, mappedLogical);
+
+    // Secondary substacks (rigid-flex).
+    const substacks = [];
+    const subIdToWaffleId = new Map();
+    if (mainSub) subIdToWaffleId.set(mainSub.idUpper, "main");
+    for (const sub of extraSubs) {
+      const subMembers = rawLayers.filter(r => hasSubMembership(r, sub.idUpper));
+      if (!subMembers.length) continue;
+      const subLayers = [];
+      let subCu = 0;
+      for (const raw of subMembers) {
+        const subName = raw["_" + sub.idUpper + "NAME"];
+        const rec = buildLayerRecord(raw, warnings, subName || raw.NAME);
+        if (isCopperType(rec.type)) {
+          const guid = (raw.ID || "").trim().toUpperCase();
+          const key = layerGuidToKey.get(guid);
+          if (!key) continue;
+          const master = copperLayers.find(m => m.key === key);
+          subLayers.push({type: master.type, name: master.name, material: master.material, thickness: master.thickness, key});
+          subCu++;
+        } else {
+          subLayers.push(rec);
+        }
+      }
+      if (!subCu) {
+        warnings.push("Substack \"" + sub.name + "\" has no copper layers and was skipped.");
+        continue;
+      }
+      const subIssues = globalThis.AtriumStackup?.problems?.(subLayers, 1);
+      if (subIssues?.length) {
+        warnings.push("Substack \"" + sub.name + "\" was skipped: " + subIssues[0]);
+        continue;
+      }
+      const waffleId = sub.id.slice(0, 64) || ("substack-" + (substacks.length + 1));
+      subIdToWaffleId.set(sub.idUpper, waffleId);
+      substacks.push({id: waffleId, name: sub.name, flex: sub.isFlex, layers: subLayers});
+    }
+
+    // Parse VIASPAN_V8_<substackId>_<i>* into drillPairs (omitting redundant Top-Bottom through pair).
+    const viaMap = new Map();
+    for (const [k, v] of Object.entries(fields)) {
+      const m = /^VIASPAN_V8_(\{[^}]+\}|[^_]+)_(\d+)(.+)$/.exec(k);
+      if (!m) continue;
+      const spanKey = m[1] + "_" + m[2];
+      let rec = viaMap.get(spanKey);
+      if (!rec) viaMap.set(spanKey, rec = Object.create(null));
+      rec[m[3]] = v;
+    }
+    const drillPairs = [];
+    const seenPairs = new Set();
+    for (const span of viaMap.values()) {
+      const fromKey = layerGuidToKey.get((span.FIRSTLAYERID || "").trim().toUpperCase());
+      const toKey = layerGuidToKey.get((span.LASTLAYERID || "").trim().toUpperCase());
+      if (!fromKey || !toKey || fromKey === toKey) continue;
+      const [from, to] = copperIndex(fromKey) < copperIndex(toKey) ? [fromKey, toKey] : [toKey, fromKey];
+      if (from === "Top" && to === "Bottom") continue;
+      const id = from + "|" + to;
+      if (!seenPairs.has(id)) {
+        seenPairs.add(id);
+        drillPairs.push({from, to});
+      }
+    }
+
+    // Parse IMPEDANCEPROFILE_V8_<i>* and TRACEIMPEDANCE_V8_<j>*.
+    const rawProfiles = collectIndexed(fields, /^IMPEDANCEPROFILE_V8_(\d+)(.+)$/);
+    const rawTraces = collectIndexed(fields, /^TRACEIMPEDANCE_V8_(\d+)(.+)$/);
+    const profileByGuid = new Map();
+    const impedanceProfiles = [];
+    rawProfiles.forEach((rp, i) => {
+      const rawId = (rp.ID || ("profile-" + (i + 1))).trim();
+      const id = rawId.slice(0, 64);
+      const name = (rp.NAME || ("Profile " + (i + 1))).trim().slice(0, 80);
+      const isDiff = String(rp.TYPE || "0").trim() === "1";
+      const target = parseNumber(rp.IMPEDANCE, /ohm|\u03a9/gi);
+      const tolerance = parseNumber(rp.TOLERANCE, /%/g);
+      const profile = {
+        id,
+        name,
+        type: isDiff ? "diff" : "single",
+        target: target != null && target >= 1 && target <= 1000 ? target : (isDiff ? 100 : 50),
+        tolerance: tolerance != null && tolerance >= 0 && tolerance <= 100 ? tolerance : 10,
+        layers: {}
+      };
+      profileByGuid.set(rawId.toUpperCase(), profile);
+      impedanceProfiles.push(profile);
+    });
+
+    for (const tr of rawTraces) {
+      const profGuid = (tr.PROFILEID || "").trim().toUpperCase();
+      const profile = profileByGuid.get(profGuid);
+      if (!profile) continue;
+      const layerKey = layerGuidToKey.get((tr.LAYERID || "").trim().toUpperCase());
+      if (!layerKey) {
+        warnings.push("Trace impedance entry for \"" + profile.name + "\" references an unknown layer.");
+        continue;
+      }
+      const tlName = String(tr.TLTYPENAME || "");
+      const isCpw = /coplanar|cpw/i.test(tlName);
+      if (isCpw && !profile.type.startsWith("cpw")) {
+        profile.type = profile.type === "diff" ? "cpw-diff" : "cpw";
+      }
+      if (!profile.stack && tr.SUBSTACKID) {
+        const mappedSub = subIdToWaffleId.get(tr.SUBSTACKID.trim().toUpperCase());
+        if (mappedSub && mappedSub !== "main") profile.stack = mappedSub;
+      }
+      const topRef = tr.TOPREFID ? (layerGuidToKey.get(tr.TOPREFID.trim().toUpperCase()) || null) : null;
+      const botRef = tr.BOTREFID ? (layerGuidToKey.get(tr.BOTREFID.trim().toUpperCase()) || null) : null;
+      const hasRef = !!(tr.TOPREFID || tr.BOTREFID);
+      const width = parseLengthMm(tr.WIDTH);
+      const gap = parseLengthMm(tr.GAP);
+      const clearanceToPlane = parseLengthMm(tr.CLEARANCETOPLANE);
+      const isDiff = parseBool(tr.DIFFERENTIAL) || profile.type === "diff" || profile.type === "cpw-diff";
+
+      const entry = {enabled: true, etch: 0};
+      if (hasRef) entry.reference = [topRef, botRef];
+      if (width != null && width > 0) entry.width = width;
+      if (isDiff && gap != null && gap > 0) entry.gap = gap;
+      if (isCpw && clearanceToPlane != null && clearanceToPlane > 0) entry.ground = clearanceToPlane;
+      profile.layers[layerKey] = entry;
+    }
+
+    const rawStackup = {
+      version: 1,
+      source: "Altium",
+      layers: mainLayers,
+      drillPairs
+    };
+    if (mainSub && (mainSub.name || mainSub.isFlex)) {
+      rawStackup.main = {name: mainSub.name || "Main", flex: mainSub.isFlex};
+    }
+    if (substacks.length) rawStackup.substacks = substacks;
+    if (impedanceProfiles.length) rawStackup.impedanceProfiles = impedanceProfiles;
+
+    const stackup = globalThis.AtriumStackup?.normalize ? globalThis.AtriumStackup.normalize(rawStackup) : rawStackup;
+    const totalThicknessMm = round(stackup.layers.filter(l => l.type !== "Stiffener").reduce((s, l) => s + (Number(l.thickness) || 0), 0), 6);
+    const masterName = (fields.LAYERMASTERSTACK_V8NAME || mainSub?.name || "Altium Stackup").trim();
+    const summary = {
+      name: masterName,
+      copperCount,
+      layerCount: stackup.layers.length,
+      totalThicknessMm,
+      drillPairCount: stackup.drillPairs.length,
+      profileCount: (stackup.impedanceProfiles || []).length,
+      substackCount: 1 + (stackup.substacks || []).length
+    };
+    const guidToKeyObj = Object.create(null);
+    for (const [g, k] of layerGuidToKey) guidToKeyObj[g] = k;
+
+    return {stackup, ruleLayers, layerGuidToKey: guidToKeyObj, summary, warnings};
+  }
+
+  return Object.freeze({parse});
+})();
+if (typeof module !== "undefined") module.exports = globalThis.AtriumAltiumStackup;

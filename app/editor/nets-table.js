@@ -3,14 +3,45 @@
 globalThis.AtriumNetsTable = (() => {
   const C = globalThis.AtriumNavCommon, N = globalThis.AtriumNetsPanel;
   const A = () => globalThis.Atrium, CP = globalThis.AtriumCrossProbe;
-  const {PALETTE, summary, classColours, colors, setOverride} = N;
+  const {PALETTE, summary, filterRows, classColours, colors, setOverride} = N;
   let host, panel = null, ui = null, rows = [], view = [], active = -1, dirty = true, timer = 0;
   const state = {query:"", cls:"", sort:"name", dir:1};
 
-  let projectLoad;
+  let projectLoad, schematicRequest, schematicDoc, schematicTotal = 0, schematicClasses = [], action, revealTarget;
+  function cancelRequest() {
+    schematicRequest?.controller.abort();
+    schematicRequest = null;
+    action = null;
+  }
+  function schematicRows(d, project) {
+    if (schematicRequest || host.drag?.()?.before) return;
+    if (schematicDoc !== d) {
+      schematicDoc = d;
+      rows = [];
+      schematicTotal = 0;
+      schematicClasses = [];
+    }
+    const revision = host.revision(), instanceId = C.paletteInstance(host, d.id);
+    const request = schematicRequest = {controller:new AbortController(), promise:null};
+    const current = () => schematicRequest === request && !panel.hidden && host.doc() === d &&
+      host.project() === project && host.revision() === revision && C.paletteInstance(host, d.id) === instanceId;
+    request.promise = globalThis.AtriumDesignWorker.run(host, "schematic-nets", {docId:d.id, instanceId, filter:{...state}},
+      {signal:request.controller.signal, isCurrent:current}).then(result => {
+      if (!current()) return;
+      schematicRequest = null;
+      rows = result.rows;
+      schematicTotal = result.total;
+      schematicClasses = result.classes;
+      if (state.cls && !schematicClasses.includes(state.cls)) state.cls = "";
+      dirty = false;
+      paint();
+    }).catch(error => {
+      if (current() && error?.name !== "AbortError") host.info(error.message || String(error));
+    }).finally(() => {if (schematicRequest === request) schematicRequest = null;});
+  }
   function compute() {
     const d = host.doc(), defs = host.defs(), project = host.project();
-    let lengths = null, classes = null, hierarchy = null;
+    let lengths = null, classes = null;
     if (d.kind === "schematic") {
       const load = N.ensureSchematicProject(host);
       if (load) {
@@ -26,28 +57,24 @@ globalThis.AtriumNetsTable = (() => {
           load.then(() => settled(), settled);
         }
         rows = [];
+        schematicTotal = 0;
+        schematicClasses = [];
         dirty = false;
         return;
       }
-      hierarchy = globalThis.AtriumHierarchy.compileCached(project, {defs, publish:false});
+      return schematicRows(d, project);
     }
     if (d.kind === "pcb") {
       try {lengths = globalThis.AtriumLength?.lengths ? AtriumLength.lengths(d, defs, {revision:host.revision()}) : globalThis.AtriumRules?.netLengths?.(d, defs) || null;} catch {lengths = null;}
       try {classes = globalThis.AtriumRules?.netClasses?.(d, {project:host.project()}) || null;} catch {classes = null;}
     }
-    rows = summary(d, defs, {connections:d.kind === "pcb" ? host.connections() : null, lengths, classes, hierarchy, instanceId:C.paletteInstance(host, d.id)});
+    schematicDoc = null;
+    rows = summary(d, defs, {connections:d.kind === "pcb" ? host.connections() : null, lengths, classes, instanceId:C.paletteInstance(host, d.id)});
     dirty = false;
   }
-  function filtered() {
-    const q = state.query.trim().toLowerCase(), natural = new Intl.Collator("en", {numeric:true});
-    let out = rows.filter(r => (!q || r.name.toLowerCase().includes(q) || r.cls.toLowerCase().includes(q)) && (!state.cls || r.cls === state.cls));
-    const key = state.sort, dir = state.dir;
-    out = out.slice().sort((a, b) => {
-      const x = a[key], y = b[key];
-      const r = typeof x === "number" || typeof y === "number" ? (x ?? -1) - (y ?? -1) : natural.compare(String(x || ""), String(y || ""));
-      return (r || natural.compare(a.name, b.name)) * dir;
-    });
-    return out;
+  function refilter() {
+    if (host.doc().kind === "schematic") {dirty = true; cancelRequest();}
+    paint();
   }
   const COLS = [["name", "Net"], ["cls", "Class"], ["nodes", "Nodes"], ["length", "Length"], ["unrouted", "Unrouted"]];
   function build() {
@@ -59,13 +86,13 @@ globalThis.AtriumNetsTable = (() => {
     head.append(h2, close);
     const tools = C.el("div", null, "nets-tools");
     const search = C.el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter nets"; search.setAttribute("aria-label", "Filter nets");
-    search.oninput = () => {state.query = search.value; paint();};
+    search.oninput = () => {state.query = search.value; refilter();};
     // The library search field: static .ui-search markup that AtriumUIKit adopts (clear button, count, Escape).
     // The net count lives in the field (.ui-search-count), not in the heading.
     const countNode = C.el("span", null, "ui-search-count");
     const find = C.el("div", null, "ui-search nets-search"); find.dataset.size = "compact"; find.append(C.icon("search"), search, countNode); globalThis.AtriumUIKit?.adoptSearch(search);
     const clsPick = C.el("select", null, "ui-compact-field"); clsPick.setAttribute("aria-label", "Net class");
-    clsPick.onchange = () => {state.cls = clsPick.value; paint();};
+    clsPick.onchange = () => {state.cls = clsPick.value; refilter();};
     const byClass = C.button("Colour by class", colourByClass, "nets-small ui-button", "Give every net class its own colour (one undo step)");
     const clear = C.button("Clear colours", clearColours, "nets-small ui-button", "Remove all net colours");
     const toggleBtn = C.button("Override", () => setOverride(!N.override()), "nets-small nets-override ui-button");
@@ -75,7 +102,7 @@ globalThis.AtriumNetsTable = (() => {
     for (const b of [byClass, clear, toggleBtn, route]) b.dataset.size = "sm";
     tools.append(find,clsPick,route,byClass,clear,toggleBtn);
     const scroller = C.el("div", null, "nets-scroll pane-scroll");
-    const table = C.el("table", null, "nets-table"), thead = C.el("thead"), hr = C.el("tr"), tbody = C.el("tbody");
+    const table = C.el("table", null, "ui-table nets-table"), thead = C.el("thead"), hr = C.el("tr"), tbody = C.el("tbody");
     table.tabIndex = 0; table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Nets");
     const help = C.el("p", "Use arrow keys to choose a net and Enter to highlight it. Shift+Enter zooms to it. On a board, press R to route it, C to set its colour or Delete to clear it.", "visually-hidden");
     help.id = "nets-grid-help"; table.setAttribute("aria-describedby", help.id);
@@ -84,7 +111,7 @@ globalThis.AtriumNetsTable = (() => {
     hr.setAttribute("aria-rowindex", "1");
     const sorters = {};
     for (const [key, label] of COLS) {
-      const th = C.el("th", null, "nets-col-" + key), b = C.button(label, () => {state.dir = state.sort === key ? -state.dir : 1; state.sort = key; paint();});
+      const th = C.el("th", null, "nets-col-" + key), b = C.button(label, () => {state.dir = state.sort === key ? -state.dir : 1; state.sort = key; refilter();});
       th.scope = "col"; th.append(b); hr.append(th); sorters[key] = th;
     }
     thead.append(hr); table.append(thead, tbody); scroller.append(table);
@@ -157,18 +184,18 @@ globalThis.AtriumNetsTable = (() => {
     if (!panel || panel.hidden) return;
     overrideShortcut();
     if (dirty) compute();
-    const prev = view[active]?.name;
-    view = filtered();
+    const d = host.doc(), schematic = d.kind === "schematic", prev = view[active]?.name;
+    view = schematic ? rows : filterRows(rows, state);
     active = prev ? view.findIndex(r => r.name === prev) : -1;
-    const classes = [...new Set(rows.map(r => r.cls).filter(Boolean))].sort();
+    const classes = schematic ? schematicClasses : [...new Set(rows.map(r => r.cls).filter(Boolean))].sort();
     const sig = classes.join("|");
     if (ui.clsPick.dataset.sig !== sig) {
       ui.clsPick.replaceChildren(new Option("All classes", ""), ...classes.map(c => new Option(c, c)));
       ui.clsPick.dataset.sig = sig; ui.clsPick.value = classes.includes(state.cls) ? state.cls : "";
       ui.clsPick.hidden = !classes.length;
     }
-    const d = host.doc();
-    const counted = view.length === rows.length ? String(rows.length) : view.length + " of " + rows.length;
+    const total = schematic ? schematicTotal : rows.length;
+    const counted = view.length === total ? String(total) : view.length + " of " + total;
     if (ui.find.setCount) ui.find.setCount(counted); else ui.countNode.textContent = counted;
     for (const [key] of COLS) ui.sorters[key].setAttribute("aria-sort", state.sort === key ? (state.dir > 0 ? "ascending" : "descending") : "none");
     for (const n of panel.querySelectorAll(".nets-col-length,.nets-col-unrouted,thead .nets-sw,.nets-small")) n.hidden = d.kind !== "pcb";
@@ -177,6 +204,11 @@ globalThis.AtriumNetsTable = (() => {
     ui.table.setAttribute("aria-rowcount", String(view.length + 1));
     ui.grid.refresh(view);
     if (active >= 0) ui.table.setAttribute("aria-activedescendant", "nets-active-row"); else ui.table.removeAttribute("aria-activedescendant");
+    if (!dirty && !projectLoad && revealTarget) {
+      const i = revealTarget.doc === d ? view.findIndex(r => r.name === revealTarget.name) : -1;
+      revealTarget = null;
+      if (i >= 0) choose(i);
+    }
   }
   function choose(i) {active = i;ui.route.disabled=i<0; ui.grid.scrollTo(i); if (active >= 0) ui.table.setAttribute("aria-activedescendant", "nets-active-row");}
   async function routeSelected(row) {
@@ -189,30 +221,51 @@ globalThis.AtriumNetsTable = (() => {
   function currentRow(row) {
     if (!row || !dirty) return row;
     paint();
-    return view.find(r => r.name === row.name);
+    return dirty ? null : view.find(r => r.name === row.name);
+  }
+  function withCompiledRow(row, use) {
+    if (!row) return;
+    const doc = host.doc();
+    if (doc.kind !== "schematic") {const current = currentRow(row); if (current) use(current); return;}
+    const project = host.project(), revision = host.revision(), service = globalThis.AtriumLiveSchematic;
+    const ticket = action = {};
+    const current = () => action === ticket && !panel.hidden && host.doc() === doc && host.project() === project &&
+      host.revision() === revision && !host.drag?.()?.before;
+    function finish(hierarchy) {
+      if (!current() || dirty) return;
+      const chosen = rows.find(r => r.name === row.name);
+      const compiled = hierarchy?.nets.find(n => n.name === row.name);
+      if (chosen && compiled) use({...chosen, compiled});
+    }
+    if (dirty) paint();
+    const hierarchy = service.peek(host)?.hierarchy;
+    if (hierarchy && !schematicRequest) {finish(hierarchy); return;}
+    Promise.resolve(schematicRequest?.promise).then(() => current() && !dirty ? service.request(host) : null)
+      .then(result => {if (result) finish(result.hierarchy);})
+      .catch(error => {if (current() && error?.name !== "AbortError") host.info(error.message || String(error));});
   }
   function highlight(r) {
-    r = currentRow(r);
-    if (!r) return;
-    const on = host.highlight() !== r.name;
-    host.setHighlight(on ? r.name : "", on && r.compiled ? CP.compiledNetMembers(r.compiled) : null);
-    host.info(on ? "Net " + r.name + " highlighted · " + r.nodes + " nodes" + (r.unrouted ? " · " + r.unrouted + " unrouted" : "") : "Highlight cleared");
-    paint();
+    withCompiledRow(r, row => {
+      const on = host.highlight() !== row.name;
+      host.setHighlight(on ? row.name : "", on && row.compiled ? CP.compiledNetMembers(row.compiled) : null);
+      host.info(on ? "Net " + row.name + " highlighted · " + row.nodes + " nodes" + (row.unrouted ? " · " + row.unrouted + " unrouted" : "") : "Highlight cleared");
+      paint();
+    });
   }
   function zoom(r) {
-    r = currentRow(r);
-    if (!r) return;
-    const doc = host.doc(), defs = host.defs();
-    const members = r.compiled ? CP.compiledNetMembers(r.compiled) : null;
-    const local = members?.get(doc.id)?.get(r.instanceId);
-    let box = null;
-    if (local) {
-      for (const item of doc.items) if (local.ids.has(item.id)) box = C.union(box, C.itemBox(doc, defs, item));
-      for (const {pin} of local.pins) box = C.union(box, [pin.at[0] - 1, pin.at[1] - 1, pin.at[0] + 1, pin.at[1] + 1]);
-    } else box = CP?.netObjects(doc, defs, r.name)?.box;
-    host.setHighlight(r.name, members);
-    if (box) host.zoomTo(box);
-    paint();
+    withCompiledRow(r, row => {
+      const doc = host.doc(), defs = host.defs();
+      const members = row.compiled ? CP.compiledNetMembers(row.compiled) : null;
+      const local = members?.get(doc.id)?.get(row.instanceId);
+      let box = null;
+      if (local) {
+        for (const item of doc.items) if (local.ids.has(item.id)) box = C.union(box, C.itemBox(doc, defs, item));
+        for (const {pin} of local.pins) box = C.union(box, [pin.at[0] - 1, pin.at[1] - 1, pin.at[0] + 1, pin.at[1] + 1]);
+      } else box = CP?.netObjects(doc, defs, row.name)?.box;
+      host.setHighlight(row.name, members);
+      if (box) host.zoomTo(box);
+      paint();
+    });
   }
   function pickColour(r) {
     if (!r || host.doc().kind !== "pcb") return;
@@ -255,23 +308,31 @@ globalThis.AtriumNetsTable = (() => {
     if (on && !globalThis.AtriumDock) document.body.classList.remove("hide-right");
     C.setChecked("nets-panel", on);
     if (on) {dirty = true; paint(); ui.table.focus({preventScroll:true});}
-    else host.canvas()?.focus();
+    else {cancelRequest(); revealTarget = null; host.canvas()?.focus();}
   }
   function reveal(net) {
     toggle(true);
     state.query = ""; ui.search.value = ""; state.cls = "";
+    if (host.doc().kind === "schematic") {revealTarget = {doc:host.doc(), name:net}; refilter(); return;}
     paint();
     const i = view.findIndex(r => r.name === net);
     if (i >= 0) choose(i);
     paint();
   }
-  function schedule() {dirty = true; if (!panel || panel.hidden) return; clearTimeout(timer); timer = setTimeout(paint, 120);}
+  function schedule() {
+    dirty = true;
+    cancelRequest();
+    if (!panel || panel.hidden) return;
+    clearTimeout(timer);
+    timer = setTimeout(paint, host.doc().kind === "schematic" ? 0 : 120);
+  }
 
   return {
     toggle(h, show) {host = h; toggle(show);},
     reveal(h, net) {host = h; reveal(net);},
     isOpen:() => !!panel && !panel.hidden, rows:() => rows.slice(), preview:() => previewing,
-    schedule, highlight() {if (panel && !panel.hidden) ui.grid.refresh();},
+    schedule, resume() {if (dirty && panel && !panel.hidden) paint();},
+    highlight() {if (panel && !panel.hidden) ui.grid.refresh();},
     syncOverride(on) {ui?.toggleBtn.setAttribute("aria-pressed", String(on));}
   };
 })();

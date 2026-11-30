@@ -57,6 +57,70 @@ module.exports = async function savedViewsUI(browser) {
     await page.evaluate(() => AtriumNavHost.act("undo"));
     await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n, count);
 
+    // The row menu shows the list's keys from the keymap, and a rebinding moves the key and the hint.
+    const hints = async () => {
+      await pane.locator(".ui-row").first().click({button:"right"});
+      const menu = page.locator(".nav-menu[role=menu]").last();
+      await menu.waitFor();
+      const out = await menu.locator("[role=menuitem]").evaluateAll(items => Object.fromEntries(items.map(item =>
+        [item.querySelector(":scope > span")?.textContent, item.querySelector(":scope > .ui-shortcut")?.dataset.binding || null])));
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"detached"});
+      return out;
+    };
+    const keys = await hints();
+    assert.deepEqual([keys["Rename"], keys["Copy link"], keys["Remove"], keys["Go to view"]], ["F2", "Mod+C", "Backspace", null]);
+    await page.evaluate(() => AtriumKeymap.setBindings("views-rename", ["Shift+F2"]));
+    assert.equal((await hints())["Rename"], "Shift+F2", "the menu hint follows the rebinding");
+    await pane.locator(".ui-list").focus();
+    await page.keyboard.press("Shift+F2");
+    await pane.getByRole("textbox", {name:"View name"}).press("Escape");
+    await page.evaluate(() => AtriumKeymap.resetCommand("views-rename"));
+
+    // Context menu: a right-click on a row opens its menu 2 px up and left of the pointer; Escape closes it.
+    // A right-click on an unselected row selects it, so the row the menu acts on reads selected.
+    {
+      const rows = pane.locator(".ui-row[data-id]"), selected = () => rows.evaluateAll(list => list.map(r => r.getAttribute("aria-selected")));
+      await rows.first().click();
+      await page.waitForFunction(() => document.querySelector(".panel-views [data-pane=views] .ui-row[data-id]")?.matches("[aria-selected=true][aria-current=true]"));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const name = await rows.nth(1).locator(".ui-row-title").textContent();
+      const box = await rows.nth(1).boundingBox(), at = [Math.round(box.x + 24), Math.round(box.y + box.height / 2)];
+      await page.mouse.click(...at, {button:"right"});
+      const menu = page.locator(".nav-menu[role=menu]", {has:page.getByRole("menuitem", {name:"Go to view", exact:true})});
+      await menu.waitFor();
+      assert.equal(await menu.getAttribute("aria-label"), name);
+      assert.deepEqual((await selected()).slice(0, 2), ["false", "true"], "the right-clicked row reads selected while its menu is open");
+      assert.deepEqual(await menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]), [at[0] - 2, at[1] - 2],
+        "a saved view's context menu starts 2 px up and left of the pointer");
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"hidden"});
+      assert.deepEqual((await selected()).slice(0, 2), ["false", "true"], "the right-clicked row stays selected after its menu closes");
+      assert.equal(await rows.nth(1).evaluate(node => node === document.activeElement), true, "Escape returns focus to the right-clicked row");
+      for (const key of ["Shift+F10", "ContextMenu"]) {
+        await page.keyboard.press(key);
+        await menu.waitFor();
+        assert.equal(await menu.getAttribute("aria-label"), name);
+        const pos = await menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]);
+        assert.ok(Math.abs(pos[0] - (box.x + 8)) < 0.05, `${key} menu hangs from row left without pointer inset (${pos[0]} vs ${box.x + 8})`);
+        assert.ok(Math.abs(pos[1] - (box.y + box.height)) < 0.05, `${key} menu hangs flush below the row (${pos[1]} vs ${box.y + box.height})`);
+        await page.keyboard.press("Escape");
+        await menu.waitFor({state:"hidden"});
+        assert.equal(await rows.nth(1).evaluate(node => node === document.activeElement), true, `${key} menu Escape returns focus to the row`);
+      }
+      // After removing the focused row, Shift+F10 on .ui-list falls back to the remaining row instead of dropping the key.
+      const beforeRemove = await rows.count();
+      await page.keyboard.press("Delete");
+      await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n - 1, beforeRemove);
+      await pane.locator(".ui-list").focus();
+      await page.keyboard.press("Shift+F10");
+      await menu.waitFor();
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"hidden"});
+      await page.evaluate(() => AtriumNavHost.act("undo"));
+      await page.waitForFunction(n => document.querySelectorAll(".panel-views [data-pane=views] .ui-row").length === n, beforeRemove);
+    }
+
     // Export: progress while the PDF is prepared, then a receipt.
     const [download] = await Promise.all([page.waitForEvent("download"), pane.getByRole("button", {name:"Export PDF…"}).click()]);
     assert.match(download.suggestedFilename(), /Saved views\.pdf$/);

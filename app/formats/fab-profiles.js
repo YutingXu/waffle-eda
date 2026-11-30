@@ -396,13 +396,16 @@ globalThis.AtriumFabProfiles = (() => {
     if (edge.length) say("error", edge.length + (edge.length >= (o.limit ?? 50) ? "+" : "") + " copper object" + (edge.length === 1 ? " is" : "s are") + " closer than " + round(p.edgeClearance) + " mm to the board edge.");
     // Plated component holes against the PTH ring (when the profile sets one).
     if (p.pthRing > 0) {
+      const kit = R().kit, PCB = globalThis.AtriumPCBAppearance;
       let thin = 0, least = Infinity;
       for (const i of board.items || []) {
         if (i.kind !== "part") continue;
         for (const pad of defs.get(i.def)?.footprint?.pads || []) {
-          if (!(pad.drill > 0) || pad.plated === false || !(pad.w > 0 && pad.h > 0)) continue;
-          const ring = (Math.min(pad.w, pad.h) - pad.drill) / 2;
-          if (ring <= 0) continue;
+          if (pad.holeOnly || !(pad.drill > 0) || pad.plated === false || !(pad.w > 0 && pad.h > 0)) continue;
+          const isSlot = pad.slotLength > pad.drill;
+          if (pad.drill >= Math.min(pad.w, pad.h) - EPS) continue;
+          const slot = isSlot && kit?.slotRing && PCB?.padDrillCore ? kit.slotRing(PCB.padDrillCore(pad, i), pad.drill / 2, [pad], i) : null;
+          const ring = slot != null ? Math.max(0, slot) : (Math.min(pad.w, pad.h) - pad.drill) / 2;
           if (ring + EPS < p.pthRing) {thin++; least = Math.min(least, ring);}
         }
       }
@@ -442,8 +445,10 @@ globalThis.AtriumFabProfiles = (() => {
     const head = el("div", null, "vs-head");
     const title = el("h2", "Fab Profiles");
     head.append(title, el("span", (doc.name || "Board") + (doc.fabProfile ? " · current: " + doc.fabProfile.name : ""), "vs-sub"));
-    const warn = el("div", null, "fp-warning", {role:"note"});
-    warn.append(el("strong", "Values are approximate."), el("span", " Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."));
+    const warn = el("div", null, "ui-notice fp-warning", {role:"note", "data-tone":"warning"});
+    const warnText = el("span", null, "ui-notice-text");
+    warnText.append(el("strong", "Values are approximate."), el("span", " Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."));
+    warn.append(warnText);
     const left = el("div", null, "fp-list"), items = el("div", null, "ui-list vs-items", {role:"listbox", "aria-label":"Fab profiles", "data-layout":"stacked"}), right = el("div", null, "fp-detail");
     const status = el("p", null, "fp-status", {role:"status", "aria-live":"polite"});
     const lt = el("div", null, "vs-row vs-tools");
@@ -491,7 +496,7 @@ globalThis.AtriumFabProfiles = (() => {
       let cmp = null;
       try {cmp = compare(doc, p, {defs:ctx.defs, project:ctx.project, limit:50});} catch (e) {right.append(el("p", e.message, "vs-msg vs-error"));}
       // Constraint table.
-      const t = el("table", null, "vs-table fp-table"), thead = el("thead"), hr = el("tr");
+      const t = el("table", null, "ui-table vs-table fp-table"), thead = el("thead"), hr = el("tr");
       for (const h of ["Constraint", "Profile", "Board rules", ""]) hr.append(el("th", h, null, {scope:"col"}));
       thead.append(hr); const tb = el("tbody"); t.append(thead, tb);
       const statusText = {ok:"OK", looser:"Board allows less", missing:"No rule", differs:"Differs"};

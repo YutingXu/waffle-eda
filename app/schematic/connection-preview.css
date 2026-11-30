@@ -1,7 +1,6 @@
 .sheet-connection-card {
   position:fixed; z-index:var(--z-popover); box-sizing:border-box; width:min(258px,calc(100vw - 12px));
-  padding:8px; color:var(--ink); background:var(--menu-bg); border:1px solid var(--line-strong);
-  border-radius:var(--r-lg); box-shadow:var(--elev-2); pointer-events:none;
+  padding:var(--s-8); pointer-events:none;
   animation:sheet-connection-enter var(--motion-fast) var(--ease-standard) both;
 }
 .sheet-connection-title {margin:0 3px 4px;font-size:var(--fs-12);line-height:1.35;overflow-wrap:anywhere}

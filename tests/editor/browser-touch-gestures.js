@@ -28,8 +28,8 @@ function targets() {
   return {origin:[r.left, r.top], blank, part};
 }
 
-async function checkDocument(page, kind, labs) {
-  const label = `${kind}${labs ? " with Labs" : ""}`;
+async function checkDocument(page, kind) {
+  const label = kind;
   await page.evaluate(kind => {
     const h = AtriumNavHost, d = h.project().documents.find(d => d.kind === kind);
     h.selectDocument(d.id); h.setTool("select"); h.select([]); h.canvas().focus();
@@ -130,65 +130,59 @@ async function checkHostTouches(page) {
 }
 
 module.exports = async function touchGestures(browser) {
-  for (const labs of [false, true]) {
-    const context = await browser.newContext({viewport:{width:1280,height:860}, hasTouch:true});
-    const page = await context.newPage(), errors = [];
-    if (labs) await require("../fixtures/notebook-labs.cjs").profile(page);
-    page.on("pageerror", error => errors.push(error.message));
-    try {
-      await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-      await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-      await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
-      assert.equal(await page.evaluate(() => AtriumLabs.notebookEnabled()), labs);
-      for (const kind of ["schematic", "pcb"]) await checkDocument(page, kind, labs);
-      if (!labs) {
-        await checkHostTouches(page);
-        const ranking = await page.evaluate(() => {
-          const makeIndex = AtriumSpatial.create;
-          let queries = 0;
-          AtriumSpatial.create = (...args) => {
-            const index = makeIndex(...args), query = index.query;
-            index.query = function(box) { ++queries; return query.call(index, box); };
-            return index;
-          };
-          try {
-            const view = AtriumCanvas.create(document.createElement("canvas")), defs = new Map();
-            view.restoreCamera({cx: 0, cy: 0, scale: 1, referenceScale: 1});
-            const junction = (id, x, y) => ({id, kind: "junction", x, y});
-            const probe = (kind, items, opts = {}) => {
-              const doc = Atrium.sheet(kind, kind);
-              doc.items = [...items, junction("away", 40, 40)];
-              view.hit(doc, defs, [0, 0], opts);
-              const before = queries, hits = view.hits(doc, defs, [0, 0], opts).map(x => x.id);
-              const count = queries - before;
-              const repeated = [], skip = new Set(opts.skip);
-              for (let item; repeated.length < 8 && (item = view.hit(doc, defs, [0, 0], {...opts, skip})); skip.add(item.id)) repeated.push(item.id);
-              return {hits, repeated, count};
-            };
-            const schematic = [junction("left", 0, 0), junction("right", 0, 0),
-              {id: "wire", kind: "wire", points: [[-2, 0], [2, 0]]}];
-            const track = (id, layer, x) => ({id, kind: "track", layer, width: .2, points: [[x, 0], [x + 3, 0]]});
-            return [
-              probe("schematic", schematic),
-              probe("schematic", schematic, {skip: new Set(["right"])}),
-              probe("pcb", [track("top", "Top", -2), track("bottom", "Bottom", 2), track("inner", "Inner 1", -2)],
-                {layer: "Bottom", layerMode: "all", hidden: new Set(["Inner 1"])}),
-              probe("schematic", Array.from({length: 9}, (_, n) => junction("j" + n, n * .3, 0))),
-            ];
-          } finally { AtriumSpatial.create = makeIndex; }
-        });
-        const expected = [["right", "left", "wire"], ["left", "wire"], ["bottom", "top"],
-          Array.from({length: 8}, (_, n) => "j" + n)];
-        assert.deepEqual(ranking.map(r => r.hits), expected);
-        for (const {hits, repeated, count} of ranking) {
-          assert.deepEqual(hits, repeated);
-          assert.equal(count, 1, "one indexed spatial query per ranked stack");
-        }
-      }
-      assert.deepEqual(errors, []);
-    } finally { await context.close(); }
-  }
-  console.log("PASS touch gestures: one finger pans and moves a selected part, two fingers pinch, mouse box-selects, host-forwarded touches (Preview and Labs)");
+  const context = await browser.newContext({viewport:{width:1280,height:860}, hasTouch:true});
+  const page = await context.newPage(), errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
+    for (const kind of ["schematic", "pcb"]) await checkDocument(page, kind);
+    await checkHostTouches(page);
+    const ranking = await page.evaluate(() => {
+      const makeIndex = AtriumSpatial.create;
+      let queries = 0;
+      AtriumSpatial.create = (...args) => {
+        const index = makeIndex(...args), query = index.query;
+        index.query = function(box) { ++queries; return query.call(index, box); };
+        return index;
+      };
+      try {
+        const view = AtriumCanvas.create(document.createElement("canvas")), defs = new Map();
+        view.restoreCamera({cx: 0, cy: 0, scale: 1, referenceScale: 1});
+        const junction = (id, x, y) => ({id, kind: "junction", x, y});
+        const probe = (kind, items, opts = {}) => {
+          const doc = Atrium.sheet(kind, kind);
+          doc.items = [...items, junction("away", 40, 40)];
+          view.hit(doc, defs, [0, 0], opts);
+          const before = queries, hits = view.hits(doc, defs, [0, 0], opts).map(x => x.id);
+          const count = queries - before;
+          const repeated = [], skip = new Set(opts.skip);
+          for (let item; repeated.length < 8 && (item = view.hit(doc, defs, [0, 0], {...opts, skip})); skip.add(item.id)) repeated.push(item.id);
+          return {hits, repeated, count};
+        };
+        const schematic = [junction("left", 0, 0), junction("right", 0, 0),
+          {id: "wire", kind: "wire", points: [[-2, 0], [2, 0]]}];
+        const track = (id, layer, x) => ({id, kind: "track", layer, width: .2, points: [[x, 0], [x + 3, 0]]});
+        return [
+          probe("schematic", schematic),
+          probe("schematic", schematic, {skip: new Set(["right"])}),
+          probe("pcb", [track("top", "Top", -2), track("bottom", "Bottom", 2), track("inner", "Inner 1", -2)],
+            {layer: "Bottom", layerMode: "all", hidden: new Set(["Inner 1"])}),
+          probe("schematic", Array.from({length: 9}, (_, n) => junction("j" + n, n * .3, 0))),
+        ];
+      } finally { AtriumSpatial.create = makeIndex; }
+    });
+    const expected = [["right", "left", "wire"], ["left", "wire"], ["bottom", "top"],
+      Array.from({length: 8}, (_, n) => "j" + n)];
+    assert.deepEqual(ranking.map(r => r.hits), expected);
+    for (const {hits, repeated, count} of ranking) {
+      assert.deepEqual(hits, repeated);
+      assert.equal(count, 1, "one indexed spatial query per ranked stack");
+    }
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+  console.log("PASS touch gestures: one finger pans and moves a selected part, two fingers pinch, mouse box-selects, host-forwarded touches");
 };
 
 if (require.main === module) {

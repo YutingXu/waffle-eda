@@ -24,7 +24,7 @@
 //   AtriumImportRules.offer(host)             -> "ask" | "use" | "keep" | null, after an import (editor.js)
 globalThis.AtriumImportRules = (() => {
   const R = () => globalThis.AtriumRules;
-  const source = d => globalThis.AtriumProjectRules?.sourceDocument?.(d) || d;
+  const source = d => { const s = globalThis.AtriumProjectRules?.sourceDocument?.(d) || d; return d?.sourceRuleLayers && s !== d ? Object.assign(Object.create(s), {sourceRuleLayers: d.sourceRuleLayers}) : s; };
   const MODES = ["ask", "use", "keep"];
   const plural = (n, one, many = one + "s") => globalThis.AtriumI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
 

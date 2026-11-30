@@ -120,7 +120,7 @@ async function screenshot(page, directory, name) {
   await page.screenshot({path:path.join(directory, name + ".png"), animations:"disabled"});
 }
 
-const commandSearch = page => page.getByRole("dialog",{name:"Command palette",exact:true})
+const commandSearch = page => page.getByRole("dialog",{name:"Quick Search",exact:true})
   .getByRole("combobox");
 
 async function preferences(page, audit, detailed) {
@@ -198,6 +198,8 @@ async function editorPanels(page, audit, kind) {
   await chooseMenu(page, "window", "Panels", "nets-panel");
   const nets = page.getByRole("grid", {name:"Nets", exact:true});
   await nets.waitFor();
+  // The rows arrive from the design worker; a key pressed before the first one has nothing to select.
+  await page.waitForFunction(grid => Number(grid.getAttribute("aria-rowcount")) > 1, await nets.elementHandle());
   await nets.focus();
   await page.keyboard.press("ArrowDown");
   assert.ok(await nets.getAttribute("aria-activedescendant"), "Nets exposes the active grid row");

@@ -17,10 +17,7 @@ A full-project result carries `file_revision`, the digest of the saved native pr
 Altium, KiCad, Eagle and EasyEDA source sessions accept explicit preview, native Save As and foreign export through `import_design`. Save As retains source provenance. Exports report the features kept, converted or lost in the selected writer. Grant companion inputs with repeatable `--source-file`. Use `--output-root` to select another destination parent. See [import and export choices](../docs/mcp-and-cli.md).
 
 Open a native project folder or its manifest. A working CLI example is stored in
-`mcp/examples/sensor-interface/Board.waffle`. Pre-release designs, their journals and
-unbound file proposals report `pre-release-format` with this message.
-
-> This file is from a pre-release Waffle build; re-import the design from its source EDA
+`mcp/examples/sensor-interface/Board.waffle`.
 
 ## How it runs
 
@@ -43,13 +40,18 @@ read it again, then retry), `read_only_revision`, `limit`, `engine_stopped` (ret
 | Tool | Arguments | Results |
 | --- | --- | --- |
 | `project_summary` | — | Name, document IDs, object counts, configured rules and library size. |
-| `list_components` | `document_id`, `query` | Components with stable IDs, positions and links. |
+| `list_documents` | — | Saved document IDs, kinds and names from the manifest. |
+| `inspect_board` | `document_id` (ID or name; defaults to first PCB) | Board outline, exact `board_shape` (with flattened `cutout_polygons` in mm), bounds, grid, origin, rooms, component classes, counts and notes. |
+| `list_items` | `document_id` (ID or name), `kinds`, `layer`, `net`, `query`, `include_pour_geometry`, paging | Full primitive items (tracks, arcs, vias, pads, labels, graphics, keepouts, polygons, parts, wires, net labels, power ports, etc.); strips heavy polygon pour geometry by default. |
+| `inspect_item` | `item_id`, `document_id`, `include_pour_geometry` | One primitive item by ID with its full model fields. |
+| `inspect_library_def` | `def_id` (ID or exact case-insensitive name) | Full library definition (symbol pins/shapes, footprint pads/shapes/courtyard/height, `pinMap`, parameters) with 3D blobs replaced by metadata. |
+| `list_components` | `document_id` (optional ID or name), `query` | Components with stable IDs, positions and links. |
 | `inspect_component` | `component_id` | One component with its library definition. |
-| `list_nets` | `document_id` | PCB pad and route nets, or schematic labels. |
+| `list_nets` | `document_id` (optional ID or name) | PCB pad and route nets, or schematic labels. |
 | `list_library` | `query` | Symbol and footprint definitions. |
-| `board_connectivity` | `document_id`, `section` | Copper net islands (`nets`), `airwires`, `shorts` or import `source_notes`. |
-| `list_source_rules` | `document_id`, `query`, `priority` | Imported Altium rules with their transferable minimums. A null `candidate` needs interpretation in Altium. |
-| `check_board_rules` | `document_id` | Legacy clearance, track width and via drill findings. |
+| `board_connectivity` | `document_id` (optional ID or name), `section` | Copper net islands (`nets`), `airwires`, `shorts` or import `source_notes`. |
+| `list_source_rules` | `document_id` (optional ID or name), `query`, `priority` | Imported Altium rules with their transferable minimums. A null `candidate` needs interpretation in Altium. |
+| `check_board_rules` | `document_id` (optional ID or name) | Legacy clearance, track width and via drill findings. |
 | `project_history` | `offset`, `limit` (1–20, default 5), `snapshot` | Project History's branch graph, parents and first-parent design summaries. Counts, ordered blob IDs and commit IDs identify each change. The summary, authors, ref names and thumbnail paths are under `untrusted_design_text`. Pass `next_offset` and `snapshot` for the next page. A saved file outside Git returns `repository: false`. |
 | `compare_git_head` | `section`, `area`, `status`, `query`, `key` | The saved project compared with the same path at Git HEAD (see below). |
 
@@ -74,7 +76,7 @@ Waffle reports open track ends as a warning with the rule ID `atrium-netAntennae
 
 ## Outputs
 
-Outputs are written to `<project>-outputs/<kind>/` beside the project, or to `output_dir`, a path inside the project folder. Pass `date` (ISO 8601) to embed a fixed timestamp, so repeated builds give identical bytes.
+Outputs are written to `<project>-outputs/<kind>/` beside the project, or to `<project>-outputs/<output_dir>/` when `output_dir` is given (a relative subdirectory, never an absolute path or `..`). Pass `date` (ISO 8601) to embed a fixed timestamp, so repeated builds give identical bytes.
 
 | Tool | Arguments | Results |
 | --- | --- | --- |
@@ -90,10 +92,10 @@ Editing tools accept `mode` and `source_sha256`. `mode` is `proposal` (default) 
 | Tool | Arguments | Effect |
 | --- | --- | --- |
 | `annotate` | `order`, `action` (`update`, `annotate`, `reset-all`, `reset-duplicates`), `matching`, `location`, `back_annotate`, paging | Numbers schematic designators and renames linked PCB footprints. |
-| `propose_rule_change` | `document_id`, `target` (`board`, `project`), `changes` | Each change is `{"action": "update", "rule_id", "set": {...}}`, `{"action": "add", "type", "name", "set"}`, `{"action": "remove", "rule_id"}`, `{"action": "set_net_class", "name", "nets"}`, `remove_net_class`, `set_diff_pair` (`name`, `positive`, `negative`) or `remove_diff_pair`. `set` takes `name`, `comment`, `enabled`, `priority`, `scope` (`{"kind": "net", "value": "VBUS"}`), `scope2` and the type's fields from `get_rule`. A given priority places the rule before the one that held it. The rules engine validates the result. |
+| `propose_rule_change` | `document_id`, `target` (`board`), `changes` | Each change is `{"action": "update", "rule_id", "set": {...}}`, `{"action": "add", "type", "name", "set"}`, `{"action": "remove", "rule_id"}`, `{"action": "set_net_class", "name", "nets"}`, `remove_net_class`, `set_diff_pair` (`name`, `positive`, `negative`) or `remove_diff_pair`. `set` takes `name`, `comment`, `enabled`, `priority`, `scope` (`{"kind": "all"}`, `{"kind": "net"\|"netclass"\|"diffpair"\|"diffpairclass"\|"layer"\|"component"\|"componentclass"\|"signal"\|"tag"\|"xsignal"\|"xsignalclass", "value": "..."}`, or native `{languageVersion: 1, source: "..."}`; camelCase selector aliases like `netClass` are normalized), `scope2` and the type's fields from `get_rule`. A given priority places the rule before the one that held it. The rules engine validates the result. |
 | `stackup_propose` | `document_id`, `preset` (`2`, `4`, `6`, `8`) or `layers`, `moves`, `drill_pairs` | Replaces the layer stack. Existing copper layers keep their objects: give them `source` (or keep `key`) from `stackup_get`. `moves` sends a removed layer's objects to another layer. |
 | `replicate_layout` | `document_id`, `reference`, `targets`, `routing`, `replace_routing`, `skip_locked`, `copy_shape`, `sync`, `mode` | Copy Room Formats: copies a reference channel room's placement and routing to the other channel rooms and lists what could not be mapped. |
-| `run_command` | `command`, `args`, `mode` (`plan`/`proposal`/`write`), `source_sha256` | Runs any menu command headlessly (align, distribute, mirror, teardrops, via fence, set variant, activate rule set, find/replace, …) with a strict per-command schema. `list_commands` lists them. Every menu action is mapped in `docs/headless-parity.md`; `tests/automation/headless-parity.py` fails when a new action has no headless path. |
+| `run_command` | `command`, `args`, `mode` (`read`/`plan`/`proposal`/`write`), `source_sha256` | Runs any menu command headlessly (align, distribute, mirror, teardrops, via fence, `add_items` incl. arc tracks, `rename_document`, `rename_project`, `delete_document`, set variant, activate rule set, find/replace, …) with a strict per-command schema; read commands also accept `mode: "read"` (including under `--read-only`). `list_commands` lists them. Every menu action is mapped in `docs/headless-parity.md`; `tests/automation/headless-parity.py` fails when a new action has no headless path. |
 | `pour_polygons` | `document_id`, `polygon_ids` | Repours all polygon pours, or the given ones, and stores the copper regions. |
 | `route_connection` | `document_id`, `from`, `to`, `net`, `layer`, `width`, `time_limit_ms` | Routes one connection with the interactive router: walkaround first, then a grid search. Endpoints are `{"component": "U1", "pad": "3"}` or `{"x", "y", "layer"}`. |
 | `autoroute` | `document_id`, `nets`, `components`, `layers`, `strategy` (`default2`, `multi`, `orthogonal`, `dense`, `single`), `time_limit_ms` | Autoroutes the unrouted connections and reports routed and failed connections per pass. |
@@ -137,7 +139,7 @@ Choose the proposal filename beside the bound project. `apply_proposal` defaults
 
 After approving those changes, call `apply_proposal` with the same filename, both reviewed digests and explicit `mode: "write"` on a server started with `--allow-write`. It applies the guarded operations in that file, including its original object IDs. A changed proposal or saved source requires a fresh review. The prior project bytes are backed up and the audit record includes the applied proposal digest. Direct authoring tools retain their previous modes and also bind their calculations to the effective saved bytes.
 
-Strict `--read-only` connections offer inspection tools. The default command line supports generating outputs and proposals. The editor starts new client setup at the read-only setting. Existing configuration files keep their previous behavior.
+Strict `--read-only` connections offer inspection tools (including `run_command` for pure read commands, and read-only actions of `pour_polygons`, `constraints`, `signals`, and `waivers`). The default command line supports generating outputs and proposals. The editor starts new client setup at the read-only setting. Existing configuration files keep their previous behavior.
 
 ## Writing in place
 
@@ -156,14 +158,15 @@ These tools draw schematics and boards. Each one is an edit: by default each cal
 
 | Tool | Arguments | Effect |
 | --- | --- | --- |
-| `find_parts` | `query`, `match` (`value`, `footprint`, `mpn`, `category`, `prefix`, `pins`), `sources` (`project`, `starter`, `builtin`), `placeable_only`, paging | Searches the parts `place_part` can use: the project library first, then the starter library (about 40 generic parts), then the built-in parts. Lists the definition ID, source, footprint, pin count and any part numbers the library already holds. |
+| `find_parts` | optional `query`, `match` (`value`, `footprint`, `mpn`, `category`, `prefix`, `pins`), `sources` (`project`, `starter`, `builtin`), `placeable_only`, paging | Searches or browses (`{}`) the parts `place_part` can use: the project library first, then the starter library (about 40 generic parts), then the built-in parts. Lists the definition ID, source, footprint, pin count and any part numbers the library already holds. |
+| `add_library_part` | `def`, or `query` and/or `match`; `mode`, `source_sha256` | Copies a part from the starter library or built-in parts into `project.library` without placing a component on a sheet (idempotent if already present). |
 | `place_part` | `def`, or `query` and/or `match`; `x`, `y`, `sheet`, `rotation`, `designator`, `value`, `unit`, `parameters`, `snap` | Places a component on a sheet. `def` is a library ID or name, a starter ID (`starter-led-0603`) or a built-in ID (`std-r`, `std-c`, `std-opamp`, `std-j2`, `std-j3`, `std-tp`). With `query` or `match`, the best match is used, and `matched` names it with its runners-up. A part from the starter or built-in library is copied into the project library first. Reusing a multi-gate part's designator places its next gate. Returns every pin's position. |
 | `connect` | `net`, `pins` (`[{"designator", "pin"}]`, pin number or name), `sheet`, `style` (`auto`, `label`, `power`, `wire`), `stub` (mm), `power_style`, `allow_join` | Puts the pins on the named net. `label` places a net label on each pin, `power` a power port, and `wire` draws wires from pin to pin plus one label or port that names the net. `auto` (the default) uses power ports for names such as `GND`, `VCC`, `+3V3` and `VBUS`, and labels otherwise. `stub` draws a short wire outward from each pin and puts the label at its end. `conflicts` lists any pin that ended up on another name. |
 | `add_wire` | `points` (`[[x, y], ...]`), or `from` and `to` (`{"designator", "pin"}` or `{"x", "y"}`) with optional `via` corners; `sheet`, `snap`, `allow_join` | Draws a wire. A pin-to-pin wire is orthogonal and tries the other elbow before it gives up. A wire that would pass over another pin, wire end, label or port is refused unless `allow_join`. Junctions are added where a wire ends on another wire. |
 | `add_net_label` | `text`, `x` and `y` or `at` (`{"designator", "pin"}`), `rotation`, `net_class`, `diff_pair`, `sheet` | Places a net label. `net_class` and `diff_pair` are directives that `update_pcb` turns into net classes and differential pairs (`…_P` / `…_N`). |
 | `add_power_port` | `net`, `x` and `y` or `at`, `style`, `direction`, `sheet` | Places a power port. Ground-like names get the ground symbol. |
 | `update_pcb` | `document_id`, `scope`, `direction` (`pcb`, `schematic`), `dry_run`, `remove_extras`, `rooms`, `only`, `exclude`, `failed_only`, paging | The engineering change order (Update PCB Document): adds footprints for new parts beside the board edge, changes designators, comments, footprints and parameters, and adds, renames and removes nets. `dry_run` validates on a copy. `direction: "schematic"` back-annotates. |
-| `set_board_outline` | `rect` (`[x0, y0, x1, y1]`) or `points`, `document_id`, `replace_cutouts` | Sets the board outline. |
+| `set_board_outline` | `rect` (`[x0, y0, x1, y1]`), `points`, or `contour` (lines/arcs); optional `cutouts` (polygons, `{rect}`, or line/arc contours), `document_id`, `replace_cutouts` | Sets the board outline and/or internal cutouts (pass `cutouts` alone to preserve the existing outer outline). |
 | `move_component` | `component` (designator or ID), `x`, `y` or `dx`, `dy`, `rotation`, `document_id` | Moves or rotates a footprint. Locked footprints are refused. |
 | `delete_items` | `ids` or `designators` (with `document_id` or `all_documents`) | Deletes objects. Locked objects are refused. |
 | `import_netlist` | `path` (a `.net`, `.csv` or `.txt` file inside the project folder) or `text`; `format` (`auto`, `kicad`, `protel`, `csv`), `sheet_name`, `document_id`, `update_pcb`, `starter_parts` | Imports a netlist (see Netlists below). |

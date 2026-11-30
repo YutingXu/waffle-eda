@@ -105,45 +105,41 @@ P.set({"schematic.grid":2.54,"schematic.sheetSize":"A3","schematic.orientation":
 s=P.sheetDefaults(Atrium.sheet("schematic","S"));assert.equal(s.grid,2.54);assert.deepEqual(s.sheet,{size:"A3",orientation:"portrait"});
 assert.equal(P.sheetDefaults(Atrium.sheet("pcb","B")).grid,.1);
 assert.deepEqual(Object.keys(P.changed()).sort(),["pcb.grid","schematic.grid","schematic.orientation","schematic.sheetSize"]);
-const usualPages = ["general","schematic","pcb","routing","appearance","keyboard","extensions","library","labs"];
+const usualPages = ["general","schematic","pcb","routing","appearance","keyboard","extensions","library"];
 const pageIds = () => P.pages().map(p => p.id);
 assert.deepEqual(pageIds(), usualPages);
-assert.equal(P.pages().find(page => page.id === "labs").title, "Experimental features");
 const labs = AtriumLabs;
-assert.equal(labs.notebookEnabled(), false, "a fresh profile has notebook authoring off");
-const priorModes = [], unlistenBefore = labs.beforeChange(enabled => priorModes.push([labs.notebookEnabled(), enabled]));
-const transitions = [], unlisten = labs.onChange(enabled => transitions.push(enabled));
-assert.equal(labs.notebookSignal().aborted, true);
-P.set("labs.notebook", true);
-assert.deepEqual(pageIds(), usualPages, "Command palette preferences stay within Keyboard when notebook features are enabled");
-const enabledSignal = labs.notebookSignal();
-assert.equal(enabledSignal.aborted, false);
-assert.equal(JSON.parse(store.get(P.STORE)).values["labs.notebook"], true);
-P.set("labs.notebook", true);
-P.reset(["labs.notebook"]);
-assert.deepEqual(pageIds(), usualPages);
-assert.deepEqual(transitions, [true, false]);
-assert.deepEqual(priorModes, [[false, true], [true, false]]);
-assert.equal(enabledSignal.aborted, true);
-P.set("labs.notebook", true);
-assert.notEqual(labs.notebookSignal(), enabledSignal);
-const draftSignal = labs.notebookSignal();
-const keepDraft = labs.beforeChange(enabled => enabled);
-assert.throws(() => P.set("labs.notebook", false), /Finish editing/);
-P.reset(["labs.notebook"]);
-assert.equal(P.get("labs.notebook"), true);
-assert.equal(draftSignal.aborted, false);
-keepDraft();
-unlisten();
-unlistenBefore();
-P.reset(["labs.notebook"]);
-const optIns = {"labs.notebook":true, "butter.visualHistory":true, "butter.numericFields":true};
+const optIns = {"butter.visualHistory":true, "butter.numericFields":true};
 store.set(P.STORE,JSON.stringify({format:P.FORMAT,version:P.VERSION,values:optIns}));
 P.reload();
-assert.equal(P.get("labs.notebook"), true);
 assert.equal(labs.butterEnabled("visualHistory"), true);
 assert.equal(labs.butterEnabled("numericFields"), true);
 assert.deepEqual(JSON.parse(P.exportJSON()).values, optIns);
+P.reset();
+// A graduated Butter feature (AtriumPrefs.GRADUATED) is on by default in prefs and labs alike.
+// A stored false still turns it off; Reset brings the default back. Beta features stay off.
+assert.deepEqual(P.GRADUATED, ["links"]);
+assert.ok(Object.isFrozen(P.GRADUATED));
+assert.equal(P.get("butter.links"), true);
+assert.equal(labs.butterEnabled("links"), true);
+assert.equal(P.get("butter.query"), false);
+assert.equal(labs.butterEnabled("query"), false);
+const graduatedEvents = [], offGraduated = P.on("butter.links", event => graduatedEvents.push(event.value));
+P.set("butter.links", true);
+assert.equal(JSON.parse(store.get(P.STORE) ?? "{\"values\":{}}").values["butter.links"], undefined, "the default is not stored");
+P.set("butter.links", false);
+assert.equal(P.get("butter.links"), false);
+assert.equal(labs.butterEnabled("links"), false);
+assert.equal(JSON.parse(store.get(P.STORE)).values["butter.links"], false);
+P.reload();
+assert.equal(P.get("butter.links"), false, "an explicit off switch survives a reload");
+P.reset(["butter.links"]);
+assert.equal(P.get("butter.links"), true);
+assert.deepEqual(graduatedEvents, [false, true]);
+offGraduated();
+store.set(P.STORE, JSON.stringify({format:P.FORMAT, version:P.VERSION, values:{"butter.links":"false"}}));
+P.reload();
+assert.equal(P.get("butter.links"), true, "only a stored boolean false turns a graduated feature off");
 P.reset();
 const page=P.registerPage({id:"demo",title:"Demo",order:50,render(){}});
 assert.ok(P.pages().some(p=>p.id==="demo"));page.dispose();assert.ok(!P.pages().some(p=>p.id==="demo"));
@@ -154,5 +150,6 @@ const size=require("node:fs").readFileSync(require("node:path").join(__dirname,"
 // 50,500 on 2026-11-19: the extend() hook that lets prefs-storage.js add tools' own keys to export and reset.
 // 51,000 on 2026-11-20: Schematic › General › Single "\" negation (a row on an existing page; the redraw lives in sch-appearance.js).
 // The Settings sidebar, responsive page picker and per-setting reset share the same lazy Preferences module.
-assert.ok(size<57000,"prefs.js "+size+" bytes");
+// 57,500 on 2026-11-29: the list of Butter features out of beta (GRADUATED), which get() and startup read before any lazy module loads.
+assert.ok(size<57500,"prefs.js "+size+" bytes");
 console.log("SHIM-OK prefs");

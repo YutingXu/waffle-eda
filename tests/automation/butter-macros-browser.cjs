@@ -91,7 +91,6 @@ async function run(browser) {
     await page.evaluate(ids => AtriumNavHost.select(ids, ids[0]), ids);
     await page.waitForFunction(() => AtriumKeymap.command("butter.macros.alias.width-and-rules"));
     await page.locator("#canvas").focus();
-    await page.evaluate(() => AtriumPrefs.set("labs.notebook", true));
     const bounds = await page.locator("#canvas").boundingBox();
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     await page.keyboard.press("/");
@@ -314,6 +313,36 @@ async function run(browser) {
     await decide(true, .64);
     await page.evaluate(() => AtriumNavHost.act("undo"));
     assert.deepEqual(await getWidths(), originals);
+
+    // Late width commit after selection has moved records explicit ids and replays on the original tracks.
+    const late = await page.evaluate(async ({ids}) => {
+      const h = AtriumNavHost, d = h.doc();
+      const other = d.items.find(i => i.kind === "track" && !ids.includes(i.id));
+      const otherWidth = other.width;
+      h.select(ids, ids[0]);
+      await AtriumLazy.need("AtriumPCBSelectionInspector");
+      await AtriumButterEditor.apply("butter.macros.record-start", {});
+      const widthInput = document.querySelector("#inspector [aria-label^='Width']");
+      // Change selection before committing the rendered inspector width field.
+      h.select([other.id], other.id);
+      widthInput.value = "0.52";
+      widthInput.dispatchEvent(new Event("change", {bubbles:true}));
+      const steps = (await AtriumButterEditor.apply("butter.macros.record-stop", {})).result.steps;
+      await h.act("undo");
+      const replay = await AtriumButterEditor.apply("butter.macros.run", {
+        macro: {id:Atrium.id(), format:"waffle-macro", version:1, name:"Late width", alias:"late-width", steps}
+      });
+      const editedWidths = ids.map(id => d.items.find(i => i.id === id).width);
+      const untouchedOther = d.items.find(i => i.id === other.id).width;
+      await h.act("undo");
+      return {steps, replayChanges:replay.changes, editedWidths, untouchedOther, otherWidth};
+    }, {ids});
+    assert.equal(late.steps.length, 1);
+    assert.equal(late.steps[0].command, "butter.macros.set-track-width");
+    assert.deepEqual(late.steps[0].args.ids, ids, "late commit records the original track ids");
+    assert.deepEqual(late.editedWidths, [.52, .52]);
+    assert.equal(late.untouchedOther, late.otherWidth, "replaying the late macro leaves the later selection untouched");
+
     await page.evaluate(() => AtriumPrefs.set("butter.macros", false));
     assert.equal(await page.evaluate(() => AtriumKeymap.command("butter.macros.alias.width-and-rules")), null);
     assert.equal(await page.evaluate(() => AtriumButter.run("butter.macros.list").catch(error => error.code)), "butter_disabled");

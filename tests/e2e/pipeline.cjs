@@ -17,6 +17,7 @@ const C = require("../formats/gerber-compare.cjs");
 const Films = require("../altium-fidelity/films.cjs");
 const AltiumOracle = require("./altium-oracle.cjs");
 const KicadOracle = require("./kicad-oracle.cjs");
+const EagleOracle = require("./eagle-oracle.cjs");
 const {TOL, face, faceRow, segRow, arcRow} = require("./pipeline-rows.cjs");
 const Render = require("./render.cjs");
 
@@ -253,7 +254,10 @@ function primitiveChecks(source, actual, label) {
     for (const r of extra) inc(byCat, "extra " + r.cat);
     let nets = 0;
     const netDetail = [];
-    for (const [s, w] of pairs) if (s.net && w.net !== undefined && w.net !== "" && s.net !== w.net) { nets++; netDetail.push(describe(s) + " net " + s.net + " -> " + w.net); }
+    for (const [s, w] of pairs) {
+      const sn = s.net || "", wn = w.net || "";
+      if (sn !== wn) { nets++; netDetail.push(describe(s) + " net " + (sn || "(none)") + " -> " + (wn || "(none)")); }
+    }
     out.push(check("model." + kind, !missing.length && !extra.length && !nets,
       {source:source.rows[kind].length, waffle:actual.rows[kind].length, matched:pairs.length, approximated:(approximated[kind] || []).length,
         missing:missing.length, extra:extra.length, netMismatch:nets, byCategory:byCat},
@@ -313,6 +317,12 @@ function polygonChecks(sourceCount, model) {
 // A board file read by its independent oracle, as neutral rows: {kicad, copper:{rows, parts}, nets, outline, pours}.
 // Each part is read when first asked for, so a reader that throws on one loses only that check.
 function oracleBoard(file) {
+  if (/\.brd$/i.test(file.name)) {
+    const src = EagleOracle.readBoard(new TextDecoder().decode(file.bytes)), once = fn => { let value, done = false; return () => done ? value : (done = true, value = fn()); };
+    const copper = once(() => EagleOracle.copper(src)), nets = once(() => EagleOracle.padNetGroups(src)), outline = once(() => EagleOracle.outline(src));
+    return {kicad:false, eagle:true, get copper() { return copper(); }, get nets() { return nets(); }, get outline() { return outline(); },
+      get pours() { return EagleOracle.pours(src); }, fixed:EagleOracle.fixed(src)};
+  }
   const kicad = /\.kicad_pcb$/i.test(file.name);
   const src = kicad ? KicadOracle.readBoard(new TextDecoder().decode(file.bytes)) : AltiumOracle.readBoard(file.bytes);
   const once = fn => { let value, done = false; return () => done ? value : (done = true, value = fn()); };
@@ -359,17 +369,32 @@ function outputDigest(gen) {
   return out;
 }
 
-// Protel netlist: "(" NET "REF-PIN"... ")" blocks.
-function protelGroups(text) {
-  const groups = new Map();
-  for (const block of text.split(/\(\s*\r?\n/).slice(1)) {
-    const lines = block.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const end = lines.indexOf(")");
-    const body = end < 0 ? lines : lines.slice(0, end);
-    if (!body.length || body[0].startsWith("[")) continue;
-    const [net, ...nodes] = body;
-    groups.set(net, new Set(nodes.map(n => { const i = n.lastIndexOf("-"); return n.slice(0, i) + "." + n.slice(i + 1); })));
+// Protel netlist: "[" DESIGNATOR ... "]" parts and "(" NET "REF-PIN"... ")" net blocks.
+function protelGroups(text, knownRefs) {
+  const refs = new Set(knownRefs || []), groups = new Map();
+  const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] === "[") {
+      if (i + 1 < lines.length && lines[i + 1] !== "]") refs.add(lines[i + 1]);
+      while (i + 1 < lines.length && lines[i] !== "]") i++;
+    } else if (lines[i] === "(") {
+      const net = lines[++i];
+      if (!net || net === ")") continue;
+      const raw = [];
+      while (i + 1 < lines.length && lines[i + 1] !== ")") raw.push(lines[++i]);
+      if (lines[i + 1] === ")") i++;
+      groups.set(net, raw);
+    }
   }
+  const sortedRefs = [...refs].sort((a, b) => b.length - a.length);
+  const splitNode = n => {
+    for (const r of sortedRefs) if (n.startsWith(r + "-")) return r + "." + n.slice(r.length + 1);
+    let i = n.lastIndexOf("-");
+    if (i <= 0) return n;
+    while (i > 1 && n[i - 1] === "-") i--;
+    return n.slice(0, i) + "." + n.slice(i + 1);
+  };
+  for (const [net, raw] of groups) groups.set(net, new Set(raw.map(splitNode)));
   return groups;
 }
 
@@ -442,10 +467,16 @@ function pnpCheck(gen, referenceText) {
   const file = gen.fab.files.find(f => f.kind === "pnp");
   const ref = placementTable(referenceText), out = new Map(placementTable(file.content).map(r => [r.ref, r]));
   const pairs = ref.filter(r => out.has(r.ref)).map(r => [r, out.get(r.ref)]);
+  const finite = (r, o) => [r.x, r.y, r.rot, o.x, o.y, o.rot].every(Number.isFinite);
+  const validPairs = pairs.filter(([r, o]) => finite(r, o));
   const median = xs => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
-  const dx = median(pairs.map(([r, o]) => r.x - o.x)), dy = median(pairs.map(([r, o]) => r.y - o.y));
+  const dx = median(validPairs.map(([r, o]) => r.x - o.x)), dy = median(validPairs.map(([r, o]) => r.y - o.y));
   const bad = [];
   for (const [r, o] of pairs) {
+    if (!finite(r, o)) {
+      bad.push(r.ref + " non-finite PnP value (ref=" + r.x + "," + r.y + "," + r.rot + " out=" + o.x + "," + o.y + "," + o.rot + ")");
+      continue;
+    }
     const d = Math.hypot(o.x + dx - r.x, o.y + dy - r.y), rot = Math.abs(mod(o.rot - r.rot + 180, 360) - 180);
     if (d > TOL.placeMm || rot > TOL.rotDeg || o.side !== r.side) bad.push(r.ref + " " + round(d, 3) + " mm " + round(rot, 2) + " deg " + r.side + "/" + o.side);
   }
@@ -614,7 +645,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
     const na = a.match(num) || [], nb = b.match(num) || [];
     return na.every((x, i) => {
       const places = Math.max((x.split(".")[1] || "").length, (nb[i].split(".")[1] || "").length);
-      return Math.abs(+x - +nb[i]) <= 2 * 10 ** -places + 1e-12;
+      return Math.abs(+x - +nb[i]) <= (places === 0 ? 0 : 2 * 10 ** -places + 1e-12);
     });
   };
   const keys = Object.keys({...first, ...second});
@@ -644,7 +675,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
     check("roundtrip.reopen-no-rewrite", rewritten.length === 0, {members:saved.members.size, resaved:manifest.members.length + 1, rewritten:rewritten.length}, rewritten),
     // The working copy, its legacy view and the reopened project agree on the stored copper: none
     // of them may judge it stale while another does (a background repour would replace it).
-    check("roundtrip.pours-current", pours.reopened === pours.imported && pours.imported === pours.legacy, pours),
+    check("roundtrip.pours-current", (pours.imported === "none" || pours.reopened !== "stale") && pours.reopened === pours.imported && pours.imported === pours.legacy, pours),
     check("roundtrip.outputs-identical", !changed.length, {files:keys.length, byteIdentical:keys.length - changed.length - rounded.length - reordered.length, lastDigitRounding:rounded.length, sameImageReordered:reordered.length, changed:changed.length}, changed.map(k => {
       const xor = /\.(G[A-Z0-9]+|gbr)$/i.test(k) ? (() => { try { return R.compare(C.parseGerber(first[k]), C.parseGerber(second[k])).xorMm2; } catch { return null; } })() : null;
       return describeChange(k) + (xor != null ? ", image XOR " + xor + " mm²" : "");
@@ -679,7 +710,7 @@ function run(spec) {
 
   // 2. Model against the source read independently.
   stage("model", () => {
-    const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb)$/i.test(f.name)));
+    const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb)$/i.test(f.name)) || spec.sources.find(f => /\.brd$/i.test(f.name)));
     sourceChecks(source, model, fixture.id, results);
     if (source.copper.owned) results.push(check("model.pour-strokes", true, source.copper.owned, [], false));
   });

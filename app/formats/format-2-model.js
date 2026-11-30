@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 // Project members project to the editor's existing typed model. Filesystem grants belong to callers.
 globalThis.AtriumFormat2Model = (() => {
   const G = globalThis, F = G.AtriumFormat2, V = G.AtriumFormat2Values, U = G.AtriumFormat2Units;
@@ -218,10 +219,7 @@ globalThis.AtriumFormat2Model = (() => {
 
   function base64(text) {
     if (typeof text !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length % 4 === 1) fail("Invalid base64 asset bytes.");
-    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
-    if (typeof G.atob === "function") return Uint8Array.from(G.atob(text), c => c.charCodeAt(0));
-    if (G.AtriumImportFormats) return G.AtriumImportFormats.base64(text);
-    fail("This loader lacks a base64 decoder.");
+    try { return G.AtriumBase64.decode(text); } catch { fail("Invalid base64 asset bytes."); }
   }
   function attach(state, input, mediaType) {
     if (!state) fail("Import or stage the attachment before saving its reference.");
@@ -1403,16 +1401,19 @@ globalThis.AtriumFormat2Model = (() => {
   }
   function certifyCopper(current, result) {
     if (![...current.values()].some(ids => ids.length) && !current.stamps?.size) return;
-    const engine = [...current.values()].some(ids => ids.length) ? copperEngine() : null, native = manifest(result.manifest).project, files = new Map();
+    const engine = [...current.values()].some(ids => ids.length) ? copperEngine() : null;
+    const {project: native, members} = manifest(result.manifest);
+    const names = new Map(members.map(m => [m.id, m.name])), files = new Map();
     for (const member of result.files) {
       const header = member.file.header;
       if (header.kind === "library") native.library.push(library(member.file));
+      if (header.kind === "schematic") native.documents.push(document(member.file, {name: names.get(header.id)}));
       if (header.kind === "pcb") files.set(header.id, member);
     }
     const nativeDefs = new Map(native.library.map(d => [d.id, d]));
     const boards = new Map();
     for (const documentId of new Set([...current.keys(), ...(current.stamps || [])])) {
-      const board = document(files.get(documentId).file);
+      const board = document(files.get(documentId).file, {name: names.get(documentId)});
       native.documents.push(board); // Inherited rules require the board to belong to this project.
       boards.set(documentId, board);
     }

@@ -10,6 +10,7 @@ globalThis.AtriumEditorFiles = (() => {
     "import_save.editor.downloaded": "Downloaded {name}. The working design still needs a save.",
     "import_save.editor.exported_snapshot": "Exported a saved snapshot. Newer changes remain open.",
     "import_save.editor.exported": "Exported {name}.",
+    "import_save.editor.no_changes": "No unsaved changes",
     "import_save.editor.preference_failed": "Exported {name}. Waffle couldn’t remember the destination. {error}",
     "import_save.editor.opening": "Opening {name}…",
     "import_save.editor.opening_count": "Opening {name}… {done} of {total}"
@@ -93,11 +94,12 @@ globalThis.AtriumEditorFiles = (() => {
   }
   async function newProject({before,units,fab,show,info}) {
     promptValue("New project","Untitled",async name => {
-      if (!await before()) return;
       const project = globalThis.Atrium.project(name,globalThis.AtriumParts.catalogue);
       if (units() === "mil") project.units = "mil";
       for (const doc of project.documents) globalThis.AtriumPrefs?.sheetDefaults?.(doc);
-      const rules = await fab(project);
+      // The fab preset loads inside the leave, so the old project is left only once the new one is ready to show.
+      let rules;
+      if (!await before(async () => { rules = await fab(project); })) return;
       show(project,project.documents[0].id);
       info(rules ? "Project created with " + rules + " rules" : "Project created");
     });
@@ -242,6 +244,10 @@ globalThis.AtriumEditorFiles = (() => {
   function saveImported(state, options, ctx) {
     if (state.operation) return state.operation.promise;
     const {host,folderUI,folderContext,clean} = ctx;
+    if (!options?.as && !options?.nativeOnly && !host.isDirty() && (state.exported || host.revision() === state.savedRevision)) {
+      host.info(t("import_save.editor.no_changes"));
+      return Promise.resolve(true);
+    }
     const controller = new AbortController(), signal = controller.signal;
     function check() {
       signal.throwIfAborted();
@@ -270,7 +276,7 @@ globalThis.AtriumEditorFiles = (() => {
         }
         const revision = host.revision();
         state.name = host.project().name;
-        const result = await exporter.exportImported({session:state,project:host.project(),choice,signal,anchor:options.anchor,isCurrent:state.current});
+        const result = await exporter.exportImported({session:state,project:host.project(),getProject:()=>host.project(),choice,signal,anchor:options.anchor,isCurrent:state.current,onStatus:text=>host.info(text)});
         check();
         if (result.status !== "exported") {
           if (result.status === "downloaded") host.info(t("import_save.editor.downloaded",{name:result.name}));
@@ -283,6 +289,7 @@ globalThis.AtriumEditorFiles = (() => {
         }
         state.state = result.remembered ? "export-preferred" : "exported";
         state.exported = true;
+        state.savedRevision = result.revision ?? revision;
         clean();
         host.info(result.preferenceError ? t("import_save.editor.preference_failed",{name:result.name,error:result.preferenceError}) :
           t("import_save.editor.exported",{name:result.name}));
@@ -413,7 +420,7 @@ globalThis.AtriumEditorFiles = (() => {
       }
       const reader = await AtriumLazy.need("AtriumDesignReader");
       return await reader.open(selection,options,host,{
-        context:ctx.context,mayReplace:ctx.mayReplace,adopt:ctx.adopt,report,fitOpened:ctx.fitOpened,progress,
+        context:ctx.context,leave:ctx.leave,adopt:ctx.adopt,report,fitOpened:ctx.fitOpened,progress,
         prepareImported:input => prepareImported(input,host),activateImported
       });
     } catch (error) {
@@ -426,5 +433,5 @@ globalThis.AtriumEditorFiles = (() => {
     }
   }
   return Object.freeze({report,promptValue,confirmReplace,open,newProject,addDocument,renameDocument,nativeMemberSuffixes,nativeFiles,
-    importStatus,syncImportHint,bindSource,saveImported,restoreImported});
+    importStatus,syncImportHint,bindSource,saveImported,restoreImported,retireDraft});
 })();

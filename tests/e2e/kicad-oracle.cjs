@@ -162,6 +162,11 @@ function outline(board) {
       pts[0] = a; pts[32] = b; pieces.push(pts);
     }
   }
+  return chainOutline(pieces);
+}
+
+function chainOutline(pieces) {
+  pieces = pieces.slice();
   const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3, rings = [];
   while (pieces.length) {
     const ring = pieces.shift().slice();
@@ -181,4 +186,4 @@ function outline(board) {
   return rings.sort((x, y) => area(y) - area(x))[0] || [];
 }
 
-module.exports = {parse, readBoard, copper, padNetGroups, outline, circle};
+module.exports = {parse, readBoard, copper, padNetGroups, outline, chainOutline, circle};

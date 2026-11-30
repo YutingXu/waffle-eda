@@ -132,22 +132,44 @@ globalThis.AtriumThemePicker = (() => {
     return qp.d;
   }
   function buildPicker() {
-    const d = el("dialog", "thq-dialog"); d.setAttribute("aria-label", t("Select color theme"));
-    const input = el("input", "thq-input ui-field"); input.type = "text"; input.spellcheck = false;
-    input.placeholder = t("Select Color Theme (Up/Down Keys to Preview)"); input.setAttribute("role", "combobox");
+    const d = el("dialog", "ui-dialog thq-dialog"); d.setAttribute("aria-label", t("Select color theme"));
+    const top = el("div", "thq-top");
+    const input = el("input", "thq-input ui-field"); input.type = "search"; input.spellcheck = false;
+    input.placeholder = t("Filter color themes…"); input.setAttribute("role", "combobox");
+    input.setAttribute("aria-label", t("Filter color themes"));
     input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", "thq-list"); input.setAttribute("aria-autocomplete", "list");
+    const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(input, {cls: "thq-search"}) : input;
+    const closeX = el("button", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", t("Close color theme picker"));
+    closeX.onclick = () => { revert(); d.close(); };
+    top.append(searchWrap, closeX);
     const list = el("ul", "ui-list thq-list"); list.id = "thq-list"; list.dataset.layout = "flush"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", t("Color themes"));
-    const foot = el("div", "thq-foot");
-    foot.append(button(t("Customize Current Theme…"), () => { commit(); act("theme-editor"); }, "thq-link"),
-      button(t("Import Theme…"), () => { commit(); importFile(); }, "thq-link"),
+    const foot = el("footer", "thq-foot");
+    const footLeft = el("div", "thq-foot-links");
+    const links = [
+      button(t("Customize…"), () => { commit(); act("theme-editor"); }, "ui-button", t("Customize Current Theme…")),
+      button(t("Import…"), () => { commit(); importFile(); }, "ui-button", t("Import Theme…")),
       button(t("Appearance Settings…"), () => {
         commit(); d.addEventListener("close", () => act("theme-preferences"), {once: true}); d.close();
-      }, "thq-link"));
-    d.append(input, list, foot);
-    for (const b of foot.querySelectorAll("button")) { b.dataset.variant = "quiet"; b.dataset.size = "sm"; }
-    AtriumShell.adoptDialog(d, {body:[input, list], actions:foot});
+      }, "ui-button")
+    ];
+    for (const b of links) { b.dataset.variant = "quiet"; b.dataset.size = "sm"; }
+    footLeft.append(...links);
+    const hints = el("div", "thq-hints"); hints.setAttribute("aria-hidden", "true");
+    if (globalThis.AtriumShortcut?.render && globalThis.AtriumKeymap?.displayKeys) {
+      const mkHint = (keys, label) => {
+        const s = el("span", "thq-hint");
+        for (const k of keys) s.append(AtriumShortcut.render(k, {variant: "keycap"}));
+        s.append(el("span", null, label));
+        return s;
+      };
+      hints.append(mkHint(["Up", "Down"], t("preview")), mkHint(["Enter"], t("apply")));
+    }
+    foot.append(footLeft, hints);
+    d.append(top, list, foot);
+    AtriumShell.adoptDialog(d, {body: [top, list], actions: foot, order: "provided"});
     input.addEventListener("input", () => renderPicker(qp.items[qp.active]?.id, true));
     d.addEventListener("keydown", e => {
+      if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ""; renderPicker(qp.items[qp.active]?.id, true); return; }
       const n = qp.items.length; if (!n && e.key !== "Escape") return;
       const step = {ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8}[e.key];
       if (step) { e.preventDefault(); move(Math.max(0, Math.min(n - 1, qp.active + step))); }
@@ -177,11 +199,15 @@ globalThis.AtriumThemePicker = (() => {
         const name = el("span", "thq-name", x.name);
         const detail = el("span", "thq-detail", x.source === "extension" ? t("themes.from_ext", {ext: x.ext}) : x.source === "user" ? t("themes.your_theme") : x.id === current ? "" : "");
         li.append(strip(x.id), name, detail);
-        if (x.id === current) li.append(el("span", "thq-current", t("themes.current")));
+        if (x.id === current) {
+          const badge = el("span", "ui-badge thq-current", t("themes.current"));
+          badge.dataset.tone = "accent";
+          li.append(badge);
+        }
         frag.append(li); qp.items.push(x);
       }
     }
-    if (!qp.items.length) { const li = el("li", "thq-empty", t("No matching themes.")); li.setAttribute("role", "presentation"); frag.append(li); }
+    if (!qp.items.length) { const li = el("li", "ui-empty thq-empty", t("No matching themes.")); li.setAttribute("role", "presentation"); frag.append(li); }
     qp.list.replaceChildren(frag);
     let i = qp.items.findIndex(x => x.id === keep);
     if (i < 0) i = typed ? 0 : Math.max(0, qp.items.findIndex(x => x.id === current));
@@ -235,7 +261,10 @@ globalThis.AtriumThemePicker = (() => {
   const pages = new Set();
   let statusNode = null;
   function status(text, error) {
-    for (const p of pages) { const s = p.querySelector(".thp-status"); if (s) { s.textContent = text || ""; s.classList.toggle("is-error", !!error); } }
+    for (const p of pages) {
+      const s = p.querySelector(".thp-status");
+      if (s) { s.textContent = text || ""; if (error) s.dataset.tone = "danger"; else delete s.dataset.tone; }
+    }
     if (!pages.size && text) info(text);
   }
   function setSafe(partial, persist = true) { try { T.set(partial, {persist}); status(""); } catch (e) { status(e.message, true); } }
@@ -267,15 +296,15 @@ globalThis.AtriumThemePicker = (() => {
     const themes = appearanceGroup(n, "theme", t("Color theme"));
     // The gallery is the picker, so the actions sit on the heading row and the themes need no card around them.
     const tools = el("div", "thg-tools");
-    tools.append(button(t("Customize…"), () => act("theme-editor"), null, t("Edit any colour on top of the current theme")),
-      button(t("Import theme…"), importFile, null, t("A Waffle theme (.json) or a VS Code colour theme")),
-      button(t("Export theme…"), () => exportFile(), null, t("Save the current theme as a Waffle theme JSON file")));
+    tools.append(button(t("Customize…"), () => act("theme-editor"), "ui-button", t("Edit any colour on top of the current theme")),
+      button(t("Import theme…"), importFile, "ui-button", t("A Waffle theme (.json) or a VS Code colour theme")),
+      button(t("Export theme…"), () => exportFile(), "ui-button", t("Save the current theme as a Waffle theme JSON file")));
     const grid = el("div", "thg-grid"); grid.setAttribute("role", "radiogroup"); grid.setAttribute("aria-label", t("Color theme"));
     themes.classList.add("thg-gallery"); themes.parentElement.classList.add("thg-group");
     themes.before(tools); themes.append(grid); c.grid = grid;
     // Follow the OS light/dark setting, with a preferred theme for each.
-    const follow = el("label", "thp-check"), followBox = el("input", "ui-checkbox"); followBox.type = "checkbox";
-    if (preferences) { followBox.setAttribute("role", "switch"); followBox.classList.add("ui-switch"); follow.classList.add("ui-switch-row"); }
+    const follow = el("label", preferences ? "thp-check ui-switch-row" : "thp-check"), followBox = el("input", preferences ? "ui-switch" : "ui-checkbox"); followBox.type = "checkbox";
+    if (preferences) followBox.setAttribute("role", "switch");
     follow.append(followBox, el("span", null, t("Follow the operating system's light/dark setting")));
     followBox.addEventListener("change", () => setSafe({followSystem: followBox.checked}));
     const followRow = el("div", "thp-follow");
@@ -299,7 +328,7 @@ globalThis.AtriumThemePicker = (() => {
     };
     swatch("", t("Theme default")).addEventListener("change", () => setSafe({accent: ""}));
     for (const a of T.ACCENTS) swatch(a.hex, t(a.label), a.hex).addEventListener("change", () => setSafe({accent: a.hex}));
-    const custom = el("input"); custom.type = "color"; custom.className = "thp-custom"; custom.setAttribute("aria-label", t("Custom accent colour")); custom.title = t("Custom accent colour");
+    const custom = el("input"); custom.type = "color"; custom.className = "ui-color-well thp-custom"; custom.setAttribute("aria-label", t("Custom accent colour")); custom.title = t("Custom accent colour");
     custom.addEventListener("input", () => setSafe({accent: custom.value}, false));
     custom.addEventListener("change", () => setSafe({accent: custom.value}));
     swatches.append(custom); c.custom = custom;
@@ -317,14 +346,15 @@ globalThis.AtriumThemePicker = (() => {
     c.density = density.inputs; c.font = font.inputs; c.motion = motion.inputs;
     // Canvas overrides.
     const canvasSet = appearanceGroup(n, "canvas", t("Canvas"));
-    const fc = el("label", "thp-check"), fcBox = el("input", "ui-checkbox"); fcBox.type = "checkbox";
-    if (preferences) { fcBox.setAttribute("role", "switch"); fcBox.classList.add("ui-switch"); fc.classList.add("ui-switch-row"); }
+    const fc = el("label", preferences ? "thp-check ui-switch-row" : "thp-check"), fcBox = el("input", preferences ? "ui-switch" : "ui-checkbox"); fcBox.type = "checkbox";
+    if (preferences) fcBox.setAttribute("role", "switch");
     fc.append(fcBox, el("span", null, t("Canvas colours follow the colour theme")));
     fcBox.addEventListener("change", () => setSafe({canvas: {follow: fcBox.checked}}));
     c.canvasFollow = fcBox; c.colors = [];
     const colorControl = (label, key) => {
-      const wrap = el("span", "thp-color"), input = el("input"), clear = button(t("Default"), () => setSafe({canvas: {[key]: ""}}), "thp-default");
-      input.type = "color"; input.setAttribute("aria-label", label); clear.setAttribute("aria-label", t("themes.what_use_the_theme_default", {what: label}));
+      const wrap = el("span", "thp-color"), input = el("input"), clear = button(t("Default"), () => setSafe({canvas: {[key]: ""}}), "ui-button thp-default");
+      clear.dataset.size = "sm";
+      input.className = "ui-color-well"; input.type = "color"; input.setAttribute("aria-label", label); clear.setAttribute("aria-label", t("themes.what_use_the_theme_default", {what: label}));
       input.addEventListener("input", () => setSafe({canvas: {[key]: input.value}}, false));
       input.addEventListener("change", () => setSafe({canvas: {[key]: input.value}}));
       wrap.append(input, clear); c.colors.push({input, clear, key}); return wrap;
@@ -332,7 +362,7 @@ globalThis.AtriumThemePicker = (() => {
     canvasSet.append(fc, field(t("PCB background"), colorControl(t("PCB background"), "pcbBackground")),
       field(t("Schematic workspace"), colorControl(t("Schematic workspace"), "schBackground")),
       field(t("Schematic sheet"), colorControl(t("Schematic sheet"), "schSheet"), t("Layer colours come from the theme; View Configuration (L) overrides them per layer.")));
-    const st = el("p", "thp-status"); st.setAttribute("role", "status");
+    const st = el("p", "ui-status-line thp-status"); st.setAttribute("role", "status");
     page.append(...[themes, osSet, accentSet, layout, canvasSet].map(card => card.parentElement), st);
     for (const f of page.querySelectorAll(".thp-group")) f.dataset.search = f.textContent.toLowerCase();
     page._thg = c; pages.add(page);
@@ -353,7 +383,8 @@ globalThis.AtriumThemePicker = (() => {
         card.append(input, thumb(x.id), name);
         if (x.description) card.title = x.description;
         if (x.source === "user") {
-          const del = button("", () => { if (Lib().removeUser(x.id)) { forget(x.id); refresh(); status(t("themes.removed_name", {name: x.name})); } }, "thg-remove", t("themes.remove_name", {name: x.name}));
+          const del = button("×", () => { if (Lib().removeUser(x.id)) { forget(x.id); refresh(); status(t("themes.removed_name", {name: x.name})); } }, "ui-button ui-close thg-remove", t("themes.remove_name", {name: x.name}));
+          del.dataset.variant = "quiet"; del.dataset.fill = "overlay";
           del.setAttribute("aria-label", t("themes.remove_name", {name: x.name})); card.append(del);
         }
         frag.append(card);

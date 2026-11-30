@@ -152,7 +152,7 @@ globalThis.AtriumCamera = (() => {
     const packet = wheelPacket(e);
     if (!packet) return true;
     const {steps, detent, pinch} = packet;
-    // Contact arbitration can decline this packet before measuring its canvas or moving the camera.
+    // Contact arbitration can decline the packet or supply a lazy pointer anchor.
     if (typeof at === "function" && !(at = at(pinch))) return true;
     if (steps?.length > 1) {
       for (const step of steps) wheelStep({...step, isTrusted:true, deltaMode:0, deltaX:0,
@@ -166,7 +166,8 @@ globalThis.AtriumCamera = (() => {
     // or tool change wins if it happened before the deferred DOM event reached this view.
     if (detent && e.isTrusted && globalThis.__waffleIsWheelNotch &&
         e.timeStamp < Math.max(wheelInterrupted, viewWheelInterrupted.get(view) ?? -Infinity)) return;
-    const a = action(e, cfg, canvas?.clientHeight || 800, detent, pinch);
+    const page = e.deltaMode === 2 || action !== wheelAction ? canvas?.clientHeight || 800 : undefined;
+    const a = action(e, cfg, page, detent, pinch);
     const glide = detent && a.zoom && redraw && view.zoomScale && globalThis.AtriumMotion?.animate && animate();
     if (!glide) {
       // Apply the accepted zoom before panning in screen pixels. One draw shows both changes.
@@ -175,7 +176,8 @@ globalThis.AtriumCamera = (() => {
     }
     takeCamera(view, true);
     if (a.zoom) {
-      const at = a.at === "centre" ? [(canvas?.clientWidth || 0) / 2, (canvas?.clientHeight || 0) / 2] : s;
+      const at = a.at === "centre" ? [(canvas?.clientWidth || 0) / 2, (canvas?.clientHeight || 0) / 2] :
+        typeof s === "function" ? s() : s;
       const trace = deliveredAt !== undefined && !pinch && Number.isFinite(e.timeStamp) ? {stamp:e.timeStamp, deliveredAt, source} : null;
       if (glide) { notchZoom(view, canvas, a.zoom, at, redraw, trace); return; }
       const scale = trace && view.camera().scale;
@@ -289,7 +291,9 @@ globalThis.AtriumCamera = (() => {
   }
   const DIR = {left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1]};
   function panKey(d, fast) {
-    const c = host()?.canvas?.(), w = c?.clientWidth || 800, h = c?.clientHeight || 600;
+    // Use the viewport the editor has already measured for the displayed camera.
+    const H = host(), c = H?.canvas?.(), size = H?.cameraPanSize?.();
+    const w = Math.round(size?.width) || c?.clientWidth || 800, h = Math.round(size?.height) || c?.clientHeight || 600;
     const step = Math.min(w, h) * .12 * cfg["camera.panSpeed"] * (fast ? 3.5 : 1);
     panBy(DIR[d][0] * step, DIR[d][1] * step);
   }
@@ -514,12 +518,12 @@ globalThis.AtriumCamera = (() => {
       ctl.append(s); w.append(l, ctl); helpText(w, s, help); return s;
     }
     function check(g, key, label, help) {
-      const w = wrap(g, label, help, key), id = "cam-" + key.replace(/\W/g, "-"), i = el("input", "ui-checkbox"), l = el("label", "ui-checkbox-row");
-      w.classList.add("prf-check"); i.type = "checkbox"; i.id = id; i.checked = !!cfg[key]; i.onchange = () => setPref(key, i.checked);
+      const w = wrap(g, label, help, key), id = "cam-" + key.replace(/\W/g, "-"), i = el("input", "ui-switch"), l = el("label", "ui-switch-row");
+      w.classList.add("prf-check"); i.type = "checkbox"; i.setAttribute("role", "switch"); i.id = id; i.checked = !!cfg[key]; i.onchange = () => setPref(key, i.checked);
       l.htmlFor = id; l.append(i, el("span", null, label)); w.append(l); helpText(w, i, help); return i;
     }
     function range(g, key, label, help) {
-      const w = wrap(g, label, help, key), id = "cam-" + key.replace(/\W/g, "-"), l = el("label", "prf-label", label), i = el("input"), out = el("output", "prf-unit"), ctl = el("span", "prf-control");
+      const w = wrap(g, label, help, key), id = "cam-" + key.replace(/\W/g, "-"), l = el("label", "prf-label", label), i = el("input", "ui-slider"), out = el("output", "ui-field-unit prf-unit"), ctl = el("span", "prf-control");
       const [lo, hi] = RANGES[key];
       i.type = "range"; i.id = l.htmlFor = id; i.min = String(lo * 100); i.max = String(hi * 100); i.step = "5"; i.value = String(Math.round(cfg[key] * 100));
       out.textContent = i.value + "%"; i.oninput = () => { out.textContent = i.value + "%"; setPref(key, +i.value / 100); };
@@ -535,16 +539,14 @@ globalThis.AtriumCamera = (() => {
     for (const [k, t] of KEYS) { const w = wrap(bg, k, t); w.classList.add("prf-link"); w.append(el("span", "prf-label", k), el("small", "prf-help", t)); }
     const cg = group("Camera");
     check(cg, "camera.animate", "Animate camera moves", "Smooth moves follow your reduced-motion setting.");
-    if (globalThis.AtriumLabs?.notebookEnabled() !== false) {
-      check(cg, "camera.momentum", "Continue panning after a two-finger swipe", "Touch again to stop. Reduced motion also turns this off.");
-      check(cg, "camera.rotate", "Rotate the canvas with two fingers", "Turn two fingers around their midpoint to rotate the view.");
-    }
+    check(cg, "camera.momentum", "Continue panning after a two-finger swipe", "Touch again to stop. Reduced motion also turns this off.");
+    check(cg, "camera.rotate", "Rotate the canvas with two fingers", "Turn two fingers around their midpoint to rotate the view.");
     range(cg, "camera.panSpeed", "Keyboard and edge pan speed");
     select(cg, "camera.edgeScroll", "Edge scrolling", [["auto", "With the RTS camera key preset"], ["on", "On"], ["off", "Off"]],
       "Pan when the pointer rests at a canvas edge.");
     const K = globalThis.AtriumKeymap, rts = wrap(cg, "RTS camera keys WASD preset", "W A S D pan; Altium's W and A, S, D sequences move aside (E, G and E, S keep align and select)");
     rts.classList.add("prf-link");
-    const rb = el("button", "prf-button"); rb.type = "button";
+    const rb = el("button", "ui-button prf-button"); rb.type = "button";
     const label = () => { rb.textContent = K?.preset?.() === "rts" ? "Use the Altium-style keys" : "Use the RTS camera keys (WASD)"; };
     rb.onclick = () => { try { K.setPreset(K.preset() === "rts" ? "altium" : "rts"); } catch {} label(); edgeSync(); };
     label();
@@ -565,7 +567,7 @@ globalThis.AtriumCamera = (() => {
     }
     kg.append(list);
     const r = wrap(kg, "Keyboard shortcuts", "rebind"); r.classList.add("prf-link");
-    const kb = el("button", "prf-button", "Keyboard shortcuts…"); kb.type = "button"; kb.onclick = () => { try { K?.open?.({kind: host()?.doc?.()?.kind}); } catch {} };
+    const kb = el("button", "ui-button prf-button", "Keyboard shortcuts…"); kb.type = "button"; kb.onclick = () => { try { K?.open?.({kind: host()?.doc?.()?.kind}); } catch {} };
     r.append(kb, el("small", "prf-help", "Every camera key can be rebound."));
   }
 
@@ -574,31 +576,23 @@ globalThis.AtriumCamera = (() => {
     reload(); subscribe();
     const command=(id,title,run)=>{
       H.registerAction(id,()=>{
-        const signal=globalThis.AtriumLabs?.notebookSignal(), view=H.view(), owner=H.doc();
+        const view=H.view(), owner=H.doc();
         const keyboard=globalThis.document?.documentElement?.dataset?.motionInput==="keyboard";
-        if(signal?.aborted)return;
         if(globalThis.AtriumCanvasInput)run(keyboard);
         else globalThis.AtriumLazy?.need("AtriumCanvasInput").then(()=>{
-          if(!signal?.aborted&&H.view()===view&&H.doc()===owner)run(keyboard);
-        },e=>{if(!signal?.aborted)H.info(e.message);});
+          if(H.view()===view&&H.doc()===owner)run(keyboard);
+        },e=>H.info(e.message));
       });
       return globalThis.AtriumKeymap?.registerCommand?.({id:"camera:"+id,title,category:"View",action:id});
     };
-    let notebookCommands;
-    function allowNotebookCommands(enabled) {
-      if (!enabled) { for (const handle of notebookCommands || []) handle?.dispose(); notebookCommands = null; return; }
-      if (notebookCommands) return;
-      notebookCommands=[command("camera-zoom-selection","Zoom to selected object",keyboard=>{
-        const id=H.selection()[0],item=H.doc().items.find(i=>i.id===id);
-        const box=item?globalThis.AtriumNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.AtriumCanvasInput?.documentHit(H.doc())?.box;
-        if(box) globalThis.AtriumCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
-      })];
-      for(const [id,title,step] of [["left","Rotate view counterclockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){
-        notebookCommands.push(command("camera-turn-"+id,title,()=>{const v=H.view();takeCamera(v);v.rotate(step?step*Math.PI/12:-(v.camera().rotation||0));H.redraw();}));
-      }
+    command("camera-zoom-selection","Zoom to selected object",keyboard=>{
+      const id=H.selection()[0],item=H.doc().items.find(i=>i.id===id);
+      const box=item?globalThis.AtriumNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.AtriumCanvasInput?.documentHit(H.doc())?.box;
+      if(box) globalThis.AtriumCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
+    });
+    for(const [id,title,step] of [["left","Rotate view counterclockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){
+      command("camera-turn-"+id,title,()=>{const v=H.view();takeCamera(v);v.rotate(step?step*Math.PI/12:-(v.camera().rotation||0));H.redraw();});
     }
-    allowNotebookCommands(globalThis.AtriumLabs?.notebookEnabled() !== false);
-    globalThis.AtriumLabs?.onChange(allowNotebookCommands);
     H.registerAction("view-back", () => step(-1));
     H.registerAction("view-forward", () => step(1));
     H.registerAction("jump-alert", jumpAlert);

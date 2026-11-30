@@ -25,7 +25,7 @@ module.exports = async function searchKeys(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     assert.equal(await page.locator(".nav-command-centre").count(), 0, "the app bar has no Search field");
-    const palette = page.locator("#palette"), input = palette.getByRole("combobox"), chip = palette.locator(".nav-palette-scope-chip");
+    const palette = page.locator("#palette"), input = palette.getByRole("combobox"), activeTab = palette.locator('.nav-palette-scopes [aria-pressed="true"]');
     for (const kind of ["pcb", "schematic"]) {
       await page.evaluate(k => {const d = AtriumNavHost.project().documents.find(x => x.kind === k); return AtriumNavHost.selectDocument(d.id);}, kind);
       await page.waitForFunction(k => AtriumNavHost.doc().kind === k, kind);
@@ -35,24 +35,22 @@ module.exports = async function searchKeys(browser) {
         await input.waitFor();
         await page.waitForFunction(() => document.activeElement?.matches("#palette [role=combobox]"));
         assert.equal(await input.inputValue(), "", kind + " " + key + ": the field starts empty");
-        if (filter) {
-          await chip.waitFor();
-          assert.equal((await chip.textContent()).trim(), filter, kind + " " + key + " filter");
-          assert.equal(await chip.getAttribute("aria-label"), "Remove " + filter + " scope");
-        } else assert.equal(await chip.isVisible(), false, kind + " " + key + ": no filter");
+        await activeTab.waitFor();
+        const tabLabel = (await activeTab.evaluate(el => (el.querySelector("span:first-child") || el).textContent)).trim();
+        assert.equal(tabLabel, filter || "All", kind + " " + key + " filter");
         await page.keyboard.press("Escape");
         await palette.waitFor({state: "hidden"});
       }
-      // The chip widens the filter: ⌘F finds R1's component; removing Project shows commands too.
+      // Backspace widens the filter: ⌘F finds R1's component; removing Project returns to All.
       await page.locator("canvas#canvas").focus();
       await page.keyboard.press("Meta+F");
       await input.fill("R1");
       await palette.getByRole("option").first().waitFor();
-      const groups = () => palette.locator(".nav-palette-group").allTextContents();
+      const groups = () => palette.locator(".nav-palette-group > span:first-child").allTextContents();
       assert.ok(!(await groups()).some(g => /Commands|Settings/.test(g)), kind + ": Project lists objects only " + (await groups()));
       await input.fill("");
       await page.keyboard.press("Backspace");
-      await chip.waitFor({state: "hidden"});
+      await page.waitForFunction(() => document.querySelector('#palette .nav-palette-scopes [aria-pressed="true"]')?.dataset.paletteFilter === "");
       await page.keyboard.press("Escape");
       await palette.waitFor({state: "hidden"});
 

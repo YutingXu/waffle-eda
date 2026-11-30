@@ -6,7 +6,6 @@ import json
 import zlib
 
 from folder_files import FolderError
-from obsolete_project import reject
 
 
 MODEL_HEADER = bytes.fromhex("1f8b08000000000002ff")
@@ -84,7 +83,6 @@ class FolderProject:
 
     def start(self, read, **args):
         raw = read(self.files.path.name)
-        reject(raw, self.files.path.name)
         return self.run("start", raw, **args)[0]
 
     def list_documents(self):
@@ -121,6 +119,7 @@ class FolderProject:
                         raise FolderError("A required attachment failed verification: " + asset["path"])
                     visited.add(asset["path"])
             head, body = self.run("project")
+            head["scoped_members"] = {row["id"]: row["path"] for row in manifest["documents"] + manifest["libraries"]}
             if source_rules:
                 for ref in manifest["imports"]:
                     found = self.run("read_rules", read(ref["path"]), path=ref["path"], documentId=document_id)[0]
@@ -235,7 +234,6 @@ class FolderProject:
         return head["source_sha256"], body
 
     def project_bytes(self, manifest, read, models=False):
-        reject(manifest, self.files.path.name)
         part = self.run("start", manifest, full=True, models=models)[0]
         raw = None
         while part.get("request"):
@@ -271,7 +269,6 @@ class FolderProject:
         if not snapshot.exists:
             return None, None
         if not snapshot.native:
-            reject(snapshot.raw, snapshot.anchor)
             raise ValueError("The revision does not contain a Waffle project manifest.")
 
         def read(ref):

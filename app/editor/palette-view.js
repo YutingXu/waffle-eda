@@ -1,18 +1,19 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 // The view for the shared Command Centre and Insert palette. Search, ranking,
 // placement, and extension dispatch belong to palette.js and its providers.
 globalThis.AtriumPaletteView = (() => {
   const C = globalThis.AtriumNavCommon;
   const t = globalThis.AtriumI18n.define({
-    "palette.command_name": "Command palette",
-    "palette.insert_name": "Insert palette",
-    "palette.search": "Search commands, parts, settings…",
+    "palette.command_name": "Quick Search",
+    "palette.insert_name": "Quick Search",
+    "palette.search": "Search commands, parts, nets, or settings…",
     "palette.search_components": "Search components…",
     "palette.commands": "Type a command…",
     "palette.objects": "Designator, net or pad…",
     "palette.position": "X, Y",
     "palette.insert_search": "Find something to insert…",
-    "palette.close": "Close palette",
+    "palette.close": "Close",
     "palette.back": "Back to results",
     "palette.results": "Results",
     "palette.group_objects": "Objects",
@@ -26,6 +27,7 @@ globalThis.AtriumPaletteView = (() => {
     "palette.preview": "Result preview",
     "palette.preview_symbol": "Symbol for {name}",
     "palette.preview_footprint": "Footprint for {name}",
+    "palette.preview_scene": "Preview of {name}",
     "palette.actions": "Actions",
     "palette.insert": "Insert",
     "palette.goto": "Go to",
@@ -33,6 +35,9 @@ globalThis.AtriumPaletteView = (() => {
     "palette.run": "Run",
     "palette.copy": "Copy",
     "palette.group_top": "Top hit",
+    "palette.group_recent": "Recent",
+    "palette.group_suggested_pcb": "Suggested for PCB",
+    "palette.group_suggested_schematic": "Suggested for Schematic",
     "palette.group_insert": "Insert",
     "palette.group_commands": "Commands",
     "palette.group_jumps": "Jumps",
@@ -50,12 +55,17 @@ globalThis.AtriumPaletteView = (() => {
     "palette.group_notebook": "Notebook",
     "palette.group_clipboard": "Clipboard",
     "palette.help": "Use arrow keys to choose, {activate} to act, and Escape to close.",
-    "palette.options_help": "Use Tab when options are available, or {shortcut} for actions."
+    "palette.options_help": "Use Tab when options are available, or {shortcut} for actions.",
+    "palette.widen_one": "1 match found across All",
+    "palette.widen_many": "{count} matches found across All",
+    "palette.widen_action": "Search all for “{query}”"
   });
 
   const artworkAspects = new WeakMap();
   const GROUPS = new Map([
-    ["Top hit", "palette.group_top"], ["Insert", "palette.group_insert"], ["Commands", "palette.group_commands"],
+    ["Top hit", "palette.group_top"], ["Recent", "palette.group_recent"],
+    ["Suggested for PCB", "palette.group_suggested_pcb"], ["Suggested for Schematic", "palette.group_suggested_schematic"],
+    ["Insert", "palette.group_insert"], ["Commands", "palette.group_commands"],
     ["Jumps", "palette.group_jumps"], ["Answer", "palette.group_answer"], ["Actions", "palette.actions"],
     ["Documents", "palette.group_documents"], ["Objects", "palette.group_objects"], ["Components", "palette.group_components"], ["Pins and pads", "palette.group_pins_pads"],
     ["Nets", "palette.group_nets"],
@@ -125,18 +135,7 @@ globalThis.AtriumPaletteView = (() => {
     return b;
   }
   // Clipboard thumbnails are small, host-generated PNGs. Do not load remote artwork or SVG here.
-  function thumbnail(url) {
-    const prefix = "data:image/png;base64,";
-    if (typeof url !== "string" || url.length > 1000000 || !url.startsWith(prefix)) return null;
-    const data = url.slice(prefix.length);
-    if (!/^[a-z0-9+/]+={0,2}$/i.test(data)) return null;
-    try {
-      const header = atob(data.slice(0, 32));
-      if (!header.startsWith("\x89PNG\r\n\x1a\n") || header.slice(12, 16) !== "IHDR") return null;
-      const int = at => [0, 1, 2, 3].reduce((n, k) => n * 256 + header.charCodeAt(at + k), 0);
-      return [int(16), int(20)].every(n => n > 0 && n <= 512) ? url : null;
-    } catch {return null;}
-  }
+  const thumbnail = url => globalThis.AtriumBase64.pngDataUri(url, {maxLength: 1000000, maxSide: 512});
   function picture(url, alt) {
     const src = thumbnail(url);
     if (!src) return null;
@@ -214,7 +213,7 @@ globalThis.AtriumPaletteView = (() => {
           group.append(el);
           if (b.style === "check") {
             group.classList.add("is-checklist");
-            const box = C.el("input"); box.type = "checkbox"; box.disabled = true; box.checked = b.checked;
+            const box = C.el("input"); box.className = "ui-checkbox"; box.type = "checkbox"; box.disabled = true; box.checked = b.checked;
             const label = C.el("label"); label.append(box); el.append(label);
           }
         } else fragment.append(el);
@@ -241,34 +240,111 @@ globalThis.AtriumPaletteView = (() => {
     return t("palette.open");
   }
 
+  function renderScenePreview(canvas, scene) {
+    const art = globalThis.AtriumCanvas?.schematicArtwork;
+    if (!art || !scene?.doc || !canvas.isConnected) return;
+    const {doc, defs, item, target} = scene;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.round(rect.width), h = Math.round(rect.height);
+    if (!w || !h) return;
+    const dpr = Math.min(3, Math.max(1, globalThis.devicePixelRatio || 1));
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    art.prepare?.();
+    let focusBox = null;
+    if (item) {
+      focusBox = art.box(item, doc, defs) || C.itemBox(doc, defs, item);
+    } else if (target?.type === "net" && target.net) {
+      const found = globalThis.AtriumCrossProbe?.netObjects?.(doc, defs, target.net);
+      focusBox = found?.box || null;
+      if (!focusBox) {
+        for (const it of doc.items || []) {
+          if (it.net === target.net || (it.kind === "netlabel" && it.text === target.net)) {
+            focusBox = C.union(focusBox, art.box(it, doc, defs));
+          }
+        }
+      }
+    }
+    if (!focusBox || !focusBox.every(Number.isFinite)) return;
+    const bw = Math.max(doc.kind === "pcb" ? 3 : 10, focusBox[2] - focusBox[0]);
+    const bh = Math.max(doc.kind === "pcb" ? 2 : 8, focusBox[3] - focusBox[1]);
+    const cx = (focusBox[0] + focusBox[2]) / 2, cy = (focusBox[1] + focusBox[3]) / 2;
+    const padFactor = target?.type === "net" ? 1.35 : 2.35;
+    const scale = Math.max(0.05, Math.min(w / (bw * padFactor), h / (bh * padFactor)));
+    const halfW = w / (2 * scale), halfH = h / (2 * scale);
+    const crop = [cx - halfW, cy - halfH, cx + halfW, cy + halfH];
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const style = getComputedStyle(canvas);
+    ctx.fillStyle = style.backgroundColor || (doc.kind === "pcb" ? "#181a1f" : "#faf9f5");
+    ctx.fillRect(0, 0, w, h);
+    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, (w / 2 - cx * scale) * dpr, (h / 2 - cy * scale) * dpr);
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    // Subtle reference grid on PCB previews
+    if (doc.kind === "pcb") {
+      const step = scale > 20 ? 1 : scale > 6 ? 2.5 : 5;
+      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.lineWidth = 1 / scale;
+      ctx.beginPath();
+      for (let gx = Math.floor(crop[0] / step) * step; gx <= crop[2]; gx += step) {ctx.moveTo(gx, crop[1]); ctx.lineTo(gx, crop[3]);}
+      for (let gy = Math.floor(crop[1] / step) * step; gy <= crop[3]; gy += step) {ctx.moveTo(crop[0], gy); ctx.lineTo(crop[2], gy);}
+      ctx.stroke();
+    }
+    const visible = [];
+    for (const it of doc.items || []) {
+      const b = art.box(it, doc, defs);
+      if (b && C.overlaps(b, crop)) visible.push(it);
+    }
+    const layers = [[], [], [], [], [], []];
+    for (const it of visible) {
+      const idx = Math.max(0, Math.min(5, art.order(it) || 0));
+      layers[idx].push(it);
+    }
+    const opts = {
+      selected: item?.id || null,
+      highlight: target?.type === "net" ? target.net : null,
+      wireHops: doc.kind === "schematic" && doc.hopOvers && globalThis.AtriumSchObjects?.hops ?
+        globalThis.AtriumSchObjects.hops({...doc, items: visible}) : null
+    };
+    const substrate = doc.kind === "pcb";
+    for (const layer of layers) {
+      for (const it of layer) {
+        try {art.draw(ctx, it, doc, defs, scale, opts, substrate);} catch {}
+      }
+    }
+  }
+
   function create(dialog, callbacks) {
     const input = dialog.querySelector('[role="combobox"]'), query = input.parentElement;
     const list = dialog.querySelector(".ui-list[role=listbox]"), resultsRegion = list.parentElement, body = resultsRegion.parentElement;
     const aside = body.querySelector(".nav-palette-preview"), footer = dialog.querySelector(".nav-palette-foot");
     const count = footer.querySelector('[role="status"]');
-    const magnifier = query.querySelector(".nav-palette-search-icon"), scopeChip = query.querySelector(".nav-palette-scope-chip"), grip = C.el("div", null, "nav-palette-grip");
+    const magnifier = query.querySelector(".nav-palette-search-icon"), grip = C.el("div", null, "nav-palette-grip");
     const back = button(t("palette.back"), () => leave(), "chevron", " is-icon is-back"); back.hidden = true;
     const title = C.el("h2", null, "nav-palette-screen-title"); title.hidden = true;
     grip.setAttribute("aria-hidden", "true"); dialog.prepend(grip);
     query.prepend(back); query.append(title);
 
-    const empty = C.el("p", null, "nav-palette-empty"); empty.hidden = true;
-    empty.setAttribute("aria-hidden", "true"); resultsRegion.prepend(empty);
-    const heading = C.el("h2", null, "nav-palette-preview-title"), detail = C.el("p", null, "nav-palette-preview-detail");
-    const head = C.el("div", null, "nav-palette-preview-head"); head.hidden = true; head.append(heading, detail);
+    const empty = C.el("div", null, "ui-empty nav-palette-empty"); empty.dataset.centred = ""; empty.hidden = true;
+    const emptyTitle = C.el("p", null, "ui-empty-title");
+    const emptySub = C.el("p"); emptySub.hidden = true;
+    const emptyActions = C.el("div", null, "ui-empty-actions"); emptyActions.hidden = true;
+    empty.append(emptyTitle, emptySub, emptyActions);
+    resultsRegion.prepend(empty);
+    const heading = C.el("h2", null, "nav-palette-preview-title"), previewBadge = C.el("span", null, "ui-badge"); previewBadge.hidden = true;
+    const titleRow = C.el("div", null, "nav-palette-preview-title-row"); titleRow.append(heading, previewBadge);
+    const detail = C.el("p", null, "nav-palette-preview-detail");
+    const head = C.el("div", null, "nav-palette-preview-head"); head.hidden = true; head.append(titleRow, detail);
     const visual = C.el("div", null, "nav-palette-preview-visual");
+    const meta = C.el("div", null, "nav-palette-preview-meta"); meta.hidden = true;
+    const previewActions = C.el("div", null, "nav-palette-preview-actions"); previewActions.hidden = true;
     const config = C.el("div", null, "nav-palette-config"); config.hidden = true;
     const content = C.el("div", null, "nav-palette-preview-content");
     content.tabIndex = -1; heading.id = "nav-palette-preview-title";
     content.setAttribute("role", "region"); content.setAttribute("aria-labelledby", heading.id);
-    content.append(head, visual, config); aside.append(content);
+    content.append(head, visual, meta, previewActions, config); aside.append(content);
     const screen = C.el("section", null, "nav-palette-screen"); screen.hidden = true; screen.tabIndex = 0;
     body.after(screen);
     const keymap = globalThis.AtriumKeymap;
-    // The chip names the open filter (nav-common.js openPalette); only the Commands name is translated here.
-    scopeChip.dataset.commands = t("palette.group_commands");
-    const filter = scopeChip.dataset[dialog.dataset.paletteScope] || scopeChip.dataset.commands;
-    scopeChip.firstElementChild.textContent = filter; scopeChip.ariaLabel = "Remove " + filter + " scope";
     globalThis.AtriumHost?.macShortcutIntent?.();
     const commands = C.el("div", null, "nav-palette-commands");
     const primary = button("", () => callbacks.run(active), null, " nav-palette-foot-btn");
@@ -281,12 +357,13 @@ globalThis.AtriumPaletteView = (() => {
     secondary.setAttribute("aria-haspopup", "menu"); secondary.setAttribute("aria-expanded", "false");
     const dismiss = button("", () => callbacks.close(), null, " nav-palette-foot-btn nav-palette-dismiss");
     const dismissKey = shortcutBadge("Escape"), dismissName = C.el("span", t("palette.close"));
-    dismiss.append(dismissKey, dismissName);
+    const dismissLabel = C.el("span", null, "nav-palette-foot-label"); dismissLabel.append(dismissName, dismissKey);
+    dismiss.append(dismissLabel);
     dismiss.setAttribute("aria-label", t("palette.close"));
     dismiss.setAttribute("aria-keyshortcuts", "Escape");
     for (const control of [primary, secondary, dismiss]) {control.dataset.variant = "quiet"; control.dataset.size = "sm";}
     commands.append(primary, secondary, dismiss);
-    const menu = C.el("div", null, "nav-palette-action-menu");
+    const menu = C.el("div", null, "ui-popover nav-palette-action-menu");
     menu.id = "nav-palette-action-menu"; menu.hidden = true;
     menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", t("palette.actions"));
     secondary.setAttribute("aria-controls", menu.id);
@@ -295,10 +372,10 @@ globalThis.AtriumPaletteView = (() => {
     help.textContent = t("palette.help", {activate:keymap.display("Enter", true)}) + " " + t("palette.options_help", {shortcut:keymap.display("Mod+K", true)});
     input.setAttribute("aria-describedby", help.id); footer.append(commands, help);
 
-    let entries = [], nodes = [], cache = new Map(), serial = 0, active = -1, activeKey = null;
+    let entries = [], nodes = [], cache = new Map(), groupNodes = new Map(), serial = 0, active = -1, activeKey = null, activeRow = null;
     let insertion = false, phase = null, pointer = null, swipe = null;
     let controller = null, previewTimer = 0, draw = null, drawFrame = 0, fadeFrame = 0, visualToken = "";
-    let pendingPointerPreview = false;
+    let pendingPointerPreview = false, resetScroll = false;
     const resize = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleDraw) : null;
     const listResize = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
       if (dialog.open && !list.hidden && !body.hidden && nodes[active]) reveal(nodes[active]);
@@ -318,59 +395,103 @@ globalThis.AtriumPaletteView = (() => {
     }
     function rowFor(entry, i, group, match, retain, selected) {
       const enabled = !!entry.run && !entry.disabled;
-      const title = resultTitle(entry), {detail, source} = breadcrumbs(entry, group, title);
+      const title = resultTitle(entry);
+      let {detail, source} = breadcrumbs(entry, group, title);
+      const badge = text(entry.badge);
+      if (badge && detail) {
+        detail = detail.split(" · ").filter(part => part !== badge).join(" · ");
+      }
       const typeIcon = entry.kind === "command" && !entry.provider ?
         ACTION_ICONS[entry.action] || CATEGORY_ICONS[entry.category?.toLowerCase()] || "select" :
         ICONS[entry.kind === "object" ? entry.target?.type : entry.kind] || "new";
       const icon = entry.icon || typeIcon;
-      const signature = [title, detail, entry.hint, icon, source, match, enabled].join("\u0000");
-      const old = cache.get(entry.key);
-      let row = old?.row;
-      if (!row || old.signature !== signature) {
-        row = C.el("div", null, "ui-row nav-palette-item"); row.id = old?.row.id || "nav-palette-opt-" + ++serial;
+      const signature = [title, detail, entry.hint, icon, source, badge, entry.badgeTone || "", enabled].join("\u0000");
+      let item = cache.get(entry.key);
+      if (item?.signature !== signature) {
+        const row = C.el("div", null, "ui-row nav-palette-item");
+        row.id = item?.row.id || "nav-palette-opt-" + ++serial;
         row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(selected));
         row.append(glyph(icon, typeIcon));
-        const copy = C.el("span", null, "nav-palette-item-copy"), label = C.el("span", null, "nav-palette-label");
-        label.append(C.highlighted(title, match)); copy.append(label);
+        const copy = C.el("span", null, "nav-palette-item-copy");
+        const label = C.el("span", null, "nav-palette-label"); copy.append(label);
         if (detail) copy.append(C.el("span", detail, "nav-palette-detail"));
         row.append(copy);
         if (source) row.append(C.el("span", source, "nav-palette-source"));
+        if (badge) {
+          const b = C.el("span", badge, "ui-badge");
+          if (entry.badgeTone) b.dataset.tone = entry.badgeTone;
+          row.append(b);
+        }
         if (entry.hint) {
           const keys = C.el("span", null, "nav-palette-keys"); keys.append(shortcutBadge(entry.hint, false)); row.append(keys);
         }
         if (!enabled) row.setAttribute("aria-disabled", "true");
+        item = {row, label, signature};
       }
-      row.dataset.i = String(i);
-      row.setAttribute("aria-selected", String(selected));
-      retain.set(entry.key, {row, signature});
-      return row;
+      if (item.match !== match) {item.label.replaceChildren(C.highlighted(title, match)); item.match = match;}
+      if (item.row.dataset.i !== String(i)) item.row.dataset.i = String(i);
+      retain.set(entry.key, item);
+      return item.row;
+    }
+    function reconcile(parent, children) {
+      if (!parent.firstElementChild) {
+        if (children.length) parent.append(...children);
+        return;
+      }
+      const keep = new Set(children);
+      for (const child of [...parent.children]) if (!keep.has(child)) child.remove();
+      let first = parent.firstElementChild;
+      for (const child of children) {
+        if (child === first) first = first.nextElementSibling;
+        else parent.insertBefore(child, first);
+      }
     }
     function results(next, state = {}) {
-      const {q = "", mode = "", entryMode: entry = "", active: nextActive = 0, instant = false, loading = false} = state;
+      const {q = "", mode = "", entryMode: entry = "", active: nextActive = 0, instant = false, loading = false, widen = null} = state;
       insertion = ![">", "@", ":"].includes(mode) && (entry === "insert" || entry === "/" || mode === "/");
       entries = next;
-      const fragment = document.createDocumentFragment(), retain = new Map(), groups = next.groups || [], scroll = list.scrollTop;
+      const top = [], retain = new Map(), nextGroups = new Map(), groups = next.groups || [];
       const selected = next[nextActive]?.key;
-      let group = null, groupIndex = 0, section, sectionCount = 0, container = fragment;
+      const preserveScroll = selected != null && selected === activeKey;
+      let group = null, groupIndex = 0, section, sectionCount = 0, children = top;
       nodes = next.map((row, i) => {
         if (groups[groupIndex]?.start === i) group = groups[groupIndex++];
         const name = group?.heading || group?.name;
         const translation = !group?.heading && !group?.remote && GROUPS.get(name);
         if (name !== section || i === group?.start) {
           section = name;
-          if (!name) container = fragment;
+          if (!name) children = top;
           else {
-            container = C.el("div"); container.setAttribute("role", "group");
-            const label = C.el("div", translation ? t(translation) : text(name), "nav-palette-group");
-            label.id = "nav-palette-group-" + ++sectionCount;
-            container.setAttribute("aria-labelledby", label.id); container.append(label); fragment.append(container);
+            const key = ++sectionCount + "\u0000" + name;
+            let [container, label, titleSpan, countSpan] = groupNodes.get(key) || [];
+            if (!container) {
+              container = C.el("div"); container.setAttribute("role", "group");
+              label = C.el("div", null, "nav-palette-group");
+              titleSpan = C.el("span"); titleSpan.id = "nav-palette-group-" + ++serial;
+              countSpan = C.el("span", null, "ui-count"); countSpan.setAttribute("aria-hidden", "true");
+              label.append(titleSpan, countSpan);
+              container.setAttribute("aria-labelledby", titleSpan.id);
+            }
+            const caption = translation ? t(translation) : text(name);
+            if (titleSpan.textContent !== caption) titleSpan.textContent = caption;
+            const showCount = group && name !== "Top hit" && name !== "Recent" && !name.startsWith("Suggested") && (group.total || group.count) > 0;
+            countSpan.hidden = !showCount;
+            if (showCount) {
+              const cnt = String(group.total || group.count);
+              if (countSpan.textContent !== cnt) countSpan.textContent = cnt;
+            }
+            children = [label]; top.push(container);
+            nextGroups.set(key, [container, label, titleSpan, countSpan, children]);
           }
         }
         const option = rowFor(row, i, name, mode === ":" ? "" : q, retain, i === nextActive);
-        container.append(option); return option;
+        children.push(option); return option;
       });
       cache = retain;
-      list.replaceChildren(fragment);
+      for (const [container,,,, rows] of nextGroups.values()) reconcile(container, rows);
+      groupNodes = nextGroups;
+      reconcile(list, top);
       list.hidden = !next.length;
       empty.hidden = !!next.length;
       input.setAttribute("aria-expanded", String(!list.hidden));
@@ -379,17 +500,39 @@ globalThis.AtriumPaletteView = (() => {
       const message = state.diagnostic || (state.counting ? t("palette.searching") : next.length ? (total > next.length ? t("palette.result_range", {shown: next.length, total}) :
         total === 1 ? t("palette.result") : t("palette.result_count", {count: total})) : loading ? t("palette.searching") :
         mode === ">" ? t("palette.no_commands") : mode === "@" ? t("palette.no_objects") : t("palette.no_results"));
-      if (empty.textContent !== message) empty.textContent = message;
+      if (emptyTitle.textContent !== message) emptyTitle.textContent = message;
+      if (!next.length && widen?.count > 0) {
+        const groupNames = (widen.groups || []).map(g => {const k = GROUPS.get(g); return k ? t(k) : text(g);});
+        const groupList = groupNames.length ? " (" + groupNames.join(", ") + ")" : "";
+        emptySub.textContent = (widen.count === 1 ? t("palette.widen_one") : t("palette.widen_many", {count: widen.count})) + groupList;
+        emptySub.hidden = false;
+        const btn = C.el("button", t("palette.widen_action", {query: text(widen.query, 40)}), "ui-button");
+        btn.type = "button"; btn.dataset.variant = "secondary"; btn.dataset.size = "sm";
+        btn.addEventListener("click", () => widen.run());
+        emptyActions.replaceChildren(btn);
+        emptyActions.hidden = false;
+      } else {
+        emptySub.hidden = true; emptySub.textContent = "";
+        emptyActions.hidden = true; emptyActions.replaceChildren();
+      }
       status(message);
-      list.scrollTop = selected != null && selected === activeKey ? scroll : 0;
-      select(nextActive, {scroll: selected != null && selected !== activeKey && nextActive > 0, instant});
+      select(nextActive, {scroll:false, instant});
+      // The fade already measures overflow before paint. Reset in that pass
+      // so typing does not force a second layout.
+      if (!preserveScroll) resetScroll = true;
       scheduleFade();
     }
     function scheduleFade() {
       if (!dialog.open || fadeFrame) return;
       fadeFrame = requestAnimationFrame(() => {
         fadeFrame = 0;
-        resultsRegion.toggleAttribute("data-more-below", !list.hidden && !body.hidden && list.scrollTop + list.clientHeight + 1 < list.scrollHeight);
+        const visible = !list.hidden && !body.hidden;
+        if (visible && resetScroll) {
+          if (list.scrollTop) list.scrollTop = 0;
+          if (active > 0) reveal(nodes[active]);
+        }
+        resetScroll = false;
+        resultsRegion.toggleAttribute("data-more-below", visible && list.scrollTop + list.clientHeight + 1 < list.scrollHeight);
       });
     }
     function reveal(row) {
@@ -402,13 +545,17 @@ globalThis.AtriumPaletteView = (() => {
       }
     }
     function select(index, {scroll = true, event, instant = false} = {}) {
-      if (active !== index) nodes[active]?.setAttribute("aria-selected", "false");
       active = index;
       const row = nodes[index], entry = entries[index];
-      if (row) {
-        row.setAttribute("aria-selected", "true"); input.setAttribute("aria-activedescendant", row.id);
-        if (scroll) reveal(row);
-      } else input.removeAttribute("aria-activedescendant");
+      if (activeRow !== row) {
+        activeRow?.setAttribute("aria-selected", "false");
+        activeRow = row;
+        if (row) {
+          if (row.getAttribute("aria-selected") !== "true") row.setAttribute("aria-selected", "true");
+          input.setAttribute("aria-activedescendant", row.id);
+        } else input.removeAttribute("aria-activedescendant");
+      }
+      if (row && scroll) {resetScroll = false; reveal(row);}
       if (phase?.key && phase.key !== entry?.key) leave();
       activeKey = entry?.key ?? null;
       if (!phase) updatePreview(event, instant);
@@ -479,6 +626,9 @@ globalThis.AtriumPaletteView = (() => {
     function clearVisual() {
       stopDrawing();
       visual.replaceChildren(); delete visual.dataset.kind;
+      previewBadge.hidden = true; previewBadge.textContent = ""; delete previewBadge.dataset.tone;
+      meta.hidden = true; meta.replaceChildren();
+      previewActions.hidden = true; previewActions.replaceChildren();
     }
     function scheduleDraw(event) {
       if (event?.type === "atrium-theme") refreshEquationInk();
@@ -488,7 +638,12 @@ globalThis.AtriumPaletteView = (() => {
       if (!value) {clearVisual(); return;}
       const kind = value.kind, name = text(value.title || entry.label);
       let node = null, painter = null, equation = null;
-      if ((kind === "symbol" || kind === "footprint") && value.def && globalThis.AtriumCanvas?.preview) {
+      if ((kind === "scene-pcb" || kind === "scene-schematic") && value.scene && globalThis.AtriumCanvas?.schematicArtwork) {
+        node = C.el("canvas"); node.setAttribute("role", "img"); node.dataset.artwork = kind;
+        node.setAttribute("aria-label", t("palette.preview_scene", {name}));
+        node.style.setProperty("--palette-art-aspect", "1.8");
+        painter = () => {if (node.isConnected) try {renderScenePreview(node, value.scene);} catch {}};
+      } else if ((kind === "symbol" || kind === "footprint") && value.def && globalThis.AtriumCanvas?.preview) {
         const documentKind = kind === "symbol" ? "schematic" : "pcb";
         node = C.el("canvas"); node.setAttribute("role", "img"); node.dataset.artwork = kind;
         node.setAttribute("aria-label", t(kind === "symbol" ? "palette.preview_symbol" : "palette.preview_footprint", {name}));
@@ -508,13 +663,54 @@ globalThis.AtriumPaletteView = (() => {
       } else if (typeof value.text === "string" && value.text.trim() !== text(entry.detail).trim()) {
         node = C.el("p", text(value.text, 1600), entry.kind === "answer" ? "nav-palette-answer" : "nav-palette-plain");
       }
-      if (!node) {clearVisual(); return;}
       clearVisual();
-      visual.dataset.kind = kind || "text";
-      visual.append(node);
-      equation?.();
-      draw = painter;
-      if (draw) {draw(); resize?.observe(node);}
+      if (value.badge) {
+        previewBadge.textContent = text(value.badge);
+        if (value.badgeTone) previewBadge.dataset.tone = value.badgeTone;
+        previewBadge.hidden = false;
+      }
+      if (value.subtitle) {
+        detail.textContent = text(value.subtitle);
+        detail.hidden = false;
+      }
+      if (node) {
+        visual.dataset.kind = kind || "text";
+        visual.append(node);
+        equation?.();
+        draw = painter;
+        if (draw) {draw(); resize?.observe(node);}
+      }
+      if (Array.isArray(value.rows) && value.rows.length) {
+        const frag = document.createDocumentFragment();
+        for (const r of value.rows.slice(0, 8)) {
+          const row = C.el("div", null, "ui-prop-row");
+          const val = C.el("span", null, "ui-prop-value");
+          if (r.dot) {
+            const dot = C.el("span", null, "ui-dot");
+            if (r.swatch) dot.style.setProperty("--swatch", r.swatch);
+            else dot.dataset.tone = "accent";
+            val.append(dot);
+          }
+          val.append(document.createTextNode(text(r.value)));
+          row.append(C.el("span", text(r.label)), val);
+          frag.append(row);
+        }
+        meta.replaceChildren(frag);
+        meta.hidden = false;
+      }
+      if (Array.isArray(value.actions) && value.actions.length) {
+        const frag = document.createDocumentFragment();
+        for (const act of value.actions.slice(0, 3)) {
+          const btn = C.el("button", text(act.label), "ui-button");
+          btn.type = "button";
+          btn.dataset.variant = act.primary ? "primary" : "secondary";
+          btn.dataset.size = "sm";
+          btn.addEventListener("click", () => act.run?.());
+          frag.append(btn);
+        }
+        previewActions.replaceChildren(frag);
+        previewActions.hidden = false;
+      }
     }
 
     function options(index, request) {
@@ -523,7 +719,7 @@ globalThis.AtriumPaletteView = (() => {
       stopPreview();
       phase = {kind: "options", key: entry.key};
       back.hidden = false; magnifier.setAttribute("hidden", "");
-      visual.hidden = footer.hidden = true; aside.hidden = config.hidden = head.hidden = false; content.scrollTop = 0;
+      visual.hidden = footer.hidden = meta.hidden = previewActions.hidden = previewBadge.hidden = true; aside.hidden = config.hidden = head.hidden = false; content.scrollTop = 0;
       heading.textContent = resultTitle(entry);
       detail.textContent = breadcrumbs(entry).detail;
       detail.hidden = !detail.textContent;
@@ -737,15 +933,13 @@ globalThis.AtriumPaletteView = (() => {
     grip.addEventListener("pointerdown", e => {
       if (e.pointerType !== "touch") return;
       swipe = {id: e.pointerId, x: e.clientX, y: e.clientY};
-      try {grip.setPointerCapture(e.pointerId);} catch {}
+      globalThis.AtriumPointerDrag.follow(grip, e, {end: ev => {
+        const s = swipe; swipe = null;
+        if (ev?.type !== "pointerup" || ev.pointerId !== s?.id) return;
+        const dx = Math.abs(ev.clientX - s.x), dy = ev.clientY - s.y;
+        if (dy >= 64 && dy > dx * 1.5) callbacks.close();
+      }});
     });
-    grip.addEventListener("pointerup", e => {
-      if (e.pointerId !== swipe?.id) return;
-      const dx = Math.abs(e.clientX - swipe.x), dy = e.clientY - swipe.y;
-      swipe = null;
-      if (dy >= 64 && dy > dx * 1.5) callbacks.close();
-    });
-    for (const type of ["pointercancel", "lostpointercapture"]) grip.addEventListener(type, () => {swipe = null;});
     function refreshEquationInk() {
       for (const canvas of screen.querySelectorAll(".nav-palette-detail-equation canvas")) {
         const ctx = canvas.getContext("2d");
@@ -760,15 +954,15 @@ globalThis.AtriumPaletteView = (() => {
       dialog.dataset.palettePointer = context.pointerType || "";
       const touch = context.pointerType === "touch" || globalThis.matchMedia("(any-pointer:coarse)").matches;
       dismissKey.hidden = touch;
-      dismissName.hidden = !touch;
+      dismissName.hidden = false;
       listResize?.observe(list);
       globalThis.addEventListener("atrium-theme", scheduleDraw);
     }
     function close() {
       stopPreview(); leave(false, false); clearVisual(); visualToken = "";
       if (fadeFrame) cancelAnimationFrame(fadeFrame);
-      fadeFrame = 0; resultsRegion.removeAttribute("data-more-below");
-      entries = []; nodes = []; cache.clear(); active = -1; activeKey = null;
+      fadeFrame = 0; resetScroll = false; resultsRegion.removeAttribute("data-more-below");
+      entries = []; nodes = []; cache.clear(); groupNodes.clear(); active = -1; activeKey = activeRow = null;
       list.replaceChildren(); list.hidden = aside.hidden = head.hidden = primary.hidden = secondary.hidden = empty.hidden = true;
       input.removeAttribute("aria-activedescendant"); input.setAttribute("aria-expanded", "false");
       content.tabIndex = -1; status("");
@@ -778,5 +972,6 @@ globalThis.AtriumPaletteView = (() => {
     }
     return {open, close, results, select, options, actions, actionsKey, present, back: leave};
   }
-  return Object.freeze({create, resultTitle});
+  // actionIcons: the palette's icon per action, which the Active Bar reuses for command faces (bars.js).
+  return Object.freeze({create, resultTitle, actionIcons:Object.freeze({...ACTION_ICONS})});
 })();

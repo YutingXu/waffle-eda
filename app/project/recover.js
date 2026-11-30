@@ -99,7 +99,7 @@ globalThis.AtriumRecover = (() => {
     d.append(title, detail);
     const body = el("div", null, "recover-groups"), usage = el("small", "", "recover-usage"), foot = el("div", null, "work-actions");
     const clear = button("Delete all snapshots", async () => {
-      if (typeof confirm === "function" && !confirm("Delete every recovery snapshot?")) return;
+      if (globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", confirmLabel: "Delete all", danger: true})) return;
       await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); render();
     }), close = button("Close", () => d.close());
     clear.dataset.variant = "danger"; close.dataset.variant = "primary";
@@ -112,7 +112,7 @@ globalThis.AtriumRecover = (() => {
       for (const m of all) { if (!groups.has(m.slot)) groups.set(m.slot, []); groups.get(m.slot).push(m); }
       const foreign=await A.foreignHeads?.() || [];
       if (foreign.length) globalThis.AtriumForeignDraftUI.append(foreign,body,d,host,render);
-      if (!groups.size && !foreign.length) body.append(el("p", "No snapshots yet. Waffle autosaves a moment after each change.", "recover-empty"));
+      if (!groups.size && !foreign.length) body.append(el("p", "No snapshots yet. Waffle autosaves a moment after each change.", "ui-empty recover-empty"));
       for (const [s, list] of groups) {
         const g = el("section", null, "recover-group");
         g.append(el("h3", list[0].name + (s === A.slot() ? " (open)" : "") + (list[0].path ? " — " + list[0].path : "")));

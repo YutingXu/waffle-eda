@@ -5,7 +5,7 @@
 // tests/fixtures/compat/stores/ (never edited; add files for new versions).
 // Covered elsewhere: autosave and the legacy workspace key (tests/project/autosave.cjs), the save journal
 // and recovery sidecar (native/tests/project_journal.py), ECO files v1 and v2 (tests/schematic/eco.cjs),
-// MCP proposals v1 and v2 (tests/automation/mcp.py), projects (tests/formats/compat.cjs, tests/formats/compat-corpus.cjs).
+// MCP proposals v1 and v2 (tests/automation/mcp.py), projects (tests/formats/compat.cjs).
 // Run: scripts/test-jsc.sh compat-stores   (or node tests/formats/compat-stores.cjs)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const DIR = path.join(__dirname, "../fixtures/compat/stores"), APP = path.join(__dirname, "../../app");
@@ -162,12 +162,3 @@ globalThis.__testDone = (async () => {
   assert.equal(older.stats.read, 1);
   await assert.rejects(S.refresh(folder, provider, {index: {...old, version: 4}}), /newer version/);
 })().catch(e => { console.error(e); process.exitCode = 1; });
-
-// Independent stores keep their own parsers, including files with a historical branding suffix.
-{
-  require("../../app/project/obsolete-project.js");
-  for (const name of ["prefs-v1.atrium-prefs.json","settings-v1.atrium-settings.json","keymap-v1.atrium-keys",
-    "theme-v1.atrium-theme.json","layout-v1.json","clip-history-v1.json","extension-manifest-api1.json","library-folder-index-v1.json"]) {
-    assert.equal(AtriumObsoleteProject.recognize(fixture(name),name),false,name);
-  }
-}

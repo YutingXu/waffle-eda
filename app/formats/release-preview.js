@@ -110,14 +110,14 @@ globalThis.AtriumReleasePreview = (() => {
   }
 
   // ---------------------------------------------------------------- CSV and ZIP
-  function csvRows(source, max = 8) {
+  function csvRows(source, max = 8, sep = ",") {
     const s = text(source).replace(/^﻿/, ""), rows = [];
     let row = [], cell = "", q = false;
     for (let i = 0; i < s.length && rows.length < max; i++) {
       const ch = s[i];
       if (q) { if (ch === "\"") { if (s[i + 1] === "\"") { cell += "\""; i++; } else q = false; } else cell += ch; continue; }
       if (ch === "\"") q = true;
-      else if (ch === ",") { row.push(cell); cell = ""; }
+      else if (ch === sep) { row.push(cell); cell = ""; }
       else if (ch === "\n" || ch === "\r") { if (ch === "\r" && s[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
       else cell += ch;
     }
@@ -168,7 +168,7 @@ globalThis.AtriumReleasePreview = (() => {
   function table(rows, label) {
     const width = Math.max(...rows.map(r => r.length)), body = rows.filter(r => r.length === width && r.some(Boolean));
     if (body.length < 2) return note("No rows.");
-    const t = el("table", null, "rp-table", {"aria-label": label}), head = el("thead"), tb = el("tbody"), cols = Math.min(width, 4);
+    const t = el("table", null, "ui-table rp-table", {"aria-label": label}), head = el("thead"), tb = el("tbody"), cols = Math.min(width, 4);
     const tr = el("tr"); body[0].slice(0, cols).forEach(c => tr.append(el("th", c))); head.append(tr);
     for (const r of body.slice(1, 6)) { const x = el("tr"); r.slice(0, cols).forEach(c => x.append(el("td", c))); tb.append(x); }
     t.append(head, tb);

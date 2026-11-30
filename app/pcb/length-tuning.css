@@ -33,10 +33,7 @@
 .length-table td small {color:var(--faint);font-size:var(--fs-10)}
 .length-table tbody tr:hover {background:var(--soft)}
 .length-table tr[data-status=pass] td:nth-child(3) {color:var(--muted)}
-.length-status {display:inline-block;min-width:54px;text-align:center;padding:1px 6px;border-radius:var(--r-sm);font:500 var(--fs-10)/1.5 var(--mono);border:1px solid var(--line);color:var(--muted)}
-.length-status[data-status=pass] {color:var(--ok-ink);border-color:var(--ok-line)}
-.length-status[data-status=short],.length-status[data-status=skew] {color:var(--accent-text);border-color:var(--warn-line)}
-.length-status[data-status=long],.length-status[data-status=length],.length-status[data-status=unrouted] {color:var(--bad-ink);border-color:var(--bad-line)}
+.length-status {min-width:54px;justify-content:center}
 .length-report {font-size:var(--fs-12);color:var(--muted);max-height:18vh;overflow:auto}
 .length-report p {margin:8px 0 4px}
 .length-report ul {margin:0;padding-left:18px;font-size:var(--fs-11)}

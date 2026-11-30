@@ -181,11 +181,7 @@ globalThis.AtriumWelcome = (() => {
   // ------------------------------------------------------------------ DOM
   let ui = null;
   function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
-  function button(text, fn, cls, variant = "secondary", size) {
-    const b = AtriumUI.button(el("button", cls, text), variant, size);
-    b.onclick = fn;
-    return b;
-  }
+  const button = (text, fn, cls, variant = "secondary", size) => AtriumUI.nativeButton(text, fn, cls, null, {variant, size});
   const mac = () => { try { return !!K()?.mac || /Mac/i.test(G.navigator?.platform || ""); } catch { return false; } };
   let uid = 0;
   const nextId = p => "wl-" + p + "-" + (++uid);

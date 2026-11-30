@@ -55,7 +55,7 @@ globalThis.AtriumSelectionClipboard=(()=>{
   function validTarget(target){
     // A dialog blocks the canvas clipboard; an editor tab's dialog (in a .doc-view) only while it has the focus.
     if(document.querySelector("dialog[open]:not(.doc-view dialog)")||target?.closest?.(".doc-view"))return false;
-    if(target?.isContentEditable||target?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox]"))return false;
+    if(target?.isContentEditable||target?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],.ui-select-list,[role=listbox]"))return false;
     return !globalThis.window?.getSelection?.()?.toString();
   }
   function remember(job){

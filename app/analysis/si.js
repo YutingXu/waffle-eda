@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // SI-lite in-design analysis (Tools › Signal Integrity…), after Allegro Sigrity Aurora:
 // per-segment impedance, reference-plane continuity, return-path vias, a parallel-run
 // crosstalk estimate and differential-pair phase/coupling, as a table, a per-net impedance
@@ -75,14 +76,7 @@ globalThis.AtriumSI = (() => {
     const t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;
     return {d: Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy), t};
   }
-  function inside(p, poly) {
-    let c = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
-    }
-    return c;
-  }
+  const inside = globalThis.AtriumGeometry.inRing;
 
   // ------------------------------------------------------------------ crosstalk models
   // Coupling coefficients of an edge-coupled geometry (AtriumImpedance geometry) at width w
@@ -903,7 +897,7 @@ globalThis.AtriumSI = (() => {
   function savePrefs(o) { try { globalThis.localStorage?.setItem(PREF, JSON.stringify(o)); } catch { /* private mode */ } }
   // SVG plot of a net's impedance along its length with the target band.
   function plot(n) {
-    const NS = "http://www.w3.org/2000/svg", W = 560, Hh = 150, L = 44, R = 8, T = 10, B = 24;
+    const NS = "http://www.w3.org/2000/svg", W = 360, Hh = 152, L = 38, R = 10, T = 10, B = 22;
     const svg = document.createElementNS(NS, "svg");
     svg.setAttribute("viewBox", "0 0 " + W + " " + Hh); svg.setAttribute("class", "si-plot"); svg.setAttribute("role", "img");
     const s = (tag, a, text) => { const x = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(a)) x.setAttribute(k, v); if (text != null) x.textContent = text; svg.append(x); return x; };
@@ -922,7 +916,7 @@ globalThis.AtriumSI = (() => {
       s("line", {x1: L, x2: W - R, y1: Y(t), y2: Y(t), class: "si-target"});
     }
     for (const z of [lo + pad, (lo + hi) / 2, hi - pad]) { s("text", {x: L - 4, y: Y(z) + 3, "text-anchor": "end", class: "si-axis"}, z.toFixed(0)); }
-    s("text", {x: L, y: Hh - 6, class: "si-axis"}, "0"); s("text", {x: W - R, y: Hh - 6, "text-anchor": "end", class: "si-axis"}, r2(n.length) + " mm");
+    s("text", {x: L, y: Hh - 5, class: "si-axis"}, "0"); s("text", {x: W - R, y: Hh - 5, "text-anchor": "end", class: "si-axis"}, r2(n.length) + " mm");
     s("line", {x1: L, x2: L, y1: T, y2: Hh - B, class: "si-axis-line"}); s("line", {x1: L, x2: W - R, y1: Hh - B, y2: Hh - B, class: "si-axis-line"});
     for (const p of prof) s("line", {x1: X(p.d0), x2: X(p.d1), y1: Y(p.z), y2: Y(p.z), class: "si-step si-" + p.status}).append(Object.assign(document.createElementNS(NS, "title"), {textContent: p.layer + " · " + p.z + " Ω · " + r2(p.d0) + "–" + r2(p.d1) + " mm"}));
     return svg;
@@ -939,47 +933,150 @@ globalThis.AtriumSI = (() => {
     const prefs = {...loadPrefs()};
     const U = globalThis.Atrium?.units, unit = U ? U.normal(host.project()?.units) : "mm";
     const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 1 : 3) : r4(mm) + " mm";
-    const d = el("dialog", null, "work-dialog ui-dialog ui-sheet si-dialog", {"aria-labelledby": "si-heading"});
+    const d = el("dialog", null, "work-dialog ui-dialog ui-split-dialog si-dialog", {"aria-labelledby": "si-heading"});
     dlg = d;
-    const head = el("div", null, "si-head"), summary = el("p", null, "si-summary", {role: "status", "aria-live": "polite"});
-    const title = el("h2", "Signal Integrity", null, {id: "si-heading"});
-    head.append(title, summary);
-    // Settings.
-    const tools = el("div", null, "work-toolbar si-tools");
-    const fields = [["target", "Z target", "Ω", 50], ["diffTarget", "Zdiff target", "Ω", 100], ["tolerance", "Tolerance", "%", 10], ["rise", "Rise time", "ns", .5],
-      ["returnRadius", "Return via within", "mm", 1], ["maxCrosstalk", "Crosstalk limit", "%", 5]];
+
+    // Header: title + findings badge + tabular summary, Dock toggle, Close.
+    const title = el("h2", "Signal Integrity Analysis", "ui-dialog-title", {id: "si-heading"});
+    const statusBadge = el("span", "Analysing…", "ui-badge");
+    const summary = el("span", null, "si-summary", {role: "status", "aria-live": "polite"});
+    const headMain = el("div", null, "ui-split-head-main"); headMain.append(title, statusBadge, summary);
+
+    const dockBtn = el("button", null, "ui-icon-button", {type: "button", "aria-label": "Dock Signal Integrity to side", "aria-pressed": "false", title: "Dock to side"});
+    dockBtn.append(AtriumNavCommon.icon("right"));
+    dockBtn.onclick = () => {
+      const docked = d.dataset.docked === "true";
+      if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
+      dockBtn.setAttribute("aria-pressed", docked ? "false" : "true");
+      dockBtn.title = docked ? "Dock to side" : "Float dialog";
+      dockBtn.setAttribute("aria-label", docked ? "Dock Signal Integrity to side" : "Float Signal Integrity dialog");
+    };
+    const closeX = el("button", "", "ui-close", {type: "button", "aria-label": "Close Signal Integrity"});
+    closeX.onclick = () => d.close();
+    const headTools = el("div", null, "ui-split-head-actions"); headTools.append(dockBtn, closeX);
+    const head = el("header", null, "ui-split-head"); head.append(headMain, headTools);
+
+    // Top strip: SI physics (3 aligned .ui-prop-row > .ui-field-measure) + Layer Stack targets + Overlays chips.
     const inputs = {};
-    for (const [k, label, u, dv] of fields) {
-      const lab = el("label", null, "si-field"), inp = el("input", null, "ui-field", {type: "number", step: "any", min: "0", "aria-label": label + " (" + u + ")"});
+    const makeField = (k, label, u, dv) => {
+      const inp = el("input", null, "ui-field", {type: "number", step: "any", min: "0", "aria-label": label + " (" + u + ")"});
       inp.dataset.numericUnit = u; inp.value = String(prefs[k] ?? dv); inputs[k] = inp;
-      inp.onchange = () => { prefs[k] = inp.value === "" ? null : +inp.value; savePrefs(prefs); run(); };
-      lab.append(el("span", label), inp, el("span", u, "si-unit")); tools.append(lab);
+      inp.onchange = () => { prefs[k] = inp.value === "" ? null : +inp.value; savePrefs(prefs); refreshTargetBadges(); run(); };
+      const wrap = el("span", null, "ui-field-measure"); wrap.append(inp, el("span", u, "ui-field-unit"));
+      const r = el("label", null, "ui-prop-row"); r.append(el("span", label), wrap);
+      return r;
+    };
+    const physics = el("div", null, "si-physics");
+    physics.append(
+      makeField("rise", "Rise time", "ns", .5),
+      makeField("returnRadius", "Return via max", "mm", 1),
+      makeField("maxCrosstalk", "Crosstalk limit", "%", 5)
+    );
+
+    const targetsBar = el("div", null, "si-targets-bar");
+    const targetsInfo = el("div", null, "si-targets-info");
+    const targetsActions = el("div", null, "si-targets-actions");
+    const fallbackRow = el("div", null, "si-fallback"); fallbackRow.hidden = true;
+    fallbackRow.append(
+      makeField("target", "Z target", "Ω", 50),
+      makeField("diffTarget", "Zdiff target", "Ω", 100),
+      makeField("tolerance", "Tolerance", "%", 10)
+    );
+    const fallbackBtn = button("Fallback defaults…", () => {
+      const open = fallbackRow.hidden;
+      fallbackRow.hidden = !open;
+      fallbackBtn.setAttribute("aria-expanded", String(open));
+    }, "ui-button", "Default impedance targets for nets without a Layer Stack profile");
+    fallbackBtn.dataset.variant = "quiet"; fallbackBtn.dataset.size = "sm"; fallbackBtn.setAttribute("aria-expanded", "false");
+    const editStackBtn = button("Edit in Layer Stack…", () => { host.act?.("stackup"); }, "ui-button", "Configure impedance profiles in Layer Stack Manager");
+    editStackBtn.dataset.variant = "quiet"; editStackBtn.dataset.size = "sm";
+    targetsActions.append(fallbackBtn, editStackBtn);
+    targetsBar.append(targetsInfo, targetsActions);
+
+    function refreshTargetBadges() {
+      targetsInfo.replaceChildren(el("span", "Impedance targets", "si-bar-label"));
+      let profs = [];
+      try { profs = globalThis.AtriumStackup?.impedanceProfiles?.(host.doc(), host.defs()) || []; } catch { profs = []; }
+      if (profs.length) {
+        for (const p of profs.slice(0, 6)) {
+          const b = el("span", (p.name || (p.target + " Ω")) + (p.target ? " · " + p.target + " Ω" : ""), "ui-badge");
+          b.dataset.tone = "accent";
+          targetsInfo.append(b);
+        }
+        if (profs.length > 6) targetsInfo.append(el("span", "+" + (profs.length - 6) + " more", "ui-badge"));
+      } else {
+        const z = inputs.target.value || "50", zd = inputs.diffTarget.value || "100", tol = inputs.tolerance.value || "10";
+        targetsInfo.append(el("span", "No Layer Stack profiles — using fallback", "si-targets-muted"), el("span", z + " / " + zd + " Ω ±" + tol + " %", "ui-badge"));
+      }
     }
-    const ov = el("fieldset", null, "si-modes"); ov.append(el("legend", "Overlays"));
-    for (const [k, label] of [["impedance", "Impedance"], ["reference", "Reference plane"], ["return", "Return vias"], ["crosstalk", "Crosstalk"], ["diff", "Diff pairs"]]) {
-      const lab = el("label"), c = el("input", null, "ui-checkbox", {type: "checkbox"}); c.checked = modes.has(k);
-      c.onchange = () => { if (c.checked) modes.add(k); else modes.delete(k); host.invalidate(); };
-      lab.append(c, el("span", " " + label)); ov.append(lab);
+    refreshTargetBadges();
+
+    const overlaysBar = el("div", null, "si-overlays-bar");
+    overlaysBar.append(el("span", "Overlays", "si-bar-label"));
+    const chips = el("div", null, "ui-chips", {role: "group", "aria-label": "Canvas overlays"});
+    for (const [k, label] of [["impedance", "Impedance"], ["reference", "Reference"], ["return", "Return vias"], ["crosstalk", "Crosstalk"], ["diff", "Diff pairs"]]) {
+      const b = el("button", label, "ui-chip", {type: "button", "aria-pressed": String(modes.has(k))});
+      b.onclick = () => {
+        if (modes.has(k)) modes.delete(k); else modes.add(k);
+        b.setAttribute("aria-pressed", String(modes.has(k)));
+        host.invalidate();
+      };
+      chips.append(b);
     }
+    overlaysBar.append(chips);
+    const topStrip = el("div", null, "si-top");
+    topStrip.append(physics, targetsBar, fallbackRow, overlaysBar);
+
+    // Tab strip with live counts + keyboard roving tabindex.
     const tabs = el("div", null, "si-tabs ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Analysis results"});
-    const body = el("div", null, "si-body", {role: "tabpanel", id: "si-tab-panel"}), plotBox = el("div", null, "si-plot-box");
     const TABS = [["nets", "Nets"], ["reference", "Reference"], ["return", "Return path"], ["crosstalk", "Crosstalk"], ["pairs", "Diff pairs"]];
     let tab = "nets";
-    const tabButtons = {};
+    const tabButtons = {}, tabCounts = {};
     for (const [k, label] of TABS) {
-      const b = button(label, () => { tab = k; paint(); }, "si-tab ui-tab");
-      b.setAttribute("role", "tab"); b.id = "si-tab-" + k; tabButtons[k] = b; tabs.append(b);
+      const b = el("button", null, "si-tab ui-tab", {type: "button", role: "tab", id: "si-tab-" + k});
+      const cnt = el("span", "0", "ui-count");
+      b.append(el("span", label), cnt);
+      b.onclick = () => { tab = k; paint(); };
+      tabButtons[k] = b; tabCounts[k] = cnt; tabs.append(b);
     }
-    const footer = el("div", null, "work-actions ui-dialog-actions");
+    tabs.addEventListener("keydown", e => {
+      const keys = TABS.map(x => x[0]), idx = keys.indexOf(tab);
+      let next = -1;
+      if (e.key === "ArrowRight") next = (idx + 1) % keys.length;
+      else if (e.key === "ArrowLeft") next = (idx - 1 + keys.length) % keys.length;
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = keys.length - 1;
+      if (next >= 0) { e.preventDefault(); tab = keys[next]; paint(); tabButtons[tab].focus(); }
+    });
+
+    // 2-pane Master-Detail workspace.
+    const mainPane = el("div", null, "si-main", {role: "tabpanel", id: "si-tab-panel"});
+    const detailPane = el("aside", null, "si-detail", {"aria-label": "Selected net impedance profile"});
+    const workspace = el("div", null, "si-workspace");
+    workspace.append(mainPane, detailPane);
+
+    // Footer: Send to Messages + Analyse selected net on left; Close + Analyse board on right.
+    const footer = el("footer", null, "ui-split-foot si-foot");
+    const footStart = el("div", null, "ui-split-foot-start");
+    const footEnd = el("div", null, "ui-split-foot-end work-actions");
     const toMessages = button("Send to Messages", () => {
       const M = globalThis.AtriumMessages;
       if (!M || !last) { host.info("Messages are not available."); return; }
       M.set("SI", last.violations.map(v => ({class: v.severity, source: "SI", text: v.title + ": " + v.detail, document: host.project().documents.find(x => x.id === last.document_id)?.name || "", objectId: v.id, point: v.at})));
       M.show?.(host.messageContext?.());
-    }, "", "List the SI findings in the Messages panel");
-    footer.append(button("Analyse selected net", () => { const n = selectedNet(); if (n) quick(n); else host.info("Select a track or highlight a net first."); }),
-      button("Analyse board", () => run(), "is-primary"), toMessages, button("Close", () => d.close()));
-    d.append(head, tools, ov, tabs, body, plotBox, footer);
+    }, "ui-button", "List the SI findings in the Messages panel");
+    toMessages.dataset.variant = "secondary";
+    const analyseSelBtn = button("Analyse selected net", () => { const n = selectedNet(); if (n) quick(n); else host.info("Select a track or highlight a net first."); }, "ui-button");
+    analyseSelBtn.dataset.variant = "secondary";
+    const closeBtn = button("Close", () => d.close(), "ui-button");
+    closeBtn.dataset.variant = "secondary";
+    const analyseBtn = button("Analyse board", () => run(), "ui-button is-primary");
+    analyseBtn.dataset.variant = "primary";
+    footStart.append(toMessages, analyseSelBtn);
+    footEnd.append(closeBtn, analyseBtn);
+    footer.append(footStart, footEnd);
+
+    d.append(head, topStrip, tabs, workspace, footer);
     d.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); d.close(); } });
     d.addEventListener("close", () => { job++; if (dlg === d) dlg = null; d.remove(); host.invalidate(); });
     function opts() { const o = {project: host.project(), revision: host.revision()}; for (const k of Object.keys(inputs)) { const v = inputs[k].value; o[k] = v === "" ? null : +v; } return o; }
@@ -987,79 +1084,186 @@ globalThis.AtriumSI = (() => {
       const ids = new Set(host.selection()), it = host.doc().items.find(i => ids.has(i.id) && i.net);
       return it?.net || host.highlight?.() || null;
     }
+    const rankStatus = s => ({fail: 0, warn: 1, ok: 2}[s] ?? 2);
+    function sortedNets(R) {
+      return R.nets.slice().sort((a, b) => (rankStatus(a.status) - rankStatus(b.status)) || (a.net < b.net ? -1 : 1));
+    }
+    function syncHeader(R, ms) {
+      const c = R.violations.length;
+      statusBadge.textContent = c ? c + " finding" + (c === 1 ? "" : "s") : "No findings";
+      statusBadge.dataset.tone = c ? (R.violations.some(v => v.severity === "Error") ? "danger" : "warning") : "success";
+      summary.textContent = R.stats.nets + " net" + (R.stats.nets === 1 ? "" : "s") + " · " + R.stats.segments + " segments · " + r2(ms) + " ms" + (R.notes.length ? " · " + R.notes.join(" ") : "");
+    }
     function quick(net) {
       try {
         const ctx = context(host.doc(), host.defs(), opts()), n = analyzeNet(ctx, net);
         if (!last || last.document_id !== host.doc().id) last = summarize(ctx, [n], n.ms);
         else { last.nets = last.nets.filter(x => x.net !== net).concat(n); last = summarize(ctx, last.nets, last.stats.ms); }
-        focusNet = net; summary.textContent = net + ": " + r2(n.ms) + " ms · " + describe(n); paint(); host.invalidate();
-      } catch (e) { summary.textContent = e.message; }
+        focusNet = net;
+        refreshTargetBadges();
+        syncHeader(last, n.ms);
+        paint(); host.invalidate();
+      } catch (e) { summary.textContent = e.message; statusBadge.textContent = "Error"; statusBadge.dataset.tone = "danger"; }
     }
     function run() {
       const my = ++job, t0 = now();
       let it;
       try { it = steps(host.doc(), host.defs(), opts()); } catch (e) { summary.textContent = e.message; return; }
-      summary.textContent = "Analysing…";
+      summary.textContent = "Analysing…"; statusBadge.textContent = "Running"; delete statusBadge.dataset.tone;
       const slice = () => {
         if (my !== job) return;
         const t = now();
         let r = it.next();
         while (!r.done && now() - t < 12) r = it.next();
         if (!r.done) { summary.textContent = "Analysing… " + r.value.done + " / " + r.value.total + " nets"; setTimeout(slice, 0); return; }
-        last = r.value; focusNet = null;
-        const c = last.violations.length;
-        summary.textContent = last.stats.nets + " nets · " + last.stats.segments + " segments · " + r2(now() - t0) + " ms · " + (c ? c + " finding" + (c === 1 ? "" : "s") : "no findings") + (last.notes.length ? " · " + last.notes.join(" ") : "");
+        last = r.value;
+        const ordered = sortedNets(last);
+        if (!focusNet || !last.nets.some(x => x.net === focusNet)) focusNet = ordered[0]?.net || null;
+        refreshTargetBadges();
+        syncHeader(last, now() - t0);
         paint(); host.invalidate();
       };
       setTimeout(slice, 0);
     }
-    const describe = n => (n.zMin != null ? n.zMin + "–" + n.zMax + " Ω" : "no model") + (n.target ? " vs " + n.target + " Ω" : "") + " · " + n.events.length + " reference · " + n.counts.ret + " return · " + n.counts.xt + " crosstalk";
     function locate(id, at, net) {
       if (net) { focusNet = net; host.setHighlight?.(net); }
       if (id) { try { host.select([id], id); } catch { /* gone */ } }
       if (at) host.centerOn?.(at);
       host.invalidate();
     }
-    function table(cols, rows, onRow) {
-      return AtriumUIKit.analysisTable(cols, rows.slice(0, 2000), row => {
-        const tr = el("tr", null, "si-row si-" + (row.status || "ok")); tr.tabIndex = 0;
-        for (const v of row.cells) tr.append(typeof v === "object" && v ? v : el("td", v == null ? "—" : String(v)));
-        tr.onclick = () => onRow(row); tr.onkeydown = e => { if (e.key === "Enter") onRow(row); };
+    const statusPill = s => {
+      const b = el("span", ({ok: "OK", warn: "Check", fail: "Fail"})[s] || s, "ui-badge");
+      b.dataset.tone = s === "fail" ? "danger" : s === "warn" ? "warning" : "success";
+      const td = el("td"); td.append(b); return td;
+    };
+    function table(cols, rows, onRow, emptyMsg) {
+      if (!rows.length) {
+        const ew = el("div", null, "si-empty-wrap"), eb = el("div", null, "ui-empty", {"data-centred": ""});
+        eb.append(el("p", emptyMsg || "Nothing to report", "ui-empty-title"), el("p", "No findings in this category for the current board."));
+        ew.append(eb); return ew;
+      }
+      const labels = cols.map(c => Array.isArray(c) ? c[0] : c);
+      const wrap = AtriumUIKit.analysisTable(labels, rows.slice(0, 2000), row => {
+        const tr = el("tr", null, "si-row si-" + (row.status || "ok"), row.selected ? {"aria-selected": "true"} : null); tr.tabIndex = 0;
+        for (const v of row.cells) tr.append(v instanceof HTMLElement ? v : el("td", v == null ? "—" : String(v)));
+        tr.onclick = () => onRow(row);
+        tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onRow(row); } };
         return tr;
-      }, {wrapClass: "si-table-wrap", tableClass: "analysis-table si-table", empty: "Nothing to report.", emptyClass: "si-empty"});
+      }, {wrapClass: "si-table-wrap", tableClass: "ui-table si-table"});
+      wrap.querySelector("table")?.setAttribute("data-flush", "");
+      wrap.querySelectorAll("thead th").forEach((th, i) => { if (Array.isArray(cols[i]) && cols[i][1] === "num") th.classList.add("is-number"); });
+      return wrap;
     }
-    const pct = v => v == null ? "—" : (v > 0 ? "+" : "") + v + " %", st = s => ({ok: "OK", warn: "Check", fail: "Fail"})[s] || s;
+    const pct = v => v == null ? "—" : (v > 0 ? "+" : "") + v + " %";
+    const numTd = v => el("td", v == null ? "—" : String(v), "si-num is-number");
+    function worstFindingFor(n, R) {
+      const v = R.violations.find(x => x.net === n.net);
+      if (v) return v;
+      const firstSeg = n.results.keys().next().value;
+      return firstSeg ? {id: firstSeg.id, at: lerp(firstSeg.a, firstSeg.b, .5), title: null, detail: null} : null;
+    }
+    function paintDetail(R) {
+      detailPane.replaceChildren();
+      const n = (focusNet && R?.nets.find(x => x.net === focusNet)) || sortedNets(R || {nets: []})[0];
+      if (!n) {
+        const eb = el("div", null, "ui-empty", {"data-centred": ""});
+        eb.append(el("p", "No net selected", "ui-empty-title"), el("p", "Select a net row to inspect its impedance profile along the routed trace."));
+        detailPane.append(eb); return;
+      }
+      const dHead = el("div", null, "si-detail-head"), dName = el("div", null, "si-detail-name");
+      dName.append(el("h3", n.net));
+      if (n.pair) { const pb = el("span", n.pair.name + " " + n.pair.role, "ui-badge"); pb.dataset.tone = "accent"; dName.append(pb); }
+      const sb = el("span", ({ok: "OK", warn: "Check", fail: "Fail"})[n.status] || n.status, "ui-badge");
+      sb.dataset.tone = n.status === "fail" ? "danger" : n.status === "warn" ? "warning" : "success";
+      dHead.append(dName, sb);
+
+      const plotWrap = el("div", null, "si-plot-wrap");
+      plotWrap.append(el("span", "Impedance Profile" + (n.pair ? " (Zdiff)" : ""), "si-plot-label"), plot(n));
+
+      const metrics = el("div", null, "si-metrics");
+      const mRow = (label, value, tone) => {
+        const r = el("div", null, "ui-prop-row"), v = el("span", value, "si-metric-val");
+        if (tone) v.dataset.tone = tone;
+        r.append(el("span", label), v); return r;
+      };
+      metrics.append(
+        mRow("Impedance", n.zMin != null ? n.zMin + "–" + n.zMax + " Ω" : "No model"),
+        mRow("Target", n.target ? n.target + " Ω ±" + n.tolerance + " %" + (n.profileName ? " (" + n.profileName + ")" : n.source === "default" ? " (fallback)" : "") : "None"),
+        mRow("Worst Δ", pct(n.worstDev), n.worstDev != null ? (n.status === "fail" ? "fail" : n.status === "warn" ? "warn" : "ok") : null),
+        mRow("Length", fmt(n.length) + (n.outside > 0 ? " · " + fmt(n.outside) + " outside" : "")),
+        mRow("Findings", "Ref " + n.events.length + " · Ret " + n.counts.ret + " · Xtalk " + n.counts.xt)
+      );
+      if (n.supply) metrics.append(mRow("Supply", n.supply.voltage + " V (" + n.supply.rule + ")"));
+
+      detailPane.append(dHead, plotWrap, metrics);
+
+      const wf = worstFindingFor(n, R);
+      if (wf?.detail) {
+        const tone = wf.severity === "Error" ? "danger" : "warning";
+        const note = el("div", null, "ui-notice si-finding-note");
+        note.dataset.tone = tone;
+        const dot = el("span", null, "ui-dot", {"aria-hidden": "true"}); dot.dataset.tone = tone;
+        const bodyTxt = el("div", null, "ui-notice-text");
+        bodyTxt.append(el("p", (wf.title ? wf.title + ": " : "") + wf.detail));
+        note.append(dot, bodyTxt);
+        detailPane.append(note);
+      }
+      if (wf) {
+        const zBtn = button(wf.detail ? "Zoom to worst finding" : "Zoom to net on board", () => locate(wf.id, wf.at, n.net), "ui-button si-zoom-btn");
+        zBtn.dataset.variant = "secondary";
+        detailPane.append(zBtn);
+      }
+    }
     function paint() {
       for (const [k, b] of Object.entries(tabButtons)) {
         const selected = k === tab;
         b.setAttribute("aria-selected", String(selected)); b.tabIndex = selected ? 0 : -1;
-        if (selected) b.setAttribute("aria-controls", body.id); else b.removeAttribute("aria-controls");
+        if (selected) b.setAttribute("aria-controls", mainPane.id); else b.removeAttribute("aria-controls");
       }
-      body.setAttribute("aria-labelledby", tabButtons[tab].id);
-      body.replaceChildren(); plotBox.replaceChildren();
-      if (!last) { body.append(el("p", "Analyse the board, or select a track and analyse its net.", "si-hint")); return; }
+      mainPane.setAttribute("aria-labelledby", tabButtons[tab].id);
+      mainPane.replaceChildren();
+      toMessages.disabled = !last;
+      if (!last) {
+        const ew = el("div", null, "si-empty-wrap"), eb = el("div", null, "ui-empty", {"data-centred": ""});
+        eb.append(el("p", "Ready to analyse", "ui-empty-title"), el("p", "Run board analysis or select a track to inspect its net."));
+        ew.append(eb); mainPane.append(ew); paintDetail(null); return;
+      }
       const R = last;
-      if (tab === "nets") body.append(table(["Net", "Pair", "Length", "Z min–max (Ω)", "Target", "Worst Δ", "Outside", "Ref", "Return", "Xtalk", "Status"],
-        R.nets.slice().sort((a, b) => ({fail: 0, warn: 1, ok: 2}[a.status] - {fail: 0, warn: 1, ok: 2}[b.status]) || (a.net < b.net ? -1 : 1)).map(n => ({status: n.status, n,
-          cells: [n.net, n.pair ? n.pair.name + " " + n.pair.role : "", fmt(n.length), n.zMin != null ? n.zMin + "–" + n.zMax : "—", n.target ? n.target + " ±" + n.tolerance + " %" + (n.source === "default" ? " *" : "") : "—",
-            pct(n.worstDev), fmt(n.outside), n.events.length, n.counts.ret, n.counts.xt, st(n.status)]})), r => { locate(r.n.results.keys().next().value?.id, null, r.n.net); paint(); }));
-      if (tab === "reference") body.append(table(["Net", "Kind", "Layer", "Reference", "Length", "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", e,
-        cells: [e.net, e.kind, e.layer, e.ref || "—", e.length != null ? fmt(e.length) : "—", e.detail]})), r => locate(r.e.id, r.e.at, r.e.net)));
-      if (tab === "return") body.append(table(["Net", "Layers", "Kind", "Distance", "By", "Status"], R.returns.map(x => ({status: x.status, x,
-        cells: [x.net, x.from + " → " + x.to, x.kind, x.distance != null ? fmt(x.distance) : "—", x.by || "—", st(x.status)]})), r => locate(r.x.via, r.x.at, r.x.net)));
-      if (tab === "crosstalk") body.append(table(["Victim", "Aggressor", "Relation", "Coupled", "Min gap", "Kb", "NEXT (est.)", "FEXT (est.)", "Status"], R.crosstalk.map(x => ({status: x.status, x,
-        cells: [x.victim, x.aggressor, x.relation, fmt(x.length), fmt(x.minGap), r4(x.kb), x.nextPct + " %", x.fextPct + " %", st(x.status)]})), r => locate(null, r.x.stretches[0]?.a, r.x.victim)));
-      if (tab === "pairs") body.append(table(["Pair", "Length +", "Length −", "Skew", "Delay skew", "Worst phase", "Uncoupled", "Max uncoupled", "Status"], R.pairs.map(p => ({status: p.status, p,
-        cells: [p.name, fmt(p.lengthP), fmt(p.lengthN), fmt(p.skew), p.delaySkew + " ps", fmt(p.worstPhase), fmt(p.uncoupled), p.maxUncoupled != null ? fmt(p.maxUncoupled) : "—", st(p.status)]})), r => locate(null, r.p.runs[0]?.a, r.p.positive)));
-      if (tab === "crosstalk") body.append(el("p", "Crosstalk is an estimate: Kb = (Cm/C + Lm/L)/4 from the coupled-line model, NEXT = Kb·min(1, 2Lc/(v·Tr)), FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|. Broadside coupling ±50 %.", "si-hint"));
-      if (tab === "nets") body.append(el("p", "* default target (no impedance profile on the net's Width or Differential Pairs Routing rule).", "si-hint"));
-      const n = focusNet && R.nets.find(x => x.net === focusNet);
-      if (n?.supply) plotBox.append(el("p","Supply voltage "+n.supply.voltage+" V · "+n.supply.rule,"si-hint"));
-      if (n) { plotBox.append(el("h3", "Impedance along " + n.net + (n.pair ? " (Zdiff)" : "")), plot(n)); }
+      const failNets = R.nets.filter(n => n.status === "fail").length;
+      const retIssues = R.returns.filter(x => x.status !== "ok").length;
+      const xtIssues = R.crosstalk.filter(x => x.status !== "ok").length;
+      const pairFails = R.pairs.filter(p => p.status === "fail").length;
+      const setCount = (k, val, tone) => { tabCounts[k].textContent = String(val); if (tone) tabCounts[k].dataset.tone = tone; else delete tabCounts[k].dataset.tone; };
+      setCount("nets", R.nets.length, failNets ? "danger" : "");
+      setCount("reference", R.events.length, R.events.length ? "danger" : "");
+      setCount("return", retIssues || R.returns.length, retIssues ? "danger" : "");
+      setCount("crosstalk", xtIssues || R.crosstalk.length, xtIssues ? "warning" : "");
+      setCount("pairs", R.pairs.length, pairFails ? "danger" : "");
+
+      if (tab === "nets") mainPane.append(table(["Net", ["Length", "num"], ["Z min–max (Ω)", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Ref", "num"], ["Ret", "num"], "Status"],
+        sortedNets(R).map(n => ({status: n.status, selected: n.net === focusNet, n,
+          cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax : "—"),
+            numTd(n.target ? n.target + " ±" + n.tolerance + " %" + (n.source === "default" ? " *" : "") : "—"),
+            numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret), statusPill(n.status)]})),
+        r => { locate(r.n.results.keys().next().value?.id, null, r.n.net); paint(); }, "No signal nets routed"));
+      if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", ["Length", "num"], "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e.net === focusNet, e,
+        cells: [e.net, e.kind, e.layer, e.ref || "—", numTd(e.length != null ? fmt(e.length) : "—"), el("td", e.detail, "si-detail-col")]})),
+        r => { locate(r.e.id, r.e.at, r.e.net); paint(); }, "No reference plane discontinuities"));
+      if (tab === "return") mainPane.append(table(["Net", "Layers", "Kind", ["Distance", "num"], "By", "Status"], R.returns.map(x => ({status: x.status, selected: x.net === focusNet, x,
+        cells: [x.net, x.from + " → " + x.to, x.kind, numTd(x.distance != null ? fmt(x.distance) : "—"), x.by || "—", statusPill(x.status)]})),
+        r => { locate(r.x.via, r.x.at, r.x.net); paint(); }, "No return path issues"));
+      if (tab === "crosstalk") mainPane.append(table(["Victim", "Aggressor", "Relation", ["Coupled", "num"], ["Min gap", "num"], ["NEXT (est.)", "num"], ["FEXT (est.)", "num"], "Status"], R.crosstalk.map(x => ({status: x.status, selected: x.victim === focusNet, x,
+        cells: [x.victim, x.aggressor, x.relation, numTd(fmt(x.length)), numTd(fmt(x.minGap)), numTd(x.nextPct + " %"), numTd(x.fextPct + " %"), statusPill(x.status)]})),
+        r => { locate(null, r.x.stretches[0]?.a, r.x.victim); paint(); }, "No coupled crosstalk runs"));
+      if (tab === "pairs") mainPane.append(table(["Pair", ["Length +", "num"], ["Length −", "num"], ["Skew", "num"], ["Delay skew", "num"], ["Uncoupled", "num"], "Status"], R.pairs.map(p => ({status: p.status, selected: p.positive === focusNet || p.negative === focusNet, p,
+        cells: [p.name, numTd(fmt(p.lengthP)), numTd(fmt(p.lengthN)), numTd(fmt(p.skew)), numTd(p.delaySkew + " ps"), numTd(fmt(p.uncoupled)), statusPill(p.status)]})),
+        r => { locate(null, r.p.runs[0]?.a, r.p.positive); paint(); }, "No differential pairs defined"));
+      if (tab === "crosstalk") mainPane.append(el("p", "Crosstalk estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)), FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|. Broadside ±50 %.", "si-hint"));
+      if (tab === "nets") mainPane.append(el("p", "* Fallback target (no Layer Stack impedance profile assigned to this net's rule).", "si-hint"));
+      paintDetail(R);
     }
-    globalThis.AtriumShell.adoptDialog(d, {title, body, actions: footer, sheet: true, defaultAction: false});
+    globalThis.AtriumShell.adoptDialog(d, {title, body: [workspace], actions: footEnd, modeless: true, order: "provided", defaultAction: false});
     document.body.append(d); d.show(); paint();
-    inputs.target.focus({preventScroll: true});
     const sel = selectedNet();
     if (sel) quick(sel); else run();
     return d;

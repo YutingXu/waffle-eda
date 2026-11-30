@@ -4,7 +4,6 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {deflateSync} = require("node:zlib");
 const app = path.resolve(__dirname,"../../app");
-require(path.join(app,"project/obsolete-project.js"));
 require(path.join(app,"translator-worker-modules"));
 for(const family of ["import-formats","kicad-schematic","altium-export","altium-io","source-copy","frame-conversion"]){
   for(const file of AtriumTranslatorWorkerModules[family]){

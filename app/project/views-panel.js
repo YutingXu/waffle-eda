@@ -63,7 +63,18 @@ globalThis.AtriumViewsPanel = (() => {
   }
   const docOf = id => host.docById?.(id) || host.documentRefs?.().find(d => d.id === id) || null;
   const toast = (text, kind) => G.AtriumToast?.show(text, {kind});
+  // The list's keymap command for this keydown (lazy.js LIST_COMMANDS, focus "views" or "slides"):
+  // its action, "" for a key repeat it ignores, or null when the key is not one of the list's.
+  const viewFocus = {focus: "views", kind: "schematic"}, slideFocus = {focus: "slides", kind: "schematic"};
+  function listAction(e, state) {
+    state.kind = host.doc?.()?.kind || "schematic";
+    const rec = G.AtriumKeymap?.focusBinding?.(e, state);
+    if (!rec) return null;
+    e.preventDefault();
+    return !e.repeat || rec.repeatable ? rec.command.action : "";
+  }
   // AtriumContextMenu entries: enabled unless said otherwise; a submenu is {sub, items}.
+  // `action` names a list command, so the entry shows its key from the keymap; `run` does the work.
   const menu = list => list.map(e => e === "-" ? e : e.items ? {sub: e.label, items: menu(e.items)} : {...e, enabled: e.enabled ?? true});
   function showNotice(model, spec) { model.notice = spec; (model === views ? ui.views : ui.slides).notice(); }
 
@@ -105,7 +116,8 @@ globalThis.AtriumViewsPanel = (() => {
     views.rows = r.views; views.total = r.total;
     const keep = new Set(views.rows.map(v => v.id));
     for (const id of views.selected) if (!keep.has(id)) views.selected.delete(id);
-    const {list, empty, status, present, exportPdf} = ui.views;
+    if (views.focus && !keep.has(views.focus)) views.focus = null;
+    const {list, empty, present, exportPdf} = ui.views;
     const nodes = views.rows.map(viewRow);
     if (views.total > views.rows.length) {
       const more = K.row({title: "Show " + Math.min(PAGE, views.total - views.rows.length) + " more", detail: views.rows.length + " of " + views.total, run: () => { views.shown += PAGE; schedule(); }});
@@ -115,11 +127,20 @@ globalThis.AtriumViewsPanel = (() => {
     list.replaceChildren(...nodes);
     list.hidden = !views.total; empty.hidden = !!views.total;
     present.disabled = exportPdf.disabled = !views.total;
-    const sel = views.selected.size;
-    status.querySelector(".ui-status-text").textContent = !views.total ? "" :
-      views.total + (views.total === 1 ? " view" : " views") + (sel > 1 ? " · " + sel + " selected" : "");
+    viewsStatus();
     if (hadFocus) (list.querySelector('[aria-selected="true"]') || list.firstElementChild)?.focus({preventScroll: true});
     ui.views.notice();
+  }
+  function viewsStatus() {
+    const sel = views.selected.size;
+    ui.views.status.querySelector(".ui-status-text").textContent = !views.total ? "" :
+      views.total + (views.total === 1 ? " view" : " views") + (sel > 1 ? " · " + sel + " selected" : "");
+  }
+  // Show a selection change on the rows in place. A repaint would replace the row an open context menu
+  // returns focus to.
+  function markViews() {
+    for (const r of ui.views.list.querySelectorAll(".ui-row[data-id]")) r.setAttribute("aria-selected", String(views.selected.has(r.dataset.id)));
+    viewsStatus();
   }
   function viewRow(v) {
     const doc = docOf(v.documentId), kind = doc?.kind;
@@ -154,39 +175,54 @@ globalThis.AtriumViewsPanel = (() => {
       views.selected = new Set([v.id]); views.focus = v.id; void applyView(v.id);
     });
     r.addEventListener("dblclick", e => { if (!e.target.closest("input")) { views.renaming = v.id; schedule(); } });
-    r.addEventListener("contextmenu", e => { e.preventDefault(); if (!views.selected.has(v.id)) { views.selected = new Set([v.id]); views.focus = v.id; } viewMenu(v, e.clientX, e.clientY, r); });
+    r.addEventListener("contextmenu", e => { e.preventDefault(); if (!views.selected.has(v.id)) { views.selected = new Set([v.id]); views.focus = v.id; markViews(); } viewMenu(v, e.clientX, e.clientY, r); });
     return r;
   }
   function rangeSelect(id) {
     const ids = views.rows.map(v => v.id), a = ids.indexOf(views.focus), b = ids.indexOf(id);
     views.selected = new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
   }
-  async function viewMenu(v, x, y, anchor) {
+  async function viewMenu(v, x, y, anchor, pointer = true) {
     const M = await G.AtriumLazy.need("AtriumContextMenu"), many = views.selected.size > 1;
+    if (anchor && !anchor.isConnected) return;
     M.popup({host}, menu([
       {label: "Go to view", run: () => applyView(v.id), enabled: v.status !== "missing-document"},
-      {label: "Rename", run: () => { views.renaming = v.id; schedule(); }, shortcut: "F2"},
-      {label: "Copy link", run: () => copyLink(v.id)},
+      {label: "Rename", action: "views-rename", run: () => { views.renaming = v.id; schedule(); }},
+      {label: "Copy link", action: "views-copy-link", run: () => copyLink(v.id)},
       "-",
       {label: "Present from here", run: () => presentViews(v.id)},
       {label: many ? "Export " + views.selected.size + " views as PDF…" : "Export PDF…", run: () => exportViews()},
       "-",
-      {label: many ? "Remove " + views.selected.size + " views" : "Remove", run: () => removeSelectedViews()}
-    ]), v.name, x, y, anchor);
+      {label: many ? "Remove " + views.selected.size + " views" : "Remove", action: "views-remove", run: () => removeSelectedViews()}
+    ]), v.name, x, y, anchor, {pointer});
   }
+  const menuKey = e => !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
   function viewKeys(e) {
     if (e.target.matches("input")) return;
     const ids = views.rows.map(v => v.id); if (!ids.length) return;
+    if (menuKey(e)) {
+      const id = e.target.closest?.(".ui-row[data-id]")?.dataset.id || (ids.includes(views.focus) ? views.focus : null) || [...views.selected].find(x => ids.includes(x)) || ids[0];
+      const v = views.rows.find(x => x.id === id);
+      const r = [...ui.views.list.querySelectorAll(".ui-row[data-id]")].find(n => n.dataset.id === id);
+      if (v && r) {
+        if (!views.selected.has(v.id)) { views.selected = new Set([v.id]); views.focus = v.id; markViews(); }
+        e.preventDefault(); e.stopPropagation();
+        const box = r.getBoundingClientRect();
+        void viewMenu(v, box.left + 8, box.bottom, r, false);
+      }
+      return;
+    }
     let at = ids.indexOf(views.focus);
+    const action = listAction(e, viewFocus);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       at = Math.max(0, Math.min(ids.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
       if (e.shiftKey && views.focus) { rangeSelect(ids[at]); views.focus = ids[at]; } else { views.focus = ids[at]; views.selected = new Set([ids[at]]); }
     } else if (e.key === "Home" || e.key === "End") { views.focus = ids[e.key === "Home" ? 0 : ids.length - 1]; views.selected = new Set([views.focus]); }
     else if (e.key === "Enter" && views.focus) void applyView(views.focus);
-    else if (e.key === "F2" && views.focus) views.renaming = views.focus;
-    else if ((e.key === "Delete" || e.key === "Backspace") && views.selected.size) void removeSelectedViews();
-    else if (e.key.toLowerCase() === "c" && (e.metaKey || e.ctrlKey) && views.focus) { void copyLink(views.focus); }
-    else return;
+    else if (action === "views-rename" && views.focus) views.renaming = views.focus;
+    else if (action === "views-remove" && views.selected.size) void removeSelectedViews();
+    else if (action === "views-copy-link" && views.focus) void copyLink(views.focus);
+    else if (action == null) return;
     e.preventDefault(); schedule();
   }
   async function captureView() {
@@ -207,7 +243,7 @@ globalThis.AtriumViewsPanel = (() => {
     try {
       const name = views.rows.find(v => v.id === id)?.name;
       await write("butter.savedViews.remove", {id});
-      views.selected.delete(id); if (views.current === id) views.current = null;
+      views.selected.delete(id); if (views.current === id) views.current = null; if (views.focus === id) views.focus = null;
       toast("Removed “" + name + "”. Undo brings it back.");
     } catch (error) { showNotice(views, {tone: "danger", text: error.message}); }
   }
@@ -424,23 +460,37 @@ globalThis.AtriumViewsPanel = (() => {
     void reorderSlides(ids);
   }
   function slideKeys(e) {
+    if (menuKey(e)) {
+      const id = e.target.closest?.(".ui-thumb[data-id]")?.dataset.id || slides.current;
+      const s = id && slides.rows.find(x => x.id === id), node = id && ui.slides.strip.tile(id);
+      if (s && node) {
+        if (slides.current !== s.id) { slides.current = s.id; ui.slides.strip.select(s.id); }
+        e.preventDefault(); e.stopPropagation();
+        const box = node.getBoundingClientRect();
+        void slideMenu(s, box.left + 8, box.bottom, node, false);
+        return true;
+      }
+    }
     if (!slides.current) return false;
-    if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); move(slides.current, e.key === "ArrowLeft" ? -1 : 1); return true; }
-    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); void removeSlide(slides.current); return true; }
-    if (e.key === "F5" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); void presentSlides(slides.current); return true; }
-    return false;
+    const action = listAction(e, slideFocus);
+    if (action == null) return false;
+    if (action === "slides-move-earlier" || action === "slides-move-later") move(slides.current, action === "slides-move-earlier" ? -1 : 1);
+    else if (action === "slides-remove") void removeSlide(slides.current);
+    else if (action === "slides-present") void presentSlides(slides.current);
+    return true;
   }
-  async function slideMenu(s, x, y, anchor) {
+  async function slideMenu(s, x, y, anchor, pointer = true) {
     const M = await G.AtriumLazy.need("AtriumContextMenu"), at = slides.rows.indexOf(s);
+    if (anchor && !anchor.isConnected) return;
     M.popup({host}, menu([
       {label: "Show slide", run: () => showSlide(s.id), enabled: s.status === "ready"},
-      {label: "Present from here", run: () => presentSlides(s.id)},
+      {label: "Present from here", action: "slides-present", run: () => presentSlides(s.id)},
       "-",
-      {label: "Move earlier", run: () => move(s.id, -1), enabled: at > 0, shortcut: "Alt+ArrowLeft"},
-      {label: "Move later", run: () => move(s.id, 1), enabled: at < slides.rows.length - 1, shortcut: "Alt+ArrowRight"},
+      {label: "Move earlier", action: "slides-move-earlier", run: () => move(s.id, -1), enabled: at > 0},
+      {label: "Move later", action: "slides-move-later", run: () => move(s.id, 1), enabled: at < slides.rows.length - 1},
       "-",
-      {label: "Remove", run: () => removeSlide(s.id)}
-    ]), s.name, x, y, anchor);
+      {label: "Remove", action: "slides-remove", run: () => removeSlide(s.id)}
+    ]), s.name, x, y, anchor, {pointer});
   }
   function pickSlide(id) { slides.current = id; ui.slides.strip.select(id, {reveal: true}); ui.slides.detail.dataset.id = ""; paintDetail(); }
   async function showSlide(id) {

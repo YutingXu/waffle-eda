@@ -247,7 +247,6 @@ const td = new TextDecoder(), te = new TextEncoder();
   assert.ok(!reads.slice(beforeAdditive).includes(additive.opaque));
 
   {
-    await AtriumPrefs.set("labs.notebook",true);
     for (const feature of ["tables", "numericFields", "links"]) await AtriumPrefs.set("butter."+feature,true);
     await AtriumLazy.need(["AtriumButterEditor", "AtriumTableFormat", "AtriumSheetWidgets", "AtriumLinkRecord"]);
     const T = AtriumTableData, run = AtriumButterEditor.apply;
@@ -470,9 +469,7 @@ const td = new TextDecoder(), te = new TextEncoder();
   } finally {stopObserving(); AtriumPower.setMode(power);}
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(),"waffle-sibling-proof-"));
   try {
-    const old = path.join(__dirname,"../fixtures/compat/projects/v1.5-altium-geometry.waffle");
-    const exact = fs.readFileSync(old), active = H.folderProject(), selected = H.currentId();
-    let source = new File([exact],"Source.waffle"), published, copiedManifest, installs = 0;
+    let source, published, copiedManifest, installs = 0;
     let choice = "cancel", prompts = 0, drafts = 0, retired = 0, bound, failInstall = false, cancelLocation = false, locations = [];
     globalThis.AtriumImportSaveView = {hint() {},clearHint() {},async firstSave(value) {
       prompts++; assert.equal(value.file,source); return choice;
@@ -530,13 +527,6 @@ print(json.dumps(str(installed)))
       await until(()=>opened!==undefined,"normal source import finishes");
       assert.equal(await opening,true,document.getElementById("status").textContent);
     }
-    assert.equal(await H.openFiles([source]),false);
-    assert.equal(document.getElementById("status").textContent,AtriumObsoleteProject.note);
-    assert.equal(H.folderProject(),active);
-    assert.equal(H.currentId(),selected);
-    assert.equal(installs,0);
-    assert.deepEqual(fs.readFileSync(old),exact);
-    [...document.querySelectorAll("dialog[open] button")].find(button=>button.textContent==="Done").click();
     const folder = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
     const originals = new Map(fs.readdirSync(folder).filter(name => /\.(PrjPcb|PcbDoc|SchDoc)$/i.test(name))
       .map(name => [name,fs.readFileSync(path.join(folder,name))]));
@@ -584,8 +574,14 @@ print(json.dumps(str(installed)))
     assert.equal(retired,0);
     assert.equal(locations.at(-1),"PCB-PiDP11IOExpander","the host suggests the first-save project name");
     cancelLocation=false;
+    // The first Save reopens the project from its new folder: an open editor tab stays, and is not asked.
+    if(!globalThis.AtriumDocViews)await AtriumLazy.need("AtriumDocViews");
+    let draftAsked=0,draftClosed=0;
+    AtriumDocViews.open("first-save-draft",{title:"Draft",mayDiscard:()=>{draftAsked++;return false;},onClose:()=>{draftClosed++;}});
     const first = H.saveProject(), second = H.saveAll();
     assert.deepEqual(await Promise.all([first,second]),[true,true]);
+    assert.deepEqual([AtriumDocViews.isOpen("first-save-draft"),draftAsked,draftClosed],[true,0,0],"Save keeps the editor tab through the reopen");
+    AtriumDocViews.close("first-save-draft");
     assert.equal(prompts,4,"simultaneous saves share a single first-save decision");
     assert.equal(installs,1);
     assert.equal(retired,1);

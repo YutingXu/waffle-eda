@@ -58,7 +58,6 @@ globalThis.AtriumPaletteActions = (() => {
     return {documentToken:documentToken(doc), dangling:!!end, endpoint:end, notebook:!!inside.length, frameId:inside.find(i => sch()?.isFrame?.(i))?.id};
   }
   function owner(ctx) {
-    if (ctx.labsSignal?.aborted) throw Object.assign(Error("Notebook action cancelled."),{name:"AbortError"});
     const doc = ctx.host.doc();
     if (ctx.surface || ctx.host.currentId() !== ctx.docId || doc.id !== ctx.docId || doc.kind !== ctx.kind || ctx.documentToken && documentToken(doc) !== ctx.documentToken)
       throw Error("The palette’s document changed. Open it again on the active canvas.");
@@ -185,7 +184,7 @@ globalThis.AtriumPaletteActions = (() => {
           const notes = await need("AtriumRichText"); owner(request.context);
           const heading = request.values?.level;
           return notes.insert(request, style === "h1" && levels.some(option => option.value === heading) ? heading : style);
-        }, {boost:ctx.notebook ? 160 : 0, icon:style === "check" ? "dtable" : "dtext",
+        }, {group:"Notes", boost:ctx.notebook ? 160 : 0, icon:style === "check" ? "dtable" : "dtext",
           ...(style === "h1" ? {options:[choices("level","Level","h1",levels)]} : {}),
           ...(style === "check" ? {inline:["todo","checklist"], describe:r => ({detail:r.argument || "Schematic notes"}),
             preview:r => ({kind:"text", title:label, text:r.argument || "Checklist"})} : {})}));
@@ -197,12 +196,12 @@ globalThis.AtriumPaletteActions = (() => {
         if (signal?.aborted) return;
         const sheet = await need("AtriumCalculationSheet"); owner(c);
         if (!signal?.aborted) return sheet.compose(c.host, null, {...c, source:argument || ""});
-      }, {icon:"measure", inline:["calc"], boost:ctx.notebook ? 160 : 0}));
+      }, {group:"Notes", icon:"measure", inline:["calc"], boost:ctx.notebook ? 160 : 0}));
     }
     if (G.AtriumMathEditor?.open || modules.includes("AtriumMathEditor")) {
       out.push(row("math", "Equation", "Schematic notes", "math latex formula equation", async request => {
         const editor = await need("AtriumMathEditor"); owner(request.context); return editor.open(request);
-      }, {icon:"measure", inline:["math"], boost:ctx.notebook ? 160 : 0,
+      }, {group:"Notes", icon:"measure", inline:["math"], boost:ctx.notebook ? 160 : 0,
         preview:async request => {
           await need("AtriumMathEditor");
           return {kind:"equation", tex:request.argument || ""};
@@ -362,15 +361,15 @@ globalThis.AtriumPaletteActions = (() => {
       function activate() {if (h.currentId() !== d.id) h.selectDocument(d.id);}
       include("highlight", "Highlight Net", () => {activate(); h.setHighlight(t.net);});
       include("select", "Select All on Net", async () => {
-        const tools = await need("AtriumAltiumKeys"); if (ctx.labsSignal?.aborted || h.project() !== project) return;
+        const tools = await need("AtriumAltiumKeys"); if (h.project() !== project) return;
         activate(); tools.selectNet(t.net);
       });
       const board = d.kind === "pcb" ? d : project.documents.find(x => x.kind === "pcb" && docs?.has(x.id));
       if (board) {
-        include("class", "Edit Net Class", async () => {const S = await need("AtriumSignalsPanel"); if (ctx.labsSignal?.aborted || h.project() !== project) return; h.selectDocument(board.id); S.show(h, t.net);});
+        include("class", "Edit Net Class", async () => {const S = await need("AtriumSignalsPanel"); if (h.project() !== project) return; h.selectDocument(board.id); S.show(h, t.net);});
         include("length", "Show Routed Length", async () => {
           const L = await need("AtriumLength");
-          if (ctx.labsSignal?.aborted || h.project() !== project) return;
+          if (h.project() !== project) return;
           const m = L.netLength(board, h.defs(), t.net, {project, revision:h.revision()});
           h.info(t.net + " · " + model().units.format(m.length, h.units()) + " routed" + (m.unrouted ? " · incomplete" : ""));
         });
@@ -393,7 +392,7 @@ globalThis.AtriumPaletteActions = (() => {
       G.open(url, "_blank", "noopener,noreferrer");
     });
     if (rec?.library || defs.has(def.id)) include("library", "Show in Library", async () => {
-      await G.AtriumLazy.need(["AtriumLibrary", "AtriumEditorWorkflows"]); if (ctx.labsSignal?.aborted || h.project() !== project) return;
+      await G.AtriumLazy.need(["AtriumLibrary", "AtriumEditorWorkflows"]); if (h.project() !== project) return;
       h.act("library"); G.AtriumLibrary.reveal(def, rec?.library);
     });
     const X = G.AtriumCrossProbe, target = item && X?.targetAt(doc, defs, item);

@@ -212,8 +212,8 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   }
   // Every turn (90°, 180°, 270°) and mirror (X, Y) of every part in the bundled example and the
   // schematic fixtures, as a script runs them, keeps the pin nets. The exceptions cannot be kept
-  // by any stretch of the wires: turning or flipping U1 swaps its inputs and output across the
-  // body, so FILTER's lead has to pass the corner of BUF's loop; and in the frame-channel
+  // by any stretch of the wires: turning U1 180° swaps its inputs and output across the
+  // body while its label/branch geometry leaves no clear channel; and in the frame-channel
   // fixtures a half turn or X mirror lands R1 pin 1 on the label and wire pin 2 left behind.
   const fs = require("node:fs"), path = require("node:path"), dir = path.join(__dirname, "../fixtures/compat/projects");
   const projects = [["example", AtriumParts.example()], ["ddr4", JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/bus/ddr4-byte-lane.atrium"), "utf8"))],
@@ -222,7 +222,7 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
       "v1.4-schematic-canvas", "v1.5-altium-geometry", "v1.5-altium-source-metadata", "v1.5-imported-rule-ledger",
       "v1.5-replaced-source-rules", "v1.6-newer-frame-channel-net", "v1.6-newer-schematic-canvas"]
       .map(n => n + ".waffle").map(f => [f, JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))])];
-  const expected = ["example U1 r180", "example U1 my",
+  const expected = ["example U1 r180",
     ...["v1.4-frame-channel-net-hyphen", "v1.4-frame-channel-net-underscore", "v1.6-newer-frame-channel-net"].flatMap(f => [f + ".waffle R1 r180", f + ".waffle R1 mx"])];
   const changed = [];
   let runs = 0;
@@ -300,5 +300,34 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
   const out = AtriumKiCadSchematic.exportSheet(p, sch.id).content;
   const libs = new Set(out.match(/\(symbol "[^"\s]+_[0-9a-f]{8}"/g) || []);
   assert.equal(libs.size, 2, "plain and mirrored resistors get their own embedded symbols");
+}
+
+// 9. Multi-pin parts (4-pin and 6-pin) keep crossing wires separated without shorting on X/Y mirrors.
+{
+  const mkIc = (id, count) => {
+    const pins = [];
+    if (count === 4) {
+      pins.push({number:"1", name:"P1", x:-5.08, y:-2.54}, {number:"2", name:"P2", x:-5.08, y:2.54},
+        {number:"3", name:"P3", x:5.08, y:2.54}, {number:"4", name:"P4", x:5.08, y:-2.54});
+    } else {
+      pins.push({number:"1", name:"L1", x:-7.62, y:-5.08}, {number:"2", name:"L2", x:-7.62, y:0},
+        {number:"3", name:"L3", x:-7.62, y:5.08}, {number:"4", name:"R1", x:7.62, y:-5.08},
+        {number:"5", name:"R2", x:7.62, y:0}, {number:"6", name:"R3", x:7.62, y:5.08});
+    }
+    return {id, name:"IC" + count, prefix:"U", symbol:{pins, shapes:[]}};
+  };
+  for (const count of [4, 6]) for (const axis of ["x", "y"]) {
+    const def = mkIc("ic-" + count, count);
+    const p = A.project("Multi-pin", [def]), sch = p.documents[0], defs = defsFor(p);
+    const u = A.instantiate(p, def, [20, 20]); sch.items.push(u);
+    for (const q of A.pins(u, def, "schematic")) {
+      const dx = q.at[0] < u.x ? -10.16 : 10.16;
+      sch.items.push({id:A.id(), kind:"wire", points:[q.at.slice(), [q.at[0] + dx, q.at[1]]]});
+    }
+    const before = A.pinGroups(sch.items, defs);
+    P.mirrorItems(sch, defs, [u.id], axis);
+    assert.ok(A.sameGroups(before, A.pinGroups(sch.items, defs)),
+      count + "-pin mirror " + axis + " keeps all pin nets isolated");
+  }
 }
 console.log("PASS sch-place: auto-increment, repeat placement, mirror X/Y with connected wires");

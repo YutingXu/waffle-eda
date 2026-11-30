@@ -52,7 +52,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
     function copperFields(s, item, group) {
       const {field, row} = globalThis.AtriumNavHost.ui, {inspect, info, len} = ctx;
       const edit = fn => ctx.edit(fn, undefined, [item]);
-      const d = ctx.doc(), defs = ctx.defs(), project = ctx.project();
+      const d = ctx.doc(), defs = ctx.defs(), project = ctx.project(), selVer = ctx.selectionVersion?.();
       const unitLabel = name => name + " (" + ctx.unit() + ")";
       if(item.kind==="track"){
         // Track: Net, Layer, Width and Locked; the mask openings in their own group.
@@ -61,8 +61,11 @@ globalThis.AtriumPCBSelectionInspector = (() => {
         field(s,unitLabel("Width"),item.width,v=>{
           const changed = item.width !== v;
           const accepted = edit(() => item.width = v);
-          if (changed && accepted !== false && !item.locked && item.width === v)
-            globalThis.AtriumMacros?.recordCurrent("butter.macros.set-track-width", {width:v}, {changed:1}, "write");
+          if (changed && accepted !== false && !item.locked && item.width === v) {
+            const sameSel = ctx.doc() === d && (selVer == null || ctx.selectionVersion?.() === selVer);
+            const args = sameSel ? {width:v} : {width:v, ids:[item.id], ...(ctx.doc() !== d ? {documentId:d.id} : {})};
+            globalThis.AtriumMacros?.recordCurrent("butter.macros.set-track-width", args, {changed:1}, "write");
+          }
           return accepted;
         },{length:true,min:.001,key:"width"});
         lockToggle(s, [item]);
@@ -175,7 +178,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
       const more=globalThis.AtriumNavHost.ui.button("Cross-section…",()=>globalThis.AtriumNavHost.act("viaStack"));more.title="The via drawn through the layer stack, with a land shape per layer";s.append(more);
     }
     function inspectMulti(panel, section) {
-      const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids);
+      const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids), selVer = ctx.selectionVersion?.();
       if (info.kinds.size > 1) {
         // Kind chips: narrow the selection to one kind, as Altium's selection filter chips.
         const chips = el("div", null, "ui-chips pcb-edit-chips"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Narrow selection to one kind");
@@ -199,16 +202,17 @@ globalThis.AtriumPCBSelectionInspector = (() => {
             groups.get(item.width).push(item.id);
           }
           for (const [width, changed] of groups) {
-            const wholeSelection = groups.size === 1 && unlocked.length === info.items.length &&
+            const sameSel = ctx.doc() === d && (selVer == null || ctx.selectionVersion?.() === selVer);
+            const wholeSelection = sameSel && groups.size === 1 && unlocked.length === info.items.length &&
               unlocked.every(item => item.width === width);
-            const args = wholeSelection ? {width} : {width, ids:changed};
+            const args = wholeSelection ? {width} : {width, ids:changed, ...(ctx.doc() !== d ? {documentId:d.id} : {})};
             macros.recordCurrent("butter.macros.set-track-width", args, {changed:changed.length}, "write");
           }
         }
       };
       const commit = (key, value) => {
-        // Side and rotation move placed parts: locked parts ask first.
-        if ((key === "side" || key === "angle") && !guardLocked(ids, key === "side" ? "Flip" : "Rotate", () => commit(key, value))) return;
+        // Side and rotation move placed parts: locked parts refuse edits in place.
+        if ((key === "side" || key === "angle") && !guardLocked(ids, key === "side" ? "Flip" : "Rotate")) { ctx.inspect(); return; }
         const chk = ruleCheck(ctx.doc(), ctx.project(), ids, key, value);
         if (chk.issues.length) ruleDialog(chk, () => apply(key, value), () => apply(key, value, chk.values)); else apply(key, value);
       };
@@ -310,7 +314,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
       const r = el("label", null, "pcb-edit-check"), n = el("input", null, "ui-field"); n.type = "number"; n.min = "2"; n.max = "40"; n.value = String(snapPrefs.radius); n.setAttribute("aria-label", "Snap distance in pixels");
       n.onchange = () => {changeSnap("radius", n.value); n.value = String(snapPrefs.radius);}; r.append(el("span", "Distance (px) "), n); pop.append(r);
       document.body.append(pop);
-      const b = anchor?.getBoundingClientRect?.(); if (b) { pop.style.left = Math.max(4, b.left) + "px"; pop.style.bottom = (innerHeight - b.top + 6) + "px"; }
+      const b = anchor?.getBoundingClientRect?.(); if (b) { pop.style.left = Math.max(4, b.left) + "px"; pop.style.bottom = (innerHeight - b.top + 6) + "px"; globalThis.AtriumWorkbench?.fitMenu?.(pop); }
       const listeners = new AbortController(), surface = globalThis.AtriumSurfaceMotion;
       function close(instant = false) {
         listeners.abort();

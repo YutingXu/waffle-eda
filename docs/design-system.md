@@ -77,7 +77,14 @@ pin-swap hint, the timing readout, the connection flash and the note editor over
 owner's layer through `ui/owner-layer.js` (`AtriumLayer.attach`, `at`, `clip`). It is never
 appended to the body at a high z-index: whatever is drawn over its owner then covers it too, and it is
 cut to the part of its owner that can be seen. Its own z-index only orders it among its owner's
-neighbours.
+neighbours. The layer can outlive the owner (a menu in a body portal closes, a row is replaced), so a
+decoration that must go with its owner says so (`AtriumLayer.watch(node, owner, leave)`, or `attach`
+with `{leave}`): `leave` runs as soon as the owner leaves the document or is hidden (a closed
+`<details>`, dialog or popover, `hidden`, `display: none`), not on a later pointer event.
+A pointer drag ends when its capture ends (`pointerup`, `pointercancel` or `lostpointercapture`), even
+when its handle is removed mid-drag: every handle drags through `AtriumPointerDrag.follow`
+(`ui/pointer-drag.js`), and the few canvas tools that capture the pointer themselves are listed in
+`layer_lint.py` with the code that ends them.
 
 Numbers above 9 are not layers. `tests/maintenance/layer_lint.py` (run by `css-tokens.py`) rejects
 them, keeps `--z-top` and `--z-alert` to the surfaces named above, and requires every resize handle to
@@ -126,11 +133,34 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   make the surrounding row tappable. The command palette's main search bar
   carries its own larger, borderless treatment. A `.ui-checkbox` remains a native
   checkbox, with the optional `.ui-checkbox-row` on its wrapping label.
-- **Field text alignment.** A same-row caption, displayed value and inline unit
-  share a typographic baseline within 0.5 CSS px. Associate the caption through
-  a native label, `aria-labelledby` or the shared field row. Use the shared
-  typography for both sides. Align a side-by-side multiline caption with the
-  first editable line. A stacked caption precedes its control on a separate row.
+- **Field text alignment.** A same-row caption is centred on its field: the
+  optical centre of the caption's text, halfway between its cap line and its
+  baseline, lies on the centre of the field's border box within 0.5 CSS px. A
+  caption that wraps is centred as one block, from its first line's cap line to
+  its last line's baseline. The field centres its own value text, and a unit
+  beside the value (`.ui-field-unit`, `.prf-unit`) shares the value's
+  alphabetic baseline within 0.5 CSS px. Beside a multiline field (a textarea
+  or a list box) the caption's first line is centred on the field's first text
+  line. Beside a value that is not a field (read-only text, code, badges, an
+  `output`), which has no field box, the caption shares the value's first
+  baseline. A stacked caption precedes its
+  control on a separate row and is not centred: it keeps its own line box (no
+  cap-height trim, no field-height slot) and its place at the start of its
+  row. The dialog label rule lists the label layouts that stack
+  (`ui/controls.css`), and a layout that stacks only when narrow (Preferences
+  and its theme fields, the footprint wizard, Multichannel, the Rules form and
+  the sheet widget editor) trims its captions only while they are side by
+  side. Associate the caption through a native label,
+  `aria-labelledby` or the shared field row. The shared rows (dialog labels,
+  `.ui-prop-row`, `.work-row`, `.work-form`, Preferences rows) centre their
+  cells and trim a same-row caption to its cap height with `text-box`, padded
+  back to its line height, so the capitals are centred in any font and no box
+  changes size. Where `text-box` is unavailable the row centres the caption's
+  line box, which can leave the capitals up to about a pixel off, depending on
+  the font and the line height. On touch a
+  number's 44 px measure keeps its field at the top, and the caption is
+  centred on the field's 28 px slot; a caption longer than two lines grows
+  the slot downwards.
   The Chromium check reads rendered text runs, including native select and
   input text, and records blank values, hidden or accessibility-only captions,
   and controls whose value is a swatch or toggle. Operating-system pickers use
@@ -171,6 +201,13 @@ The [UI library](ui-library.md) is the full component reference. The notes below
 There is one style. Icons sit on a 24-unit grid and render at 16 px (14 px in dense
 rows). They use a 1.6 stroke, round caps and joins, no fill and `currentColor` (the
 `.icon` class in `style.css`, with symbols in the `index.html` icon bank).
+
+Drawing a new symbol: outline only, with the stroke left to `.icon` (no `stroke`, `fill` or
+`stroke-width` in the symbol). Put straight edges on half units (`x="3.5"`), so a full-box shape
+spans 3.5 to 20.5 as `#i-board` and `#i-dtable` do; nothing but a pointed tip goes past that
+margin. Rounded rectangles use `rx` 1 at small sizes and up to 2.5 for a full box. Keep at least
+2 units between separate parts, so they stay apart at 14 px. `#i-widgets` (three squares and one
+turned 45°, the platform convention) is drawn this way.
 
 The icon inventory found these styles in use:
 

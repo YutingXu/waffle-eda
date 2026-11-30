@@ -10,7 +10,7 @@
 .ui-gallery-specimen {display:grid;grid-template-columns:120px minmax(0,1fr);align-items:start;gap:var(--s-8);padding-block:var(--s-6)}
 .ui-gallery-caption {padding-block-start:var(--s-4);color:var(--muted);font-size:var(--fs-11)}
 .ui-gallery-stage {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-8);min-inline-size:0}
-.ui-gallery-stage > :is(.ui-list,.ui-table,.ui-toolbar,.ui-section,.ui-notice,.ui-progress-row,.ui-steps,.ui-transcript,.ui-thumbs,.ui-panel,.ui-prop-row,.ui-gallery-split,.ui-search,.ui-empty,.ui-row) {flex:1 1 100%}
+.ui-gallery-stage > :is(.ui-list,.ui-table,.ui-toolbar,.ui-section,.ui-notice,.ui-progress-row,.ui-steps,.ui-transcript,.ui-thumbs,.ui-panel,.ui-prop-row,.ui-settings-group,.ui-gallery-split,.ui-search,.ui-empty,.ui-row) {flex:1 1 100%}
 .ui-gallery-stage > .ui-notice + .ui-notice {margin:0}
 .ui-gallery-static {position:static!important;inset:auto!important;margin:0;translate:none;transform:none;opacity:1;visibility:visible;animation:none}
 .ui-gallery-static[hidden] {display:block}
@@ -38,3 +38,5 @@
 .ui-gallery-tabbar {display:flex;max-inline-size:320px;min-inline-size:0;background:var(--app)}
 .ui-gallery-tabbar > .ui-editor-tab-strip {flex:1 1 auto;min-inline-size:0}
 .ui-gallery-tabbar .ui-tab {flex:none;white-space:nowrap}
+.ui-gallery-split-demo {flex:1 1 100%;min-block-size:168px;border:1px solid var(--line);border-radius:var(--r-md)}
+.ui-gallery-cad {block-size:64px}

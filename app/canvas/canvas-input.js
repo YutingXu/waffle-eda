@@ -27,8 +27,7 @@ globalThis.AtriumCanvasInput = (() => {
   }
   function setModifiers(next = {}) { for (const key of Object.keys(keys)) keys[key] = !!next[key]; }
   const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  // Two-finger coasting and turning are notebook camera features; Preview keeps plain pan and pinch.
-  const cameraPref = key => globalThis.AtriumLabs?.notebookEnabled() !== false && !!globalThis.AtriumCamera?.cfg[key];
+  const cameraPref = key => !!globalThis.AtriumCamera?.cfg[key];
   const client = e => [e.clientX, e.clientY];
   function local(c, at) { const r = c.getBoundingClientRect(); return [at[0] - r.left, at[1] - r.top]; }
   function dispatch(c, type, detail) {
@@ -50,9 +49,9 @@ globalThis.AtriumCanvasInput = (() => {
     try{c.dispatchEvent(next);}finally{touchEvent=prior;}
   }
   // Midpoint translation, span ratio and incremental angle use the same pair and anchor.
-  function pair(points) {
+  function pair(points, rotate) {
     const it = points.values(), a = it.next().value.at, b = it.next().value?.at;
-    return b ? {at: [(a[0]+b[0])/2, (a[1]+b[1])/2], span: distance(a,b), angle: Math.atan2(b[1]-a[1],b[0]-a[0])} : {at:a,span:0,angle:0};
+    return b ? {at: [(a[0]+b[0])/2, (a[1]+b[1])/2], span: distance(a,b), angle: rotate?Math.atan2(b[1]-a[1],b[0]-a[0]):0} : {at:a,span:0,angle:0};
   }
   const turn = a => Math.atan2(Math.sin(a), Math.cos(a));
   // Rotation is optional. Leave the fast, axis-aligned renderer and its caches untouched at zero.
@@ -269,7 +268,7 @@ globalThis.AtriumCanvasInput = (() => {
       if(s.pane.input?.hold(d)) return;
       const h = host(s), hit = s.hit;
       if (d.item && !hit.pick && !s.selected) h.select([d.itemId]);
-      const open = m => { if (valid(s) && active(s) && h.currentId() === d.docId) m.open(h,d.clientX,d.clientY,{hit,returnFocus:d.canvas}); };
+      const open = m => { if (valid(s) && active(s) && h.currentId() === d.docId) m.open(h,d.clientX,d.clientY,{hit,returnFocus:d.canvas,pointer:true}); };
       // After the release has run, as a right-click menu opens after its mouse-up.
       time.later(() => {
         const loader = globalThis.AtriumLazy, context = globalThis.AtriumContextMenu;
@@ -332,12 +331,15 @@ globalThis.AtriumCanvasInput = (() => {
     }
     function pan(s, from, to, factor=1, angle=0) {
       const dx=to[0]-from[0],dy=to[1]-from[1],v=s.pane.view;
-      if (!dx && !dy && factor===1 && !angle) return false;
-      const at=loc(s,to);
+      const zoom=factor!==1 && Number.isFinite(factor);
+      if (!dx && !dy && !zoom && !angle) return false;
       let moved=!!(dx||dy);
       if (moved) v.pan(dx,dy);
-      if (factor!==1 && Number.isFinite(factor) && v.zoom(factor,at)!==false) moved=true;
-      if (angle && v.rotate) { v.rotate(angle,at); moved=true; }
+      if (zoom || angle) {
+        const at=loc(s,to);
+        if (zoom && v.zoom(factor,at)!==false) moved=true;
+        if (angle && v.rotate) { v.rotate(angle,at); moved=true; }
+      }
       if (moved) frame(s.pane);
       return moved;
     }
@@ -368,7 +370,8 @@ globalThis.AtriumCanvasInput = (() => {
     }
     function move(s,e) {
       const row=s.points.get(e.pointerId),at=client(e),old=row.at;
-      const before=s.mode==="pan"?pair(s.points):null;
+      const rotate=s.mode==="pan" && s.points.size>1 && cameraPref("camera.rotate");
+      const before=s.mode==="pan"?pair(s.points,rotate):null;
       row.at=at; s.last=e;
       if (distance(row.start,at)>=SLOP) s.wandered=true;
       if (s.swipe) { s.swipe.get(e.pointerId).at=at; return; }
@@ -395,8 +398,8 @@ globalThis.AtriumCanvasInput = (() => {
       if (s.mode==="drag" || s.mode==="place") {
         if (at[0]!==old[0] || at[1]!==old[1]) { replay(s,e,"pointermove",at); editing(s,e,"move"); }
       } else if (s.mode==="pan" && before) {
-        const after=pair(s.points),factor=before.span&&after.span?after.span/before.span:1;
-        const angle=before.span&&after.span&&cameraPref("camera.rotate")?turn(after.angle-before.angle):0;
+        const after=pair(s.points,rotate),factor=before.span&&after.span?after.span/before.span:1;
+        const angle=rotate&&before.span&&after.span?turn(after.angle-before.angle):0;
         s.cameraMoved=pan(s,before.at,after.at,factor,angle)||s.cameraMoved;
         if (distance(after.at,before.at)>0) {
           const t=time.now(); speed(s,after.at[0]-before.at[0],after.at[1]-before.at[1],t-s.t); s.t=t;
@@ -585,7 +588,7 @@ globalThis.AtriumCanvasInput = (() => {
         if(dupMice.has(e.pointerId)){if(end)dupMice.delete(e.pointerId);return true;}
         if(type==="pointerdown"){
           if(owned){dupMice.add(e.pointerId);return true;}
-          if(e.isTrusted&&e.button===0&&pane)recentMouse={e,pane,t,selection:ops.host?.()?.selection?.()};
+          if((e.isTrusted||globalThis.AtriumLazy?.isReplay?.(e))&&e.button===0&&pane)recentMouse={e,pane,t,selection:ops.host?.()?.selection?.()};
           return null;
         }
         if(end&&recentMouse?.e.pointerId===e.pointerId)recentMouse=null;
@@ -627,11 +630,12 @@ globalThis.AtriumCanvasInput = (() => {
       if(e.type.startsWith("gesture")) return web(e,s);
       if(e.type==="wheel") {
         if(!s.web&&!s.points.size) C()?.wheel(e,pane.view,pinch=>{
-          const at=client(e);
-          if(pinch && s.webEnd && time.now()-s.webEnd.t<65 && distance(s.webEnd.at,at)<26) return null;
+          const at=pinch?client(e):null;
+          if(at && s.webEnd && time.now()-s.webEnd.t<65 && distance(s.webEnd.at,at)<26) return null;
           stopMotion(); s.webEnd=null;
           s.wheelPinch=pinch?{at,t:time.now(),before:pane.view.camera()}:null;
-          return loc(s,at);
+          let anchor;
+          return ()=>anchor??=loc(s,at||client(e));
         },pane.canvas,(inFrame,wheelEnd)=>frame(pane,inFrame,wheelEnd));
         return true;
       }

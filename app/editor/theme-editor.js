@@ -72,7 +72,7 @@ globalThis.AtriumThemeEditor = (() => {
     const body = el("div", "the-body"), list = el("div", "the-list"), side = el("aside", "the-side");
     side.setAttribute("aria-label", t("Contrast"));
     body.append(list, side);
-    const st = el("p", "thp-status"); st.setAttribute("role", "status");
+    const st = el("p", "ui-status-line thp-status"); st.setAttribute("role", "status");
     const actions = el("div", "work-actions the-actions"), saveButton = button(t("Save"), save);
     saveButton.dataset.variant = "primary"; saveButton.dataset.uiDefault = "false";
     const tools = el("div", "the-tools");
@@ -89,11 +89,11 @@ globalThis.AtriumThemeEditor = (() => {
     doc.body.append(d);
     ui = {d, name, base, search, searchWrap, list, side, status: st};
   }
-  const status = (text, error) => { ui.status.textContent = text || ""; ui.status.classList.toggle("is-error", !!error); };
+  const status = (text, error) => { ui.status.textContent = text || ""; ui.status.classList.toggle("is-error", !!error); if (error) ui.status.dataset.tone = "danger"; else delete ui.status.dataset.tone; };
   // One row: a colour well, its hex, a reset and (for text tokens) the worst contrast it has.
   function row(label, key, get, set, def, sub) {
     const r = el("div", "the-row"); r.dataset.search = (label + " " + key + " " + (sub || "")).toLowerCase(); r.dataset.key = key;
-    const well = el("input"); well.type = "color"; well.setAttribute("aria-label", label);
+    const well = el("input", "ui-color-well"); well.type = "color"; well.setAttribute("aria-label", label);
     const text = el("input", "the-hex ui-field"); text.type = "text"; text.maxLength = 9; text.spellcheck = false; text.setAttribute("aria-label", label + " " + t("themes.hex"));
     const reset = button("", () => { set(null); changed(); }, "the-reset", t("Use the base theme's colour")); reset.setAttribute("aria-label", t("themes.reset_what", {what: label}));
     const badge = el("span", "the-badge");

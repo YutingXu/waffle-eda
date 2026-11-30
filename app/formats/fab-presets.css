@@ -14,11 +14,11 @@
 .fps-main h3 {margin:0;font-size:var(--fs-13)}
 .fps-main h4 {margin:8px 0 4px;font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--muted)}
 .fps-note {margin:0;color:var(--muted);font-size:var(--fs-12);line-height:var(--lh)}
-.fps-warn {margin:0;padding:6px 8px;border-radius:var(--r-sm);background:var(--tint-warning);font-size:var(--fs-12);line-height:var(--lh)}
+.fps-warn {margin:0}
 .fps-error {margin:0;color:var(--error);font-size:var(--fs-12)}
 .fps-status {margin:0;color:var(--error)}
 .fps-status:empty {display:none}
-.fps-section {border:1px solid var(--line);border-radius:var(--r-sm);padding:6px 10px 10px}
+.fps-section {border:0;border-top:1px solid var(--line);padding:var(--s-8) 0 0}
 .fps-table {width:100%;border-collapse:collapse;font-size:var(--fs-12)}
 .fps-table th {text-align:left;color:var(--muted);font-weight:var(--fw-semibold);padding:3px 6px}
 .fps-table td {padding:3px 6px;vertical-align:top;border-top:1px solid var(--line)}

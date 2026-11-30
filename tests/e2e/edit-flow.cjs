@@ -14,7 +14,7 @@
 // stdin: {root, out, survey:true, original} for the survey, else
 //        {root, out, fixture:{id}, stage, original:{name, path}, native:{dir, manifest},
 //         saved:[{target, files:[{name, path}], error?, written:[names found in the output folder]}],
-//         touched:{refs:[], nets:[], moved:[{from:[x, y], to:[x, y]}]}, refuse:{target: pattern}, mutation?}
+//         touched:{refs:[], nets:[], moved:[{from:[x, y], to:[x, y]}], unlocked:[refs]}, refuse:{target: pattern}, mutation?}
 const fs = require("node:fs"), path = require("node:path"), zlib = require("node:zlib");
 const request = JSON.parse(fs.readFileSync(0, "utf8"));
 require(path.join(request.root, "tests/e2e/modules.cjs")).load(request.root);
@@ -23,7 +23,7 @@ const C = require("../formats/gerber-compare.cjs");
 const Raster = require("../altium-fidelity/raster.cjs");
 const {TOL, check} = P;
 
-const BOARD = /\.(pcbdoc|kicad_pcb)$/i;
+const BOARD = /\.(pcbdoc|kicad_pcb|brd)$/i;
 const bytesOf = file => new Uint8Array(fs.readFileSync(file));
 const stageOf = (name, fn, results) => {
   try { return fn(); }
@@ -81,14 +81,74 @@ function untouchedChecks(prefix, before, after, touched) {
   }
   out.push(check(prefix + ".placement", !strays.length, {original:was.size, saved:now.size, changed:moved, unattributed:strays.length}, strays));
   const nets = P.compareNets(before.nets, after.nets);
-  const pins = signature => signature.split(" ").some(pin => pin.includes(".") && touched.refs.has(pin.slice(0, pin.lastIndexOf("."))));
-  const groups = [...nets.missing, ...nets.extra].filter(g => !pins(g)).map(g => "membership changed: " + g.slice(0, 120));
-  out.push(check(prefix + ".netlist", !groups.length && !nets.renamed.length, {groups:nets.groups, changed:nets.missing.length + nets.extra.length,
-    unattributed:groups.length, renamed:nets.renamed.length}, [...groups, ...nets.renamed.map(n => "renamed " + n)]));
+  const stripTouched = map => new Map([...map].map(([n, s]) => [n, new Set([...s].filter(pin => !pin.includes(".") || !touched.refs.has(pin.slice(0, pin.lastIndexOf(".")).toUpperCase())))]));
+  const untouchedNets = P.compareNets(stripTouched(before.nets), stripTouched(after.nets));
+  const groups = [...untouchedNets.missing, ...untouchedNets.extra].map(g => "membership changed: " + g.slice(0, 120));
+  out.push(check(prefix + ".netlist", !groups.length && !untouchedNets.renamed.length, {groups:nets.groups, changed:nets.missing.length + nets.extra.length,
+    unattributed:groups.length, renamed:untouchedNets.renamed.length}, [...groups, ...untouchedNets.renamed.map(n => "renamed " + n)]));
   const ringArea = r => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
   const outline = Math.abs(ringArea(before.outline) - ringArea(after.outline));
   out.push(check(prefix + ".board", outline <= 0.05 && before.pours === after.pours, {outlineAreaChangeMm2:Math.round(outline * 1000) / 1000, pours:before.pours, savedPours:after.pours}));
   return out;
+}
+
+// ------------------------------------------------------------------ locks
+// Every KiCad save holds the edited project's locks: each locked footprint and via, and nothing else
+// locked (wrapper footprints of free pads aside). A KiCad board saved as KiCad also keeps every lock
+// of a free object, zone and footprint that no edit touched or unlocked, and adds none. Read from the
+// files with the oracle's parser: a bare word
+// "locked" after the record's head (after a footprint's name; before a gr_text's text), "(locked)"
+// or "(locked yes)". A footprint's own pads and drawings, and board-outline drawings, have no lock
+// in Waffle (the import reports them), so they are not compared.
+function kicadLocks(text) {
+  const {parse} = require("./kicad-oracle.cjs"), root = parse(text), out = new Map();
+  const isL = Array.isArray, kid = (n, h) => n.find(c => isL(c) && c[0] === h);
+  const locked = (n, from) => n.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(kid(n, "locked"));
+  const r = v => Math.round(+v * 100) / 100, pt = n => n ? r(n[1]) + "," + r(n[2]) : "?";
+  for (const n of root.filter(isL)) {
+    const head = n[0], named = head === "footprint" || head === "module";
+    // A text's word comes before its text: (gr_text locked "Six" ...). A text that reads "locked" has none.
+    const leading = head === "gr_text" && n[1] === "locked" && typeof n[2] === "string", text = leading ? n[2] : n[1];
+    if (!(leading || locked(n, named || head === "gr_text" ? 2 : 1))) continue;
+    const layer = (kid(n, "layer") || [])[1];
+    if (head === "footprint" || head === "module") {
+      const ref = n.find(c => isL(c) && (c[0] === "property" && c[1] === "Reference" || c[0] === "fp_text" && c[1] === "reference"));
+      out.set("footprint " + (ref ? ref[2] : pt(kid(n, "at"))), {head});
+    } else if (head === "segment" || head === "arc") out.set("track " + [pt(kid(n, "start")), pt(kid(n, "end"))].sort().join(" "), {head, at:[+kid(n, "start")[1], +kid(n, "start")[2]]});
+    else if (head === "via") out.set("via " + pt(kid(n, "at")), {head, at:[+kid(n, "at")[1], +kid(n, "at")[2]]});
+    else if (head === "zone") {
+      const first = (kid(kid(n, "polygon") || [], "pts") || []).find(c => isL(c) && c[0] === "xy");
+      const layers = kid(n, "layers")?.slice(1) || [layer];
+      for (const l of layers) out.set("zone " + l + " " + pt(first), {head});
+    } else if (head === "gr_text") out.set("text " + text, {head});
+    else if (/^gr_/.test(head) && layer !== "Edge.Cuts") {
+      const first = kid(n, "start") || kid(n, "center") || (kid(n, "pts") || []).find(c => isL(c) && c[0] === "xy");
+      out.set("drawing " + layer + " " + pt(first), {head});
+    }
+  }
+  return out;
+}
+function modelLocks(prefix, model, saved) {
+  const board = P.boardOf(model), r = v => Math.round(+v * 100) / 100, parts = new Set(board.items.filter(i => i.kind === "part").map(i => String(i.ref).toUpperCase()));
+  const want = new Set(board.items.filter(i => i.locked === true && (i.kind === "part" || i.kind === "via"))
+    .map(i => i.kind === "part" ? "FOOTPRINT " + String(i.ref).toUpperCase() : "VIA " + r(i.x) + "," + r(i.y)));
+  const got = new Set([...kicadLocks(new TextDecoder().decode(saved.bytes)).keys()].map(k => k.toUpperCase())
+    .filter(k => /^VIA /.test(k) || /^FOOTPRINT /.test(k) && parts.has(k.slice(10))));
+  const missing = [...want].filter(k => !got.has(k)), extra = [...got].filter(k => !want.has(k));
+  return [check(prefix + ".locks", !missing.length && !extra.length, {locked:want.size, saved:got.size, missing:missing.length, extra:extra.length},
+    [...missing.map(k => "unlocked in the saved file: " + k.toLowerCase()), ...extra.map(k => "locked only in the saved file: " + k.toLowerCase())])];
+}
+function lockChecks(prefix, original, saved, touched) {
+  const before = kicadLocks(new TextDecoder().decode(original.bytes)), after = kicadLocks(new TextDecoder().decode(saved.bytes));
+  const free = (key, o) => {
+    if (/^footprint /.test(key)) { const ref = key.slice(10).toUpperCase(); return touched.refs.has(ref) || touched.unlocked.has(ref); }
+    return !!o.at && touched.moved.some(m => [m.from, m.to].some(p => Math.hypot(p[0] - o.at[0], p[1] - o.at[1]) <= 0.01));
+  };
+  const lost = [...before].filter(([k, o]) => !after.has(k) && !free(k, o)).map(([k]) => "lost the lock of " + k);
+  // A footprint the flow locked in Waffle must be saved locked; no other object gains a lock.
+  for (const ref of touched.locked) if (!after.has("footprint " + ref) && ![...after.keys()].some(k => k.toUpperCase() === "FOOTPRINT " + ref)) lost.push("the lock set in Waffle on " + ref + " was not saved");
+  const added = [...after].filter(([k, o]) => !before.has(k) && !free(k, o) && !touched.locked.has(k.slice(10).toUpperCase())).map(([k]) => "new lock on " + k);
+  return [check(prefix + ".untouched.locks", !lost.length && !added.length, {original:before.size, saved:after.size, missing:lost.length, extra:added.length}, [...lost, ...added])];
 }
 
 // ------------------------------------------------------------------ identities
@@ -108,6 +168,20 @@ function identityChecks(prefix, after, model) {
   for (const [s, w] of faces) if (s.ref.toUpperCase() !== w.ref.toUpperCase()) pads.push(w.ref + " is saved as " + s.ref);
   return [check(prefix + ".copper-nets", !nets.length, {compared:copper, wrong:nets.length}, nets),
     check(prefix + ".pad-numbers", !pads.length, {compared:faces.length, wrong:pads.length}, pads)];
+}
+
+// ------------------------------------------------------------------ locks
+// The Altium copy writes locks. The oracle reads a component's LOCKED field (or its union or group) and a
+// via's header lock bit; they must be the edited board's.
+function altiumLockChecks(prefix, after, model) {
+  const board = P.boardOf(model), wrong = [];
+  const refs = new Set(board.items.filter(i => i.kind === "part" && i.locked === true).map(i => String(i.ref).toUpperCase()));
+  const saved = new Set((after.fixed?.refs || []).map(r => String(r).toUpperCase()));
+  for (const ref of new Set([...refs, ...saved])) if (refs.has(ref) !== saved.has(ref)) wrong.push(ref + (saved.has(ref) ? " is locked in the saved file" : " is unlocked in the saved file"));
+  const at = v => v.map(n => Math.round(n * 1000)).join(","), vias = new Set(board.items.filter(i => i.kind === "via" && i.locked === true).map(i => at([i.x, i.y])));
+  const savedVias = new Set((after.fixed?.vias || []).map(at));
+  for (const v of new Set([...vias, ...savedVias])) if (vias.has(v) !== savedVias.has(v)) wrong.push("via at " + v + (savedVias.has(v) ? " is locked in the saved file" : " is unlocked in the saved file"));
+  return check(prefix + ".locks", !wrong.length, {parts:refs.size, vias:vias.size, wrong:wrong.length}, wrong);
 }
 
 // ------------------------------------------------------------------ outputs
@@ -141,6 +215,10 @@ function outputChecks(prefix, model, saved, sameFormat) {
   for (const [ref, r] of want) {
     const o = have.get(ref);
     if (!o) { wrong.push("missing " + ref); continue; }
+    if (![r.x, r.y, r.rot, o.x, o.y, o.rot].every(Number.isFinite)) {
+      wrong.push(ref + " non-finite PnP value (ref=" + r.x + "," + r.y + "," + r.rot + " out=" + o.x + "," + o.y + "," + o.rot + ")");
+      continue;
+    }
     const dist = Math.hypot(o.x - r.x, o.y - r.y), rot = Math.abs(P.mod(o.rot - r.rot + 180, 360) - 180);
     if (dist > TOL.placeMm || rot > TOL.rotDeg || o.side !== r.side) wrong.push(ref + " " + dist.toFixed(3) + " mm " + rot.toFixed(2) + " deg " + r.side + "/" + o.side);
   }
@@ -178,6 +256,9 @@ const MUTATIONS = {
   "saved-segment-width":text => within(text, lastList(text, "segment"), "width", body => bump(body, 0, 0.05)),
   "saved-drop-segment":text => { const s = lastList(text, "segment"); return s && text.slice(0, s[0]) + text.slice(s[1]); },
   "saved-track-net":text => within(text, lastList(text, "segment"), "net", () => "(net 0)"),
+  // Drop the first lock the writer wrote (a footprint's, or any record's).
+  "saved-drop-lock":text => { const m = /\((?:footprint "(?:[^"\\]|\\.)*"|segment|arc|via(?: blind)?|zone|gr_\w+)( locked)\b/.exec(text);
+    return m && text.slice(0, m.index + m[0].length - m[1].length) + text.slice(m.index + m[0].length); },
   // Exchange the numbers of the first two pads of one footprint.
   "saved-pad-swap":text => {
     const pads = [...text.matchAll(/\(pad "([^"]+)" /g)];
@@ -196,11 +277,91 @@ const MUTATIONS = {
     return text.slice(0, at) + '"EDIT_FLOW_MUTATION"' + text.slice(at + pad[1].length + 2);
   },
 };
+// The same for a board saved as Eagle XML (eagle-oracle.cjs reads it).
+const element = (text, from = 0) => { const m = /<element [^>]*>/.exec(text.slice(from)); return m && [from + m.index, from + m.index + m[0].length]; };
+const signalsAt = text => text.indexOf("<signals>");
+const EAGLE_MUTATIONS = {
+  "saved-eagle-element-shift":text => { const e = element(text); return e && text.slice(0, e[0]) + text.slice(e[0], e[1]).replace(/ x="(-?[\d.]+)"/, (m, x) => ' x="' + Math.round((+x + 0.5) * 1e6) / 1e6 + '"') + text.slice(e[1]); },
+  "saved-eagle-wire-width":text => { const at = text.lastIndexOf("<wire ", text.lastIndexOf("</signals>")); return at > signalsAt(text) ? text.slice(0, at) + text.slice(at).replace(/ width="([\d.]+)"/, (m, w) => ' width="' + Math.round((+w + 0.05) * 1e6) / 1e6 + '"') : null; },
+  "saved-eagle-drop-wire":text => { const at = text.lastIndexOf("<wire ", text.lastIndexOf("</signals>")); return at > signalsAt(text) ? text.slice(0, at) + text.slice(text.indexOf("/>", at) + 2) : null; },
+  // A wire's net is the signal it sits in: move the last signal wire into a signal of its own.
+  "saved-eagle-wire-signal":text => {
+    const end = text.lastIndexOf("</signals>"), at = text.lastIndexOf("<wire ", end);
+    if (at < signalsAt(text)) return null;
+    const close = text.indexOf("/>", at) + 2, wire = text.slice(at, close);
+    return text.slice(0, at) + text.slice(close, end) + '<signal name="EDIT_FLOW_MUTATION">' + wire + "</signal>\n" + text.slice(end);
+  },
+  // Exchange the names of the first two pads of one package.
+  "saved-eagle-pad-swap":text => {
+    const pkg = /<package [^>]*>([\s\S]*?)<\/package>/.exec(text);
+    const pads = pkg && [...pkg[1].matchAll(/<(?:smd|pad) name="([^"]*)"/g)];
+    if (!pads || pads.length < 2 || pads[0][1] === pads[1][1]) return null;
+    const body = pkg[1].replace(/(<(?:smd|pad) name=")([^"]*)(")/g, (m, a, name, b) => a + (name === pads[0][1] ? pads[1][1] : name === pads[1][1] ? pads[0][1] : name) + b);
+    return text.slice(0, pkg.index) + pkg[0].replace(pkg[1], body) + text.slice(pkg.index + pkg[0].length);
+  },
+  // Take one pad off a net that joins several pads.
+  "saved-eagle-pad-net":text => {
+    const end = text.lastIndexOf("</signals>"), signal = [...text.matchAll(/<signal [^>]*>([\s\S]*?)<\/signal>/g)].find(m => (m[1].match(/<contactref /g) || []).length > 1);
+    if (!signal) return null;
+    const ref = /<contactref [^>]*\/>/.exec(signal[1]), at = signal.index + signal[0].indexOf(ref[0]);
+    return text.slice(0, at) + text.slice(at + ref[0].length, end) + '<signal name="EDIT_FLOW_MUTATION">' + ref[0] + "</signal>\n" + text.slice(end);
+  },
+  "saved-eagle-unlock":text => /<element [^>]* locked="yes"/.test(text) ? text.replace(/(<element [^>]*) locked="yes"/, "$1") : null
+};
+
+// Locks: the parts the edited project locks are the elements the saved Eagle board locks.
+function eagleLockChecks(prefix, after, model) {
+  const want = new Set(P.boardOf(model).items.filter(i => i.kind === "part" && i.locked === true).map(i => String(i.ref).toUpperCase()));
+  const have = new Set(after.fixed.refs.map(r => r.toUpperCase())), wrong = [...want].filter(r => !have.has(r)).map(r => "unlocked " + r).concat([...have].filter(r => !want.has(r)).map(r => "locked " + r));
+  return [check(prefix + ".locks", !wrong.length, {locked:want.size, saved:have.size, wrong:wrong.length}, wrong)];
+}
+
+// Each damages the saved Altium source copy the way a writer bug would, in its binary records.
+function altiumMutation(name, bytes, touched) {
+  const file = AtriumSourceFile.open(bytes), get = k => file.read(k), replacements = new Map();
+  const blocks = b => { const out = [], v = new DataView(b.buffer, b.byteOffset, b.byteLength); for (let p = 0; p < b.length;) { const n = v.getUint32(p, true) & 0xffffff; out.push({at:p, end:p + 4 + n, text:Buffer.from(b.subarray(p + 4, p + 4 + n)).toString("latin1")}); p += 4 + n; } return out; };
+  const records = b => { const out = [], v = new DataView(b.buffer, b.byteOffset, b.byteLength); for (let p = 0; p < b.length;) { const n = v.getUint32(p + 1, true) & 0xffffff; out.push({at:p, geom:p + 5, end:p + 5 + n}); p += 5 + n; } return out; };
+  const field = (text, key) => (new RegExp("\\|" + key + "=([^|\\0]*)").exec(text) || [])[1];
+  const setField = (text, key, value) => text.replace(new RegExp("(\\|" + key + "=)[^|\\0]*"), (_, k) => k + value);
+  // One Components6 record rewritten: the first a stage edited, else the first.
+  function component(change) {
+    const b = get("Components6/Data"), rows = blocks(b);
+    const row = rows.find(r => touched.refs.has(String(field(r.text, "SOURCEDESIGNATOR") || "").toUpperCase())) || rows[0];
+    const text = change(row.text), out = Buffer.alloc(4 + text.length);
+    out.writeUInt32LE(text.length, 0); out[3] = b[row.at + 3]; out.write(text, 4, "latin1");
+    replacements.set("components6/data", new Uint8Array(Buffer.concat([Buffer.from(b.subarray(0, row.at)), out, Buffer.from(b.subarray(row.end))])));
+  }
+  const mil = t => Number(String(t).replace(/mil$/i, ""));
+  if (name === "saved-altium-footprint-shift") component(t => setField(t, "X", (mil(field(t, "X")) + 20) + "mil"));
+  else if (name === "saved-altium-turn") component(t => setField(t, "ROTATION", " " + ((Number(field(t, "ROTATION")) + 90) % 360).toExponential(14).replace(/e([+-])(\d+)/, (_, s, d) => "E" + s + d.padStart(4, "0"))));
+  else if (name === "saved-altium-unlock") component(t => setField(t, "LOCKED", /^true$/i.test(field(t, "LOCKED")) ? "FALSE" : "TRUE"));
+  else if (name === "saved-altium-drop-track" || name === "saved-altium-track-net") {
+    const b = new Uint8Array(get("Tracks6/Data")), rows = records(b), last = rows.at(-1);
+    if (name === "saved-altium-drop-track") {
+      replacements.set("tracks6/data", b.slice(0, last.at));
+      const h = new Uint8Array(get("Tracks6/Header")); new DataView(h.buffer).setUint32(0, rows.length - 1, true); replacements.set("tracks6/header", h);
+    } else {
+      const v = new DataView(b.buffer), nets = blocks(get("Nets6/Data")).length, net = v.getUint16(last.geom + 3, true);
+      v.setUint16(last.geom + 3, net === 0xffff ? 0 : (net + 1) % nets, true); replacements.set("tracks6/data", b);
+    }
+  } else if (name === "saved-altium-fill-shift") {
+    const b = new Uint8Array(get("Regions6/Data")), v = new DataView(b.buffer);
+    const row = records(b).find(r => v.getUint16(r.geom + 5, true) !== 0xffff && v.getUint16(r.geom + 7, true) === 0xffff);
+    if (!row) return null;
+    for (let c = row.geom + 22 + v.getUint32(row.geom + 18, true); c + 4 <= row.end;) {
+      const n = v.getUint32(c, true); c += 4;
+      for (let i = 0; i < n; i++, c += 16) v.setFloat64(c, v.getFloat64(c, true) + 196850, true);  // half a millimetre
+    }
+    replacements.set("regions6/data", b);
+  } else return null;
+  return file.write(replacements);
+}
 
 // ------------------------------------------------------------------ checkpoint
 function run() {
   const results = [], stage = request.stage;
-  const touched = {refs:new Set((request.touched?.refs || []).map(r => r.toUpperCase())), nets:new Set(request.touched?.nets || []), moved:request.touched?.moved || []};
+  const touched = {refs:new Set((request.touched?.refs || []).map(r => r.toUpperCase())), nets:new Set(request.touched?.nets || []), moved:request.touched?.moved || [],
+    unlocked:new Set((request.touched?.unlocked || []).map(r => r.toUpperCase())), locked:new Set((request.touched?.locked || []).map(r => r.toUpperCase()))};
   const original = {name:request.original.name, bytes:bytesOf(request.original.path)};
   const before = stageOf(stage + ".original-read", () => P.oracleBoard(original), results);
   const model = stageOf(stage + ".native-open", () => nativeModel(request.native), results);
@@ -221,15 +382,19 @@ function run() {
     if (!file) { results.push(check(prefix + ".saved", false, {error:"the save wrote no board file", files:entry.files.map(f => f.name)})); continue; }
     const saved = {name:file.name, bytes:bytesOf(file.path)};
     if (request.mutation) {
-      const text = /\.kicad_pcb$/i.test(saved.name) && MUTATIONS[request.mutation]?.(new TextDecoder().decode(saved.bytes));
-      mutationApplied = !!text || mutationApplied === true;
+      const text = (/\.kicad_pcb$/i.test(saved.name) ? MUTATIONS : /\.brd$/i.test(saved.name) ? EAGLE_MUTATIONS : {})[request.mutation]?.(new TextDecoder().decode(saved.bytes));
+      const binary = !text && /\.pcbdoc$/i.test(saved.name) ? altiumMutation(request.mutation, saved.bytes, touched) : null;
+      mutationApplied = !!text || !!binary || mutationApplied === true;
       if (text) saved.bytes = new TextEncoder().encode(text);
+      if (binary) saved.bytes = new Uint8Array(binary);
     }
     results.push(check(prefix + ".saved", true, {file:saved.name, bytes:saved.bytes.length}));
     const after = stageOf(prefix + ".oracle-read", () => P.oracleBoard(saved), results);
     if (!after) continue;
-    const sameFormat = before && before.kicad === after.kicad;
+    const sameFormat = before && before.kicad === after.kicad && !!before.eagle === !!after.eagle;
     if (sameFormat) stageOf(prefix + ".untouched", () => results.push(...untouchedChecks(prefix + ".untouched", before, after, touched)), results);
+    if (sameFormat && before.kicad) stageOf(prefix + ".untouched.locks", () => results.push(...lockChecks(prefix, original, saved, touched)), results);
+    if (model && /\.kicad_pcb$/i.test(saved.name)) stageOf(prefix + ".locks", () => results.push(...modelLocks(prefix, model, saved)), results);
     if (entry.target === "altium-source-copy" && !touched.refs.size && !touched.nets.size && !touched.moved.length) {
       const same = saved.bytes.length === original.bytes.length && saved.bytes.every((b, i) => b === original.bytes[i]);
       results.push(check(prefix + ".bytes", same, {original:original.bytes.length, saved:saved.bytes.length}));
@@ -250,6 +415,8 @@ function run() {
       finally { for (const r of rows) results.push({...r, id:prefix + r.id.slice("model".length), gating:r.gating && (sameFormat || r.id !== "model.pours")}); }
     }, results);
     if (model) stageOf(prefix + ".identities", () => results.push(...identityChecks(prefix, after, model)), results);
+    if (model && after.eagle) stageOf(prefix + ".locks", () => results.push(...eagleLockChecks(prefix, after, model)), results);
+    if (model && entry.target === "altium-source-copy") stageOf(prefix + ".locks", () => results.push(altiumLockChecks(prefix, after, model)), results);
     if (model && request.outputs !== false) stageOf(prefix + ".outputs", () => results.push(...outputChecks(prefix, model, saved, sameFormat)), results);
   }
   return {id:request.fixture.id, stage, results, mutation:request.mutation || null, mutationApplied};

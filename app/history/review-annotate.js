@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Annotate mode: point at a schematic or board object and comment on it, the way a web page
 // inspector picks elements. Entered from the Active Bar's Comment tool, Project › Annotate Mode,
 // the palette ("Annotate"), C M, or right-click › Add Comment (which opens the composer at once).
@@ -100,14 +101,7 @@ globalThis.AtriumReviewAnnotate = (() => {
     try { const p = A().pins(part, defs?.get?.(part.def), doc.kind).find(x => String(x.number) === String(number)); return p?.name && p.name !== String(number) ? String(p.name) : ""; } catch { return ""; }
   }
   // Even-odd point in polygon (rooms.js has the same rule; it may not be loaded).
-  function insidePoly(pts, p) {
-    let hit = false;
-    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-      const a = pts[i], b = pts[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) hit = !hit;
-    }
-    return hit;
-  }
+  const insidePoly = (pts, p) => globalThis.AtriumGeometry.inRing(p, pts);
   // Rooms that hold the object (members, channel) or the point.
   function roomsFor(doc, item, point, box) {
     const rooms = Array.isArray(doc.rooms) ? doc.rooms : [];
@@ -587,16 +581,17 @@ globalThis.AtriumReviewAnnotate = (() => {
     const status = el("p", null, "ann-c-status"); status.setAttribute("role", "status");
     foot.append(cancel, post);
     form.append(title, text, status, foot); root.append(form);
+    const mentions = globalThis.AtriumMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => host.doc()});
     cancel.onclick = () => { closeComposer(); unlock(); };
     form.onsubmit = ev => { ev.preventDefault(); submit(); };
     root.addEventListener("keydown", ev => {
       ev.stopPropagation();
-      if (ev.isComposing) return;
+      if (ev.isComposing || ev.defaultPrevented) return;
       if (ev.key === "Escape") { ev.preventDefault(); closeComposer(); unlock(); }
       else if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); submit(); }
     });
     text.oninput = () => { post.disabled = !RC().clean(text.value).trim(); status.textContent = ""; };
-    composer = {root, title, text, post, status};
+    composer = {root, title, text, post, status, mentions};
     return composer;
   }
   function composerText() { return composer && !composer.root.hidden ? RC().clean(composer.text.value).trim() : ""; }
@@ -616,6 +611,7 @@ globalThis.AtriumReviewAnnotate = (() => {
   }
   function closeComposer() {
     if (!composer || composer.root.hidden) return;
+    composer.mentions?.close?.();
     const surface = globalThis.AtriumSurfaceMotion;
     if (surface) surface.popover(composer.root, false);
     else composer.root.hidden = true;

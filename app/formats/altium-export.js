@@ -916,7 +916,7 @@ globalThis.AtriumAltiumExport = (() => {
         ["BODYPROJECTION", side === "Bottom" ? 1 : 0], ["IDENTIFIER", (b.identifier || "").split("").map(c => c.charCodeAt(0)).join(",")],
         ["STANDOFFHEIGHT", mil(b.minZ)], ["OVERALLHEIGHT", mil(b.maxZ)],
         ["BODYCOLOR3D", b.color], ["BODYOPACITY3D", b.opacity], ...XY("MODEL.2D.X", "MODEL.2D.Y", world(b.at)),
-        ["MODEL.2D.ROTATION", n4(sign * b.angle - (i?.angle || 0))], ["MODEL.3D.DZ", mil(b.dz)],
+        ["MODEL.2D.ROTATION", n4((mirror && b.type !== "step" ? -sign : sign) * b.angle - (i?.angle || 0))], ["MODEL.3D.DZ", mil(b.dz)],
         ...["ROTX", "ROTY", "ROTZ"].map((k, n) => ["MODEL.3D." + k, b.rotation[n]])];
       if (b.type === "extruded") fields.push(["MODEL.EXTRUDED.MINZ", mil(b.minZ)], ["MODEL.EXTRUDED.MAXZ", mil(b.maxZ)]);
       if (b.type === "step") {
@@ -1212,6 +1212,63 @@ globalThis.AtriumAltiumExport = (() => {
     }
     let parameterIndex=0;
     for(const [name,value] of named.values())parameterLines.push("[Parameter"+(++parameterIndex)+"]","Name="+name,"Value="+value,"");
+    const variantLines=[];
+    if(Array.isArray(project.variants)&&project.variants.length){
+      const variantParts=new Map();
+      for(const d of project.documents)if(d.kind==="pcb"||d.kind==="schematic")for(const i of d.items)if(i.kind==="part"){
+        const k=i.link||i.id;
+        if(!k)continue;
+        const prev=variantParts.get(k);
+        if(!prev||(d.kind==="schematic"&&prev.kind!=="schematic"))variantParts.set(k,{ref:i.ref||"",uid:uniqueId(k),kind:d.kind});
+      }
+      const safeIni=s=>String(s??"").replace(/[\r\n\0]+/g," ").trim();
+      for(const [vi,variant] of project.variants.entries()){
+        if(!variant||typeof variant!=="object")continue;
+        const variations=[],paramVariations=[];
+        for(const [key,entry] of Object.entries(variant.parts||{})){
+          const info=variantParts.get(key);
+          if(!info||!entry||typeof entry!=="object")continue;
+          const ref=clean(info.ref),uid=info.uid;
+          if(!ref)continue;
+          if(entry.fitted===false){
+            variations.push("Designator="+ref+"|UniqueId=\\"+uid+"|Kind=1|AlternatePart=");
+          }else if(entry.alternate&&typeof entry.alternate==="object"){
+            const alt=entry.alternate,ad=alt.def?defs.get(alt.def):null;
+            const altVal=alt.value!=null?String(alt.value):(ad?String(ad.value??ad.name??""):"");
+            variations.push("Designator="+ref+"|UniqueId=\\"+uid+"|Kind=2|AlternatePart="+clean(altVal));
+            const merged={};
+            if(ad?.description)merged.Description=ad.description;
+            if(ad?.parameters&&typeof ad.parameters==="object")Object.assign(merged,ad.parameters);
+            if(alt.params&&typeof alt.params==="object")Object.assign(merged,alt.params);
+            if(entry.params&&typeof entry.params==="object")Object.assign(merged,entry.params);
+            if(altVal)paramVariations.push({ref,name:"Comment",value:altVal});
+            for(const [pk,pv] of Object.entries(merged)){
+              if(/^comment$/i.test(pk))continue;
+              paramVariations.push({ref,name:pk,value:pv==null?"":String(pv)});
+            }
+          }else{
+            if(entry.fitted===true)variations.push("Designator="+ref+"|UniqueId=\\"+uid+"|Kind=0|AlternatePart=");
+            if(entry.params&&typeof entry.params==="object")for(const [pk,pv] of Object.entries(entry.params)){
+              paramVariations.push({ref,name:pk,value:pv==null?"":String(pv)});
+            }
+          }
+        }
+        variantLines.push(
+          "[ProjectVariant"+(vi+1)+"]",
+          "Description="+safeIni(variant.name||"Variant "+(vi+1)),
+          "AllowFabrication=0",
+          "ParameterCount=0",
+          "VariationCount="+variations.length,
+          ...variations.map((v,k)=>"Variation"+(k+1)+"="+v),
+          "ParamVariationCount="+paramVariations.length,
+          ...paramVariations.flatMap((p,k)=>[
+            "ParamVariation"+(k+1)+"=ParameterName="+clean(p.name)+"|VariantValue="+clean(p.value),
+            "ParamDesignator"+(k+1)+"="+clean(p.ref)
+          ]),
+          ""
+        );
+      }
+    }
     const H = globalThis.AtriumHierarchy, scope = H?.scopeSetting(project) || "global";
     const sourceAutomatic = H?.sourceAutomatic(project);
     const retainAutomatic = sourceAutomatic && H.effectiveScope(project, "automatic") === scope;
@@ -1220,7 +1277,8 @@ globalThis.AtriumAltiumExport = (() => {
     const prj = ["[Design]", "Version=1.0", "HierarchyMode=" + mode, "ChannelRoomNamingStyle=0", "OutputPath=Project Outputs for " + clean(base), "LogFolderPath=",
       "ManagedProjectGUID=", "", ...files.flatMap((f, k) => ["[Document" + (k + 1) + "]", "DocumentPath=" + clean(f.name), "AnnotationEnabled=1", "AnnotateStartValue=1",
         "AnnotationIndexControlEnabled=0", "AnnotateSuffix=", "AnnotateScope=All", "AnnotateOrder=-1", "DoLibraryUpdate=1", "DoDatabaseUpdate=1", "ClassGenCCAutoEnabled=1",
-        "ClassGenCCAutoRoomEnabled=1", "ClassGenNCAutoScope=None", "DItemRevisionGUID=", "GenerateClassCluster=0", "DocumentUniqueId=" + uniqueId(f.document), ""]),...parameterLines].join("\r\n") + "\r\n";
+        "ClassGenCCAutoRoomEnabled=1", "ClassGenNCAutoScope=None", "DItemRevisionGUID=", "GenerateClassCluster=0", "DocumentUniqueId=" + uniqueId(f.document), ""]),
+      ...variantLines, ...parameterLines].join("\r\n") + "\r\n";
     // Native projects use a UTF-8 BOM to identify Unicode INI values.
     const prjBytes=/[^\x00-\x7f]/.test(prj)?new TextEncoder().encode("\ufeff"+prj):encode(prj);
     files.unshift({name:base+".PrjPcb",content:prj,bytes:prjBytes});

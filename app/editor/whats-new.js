@@ -4,6 +4,7 @@
 globalThis.AtriumWhatsNew = (() => {
   // [title, what it does, where, action]
   const ITEMS = [
+    ["Links to Waffle", "Copy a waffle:// link to any saved object and paste it into a note, a commit message or a chat. Opening the link brings you back to that object.", "Properties › Links", null],
     ["Context menus for every object", "Right-click a component, track, via, pour, room or DRC marker for its own commands; right-click empty canvas to place or change the view.", "Right-click", null, "context-menu"],
     ["Signal Integrity", "Impedance, reflections and crosstalk estimates for the selected nets, from the layer stack.", "Tools › Signal Integrity", "si-analysis"],
     ["Component Stress", "Voltage, current and power derating of each part against its ratings.", "Tools › Component Stress…", "component-stress"],
@@ -14,7 +15,7 @@ globalThis.AtriumWhatsNew = (() => {
     ["Live Pours", "Pours repour in the background as you edit.", "Tools › Polygon Pours", "pour-live"],
     ["Via Stitching and Fencing", "Fence tracks, stitch board edges and areas, add return-path vias.", "Tools › Via Stitching", "fence-selected"],
     ["3D Layout", "Orbit the board in 3D. Switch between planning, 2D and 3D from the View menu.", "View › 3D Layout Mode", "view-3d"],
-    ["Command Palette", "Every command, document, setting and object in one search box.", "View › Command Palette…", "command-palette"]
+    ["Quick Search", "Every command, document, setting and object in one search box.", "View › Quick Search…", "search"]
   ];
   function open(host) {
     const NC = globalThis.AtriumNavCommon, S = globalThis.AtriumShell, el = NC.el, KM = globalThis.AtriumKeymap, kind = host?.doc?.()?.kind || "pcb";
@@ -31,7 +32,7 @@ globalThis.AtriumWhatsNew = (() => {
       if (hint) li.append(AtriumShortcut.render(hint, {variant:"inline"}));
       list.append(li);
     }
-    const intro = el("p", "Recent features and where to find them. Every command is also in the Command Palette.", "side-note");
+    const intro = el("p", "Recent features and where to find them. Every command is also in Quick Search.", "side-note");
     if (!S?.dialog) {host?.info?.("What's New: " + ITEMS.map(i => i[0]).join(", ")); return null;}
     return S.dialog({title:"What’s New", body:[intro, list], className:"whats-new", actions:[
       {label:"Keyboard Shortcuts", run:() => {host?.act?.("shortcuts");}},

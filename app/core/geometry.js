@@ -106,7 +106,7 @@ globalThis.AtriumGeometry = (() => {
     }
     return {point, direction, bounds};
   }
-  return {...create(), orient, strictCrossing, projectPointOnSegment, closestSegments, segmentDistance, create, createAffine3D, affine3D: createAffine3D()};
+  return {...create(), orient, strictCrossing, projectPointOnSegment, pointSegmentDistance, closestSegments, segmentDistance, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.AtriumGeometry;

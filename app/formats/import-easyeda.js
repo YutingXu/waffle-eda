@@ -178,13 +178,13 @@ globalThis.AtriumEasyEDAImport = (() => {
   const sheetApprox = kind => ["A", "PT", "E"].includes(kind) ? "Curved artwork converted to a sampled path." :
     ["PL", "PG", "R"].includes(kind) ? "Geometry retained with native graphic styling." : kind === "F" ? "Flag redrawn as a native port." : undefined;
   // Runs after the record's object is added, so it reads leniently and never throws.
-  function boardApprox(f, inFootprint) {
+  function boardApprox(f, inFootprint, slotFallback) {
     const t = f[0];
     if (t === "ARC" || t === "CIRCLE" && !inFootprint) return "Curved graphic sampled into line segments.";
     if (t === "COPPERAREA") return "Imported the first pour boundary; native copper fill is regenerated.";
     if (t === "SOLIDREGION" && f[4] === "cutout") return "Cutout represented by a keepout outline.";
     if (t === "PAD") {
-      if (soft(f[13]) > 0 && !slotEnds(f[14])) return "Slotted drill length retained; slot axis follows the pad.";
+      if (slotFallback) return "Slotted drill length retained; slot axis follows the pad.";
       if (!stdLayer(f[6])) return "Unknown pad layer replaced by the native top layer.";
       if (!Object.hasOwn(PAD_SHAPE, f[1]) && f[1] !== "POLYGON" || f[1] === "ELLIPSE" && soft(f[4]) !== soft(f[5])) return "Pad mapped to a native basic shape.";
     }
@@ -355,8 +355,6 @@ globalThis.AtriumEasyEDAImport = (() => {
   const stdLayer = id => { const n = +id; return n >= 21 && n <= 52 ? "Inner " + (n - 20) : pick(STD_LAYERS, n, null); };
   const isCopper = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
   const PAD_SHAPE = {ELLIPSE: "round", RECT: "rect", OVAL: "oval", POLYGON: "rect"};
-  // A slot's two end points, or null when absent or malformed (the slot axis then follows the pad).
-  const slotEnds = v => { try { const ends = pairs(v); return ends.length >= 2 ? ends : null; } catch { return null; } };
   function standardDimensions(rule) {
     // Keep the same rounding as the board objects so a via at the minimum passes DRC.
     return {clearance:r4(soft(rule.clearance,NaN)*U),trackWidth:r4(soft(rule.trackWidth,NaN)*U),viaDrill:r4(soft(rule.viaHoleD,NaN)*U)};
@@ -368,7 +366,7 @@ globalThis.AtriumEasyEDAImport = (() => {
     const mm = p => [r4((p[0] - ox) * U), r4((p[1] - oy) * U)], edges = [], minor = minorNum(notes);
     const outlineRecords = evidence && [];
     function pathEdges(d) { for (const line of svgPath(d)) edges.push({kind: "path", points: line.map(mm)}); }
-    function shape(f, sink, frame) {
+    function shape(f, sink, frame, info) {
       const t = f[0];
       if (t === "TRACK") {
         const l = stdLayer(f[2]), p = pairs(f[4]).map(mm);
@@ -418,7 +416,6 @@ globalThis.AtriumEasyEDAImport = (() => {
           }
         }
         if (!(w > 0 && h > 0)) return;
-        if (slot > 0) notes.add("Slotted holes import as round holes");
         // Pad and component rotations turn the other way from Waffle's angles: the outline points of
         // 45° oval pads in real boards lie along -rotation. Polygon pads keep their exact outline.
         const pad = {kind: "pad", number: String(f[8] || ""), x: q[0], y: q[1], w: r4(w), h: r4(h), drill: drill > 0 ? drill : 0, rotation: poly ? turn : -turn,
@@ -430,6 +427,7 @@ globalThis.AtriumEasyEDAImport = (() => {
           pad.slotLength=r4(slot*U);
           const ends=minorPart(notes, () => pairs(f[14]), []);
           if(ends.length>=2)pad.slotAngle=r4(norm(Math.atan2(ends[1][1]-ends[0][1],ends[1][0]-ends[0][0])*180/Math.PI-pad.rotation));
+          else if (info) info.slotFallback = true;
         }
         if (poly) { pad.shape = "custom"; pad.poly = poly; }
         sink(pad);
@@ -459,15 +457,15 @@ globalThis.AtriumEasyEDAImport = (() => {
     const parts = new Map();
     standardShapes(data, notes, evidence, scope, (_raw, f, subs, record, index) => {
       if (f[0] !== "LIB") {
-        const first = doc.items.length, edgeStart = edges.length;
+        const first = doc.items.length, edgeStart = edges.length, info = {};
         shape(f, o => {
           if (o.kind === "label" && o.hidden) return;
           if (o.kind === "circle") o = {kind: "graphic", points: G().circlePoints(o.c, o.r), layer: o.layer, width: o.width, closed: true};
           if (o.kind === "pad") { o.angle = r4(norm(o.rotation || 0)); delete o.rotation; }
           doc.items.push({id: A.id(), ...o});
-        }, null);
+        }, null, info);
         if (doc.items.length === first + 1) doc.items[first].sourceRecord = "easyeda/shape/" + index;
-        if (record && doc.items[first]) { used(record, doc.items[first], boardApprox(f, false)); record.produced(doc, first); }
+        if (record && doc.items[first]) { used(record, doc.items[first], boardApprox(f, false, info.slotFallback)); record.produced(doc, first); }
         if (record && edges.length > edgeStart) outlineSource(outlineRecords, edges, edgeStart, record, f[0] === "ARC" ? "Curved outline sampled into segments." : undefined);
         return;
       }
@@ -479,7 +477,7 @@ globalThis.AtriumEasyEDAImport = (() => {
       let bottom = 0, top = 0;
       for (let i = 0; i < subs.length; i++) F().guard(notes, () => {
         const fields = subs[i].split("~"), child = evidence?.row(fields[0], record.object + "#@$" + (i + 1));
-        const padStart = pads.length, shapeStart = shapes.length, itemStart = doc.items.length, edgeStart = edges.length;
+        const padStart = pads.length, shapeStart = shapes.length, itemStart = doc.items.length, edgeStart = edges.length, info = {};
         const refAt = item.refAt, valueAt = item.valueAt;
         shape(fields, o => {
           if (o.kind === "pad") {
@@ -505,10 +503,10 @@ globalThis.AtriumEasyEDAImport = (() => {
             const style = /^Mechanical 1[34]$/.test(o.layer) ? "package" : o.layer === "Silk" || o.layer === "Bottom silk" ? "silk" : "body";
             shapes.push({kind: "path", points: o.points.map(local), style, width: o.width || 0, ...(style === "package" ? {} : {layer: o.layer}), closed: !!o.closed, fill: !!o.fill});
           }
-        }, frame);
+        }, frame, info);
         if (child) {
           const target = pads[padStart] || shapes[shapeStart] || doc.items[itemStart] || (refAt !== item.refAt || valueAt !== item.valueAt ? item : null);
-          if (target) used(child, target, boardApprox(fields, true));
+          if (target) used(child, target, boardApprox(fields, true, info.slotFallback));
           if (doc.items[itemStart]) child.produced(doc, itemStart);
           if (edges.length > edgeStart) outlineSource(outlineRecords, edges, edgeStart, child, fields[0] === "ARC" ? "Curved outline sampled into segments." : undefined);
         }

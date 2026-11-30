@@ -281,8 +281,7 @@ import), `AtriumSignals.edit(project, fn)` does three things in that one undo st
 2. applies `fn`, and
 3. rewrites the mirror.
 
-Reading never adopts. Opening and saving an untouched 1.3 file therefore gives the same bytes
-(`tests/formats/compat-corpus.cjs` keeps passing).
+Reading never adopts. Opening and saving an untouched file keeps existing bytes unchanged.
 
 ### 5.3 The mirror
 
@@ -330,10 +329,7 @@ directive fields `signal`, `polarity` and `tags` (section 7).
   so `compat-guard.py --update` runs with the bump.
 - `compat.js CURRENT = "1.4"`. `AtriumLazy.validatorsFor` loads `AtriumSignals` when either store is
   present.
-- The corpus gains `v1.4-signals.atrium`: an AC-coupled pair, a CMC with `SeriesPins`, a bus,
-  net-level and signal-level tags, paths, intent and declined. It also gains a synthetic
-  `v1.5-newer-signals.atrium` with an unknown store key, an unknown signal field and a version 2
-  store.
+- Historically covered in the pre-release v1.4/v1.5 corpus fixtures (since retired with pre-release compat).
 - No migration is registered.
 
 ## 6. Rule scopes (the seam for unified rules)
@@ -602,11 +598,9 @@ scope environment and keyword bindings, and they own the editor UI and check eng
   - the `fromLegacy`/`toLegacy` identity on edge cases.
 
 **C2. Format 1.4, adoption, mirror, compat.**
-- Files: `app/model.js` (validate `project.signals`), `app/compat.js` (`CURRENT` 1.4 if rules v3
-  has not moved it yet; set-aside of a version 2 store; the `forSave` mirror hook shared with the
-  rules-v3 mirror writer), `docs/format-versioning.md`, `scripts/compat-guard.py`
-  state, and the corpus (`v1.4-signals.atrium`, `v1.5-newer-signals.atrium`, `index.json`,
-  `snapshots.json`).
+- Files: `app/model.js` (validate `project.signals`), historical `app/compat.js` (`CURRENT` 1.4,
+  set-aside of a version 2 store, `forSave` mirror hook), `docs/format-versioning.md`, and `scripts/compat-guard.py`
+  state (pre-release `.atrium` corpus files since retired).
 - Tests:
   - `tests/compat*.cjs` (untouched 1.3 files save byte-identical; the newer store is preserved);
   - new `tests/checks/signals-compat.cjs` (adoption, mirror equality, reconcile after a simulated 1.3
@@ -779,8 +773,7 @@ Open conflicts, stated rather than silently resolved:
    pair and pair-class keys. If C2 lands first, C2 writes those keys into the existing `doc.rules`,
    and 5b later takes the writer over unchanged.
 4. **Format bump timing.** There is one 1.4 bump. If C2 ships before phase 5b, it moves `CURRENT`
-   and adds `v1.4-signals.atrium`. Phase 5b then adds its own 1.4 corpus file without a second
-   bump, because both are additive within unreleased 1.4.
+   before phase 5b adds its own changes within the same release cycle, without a second bump.
 
 
 ## 16. Implementation status (phase B, 2026-11-20)

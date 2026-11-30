@@ -18,7 +18,6 @@ async function holdPalette(page) {
 }
 
 async function loadDemo(page, theme) {
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   await page.goto(app, {waitUntil:"domcontentloaded"});
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.locator('#document-tabs [data-kind="schematic"]').click();
@@ -65,10 +64,14 @@ async function checkSelectionDuringTyping(page, dialog, input) {
   const options = dialog.getByRole("listbox");
   await options.getByRole("option", {selected:true}).waitFor();
   const probe = await options.evaluateHandle(list => {
-    const counts = {updates:0, selectionResets:0};
+    const input = list.closest("dialog").querySelector("[role=combobox]");
+    const counts = {updates:0, selectionResets:0, invalidSelection:0};
     const observer = new MutationObserver(records => {
       counts.updates += records.length;
-      counts.selectionResets += records.filter(record => record.oldValue === "false" && record.target.getAttribute("aria-selected") === "true").length;
+      counts.selectionResets += records.filter(record => record.oldValue === "true" && record.target.getAttribute("aria-selected") === "true").length;
+      const selected = list.querySelectorAll('[aria-selected="true"]');
+      const active = input.getAttribute("aria-activedescendant");
+      if (active ? selected.length !== 1 || selected[0].id !== active : list.children.length) counts.invalidSelection++;
     });
     observer.observe(list, {subtree:true, attributes:true, attributeOldValue:true, attributeFilter:["aria-selected"]});
     return {counts, observer};
@@ -78,7 +81,8 @@ async function checkSelectionDuringTyping(page, dialog, input) {
     await options.getByRole("option", {name:/^Resistor · 10 kΩ/, selected:true}).waitFor();
     const counts = await probe.evaluate(({counts, observer}) => {observer.disconnect(); return counts;});
     assert.ok(counts.updates > 0);
-    assert.equal(counts.selectionResets, 0, "each active row arrives with its selection already set");
+    assert.equal(counts.selectionResets, 0, "a retained active row keeps its selection");
+    assert.equal(counts.invalidSelection, 0, "each result update preserves the active descendant");
   } finally {await probe.dispose();}
 }
 
@@ -122,7 +126,7 @@ async function testDesktop(browser, theme, capture) {
         edge:result.borderTopColor, shadow:result.boxShadow, weight:mark.fontWeight, decoration:mark.textDecorationLine};
     });
     assert.ok(style.y > 0 && style.y < style.height / 3);
-    assert.equal(style.size, "20px"); assert.equal(style.border, "0px"); assert.equal(style.close, false);
+    assert.equal(style.size, "14px"); assert.equal(style.border, "0px"); assert.equal(style.close, false);
     assert.equal(style.fill, style.edge); assert.equal(style.shadow, "none");
     assert.equal(style.weight, "700"); assert.equal(style.decoration, "none");
     assert.deepEqual(style.shortcutLabels, style.mac ? ["⏎", "⌘", "K"] : ["Enter", "Ctrl", "K"]);
@@ -152,6 +156,10 @@ async function testDesktop(browser, theme, capture) {
     assert.equal(await focused(input), true);
     await input.fill("@GND");
     await dialog.getByRole("button", {name:"Go to", exact:true}).waitFor();
+    await dialog.locator('.nav-palette-preview canvas[data-artwork="scene-schematic"], .nav-palette-preview canvas[data-artwork="scene-pcb"]').waitFor();
+    assert.ok((await dialog.locator(".nav-palette-preview-title-row .ui-badge").textContent())?.trim().length > 0, "object preview renders a badge");
+    assert.ok(await dialog.locator(".nav-palette-preview-meta .ui-prop-row").count() >= 1, "object preview renders metadata rows");
+    assert.ok(await dialog.locator(".nav-palette-preview-actions button").count() >= 1, "object preview renders action buttons");
     await page.keyboard.press(actionsKey);
     await menu.waitFor();
     assert.ok(await focused(menu.getByRole("menuitem").first()));
@@ -161,7 +169,7 @@ async function testDesktop(browser, theme, capture) {
     if (theme === "light") await testScreens(page, dialog, input, capture);
     await input.fill(">waffle-palette-view-no-command");
     await dialog.getByText("No matching commands.", {exact:true}).last().waitFor();
-    const close = dialog.getByRole("button", {name:"Close palette", exact:true});
+    const close = dialog.getByRole("button", {name:"Close", exact:true});
     await page.keyboard.press("Tab");
     assert.ok(await focused(close), "Tab from an empty result set reaches Close");
     await input.fill(">Fit Document");
@@ -321,7 +329,7 @@ async function testTouch(browser, capture) {
     await page.waitForFunction(() => document.querySelector("#palette").hasAttribute("data-palette-short"));
     const [panel, list, preview, action] = await Promise.all([
       dialog.boundingBox(), dialog.getByRole("listbox").boundingBox(), dialog.locator(".nav-palette-preview").boundingBox(),
-      dialog.getByRole("button", {name:"Insert", exact:true}).boundingBox()
+      dialog.locator(".nav-palette-foot").getByRole("button", {name:"Insert", exact:true}).boundingBox()
     ]);
     assert.ok(panel.y >= 21 && panel.y + panel.height <= 337, "palette stays above the simulated keyboard");
     assert.ok(preview.y >= list.y + list.height - tolerance, "narrow preview sits below results");
@@ -379,7 +387,7 @@ async function testNativeShortcutBridge(browser) {
       }}}};
     });
     await page.addScriptTag({path:path.join(__dirname,"../../native/bridge.js")});
-    await page.evaluate(() => AtriumKeymap.setBindings("command-palette", ["Mod+Alt+P"]));
+    await page.evaluate(() => AtriumKeymap.setBindings("search", ["Mod+Alt+P"]));
     assert.deepEqual(await page.evaluate(() => window.nativeShortcutRequests), []);
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     const dialog = page.locator("#palette"), input = dialog.getByRole("combobox");
@@ -405,10 +413,10 @@ async function testNativeShortcutBridge(browser) {
     await page.keyboard.press("Escape");
     assert.ok(await focused(input));
     await input.press("Escape");
-    // The command palette's key on its View menu item (the app bar has no Search field since 2026-11-23).
+    // Quick Search's key on its View menu item (the app bar has no Search field since 2026-11-23).
     const viewMenu = page.locator('.work-menu[data-menu=view]');
     await viewMenu.locator("summary").click();
-    const centre = viewMenu.locator('[data-action="command-palette"]');
+    const centre = viewMenu.locator('[data-action="search"]');
     assert.equal(await centre.getAttribute("data-hint"), await page.evaluate(() => AtriumKeymap.display("Mod+Alt+P")));
     assert.equal(await centre.getAttribute("aria-description"), await page.evaluate(() => AtriumKeymap.display("Mod+Alt+P",true)));
     await page.keyboard.press("Escape");
@@ -444,9 +452,17 @@ async function testMotion(browser) {
         run(){}
       }))});
     });
-    await input.fill("Motion Fixture");
+    await input.fill("Motion Fixt");
     const art = dialog.locator(".nav-palette-plain");
     await art.filter({hasText:"Preview A"}).waitFor();
+    const retained = await input.evaluate(node => {
+      const activeRow = () => document.getElementById(node.getAttribute("aria-activedescendant"));
+      const row = activeRow(), group = row.parentElement;
+      node.value = "Motion Fixture";
+      node.dispatchEvent(new Event("input",{bubbles:true}));
+      return {row:activeRow() === row, group:row.parentElement === group, highlight:row.querySelector("mark:last-of-type")?.textContent};
+    });
+    assert.deepEqual(retained,{row:true,group:true,highlight:"Fixture"},"typing updates the highlight on the live result row");
     const state = await input.evaluate(node => {
       const root = node.closest("dialog"), title = root.querySelector(".nav-palette-preview-title");
       const targets = [];
@@ -491,7 +507,7 @@ async function testMotion(browser) {
     assert.equal(await dialog.evaluate(node=>node.getAnimations().length),0,"keyboard opening is immediate");
     assert.equal(await focused(input),true);
     await input.fill("no such palette command fixture");
-    await dialog.getByRole("button",{name:"Close palette",exact:true}).click();
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
     assert.deepEqual(await dialog.evaluate(node=>({open:node.open,display:getComputedStyle(node).display,
       animations:node.getAnimations().length})),{open:false,display:"none",animations:0});
   } finally {await page.close();}

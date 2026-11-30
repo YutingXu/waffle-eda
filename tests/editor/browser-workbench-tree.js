@@ -9,7 +9,6 @@ async function editorChrome(browser) {
   for (const [theme,touch] of [["light",false], ["dark",false], ["light",true]]) {
     const page = await browser.newPage({viewport:{width:1400,height:960}, hasTouch:touch});
     try {
-      await require("../fixtures/notebook-labs.cjs").profile(page);
       await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
       await page.evaluate(theme => AtriumTheme.setPreset(theme), theme);
@@ -214,6 +213,28 @@ async function projectMenus(browser) {
       await menu.locator('[data-menu-action="new"]').click();
       assert.deepEqual(await page.evaluate(() => __acts.splice(0)), ["new"], where + " dispatches New Project");
       assert.deepEqual((await state()).targets, []);
+    }
+    // A pointer menu starts 2 px up and left of the pointer, so the pointer lands inside its rounded
+    // corner. A keyboard menu (Shift+F10, the menu key) hangs flush from the focused row: 8 px in from
+    // its left edge, its top on the row's bottom.
+    const placed = () => menu.evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)]);
+    const edges = locator => locator.evaluate(node => { const r = node.getBoundingClientRect(); return [r.left, r.top, r.bottom]; });
+    {
+      const [left, top] = await edges(other);
+      await other.click({button:"right", position:{x:20, y:10}});
+      await menu.waitFor();
+      assert.deepEqual(await placed(), [left + 20 - 2, top + 10 - 2], "a right-click menu starts 2 px up and left of the pointer");
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"detached"});
+    }
+    for (const [name, row] of [["project row", title], ["document row", other]]) {
+      const [left, , bottom] = await edges(row);
+      await row.focus();
+      await page.keyboard.press("Shift+F10");
+      await menu.waitFor();
+      assert.deepEqual(await placed(), [left + 8, bottom], "a Shift+F10 menu sits flush with the " + name);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({state:"detached"});
     }
     await title.focus();
     await page.keyboard.press("Shift+F10");

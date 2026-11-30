@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native"))
-from obsolete_project import LIMIT, ObsoleteProject, reject  # noqa: E402
+from git_head import HEADER_LIMIT  # noqa: E402
 
 
 class NumberToken(str):
@@ -77,11 +77,7 @@ def main():
     parser.add_argument("file", type=Path)
     args = parser.parse_args()
     with args.file.open("rb") as stream:
-        prefix = stream.read(LIMIT)
-        try:
-            reject(prefix, args.file.name)
-        except ObsoleteProject as error:
-            sys.exit(str(error))
+        prefix = stream.read(HEADER_LIMIT)
         stream.seek(0)
         # Native members are already canonical one-record-per-line text. Only the
         # independently versioned engineering change order needs a structured view.

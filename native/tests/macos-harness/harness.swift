@@ -974,13 +974,6 @@ extension Desktop {
         let boot = await js("return {bridge: typeof AtriumHost, frozen: Object.isFrozen(AtriumHost), title: document.title, folder: typeof AtriumHost.folderAdopt}")
         log((boot as? [String: Any])?["bridge"] as? String == "object", "native bridge injected", boot)
 
-        // Authored notebook extensions need an explicit opt-in in the isolated test profile.
-        let optedIn = await truthy("""
-            const prefs = await AtriumLazy.need('AtriumPrefs');
-            prefs.set('labs.notebook',true);
-            return AtriumLabs.notebookEnabled();
-            """)
-        log(optedIn, "the extension test explicitly enables Notebook Labs")
         _ = await js("document.querySelector('dialog.sp-dialog[open] [data-start-action=close]')?.click(); return true")
         let registered = await until(10) { await truthy("""
             const X = globalThis.AtriumExtensions;

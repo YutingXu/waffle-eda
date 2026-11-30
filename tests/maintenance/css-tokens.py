@@ -179,6 +179,20 @@ def check_library(problems, report):
         report.append(f"{result}  copper ΔE ≥ {de[0]:.1f} ({de[1]}/{de[2]})  deuteranopia ΔE ≥ {cvd[0]:.1f}  on board ≥ {board:.2f}:1")
 
 
+def check_scale_refs(problems, have):
+    """Fail when any authored stylesheet references an undefined scale token (--s-*, --fs-*, etc.)."""
+    for path in sorted(APP.rglob("*.css")):
+        text = audit.strip_comments(path.read_text(encoding="utf8"))
+        local = set(re.findall(r"--([\w-]+)\s*:", text))
+        rel = path.relative_to(ROOT)
+        seen = set()
+        for match in re.finditer(r"var\(\s*--((?:s|fs|fw|lh|r|z)-[\w-]+)", text):
+            token = match.group(1)
+            if token not in have and token not in local and token not in seen:
+                seen.add(token)
+                problems.append(f"{rel}: undefined scale token --{token}")
+
+
 def main():
     css_style_lint.self_test()
     shortcut_lint.self_test()
@@ -200,6 +214,7 @@ def main():
     for k in SCALE:
         if k not in have:
             problems.append(f"style.css :root lacks the design token --{k}")
+    check_scale_refs(problems, have)
     report = []
     check_library(problems, report)
     if "-v" in sys.argv:

@@ -1,11 +1,11 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
-for (const name of ["obsolete-project","model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
+for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
   "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 
-const T = AtriumTranslators, P = AtriumTranslatorProvenance, obsolete = AtriumObsoleteProject;
+const T = AtriumTranslators, P = AtriumTranslatorProvenance;
 const fixture = path.join(__dirname,"../fixtures");
 const encoded = (name,text) => ({name,bytes:new TextEncoder().encode(text)});
 const row = (report,kind) => report.kinds.find(r=>r.kind===kind);
@@ -171,14 +171,6 @@ assert.ok(!written.documents[0].sourceRules?.length);
 asProject.importNotes=asProject.importNotes.filter(note=>note!==libraryNote.summary);
 assert.ok(!P.toLegacy(asProject,importedLibrary.provenance).importNotes.some(note=>note.includes(libraryRule)));
 
-const corpus=path.join(fixture,"compat","projects"), entries=JSON.parse(fs.readFileSync(path.join(fixture,"compat","index.json"),"utf8"));
-for (const {file} of entries.projects) {
-  const input=read(corpus,file), exact=Buffer.from(input.bytes);
-  for (const options of [{},{translator:"legacy"},{translator:"easyeda"}]) {
-    assert.throws(()=>T.import([input],options),{code:obsolete.code,message:obsolete.note},file);
-  }
-  assert.deepEqual(Buffer.from(input.bytes),exact,file);
-}
 const enclosure=Atrium.project("Enclosure"), d=enclosure.documents[1], step="ISO-10303-21;\nEND-ISO-10303-21;";
 d.mcad={enclosure:{name:"housing.step",digest:"source-A",text:step}};
 const savedGroup={version:1,files:[]}; P.separate(enclosure,savedGroup);
@@ -261,4 +253,42 @@ assert.ok(AtriumUUID.isV7(profileJob.id) && AtriumUUID.isV7(profileJob.outputs[0
 assert.equal(profileJob.board, profileImport.model.documents[0].id);
 const profileAgain = T.import(profileInput, {identityBindings:profileImport.provenance.identityBindings});
 assert.deepEqual(profileAgain.model.outputJobs, profileImport.model.outputJobs);
-console.log("Design translators: licensed Altium source records and edited projections pass. Historical project fixtures are rejected.");
+// Unlinked xsignalMembers (tag.altium) and sheet component classes survive import -> format-2 save -> reopen without pouring stale.
+{
+  for (const m of ["format-2-codec", "format-2-units", "format-2-values", "format-2-model", "polygon-pour", "design-query-record"])
+    require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const withAltium = json(signalImport.model);
+  const tag = withAltium.signals.tags[0];
+  tag.altium = {xsignalMembers: ["DANGLE_XS_MEMBER"]};
+  // Certify copper on a board with a schematic sheet and a sheet-scoped component class rule.
+  const copy = json(result);
+  const sch = copy.model.documents.find(d => d.kind === "schematic");
+  const pcb = copy.model.documents.find(d => d.kind === "pcb");
+  const defs = new Map(copy.model.library.map(d => [d.id, d]));
+  const firstPart = pcb.items.find(i => i.kind === "part");
+  const sheetClass = sch.name.replace(/\.[^.]+$/, "");
+  copy.model.rules.list.push({
+    id: AtriumUUID.next(), type: "clearance", name: "SheetClearance", comment: "", enabled: true, priority: 1, gap: 0.35,
+    scope: AtriumDesignQueryRecord.selector("componentclass", sheetClass),
+    scope2: AtriumDesignQueryRecord.selector("all")
+  });
+  const poly = AtriumPolygonPour.make([[0, 0], [10, 0], [10, 10], [0, 10]], {net: firstPart?.pinNets?.[Object.keys(firstPart.pinNets || {})[0]] || "", layer: "Top"});
+  pcb.items.push(poly);
+  AtriumPolygonPour.apply(pcb, defs, {project: copy.model});
+  const savedSignals = AtriumFormat2Model.fromEditor(withAltium, {provenance: signalImport.provenance});
+  const rootSignals = AtriumFormat2Model.manifest(AtriumFormat2.parse(AtriumFormat2.serialize(savedSignals.manifest), {kind: "project"}));
+  assert.deepEqual(rootSignals.project.signals.tags, withAltium.signals.tags);
+
+  const savedCopper = AtriumFormat2Model.fromEditor(copy);
+  const mem = new Map(savedCopper.files.map(f => [f.path, AtriumFormat2.serialize(f.file)]));
+  const root = AtriumFormat2Model.manifest(AtriumFormat2.parse(mem.get(savedCopper.manifestPath), {kind: "project"}));
+  const reopened = {...root.project, documents: [], library: []};
+  for (const ref of root.members) {
+    const parsed = AtriumFormat2.parse(mem.get(ref.path), {kind: ref.kind, id: ref.id});
+    if (ref.kind === "library") reopened.library.push(AtriumFormat2Model.library(parsed));
+    else reopened.documents.push(AtriumFormat2Model.document(parsed, {name: ref.name}));
+  }
+  const rboard = reopened.documents.find(d => d.kind === "pcb");
+  assert.equal(AtriumPolygonPour.state(rboard, new Map(reopened.library.map(d => [d.id, d])), {project: reopened}), "source");
+}
+console.log("Design translators: licensed Altium source records and edited projections pass.");

@@ -1,0 +1,199 @@
+"use strict";
+// The Altium import census (tests/e2e/census-altium.cjs) for the source fields it used to leave unmapped
+// or lost, and the importer's side of them (app/formats/pcb-import.js).
+//
+// 1. On the vendored boards every one of those rows is accounted for: held, reported by an import note,
+//    or outside a design's meaning.
+// 2. Each new comparison rejects a value: the census is run again with one source field changed, one
+//    import note removed or one model value changed, and the row fails. Rules that are an unconditional
+//    outside reason (Nets6 LOOPREMOVAL, the impedance formulas, the drill-drawing symbol settings, the
+//    FN/FV tool options, the Teardrops dialog settings, PadViaLibrary and its cache) have nothing to reject.
+// 3. The importer: Mechanical 17-32 keep their layer and their name, a track's and an arc's union word
+//    put them in a union, and a component's Footprint parameter rows are counted in the notes.
+//
+// Fixtures: tests/fixtures/altium/pidp11-io-expander (PiDP-11 I/O Expander, BSD-2-Clause) and pairs-xsignals.
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
+const root = path.join(__dirname, "../..");
+require("../e2e/modules.cjs").load(root);
+const C = require("../e2e/census-altium.cjs");
+
+function load(id) {
+  const fixture = C.FIXTURES.find(f => f.id === id);
+  const files = fixture.files.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(path.join(root, f)))}));
+  return {files, entries:C.census(files), imported:AtriumTranslators.import(files, {name:id, source_rules:"use"})};
+}
+const boards = {pidp:load("altium-pidp11"), pairs:load("altium-pairs-xsignals")};
+const pcbOf = imported => imported.model.documents.find(d => d.kind === "pcb");
+const rowOf = (rows, id) => rows.find(r => r.id === id) || assert.fail("no census row " + id);
+// A deep copy that keeps typed arrays: the census compares a Models/<n> record's raw bytes with the model's payload.
+// (The JavaScriptCore shim's structuredClone is a JSON round trip, which turns a Uint8Array into a plain object.)
+const copy = v => (ArrayBuffer.isView(v) ? v.slice() : Array.isArray(v) ? v.map(copy)
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v);
+// Run the census on a copy, changed by edit(entries, imported, board6 fields).
+function census(board, edit) {
+  const entries = copy(board.entries), imported = copy(board.imported);
+  if (edit) edit(entries, imported, entries.find(e => e.kind === "Board6").fields);
+  return C.account(entries, imported, board.files);
+}
+const dropNote = (imported, re) => {
+  const keep = n => !re.test(n);
+  imported.report.notes = (imported.report.notes || []).filter(keep);
+  imported.model.importNotes = (imported.model.importNotes || []).filter(keep);
+  const doc = pcbOf(imported); doc.notes = doc.notes.filter(keep);
+};
+function rejects(board, id, edit, how = "lost") {
+  const r = rowOf(census(board, edit), id);
+  assert.ok(!r.pass && r.metric[how] > 0, id + " should fail (" + how + ") after the change: " + JSON.stringify(r.metric));
+}
+
+// ---------------------------------------------------------------- 1. accounted for on the vendored boards
+const BOARD_ROWS = ["V9_MASTERSTACK_NAME", "V9_SUBSTACK<n>_NAME", "V9_SUBSTACK<n>_SERVICE", "V9_SUBSTACK<n>_TYPE", "V9_STACK_LAYER<n>_{substack}CONTEXT",
+  "LAYERMASTERSTACK_V8NAME", "LAYERSUBSTACK_V8_<n>NAME", "LAYERSUBSTACK_V8_<n>SERVICE", "LAYERSUBSTACK_V8_<n>TYPE", "LAYER_V8_<n>_{substack}CONTEXT",
+  "LAYER<n>MECHENABLED", "SURFACEMICROSTRIP_I", "SURFACEMICROSTRIP_W", "SYMMETRICSTRIPLINE_I", "SYMMETRICSTRIPLINE_W", "DRILLSYMBOLASENUM", "DRILLSYMBOLSIZE"];
+const ROWS = {
+  pidp:[...BOARD_ROWS, "V9_STACK_LAYER<n>_COPPERORIENTATION", "V9_STACKCUSTOMDATA", "LAYER_V8_<n>MECHKIND", "LAYER<n>MECHKIND", "MECHPAIR<n>L<n>", "VALUECOUNT",
+    "FN#<n>", "FV#<n>", "TEARDROPPARAM_FLAGSEX", "TEARDROPPARAM_PERCENTFORVIAS_LENGTH"].map(f => "Board6." + f).concat(
+    ["Nets6.LOOPREMOVAL", "Polygons6.POUROVERSTYLE", "Polygons6.OPTIMALVOIDROTATION", "PadViaLibrary", "PadViaLibrary.PADVIALIBRARY.LIBRARYID", "PadViaLibraryCache",
+      ...["NAMEAUTOPOSITION", "COMMENTAUTOPOSITION", "SOURCEHIERARCHICALPATH", "SOURCEFOOTPRINTLIBRARY", "SOURCECOMPONENTLIBRARY", "SOURCELIBREFERENCE",
+        "SOURCEDESCRIPTION", "FOOTPRINTDESCRIPTION", "SOURCECOMPLIBIDENTIFIERKIND", "SOURCECOMPLIBRARYIDENTIFIER"].map(f => "Components6." + f),
+      "PrimitiveParameters/PRIMITIVEID.VARIANTGUID", "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", "ComponentBodies6.BODYPROJECTION", "Tracks6.KEEPOUT",
+      "Regions6.UNIONINDEX", "ShapeBasedRegions6.UNIONINDEX", "Tracks6.UNIONINDEX", "Board6.LAYER<n>NAME", "Board6.LAYER_V8_<n>NAME"]),
+  pairs:BOARD_ROWS.map(f => "Board6." + f).concat(["Nets6.LOOPREMOVAL", "Components6.NAMEAUTOPOSITION", "Components6.COMMENTAUTOPOSITION", "PadViaLibrary",
+    ...["CHECKXSIGNALS", "CHECKDIFFPAIRVSDIFFPAIR", "CHECKOTHERS"].map(f => "Rules6/RULEKIND=MatchedLengths." + f)]),
+};
+const baseline = {pidp:census(boards.pidp), pairs:census(boards.pairs)};
+for (const [name, ids] of Object.entries(ROWS)) for (const id of ids) {
+  const r = rowOf(baseline[name], id);
+  assert.ok(r.pass, name + " " + id + " is accounted for: " + JSON.stringify(r.metric) + " " + (r.detail || []).join("; "));
+}
+// How each is accounted for, where that is the point.
+const metric = (name, id) => rowOf(baseline[name], id).metric;
+assert.equal(metric("pidp", "Polygons6.POUROVERSTYLE").reported, 2, "style 2 (same-net polygons only) is reported: pourOverSameNet cannot hold it");
+assert.equal(metric("pidp", "Board6.LAYER<n>MECHKIND").reported, 7, "the seven mechanical layer kinds are reported");
+assert.equal(metric("pidp", "Components6.SOURCELIBREFERENCE").reported, 23);
+assert.equal(metric("pairs", "Rules6/RULEKIND=MatchedLengths.CHECKXSIGNALS").held, 1);
+// The copy keeps the embedded models' bytes: all 12 payload streams are found, and none without the model's payload.
+assert.equal(metric("pidp", "Models/<n>").held, 12);
+
+// ---------------------------------------------------------------- 2. each comparison rejects a value
+const {pidp, pairs} = boards;
+const key = (fields, re) => Object.keys(fields).find(k => re.test(k)) || assert.fail("no field " + re);
+rejects(pidp, "Models/<n>", (e, i) => { for (const m of pcbOf(i).bodyModels) delete m.zlib; });
+rejects(pidp, "Board6.V9_MASTERSTACK_NAME", (e, i, b) => { b.V9_MASTERSTACK_NAME = "Rigid core"; });
+rejects(pidp, "Board6.V9_SUBSTACK<n>_SERVICE", (e, i, b) => { b.V9_SUBSTACK0_SERVICE = "TRUE"; });
+rejects(pidp, "Board6.V9_SUBSTACK<n>_TYPE", (e, i, b) => { b.V9_SUBSTACK0_TYPE = "2"; });
+rejects(pidp, "Board6.V9_STACK_LAYER<n>_{substack}CONTEXT", (e, i, b) => { b[key(b, /^V9_STACK_LAYER0_\{.*\}CONTEXT$/)] = "1"; });
+for (const id of ["Board6.V9_STACKCUSTOMDATA", "Board6.V9_STACK_LAYER<n>_COPPERORIENTATION"])
+  rejects(pidp, id, (e, i) => dropNote(i, /Layer Stack Manager/));
+rejects(pidp, "Board6.LAYER<n>MECHKIND", (e, i) => dropNote(i, /^Mechanical layer kinds/));
+rejects(pidp, "Board6.LAYER<n>MECHKIND", (e, i, b) => { b.LAYER57MECHKIND = "Sheet"; });  // a kind the note does not name
+rejects(pidp, "Board6.MECHPAIR<n>L<n>", (e, i) => dropNote(i, /^Mechanical layer pairs/));
+// An enabled mechanical layer is outside only while nothing lies on it; its name must be kept when something does.
+rejects(pidp, "Board6.LAYER<n>NAME", (e, i) => { delete pcbOf(i).layerNames["Mechanical 2"]; });
+rejects(pidp, "Board6.LAYER<n>MECHENABLED", e => { e.find(x => x.kind === "Tracks6").fields.LAYER = "mech3"; });
+// The 18 silkscreen regions of union 8 hold it in one unionId. A member without it, or with another, is lost; so is a
+// unionId on an object the source has in no union.
+assert.equal(metric("pidp", "Regions6.UNIONINDEX").held, 24);
+const members = i => pcbOf(i).items.filter(x => x.unionId);
+for (const id of ["Regions6.UNIONINDEX", "ShapeBasedRegions6.UNIONINDEX"]) {
+  rejects(pidp, id, (e, i) => { delete members(i)[3].unionId; });
+  rejects(pidp, id, (e, i) => { members(i)[3].unionId = "union:another"; });
+}
+rejects(pidp, "Tracks6.UNIONINDEX", (e, i) => { pcbOf(i).items.find(x => x.kind === "track").unionId = members(i)[0].unionId; });
+// Mechanical 6 holds only the 3D bodies: its name is reported, and lost without the note.
+rejects(pidp, "Board6.LAYER<n>NAME", (e, i) => dropNote(i, /hold only 3D bodies/));
+rejects(pidp, "Components6.COMMENTAUTOPOSITION", (e, i) => dropNote(i, /autoposition/));
+rejects(pidp, "Components6.SOURCELIBREFERENCE", (e, i) => dropNote(i, /library links/));
+rejects(pidp, "Components6.SOURCEHIERARCHICALPATH", e => { e.find(x => x.kind === "Components6").fields.SOURCEHIERARCHICALPATH = "Top\\Channel1"; }, "unmapped");
+// Styles 0 and 1 are held by pourOverSameNet, exactly; style 2 only by its note, whatever the provenance keeps.
+assert.ok(rowOf(census(pidp, e => { for (const x of e) if (x.kind === "Polygons6") x.fields.POUROVERSTYLE = "0"; }), "Polygons6.POUROVERSTYLE").pass, "style 0 is pourOverSameNet false");
+rejects(pidp, "Polygons6.POUROVERSTYLE", e => { e.find(x => x.kind === "Polygons6").fields.POUROVERSTYLE = "1"; });
+rejects(pidp, "Polygons6.POUROVERSTYLE", (e, i) => dropNote(i, /same-net polygons only/));
+rejects(pidp, "Polygons6.OPTIMALVOIDROTATION", (e, i) => dropNote(i, /Optimal Void Rotation/));
+rejects(pairs, "Rules6/RULEKIND=MatchedLengths.CHECKXSIGNALS", e => { e.find(x => /MatchedLengths/.test(x.kind)).fields.CHECKXSIGNALS = "FALSE"; });
+rejects(pairs, "Rules6/RULEKIND=MatchedLengths.CHECKOTHERS", e => { e.find(x => /MatchedLengths/.test(x.kind)).fields.SCOPE1EXPRESSION = "InNetClass('PCIE')"; });
+// The clearance matrix: a cell equal to the rule's gap is held, one Waffle does not have is not.
+{
+  const rule = e => e.find(x => x.kind === "Rules6/RULEKIND=Clearance" && x.fields.NAME);
+  const gap = pcbOf(pidp.imported) && pidp.imported.model.rules.list.find(r => r.type === "clearance" && r.origin?.kind === "import").gap;
+  const same = "ClearanceObj_Track-ClearanceObj_Via:" + Math.round(gap / (.0254 / 10000));
+  assert.ok(rowOf(census(pidp, e => { rule(e).fields.OBJECTCLEARANCES = same; }), "Rules6/RULEKIND=Clearance.OBJECTCLEARANCES").pass, "a cell at the gap is held");
+  rejects(pidp, "Rules6/RULEKIND=Clearance.OBJECTCLEARANCES", e => { rule(e).fields.OBJECTCLEARANCES = "ClearanceObj_Track-ClearanceObj_Via:99999"; });
+  rejects(pidp, "Rules6/RULEKIND=Clearance.IGNOREPADTOPADCLEARANCEINFOOTPRINT", e => { rule(e).fields.IGNOREPADTOPADCLEARANCEINFOOTPRINT = "TRUE"; });
+}
+// Drill symbols: PiDP-11 has no Drill Manager table and asks for one (0), so there is nothing to keep. Symbols by size while the
+// model holds a table, or a table the model does not hold, are lost.
+assert.equal(metric("pidp", "Board6.DRILLSYMBOLASENUM").held, 1);
+rejects(pidp, "Board6.DRILLSYMBOLASENUM", (e, i, b) => { b.DRILLSYMBOLASENUM = "1"; pcbOf(i).sourceDrillDrawing = {tools:[]}; });
+rejects(pidp, "Board6.DRILLSYMBOLASENUM", e => { e.push({kind:"DrillManager", id:"DrillManager/Data#0", fields:{}, extra:{counted:true}}); });
+// A line on the Keep-Out layer keeps out by its layer; the same line imported on copper does not.
+rejects(pidp, "Tracks6.KEEPOUT", e => { const t = e.find(x => x.kind === "Tracks6" && x.fields.LAYER === "top"); t.fields.LAYER = "keepout"; });
+rejects(pidp, "ComponentBodies6.BODYPROJECTION", e => { e.find(x => x.kind === "ComponentBodies6").fields.BODYPROJECTION = "1"; });
+rejects(pidp, "PrimitiveParameters/PRIMITIVEID.VARIANTGUID", e => { e.find(x => x.kind === "PrimitiveParameters/PRIMITIVEID" && x.fields.APPURTENANCE).fields.VARIANTGUID = "{8A1E}"; });
+rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
+  const h = e.find(x => x.kind === "PrimitiveParameters/PRIMITIVEID" && x.fields.APPURTENANCE); Object.assign(h.fields, {APPURTENANCE:"Footprint", VARIANTGUID:"Footprint", COUNT:"1"}); });
+
+// ---------------------------------------------------------------- 3. the importer
+// A component's Footprint parameter rows are not kept; the notes count them.
+{
+  const name = "PiDP11IOExpander.PcbDoc", streams = AtriumIO.streams(pidp.files[0].bytes), enc = new TextEncoder();
+  const frame = text => { const b = enc.encode(text + "\0"), out = new Uint8Array(4 + b.length); new DataView(out.buffer).setUint32(0, b.length, true); out.set(b, 4); return out; };
+  const extra = [frame("|PRIMITIVEID=FPROW|ID=Component#0|APPURTENANCE=Footprint|VARIANTGUID=Footprint|COUNT=1"), frame("|NAME=Courtyard Clearance|VALUE=0.25mm")];
+  const before = streams.get("primitiveparameters/data"), joined = new Uint8Array(before.length + extra.reduce((n, b) => n + b.length, 0));
+  let at = 0; for (const b of [before, ...extra]) { joined.set(b, at); at += b.length; }
+  streams.set("primitiveparameters/data", joined);
+  const read = AtriumPCB.read(name, streams), part = read.documents[0].items.find(i => i.sourceRecord === "components6/data#0");
+  assert.ok(read.documents[0].notes.includes("Footprint parameters of components not kept (1)."), "the footprint parameter rows are counted");
+  assert.ok(!Object.hasOwn(read.library.find(d => d.id === part.def).parameters, "Courtyard Clearance"), "and not taken for the component's own");
+}
+// A track's union word (u32 at 36) puts it in its union: two free tracks in union 3 share a unionId apart from union 8's, and
+// no object changes its id. A footprint track's and a footprint arc's (u32 at 48) unions are counted in the notes. The u16 at
+// 45 of an arc is a polygon outline's sub-polygon index, not a union. (Every arc of this board belongs to a footprint.)
+{
+  const name = "PiDP11IOExpander.PcbDoc", plain = AtriumPCB.read(name, AtriumIO.streams(pidp.files[0].bytes)).documents[0];
+  const free = key => plain.items.filter(i => i.sourceRecord?.startsWith(key + "#")).map(i => +i.sourceRecord.split("#")[1]);
+  const all = key => { const d = AtriumIO.streams(pidp.files[0].bytes).get(key), v = new DataView(d.buffer, d.byteOffset, d.byteLength), out = [];
+    for (let pos = 0; pos < d.length; pos += 5 + v.getUint32(pos + 1, true)) out.push(pos); return out; };   // [type][u32 length][record]
+  const streams = AtriumIO.streams(pidp.files[0].bytes), word = (key, at, records, value) => {
+    const data = new Uint8Array(streams.get(key)), v = new DataView(data.buffer), starts = all(key);
+    for (const n of records) v.setUint32(starts[n] + 5 + at, value, true);
+    streams.set(key, data);
+  };
+  const tracks = free("tracks6/data").slice(0, 2), owned = all("tracks6/data").map((_, n) => n).find(n => !free("tracks6/data").includes(n));
+  assert.equal(tracks.length, 2); assert.ok(owned != null); assert.equal(free("arcs6/data").length, 0);
+  word("tracks6/data", 36, [...tracks, owned], 3); word("arcs6/data", 48, [0], 3); word("arcs6/data", 45, [1], 5);
+  const doc = AtriumPCB.read(name, streams).documents[0], by = new Map();
+  for (const i of doc.items) if (i.unionId) by.set(i.unionId, [...(by.get(i.unionId) || []), i.sourceRecord]);
+  assert.equal(by.size, 2, "union 3 and union 8");
+  assert.deepEqual([...by.values()].find(r => r.some(x => /^tracks6/.test(x))).sort(),
+    tracks.map(n => "tracks6/data#" + n).sort());
+  assert.ok(doc.notes.includes("Objects in Altium unions inside components, which Waffle does not keep as unions (2)."), "the footprint track and arc, not the second arc");
+  assert.deepEqual(doc.items.map(i => i.id), plain.items.map(i => i.id), "a union changes no id");
+}
+// Mechanical 17-32 keep their source layer name (MECHANICAL23), as earlier imports did: Waffle's Mechanical 17-19 are other
+// formats' adhesive, margin and glue layers. The note names each such layer, its Altium name and its objects.
+{
+  const source = ["RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm|LAYER_V8_0NAME=Rear Fab|LAYER_V8_0LAYERID=16908311|LAYER_V8_0MECHENABLED=TRUE",
+    "RECORD=Component|ID=0|LAYER=TOP|PATTERN=Box|SOURCEDESIGNATOR=U1|X=10mm|Y=10mm|ROTATION=0",
+    "RECORD=Track|LAYER=MECHANICAL23|X1=1mm|Y1=1mm|X2=5mm|Y2=1mm|WIDTH=0.2mm",
+    "RECORD=ComponentBody|COMPONENT=0|LAYER=MECHANICAL23|V7_LAYER=MECHANICAL23|BODYPROJECTION=0|IDENTIFIER=Box|MODELID=box|MODEL.MODELTYPE=0|MODEL.EXTRUDED.MINZ=0mm|MODEL.EXTRUDED.MAXZ=2mm" +
+      "|VX0=8mm|VY0=8mm|VX1=12mm|VY1=8mm|VX2=12mm|VY2=12mm|VX3=8mm|VY3=12mm"].join("\r\n");
+  const doc = AtriumIO.read("m.PcbDoc", new TextEncoder().encode(source)).documents[0];
+  const bodies = doc.items.flatMap(i => i.bodies3d || []);
+  assert.deepEqual(bodies.map(b => b.layer), ["MECHANICAL23"]);
+  assert.deepEqual(doc.items.filter(i => i.kind !== "part").map(i => i.layer), ["MECHANICAL23"]);
+  assert.ok(!doc.layerNames?.["Mechanical 23"] && !doc.layerNames?.MECHANICAL23);
+  assert.ok(doc.notes.includes("Objects on Altium mechanical layers above 16 keep their source layer name: MECHANICAL23 \"Rear Fab\" (2). " +
+    "Waffle's Mechanical 17 to 19 are other formats' adhesive, margin and glue layers."), doc.notes.join("\n"));
+}
+// The census on PiDP-11 with its 3D bodies moved to MECHANICAL26 (same-length edit of the body records): the bodies' layer is
+// reported by that note, and lost without it.
+{
+  const bytes = new Uint8Array(Buffer.from(Buffer.from(pidp.files[0].bytes).toString("latin1").replaceAll("V7_LAYER=MECHANICAL6|NAME= |", "V7_LAYER=MECHANICAL26|NAME=|"), "latin1"));
+  const files = [{name:pidp.files[0].name, bytes}], high = {files, entries:C.census(files), imported:AtriumTranslators.import(files, {name:"high", source_rules:"use"})};
+  const rows = census(high), bad = rows.filter(r => !r.pass);
+  assert.deepEqual(bad.map(r => r.id), [], "every row is accounted for: " + bad.map(r => r.id + " " + (r.detail || [])[0]).join("; "));
+  assert.equal(rowOf(rows, "ComponentBodies6.V7_LAYER").metric.reported, 23);
+  rejects(high, "ComponentBodies6.V7_LAYER", (e, i) => dropNote(i, /above 16 keep their source layer name/));
+}
+console.log("PASS Altium census rules: " + Object.values(ROWS).flat().length + " rows accounted for on the vendored boards; each new comparison rejects a changed value");

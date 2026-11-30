@@ -34,7 +34,8 @@ globalThis.AtriumCanvasGPU = (() => {
   // name breaks one thing on purpose, so the pixel test can show it catches that kind of regression.
   const fault = n => G.__atriumGpuFault === n;
   let force = null, failed = false, failReason = "", mode = "journal", nextScene = 0;
-  const views = new Map(), preparing = new Map();
+  const views = new Map(), preparing = new Map(), camSurfaces = new Set(), glCamCaches = new WeakMap();
+  let camOverlayProvider = null;
   let appearanceVersion = 0;
   PCB.onChange?.(() => appearanceVersion++);
   const visible = () => G.AtriumPower?.visible?.() ?? G.document?.visibilityState !== "hidden";
@@ -77,8 +78,10 @@ globalThis.AtriumCanvasGPU = (() => {
       for (const I of preparing.keys()) cancelPreparation(I);
       const explicit2D = force == null && decision()?.mode === "2d";
       for (const I of views.keys()) explicit2D ? destroy(I) : hide(I);
+      for (const s of camSurfaces) explicit2D ? destroyCamSurfaceGl(s) : hideCamSurface(s);
     }
     repaint();
+    for (const s of camSurfaces) s.onChange?.();
   }
   let shown = visible();
   G.AtriumPower?.onChange?.(s => {
@@ -219,7 +222,8 @@ out vec2 v_p; flat out vec4 v_b; flat out vec4 v_c; flat out vec2 v_h; flat out 
 void main(){
   vec2 s=vec2((gl_VertexID&1)==1?1.:-1.,(gl_VertexID&2)==2?1.:-1.);
   float m=1.5/u_cam.z+(i_c.w>.5?.4/u_scale:0.);
-  vec2 h=max(i_a.zw,vec2(i_c.x))+m, lp=s*h; float ca=cos(i_b.x), sa=sin(i_b.x);
+  float minR=(i_b.y<.5&&i_c.w<.5&&i_c.z>0.)?.5*i_c.z/u_scale:0.;
+  vec2 h=max(max(i_a.zw,vec2(i_c.x)),vec2(minR))+m, lp=s*h; float ca=cos(i_b.x), sa=sin(i_b.x);
   v_p=lp; v_b=i_b; v_c=i_c; v_h=i_a.zw; v_st=i_st.x;
   gl_Position=i_st.x<-.5?vec4(2.,2.,2.,1.):clip(i_a.xy+vec2(lp.x*ca-lp.y*sa,lp.x*sa+lp.y*ca));
 }`, HEAD + KIND + `
@@ -248,7 +252,8 @@ void main(){
     float alpha=clamp(.5-distance/px,0.,1.)*u_alpha*kindAlpha(v_b.w);
     o=vec4(ink*alpha,alpha);return;
   }
-  float aL=v_c.w>.5||shape==5?0.:clamp(.5-sdf(v_p,v_h,shape,v_b.z)/px,0.,1.);
+  vec2 h=v_h;if(shape==0&&v_c.w<.5&&v_c.z>0.)h=max(h,vec2(.5*v_c.z/u_scale));
+  float aL=v_c.w>.5||shape==5?0.:clamp(.5-sdf(v_p,h,shape,v_b.z)/px,0.,1.);
   // Keep the coverage of native legacy silk dots, whose zero-width GPU edge
   // contributed only within the fill's antialias band.
   if(shape==0&&v_b.z>.5)aL+=(1.-aL)*clamp(.5-abs(length(v_p)-v_h.x)/px,0.,1.);
@@ -301,7 +306,24 @@ void main(){
 flat in int v_pass;
 uniform vec3 u_fine,u_coarse,u_fineOdd,u_coarseOdd;
 out vec4 o;
-void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_coarse,1.);}`]
+void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_coarse,1.);}`],
+    // Fullscreen CAM layer XOR diff composite (matched context + only-A + only-B).
+    camDiff: [HEAD + `void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}`, HEAD + `
+uniform sampler2D u_texA, u_texB;
+uniform vec3 u_colorMatch, u_colorA, u_colorB;
+uniform float u_matchAlpha, u_diffAlpha;
+uniform vec2 u_size;
+out vec4 o;
+void main(){
+  vec2 uv=gl_FragCoord.xy/u_size;
+  float a=texture(u_texA,uv).a, b=texture(u_texB,uv).a;
+  float m=a*b*u_matchAlpha, oa=a*(1.-b)*u_diffAlpha, ob=b*(1.-a)*u_diffAlpha;
+  vec4 c=vec4(u_colorMatch*m,m);
+  c=vec4(u_colorA*oa,oa)+c*(1.-oa);
+  c=vec4(u_colorB*ob,ob)+c*(1.-ob);
+  if(c.a<=0.)discard;
+  o=c;
+}`]
   };
   function program(gl, [vs, fs]) {
     const p = gl.createProgram(), shaders = [];
@@ -968,7 +990,7 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
   function pourFan(st, region, k) {
     const entry = st.pours.get(region);
     const lod = region.patch ? null : G.AtriumPCBPours.lodRingsAt?.(region, k) || null, L = lod ? lod.level : -1;
-    const same = entry && entry.data === region.data && entry.count === region.count && entry.patch === region.patch;
+    const same = entry && entry.data === dataKey(region) && entry.count === region.count && entry.patch === region.patch;
     if (same && entry.level === L) return entry.fan;
     if (entry) {
       if (same && !region.patch && !fault("pourLodReuse")) {
@@ -986,7 +1008,7 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
     const t = now();
     let rings; try { rings = region.patch ? patchRings(region.patch) : lod ? lod.rings : G.AtriumPCBPours.contours(region); } catch { rings = null; }
     const f = rings?.length ? fanOf(st.gl, rings) : null;
-    st.pours.set(region, {fan: f, level: L, data: region.data, count: region.count, patch: region.patch});
+    st.pours.set(region, {fan: f, level: L, data: dataKey(region), count: region.count, patch: region.patch});
     if (f) {
       st.stats.pourBytes += f.bytes; st.stats.pourMs += now() - t;
       st.stats.pourUploads++; st.stats.pourUploadBytes += f.bytes; st.checkMemory = true;
@@ -1000,11 +1022,13 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
     const keep = new Set(list || []);
     for (const [r, entry] of st.pours) if (!keep.has(r)) dropPour(st, r, entry);
   }
+  // What a cached fan or bound of a region was made from (the pour engine's key for its data, no text).
+  const dataKey = r => G.AtriumPCBPours.dataKey?.(r) ?? r.data;
   const holeEdges = new WeakMap();
   function smallHoleEdges(region, scale) {
-    if (!(region.count > 1 && region.data)) return false;
+    if (!(region.count > 1 && G.AtriumPCBPours.dataLength(region))) return false;
     let e = holeEdges.get(region);
-    if (!e || e.data !== region.data || e.count !== region.count) {
+    if (!e || e.data !== dataKey(region) || e.count !== region.count) {
       const rings = G.AtriumPCBPours.contours(region);
       let shortest = Infinity;
       for (let n = 1; n < Math.min(rings.length, 9); n++) {
@@ -1014,7 +1038,7 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
           if (d > 1e-6) shortest = Math.min(shortest, d);
         }
       }
-      holeEdges.set(region, e = {data: region.data, count: region.count, shortest});
+      holeEdges.set(region, e = {data: dataKey(region), count: region.count, shortest});
     }
     return e.shortest * scale < 1;
   }
@@ -1165,7 +1189,11 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
     return [x, y, Math.min(w, Math.ceil(Math.max(p[0],q[0])*dpr + margin))-x,
       Math.min(h, Math.ceil(Math.max(p[1],q[1])*dpr + margin))-y];
   }
-  function coverageDamage(before, after) {
+  // Where a layer's coverage changed: the boxes the pour engine finds around the changed copper
+  // (AtriumPCBPours.viewDamage), else the bounds of every region that changed.
+  function coverageDamage(before, after, view, group, k) {
+    const P = G.AtriumPCBPours, boxes = view && P.viewDamage ? P.viewDamage(view, P.view(group), k) : null;
+    if (boxes) { let box = null; for (const b of boxes) box = mergeBounds(box, b); return box; }
     let box = null;
     for (let n=0; n<Math.max(before.length,after.length); n++) {
       const a = before[n], b = after[n];
@@ -1179,24 +1207,25 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
   }
   const coverageRegions = new WeakMap();
   function coverageRegion(r) {
-    const prior = coverageRegions.get(r);
-    const sameGeometry = prior && prior.data === r.data && prior.count === r.count;
+    const prior = coverageRegions.get(r), data = dataKey(r);
+    const sameGeometry = prior && prior.data === data && prior.count === r.count;
     if (sameGeometry && prior.net === r.net) return prior;
     let bounds = sameGeometry ? prior.bounds : null;
     if (!sameGeometry) {
       // Stored bounds describe the outer ring. An imported even-odd path
-      // can have other contours outside it. Bound the actual fill once.
+      // can have other contours outside it. Bound the actual fill once (the pour engine's ring boxes).
       const b = [Infinity, Infinity, -Infinity, -Infinity];
       try {
-        for (const xy of G.AtriumPCBPours.contours(r)) for (let i = 0; i < xy.length; i += 2) {
-          b[0] = Math.min(b[0], xy[i]); b[1] = Math.min(b[1], xy[i+1]);
-          b[2] = Math.max(b[2], xy[i]); b[3] = Math.max(b[3], xy[i+1]);
+        const q = G.AtriumPCBPours.ringBoxes(r);
+        for (let i = 0; i < q.length; i += 4) {
+          b[0] = Math.min(b[0], q[i]); b[1] = Math.min(b[1], q[i+1]);
+          b[2] = Math.max(b[2], q[i+2]); b[3] = Math.max(b[3], q[i+3]);
         }
       } catch { b.fill(NaN); }
       if (b.every(Number.isFinite)) bounds = b;
     }
     // Bands keep these records for comparisons across edits, including in-place changes.
-    const entry = {data: r.data, count: r.count, net: r.net, bounds};
+    const entry = {data, count: r.count, net: r.net, bounds};
     coverageRegions.set(r, entry);
     return entry;
   }
@@ -1297,7 +1326,7 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
       if (band?.tex && !!band.ink !== !!ink) { gl.deleteTexture(band.tex); cover.layers.delete(layer); band = null; }
       const needsTexture = !band?.tex;
       const next = group.map(coverageRegion);
-      const sameView = !needsTexture && band.key === bandKey, dirty = sameView ? coverageDamage(band.regions,next) : null;
+      const sameView = !needsTexture && band.key === bandKey, dirty = sameView ? coverageDamage(band.regions,next,band.view,group,Math.abs(scale*dpr)) : null;
       if (band?.ink) band.ink = ink;
       if (sameView && dirty === null) { band.offscreen = false; continue; }
       const pixels = coveragePixels(I,next,dpr,w,h,!READBACK);
@@ -1329,12 +1358,13 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
         cover.layers.set(layer,band); st.checkMemory = true;
       }
       band.offscreen = false;
-      const priorRegions = band.regions;
+      // The band's regions, key and engine view (pcb-pours.js view) change together, once the paint is uploaded.
+      const priorRegions = band.regions, nextView = G.AtriumPCBPours.view?.(group);
       let nextPixels;
       let sx=0, sy=0, sw=w, sh=h, visibleRegions=group;
       if (dirty) {
         [sx,sy,sw,sh] = damagePixels(I,dirty,dpr,2,w,h);
-        if (sw<=0 || sh<=0) { band.regions = next; continue; }
+        if (sw<=0 || sh<=0) { band.regions = next; band.view = nextView; continue; }
         const pad = 3/(scale*dpr);
         visibleRegions = group.filter((r,i) => {
           const b = next[i].bounds;
@@ -1371,7 +1401,7 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
         }
         throw e;
       }
-      band.key = bandKey; band.regions = next;
+      band.key = bandKey; band.regions = next; band.view = nextView;
       if (READBACK) band.pixels = nextPixels;
       st.stats.coverageUpload += sw*sh*(band.ink?1:4);
     }
@@ -1499,18 +1529,20 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
     st.scene = null; st.parked = new Map(); st.pours = new Map(); st.pourAlternates = new Map(); st.pourList = null;
     st.union = null; st.rects = null; st.text = {key: null}; st.wide = null; st.coverage = null; st.alphaTextures = null;
     st.tint = {key: "", byNet: null, tex: null, map: null};
+    st.camFbos = null;
+    freeCamCache(gl);
     st.ui = {ring: buffer("blob"), line: buffer("seg"), hFill: buffer("blob"), hOn: buffer("blob"), hLine: buffer("blob"), selOut: buffer("blob"), selIn: buffer("blob")};
     st.uiKey = null; st.backingValid = false; st.checkMemory = true; st.over = st.memoryRetry = null;
     st.driverOutOfMemory = false; st.driverMemoryPending = false; st.driverMemoryProbe = null; st.driverMemoryEpoch = 0; st.commandEpoch = 0;
     st.stats.setupMs = now() - t; st.stats.pourBytes = 0; st.stats.pourCacheBytes = 0;
   }
   // A WebGL2 canvas of its own under the view's 2D canvas, or null.
-  function glCanvas(doc, powerPreference, strict) {
+  function glCanvas(doc, powerPreference, strict, alpha = false) {
     const canvas = doc.createElement("canvas");
     canvas.width = canvas.height = 1;
     canvas.className = "atrium-gpu-board"; canvas.setAttribute("aria-hidden", "true");
     canvas.style.cssText = "position:absolute;pointer-events:none;display:none";
-    const gl = canvas.getContext("webgl2", {alpha: false, antialias: true, stencil: true, depth: false, premultipliedAlpha: true, preserveDrawingBuffer: false,
+    const gl = canvas.getContext("webgl2", {alpha: !!alpha, antialias: true, stencil: true, depth: false, premultipliedAlpha: true, preserveDrawingBuffer: false,
       powerPreference, failIfMajorPerformanceCaveat: strict});
     return gl ? {canvas, gl} : null;
   }
@@ -1629,6 +1661,7 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
       for (const b of bufs(S)) n += bufferBytes(b);
       n += S.outline?.bytes || 0;
     }
+    n += (st.camFbos?.bytes || 0) + (glCamCaches.get(st.gl)?.bytes || 0);
     return n;
   }
   function releaseTextBands(st, text) {
@@ -1646,6 +1679,7 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
   function freeViewport(st) {
     cancelSettle(st); freeWide(st);
     freeText(st); freeCoverage(st); freeUnion(st);
+    freeCamFbos(st.gl, st.camFbos); st.camFbos = null;
     for (const key of ["overlayCopy", "overlayWorld", "wideCanvas", "stripWide", "stripTall", "stripLarge"]) releaseCanvas(st,key);
     st.emptyStrip = null;
     st.exact = st.overlayV = st.ovAt = null; st.wideNowOff = false;
@@ -1664,6 +1698,7 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
     if (st.grid) { gl.deleteVertexArray(st.grid.vao); gl.deleteBuffer(st.grid.buffer); st.grid = null; }
     if (st.tint?.tex) gl.deleteTexture(st.tint.tex);
     st.tint = {key: "", byNet: null, tex: null, map: null};
+    freeCamCache(gl);
   }
   const memoryLimit = (n, cap) => "this board needs " + Math.ceil(n / 1048576) + " MB of GPU memory (limit " + Math.round(cap / 1048576) + " MB)";
   const sameMemoryView = (over, doc, cap, w, h) => over?.doc === doc && over.cap === cap && over.w === w && over.h === h;
@@ -2253,6 +2288,10 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
       // Prepare the retained geometry before input starts. Only the overlay paints
       // the lines now, and the first moving frame can reuse these instances.
       bytes += upload(st, S.air);
+    }
+    const camOverlay = !opts.noCamOverlay && camOverlayProvider?.(doc);
+    if (camOverlay?.layers?.length) {
+      renderCamOverlay(st, camOverlay, cameraX + ox, cameraY, k, flipped ? -1 : 1, W, H);
     }
     gl.bindVertexArray(null);
     st.stats.frameUpload = bytes;
@@ -3838,10 +3877,722 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
     const g = c.getContext("2d"); g.drawImage(st.canvas, 0, st.canvas.height - H, W, H, 0, 0, W, H); g.drawImage(V.canvas, 0, 0);
     return c;
   }
+  // ------------------------------------------------------------------ CAM (Gerber / Excellon) GPU engine
+  function ringArea2(flat) {
+    let a = 0;
+    for (let i = 0, n = flat.length; i < n; i += 2) {
+      const j = (i + 2) % n;
+      a += flat[i] * flat[j + 1] - flat[j] * flat[i + 1];
+    }
+    return a;
+  }
+  function reverseRing(flat) {
+    for (let i = 0, j = flat.length - 2; i < j; i += 2, j -= 2) {
+      const tx = flat[i], ty = flat[i + 1];
+      flat[i] = flat[j]; flat[i + 1] = flat[j + 1];
+      flat[j] = tx; flat[j + 1] = ty;
+    }
+  }
+  function toNegYRing(ring) {
+    const n = ring?.length || 0;
+    if (n < 3) return null;
+    const out = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const p = ring[i], x = p[0], y = -p[1];
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      out[i * 2] = x; out[i * 2 + 1] = y;
+    }
+    return out;
+  }
+  function freeCamEntry(gl, cache, entry) {
+    if (!cache.entries.delete(entry)) return;
+    for (const run of entry.runs) {
+      free(gl, run.seg);
+      free(gl, run.blob);
+      for (const f of run.fans) freeFan(gl, f);
+    }
+    const shapes = entry.ref?.deref();
+    if (shapes) cache.map.delete(shapes);
+    cache.bytes = Math.max(0, cache.bytes - entry.bytes);
+  }
+  function beginCamFrame(gl) {
+    const cache = glCamCaches.get(gl);
+    if (cache) cache.frameTick = cache.tick + 1;
+  }
+  function pruneCamCache(gl, cache, protectTick = 0) {
+    if (!cache) return;
+    for (const entry of [...cache.entries]) {
+      if (entry.ref && entry.ref.deref() === undefined) freeCamEntry(gl, cache, entry);
+    }
+    const budget = (G.__atriumCamCacheMB ?? 64) * 1048576;
+    if (cache.bytes <= budget) return;
+    const candidates = [...cache.entries]
+      .filter(e => !protectTick || e.lastUsed < protectTick)
+      .sort((a, b) => a.lastUsed - b.lastUsed);
+    for (const entry of candidates) {
+      if (cache.bytes <= budget) break;
+      freeCamEntry(gl, cache, entry);
+    }
+  }
+  function endCamFrame(gl) {
+    const cache = glCamCaches.get(gl);
+    if (!cache) return;
+    pruneCamCache(gl, cache, cache.frameTick);
+    cache.frameTick = 0;
+  }
+  function freeCamCache(gl) {
+    const cache = glCamCaches.get(gl);
+    if (!cache) return;
+    for (const entry of [...cache.entries]) freeCamEntry(gl, cache, entry);
+    glCamCaches.delete(gl);
+  }
+  function compileCamEntry(gl, shapes) {
+    let cache = glCamCaches.get(gl);
+    if (!cache) glCamCaches.set(gl, cache = {map: new WeakMap(), entries: new Set(), bytes: 0, tick: 0, frameTick: 0});
+    const cached = cache.map.get(shapes);
+    if (cached && cache.entries.has(cached)) {
+      cached.lastUsed = ++cache.tick;
+      return cached;
+    }
+    const runs = [];
+    let cur = null, batchRings = [], batchVerts = 0, bytes = 0;
+    const flushBatch = () => {
+      if (!batchRings.length || !cur) return;
+      const f = fanOf(gl, batchRings);
+      cur.fans.push(f);
+      bytes += f.bytes;
+      batchRings = []; batchVerts = 0;
+    };
+    const finishRun = () => {
+      if (!cur) return;
+      flushBatch();
+      const tmp = {gl};
+      if (cur.seg.n) { upload(tmp, cur.seg); bytes += bufferBytes(cur.seg); }
+      if (cur.blob.n) { upload(tmp, cur.blob); bytes += bufferBytes(cur.blob); }
+      cur = null;
+    };
+    for (const sh of shapes || []) {
+      const dark = sh.dark !== false;
+      if (!cur || cur.dark !== dark) {
+        finishRun();
+        cur = {dark, seg: buffer("seg"), blob: buffer("blob"), fans: []};
+        runs.push(cur);
+      }
+      if (sh.k === "circle") {
+        push(cur.blob, [sh.x, -sh.y, sh.r, sh.r, 0, 0, 0, 0, 0, 0, 0.9, 0], null, 0);
+      } else if (sh.k === "capsule") {
+        push(cur.seg, [sh.x1, -sh.y1, sh.x2, -sh.y2, 2 * sh.r, 0.9, 0, 0], null, 0);
+      } else if (sh.rings?.length === 1) {
+        const flat = toNegYRing(sh.rings[0]);
+        if (!flat) continue;
+        if (ringArea2(flat) < 0) reverseRing(flat);
+        const vc = flat.length >> 1;
+        if (batchVerts > 0 && batchVerts + vc > 60000) flushBatch();
+        batchRings.push(flat);
+        batchVerts += vc;
+      } else if (sh.rings?.length > 1) {
+        const rings = [];
+        for (const r of sh.rings) {
+          const flat = toNegYRing(r);
+          if (flat) rings.push(flat);
+        }
+        if (rings.length) {
+          const f = fanOf(gl, rings);
+          cur.fans.push(f);
+          bytes += f.bytes;
+        }
+      }
+    }
+    finishRun();
+    const entry = {
+      runs,
+      bytes,
+      ref: typeof G.WeakRef === "function" ? new G.WeakRef(shapes) : null,
+      lastUsed: ++cache.tick
+    };
+    cache.map.set(shapes, entry);
+    cache.entries.add(entry);
+    cache.bytes += bytes;
+    pruneCamCache(gl, cache, cache.frameTick || entry.lastUsed);
+    return entry;
+  }
+  function freeOneCamFbo(gl, f) {
+    if (!f) return;
+    if (f.msaaFb) gl.deleteFramebuffer(f.msaaFb);
+    if (f.colorRb) gl.deleteRenderbuffer(f.colorRb);
+    if (f.stencilRb) gl.deleteRenderbuffer(f.stencilRb);
+    if (f.resolveFb) gl.deleteFramebuffer(f.resolveFb);
+    if (f.tex) gl.deleteTexture(f.tex);
+  }
+  function freeCamFbos(gl, store) {
+    if (!store) return;
+    for (const f of store.map.values()) freeOneCamFbo(gl, f);
+    store.map.clear();
+    if (store.blankTex) { gl.deleteTexture(store.blankTex); store.blankTex = null; }
+    store.bytes = 0;
+  }
+  function camBlankTex(gl, store) {
+    if (store.blankTex) return store.blankTex;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    store.blankTex = tex;
+    return tex;
+  }
+  function camGlError(gl) {
+    let oom = false, other = false;
+    for (let i = 0; i < 8; i++) {
+      const err = gl.getError();
+      if (err === gl.OUT_OF_MEMORY) oom = true;
+      else if (err === gl.NO_ERROR || err === gl.CONTEXT_LOST_WEBGL) break;
+      else other = true;
+    }
+    return {oom, other};
+  }
+  function ensureCamFbo(store, gl, key, w, h) {
+    store.oom = false;
+    const prev = store.map.get(key);
+    if (prev && prev.w === w && prev.h === h) return prev;
+    if (prev) {
+      store.bytes -= prev.bytes;
+      freeOneCamFbo(gl, prev);
+      store.map.delete(key);
+    }
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    const texErr = camGlError(gl);
+    if (texErr.oom) {
+      gl.deleteTexture(tex);
+      store.oom = true;
+      return null;
+    }
+    const resolveFb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, resolveFb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+
+    let msaaFb = null, colorRb = null, stencilRb = null, samples = 0;
+    const maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
+    if (maxSamples >= 2) {
+      samples = Math.min(4, maxSamples);
+      msaaFb = gl.createFramebuffer();
+      colorRb = gl.createRenderbuffer();
+      stencilRb = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, colorRb);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, stencilRb);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.STENCIL_INDEX8, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFb);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colorRb);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.STENCIL_ATTACHMENT, gl.RENDERBUFFER, stencilRb);
+      const msaaStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      const msaaErr = camGlError(gl);
+      if (msaaErr.oom || msaaErr.other || msaaStatus !== gl.FRAMEBUFFER_COMPLETE) {
+        gl.deleteFramebuffer(msaaFb); gl.deleteRenderbuffer(colorRb); gl.deleteRenderbuffer(stencilRb);
+        msaaFb = colorRb = stencilRb = null; samples = 0;
+        if (msaaErr.oom) {
+          gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.deleteFramebuffer(resolveFb); gl.deleteTexture(tex);
+          store.oom = true;
+          return null;
+        }
+      }
+    }
+    if (!msaaFb) {
+      stencilRb = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, stencilRb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.STENCIL_INDEX8, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, resolveFb);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.STENCIL_ATTACHMENT, gl.RENDERBUFFER, stencilRb);
+      const fbStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      const fbErr = camGlError(gl);
+      if (fbErr.oom || fbErr.other || fbStatus !== gl.FRAMEBUFFER_COMPLETE) {
+        gl.deleteRenderbuffer(stencilRb);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.deleteFramebuffer(resolveFb); gl.deleteTexture(tex);
+        if (fbErr.oom) store.oom = true;
+        return null;
+      }
+    }
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const bytes = w * h * (msaaFb ? 4 + samples * 5 : 5);
+    const fbo = {tex, resolveFb, msaaFb, colorRb, stencilRb, drawFb: msaaFb || resolveFb, w, h, bytes};
+    store.map.set(key, fbo);
+    store.bytes += bytes;
+    return fbo;
+  }
+  function setCamCommonUniforms(gl, u, uCam, scalePx, w, h) {
+    if (u.u_cam) gl.uniform4f(u.u_cam, uCam[0], uCam[1], uCam[2], uCam[3]);
+    if (u.u_res) gl.uniform2f(u.u_res, w, h);
+    if (u.u_scale) gl.uniform1f(u.u_scale, scalePx);
+    if (u.u_kinds) gl.uniform4f(u.u_kinds, 1, 1, 1, 1);
+  }
+  function rasterizeCamLayer(gl, prog, fbo, entry, uCam, scalePx, w, h) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo.drawFb);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.STENCIL_TEST);
+    gl.colorMask(true, true, true, true);
+    gl.stencilMask(0xff);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clearStencil(0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    for (const run of entry.runs) {
+      gl.blendFunc(run.dark ? gl.ONE : gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      if (run.seg.n) {
+        const p = prog.seg, u = p.u;
+        gl.useProgram(p.p);
+        setCamCommonUniforms(gl, u, uCam, scalePx, w, h);
+        gl.uniform3f(u.u_color, 1, 1, 1); gl.uniform3f(u.u_sel, 1, 1, 1);
+        gl.uniform1f(u.u_alpha, 1); gl.uniform1f(u.u_onlyLit, 0);
+        gl.uniform1f(u.u_minmul, 1); gl.uniform1f(u.u_tintmul, 1); gl.uniform1f(u.u_tintOn, 0);
+        gl.uniform1i(u.u_tints, 1);
+        gl.bindVertexArray(run.seg.vao);
+        drawSlots(gl, run.seg, 0, run.seg.n);
+      }
+      if (run.blob.n) {
+        const p = prog.blob, u = p.u;
+        gl.useProgram(p.p);
+        setCamCommonUniforms(gl, u, uCam, scalePx, w, h);
+        gl.uniform3f(u.u_color, 1, 1, 1); gl.uniform3f(u.u_sel, 1, 1, 1);
+        gl.uniform1f(u.u_alpha, 1); gl.uniform1f(u.u_blind, 0); gl.uniform1f(u.u_viaOn, 0);
+        gl.bindVertexArray(run.blob.vao);
+        drawSlots(gl, run.blob, 0, run.blob.n);
+      }
+      if (run.fans.length) {
+        const p = prog.fan, u = p.u;
+        gl.useProgram(p.p);
+        setCamCommonUniforms(gl, u, uCam, scalePx, w, h);
+        gl.uniform4f(u.u_rgba, 1, 1, 1, 1);
+        for (const f of run.fans) {
+          if (!f.count) continue;
+          gl.bindVertexArray(f.vao);
+          gl.enable(gl.STENCIL_TEST);
+          gl.disable(gl.CULL_FACE);
+          gl.colorMask(false, false, false, false);
+          gl.stencilMask(0xff);
+          gl.stencilFunc(gl.ALWAYS, 0, 0xff);
+          gl.stencilOpSeparate(gl.FRONT, gl.KEEP, gl.KEEP, gl.INCR_WRAP);
+          gl.stencilOpSeparate(gl.BACK, gl.KEEP, gl.KEEP, gl.DECR_WRAP);
+          gl.drawElements(gl.TRIANGLES, f.count, f.indexType, 0);
+          gl.colorMask(true, true, true, true);
+          gl.stencilFunc(gl.NOTEQUAL, 0, 0xff);
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.ZERO);
+          gl.drawArrays(gl.TRIANGLE_STRIP, f.cover, 4);
+          gl.disable(gl.STENCIL_TEST);
+        }
+      }
+    }
+    if (fbo.msaaFb) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo.msaaFb);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo.resolveFb);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindVertexArray(null);
+    return fbo.tex;
+  }
+  function drawCamLayerCopy(gl, prog, emptyVao, tex, color, alpha, w, h) {
+    const c = rgb(color || "#ffffff"), p = prog.copy, u = p.u;
+    gl.useProgram(p.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(u.u_tex, 0);
+    gl.uniform1f(u.u_alpha, Math.max(0, Math.min(1, alpha)));
+    gl.uniform1f(u.u_straight, 1);
+    gl.uniform1f(u.u_wrap, 0);
+    gl.uniform3f(u.u_xf, 1, 0, 0);
+    gl.uniform2f(u.u_size, w, h);
+    gl.uniform2f(u.u_tsize, w, h);
+    gl.uniform4f(u.u_maskInk, c[0], c[1], c[2], 1);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  function drawCamDiffComposite(gl, prog, emptyVao, texA, texB, colorMatch, colorA, colorB, matchAlpha, diffAlpha, w, h) {
+    const cm = rgb(colorMatch || "#b9b9b9"), ca = rgb(colorA || "#f0706a"), cb = rgb(colorB || "#9fe0b0");
+    const p = prog.camDiff, u = p.u;
+    gl.useProgram(p.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texA); gl.uniform1i(u.u_texA, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texB); gl.uniform1i(u.u_texB, 1);
+    gl.uniform2f(u.u_size, w, h);
+    gl.uniform3f(u.u_colorMatch, cm[0], cm[1], cm[2]);
+    gl.uniform3f(u.u_colorA, ca[0], ca[1], ca[2]);
+    gl.uniform3f(u.u_colorB, cb[0], cb[1], cb[2]);
+    gl.uniform1f(u.u_matchAlpha, Math.max(0, Math.min(1, matchAlpha)));
+    gl.uniform1f(u.u_diffAlpha, Math.max(0, Math.min(1, diffAlpha)));
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  function renderCamOverlay(st, overlay, camX, camY, scalePx, xSign, W, H) {
+    const gl = st.gl;
+    if (!overlay?.layers?.length || W <= 0 || H <= 0 || W > st.maxW || H > st.maxH) return;
+    const fbos = st.camFbos ||= {map: new Map(), bytes: 0, blankTex: null, oom: false};
+    const prevBytes = fbos.bytes + (glCamCaches.get(gl)?.bytes || 0);
+    const [ox, oy] = overlay.offset || [0, 0];
+    const [rox, roy] = overlay.refOffset || [ox, oy];
+    const camG = [camX - ox, camY - oy, scalePx, xSign];
+    const camP = [camX - rox, camY - roy, scalePx, xSign];
+    beginCamFrame(gl);
+    try {
+      if (overlay.mode === "mismatch") {
+        const fboA = ensureCamFbo(fbos, gl, "diffFboA", W, H);
+        const fboB = fboA ? ensureCamFbo(fbos, gl, "diffFboB", W, H) : null;
+        if (!fboA || !fboB) {
+          if (fbos.oom) { st.driverOutOfMemory = true; st.checkMemory = true; }
+          return;
+        }
+        for (const layer of overlay.layers) {
+          if (!layer.shapes?.length) continue;
+          const entryG = compileCamEntry(gl, layer.shapes);
+          const texA = rasterizeCamLayer(gl, st.prog, fboA, entryG, camG, scalePx, W, H);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, W, H);
+          if (!layer.refShapes?.length) {
+            drawCamLayerCopy(gl, st.prog, st.empty, texA, overlay.colors?.gerberOnly, overlay.opacity * layer.opacity, W, H);
+            continue;
+          }
+          const entryP = compileCamEntry(gl, layer.refShapes);
+          const texB = rasterizeCamLayer(gl, st.prog, fboB, entryP, camP, scalePx, W, H);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, W, H);
+          drawCamDiffComposite(gl, st.prog, st.empty, texA, texB,
+            overlay.colors?.match, overlay.colors?.gerberOnly, overlay.colors?.pcbOnly,
+            overlay.opacity * layer.opacity * 0.25, Math.min(1, overlay.opacity * 1.15), W, H);
+        }
+      } else {
+        const fbo = ensureCamFbo(fbos, gl, "layerFbo", W, H);
+        if (!fbo) {
+          if (fbos.oom) { st.driverOutOfMemory = true; st.checkMemory = true; }
+          return;
+        }
+        for (const layer of overlay.layers) {
+          if (!layer.shapes?.length) continue;
+          const alpha = overlay.opacity * layer.opacity;
+          if (alpha <= 0) continue;
+          const entry = compileCamEntry(gl, layer.shapes);
+          const tex = rasterizeCamLayer(gl, st.prog, fbo, entry, camG, scalePx, W, H);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, W, H);
+          drawCamLayerCopy(gl, st.prog, st.empty, tex, layer.color, alpha, W, H);
+        }
+      }
+    } finally {
+      endCamFrame(gl);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindVertexArray(null);
+      for (const k of ["seg", "blob", "fan", "copy", "camDiff"]) if (st.prog[k]) st.prog[k].frame = -1;
+      if (fbos.bytes + (glCamCaches.get(gl)?.bytes || 0) !== prevBytes) st.checkMemory = true;
+    }
+  }
+  function setCamOverlay(provider) {
+    camOverlayProvider = typeof provider === "function" ? provider : null;
+  }
+  function hasActiveCamOverlay(doc) {
+    if (!camOverlayProvider || !wanted() || doc?.kind !== "pcb" || doc.panelView != null) return false;
+    const hd = G.AtriumNavHost?.doc?.();
+    if (hd && hd.kind !== "pcb" && doc.id === hd.id + ":view") return false;
+    const activeView = [...views.values()].some(s => s.shown && !s.lost && !s.off && s.scene?.cache?.doc === doc);
+    return activeView && !!camOverlayProvider(doc);
+  }
+
+  function resizeCamBacking(canvas, w, h) {
+    if (G.AtriumCanvas?.resizeBacking) G.AtriumCanvas.resizeBacking(canvas, w, h);
+    else if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  }
+  function hideCamSurface(surf) {
+    if (!surf.shown) return;
+    if (surf.glCanvas) surf.glCanvas.style.display = "none";
+    if (surf.position != null && surf.canvas) surf.canvas.style.position = surf.position;
+    surf.shown = false;
+  }
+  function destroyCamSurfaceGl(surf) {
+    hideCamSurface(surf);
+    surf.restoring = false;
+    surf.lost = false;
+    if (surf.gl) {
+      const gl = surf.gl;
+      freeCamFbos(gl, surf.fbos);
+      freeCamCache(gl);
+      for (const p of Object.values(surf.prog || {})) gl.deleteProgram(p.p);
+      if (surf.empty) gl.deleteVertexArray(surf.empty);
+      try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
+    }
+    surf.prog = null; surf.empty = null; surf.fbos = null;
+    if (surf.glCanvas) {
+      surf.glCanvas.remove();
+      resizeCamBacking(surf.glCanvas, 1, 1);
+    }
+    surf.gl = null; surf.glCanvas = null;
+  }
+  function createCamSurface(canvas, opts = {}) {
+    const surf = {
+      canvas,
+      alpha: !!opts.alpha,
+      onChange: typeof opts.onChange === "function" ? opts.onChange : null,
+      glCanvas: null, gl: null, prog: null, empty: null, fbos: null,
+      maxW: 4096, maxH: 4096,
+      shown: false, lost: false, losses: 0, restoring: false, off: "",
+      powerPreference: "low-power", strict: true,
+      position: canvas?.style?.position || "",
+      lastDraw: null, disposed: false
+    };
+    camSurfaces.add(surf);
+
+    const initSurfGl = () => {
+      const gl = surf.gl;
+      const [maxW, maxH] = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+      const maxSurface = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+      surf.maxW = Math.min(maxW, maxSurface); surf.maxH = Math.min(maxH, maxSurface);
+      surf.prog = {
+        seg: program(gl, SRC.seg),
+        blob: program(gl, SRC.blob),
+        fan: program(gl, SRC.fan),
+        copy: program(gl, SRC.copy),
+        camDiff: program(gl, SRC.camDiff)
+      };
+      surf.empty = gl.createVertexArray();
+      surf.fbos = {map: new Map(), bytes: 0, blankTex: null, oom: false};
+    };
+    const attachListeners = glEl => {
+      glEl.addEventListener("webglcontextlost", e => {
+        if (surf.disposed || surf.glCanvas !== glEl) return;
+        e.preventDefault();
+        surf.lost = true; surf.losses++;
+        hideCamSurface(surf);
+        if (surf.losses > MAX_LOSSES) surf.off = "the WebGL context was lost " + surf.losses + " times";
+        surf.onChange?.();
+      });
+      glEl.addEventListener("webglcontextrestored", () => {
+        if (surf.disposed || surf.glCanvas !== glEl || surf.off) return;
+        surf.lost = false;
+        surf.restoring = true;
+        surf.onChange?.();
+      });
+    };
+    const ensureContext = () => {
+      if (surf.disposed || !visible() || surf.lost || surf.off) { hideCamSurface(surf); return null; }
+      const choice = decision(!failed && force == null);
+      if (!wanted(choice)) { hideCamSurface(surf); return null; }
+      const strict = force !== true && choice?.mode !== "gpu";
+      const powerPreference = choice?.powerPreference || "low-power";
+      if (surf.gl && (surf.powerPreference !== powerPreference || surf.strict !== strict)) destroyCamSurfaceGl(surf);
+      if (surf.restoring) {
+        const old = surf.glCanvas, doc = old?.ownerDocument || surf.canvas?.ownerDocument || G.document;
+        if (!old || !surf.gl || !doc) {
+          destroyCamSurfaceGl(surf);
+        } else {
+          try {
+            const made = glCanvas(doc, powerPreference, strict, surf.alpha);
+            if (!made) throw Error("no WebGL2 context");
+            freeCamFbos(surf.gl, surf.fbos); freeCamCache(surf.gl);
+            try { surf.gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
+            made.canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none";
+            old.replaceWith(made.canvas);
+            resizeCamBacking(old, 1, 1);
+            surf.glCanvas = made.canvas; surf.gl = made.gl; surf.shown = false;
+            surf.powerPreference = powerPreference; surf.strict = strict;
+            initSurfGl(); attachListeners(made.canvas);
+            surf.restoring = false;
+          } catch (e) {
+            destroyCamSurfaceGl(surf);
+            surf.off = "restoring the WebGL context failed: " + (e?.message || e);
+            return null;
+          }
+        }
+      }
+      if (surf.gl) return surf.gl;
+      const doc = G.document, host = canvas?.parentNode;
+      if (!doc || !host || typeof G.WebGL2RenderingContext !== "function") return null;
+      for (const V of [...views.keys()]) if (!V.canvas?.isConnected) destroy(V);
+      for (const S of [...camSurfaces]) if (S !== surf && !S.canvas?.isConnected) S.dispose();
+      try {
+        const made = glCanvas(doc, powerPreference, strict, surf.alpha);
+        if (!made) { failed = true; failReason = "no hardware-accelerated WebGL2 context"; return null; }
+        made.canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none";
+        host.insertBefore(made.canvas, canvas);
+        surf.glCanvas = made.canvas; surf.gl = made.gl;
+        surf.powerPreference = powerPreference; surf.strict = strict;
+        surf.position = canvas.style.position;
+        initSurfGl(); attachListeners(made.canvas);
+        return surf.gl;
+      } catch (e) {
+        failed = true; failReason = "the GPU renderer could not start: " + (e?.message || e);
+        destroyCamSurfaceGl(surf);
+        return null;
+      }
+    };
+    const syncBacking = (w, h) => {
+      const g = surf.glCanvas, gl = surf.gl;
+      resizeCamBacking(g, w, h);
+      if (gl.drawingBufferWidth !== w || gl.drawingBufferHeight !== h) return false;
+      if (!surf.shown) {
+        g.style.display = "block";
+        if (!surf.position && G.getComputedStyle?.(canvas)?.position === "static") canvas.style.position = "relative";
+        surf.shown = true;
+      }
+      return true;
+    };
+    const render = (layers, cam, options = {}) => {
+      if (!canvas || !(canvas.width > 0) || !(canvas.height > 0) || !cam) return false;
+      let gl = null, framed = false;
+      try {
+        gl = ensureContext();
+        if (!gl) return false;
+        const w = canvas.width, h = canvas.height;
+        if (w > surf.maxW || h > surf.maxH || !syncBacking(w, h)) { hideCamSurface(surf); return false; }
+        surf.lastDraw = {kind: "render", layers, cam, options};
+        const dpr = cam.dpr || 1, k = cam.scale * dpr, uCam = [cam.cx, -cam.cy, k, 1];
+        const fbo = ensureCamFbo(surf.fbos, gl, "layerFbo", w, h);
+        if (!fbo) { hideCamSurface(surf); return false; }
+        beginCamFrame(gl); framed = true;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, w, h);
+        gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.STENCIL_TEST);
+        gl.colorMask(true, true, true, true);
+        if (options.transparent) gl.clearColor(0, 0, 0, 0);
+        else { const bg = rgb(options.bg || "#000000"); gl.clearColor(bg[0], bg[1], bg[2], 1); }
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        const globalAlpha = options.alpha ?? 1;
+        for (const layer of layers || []) {
+          if (layer?.visible === false) continue;
+          const shapes = layer?.shapes || layer?.entry?.shapes;
+          if (!shapes?.length) continue;
+          const alpha = (layer.opacity ?? 1) * globalAlpha;
+          if (alpha <= 0) continue;
+          const entry = compileCamEntry(gl, shapes);
+          const tex = rasterizeCamLayer(gl, surf.prog, fbo, entry, uCam, k, w, h);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, w, h);
+          drawCamLayerCopy(gl, surf.prog, surf.empty, tex, layer.color || "#ffffff", alpha, w, h);
+        }
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.bindVertexArray(null);
+        return !gl.isContextLost();
+      } catch (e) {
+        if (!gl?.isContextLost?.()) G.console?.warn?.("GPU CAM renderer fallback:", e);
+        hideCamSurface(surf);
+        return false;
+      } finally {
+        if (framed) endCamFrame(gl);
+      }
+    };
+    const renderDiff = (pair, cam, options = {}) => {
+      if (!canvas || !(canvas.width > 0) || !(canvas.height > 0) || !cam) return false;
+      let gl = null, framed = false;
+      try {
+        gl = ensureContext();
+        if (!gl) return false;
+        const w = canvas.width, h = canvas.height;
+        if (w > surf.maxW || h > surf.maxH || !syncBacking(w, h)) { hideCamSurface(surf); return false; }
+        surf.lastDraw = {kind: "diff", pair, cam, options};
+        const dpr = cam.dpr || 1, k = cam.scale * dpr, uCam = [cam.cx, -cam.cy, k, 1];
+        const bg = rgb(options.bg || "#000000");
+        const shapesA = pair?.a?.shapes, shapesB = pair?.b?.shapes;
+        const fboA = shapesA?.length ? ensureCamFbo(surf.fbos, gl, "diffFboA", w, h) : null;
+        if (shapesA?.length && !fboA) { hideCamSurface(surf); return false; }
+        const fboB = shapesB?.length ? ensureCamFbo(surf.fbos, gl, "diffFboB", w, h) : null;
+        if (shapesB?.length && !fboB) { hideCamSurface(surf); return false; }
+        beginCamFrame(gl); framed = true;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, w, h);
+        gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.STENCIL_TEST);
+        gl.colorMask(true, true, true, true);
+        gl.clearColor(bg[0], bg[1], bg[2], 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (shapesA?.length || shapesB?.length) {
+          const texA = fboA
+            ? rasterizeCamLayer(gl, surf.prog, fboA, compileCamEntry(gl, shapesA), uCam, k, w, h)
+            : camBlankTex(gl, surf.fbos);
+          const texB = fboB
+            ? rasterizeCamLayer(gl, surf.prog, fboB, compileCamEntry(gl, shapesB), uCam, k, w, h)
+            : camBlankTex(gl, surf.fbos);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, w, h);
+          drawCamDiffComposite(gl, surf.prog, surf.empty, texA, texB,
+            options.colorMatch, options.colorA, options.colorB,
+            options.matchAlpha ?? 0.28, options.diffAlpha ?? 0.95, w, h);
+        }
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.bindVertexArray(null);
+        return !gl.isContextLost();
+      } catch (e) {
+        if (!gl?.isContextLost?.()) G.console?.warn?.("GPU CAM diff fallback:", e);
+        hideCamSurface(surf);
+        return false;
+      } finally {
+        if (framed) endCamFrame(gl);
+      }
+    };
+    const composite = () => {
+      if (surf.disposed || !surf.shown || !surf.gl || surf.lost || !surf.glCanvas?.width || !surf.glCanvas?.height) return null;
+      if (surf.lastDraw) {
+        if (surf.lastDraw.kind === "render") render(surf.lastDraw.layers, surf.lastDraw.cam, surf.lastDraw.options);
+        else renderDiff(surf.lastDraw.pair, surf.lastDraw.cam, surf.lastDraw.options);
+      }
+      if (!surf.shown) return null;
+      const c = G.document.createElement("canvas");
+      c.width = canvas.width; c.height = canvas.height;
+      const g = c.getContext("2d");
+      g.drawImage(surf.glCanvas, 0, 0);
+      g.drawImage(canvas, 0, 0);
+      return c;
+    };
+    const status = () => {
+      const d = decision() || {mode: "auto", use: false, reason: "", device: ""};
+      const onScreen = visible();
+      let reason = d.reason;
+      if (!onScreen) reason = "the editor window is hidden";
+      else if (failed) reason = failReason;
+      else if (force === false) reason = "turned off for this session";
+      else if (surf.off) reason = surf.off;
+      else if (surf.lost || surf.restoring) reason = "the WebGL context was lost; it is being restored";
+      const gpu = onScreen && wanted() && !surf.disposed && !surf.off && !surf.lost && !surf.restoring && (!!surf.shown || !surf.gl);
+      return {renderer: gpu ? "gpu" : "2d", reason: gpu ? "" : reason, device: d.device || "", mode: d.mode};
+    };
+    const dispose = () => {
+      if (surf.disposed) return;
+      surf.disposed = true;
+      camSurfaces.delete(surf);
+      destroyCamSurfaceGl(surf);
+      surf.lastDraw = null;
+    };
+    return Object.freeze({render, renderDiff, composite, status, dispose});
+  }
+
   // Drops every view's GPU state (benchmarks: the next frame is a first draw).
   function reset() {
     for (const I of preparing.keys()) cancelPreparation(I);
     for (const I of views.keys()) destroy(I);
+    for (const s of camSurfaces) { destroyCamSurfaceGl(s); s.onChange?.(); }
   }
   // Tests: lose (and restore) a view's context as a driver reset would.
   function loseContext(I, restoreAfterMs) {
@@ -3852,6 +4603,7 @@ void main(){o=vec4(v_pass==0?u_fineOdd:v_pass==1?u_coarseOdd:v_pass==2?u_fine:u_
     return true;
   }
   return Object.freeze({render, damage, stats, resourceCounters, canDeferPourLODRedraw, diagnosticState, status, finish, finishMove, composite, reset, release: destroy, refresh, pause, loseContext, overlays: () => overlays,
+    createCamSurface, setCamOverlay, hasActiveCamOverlay,
     hasView: I => views.has(I), enabled: () => wanted(), failed: () => failed,
     // enable(true / false) overrides the preference for this session (tests and benchmarks); enable(null) follows it again.
     enable(v) { failed = false; failReason = ""; force = v == null ? null : !!v; refresh(); },

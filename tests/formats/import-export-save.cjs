@@ -2,7 +2,7 @@
 // Run the registered foreign writers and re-import their actual output. Simulated host
 // methods expose just the receipt contract exercised independently by the native host tests.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path');
-for (const m of ['model','i18n','i18n-core','obsolete-project','translator-table','translator-registry','import-export','import-link']) require(require("../support/app-source-paths.cjs").appFile(m+'.js'));
+for (const m of ['model','i18n','i18n-core','translator-table','translator-registry','import-export','import-link']) require(require("../support/app-source-paths.cjs").appFile(m+'.js'));
 const cleanup = require('../support/import-worker.cjs')({client:true});
 const E = AtriumImportExport, C = AtriumTranslatorClient;
 const root = path.join(__dirname,'../fixtures/import'), bytes = name => new Uint8Array(fs.readFileSync(path.join(root,name)));
@@ -37,8 +37,8 @@ async function test() {
   assert.ok(!before.lost.some(row=>row.label==='Output job'));
   assert.ok(!before.kept.some(row=>row.label==='Schematic document'));
   assert.ok(!before.kept.some(row=>row.label.startsWith('KiCad ')));
-  assert.ok(writes[0].files.some(f=>f.name.endsWith('.kicad_pro')));
-  const primary = write => write.files.find(f=>f.name.endsWith('.kicad_pcb'));
+  assert.ok(!writes[0].files && writes[0].name.endsWith('.kicad_pcb') && writes[0].bytes instanceof Uint8Array);
+  const primary = write => write.files ? write.files.find(f=>f.name.endsWith('.kicad_pcb')) : {name:write.name,bytes:write.bytes};
   const savedTrack = async row => (await C.import([{name:row.name,bytes:row.bytes}])).model.documents[0].items.find(i=>i.kind==='track');
   const firstTrack=await savedTrack(primary(writes[0])); assert.equal(firstTrack.width,wire.width);
   wire.width = .729; revision++;
@@ -46,6 +46,12 @@ async function test() {
   assert.equal(second.status,'exported');assert.equal(writes.length,2);assert.equal(reviewed.length,previouslyReviewed);
   assert.equal(writes[1].destination,'separate-grant');assert.equal((await savedTrack(primary(writes[1]))).width,.729);
   assert.equal(remembers.length,1); assert.equal(new TextDecoder().decode(file.bytes),fs.readFileSync(path.join(root,file.name),'utf8'));
+  // Multi-file KiCad projects keep ZIP output with .kicad_pro.
+  const multiSession={...session,sourceKey:'verified-multi',sourceFiles:[file,{name:'demo.kicad_pro',bytes:new TextEncoder().encode('{}')}]};
+  const multiWrite=await E.exportImported({session:multiSession,project:p,choice:'export'});
+  assert.equal(multiWrite.status,'exported');
+  assert.ok(writes.at(-1).files.some(f=>f.name.endsWith('.kicad_pro')));
+  writes.pop(); target={destination:'separate-grant',name:'Demo export'};
   duringWrite=()=>revision++;
   const third=await E.exportImported({session,project:p});assert.equal(third.revision,revision-1);duringWrite=null;
   const duplicate=await Promise.all([E.exportImported({session,project:p}),E.exportImported({session,project:p})]);
@@ -149,6 +155,13 @@ async function test() {
   const graphics=fab.summary.lost.filter(row=>row.label==='Graphic');
   assert.deepEqual(graphics,[{label:'Graphic',count:18,
     detail:'×17 Graphic on unsupported layer Mechanical 13 omitted. · ×1 Graphic on unsupported layer Mechanical 14 omitted.'}]);
+  // A board read from KiCad: its Mechanical 13 and 14 are the importer's F.Fab and B.Fab, and go back there.
+  const kicadArtwork=Atrium.clone(artwork);kicadArtwork.documents[0].sourceName='fab.kicad_pcb';
+  const kicadFab=await E.prepare({format:'kicad',project:kicadArtwork});
+  assert.deepEqual(kicadFab.summary.lost.filter(row=>row.label==='Graphic'),[]);
+  const fabText=kicadFab.files.find(f=>f.name.endsWith('.kicad_pcb')).text;
+  assert.equal(fabText.match(/\(gr_line [^\n]*\(layer "F\.Fab"\)/g).length,17);
+  assert.equal(fabText.match(/\(gr_line [^\n]*\(layer "B\.Fab"\)/g).length,1);
   // The full report can pack many identities into one reference. The review counts
   // represented objects, including any which have no detailed reason of their own.
   const packedReasons=E.summary({kinds:[{kind:'graphic',dropped:5021,references:[

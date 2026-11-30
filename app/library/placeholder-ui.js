@@ -165,7 +165,7 @@ globalThis.AtriumPlaceholderUI = (() => {
       view.append(el("h3", chosen.name), draw);
       if (m.inferred.length) view.append(el("p", "Functions of " + m.inferred.length + " pin(s) were inferred from the library part's pin names (dashed lines).", "gp-note"));
       // Map by hand: one row per function pin.
-      const t = el("table", null, "se-table ui-sheet-fields ph-table");
+      const t = el("table", null, "ui-table se-table ui-sheet-fields ph-table");
       const options = [["", "—"], ...chosen.def.symbol.pins.map(q => [String(q.number), q.number + " " + (q.name || "")])];
       for (const p of ph.symbol.pins.filter(q => q.fn)) {
         const tr = el("tr", null, m.connected.includes(String(p.number)) && !m.map[String(p.number)] ? "ph-bad" : "");

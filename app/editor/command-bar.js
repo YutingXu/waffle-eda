@@ -36,7 +36,7 @@ globalThis.AtriumCommandBar = (() => {
     if (op === "iy" && v.length === 1) return {op: "i", v: [0, v[0]]};
     if (op === "ixy" && v.length === 2) return {op: "i", v};
     if (["x", "ix", "iy", "ixy"].includes(op)) return {error: op === "x" || op === "ixy" ? op + " takes two values: " + op + " X Y." : op + " takes one value: " + op + " D."};
-    return {error: "Unknown command “" + src + "”. Try x X Y, ix DX, iy DY, done, oops or cancel; the command palette has everything else."};
+    return {error: "Unknown command “" + src + "”. Try x X Y, ix DX, iy DY, done, oops or cancel; Quick Search has everything else."};
   }
   // Split two coordinate expressions only at their top-level separator. Function
   // arguments and quoted design names go untouched to the notebook evaluator.

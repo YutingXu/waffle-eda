@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 for (const name of ["uuid-v7","model","parts","spatial","connectivity","pcb-pours","pcb-appearance","zip",
-  "stackup","rigid-flex","rules","viastack","board-shape","polygon-pour","bom","variants",
+  "stackup","rigid-flex","rules","viastack","board-shape","polygon-pour","bom","netlist","variants",
   "fab-outputs","vendor/zipjs-deflate","odb-eda","odb"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
 const G = globalThis, A = G.Atrium, V = G.AtriumVariants;
@@ -133,4 +133,74 @@ assert.ok(records("layers/comp_+_top/components").some(row => /^CMP .* R1 RC0603
 assert.ok(records("layers/comp_+_top/components").some(row => /^CMP .* R3 /.test(row)),"Excluded parts retain CAD placement");
 assert.ok(records("layers/comp_+_bot/components").some(row => /^CMP .* R2 .* ;0(?:,|$)/.test(row)),"The active variant marks an unfitted component");
 assert.ok(records("attrlist").includes(".current_variant=v2_diagnostic"));
+
+// A part using a mirrored library copy (mirrorOf) and also placed with mirror:true cancels both reflections (orientation N).
+{
+  const mp = A.project("DoubleMirrorODB", []);
+  const mb = mp.documents.find(d => d.kind === "pcb");
+  mb.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const orig = {id: "orig", name: "Orig", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "ASYM", pads: [
+    {number: "1", x: 3, y: 1, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
+  const copy = {id: "copy", name: "Copy", mirrorOf: "orig", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "ASYM", pads: [
+    {number: "1", x: -3, y: 1, w: 1, h: 1, shape: "rect", layer: "Bottom"}], shapes: []}};
+  mp.library.push(orig, copy);
+  mb.items.push({id: "u1", kind: "part", def: "copy", ref: "U1", value: "V", x: 15, y: 10, angle: 30, layer: "Bottom", mirror: true, showRef: false});
+  G.AtriumODB.build(mp, mb.id, {origin: "absolute"});
+  const botRows = files.get(step + "layers/comp_+_bot/components").trimEnd().split("\n");
+  const cmp = botRows.find(r => r.startsWith("CMP "));
+  assert.match(cmp, /^CMP 0 15 -10 30 N U1 /);
+}
+
+// Unnumbered exposed thermal pad (pad.number = ""), literal "$NONE$" pin, and thermalVia:true / kind:"via" footprint vias.
+{
+  const tp = A.project("UnnumberedThermalODB", []);
+  const tb = tp.documents.find(d => d.kind === "pcb");
+  tb.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  tp.library.push({
+    id: "qfn-ep", name: "QFN-EP", prefix: "U",
+    symbol: {pins: [{number: "1", name: "IN", x: -2.54, y: 0}, {number: "$NONE$", name: "AUX", x: 2.54, y: 0}], shapes: []},
+    footprint: {
+      name: "QFN_EP",
+      pads: [
+        {number: "1", x: -2, y: 0, w: .6, h: 1, shape: "rect", layer: "Top"},
+        {number: "$NONE$", x: 2, y: 0, w: .6, h: 1, shape: "rect", layer: "Top"},
+        {number: "", x: 0, y: 0, w: 2.4, h: 2.4, shape: "rect", layer: "Top"},
+        {number: "", x: -.6, y: 0, w: .5, h: .5, diameter: .5, drill: .25, shape: "circle", layer: "Multi", plated: true, thermalVia: true, net: "GND"},
+        {kind: "via", x: .6, y: 0, w: .5, h: .5, diameter: .5, drill: .25, shape: "round", layer: "Multi", net: "GND"}
+      ],
+      shapes: []
+    }
+  });
+  tb.items.push({id: "u1", kind: "part", def: "qfn-ep", ref: "U1", value: "QFN", x: 15, y: 10, angle: 0, layer: "Top", showRef: false,
+    pinNets: {"1": "SIG", "$NONE$": "AUX", "": "GND"}});
+  G.AtriumODB.build(tp, tb.id, {origin: "absolute"});
+  const edaRows = records("eda/data"), topRows = records("layers/comp_+_top/components"), cadRows = records("netlists/cadnet/netlist");
+  assert.deepEqual(edaRows.filter(r => r.startsWith("PIN ")).map(r => r.split(" ")[1]), ["1", "%24NONE%24", "$NONE$"]);
+  const topPins = topRows.filter(r => r.startsWith("TOP ")).map(r => r.split(" "));
+  assert.deepEqual(topPins.map(args => args[8]), ["1", "%24NONE%24", "$NONE$"]);
+  const sntTop = edaRows.join("\n").match(/^SNT TOP .*\n(?:FID C .*\n)+/gm) || [];
+  assert.equal(sntTop.length, 3, "Each of the 3 component pins has a SNT TOP with copper FID refs");
+  const sntVia = edaRows.join("\n").match(/^SNT VIA\n(?:FID C .*\n)+FID H /gm) || [];
+  assert.equal(sntVia.length, 2, "Both thermalVia:true and kind:'via' footprint pads become SNT VIA subnets");
+  assert.ok(!edaRows.some(r => r === "SNT TRC"), "No copper flash leaks to SNT TRC");
+
+  const refNet = G.AtriumNetlist.extract(tp, {source: "pcb", board: tb.id});
+  const expected = refNet.nets.filter(n => n.nodes.length).map(n => n.nodes.map(x => [x.ref, x.pin]).sort()).sort();
+  const netNames = new Map(cadRows.filter(r => r.startsWith("$")).map(r => r.slice(1).split(" ")));
+  const cadPts = cadRows.slice(cadRows.indexOf("# Netlist points") + 1).map(r => {
+    const [netIdx, , x, y, , end, , ...flags] = r.split(" ");
+    return {net: netNames.get(netIdx), x: Number(x), y: Number(y), end, via: flags.includes("v")};
+  });
+  const actualByNet = new Map();
+  for (const args of topPins) {
+    const [, , x, y, , , netIdx, , rawPin] = args, net = netNames.get(netIdx);
+    const pin = rawPin === "$NONE$" ? "" : decodeURIComponent(rawPin);
+    assert.ok(cadPts.some(p => p.net === net && Math.abs(p.x - Number(x)) < 1e-5 && Math.abs(p.y - Number(y)) < 1e-5),
+      "CADNET point missing for " + pin);
+    if (!actualByNet.has(net)) actualByNet.set(net, []);
+    actualByNet.get(net).push(["U1", pin]);
+  }
+  assert.deepEqual([...actualByNet.values()].map(list => list.sort()).sort(), expected);
+  assert.equal(cadPts.filter(p => p.net === "GND" && p.end === "m" && p.via).length, 2, "Both footprint vias appear as CADNET via points");
+}
 console.log("ODB++ CAD netlist and variant BOM conformance checks passed.");

@@ -179,7 +179,7 @@ globalThis.AtriumLogo = (() => {
     const body = el("div", null, "logo-body");
     const stage = el("div", null, "logo-stage"), canvas = el("canvas", null, "logo-preview");
     canvas.setAttribute("aria-label", "Traced preview"); canvas.setAttribute("role", "img");
-    const empty = el("div", null, "logo-empty");
+    const empty = el("div", null, "ui-empty logo-empty");
     empty.append(el("strong", "No image loaded"), el("span", "PNG, JPEG or SVG"));
     stage.append(canvas, empty);
     const controls = el("div", null, "logo-controls");
@@ -200,7 +200,7 @@ globalThis.AtriumLogo = (() => {
     function section(title) { controls.append(el("h3", title)); }
     function slider(label, min, max, step, key, fmt) {
       const wrap = el("span", null, "logo-slider"), r = el("input"), out = el("output");
-      r.type = "range"; r.min = min; r.max = max; r.step = step; r.value = state[key]; r.setAttribute("aria-label", label);
+      r.className = "ui-slider"; r.type = "range"; r.min = min; r.max = max; r.step = step; r.value = state[key]; r.setAttribute("aria-label", label);
       out.textContent = fmt(state[key]);
       r.oninput = () => { state[key] = +r.value; out.textContent = fmt(state[key]); schedule(); };
       wrap.append(r, out); return row(label, wrap);

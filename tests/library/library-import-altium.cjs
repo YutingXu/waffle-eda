@@ -64,14 +64,17 @@ const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileS
 }
 {
   // A two-part SchLib symbol (dual op-amp): both parts are gates, shared power pins (part 0) on each,
-  // the De Morgan display mode left out; it pairs with its SOIC-8 and places as U1A and U1B.
+  // De Morgan alternate view retained under shape.alt + symbol.alternate; it pairs with SOIC-8.
   const files = read(["Dual.SchLib", "Dual.PcbLib"]);
   const sym = files[0].library[0];
   assert.equal(sym.symbol.parts, 2, "two gates");
+  assert.equal(sym.symbol.alternate, true, "De Morgan flag set");
   const gate = n => sym.symbol.pins.filter(q => (q.part || 0) === n).map(q => q.number).sort();
   assert.deepEqual([gate(1), gate(2), gate(0)], [["1", "2", "3"], ["5", "6", "7"], ["4", "8"]]);
   assert.ok(sym.symbol.shapes.some(s => s.part === 1) && sym.symbol.shapes.some(s => s.part === 2), "body graphics per gate");
-  assert.equal(sym.symbol.shapes.filter(s => s.kind === "path" && s.closed && s.part === 1).length, 1, "the De Morgan view is not mixed in");
+  assert.equal(A.gate(sym.symbol, {unit: 1, alt: false}).shapes.filter(s => s.kind === "path" && s.closed && s.part === 1).length, 1, "normal view keeps gate 1 shape");
+  assert.equal(A.gate(sym.symbol, {unit: 1, alt: true}).shapes.filter(s => s.kind === "path" && s.closed && s.alt).length, 1, "De Morgan view shows alternate shape");
+  assert.equal(A.gate(sym.symbol, {unit: 1, alt: true}).pins.filter(q => (q.part || 0) === 1 || !q.part).length, 5, "shared pins remain active in De Morgan view");
   assert.ok((sym.schDrawing?.pins || []).every(t => t.part === undefined || t.part === 1 || t.part === 2));
   assert.ok(AtriumLibrary.validateDef(sym).ok, AtriumLibrary.validateDef(sym).errors.join("; "));
   assert.equal(A.gate(sym.symbol, {unit: 2}).pins.filter(q => q.part === 2).length, 3);
@@ -79,7 +82,7 @@ const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileS
   const {library, report} = P.pair(files);
   assert.equal(report.paired, 1); assert.deepEqual(report.mismatches, []);
   assert.equal(library[0].footprint.pads.length, 8);
-  console.log("PASS multi-part SchLib symbols import every part as a gate, shared pins on each, pairing with the footprint");
+  console.log("PASS multi-part SchLib symbols import every part as a gate + De Morgan alternate view, shared pins on each, pairing with footprint");
 }
 
 // Equal pad geometry cannot resolve a choice between different source bodies.

@@ -2,7 +2,7 @@
    Design tokens only (docs/design-system.md). */
 .ext-dev-badge {align-self:flex-start;margin-top:var(--s-2)}
 h2 .ext-dev-badge {margin:0 0 0 var(--s-8);vertical-align:middle}
-.ext-dev-note {margin:var(--s-4) 0;padding:var(--s-4) var(--s-8);border-radius:var(--r-sm);background:var(--tint-warning);color:var(--ink);font-size:var(--fs-12)}
+.ext-dev-note {margin:var(--s-4) 0}
 .ext-dev-mono {font-family:var(--mono);font-size:var(--fs-11);color:var(--muted);overflow-wrap:anywhere}
 .ext-dev-dialog {width:min(440px,calc(100vw - 32px))}
 .ext-dev-dialog h2 {margin:0 0 var(--s-8);font-size:var(--fs-14)}

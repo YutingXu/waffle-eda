@@ -25,7 +25,14 @@ globalThis.AtriumDRCWorker = (() => {
       const result = engine.update(doc,defs,rules,hint);
       const list = Object.keys(AtriumDRCFixes.EXTRA).some(online) ?
         AtriumDRCFixes.online(doc,defs,result.violations,extras,hint).filter(v => online(v.type)) : result.violations;
-      const copper = online("clearance") && request.checkPours ? AtriumDRCPours.verify(doc,defs,rules,{project}) : null;
+      let copper;
+      if (request.checkPours && online("clearance")) {
+        const session = state.copper ??= AtriumDRCPours.session();
+        const steps = AtriumDRCOnline.pourSteps(session,doc,defs,rules,project,version,request.from,changes);
+        let step = steps.next();
+        while (!step.done) step = steps.next();
+        copper = step.value;
+      }
       return {...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
         seeded:engine.seeded(),wantsStore:engine.wantsStore()};
     }

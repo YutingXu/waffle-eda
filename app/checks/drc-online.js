@@ -114,7 +114,7 @@ globalThis.AtriumDRCOnline = (() => {
       }
       const bounds = dirty.size && boxes ? physical() : null;
       if (dirty.size && !bounds) return null;
-      const extents = delta && new Map(delta.bounds.map(box => [box.join(","),box]));
+      const extents = delta && new Map((delta.items ?? delta).bounds.map(box => [box.join(","),box]));
       for (const id of dirty) {
         const old = boxes.get(id), item = items.get(id);
         const current = item && bounds(item);
@@ -250,7 +250,10 @@ globalThis.AtriumDRCOnline = (() => {
       const copperChanged = state.copper !== deps.copper;
       const refreshCopper = violations => {
         const T = types().filter(t => COPPER_TYPES.has(t));
-        const r = T.length ? R().drc(doc, defs, rules, {compiled:state.compiled,project:hint?.project,types:T, limit:5000}) : {violations:[]};
+        // Polygon Connect and Return Path read the copper and the items themselves, not the extracted
+        // board features (only Creepage Distance does): an empty extraction spares a pass over the board.
+        const geo = T.includes("creepage") && state.compiled.byType.creepage?.length || !R().kit?.extract ? null : {geo:R().kit.extract({...doc, items:[]}, defs)};
+        const r = T.length ? R().drc(doc, defs, rules, {compiled:state.compiled,project:hint?.project,types:T, limit:5000, ...geo}) : {violations:[]};
         return violations.filter(v => !COPPER_TYPES.has(v.type)).concat(r.violations);
       };
       const changes = indexedChanges(doc,hint,delta,known,physical);
@@ -332,7 +335,7 @@ globalThis.AtriumDRCOnline = (() => {
         copper:left ? state.copper : deps.copper, pending:left, certs:store, revision:geometry?.revision, floor:hint?.floor};
       const ms = now() - t0;
       return {violations, mode:left ? "partial" : "incremental", ms, dirty:parts.reduce((n, p) => n + p.length, 0),
-        checked, layers:delta?.layers, overBudget:ms > budget, tracked:known, ...(left ? {pending:parts.length-k} : null)};
+        checked, layers:(delta?.items ?? delta)?.layers, overBudget:ms > budget, tracked:known, ...(left ? {pending:parts.length-k} : null)};
     }
     // Seed from a batch run so online results match it until the next edit.
     function seed(doc, defs, rules, violations, at, outer, library, pours, project, batchOptions, geometry, floor) {
@@ -374,5 +377,13 @@ globalThis.AtriumDRCOnline = (() => {
       wantsStore, buildStore, store:() => state?.certs || null};
   }
 
-  return {create:online,signature,reachOf,pick,NET_WIDE};
+  // Use the pour checker's own journal position. Other worker requests can advance
+  // the board mirror in between two clearance checks.
+  function pourSteps(session, doc, defs, rules, project, version, from, changes) {
+    if (!session) return AtriumDRCPours.steps(doc,defs,rules,{project});
+    return session.steps(doc,defs,rules,{project,seq:version?.seq,
+      changes:session.since() === from ? changes : null,
+      key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
+  }
+  return {create:online,signature,reachOf,pick,pourSteps,NET_WIDE};
 })();

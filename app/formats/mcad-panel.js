@@ -249,11 +249,18 @@ globalThis.AtriumMCADPanel = (() => {
         } else if (x.kind === "outline" && a) {
           ctx.strokeStyle = acc; poly(a.outline); ctx.stroke(); for (const c of a.cutouts || []) { poly(c); ctx.stroke(); }
         } else if ((x.kind === "hole-add" || x.kind === "hole-change") && a) {
-          ctx.strokeStyle = x.kind === "hole-add" ? ok : acc; ctx.beginPath(); ctx.arc(a.x, a.y, a.d / 2, 0, 2 * Math.PI); ctx.stroke();
+          ctx.strokeStyle = x.kind === "hole-add" ? ok : acc;
+          if (a.slot) poly(G.AtriumBoardShape.flattenContour(M().slotContour(a.slot[0], a.slot[1], a.d), .01));
+          else { ctx.beginPath(); ctx.arc(a.x, a.y, a.d / 2, 0, 2 * Math.PI); }
+          ctx.stroke();
         } else if ((x.kind === "keepout-add" || x.kind === "keepout-change") && a) {
           ctx.strokeStyle = x.kind === "keepout-add" ? ok : acc; ctx.fillStyle = ctx.strokeStyle; poly(a.points); ctx.globalAlpha = .12; ctx.fill(); ctx.globalAlpha = 1; ctx.stroke();
         } else if (b && (x.kind === "hole-remove" || x.kind === "keepout-remove")) {
-          ctx.strokeStyle = bad; if (b.points) poly(b.points); else { ctx.beginPath(); ctx.arc(b.x, b.y, b.d / 2, 0, 2 * Math.PI); } ctx.stroke();
+          ctx.strokeStyle = bad;
+          if (b.points) poly(b.points);
+          else if (b.slot) poly(G.AtriumBoardShape.flattenContour(M().slotContour(b.slot[0], b.slot[1], b.d), .01));
+          else { ctx.beginPath(); ctx.arc(b.x, b.y, b.d / 2, 0, 2 * Math.PI); }
+          ctx.stroke();
         }
       }
       ctx.setLineDash([]); ctx.strokeStyle = bad;
@@ -264,8 +271,8 @@ globalThis.AtriumMCADPanel = (() => {
   function locate(x) {
     const a = x.after || x.before;
     if (!a) return;
-    const pts = a.outline || a.points || [[a.x - (a.d || 2), a.y - (a.d || 2)], [a.x + (a.d || 2), a.y + (a.d || 2)]];
-    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), m = 2;
+    const pts = a.outline || a.points || (a.slot ? a.slot : [[a.x - (a.d || 2), a.y - (a.d || 2)], [a.x + (a.d || 2), a.y + (a.d || 2)]]);
+    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), m = a.slot ? (a.d || 0) / 2 + 2 : 2;
     host.zoomTo?.([Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m]);
     if (x.key && x.kind === "place") host.select?.([x.key]);
   }

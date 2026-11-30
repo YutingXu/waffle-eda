@@ -11,7 +11,6 @@
 .bom-tabs {align-self:center}
 .bom-field {display:flex;align-items:center;gap:6px;font-size:var(--fs-11);color:var(--muted)}
 .bom-dialog .ui-sheet-toolbar > .ui-search {flex:1 1 200px;min-width:110px;max-width:340px}
-.work-dialog.bom-dialog .ui-sheet-toolbar [aria-pressed=true] {background:var(--selection);border-color:var(--focus);color:var(--selection-ink)}
 .bom-dialog .ui-sheet-grid thead tr.ui-sheet-filter-row th {top:calc(26px*var(--fs-scale))}
 .bom-dialog .ui-sheet-grid th.pin {z-index:3}
 .bom-dialog .ui-sheet-grid th.drop-before {box-shadow:inset 2px 0 var(--focus)}
@@ -108,7 +107,7 @@
 .bom-hint-chip {font-variant-numeric:tabular-nums}
 .bom-hint-chip:not([hidden]) {animation:atrium-pop var(--motion-fast) var(--ease-decelerate)}
 .work-dialog.bom-dialog .bom-opt-button {margin-left:auto;display:inline-flex;align-items:center;gap:6px}
-.bom-opt-count {min-width:18px;padding:0 5px;border-radius:var(--r-pill);background:var(--primary);color:var(--on-primary);font-size:var(--fs-10);line-height:16px;text-align:center;font-variant-numeric:tabular-nums}
+.bom-opt-count {flex:none}
 .bom-hint-mark {display:inline-grid;place-items:center;width:14px;height:16px;vertical-align:middle;cursor:default;border-radius:var(--r-sm)}
 .bom-hint-mark::before {content:"";width:6px;height:6px;rotate:45deg;border:1.5px solid var(--focus);border-radius:1px;opacity:.7}
 .bom-hint-mark:hover::before {opacity:1}
@@ -123,9 +122,7 @@
 .bom-dialog .ui-sheet-grid tbody tr.bom-hint-strip td {height:auto;padding:0;white-space:normal;overflow:visible;background:var(--soft);border-right:0;border-bottom:1px solid var(--line)}
 .bom-hint-box {position:sticky;left:0;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;padding:8px 12px 6px 44px}
 .bom-hint-box.entering {animation:atrium-reveal var(--motion-fast) var(--ease-decelerate)}
-.bom-hint-item {display:flex;align-items:flex-start;gap:12px;padding:6px 8px 6px 10px;border:1px solid var(--line);border-left:3px solid var(--focus);border-radius:var(--r-md);background:var(--paper)}
-.bom-hint-item.sev-warning {border-left-color:var(--warn-mark)}
-.bom-hint-item.sev-error {border-left-color:var(--err-mark)}
+.bom-hint-item {display:flex;align-items:flex-start;gap:var(--s-12)}
 .bom-hint-text {flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;font-size:var(--fs-12);line-height:1.4}
 .bom-hint-text p {margin:0;color:var(--muted)}
 .bom-hint-head {display:flex;align-items:baseline;gap:8px;min-width:0}
@@ -147,7 +144,7 @@
 /* DNP: a labelled toggle with the count, a description for assistive tech, and summary links. */
 .bom-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .work-dialog.bom-dialog .bom-dnp-toggle {flex:none;min-height:24px;color:var(--ink);cursor:default;white-space:nowrap}
-.bom-count {min-width:16px;padding:0 5px;border-radius:var(--r-pill);background:var(--soft);border:1px solid var(--line);color:var(--muted);font-size:var(--fs-10);line-height:14px;text-align:center;font-variant-numeric:tabular-nums}
+.bom-count {flex:none}
 .work-dialog.bom-dialog .bom-link {display:inline;min-height:0;height:auto;padding:0;border:0;border-radius:var(--r-sm);background:transparent;color:var(--focus);font:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--focus) 40%,transparent);text-underline-offset:2px;cursor:default}
 .work-dialog.bom-dialog .bom-link:hover {text-decoration-color:currentColor}
 .bom-notes p.bom-hint {margin:0 0 6px}

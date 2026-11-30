@@ -146,7 +146,7 @@ globalThis.AtriumPCBList = (() => {
     head.append(title, scope, kind, countNode, C.el("span", null, "ui-toolbar-spacer"), C.el("span", "Set", "pl-label"), field, value, applyBtn, close);
     const scroller = C.el("div", null, "pl-grid"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "grid"); scroller.setAttribute("aria-label", "Board objects"); scroller.setAttribute("aria-multiselectable", "true");
-    const table = C.el("table"), thead = C.el("thead"), tbody = C.el("tbody");
+    const table = C.el("table", null, "ui-table"), thead = C.el("thead"), tbody = C.el("tbody");
     table.append(thead, tbody); scroller.append(table);
     const foot = C.el("footer", null, "msg-foot"), status = C.el("span"), hint = C.el("span", null, "msg-hint");
     hint.append("Click selects · Shift-click extends the selection · Double-click or ", AtriumShortcut.render("F2", {variant:"inline"}),
@@ -161,10 +161,9 @@ globalThis.AtriumPCBList = (() => {
     scroller.addEventListener("keydown", keys);
     scroller.addEventListener("paste", pasteColumn);
     grip.onpointerdown = e => {
-      e.preventDefault(); grip.setPointerCapture(e.pointerId);
+      e.preventDefault();
       const start = e.clientY, height = panel.getBoundingClientRect().height;
-      grip.onpointermove = m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px"; grid.refresh();};
-      grip.onpointerup = () => {grip.onpointermove = grip.onpointerup = null;};
+      globalThis.AtriumPointerDrag.follow(grip, e, {move: m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px"; grid.refresh();}});
     };
   }
   function header() {
@@ -252,7 +251,7 @@ globalThis.AtriumPCBList = (() => {
     const input = layers ? C.el("select") : C.el("input");
     if (layers) for (const l of layers) input.add(new Option(l, l)); else {input.type = "text"; input.spellcheck = false;}
     input.value = initial ?? (f.length ? fmt(f, row.cells[f.key]) : f.key === "rotation" ? String(row.cells.rotation) : String(row.cells[f.key] ?? ""));
-    input.className = "pl-cell-editor"; input.setAttribute("aria-label", f.label + " for " + (targetsFor(row).length > 1 ? targetsFor(row).length + " objects" : FIELD.kind.read(row.item)));
+    input.className = "ui-field pl-cell-editor"; input.dataset.gridEditing = ""; input.setAttribute("aria-label", f.label + " for " + (targetsFor(row).length > 1 ? targetsFor(row).length + " objects" : FIELD.kind.read(row.item)));
     td.replaceChildren(input); editor = input;
     const finish = commit => {
       if (editor !== input) return;

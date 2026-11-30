@@ -52,14 +52,14 @@ async function main() {
       if (painted.cx!==pose.cx || painted.cy!==pose.cy || painted.scale!==pose.scale || !h.allowsHover(canvas) || !graph)
         throw Error("Expected the connection fixture's rendered camera and current index");
       const r=canvas.getBoundingClientRect(), screen=(x,y)=>{const [a,b]=view.worldToScreen([x,y]);return [r.left+a,r.top+b];};
-      const dwell=[0,2,4,6,8,10].map(i=>{
+      const dwell=await Promise.all([0,2,4,6,8,10].map(async i=>{
         const point=screen(8*i,-7), id="port"+i;
         const source=AtriumConnectionPreview.sourceOf(h.hit(canvas,...point));
         if(source?.item.id!==id || source.kind!=="port") throw Error("Expected an admitted port hit for "+id);
-        const row=graph.targetsFor(source.doc.id,id);
+        const row=await AtriumConnectionPreview.lookup({docId:source.doc.id,itemId:id});
         if(row?.targets.length!==2 || !row.targets.every(t=>t.doc!==source.doc && t.item.id===id)) throw Error("Expected two other-sheet targets for "+id);
         return {point,id};
-      });
+      }));
       return {sweep:Array.from({length:30},(_,i)=>screen(5*(i%21),3*Math.floor(i/21))),dwell,off:[r.left+6,r.top+42]};
     });
     const card=page.locator(".sheet-connection-card");

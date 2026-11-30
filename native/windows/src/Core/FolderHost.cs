@@ -122,6 +122,7 @@ namespace Waffle.Windows
 
         void Retire(FolderGrant grant)
         {
+            (git as IGitPickerReads)?.Retire(grant.Project.Grant);
             CancelNotebookDrop(grant); grant.Cancellation.Cancel(); grant.Watch?.Dispose();
             foreach (var s in grant.Selected.Values) s.Dispose(); grant.Selected.Clear();
             grant.Project.BeginClose(); ui.Background(grant.Project.Dispose);
@@ -156,14 +157,9 @@ namespace Waffle.Windows
                 path = names[0];
             }
             if (!Policy.ProjectName(path)) return;
-            if (Policy.Extension(path) == "atrium") throw new HostError(Policy.PreReleaseMessage);
             if (!File.Exists(path)) return;
             using (var stream = fs is IFolderPlatform native ? native.OpenRegular(path) : File.OpenRead(path))
             {
-                var bytes = new byte[65536]; int used = 0, n;
-                while (used < bytes.Length && (n = stream.Read(bytes,used,bytes.Length-used)) > 0) used += n;
-                if (Policy.ObsoleteProject(bytes,used)) throw new HostError(Policy.PreReleaseMessage);
-                stream.Position = 0;
                 if (!FolderFormat.IsManifest(FolderFormat.Header(stream))) throw new HostError("Choose a Waffle folder-format project manifest.");
             }
         }
@@ -276,7 +272,11 @@ namespace Waffle.Windows
             if (action == "folderStatus") { Reply(id, g.Project.Status()); return; }
             if (action == "folderAdopt")
             {
-                if (adoptedFolder != key) ReleaseFolderLocks(adoptedFolder);
+                if (adoptedFolder != key)
+                {
+                    if (adoptedFolder != null) (git as IGitPickerReads)?.Retire(adoptedFolder);
+                    ReleaseFolderLocks(adoptedFolder);
+                }
                 if (adoptedFolder != null && folders.TryGetValue(adoptedFolder, out var previous))
                 { CancelNotebookDrop(previous); previous.DropOwner = null; }
                 ResetImportedSave(); pendingImportTokens.Clear();

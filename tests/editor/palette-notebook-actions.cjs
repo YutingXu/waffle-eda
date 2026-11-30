@@ -3,7 +3,6 @@
 // Exercise the provider at its lazy-loader and native picker boundaries, including a
 // folder/tab switch while either endpoint is still settling.
 const assert = require("node:assert/strict");
-require("../fixtures/notebook-labs.cjs").enable();
 require("../../app/core/model.js");
 require("../../app/schematic/sch-objects.js");
 require("../../app/editor/palette-actions.js");

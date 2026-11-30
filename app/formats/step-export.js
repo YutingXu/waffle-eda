@@ -1639,7 +1639,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     check("vias", "Via holes", "Drill vias through the board body (larger files)");
     check("copper", "Copper", "Top and bottom copper at their layer stack thickness (large files)");
     check("silk", "Silkscreen", "Silkscreen as thin solids");
-    const colour = el("input"); colour.type = "color"; colour.value = o.boardColor; colour.setAttribute("aria-label", "Board colour");
+    const colour = el("input", null, "ui-color-well"); colour.type = "color"; colour.value = o.boardColor; colour.setAttribute("aria-label", "Board colour");
     colour.oninput = () => { o.boardColor = colour.value; };
     { const l = el("label", null, "work-row fab-row"); l.append(el("span", "Board colour"), colour); rows.append(l); }
     const status = el("p", null, "fab-status"); status.setAttribute("role", "status");

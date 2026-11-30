@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Teardrops (Tools → Teardrops…). Adds a same-net copper region where a track meets a
 // pad or via (and optionally where a track ends on another track, a T junction). Each
 // teardrop is an ordinary filled board graphic on the track's copper layer:
@@ -20,11 +21,7 @@ globalThis.AtriumTeardrops = (() => {
   const layerNo = l => l === "Top" ? 0 : l === "Bottom" ? 127 : /^Inner \d+$/.test(l || "") ? +l.slice(6) : null;
   // Copper layers a via joins: through vias every layer, blind and buried vias their span.
   const viaSpan = v => { const a = layerNo(v.fromLayer), b = layerNo(v.toLayer); return a != null && b != null ? [Math.min(a, b), Math.max(a, b)] : [0, 127]; };
-  function inside(p, poly) {
-    let c = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; }
-    return c;
-  }
+  const inside = globalThis.AtriumGeometry.inRing;
 
   // Copper anchors (pads and vias) with their centre, radius, net and layer.
   function anchors(doc, defs, o) {

@@ -6,8 +6,6 @@ async function run(browser,{appURL}={}) {
   if(!appURL) {await new Promise(r=>server.listen(0,"127.0.0.1",r));appURL="http://127.0.0.1:"+server.address().port+"/index.html";}
   const page=await browser.newPage({viewport:{width:1280,height:850}}),errors=[];
   try {
-    // Notebook widgets are an Experimental feature (labs.notebook); this fixture opts in.
-    await require("../fixtures/notebook-labs.cjs").profile(page);
     page.on("pageerror",e=>errors.push(e.message));await page.goto(appURL);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     const out=await page.evaluate(async()=>{

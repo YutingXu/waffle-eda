@@ -147,8 +147,11 @@ for(const mode of ["polyline","primitives"])for(const units of ["mm","in"]){
   S.apply(doc,s);
   doc.items.push({id:"m",kind:"graphic",layer:"Mechanical 2",width:.1,points:[[0,0],[70,0],[70,50]]});
   doc.items.push({id:"h",kind:"pad",x:10,y:10,w:3,h:3,drill:3,shape:"round",layer:"Multi",number:"",plated:false});
-  const out=X.exportBoard(doc,new Map(),{layers:["Mechanical 2"],holes:true,units,mode});
+  doc.items.push({id:"slot",kind:"pad",x:30,y:15,w:4,h:1.4,drill:.8,slotLength:3.2,angle:30,shape:"oval",layer:"Multi",number:"",plated:false});
+  const kept=[];
+  const out=X.exportBoard(doc,new Map(),{layers:["Mechanical 2"],holes:true,units,mode,sourceEntity:(k,id,st)=>kept.push([k,id,st])});
   assert.ok(out.text.startsWith("0\nSECTION\n2\nHEADER"));
+  assert.deepEqual(kept.find(([,id])=>id==="slot"),["Hole","slot","kept"],"slot hole is kept, not approximated");
   const r=X.read(out.text);
   assert.equal(r.units.name,units);
   assert.deepEqual(r.layers.filter(l=>l.count).map(l=>l.name).sort(),["BOARD_OUTLINE","HOLES","MECHANICAL_2"]);
@@ -159,7 +162,14 @@ for(const mode of ["polyline","primitives"])for(const units of ["mm","in"]){
   close(S.perimeter(back.shape),S.perimeter(doc.boardShape),1e-5,"round trip perimeter");
   assert.deepEqual(S.bounds(back.shape).map(v=>+v.toFixed(5)),S.bounds(doc.boardShape).map(v=>+v.toFixed(5)));
   assert.equal(back.shape.contour.filter(g=>g.kind==="arc").length,3,"arcs survive");
-  const hole=r.entities.find(e=>e.layer==="HOLES");close(hole.segs[0].r*r.units.mm,1.5,1e-6);
+  const holes=r.entities.filter(e=>e.layer==="HOLES");
+  const roundHole=holes.find(e=>e.segs.every(g=>g.kind==="arc"));
+  close(roundHole.segs[0].r*r.units.mm,1.5,1e-6);
+  const slotSegs=X.segments(r,{layers:["HOLES"]}).filter(x=>x.seg.kind==="line"||x.seg.r<1);
+  assert.equal(slotSegs.filter(x=>x.seg.kind==="line").length,2,"slot has two straight edges in "+mode);
+  const slotShape=S.fromSegments(slotSegs,{source:"dxf"}).shape;
+  const expectedSlotArea=Math.PI*.4*.4+(3.2-.8)*.8;
+  close(S.area(slotShape),expectedSlotArea,1e-4,"slot contour area "+mode+" "+units);
   // Board-relative origin puts the lower-left corner at (0, 0).
   const rel=X.read(X.exportBoard(doc,new Map(),{origin:"board",units}).text);
   const b=X.preview(rel).bounds;close(b[0],0,1e-9);close(b[3],0,1e-9);
@@ -249,6 +259,49 @@ for(const mode of ["polyline","primitives"])for(const units of ["mm","in"]){
   const line = X.read(dxf(header(4), sec("ENTITIES", [[0,"LINE"],[8,"A"],[10,0],[20,5],[11,10]])));
   assert.equal(line.entities.length, 0);
   assert.ok(line.warnings.some(w => /missing or malformed coordinates/.test(w)));
+}
+// Malformed flag and count fields are rejected or warned instead of reading as 0.
+{
+  const good = [[0,"LINE"],[8,"Good"],[10,0],[20,5],[11,10],[21,5]];
+  const block = sec("BLOCKS",[[0,"BLOCK"],[8,"0"],[2,"B"],[10,0],[20,0],[0,"LINE"],[8,"0"],[10,0],[20,0],[11,1],[21,0],[0,"ENDBLK"]]);
+  for (const [name, entity] of [
+    ["lwpolyline flag", [[0,"LWPOLYLINE"],[8,"Bad"],[70,"bad"],[10,0],[20,0],[10,5],[20,0]]],
+    ["polyline flag", [[0,"POLYLINE"],[8,"Bad"],[70,"bad"],[0,"VERTEX"],[8,"Bad"],[10,0],[20,0],[0,"VERTEX"],[8,"Bad"],[10,5],[20,0],[0,"SEQEND"]]],
+    ["vertex flag", [[0,"POLYLINE"],[8,"Bad"],[70,0],[0,"VERTEX"],[8,"Bad"],[70,"bad"],[10,0],[20,0],[0,"VERTEX"],[8,"Bad"],[10,5],[20,0],[0,"SEQEND"]]],
+    ["spline flag", [[0,"SPLINE"],[8,"Bad"],[70,"bad"],[71,1],[11,0],[21,0],[11,5],[21,1]]],
+    ["spline degree", [[0,"SPLINE"],[8,"Bad"],[70,0],[71,"2.5"],[11,0],[21,0],[11,5],[21,1]]],
+    ["insert cols", [[0,"INSERT"],[8,"Bad"],[2,"B"],[10,0],[20,0],[70,"bad"]]],
+    ["insert rows", [[0,"INSERT"],[8,"Bad"],[2,"B"],[10,0],[20,0],[71,-2]]],
+    ["insert follow", [[0,"INSERT"],[8,"Bad"],[2,"B"],[66,"bad"],[10,0],[20,0]]],
+  ]) {
+    const r = X.read(dxf(header(4), block, sec("ENTITIES", entity, good)));
+    assert.deepEqual(r.entities.map(e => e.layer), ["Good"], name);
+    assert.ok(r.warnings.some(w => /malformed/.test(w)), name + ": " + r.warnings);
+  }
+  const badHdr = X.read(dxf(sec("HEADER",[[9,"$MEASUREMENT"],[70,""]],[[9,"$INSUNITS"],[70,"bad"]]), sec("TABLES",[[0,"TABLE"],[2,"LAYER"],[0,"LAYER"],[2,"BADCLR"],[70,0],[62,"oops"],[0,"ENDTAB"]]), sec("ENTITIES", good)));
+  assert.equal(badHdr.units.name, "mm", "empty $MEASUREMENT does not become 0 (inches)");
+  assert.equal(badHdr.layers.find(l => l.name === "BADCLR")?.color, 7);
+  assert.ok(badHdr.warnings.some(w => /\$MEASUREMENT/.test(w)));
+  assert.ok(badHdr.warnings.some(w => /layer color/.test(w)));
+}
+// Mirrored footprint slotted pad with slotAngle exports at the mirrored center and angle.
+{
+  const slotFp = {id:"fp-mslot", name:"MirSlot", prefix:"J", footprint:{pads:[{number:"1", x:2, y:1, w:3, h:1.4, drill:.8, slotLength:2.4, slotAngle:30, shape:"rect", layer:"Multi"}], shapes:[]}};
+  const prj = A.project("MirDXF", [slotFp]);
+  const doc = prj.documents.find(d => d.kind === "pcb");
+  doc.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const inst = A.instantiate(prj, slotFp, [15, 10], 0);
+  inst.mirror = true;
+  doc.items.push(inst);
+  const kept = [], dx = X.exportBoard(doc, new Map(prj.library.map(d => [d.id, d])), {holes:true, sourceEntity:(k, id, st) => kept.push([k, id, st])});
+  assert.ok(kept.some(([k, , st]) => k === "Hole" && st === "kept"), "mirrored footprint slot reported kept");
+  const parsed = X.read(dx.text), segs = X.segments(parsed, {layers:["HOLES"]});
+  assert.equal(segs.filter(x => x.seg.kind === "line").length, 2, "mirrored footprint slot exports two straight sides");
+  const slotShape = S.fromSegments(segs, {source:"dxf"}).shape, box = S.bounds(slotShape);
+  const expCenter = A.world([2, 1], inst);
+  assert.ok(Math.abs((box[0] + box[2]) / 2 - expCenter[0]) < .05 && Math.abs((box[1] + box[3]) / 2 - expCenter[1]) < .05, "mirrored slot center matches A.world");
+  const ln = segs.find(x => x.seg.kind === "line").seg, ang = Math.abs(Math.atan2(ln.b[1] - ln.a[1], ln.b[0] - ln.a[0]) * 180 / Math.PI);
+  assert.ok(Math.abs((ang > 90 ? 180 - ang : ang) - 30) < .1, "mirrored slot keeps 30 deg tilt");
 }
 
 console.log("dxf tests passed");

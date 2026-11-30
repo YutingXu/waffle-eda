@@ -851,7 +851,10 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const context=vm.createContext({
     navigator:{userAgent:"AppleWebKit"},
     AtriumPCBAppearance:{...AtriumPCBAppearance,ink(...args){inkChecks++;return AtriumPCBAppearance.ink(...args);}},
-    AtriumPCBPours:{contours:()=>rings}
+    // The pour engine's API the coverage reads: rings, their boxes ([x0, y0, x1, y1] per ring), the
+    // data's size and the key caches compare (the data text here, so an in-place edit is seen).
+    AtriumPCBPours:{contours:()=>rings,ringBoxes:()=>rings.flatMap(r=>{const x=r.filter((_,i)=>i%2===0),y=r.filter((_,i)=>i%2===1);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];}),
+      dataLength:r=>typeof r.data==="string"?r.data.length:0,dataKey:r=>r.data}
   });
   vm.runInContext(gpuCode.replace(sceneExport,"{pourCoverage, render, damage, stats,"),context);
   const ctx={setTransform(){},clearRect(){},getImageData(...rect){reads.push(rect);return {};}};
@@ -889,8 +892,10 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const rings=[[8,9,15,9,15,13,8,13],[9,10,9.1,10,9.1,10.1]];
   const list=[region], doc={pcbDrawing:{pours:list}}, defs=new Map(), c={pourSig:[]};
   const opts={layer:"Top"}, view={o2:opts,viewport:[0,0,W,H]};
+  // The pour engine's API the coverage reads (as in the block above): rings, their boxes and the data's size.
   const context=vm.createContext({navigator:{userAgent:"AppleWebKit"},AtriumPCBAppearance,
-    AtriumPCBPours:{contours:()=>rings}});
+    AtriumPCBPours:{contours:()=>rings,ringBoxes:()=>rings.flatMap(r=>{const x=r.filter((_,i)=>i%2===0),y=r.filter((_,i)=>i%2===1);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];}),
+      dataLength:r=>typeof r.data==="string"?r.data.length:0,dataKey:r=>r.data}});
   vm.runInContext(gpuCode.replace(sceneExport,"{pourCoverage, render, damage, stats,"),context);
   let selectedTexture, shift=0, uploadFails=false, onPaint, paints=0;
   const ctx={setTransform(){},clearRect(x,y,w,h){
@@ -2978,9 +2983,12 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   sliceVM.atob = atob;
   sliceVM.btoa = btoa;
   sliceVM.AtriumIdle.idle = run => task(() => run({timeRemaining:()=>6}), time + .25);
+  vm.runInContext(fs.readFileSync(appFile("core/base64.js"),"utf8"),sliceVM);
   vm.runInContext(fs.readFileSync(appFile("pcb/pcb-pours.js"),"utf8"),sliceVM);
   const pours = sliceVM.AtriumPCBPours;
-  const ring = Array.from({length:1800},(_,n)=>[20*Math.cos(n*Math.PI/900),20*Math.sin(n*Math.PI/900)]);
+  // A ring of its own per case: the pour engine builds a level at once for runs another region already has it for.
+  const ringOf = r => Array.from({length:1800},(_,n)=>[r*Math.cos(n*Math.PI/900),r*Math.sin(n*Math.PI/900)]);
+  let radius = 20;
   for (const kind of ["gesture","stationary","2D","split","covered","different board"]) {
     const {I,st} = viewForSlices("display LOD "+kind);
     st.exact = {doc:board, rev:1};
@@ -2991,7 +2999,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     const host = sliceVM.AtriumNavHost = hostForLOD({view,panes,activePane:active,schedule(){redraws++;}});
     if (kind==="2D") slices.views.delete(I);
     else if (kind!=="stationary") slices.settleAfterMove(I,st,board,new Map(),{},[],false,true);
-    const region = pours.region([ring],"Top","GND");
+    const region = pours.region([ringOf(radius++)],"Top","GND");
     const stamp = pours.lod.version;
     assert.equal(pours.lodRingsAt(region,4),null);
     runNext();
@@ -3510,14 +3518,23 @@ done.catch(error => { console.error(error); process.exitCode = 1; });
     assert.ok(change.bounds.some(box=>box.every((v,i)=>v===[55,55,65,65][i])),
       "linear damage comes from actual ring coordinates");
     assert.ok(change.bounds.some(box=>Math.abs(box[1]-15)<1e-8),"arc damage includes the true minimum between samples");
-    assert.deepEqual(decoded,["T"],"only the stored arc requires contour expansion");
-    decoded.length=0;
+    assert.deepEqual(decoded,[],"a kept region's extent is not expanded again");
   }
   try {
     U.reset(project);
     U.record(project);
     P.contourEdges=(p,...args)=>{decoded.push(p.net);return oldContour(p,...args);};
-    const original=getView().revision;
+    // A live board's copper report is read with its copper (resolved-geometry.js sourceBoard), and a
+    // row nobody read before the board changed has none. The first change after a cold read therefore
+    // reports the stored copper once, by its extent alone; every later row is known.
+    const cold=getView().revision;
+    edit(()=>{trace.reviewNote="First edit after a cold read";});
+    const warm=getView(), first=warm.changes(cold);
+    assert.deepEqual(first.layers,["Top","Bottom"],"a board row whose copper was never read reports the stored copper once");
+    assert.ok(first.bounds.some(box=>box.every((v,i)=>v===[55,55,65,65][i])),"from the actual ring coordinates");
+    assert.deepEqual(decoded,["T"],"only the stored arc requires contour expansion");
+    decoded.length=0;
+    const original=warm.revision;
     edit(()=>{trace.reviewNote="Does not enter the copper signature";});
     const untouched=getView(), clean=untouched.revision;
     const change=untouched.changes(original);

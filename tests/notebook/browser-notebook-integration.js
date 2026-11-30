@@ -131,7 +131,6 @@ async function checkRetainedCalculation(page, id) {
 
 module.exports = async function notebookIntegration(browser) {
   const root = path.resolve(__dirname,"../..");
-  const old = path.join(__dirname,"../fixtures/compat/projects/v1.4-calculation-frame.waffle");
   const archive = await notebookZIP();
   const screenshots = process.env.NOTEBOOK_REVIEW_DIR;
   for (const theme of ["light","dark"]) {
@@ -165,22 +164,7 @@ module.exports = async function notebookIntegration(browser) {
         workers:window.notebookTestWorkers.filter(url=>/notebook|math|calc|widget/i.test(url))
       }));
       assert.deepEqual(cold,{scripts:[],workers:[]},"ordinary file editor starts no notebook feature work");
-      assert.equal(await page.evaluate(()=>AtriumLabs.notebookEnabled()),false);
       const file=page.locator('.menubar [data-menu="file"]');
-      const before=await page.evaluate(()=>[AtriumNavHost.project().name,AtriumNavHost.currentId(),AtriumNavHost.revision()]);
-      await pick(page,file,old);
-      const refusal=page.getByRole("dialog",{name:"Couldn’t open this file"});
-      await refusal.getByText("This file is from a pre-release Waffle build; re-import the design from its source EDA",{exact:true}).waitFor();
-      assert.deepEqual(await page.evaluate(()=>[AtriumNavHost.project().name,AtriumNavHost.currentId(),AtriumNavHost.revision()]),before);
-      await refusal.getByRole("button",{name:"Done"}).click();
-
-      await file.locator("summary").click();
-      await file.locator('[data-action="preferences"]').click();
-      const prefs=page.getByRole("dialog",{name:"Preferences"});
-      await prefs.getByRole("button",{name:"Experimental features",exact:true}).click();
-      await prefs.getByRole("switch",{name:"Enable notebook features",exact:true}).check();
-      await prefs.getByRole("button",{name:"Close Preferences",exact:true}).click();
-      await prefs.waitFor({state:"hidden"});
       await page.evaluate(theme=>AtriumTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false}),theme);
       await pick(page,file,archive);
       await page.getByRole("dialog",{name:"Open project ZIP"}).getByRole("button",{name:"Open project",exact:true}).click();
@@ -234,5 +218,5 @@ module.exports = async function notebookIntegration(browser) {
       if (screenshots) await fs.writeFile(path.join(screenshots,"notebook-export-"+theme+".pdf"),bytes);
     } finally { await context.close(); }
   }
-  console.log("PASS cold Labs-off startup, pre-release refusal, verified 2.0 ZIP, retained 15.92 kHz calculation and table artwork, and vector Smart PDF in Light and Dark");
+  console.log("PASS cold Labs-off startup, verified 2.0 ZIP, retained 15.92 kHz calculation and table artwork, and vector Smart PDF in Light and Dark");
 };

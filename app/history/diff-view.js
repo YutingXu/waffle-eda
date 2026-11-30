@@ -142,7 +142,7 @@ globalThis.AtriumDiffView = (() => {
   // Text that is design data (document and layer names) stays as written.
   const data = n => { n.translate = false; return n; };
   const SUM = {electrical: "diff.view.sum_electrical", layout: "diff.view.sum_layout", cosmetic: "diff.view.sum_cosmetic"};
-  G.AtriumI18n?.scope?.(".dv, .dv-picker, .dv-docmenu, .dv-outdated", ["diff"]);
+  G.AtriumI18n?.scope?.(".dv, .dv-picker, .dv-outdated", ["diff"]);
 
   // ------------------------------------------------------------------ colours
   let probe = null;
@@ -530,7 +530,7 @@ globalThis.AtriumDiffView = (() => {
       const i = MODES.findIndex(m => m[0] === S.mode), next = MODES[(i + d + MODES.length) % MODES.length][0];
       setMode(next); S.modeBtns.get(next).focus();
     });
-    const onion = el("label", null, "dv-onion"), range2 = el("input");
+    const onion = el("label", null, "dv-onion"), range2 = el("input", null, "ui-slider");
     range2.type = "range"; range2.min = "0"; range2.max = "100"; range2.value = String(Math.round(S.onion * 100)); range2.setAttribute("aria-label", "Before opacity (onion skin)");
     range2.oninput = () => { S.onion = +range2.value / 100; applyMode(); savePrefs(); };
     onion.append(el("span", "Before ◀"), range2, el("span", "▶ After")); S.onionInput = range2; S.onionBox = onion;
@@ -618,10 +618,9 @@ globalThis.AtriumDiffView = (() => {
     const setW = w => { S.sideW = Math.round(Math.min(720, Math.max(260, w))); root.style.setProperty("--dv-side-w", S.sideW + "px"); };
     setW(S.sideW);
     sash.addEventListener("pointerdown", e => {
-      e.preventDefault(); sash.setPointerCapture?.(e.pointerId);
-      const r = root.getBoundingClientRect(), mv = ev => { setW(r.right - ev.clientX); for (const p of S.panes) p.view.resized?.(); renderSoon(); };
-      const up = () => { sash.removeEventListener("pointermove", mv); sash.removeEventListener("pointerup", up); savePrefs(); };
-      sash.addEventListener("pointermove", mv); sash.addEventListener("pointerup", up);
+      e.preventDefault();
+      const r = root.getBoundingClientRect();
+      globalThis.AtriumPointerDrag.follow(sash, e, {move: ev => { setW(r.right - ev.clientX); for (const p of S.panes) p.view.resized?.(); renderSoon(); }, end: savePrefs});
     });
     sash.addEventListener("keydown", e => { const d = {ArrowLeft: 20, ArrowRight: -20}[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); setW(S.sideW + d); savePrefs(); renderSoon(); });
     side.prepend(sash);
@@ -1095,7 +1094,8 @@ globalThis.AtriumDiffView = (() => {
           if (hit) select(hit, {fly: false});
         } else renderSoon();
       };
-      c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
+      // A capture taken mid-pan ends it like a cancel (after a release there is no drag left).
+      c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end); c.addEventListener("lostpointercapture", end);
       c.addEventListener("pointerleave", () => { S.pointer = null; paintCrossSoon(); });
       c.addEventListener("dblclick", e => {
         const r = c.getBoundingClientRect(), w = p.view.screenToWorld([e.clientX - r.left, e.clientY - r.top]), hit = hitChange(p, w);
@@ -1119,10 +1119,8 @@ globalThis.AtriumDiffView = (() => {
     // Swipe divider: drag, arrow keys, Home/End.
     const h = S.handle;
     h.addEventListener("pointerdown", e => {
-      e.preventDefault(); h.setPointerCapture?.(e.pointerId);
-      const follow = ev => { const r = S.panesNode.getBoundingClientRect(); S.swipe = Math.min(1, Math.max(0, (ev.clientX - r.left) / Math.max(1, r.width))); applySwipe(); };
-      const done = () => { h.removeEventListener("pointermove", follow); h.removeEventListener("pointerup", done); h.removeEventListener("pointercancel", done); };
-      h.addEventListener("pointermove", follow); h.addEventListener("pointerup", done); h.addEventListener("pointercancel", done);
+      e.preventDefault();
+      globalThis.AtriumPointerDrag.follow(h, e, {move: ev => { const r = S.panesNode.getBoundingClientRect(); S.swipe = Math.min(1, Math.max(0, (ev.clientX - r.left) / Math.max(1, r.width))); applySwipe(); }});
     });
     h.addEventListener("keydown", e => {
       const step = {ArrowLeft: -.02, ArrowRight: .02, PageDown: -.1, PageUp: .1}[e.key];
@@ -1301,7 +1299,7 @@ globalThis.AtriumDiffView = (() => {
     S.searchWrap?.setCount?.(S.filter.query ? S.list.length : null);
     node.replaceChildren();
     if (!S.list.length) {
-      node.append(el("p", S.model.done ? S.model.changes.length ? "No changes match the filters." : "No changes between these revisions." : "Comparing…", "dv-empty"));
+      node.append(el("p", S.model.done ? S.model.changes.length ? "No changes match the filters." : "No changes between these revisions." : "Comparing…", "ui-empty dv-empty"));
       node.removeAttribute("aria-activedescendant"); paintSummary(); renderSoon(); return;
     }
     const linked = S.linkedSet || new Set();
@@ -1410,7 +1408,7 @@ globalThis.AtriumDiffView = (() => {
     node.replaceChildren();
     node.classList.toggle("is-empty", !c);
     if (!c) {
-      const hint = el("p", null, "dv-empty");
+      const hint = el("p", null, "ui-empty dv-empty");
       hint.append("No change selected · ", ...AtriumNavCommon.shortcutParts("{keys} step through them", {keys:["J","K"]}));
       node.append(hint); return;
     }
@@ -1518,7 +1516,7 @@ globalThis.AtriumDiffView = (() => {
       let page = 0;
       function show(index) {
         page=index; list.replaceChildren();
-        const table = el("table", null, "dv-props dv-matches"), head = el("tr");
+        const table = el("table", null, "ui-table dv-props dv-matches"), head = el("tr");
         for (const label of ["Component", "Document", "Confidence", "Evidence"]) head.append(el("th", label));
         const thead=el("thead"), body=el("tbody"); thead.append(head);table.append(thead,body);
         for (const m of rows.slice(page*50,(page+1)*50)) {
@@ -1544,7 +1542,7 @@ globalThis.AtriumDiffView = (() => {
           }
           tr.append(el("td",ref),el("td",doc?.name||""),conf,evidence);body.append(tr);
         }
-        list.append(table);prev.disabled=page===0;next.disabled=(page+1)*50>=rows.length;
+        list.append(table);prev.disabled=page===0;next.disabled=(page+1)*50>=rows.length;fitPop();
       }
       pop.append(el("h3", "Component matches", "ui-dialog-title"),list);
       if(rows.length>50)pop.append(prev,next);
@@ -1557,10 +1555,10 @@ globalThis.AtriumDiffView = (() => {
       const src = S.model.stats?.netlistSource;
       if (src) ul.append(el("li", T("diff.view.netlist_source", {before: src.before, after: src.after})));
       pop.append(ul, closeBtn);
-      pop.querySelector("button")?.focus(); return;
+      fitPop(); pop.querySelector("button")?.focus(); return;
     }
     if (kind === "routing") {
-      const t = el("table", null, "dv-props dv-route"), hd = el("tr");
+      const t = el("table", null, "ui-table dv-props dv-route"), hd = el("tr");
       for (const x of ["Net", "Board", "Length before", T("diff.view.after_lc"), "Δ", "Vias", "Δ"]) hd.append(el("th", x));
       const thead = el("thead"); thead.append(hd); t.append(thead);
       const tb = el("tbody"), f = v => (Math.round(v * 100) / 100).toFixed(2);
@@ -1577,10 +1575,10 @@ globalThis.AtriumDiffView = (() => {
       if (!S.model.drc) drcRun(S.token);
       const d = S.model.drc;
       pop.append(el("h3", "DRC delta", "ui-dialog-title"));
-      if (!d || d === "busy") pop.append(el("p", "Running the design rule check on both revisions…", "dv-empty"));
+      if (!d || d === "busy") pop.append(el("p", "Running the design rule check on both revisions…", "ui-empty dv-empty"));
       else {
         if (d.skipped.length) {
-          pop.append(el("p", T("diff.view.drc_skipped", {boards: d.skipped.join(", ")}), "dv-empty"));
+          pop.append(el("p", T("diff.view.drc_skipped", {boards: d.skipped.join(", ")}), "ui-empty dv-empty"));
           pop.append(btn("Run DRC on both revisions", async () => { S.model.drc = "busy"; paintSummary(); setPop(false, true); await S.model.drcDelta({limit: Infinity}); if (S) { paintSummary(); togglePop("drc"); } }));
         }
         const sect = (title, list, cls) => {
@@ -1684,7 +1682,10 @@ globalThis.AtriumDiffView = (() => {
     const surface = G.AtriumSurfaceMotion;
     if (surface) surface.popover(S.pop, open, {instant});
     else S.pop.hidden = !open;
+    if (open) fitPop();
   }
+  // Keep the placed popover inside the window (the shared menu fit). Its left comes fresh from the anchor.
+  function fitPop() { delete S.pop.dataset.fitX; G.AtriumWorkbench?.fitMenu?.(S.pop); }
   function hidePop() {
     setPop(false);
     S.popAnchor?.focus({preventScroll: true});
@@ -1759,25 +1760,6 @@ globalThis.AtriumDiffView = (() => {
   }
   function zoomBy(f) { const p = S.panes[1].node.hidden ? S.panes[0] : S.panes[1]; p.view.restoreCamera(S.cam); p.view.zoom(f); S.cam = p.view.camera(); renderSoon(); }
   function panBy(dx, dy) { const p = S.panes[1]; p.view.restoreCamera(S.cam); p.view.pan(dx, dy); S.cam = p.view.camera(); renderSoon(); }
-
-  // ------------------------------------------------------------------ document context menu
-  function docMenu(x, y, docId) {
-    document.querySelector(".dv-docmenu")?.remove();
-    const m = el("div", null, "dv-docmenu"); m.setAttribute("role", "menu"); m.setAttribute("aria-label", "Document");
-    const back = document.activeElement;
-    const item = (t, fn) => { const b = btn(t, () => { m.remove(); fn(); }, "ui-menu-item"); b.setAttribute("role", "menuitem"); m.append(b); return b; };
-    item("Compare With…", () => open({doc: docId}));
-    if (git()) item("Compare With HEAD", () => quick({type: "head"}, {type: "working"}, docId));
-    m.style.left = Math.min(x, innerWidth - 200) + "px"; m.style.top = Math.min(y, innerHeight - 80) + "px";
-    m.addEventListener("keydown", e => {
-      const items = [...m.querySelectorAll("button")], i = items.indexOf(document.activeElement);
-      if (e.key === "Escape") { e.preventDefault(); m.remove(); back?.focus?.(); }
-      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus(); }
-    });
-    document.body.append(m); m.querySelector("button").focus();
-    setTimeout(() => document.addEventListener("pointerdown", function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener("pointerdown", off, true); } }, true), 0);
-    return m;
-  }
   async function quick(b, a, doc) {
     try {
       const opened = host.project(), file = host.fileSession?.();
@@ -1836,5 +1818,5 @@ globalThis.AtriumDiffView = (() => {
     h.registerAction("diff-compare-with", () => open({doc: h.currentId?.()}));
   }
   G.AtriumNavCommon?.ready(attach);
-  return Object.freeze({open, start, sinceSave, close, step, select, setMode, refresh, paint: () => renderNow(), docMenu, quick, openLink, attach, session: () => S, MODES, paletteFor, inkFor});
+  return Object.freeze({open, start, sinceSave, close, step, select, setMode, refresh, paint: () => renderNow(), quick, openLink, attach, session: () => S, MODES, paletteFor, inkFor});
 })();

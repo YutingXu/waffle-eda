@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPPORT_SUITES = (
-    "app-source-paths.py", "browser-app-server-test.cjs", "chrome_cdp_test.py",
+    "app-source-paths.py", "browser-app-server-test.cjs", "chrome_cdp_test.py", "interaction-trace-test.cjs",
     "mcp_stdio.py", "playwright-test.cjs", "standalone-chromium-test.cjs", "stdio-frames.cjs",
 )
 

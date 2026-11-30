@@ -285,7 +285,7 @@ globalThis.AtriumDynamicSymbol = (() => {
       table.replaceChildren();
       if (!isDynamic(cur)) { d.close(); return; }
       const pins = [...cur.dynamic.pins].sort((a, b) => natural(a.number, b.number));
-      if (!pins.length) table.append(el("p", "No pins yet. Draw a wire to the connector's edge to add one.", "ds-empty"));
+      if (!pins.length) table.append(el("p", "No pins yet. Draw a wire to the connector's edge to add one.", "ui-empty ds-empty"));
       for (const p of pins) {
         const row = el("div", null, "ds-row"), name = el("input");
         name.value = p.auto ? "" : p.name; name.placeholder = p.name; name.setAttribute("aria-label", "Name of pin " + p.number);

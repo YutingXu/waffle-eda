@@ -14,8 +14,6 @@ FIXTURES = NATIVE / "tests/folder-transaction"
 spec = importlib.util.spec_from_file_location("crash_oracle", ROOT / "scripts/format-2-qa/crash.py")
 oracle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(oracle)
-sys.path.insert(0, str(NATIVE))
-from obsolete_project import NOTE
 
 
 def workers(build):
@@ -33,9 +31,6 @@ def workers(build):
         subprocess.run([dotnet, "build", str(project), "-c", "Release", "-p:NuGetAudit=false", "-v:q"],
                        check=True)
         binary = project.parent / "bin/Release/net8.0/Waffle.Windows.Tests.dll"
-        corpus = build / "windows-historical-projects"
-        shutil.copytree(ROOT / "tests/fixtures/compat/projects",corpus)
-        subprocess.run([dotnet,str(binary),"--project-header-corpus",str(corpus)],check=True)
         drivers["Windows core"] = oracle.Driver([dotnet, str(binary), "--folder-worker"])
     if not drivers:
         raise RuntimeError("Install a native folder worker to exercise publication and recovery.")
@@ -91,25 +86,9 @@ def check_delete_attachment(publisher, reader, root, checkpoint):
         oracle.check_case(root, case, True)
 
 
-def check_retired(root):
-    root.mkdir()
-    for ext in ("waffle","ATRIUM"):
-        file = root / ("Old." + ext)
-        file.write_bytes(b'{"format":"atrium","version":1,"documents":[],"library":[]}')
-        (root / (file.name + ".journal")).write_bytes(b"ATRIUM-JOURNAL 1\nprivate saved edit")
-        (root / (file.name + "~")).write_bytes(b"private draft")
-        before = {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in root.iterdir()}
-        command = [sys.executable, "-B", str(NATIVE / "linux/waffle.py"), "--browser", str(file)]
-        refused = subprocess.run(command,capture_output=True,text=True,check=False)
-        assert refused.returncode == 1 and refused.stdout == "" and refused.stderr.strip() == NOTE, refused
-        after = {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in root.iterdir()}
-        assert before == after and not (root / ".waffle").exists()
-
-
 def main():
     with tempfile.TemporaryDirectory(prefix="waffle-native-formats-") as directory:
         root = Path(directory).resolve()
-        check_retired(root / "retired")
         if sys.platform.startswith("linux"):
             subprocess.run([sys.executable, "-B", str(FIXTURES / "linux-standalone.py")], check=True)
         engines = workers(root)
@@ -135,7 +114,6 @@ def main():
                     member_set.mkdir()
                     check_delete_attachment(publisher, reader, member_set, point)
                 print("PASS %s to %s: rollback, durable recovery, attachment and deletion, retry and external-write protection" % (name,label))
-        print("PASS pre-release desktop launch preserved both original files, saved journals and private drafts")
 
 
 if __name__ == "__main__":

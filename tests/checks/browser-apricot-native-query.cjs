@@ -75,7 +75,6 @@ async function openPage(browser,dir,commits,folder,{cold=false}={}){
   const enter=page.getByRole("button",{name:"Continue to editor",exact:true});
   await enter.waitFor();
   if(cold)await page.clock.runFor(1200);
-  assert.equal(await page.evaluate(()=>AtriumLabs.notebookEnabled()),false);
   assert.deepEqual(resources(requested),[],"the shared query compiler must stay cold on empty Home");
   result.emptyHome??=resources(requested);
   await enter.click();
@@ -546,6 +545,25 @@ async function consumerFixture(browser,folder) {
     return matched;
   } finally { await page?.close(); fs.rmSync(dir,{recursive:true,force:true}); }
 }
+async function workerPanel(page) {
+  await page.evaluate(async () => {
+    AtriumPrefs.set("butter.query",true);
+    await AtriumLazy.need("AtriumButterEditor");
+  });
+  await page.waitForFunction(() => AtriumKeymap.command("assist.design-query"));
+  await page.evaluate(() => AtriumKeymap.command("assist.design-query").run());
+  const panel = page.locator(".panel-design-query"), input = panel.locator(".intel-query-source");
+  await panel.getByRole("button",{name:"Document",exact:true}).click();
+  await input.fill("pad on layer Top near U3 within 1 mm");
+  await page.waitForFunction(() => AtriumQueryUI.state().kind === "complete" && AtriumQueryUI.rows()[0]?.ownerId === "probe-edge");
+  await panel.getByRole("button",{name:"Project",exact:true}).click();
+  await input.fill("resistor where value < 1 kΩ");
+  await page.waitForFunction(() => AtriumNavHost.folderProject().completeFor("project") &&
+    AtriumQueryUI.state().kind === "complete" && AtriumQueryUI.rows().some(row => row.id === "r-small"));
+  const result = await page.evaluate(() => ({count:AtriumQueryUI.state().count, ids:AtriumQueryUI.rows().map(row => row.id)}));
+  await page.evaluate(() => AtriumPrefs.set("butter.query",false));
+  return result;
+}
 async function run(){
   const work=fs.mkdtempSync(path.join(os.tmpdir(),"waffle-native-query-"));
   let browser;
@@ -579,6 +597,7 @@ async function run(){
       if(stage==="count")assert.equal(result.count.shadowBefore,0);
     }
     if(include("erc"))result.erc=await compileProject(page);
+    if(include("worker"))result.worker=await workerPanel(page);
     if(include("consumers"))result.consumers=await consumerFixture(browser,folder);
     result.requested=[...new Set(resources(requested))];
     assert.deepEqual(readAll(dir),original,"read and filter operations must preserve every native member");
@@ -588,8 +607,6 @@ async function run(){
     if(include("calculation"))result.calculation=await calculation(page);
     if(include("diagnostic"))result.incomplete=await incompleteChecks(browser,folder);
     assert.deepEqual(errors,[]);
-    assert.equal(await page.evaluate(()=>AtriumLabs.notebookEnabled()),false);
-    result.notebookLabs=false;
     result.nativeSaveTransactions=commits;
     console.log(JSON.stringify(result,null,2));
   }finally{await browser?.close();fs.rmSync(work,{recursive:true,force:true});}

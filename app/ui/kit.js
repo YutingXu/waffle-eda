@@ -113,6 +113,112 @@ globalThis.AtriumUIKit = (() => {
     row.append(input, el("span", "ui-field-unit", unit));
     return row;
   }
+  let stepperUnits = 0;
+  function stepNumeric(input, direction) {
+    if (input.disabled || input.readOnly) return;
+    const editing = input.type !== "number", N = globalThis.AtriumNumericFields;
+    if (editing && N?.draft?.(input) && !Number.isFinite(Number(input.value))) {
+      N.commitField(input).then(ok => { if (ok && input.isConnected) stepNumeric(input, direction); });
+      return;
+    }
+    const native = editing ? Object.assign(doc.createElement("input"), {
+      type: "number", min: input.min, max: input.max, step: input.step, value: input.value
+    }) : input;
+    const current = native.valueAsNumber, fallback = Number(input.dataset.defaultValue ?? 0);
+    if (!Number.isFinite(current)) native.value = String(fallback);
+    if (native.step === "any") {
+      const increment = Number(input.dataset.increment) || 1;
+      const lo = input.min === "" ? -Infinity : Number(input.min), hi = input.max === "" ? Infinity : Number(input.max);
+      const next = Number((native.valueAsNumber + direction * increment).toPrecision(12));
+      native.value = String(Math.max(lo, Math.min(hi, next)));
+    } else if (direction > 0) native.stepUp();
+    else native.stepDown();
+    if (editing) input.value = native.value;
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+    input.dispatchEvent(new Event("change", {bubbles: true}));
+  }
+  /** A numeric stepper: .ui-stepper holding .ui-stepper-value (number input + optional unit) and
+   *  centred − / + .ui-stepper-button controls. Returns the wrapper with .input, .decrease, .increase. */
+  function stepper({value = "", min, max, step = "1", increment, defaultValue, unit, label, placeholder,
+    invalid, disabled, readOnly, onInput, onChange} = {}) {
+    const input = /** @type {HTMLInputElement} */ (el("input", "ui-field"));
+    input.type = "number"; input.value = String(value);
+    if (min != null) input.min = String(min);
+    if (max != null) input.max = String(max);
+    if (step != null) input.step = String(step);
+    if (increment != null) input.dataset.increment = String(increment);
+    if (defaultValue != null) input.dataset.defaultValue = String(defaultValue);
+    if (placeholder != null) input.placeholder = String(placeholder);
+    if (label) input.setAttribute("aria-label", label);
+    if (invalid) input.setAttribute("aria-invalid", "true");
+    if (disabled) input.disabled = true;
+    if (readOnly) input.readOnly = true;
+    if (onInput) input.addEventListener("input", () => onInput(input.value, input), true);
+    if (onChange) input.addEventListener("change", () => onChange(input.value, input));
+    return adoptStepper(input, {unit, label});
+  }
+  /** Wrap an existing numeric input in .ui-stepper with optional unit and − / + buttons. */
+  function adoptStepper(input, {unit, label, boxClass = "", valueClass = "", buttonClass = ""} = {}) {
+    const nativeLabel = () => {
+      const labeled = input.labels?.[0]?.cloneNode(true);
+      if (!labeled) return "";
+      for (const child of labeled.querySelectorAll("input,select,textarea,button,.ui-field-unit")) child.remove();
+      return labeled.textContent.trim();
+    };
+    const name = label || input.getAttribute("aria-label") || nativeLabel();
+    const box = el("span", ("ui-stepper " + boxClass).trim());
+    const value = el("span", ("ui-stepper-value " + valueClass).trim());
+    if (input.parentNode) input.replaceWith(box);
+    value.append(input);
+    if (unit) {
+      const unitNode = typeof unit === "string" ? el("span", "ui-field-unit", unit) : unit;
+      unitNode.classList.add("ui-field-unit");
+      if (!unitNode.id) unitNode.id = input.id ? input.id + "-unit" : "ui-stepper-unit-" + ++stepperUnits;
+      const described = (input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+      if (!described.includes(unitNode.id)) input.setAttribute("aria-describedby", [unitNode.id, ...described].join(" "));
+      value.append(unitNode);
+    }
+    box.append(value);
+    const buttons = [[-1, "minus", "Decrease"], [1, "plus", "Increase"]].map(([direction, iconName, action]) => {
+      const b = globalThis.AtriumUI.nativeButton(null, () => stepNumeric(input, direction),
+        ("ui-stepper-button " + buttonClass).trim(), null, {
+          variant: "quiet",
+          ariaLabel: name ? action + " " + name : action,
+          disabled: input.disabled || input.readOnly
+        });
+      b.append(icon(String(iconName)));
+      box.append(b);
+      return b;
+    });
+    const syncDisabled = () => {
+      const locked = input.disabled || input.readOnly;
+      for (const b of buttons) b.disabled = locked;
+    };
+    for (const prop of ["disabled", "readOnly"]) {
+      const desc = Object.getOwnPropertyDescriptor(globalThis.HTMLInputElement?.prototype || {}, prop);
+      if (desc?.get && desc?.set) {
+        Object.defineProperty(input, prop, {
+          configurable: true,
+          get() { return desc.get.call(this); },
+          set(v) { desc.set.call(this, v); syncDisabled(); }
+        });
+      }
+    }
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(syncDisabled).observe(input, {attributes: true, attributeFilter: ["disabled", "readonly"]});
+    }
+    input.addEventListener("keydown", event => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || input.disabled || input.readOnly) return;
+      if (event.key === "Enter") { input.dispatchEvent(new Event("change", {bubbles: true})); return; }
+      const direction = ({"+": 1, "-": -1, ArrowUp: 1, ArrowDown: -1})[event.key];
+      const operator = event.key === "+" || event.key === "-";
+      const allowsNegative = input.min === "" || Number(input.min) < 0;
+      if (!direction || operator && globalThis.AtriumNumericFields?.draft?.(input) ||
+        event.key === "-" && allowsNegative) return;
+      event.preventDefault(); stepNumeric(input, direction);
+    });
+    return Object.assign(box, {input, decrease: buttons[0], increase: buttons[1]});
+  }
   /** Nullable engineering number. Blank stays null, explicit zero stays 0, and the callback runs from onchange. */
   function nullableNumber(value, onValue, {label, unit, min, placeholder} = {}) {
     const input = field({type: "number", value: value == null ? "" : value, placeholder, label});
@@ -164,6 +270,26 @@ globalThis.AtriumUIKit = (() => {
     row.append(input, el("span", null, label));
     return row;
   }
+  /** A range slider: input.ui-slider[type=range] with a 4 px track and 14 px primary thumb. */
+  function slider({value = 0, min = 0, max = 100, step = 1, label, disabled, onInput, onChange} = {}) {
+    const input = /** @type {HTMLInputElement} */ (el("input", "ui-slider"));
+    input.type = "range"; input.min = String(min); input.max = String(max); input.step = String(step); input.value = String(value);
+    if (label) input.setAttribute("aria-label", label);
+    if (disabled) input.disabled = true;
+    if (onInput) input.addEventListener("input", () => onInput(Number(input.value), input));
+    if (onChange) input.addEventListener("change", () => onChange(Number(input.value), input));
+    return input;
+  }
+  /** A compact color picker well matching field height and control radius. */
+  function colorWell({value = "#2563eb", label, disabled, onInput, onChange} = {}) {
+    const input = /** @type {HTMLInputElement} */ (el("input", "ui-color-well"));
+    input.type = "color"; input.value = String(value);
+    if (label) input.setAttribute("aria-label", label);
+    if (disabled) input.disabled = true;
+    if (onInput) input.addEventListener("input", () => onInput(input.value, input));
+    if (onChange) input.addEventListener("change", () => onChange(input.value, input));
+    return input;
+  }
   let groups = 0;
   /** A radio group: fieldset.ui-radio-group of label.ui-radio-row > input.ui-radio. */
   function radioGroup(options, {value, label, onChange, name = "ui-radio-" + ++groups} = {}) {
@@ -179,15 +305,20 @@ globalThis.AtriumUIKit = (() => {
     }
     return g;
   }
-  /** A segmented control of buttons with aria-pressed; arrows move through it (ui/dialog.js). */
+  /** A segmented control of buttons with aria-pressed; arrows move through it (ui/dialog.js).
+   *  Each option may be a string, [value, label] or [value, label, {tone, strong}]. */
   function segmented(options, {value, label, onChange, size} = {}) {
     const g = el("div", "ui-segmented");
     g.setAttribute("role", "group"); if (label) g.setAttribute("aria-label", label);
     const buttons = options.map(o => {
-      const [v, text] = Array.isArray(o) ? o : [o, o];
+      const [v, text, meta] = Array.isArray(o) ? o : [o, o, null];
       const b = /** @type {HTMLButtonElement} */ (el("button", "ui-segment", String(text)));
       b.type = "button"; b.value = String(v); b.setAttribute("aria-pressed", String(String(v) === String(value)));
       if (size) b.dataset.size = size;
+      if (meta && typeof meta === "object") {
+        if (meta.tone) b.dataset.tone = meta.tone;
+        if (meta.strong) b.dataset.strong = "";
+      } else if (typeof meta === "string") b.dataset.tone = meta;
       b.addEventListener("click", () => {
         for (const other of buttons) other.setAttribute("aria-pressed", String(other === b));
         onChange?.(b.value, b);
@@ -276,6 +407,48 @@ globalThis.AtriumUIKit = (() => {
     if (error) { const e = el("span", "ui-prop-error", error); row.append(e); control.setAttribute?.("aria-invalid", "true"); }
     return row;
   }
+  /** A hairline-separated settings group with a heading, optional trailing control/action and intro note. */
+  function settingGroup(title, {action, note, level = 3} = {}, ...rows) {
+    const sec = el("section", "ui-settings-group");
+    const h = el("h" + level, "ui-settings-group-title", title);
+    if (action) {
+      const head = el("div", "ui-settings-group-head");
+      head.append(h, action);
+      sec.append(head);
+    } else sec.append(h);
+    if (note) sec.append(el("p", "ui-settings-note", note));
+    sec.append(...rows);
+    return sec;
+  }
+  /** A settings row: caption + optional help on the start side, trailing control on the end side,
+   *  optional modified dot and hover-revealed quiet Reset button. */
+  function settingRow(caption, control, {id, help, modified, onReset} = {}) {
+    const row = el("div", "ui-settings-row");
+    if (modified) row.dataset.modified = "";
+    const label = el(id ? "label" : "span", "ui-settings-label", caption);
+    if (id) label.setAttribute("for", id);
+    row.append(label);
+    if (help) row.append(el("span", "ui-settings-help", help));
+    if (control) {
+      const slot = el("div", "ui-settings-control");
+      slot.append(control);
+      row.append(slot);
+    } else row.dataset.note = "";
+    if (onReset) {
+      const rst = button("Reset", {variant: "quiet", size: "sm", run: onReset});
+      rst.classList.add("ui-settings-reset");
+      rst.setAttribute("aria-label", "Reset " + caption);
+      if (!modified) rst.hidden = true;
+      row.append(rst);
+      return Object.assign(row, {
+        setModified(on) {
+          if (on) row.dataset.modified = ""; else delete row.dataset.modified;
+          rst.hidden = !on;
+        }
+      });
+    }
+    return row;
+  }
   /** A list row. Pass selected for the selection fill, checked for a radio-like choice (role "radio",
    *  aria-checked), depth/expanded for a tree row. */
   function row({title, detail, icon: iconName, meta, actions = [], selected, checked, current, depth, expanded, state, role = "option", reveal = true, run} = {}) {
@@ -324,9 +497,10 @@ globalThis.AtriumUIKit = (() => {
     return host;
   }
   /** A toolbar. Pass "|" for a separator and "->" for a flexible spacer. */
-  function toolbar(items, {label, floating} = {}) {
+  function toolbar(items, {label, floating, wrap} = {}) {
     const t = el("div", "ui-toolbar"); t.setAttribute("role", "toolbar"); if (label) t.setAttribute("aria-label", label);
     if (floating) t.dataset.floating = floating === true ? "" : floating;
+    if (wrap) t.dataset.wrap = ""; // items flow onto a second line where the row is too narrow
     for (const item of items) t.append(item === "|" ? el("span", "ui-toolbar-sep") : item === "->" ? el("span", "ui-toolbar-spacer") : item);
     return t;
   }
@@ -441,11 +615,11 @@ globalThis.AtriumUIKit = (() => {
     const along = orientation === "vertical" ? "clientX" : "clientY";
     s.addEventListener("pointerdown", event => {
       if (event.button) return;
-      event.preventDefault(); s.setPointerCapture(event.pointerId); s.classList.add("is-dragging");
+      event.preventDefault(); s.classList.add("is-dragging");
       let last = event[along];
-      const move = e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); };
-      const up = () => { s.classList.remove("is-dragging"); s.removeEventListener("pointermove", move); s.removeEventListener("pointerup", up); s.removeEventListener("pointercancel", up); };
-      s.addEventListener("pointermove", move); s.addEventListener("pointerup", up); s.addEventListener("pointercancel", up);
+      // The drag ends with its capture (released, cancelled or taken), never on a later hover.
+      globalThis.AtriumPointerDrag.follow(s, event, {move: e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); },
+        end: () => s.classList.remove("is-dragging")});
     });
     s.addEventListener("keydown", event => {
       const keys = orientation === "vertical" ? {ArrowLeft: -1, ArrowRight: 1} : {ArrowUp: -1, ArrowDown: 1};
@@ -461,6 +635,69 @@ globalThis.AtriumUIKit = (() => {
     node.classList.add("ui-drop-target");
     if (state) node.dataset.drop = state; else delete node.dataset.drop;
     return node;
+  }
+  /** Make a list's rows reorderable (approved 2026-11-27): Alt+↑/↓ moves the focused row, ↑/↓ move
+   *  focus, and a row's .ui-drag-handle drags it with a mouse, pen or finger (lifted row, insertion
+   *  line, denied target). onMove(from, to) gets row indices and redraws the rows in this same list;
+   *  canMove(from, to) may refuse a target. Give touch users Move Up/Down actions as well. */
+  function reorderable(list, {onMove, canMove = () => true} = {}) {
+    list.dataset.reorder = "";
+    const rows = () => [...list.children].filter(n => n.matches(".ui-row"));
+    const roving = active => { for (const r of rows()) r.tabIndex = r === active ? 0 : -1; };
+    // onMove may return where the moved row is after the list redraws (rows can change around it); focus goes there.
+    const focusAt = (at, i) => queueMicrotask(() => { const all = rows(), r = all[Math.min(Number.isInteger(at) && at >= 0 ? at : i, all.length - 1)]; if (r) { roving(r); r.focus(); } });
+    const prepare = () => {
+      const all = rows();
+      for (const r of all) {
+        r.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+        if (!r.querySelector(":scope > .ui-drag-handle")) r.prepend(dragHandle());
+      }
+      if (all.length && !all.some(r => r.tabIndex === 0)) roving(all[0]);
+    };
+    prepare();
+    new MutationObserver(prepare).observe(list, {childList: true});
+    list.addEventListener("focusin", e => { const r = /** @type {Element} */ (e.target).closest?.(".ui-row"); if (r?.parentElement === list) roving(r); });
+    list.addEventListener("keydown", e => {
+      const row = /** @type {HTMLElement} */ (e.target);
+      if (!row.matches?.(".ui-row") || row.parentElement !== list) return;
+      const all = rows(), i = all.indexOf(row), step = ({ArrowUp: -1, ArrowDown: 1})[e.key];
+      const jump = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+      if (step && e.altKey) {
+        e.preventDefault();
+        if (i + step >= 0 && i + step < all.length && canMove(i, i + step)) focusAt(onMove(i, i + step), i + step);
+      } else if (step || jump != null) {
+        e.preventDefault();
+        const r = all[jump ?? i + step];
+        if (r) { roving(r); r.focus(); }
+      }
+    });
+    list.addEventListener("pointerdown", e => {
+      const handle = /** @type {HTMLElement} */ (e.target).closest?.(".ui-drag-handle"), row = handle?.closest(".ui-row");
+      if (!row || row.parentElement !== list || e.button !== 0) return;
+      e.preventDefault();
+      const all = rows(), from = all.indexOf(row), line = el("div", "ui-drop-line");
+      let to = from, ok = true, denied = null;
+      row.classList.add("ui-drag-lift");
+      const move = ev => {
+        let at = all.findIndex(r => { const b = r.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
+        if (at < 0) at = all.length;
+        to = at > from ? at - 1 : at;
+        ok = to === from || canMove(from, to);
+        if (denied) dropState(denied, null);
+        denied = ok ? null : dropState(all[Math.min(at, all.length - 1)], "denied");
+        if (!ok || to === from) line.remove(); else list.insertBefore(line, all[at] || null);
+      };
+      // The drag ends however its capture ends (a release, a cancel, the list removed mid-drag); only a release commits.
+      const end = ev => {
+        doc.removeEventListener("keydown", escape, true);
+        row.classList.remove("ui-drag-lift"); line.remove(); if (denied) dropState(denied, null);
+        if (ev?.type === "pointerup" && ok && to !== from) focusAt(onMove(from, to), to);
+      };
+      const stop = globalThis.AtriumPointerDrag.follow(handle, e, {move, end});
+      const escape = ev => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); stop(); } };
+      doc.addEventListener("keydown", escape, true);
+    });
+    return list;
   }
   /** A transcript turn. role: user, assistant or tool. body: text or nodes. */
   function turn(role, body, {label} = {}) {
@@ -504,27 +741,30 @@ globalThis.AtriumUIKit = (() => {
   const SEGMENT_ON = ".ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))";
   const segmentOn = g => [...g.children].find(n => n.matches?.(SEGMENT_ON)) || null;
   const segmentFrom = new WeakMap();
+  const segFill = n => globalThis.getComputedStyle(n).getPropertyValue("--ui-seg-fill").trim();
   const segmentPrime = event => {
     const g = event.target?.closest?.(".ui-segmented");
-    if (g) segmentFrom.set(g, segmentOn(g));
+    const from = g && segmentOn(g);
+    if (g && from) segmentFrom.set(g, {el: from, bg: segFill(from)});
   };
   function segmentSlide(event) {
     const g = event.target?.closest?.(".ui-segmented");
     if (!g || !segmentFrom.has(g)) return;
-    const from = segmentFrom.get(g), to = segmentOn(g);
+    const {el: from, bg: fromBg} = segmentFrom.get(g), to = segmentOn(g);
     if (to === from) return; // a label's click comes before its radio's change
     segmentFrom.delete(g);
     const root = doc.documentElement;
     if (!from || !to || !from.isConnected || root.matches("[data-theme=hc],[data-theme-id=hc-light]") ||
       !globalThis.AtriumMotionUI?.moves?.(event)) return;
+    const toBg = segFill(to);
     const box = g.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
-    const place = r => { g.style.setProperty("--ui-thumb-x", (r.left - box.left - g.clientLeft) + "px"); g.style.setProperty("--ui-thumb-s", String(r.width / (a.width || 1))); };
-    g.style.setProperty("--ui-thumb-w", a.width + "px");
+    const place = r => { g.style.setProperty("--ui-thumb-x", (r.left - box.left - g.clientLeft) + "px"); g.style.setProperty("--ui-thumb-w", r.width + "px"); };
+    if (fromBg) g.style.setProperty("--ui-thumb-bg", fromBg);
     clearTimeout(segmentTimers.get(g));
     place(a); g.dataset.sliding = "";
     void g.offsetWidth; // the thumb starts on the old choice
-    place(b); g.dataset.sliding = "go";
-    const done = () => { delete g.dataset.sliding; g.style.removeProperty("--ui-thumb-x"); g.style.removeProperty("--ui-thumb-w"); g.style.removeProperty("--ui-thumb-s"); };
+    place(b); if (toBg) g.style.setProperty("--ui-thumb-bg", toBg); g.dataset.sliding = "go";
+    const done = () => { delete g.dataset.sliding; g.style.removeProperty("--ui-thumb-x"); g.style.removeProperty("--ui-thumb-w"); g.style.removeProperty("--ui-thumb-bg"); };
     const ms = parseFloat(globalThis.getComputedStyle(root).getPropertyValue("--motion-toggle")) || 0;
     segmentTimers.set(g, setTimeout(done, ms + 40));
   }
@@ -535,8 +775,8 @@ globalThis.AtriumUIKit = (() => {
   doc?.addEventListener?.("change", segmentSlide);
   globalThis.AtriumLazy?.need?.("AtriumMotionUI")?.catch?.(() => {});
 
-  return {el, icon, button, iconButton, closeButton, chip, chips, badge, count, dot, field, nullableNumber, analysisField, select, switchRow, checkbox, radioGroup,
-    segmented, tabs, search, adoptSearch, section, propRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,
+  return {el, icon, button, iconButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
+    segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,
     avatar, overlayLabel,
-    splitter, dragHandle, dropState, turn, cite, recording, panel};
+    splitter, dragHandle, dropState, reorderable, turn, cite, recording, panel};
 })();

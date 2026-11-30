@@ -4,7 +4,6 @@
 globalThis.AtriumExtensionPalette = (() => {
   if (!globalThis.AtriumExtensionPaletteDeclarations && typeof require === "function") require("./extension-palette-declarations.js");
   const {id,plain,bounded,keys,declared,validate} = globalThis.AtriumExtensionPaletteDeclarations;
-  const enabled = () => globalThis.AtriumLabs?.notebookEnabled() === true;
   const records = new Map(), mathListeners = new Set(), shortcuts = new Map(), surfacePrefixes = new WeakMap();
   let host, palette, views, loading, mathStamp = "";
 
@@ -12,7 +11,6 @@ globalThis.AtriumExtensionPalette = (() => {
     return module.create({records,host:()=>host,palette,evaluateMath,id,plain,bounded});
   }
   function demandViews() {
-    if (!enabled()) return null;
     if (views) return views;
     if (!globalThis.AtriumExtensionPaletteView && !globalThis.document && typeof require === "function")
       require("./extension-palette-view.js");
@@ -32,7 +30,7 @@ globalThis.AtriumExtensionPalette = (() => {
   }
   function connect() {
     const p = globalThis.AtriumPalette;
-    if (!enabled() || !host || !p?.registerProvider) return;
+    if (!host || !p?.registerProvider) return;
     if (p !== palette) {
       palette=p;
       p.registerProvider("extensions", {
@@ -63,13 +61,13 @@ globalThis.AtriumExtensionPalette = (() => {
   }
   function openShortcut(key, target) {
     const source = shortcuts.get(key)?.e;
-    if (enabled() && shortcutId(key) && host.available(source, true)) globalThis.AtriumNavCommon?.openPalette?.("command", null,
+    if (shortcutId(key) && host.available(source, true)) globalThis.AtriumNavCommon?.openPalette?.("command", null,
       {source: "shortcut", entryKey: key, ...(target ? {target} : {})});
   }
   // Library editors own modal canvases. Use the same compiled Keymap table and its
   // normal conflict winner, leaving unclaimed keys to the active surface.
   function surfaceShortcut(event, surface) {
-    if (!enabled() || !shortcuts.size || !surface?.canvas || event.defaultPrevented || event.isComposing || event.key === "Process" ||
+    if (!shortcuts.size || !surface?.canvas || event.defaultPrevented || event.isComposing || event.key === "Process" ||
         event.target?.closest?.("input,textarea,select,[contenteditable=true],[role=textbox]")) return false;
     const km = globalThis.AtriumKeymap, key = km.eventKey(event), table = km.table(), prefix = surfacePrefixes.get(surface);
     if (key < 0 || key === km.MODIFIER) return false;
@@ -91,7 +89,7 @@ globalThis.AtriumExtensionPalette = (() => {
     const km = globalThis.AtriumKeymap;
     if (!km?.registerCommand) return;
     const desired = new Map();
-    for (const e of records.values()) if (enabled() && host.available(e, true)) for (const def of e.manifest.contributes.paletteCommands || []) {
+    for (const e of records.values()) if (host.available(e, true)) for (const def of e.manifest.contributes.paletteCommands || []) {
       const key = "command:ext:" + e.id + ":" + def.id;
       desired.set(key, {e, def});
     }
@@ -101,7 +99,7 @@ globalThis.AtriumExtensionPalette = (() => {
     }
     for (const [key, {e, def}] of desired) {
       if (shortcuts.has(key) || km.command(key)) continue;
-      const registration = km.registerCommand({id: key, notebook:true, title: def.name, category: "Extensions",
+      const registration = km.registerCommand({id: key, title: def.name, category: "Extensions",
         when: (def.contexts || []).map(k => "kind == " + JSON.stringify(k)).join(" || "),
         run: () => openShortcut(key)});
       shortcuts.set(key, {e, registration, command: km.command(key)});
@@ -138,7 +136,6 @@ globalThis.AtriumExtensionPalette = (() => {
       packageId: e.id, packageVersion: e.manifest.version, packageDigest: e.hash}));
   }
   function mathFunctions() {
-    if (!enabled()) return [];
     const out = [];
     for (const e of records.values()) if (host.available(e, false) && e.hash) out.push(...declarations(e));
     return out;
@@ -185,7 +182,7 @@ globalThis.AtriumExtensionPalette = (() => {
     if (!Number.isFinite(result?.value) || result.dimension !== def.returns) throw Error("The calculation returned an invalid quantity.");
     return {value: result.value, dimension: result.dimension, ...(bounded(result.display, 160) ? {display: result.display} : {})};
   }
-  globalThis.AtriumLazy?.register("AtriumExtensionPaletteView", {scripts:["extension-host/extension-palette-view.js"]});
+  globalThis.AtriumLazy?.register("AtriumExtensionPaletteView", {scripts:["extension-host/extension-palette-view.js"], deps:["AtriumBase64"]});
   globalThis.addEventListener?.("waffle-palette-ready", connect);
   return Object.freeze({connect, ready:demandViews, validate, declared, validateMathPackage, add, remove, invalidate, shortcutId, surfaceShortcut, mathFunctions, onMathFunctionsChanged, evaluateMath, attach(h) { host = h; connect(); }});
 })();

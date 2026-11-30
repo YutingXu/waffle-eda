@@ -65,6 +65,7 @@ globalThis.AtriumCanvas = (() => {
   }
   const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const localBox=PCB.localBounds, partBox=PCB.partBounds;
+  const partGeom=(def,kind,i)=>{const g=A.geometries(def,kind);return A.gate?A.gate(g,i):g;};
   function boxCorners(b) { return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]; }
   function drawPath(ctx, points, closed = false) {
     if (!points?.length) return false;
@@ -249,7 +250,7 @@ globalThis.AtriumCanvas = (() => {
     if(stroke!==null){ctx.lineWidth=Math.max(.9/scale,stroke);ctx.stroke();}
   }
   function referencePositions(item, def, kind, scale) {
-    const b = partBox(item,A.geometries(def,kind));
+    const b = partBox(item,partGeom(def,kind,item));
     if (kind === "pcb") {
       const h = .68;
       return {ref:[(b[0]+b[2])/2,b[1]-.39],refSize:h,align:"center"};
@@ -485,7 +486,7 @@ globalThis.AtriumCanvas = (() => {
       return b&&expand(b,width/2);
     }
     if(i.kind==="part"){
-      const def=doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),geom=A.geometries(def,doc.kind);
+      const def=doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),geom=partGeom(def,doc.kind,i);
       let b=A.bounds(boxCorners(geometryPaintBox(geom,pcb)).map(p=>A.world(p,i)));
       const labels=pcb&&i.mirror?geom?.shapes:variableFootprintText.get(geom);
       for(const s of labels||[]){
@@ -510,6 +511,7 @@ globalThis.AtriumCanvas = (() => {
       }
       if(!pcb&&SCH&&!def?.sourceSymbolShapes)for(const pin of def?.schDrawing?.pins||[]){
         if(pin.part>0&&pin.part!==(i.unit||i.part||1))continue;
+        if(pin.alt!=null&&!!pin.alt!==!!i.alt)continue;
         const start=A.world(pin.start,i),end=A.world(pin.end,i),mid=[(start[0]+end[0])/2,(start[1]+end[1])/2];
         const font=def.schDrawing.pinFont;
         if(pin.name)b=union(b,discBox(...start,(font?Math.abs(pin.nameMargin??1.778):.6)+textHalo(pin.name,pin.nameFont?.size||font?.size||SCH.fontSize)));
@@ -556,12 +558,6 @@ globalThis.AtriumCanvas = (() => {
     const accent=pcb ? PCB.system.selection : SCH?.select||color.select;
     const schBox=(b)=>SCH?SCH.selection(ctx,b,scale):selectionBox(ctx,b,scale,false);
     const schObj=!pcb&&globalThis.AtriumSchObjects;
-    if(!pcb && globalThis.AtriumLabs?.notebookEnabled()===false && A.notebookItemKind(i)){
-      const compat=globalThis.AtriumNotebookCompat;
-      if(compat)compat.draw(ctx,i,doc,{...opts,scale,selected,schBox});
-      else if(!globalThis.AtriumLazy?.pending?.("AtriumNotebookCompat"))globalThis.AtriumLazy?.need?.("AtriumNotebookCompat").then(()=>globalThis.AtriumNavHost?.invalidate?.(),()=>{});
-      return;
-    }
     const markup=pcb?null:globalThis.AtriumMarkup;
     if(markup?.kind(i)){
       if(opts.notesDeferred)return;
@@ -576,7 +572,7 @@ globalThis.AtriumCanvas = (() => {
     }
     if (i.kind==="part") {
       drawPart(ctx,i,doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),doc.kind,scale,opts,substrate);
-      if (selected) pcb ? boardSelectionBox(ctx,partBox(i,A.geometries(getDef(defs,i,doc),doc.kind)),scale) : schBox(partBox(i,A.geometries(getDef(defs,i,doc),doc.kind)));
+      if (selected) pcb ? boardSelectionBox(ctx,partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)),scale) : schBox(partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)));
     } else if (i.keepout===true && pcb && i.points && globalThis.AtriumPCBDraw) {
       return AtriumPCBDraw.drawKeepout(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false),bandBounds});
     } else if (i.dimension && pcb && globalThis.AtriumPCBDraw) {
@@ -822,7 +818,7 @@ globalThis.AtriumCanvas = (() => {
   let bodyHit=false;
   function hitDistance(i, p, defs, doc, tol, scale, opts) {
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
-    if(doc.kind==="schematic" && globalThis.AtriumLabs?.notebookEnabled()!==false && globalThis.AtriumMarkup?.kind(i))return AtriumMarkup.hit(i,doc,p,tol,opts);
+    if(doc.kind==="schematic" && globalThis.AtriumMarkup?.kind(i))return AtriumMarkup.hit(i,doc,p,tol,opts);
     if(i.dimension && doc.kind==="pcb" && globalThis.AtriumPCBDraw)return AtriumPCBDraw.dimensionHit(i,p);
     if(doc.kind!=="pcb"&&globalThis.AtriumSchObjects?.KINDS.has(i.kind))return AtriumSchObjects.hit(i,p,tol);
     if (i.points) {
@@ -992,7 +988,8 @@ globalThis.AtriumCanvas = (() => {
   }
   function pourPrint(doc){
     const d=doc.pcbDrawing,pours=d?.pours,out=[d,doc.sourcePourSignature,d?.pourSignatures,d?.pourSignatureVersion,globalThis.AtriumPourMarker?.read(d),d?.importedPourSignature,d?.sourceHatchSignature,pours,Array.isArray(pours)?pours.length:-1];
-    if(Array.isArray(pours))for(const r of pours)out.push(r,r?.data,r?.count,r?.polygon,r?.net,r?.layer,r?.links,...(r?.bounds||[]));
+    const k=globalThis.AtriumPCBPours?.dataKey,data=r=>k?k(r):r?.data;
+    if(Array.isArray(pours))for(const r of pours)out.push(r,data(r),r?.count,r?.polygon,r?.net,r?.layer,r?.links,...(r?.bounds||[]));
     return out;
   }
   const samePrint=(a,b)=>a.length===b.length && a.every((v,n)=>same(v,b[n]));
@@ -1782,7 +1779,17 @@ globalThis.AtriumCanvas = (() => {
         // Strips are drawn with the camera that matches the shifted pixels exactly.
         const ax=DX/dpr,ay=DY/dpr,tx=cx,ty=cy;
         cx=s.cx-ax/(f*scale);cy=s.cy-ay/scale;
-        for(const strip of I.exposedPanStrips(width,height,ax,ay,opts))paint(doc,defs,opts,strip,false,false,pourView);
+        const strips=I.exposedPanStrips(width,height,ax,ay,opts);
+        if(doc.kind==="drawing" && strips.length>1){
+          // Drawing artwork is an overlay. Paint it once through the combined clip.
+          ctx.save();
+          try{
+            ctx.setTransform(dpr,0,0,dpr,0,0);ctx.beginPath();
+            for(const [x0,y0,x1,y1] of strips)ctx.rect(x0,y0,x1-x0,y1-y0);
+            ctx.clip();
+            paint(doc,defs,opts,null,false,false,pourView,strips);
+          }finally{ctx.restore();}
+        }else for(const strip of strips)paint(doc,defs,opts,strip,false,false,pourView);
         s.cx=cx;s.cy=cy;cx=tx;cy=ty;
         return true;
       }
@@ -1912,14 +1919,14 @@ globalThis.AtriumCanvas = (() => {
       // complete before either frame and can undergo the normal edit transaction.
       if(openingOverview?.doc===doc && last?.[0]===doc)render(...last);
     }
-    function render(doc,defs,opts={}) {
+    function render(doc,defs,opts={},measured) {
       const perf=globalThis.AtriumDiagnostics?.performance;
-      if(!perf)return renderFrame(doc,defs,opts);
+      if(!perf)return renderFrame(doc,defs,opts,null,measured);
       const kind=doc.kind;
       const span=!opts.print && canvas.isConnected && ("reuseBase" in opts || opts.editorPane) &&
         (kind==="pcb" || kind==="schematic" || kind==="panel" && globalThis.AtriumPanel) ? perf.begin(kind,"draw") : null;
-      if(!span)return renderFrame(doc,defs,opts);
-      try{return renderFrame(doc,defs,opts,span);}
+      if(!span)return renderFrame(doc,defs,opts,null,measured);
+      try{return renderFrame(doc,defs,opts,span,measured);}
       catch(error){span.end("failed");throw error;}
     }
     function finishDraw(span,partial=false){
@@ -1929,7 +1936,7 @@ globalThis.AtriumCanvas = (() => {
       span.end(partial || canvas.inert || canvas.closest?.("[hidden], [inert]") ||
         globalThis.AtriumPower?.visible?.()===false || globalThis.document?.visibilityState==="hidden" ? "completed" : "visible");
     }
-    function renderFrame(doc,defs,opts,span) {
+    function renderFrame(doc,defs,opts,span,measured) {
       if(doc.kind==="panel" && globalThis.AtriumPanel)[doc,defs]=projectedPanel(doc,defs);
       const g=gesture, cold=last?.[0]!==doc;
       const overview=cold && !g && !opts.noReuse && !opts.print && !rotation && repaint &&
@@ -1941,7 +1948,7 @@ globalThis.AtriumCanvas = (() => {
       gesture=false;last=[doc,defs,opts];
       if(deferred&&(deferred.doc!==doc||!showingAirwires()))cancelAirwires();
       if(!showingAirwires())waitForSave=false;
-      dimensions();
+      dimensions(measured);
       if(!width || !height){span?.end("cancelled");return;}
       if(doc.kind!=="pcb")flipped=false;
       noteView(doc,opts);
@@ -1997,7 +2004,7 @@ globalThis.AtriumCanvas = (() => {
       if(pcb && opts.boardHandles)boardHandles(opts.boardHandles,opts.boardHandleActive);
     }
     // bare: the board layer only (canvas-fast.js repaints selection boxes into its copy).
-    function paint(doc,defs,opts,area,bare,unclipped=false,frame=doc.kind==="pcb"?pourFrame(doc,defs,opts):null) {
+    function paint(doc,defs,opts,area,bare,unclipped=false,frame=doc.kind==="pcb"?pourFrame(doc,defs,opts):null,damageRects) {
       const pcb=doc.kind==="pcb",substrate=hasSubstrate(doc,opts);
       if(!pcb)flipped=false;
       const clipped=area&&!(bare&&unclipped);
@@ -2010,7 +2017,7 @@ globalThis.AtriumCanvas = (() => {
       const count=paintArtwork(doc,defs,opts,area,pcb,substrate,F,artwork,frame);
       if(F)F.saved(I,doc,defs,opts,now()-t0,count,frame);
       if(bare){if(clipped)ctx.restore();return;}
-      paintTop(doc,defs,opts,area,pcb,substrate,undefined,artwork,frame);
+      paintTop(doc,defs,opts,area,pcb,substrate,damageRects,artwork,frame);
     }
     // Overlay effects extend past the damage rectangle by CSS pixels. Pad it
     // before inverting the camera, so the world bounds include rotated corners.
@@ -2046,7 +2053,7 @@ globalThis.AtriumCanvas = (() => {
       else{
         if(!area){lodUsed=false;orderUsed=null;}
         opts={...opts,imageViewport:viewport};
-        if(!opts.notesDeferred && globalThis.AtriumLabs?.notebookEnabled()!==false && globalThis.AtriumMarkup && doc.kind==="schematic"){
+        if(!opts.notesDeferred && globalThis.AtriumMarkup && doc.kind==="schematic"){
           opts={...opts,leaderDrawn:true,noteIndexes:new Map(),drawnGestures:new Set(),notesPolicy:AtriumMarkup.policy(doc,opts),notesDark:AtriumMarkup.darkPaper(opts)};
           AtriumMarkup.drawLeaders(ctx,doc,defs,opts,viewport);
         }
@@ -2253,7 +2260,7 @@ globalThis.AtriumCanvas = (() => {
       for(const i of nearby){
         if((doc.kind==="pcb"?!boardVisible(i,opts):!visible(i,opts.hidden)) || i.id===opts.exclude)continue;
         if(i.kind==="part"){
-          const def=getDef(defs,i,doc),b=partBox(i,A.geometries(def,doc.kind));
+          const def=getDef(defs,i,doc),b=partBox(i,partGeom(def,doc.kind,i));
           if(p[0]<b[0]-distance || p[0]>b[2]+distance || p[1]<b[1]-distance || p[1]>b[3]+distance)continue;
           for(const pin of A.pins(i,def,doc.kind)) {
             if(!pin.hidden && (doc.kind!=="pcb" || canContact(pin,i,opts)))consider(pin.at);
@@ -2278,7 +2285,7 @@ globalThis.AtriumCanvas = (() => {
       return best || q;
     }
     function selectable(item,doc,opts,defs){
-      const kind=doc.kind==="schematic" && globalThis.AtriumLabs?.notebookEnabled()!==false && globalThis.AtriumMarkup?.kind(item);
+      const kind=doc.kind==="schematic" && globalThis.AtriumMarkup?.kind(item);
       if(kind && !AtriumMarkup.policy(doc,opts).hit({kind,id:item.id}))return false;
       if(doc.kind!=="pcb")return visible(item,opts.hidden);
       if(item.kind!=="part")return boardVisible(item,opts) || PCB.traceOpenings(item,boardLayer(item)).some(o=>boardVisible(o,opts));

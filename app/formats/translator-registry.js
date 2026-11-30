@@ -30,19 +30,48 @@ globalThis.AtriumTranslatorRegistry = (() => {
   const extensions = (direction = "import") => [...new Set(list(direction).flatMap(row => row.extensions))];
   const accept = direction => extensions(direction).join(",");
 
+  function prefix(bytes) {
+    const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" :
+      bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
+    return new TextDecoder(encoding).decode(bytes.subarray(0,limits.sniffBytes)).trimStart();
+  }
+
+  function jsonHeader(text) {
+    let depth = 0, design = false, format, kind, version;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === "{" || ch === "[") { depth++; continue; }
+      if (ch === "}" || ch === "]") { if (!--depth) break; continue; }
+      if (ch !== '"') continue;
+      const begin = ++i;
+      while (i < text.length && text[i] !== '"') { if (text[i] === "\\") i++; i++; }
+      if (depth !== 1 || i - begin > 24) continue;
+      const key = text.slice(begin,i), value = /^\s*:\s*/.exec(text.slice(i+1,i+65));
+      if (!value) continue;
+      const start = i+1+value[0].length;
+      if (["documents","library","sheets"].includes(key) && text[start] === "[") design = true;
+      if (key === "format" || key === "kind" || key === "formatVersion") {
+        const token = /^"([a-zA-Z0-9_.-]{1,48})"/.exec(text.slice(start,start+52))?.[1];
+        if (key === "format") format = token;
+        if (key === "kind") kind = token;
+        if (key === "formatVersion") version = token;
+      }
+    }
+    return {format,kind,version,design};
+  }
+
   // A detector looks only at a bounded header.
   // It selects a parser. That parser still validates the complete file inside the worker.
   function detect(name, input) {
     const bytes = ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) :
       input instanceof ArrayBuffer ? new Uint8Array(input) : null;
     if (!bytes) return null;
-    const obsolete = globalThis.AtriumObsoleteProject, ext = suffix(name);
-    obsolete.reject(bytes,name);
-    const head = obsolete.prefix(bytes,limits.sniffBytes);
+    const ext = suffix(name);
+    const head = prefix(bytes);
     const named = forName(name);
     if (head.startsWith("{")) {
       if (/^\{[^\r\n]*\}\s*[\r\n]\s*\{/.test(head)) return null;
-      const header = obsolete.header(head);
+      const header = jsonHeader(head);
       if (header.format === "atrium-library") return get("waffle-library");
       if (header.kind && header.version && !header.design) return null;
     }
@@ -60,6 +89,8 @@ globalThis.AtriumTranslatorRegistry = (() => {
       const header = head.split(/[\r\n]/, 1)[0].split(",").map(c => c.trim().replace(/^"|"$/g, "").toLowerCase());
       return header.includes("net") && header.some(c => ["designator", "ref", "reference", "component"].includes(c)) ? get("netlist-csv") : null;
     }
+    if (ext === ".tsv") return null;
+    if (ext === ".xlsx") return bytes[0] === 0x50 && bytes[1] === 0x4b ? get("altium-dblib") : null;
     if (ext === ".xml") return null;
     return named;
   }

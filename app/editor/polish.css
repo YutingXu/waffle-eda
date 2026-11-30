@@ -25,7 +25,7 @@
 .layer-tab:focus-visible,.tool:focus-visible,.command-link:focus-visible,.document-tab:focus-visible,
 .nav-rows button:focus-visible,.section-toggle:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-2px}
 :is(.nav-rows button[aria-current=true],.nav-rows button[aria-selected=true]):focus-visible {outline-color:var(--selection-ink)}
-:is(.work-dialog,.lib-dialog) button.sp-primary:focus-visible {outline-color:var(--on-primary)}
+:is(.work-dialog,.lib-dialog,.lib-editor-surface) button.sp-primary:focus-visible {outline-color:var(--on-primary)}
 /* The design canvas is the main work surface and draws its own selection, so focus never
    rings the whole sheet: not for pointer focus, nor when a shortcut (/, Escape, Ctrl+Tab, a
    closed dialog) hands focus back. When Tab reaches it (shell.js sets data-focus-nav), a rule
@@ -43,15 +43,12 @@
 /* ---- Empty states ------------------------------------------------------------------ */
 /* Nets panel with nothing to list: say why and what to do (nets-panel.js has no message). */
 .panel-nets .nets-scroll:not(:has(tr[data-r]))::after {content:"No nets yet. Nets appear once wires or tracks connect component pins.";display:block;margin:8px;color:var(--muted);font-size:var(--fs-11);line-height:1.5}
-/* Polygon Pour: give the control column room for "All Same Net Objects" next to the unit slot. */
-.polygon-pour-dialog .pp-field {grid-template-columns:minmax(118px,.75fr) minmax(0,1fr)}
 
 /* ---- Design system: shared components (docs/design-system.md) ---------------------- */
 /* Close buttons are the library's .ui-close (ui/components.css). */
 button.sch-entry-remove {display:inline-flex;align-items:center;justify-content:center;padding:0;font-size:0;line-height:0}
-/* Empty states: muted 12 px text, relaxed leading, wherever a module shows one. */
-:is(.ui-empty,.empty-state,.ann-empty,.ds-empty,.eco-empty,.km-empty,.nav-palette-empty,.pm-empty,.navp-empty,.si-empty,.stress-empty,.sp-empty,.recover-empty) {
-  color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose)}
+/* Empty states: every module now uses .ui-empty directly (ui/components.css). */
+.empty-state {color:var(--muted);font-size:var(--fs-12);line-height:var(--lh-loose)}
 /* Pills and badges: one shape and one size. */
 
 /* ---- Motion (docs/design-system.md › Motion) --------------------------------------- */
@@ -82,5 +79,3 @@ button.sch-entry-remove {display:inline-flex;align-items:center;justify-content:
 .statusbar :is(.route-feel-chip,.status-sync) {flex:0 1 auto;min-width:0;overflow:hidden}
 .statusbar :is(.route-feel-text,.sync-text) {min-width:0;overflow:hidden;text-overflow:ellipsis}
 .statusbar .sync-dot {flex:none}
-/* The hatch controls apply to hatched fills. */
-.polygon-pour-dialog .pp-fill:not(:has(> .pp-check:nth-child(2) input:checked)) .pp-hatch {opacity:.38;pointer-events:none}

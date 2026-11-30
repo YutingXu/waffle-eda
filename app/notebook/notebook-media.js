@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 // Coordinate native and worker codecs. Encoded originals always come from a selected
 // File or the current folder reader. Display data is disposable and lives outside the model.
 globalThis.AtriumNotebookMedia = (()=>{
@@ -6,12 +7,8 @@ globalThis.AtriumNotebookMedia = (()=>{
   let pool;
   const abortError=()=>new DOMException("Cancelled","AbortError");
   const checkSignal=s=>{if(s?.aborted)throw abortError();};
-  const to64=bytes=>{
-    if(bytes.toBase64)return bytes.toBase64();
-    let text="";for(let p=0;p<bytes.length;p+=32768)text+=String.fromCharCode(...bytes.subarray(p,p+32768));
-    return btoa(text);
-  };
-  const from64=s=>Uint8Array.fromBase64?Uint8Array.fromBase64(s):Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+  const to64=bytes=>G.AtriumBase64.encode(bytes);
+  const from64=s=>G.AtriumBase64.decode(s);
   function mediaPool() {
     if(!pool) {
       const root=new URL("./",document.baseURI).href;

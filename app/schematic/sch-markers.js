@@ -31,6 +31,8 @@ globalThis.AtriumSchMarkers = (() => {
     const W = G.AtriumWaivers;
     if (W && p && out.length) { const m = W.match(p, out, {doc: d}), hidden = new Set(m.waived.map(x => x.violation)); out = out.filter(x => !hidden.has(x)); }
     if (d && out.length) place(d, out);
+    // Lists of another project's sheets go when this one's are cached: a closed project is not kept alive.
+    for (const [id, entry] of cache) if (entry.project !== p) cache.delete(id);
     cache.set(docId, {stamp, project: p, list: out});
     return out;
   }
@@ -138,8 +140,10 @@ globalThis.AtriumSchMarkers = (() => {
   function groupAt(pane, x, y) {
     const d = host.docById?.(pane.docId) || host.doc();
     if (d?.kind !== "schematic") return null;
+    const rows = list(d.id);
+    if (!rows.length) return null;
     const b = pane.canvas.getBoundingClientRect(), M = P();
-    return M.pick(markerPlan(d, list(d.id), M.paneFrame(pane, b)), x - b.left, y - b.top);
+    return M.pick(markerPlan(d, rows, M.paneFrame(pane, b)), x - b.left, y - b.top);
   }
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.rep || null;
   // One status-bar line while a marker is hovered (no pop-up).

@@ -155,7 +155,7 @@ globalThis.AtriumImport = (() => {
   // Copy only the same bounded header inspected by the real worker detector.
   function detect(name, input, options = {}) {
     return run(() => {
-      const bytes = byteView(input), sample = new Uint8Array(bytes.subarray(0,globalThis.AtriumObsoleteProject.limit));
+      const bytes = byteView(input), sample = new Uint8Array(bytes.subarray(0,globalThis.AtriumTranslatorRegistry.limits.sniffBytes));
       return [{operation: "detect", name, buffer: sample.buffer}, [sample.buffer]];
     }, options);
   }
@@ -274,11 +274,12 @@ globalThis.AtriumImport = (() => {
       return [{operation: "foreign-set", files: members}, buffers];
     }, options);
   }
-  function prepareSource(doc, library, bytes) {
+  function prepareSource(doc, library, bytes, options = {}) {
     return run(() => {
       const ids = new Set(doc.items.filter(item => item.kind === "part").map(item => item.def));
       const [member] = filePayload([{name: doc.sourceName, bytes}], {}).members;
-      return [{operation: "source-copy", name: doc.sourceName, doc, library: library.filter(def => ids.has(def.id)), buffer: member.buffer}, [member.buffer]];
+      return [{operation: "source-copy", name: doc.sourceName, doc, library: library.filter(def => ids.has(def.id)),
+        ...(options.project ? {project: options.project} : {}), buffer: member.buffer}, [member.buffer]];
     });
   }
   function cancel() { cancelEpoch++; if (jobsInFlight) connection?.cancel(); }
@@ -431,11 +432,12 @@ globalThis.AtriumImport = (() => {
     if (manifest?.drillPlots?.length) after.sourceDrillPlots = manifest.drillPlots;
     if (manifest?.parameters && !Array.isArray(after.parameters)) after.parameters = {...manifest.parameters, ...(after.parameters || {})}; /* PrjPcb parameters (gerber-parity-2) */
     const links = L.reconcile(after, docs, manifest?.netScope);
+    const appliedVariants = L.applyVariants?.(after, manifest);
     // Altium's per-sheet component classes that equal the classes Waffle generates from the linked sheets.
     const settled = (L.settleComponentClasses(after, docs) || []).map(({board, note}) => (board.sourceName || board.name) + " — " + note);
     if (own && !after.documents.some(d => d.kind === "pcb")) after.documents.push(L.placeholder("pcb", "Board layout"));
     if (own && !after.documents.some(d => d.kind === "schematic")) after.documents.push(L.placeholder("schematic", "Schematic"));
-    after.importNotes = [...new Set([...(after.importNotes || []), ...links.notes, ...all.flatMap((v, i) => v.notes.map(n => files[i].name + " — " + n)), ...settled])];
+    after.importNotes = [...new Set([...(after.importNotes || []), ...links.notes, ...(appliedVariants?.notes || []), ...all.flatMap((v, i) => v.notes.map(n => files[i].name + " — " + n)), ...settled])];
     if (own) globalThis.AtriumPCB?.addProfileJobs?.(after, manifest);
     return {after, newDoc: docs[0]?.id || current, openLib: !docs.length, libraryTarget: libs.some(l => l.symbol) ? "schematic" : "pcb"};
   }

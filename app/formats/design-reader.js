@@ -46,12 +46,13 @@ globalThis.AtriumDesignReader = (() => {
     if (files.length > limits.files || files.some(f => f.size > limits.fileBytes) || files.reduce((sum, f) => sum + (f.size || 0), 0) > limits.totalBytes)
       throw Error("The selected files exceed the translator size or file count limit.");
     const altiumSheet = files.some(file => /\.schdoc$/i.test(file.name));
+    const dbLib = files.some(file => /\.(?:dblib|svndblib)$/i.test(file.name));
     for (const file of files) {
       work.check();
       if (!file.slice || inspected.has(file)) continue;
-      const bytes = new Uint8Array(await file.slice(0,AtriumObsoleteProject.limit).arrayBuffer());
+      const bytes = new Uint8Array(await file.slice(0,limits.sniffBytes).arrayBuffer());
       work.check();
-      if (!R.detect(file.name,bytes) && !(altiumSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name))) {
+      if (!R.detect(file.name,bytes) && !(altiumSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name)) && !(dbLib && /\.(?:csv|tsv|txt|xlsx)$/i.test(file.name))) {
         const named = R.forName(file.name,null);
         if (named && !named.import) throw Error(named.label + " has no import translator.");
         throw Error("Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + file.name);
@@ -85,11 +86,12 @@ globalThis.AtriumDesignReader = (() => {
       input.push({name: file.name, ...(path !== file.name || file.altiumPath ? {path} : {}), bytes});
     }
     const first = input[0], hint = registry().forName(first.name);
+    const hasDbLib = input.some(f => /\.(?:dblib|svndblib)$/i.test(f.name));
     // Netlists and portable components open their own review workflows. Only those or
     // ambiguous/renamed files need a separate worker look at their header before import.
-    const alternate = !hint || hint.id.startsWith("netlist-") || hint.id === "waffle-library" || /\.(json|xml)$/i.test(first.name);
+    const alternate = !hasDbLib && (!hint || hint.id.startsWith("netlist-") || hint.id === "waffle-library" || /\.(json|xml)$/i.test(first.name));
     const primary = alternate ? (await client.detect(first.name, first.bytes, {signal:work.signal}))?.id : hint.id;
-    if (primary === "waffle-library" || primary?.startsWith("netlist-")) return {files, input, specialized: primary};
+    if (!hasDbLib && (primary === "waffle-library" || primary?.startsWith("netlist-"))) return {files, input, specialized: primary};
     const result = await client.import(input, {...options, transferInput: true, signal: work.signal, onProgress(p) {
       if (work.cancelled) return;
       if (work.bar) work.bar.update(p);
@@ -216,19 +218,21 @@ globalThis.AtriumDesignReader = (() => {
     return {read:input, reports, designOpen, unchanged, ...plan};
   }
 
-  async function open(files, options, host, {context, mayReplace, adopt, report, fitOpened, prepareImported, activateImported, progress: bar}) {
+  // Replacing the project is one leave-project transaction (project/leave-project.js): asked before the design
+  // is prepared, asked again just before it is adopted, committed with the adoption, cancelled on any other exit.
+  async function open(files, options, host, {context, leave, adopt, report, fitOpened, prepareImported, activateImported, progress: bar}) {
     const work = progress(options, bar);
-    let opened = false;
+    let opened = false, t = null;
     try {
       const plan = await planOpen(files, options, work, host, context);
       if (!plan) return false;
       if ("handled" in plan) return opened = plan.handled;
       const {read, ids, openLib, reports} = plan, H = globalThis.AtriumHost;
       const replacing = !openLib && !options.into;
-      if (replacing && !await mayReplace(!host.isStarter() && !!H && plan.designOpen)) return false;
+      t = replacing ? leave({confirmClean: !host.isStarter() && !!H && plan.designOpen}) : null;
+      if (t && !await t.ask()) return false;
       work.check();
-      const destination = host.project(), revision = host.revision();
-      const current = replacing ? () => destination === host.project() && revision === host.revision() : plan.unchanged;
+      const current = replacing ? () => t.current() : plan.unchanged;
       bar?.stage?.(.92, .97, 0, "Preparing the project…");
       const names = read.files.map(f => f.name), format = registry().get(read.report.translator);
       await host.prepareWorkbench?.(plan.after,{starterView:false});
@@ -237,10 +241,14 @@ globalThis.AtriumDesignReader = (() => {
       const imported = replacing && format?.group === "design"
         ? await prepareImported({read,reports,plan,format,names,signal:work.signal}) : null;
       work.check();
+      // Work changed while the files loaded (an editor tab, a note, the project) asks again now.
+      if (t && (!await t.ready() || !t.current())) return false;
+      work.check();
       options.beforeCommit?.();
       bar?.stage?.(.97, 1, 0, "Opening the project…");
       if (replacing) H?.clearProjectPath?.();
       adopt(plan,imported);
+      t?.commit();
       let entry;
       try {
         if (replacing) H?.acceptHistorySource?.(read.files);
@@ -260,7 +268,7 @@ globalThis.AtriumDesignReader = (() => {
       if (work.cancelled || error.name === "AbortError" || ["cancelled","stale_target"].includes(error.code)) host.info("Import cancelled.");
       else {host.info(error.message); report([error.message], "Couldn’t open this file");}
       return false;
-    } finally {work.close(); globalThis.AtriumHost?.finishedOpening?.(opened);}
+    } finally {t?.cancel(); work.close(); globalThis.AtriumHost?.finishedOpening?.(opened);}
   }
 
   async function prepare(project, files, work, info) {

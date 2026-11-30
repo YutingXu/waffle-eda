@@ -91,7 +91,6 @@ button:disabled {opacity:.38;cursor:default}
 ::placeholder {color:var(--muted);opacity:1}
 .visually-hidden {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 [hidden] {display:none!important}
-html:not([data-notebook-labs]) [data-notebook-action] {display:none!important}
 h1,h2,h3,h4,p {margin:0}
 .icon-bank {width:0;height:0;position:absolute;overflow:hidden}
 .icon {display:block;width:var(--chrome-glyph-size);height:var(--chrome-glyph-size);flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
@@ -291,8 +290,8 @@ h1,h2,h3,h4,p {margin:0}
 .active-bar .tool-label {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .active-bar .tool-divider {height:18px;margin:0 var(--s-2)}
 /* Drawing documents (drawing.js): the Active Bar shows the drawing tools (data-scope="drawing"), not the
-   schematic and board ones, which have no meaning on a sheet of views. */
-body[data-kind="drawing"] #tools .tool:is([data-action="library"],[data-action="route"],[data-action="via"],[data-action="junction"],[data-action="label"],[data-action="measure"]) {display:none}
+   schematic and board ones (data-hide-kind="drawing"), which have no meaning on a sheet of views. */
+body[data-kind="drawing"] #tools .tool[data-hide-kind~="drawing"] {display:none}
 
 /* PCB layer tabs */
 .layer-bar {--ui-toolbar-sep-margin:var(--s-4);display:flex;align-items:center;flex:none;gap:var(--s-6);height:var(--chrome-layer-height);
@@ -381,7 +380,7 @@ body > .statusbar {order:2}
 @media (max-width:380px) {
   .statusbar :is(.status-grid,.status-snap,#status-problems) {padding-inline:0}
   .statusbar #grid-value {max-inline-size:6ch;overflow:hidden;text-overflow:ellipsis}
-  .statusbar #zoom-value {inline-size:var(--s-32)}
+  .statusbar #zoom-value {inline-size:calc(2 * var(--s-16))}
 }
 
 /* Properties panel */
@@ -400,7 +399,6 @@ body > .statusbar {order:2}
 #inspector dd {min-width:0;margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #inspector label:where(:not(.ui-prop-row,.ui-switch-row)) {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);min-height:calc(26px + var(--d-row));margin:1px 0;font-size:var(--fs-12);color:var(--muted)}
 #inspector :is(input:not([type="checkbox"]),select,textarea):where(:not(.ui-prop-row *)) {display:block;min-inline-size:0;inline-size:58%}
-#inspector textarea:not(.ui-field) {background:var(--field);color:var(--ink);border:1px solid var(--input-line);border-radius:var(--r-sm);padding:2px 6px;height:calc(23px + var(--d-row));font-size:var(--fs-12)}
 #inspector input[type="number"],#inspector input[data-unit] {font-variant-numeric:tabular-nums}
 #inspector input[type="checkbox"] {accent-color:var(--accent)}
 #inspector p {color:var(--muted);font-size:var(--fs-12);line-height:1.5;overflow-wrap:anywhere}
@@ -488,7 +486,7 @@ body > .statusbar {order:2}
   /* Canvas motion while routing (route-feel.js reads these once): shove, settle flash, halo fade, gloss, via ring, glyph hold. */
   --motion-push:var(--motion-instant);--motion-settle:var(--motion-base);--motion-fade:var(--motion-fast);--motion-gloss:var(--motion-fast);--motion-via:var(--motion-base);--motion-glyph-hold:1000ms}
 @media (hover:hover) and (pointer:fine) {
-  .command-link,.work-dialog button:is(.ui-stepper-button,:not(.ui-button)),.message-dialog button:not(.ui-button) {
+  .command-link,.work-dialog button:not(.ui-button),.message-dialog button:not(.ui-button) {
     transition:background-color var(--motion-instant) ease,color var(--motion-instant) ease}
 }
 @keyframes atrium-rise {from {opacity:0;translate:0 calc(3px * var(--motion-move))}}
@@ -527,7 +525,8 @@ body > .statusbar {order:2}
 
 /* The generic part editor (generic-parts-ui.js) still writes .field-row rows into Properties. */
 #inspector label.field-row > span {flex-shrink:1;min-width:0;overflow-wrap:anywhere}
-#inspector label.field-row:has(> input:not([type=checkbox],[type=radio],[type=range],[type=color]),> textarea,> .ui-field-measure) {align-items:baseline}
+#inspector label.field-row:has(> input:not([type=checkbox],[type=radio],[type=range],[type=color]),> .ui-field-measure) {align-items:center}
+#inspector label.field-row:has(> textarea) {align-items:baseline}
 /* Empty panels: one quiet sentence with the next step. */
 .empty-state {margin:8px;color:var(--muted);font-size:var(--fs-11);line-height:1.5}
 

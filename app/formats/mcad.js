@@ -72,12 +72,38 @@ globalThis.AtriumMCAD = (() => {
     if (["component", "route", "via", "keepin", "other"].includes(i.mcadKind)) return i.mcadKind;
     return i.keepout === true && COPPER(i.layer) ? "route" : "component";
   }
+  function normSlot(slot) {
+    if (!Array.isArray(slot) || slot.length !== 2) return null;
+    const p = [r4(slot[0][0]), r4(slot[0][1])], q = [r4(slot[1][0]), r4(slot[1][1])];
+    if (Math.hypot(q[0] - p[0], q[1] - p[1]) <= EPS) return null;
+    return p[0] < q[0] - 1e-6 || Math.abs(p[0] - q[0]) <= 1e-6 && p[1] <= q[1] ? [p, q] : [q, p];
+  }
+  function sameSlot(a, b, tol = EPS) {
+    const sa = normSlot(a), sb = normSlot(b);
+    if (!sa && !sb) return true;
+    if (!sa || !sb) return false;
+    return Math.hypot(sa[0][0] - sb[0][0], sa[0][1] - sb[0][1]) <= tol && Math.hypot(sa[1][0] - sb[1][0], sa[1][1] - sb[1][1]) <= tol
+      || Math.hypot(sa[0][0] - sb[1][0], sa[0][1] - sb[1][1]) <= tol && Math.hypot(sa[1][0] - sb[0][0], sa[1][1] - sb[0][1]) <= tol;
+  }
+  function slotMetrics(d, slot) {
+    const [a, b] = normSlot(slot);
+    return {length: r4(Math.hypot(b[0] - a[0], b[1] - a[1]) + d), angle: norm(Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI)};
+  }
+  function holePayload(h) {
+    const slot = normSlot(h.slot);
+    return {x: r4(h.x), y: r4(h.y), d: r4(h.d), plated: !!h.plated, ...(slot && {slot})};
+  }
+  function holeDesc(h) {
+    const slot = normSlot(h.slot);
+    return slot ? "slot " + fmt(h.d) + "x" + fmt(slotMetrics(h.d, slot).length) + " mm" : "Ø" + fmt(h.d) + " mm";
+  }
   function holeOf(pad, parent, datum) {
     const M = G.AtriumGeometryMaterial;
     let hit;
     M.visitPad(pad, parent, [...datum.copper.keys()], datum.copper, [], null, (member, bore, {at, endpoints}) => {
+      const slot = endpoints && normSlot(endpoints);
       if (bore.operation === "primary") hit = {x: r4(at[0]), y: r4(at[1]), d: r4(bore.cutter.diameter), plated: bore.plated,
-        ...(endpoints && {slot: endpoints.map(q => [r4(q[0]), r4(q[1])])})};
+        ...(slot && {slot})};
     }, () => {});
     return hit;
   }
@@ -217,15 +243,25 @@ globalThis.AtriumMCAD = (() => {
       add("place", key, c.ident, cur.ref + " " + what + (cur.locked ? " (locked in Waffle)" : ""),
         {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle: norm(c.angle), side: c.side || "Top"}, {ref: cur.ref});
     }
-    // IDF 3.0 carries a slotted hole as a board cutout: a cutout on a slot's outline is that hole.
-    if (design.board?.cutouts?.length && snap.holes.some(h => h.slot)) {
+    // IDF 3.0 carries a slotted hole as a board cutout: a cutout on a slot's outline is that hole,
+    // and any new or edited stadium cutout (not matching an existing board cutout) becomes a hole proposal.
+    if (design.board?.cutouts?.length) {
       const slots = snap.holes.filter(h => h.slot).map(h => ({h, ring: BS().flattenContour(slotContour(h.slot[0], h.slot[1], h.d), .005)}));
-      const cutouts = design.board.cutouts.filter(c => {
+      const drop = new Set();
+      design.board.cutouts.forEach((c, idx) => {
         const hit = slots.find(s => !seen.has(s.h.key) && samePoly(c, s.ring, tol));
-        if (hit) seen.add(hit.h.key);
-        return !hit;
+        if (hit) { seen.add(hit.h.key); drop.add(idx); }
       });
-      design = {...design, board: {...design.board, cutouts}};
+      const extraHoles = [];
+      for (const sc of design.board.slotCutouts || []) {
+        if (drop.has(sc.index)) continue;
+        const c = design.board.cutouts[sc.index];
+        if (snap.board.cutouts.some(bc => samePoly(c, bc, tol))) continue;
+        drop.add(sc.index);
+        extraHoles.push(sc.hole);
+      }
+      if (drop.size) design = {...design, board: {...design.board, cutouts: design.board.cutouts.filter((_, i) => !drop.has(i))},
+        ...(extraHoles.length && {holes: [...(design.holes || []), ...extraHoles]})};
     }
     // Board outline and cutouts.
     if (design.board?.outline?.length >= 3) {
@@ -237,19 +273,28 @@ globalThis.AtriumMCAD = (() => {
             contour: design.board.contour || null, cutoutContours: design.board.cutoutContours || null});
       }
     }
-    // Holes: by identifier, else by position (and diameter).
+    // Holes: by identifier, else by position (and diameter, preferring matching slot/round kind).
     const freeHoles = snap.holes.filter(h => !h.owner), allHoles = snap.holes;
     for (let h of design.holes || []) {
       let key = keyOf(doc, h.ident, snap);
-      if (!key) { const near = allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= Math.max(tol, 0.02) && Math.abs(x.d - h.d) <= 0.01); if (near) key = near.key; }
+      const posTol = Math.max(tol, 0.02);
+      if (!key) {
+        const near = allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= posTol && Math.abs(x.d - h.d) <= 0.01 && Boolean(x.slot) === Boolean(h.slot))
+          || allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= posTol && Math.abs(x.d - h.d) <= 0.01)
+          || (h.slot && allHoles.find(x => !seen.has(x.key) && x.slot && Math.hypot(x.x - h.x, x.y - h.y) <= posTol));
+        if (near) key = near.key;
+      }
       if (!key && opts.matchHolesLoosely) { const near = allHoles.find(x => !seen.has(x.key) && Math.hypot(x.x - h.x, x.y - h.y) <= 0.05); if (near) key = near.key; }
       const cur = key && snap.index.get(key);
-      if (!cur) { add("hole-add", null, h.ident, "New " + (h.plated ? "plated" : "non-plated") + " hole Ø" + fmt(h.d) + " mm at " + fmt(h.x) + ", " + fmt(h.y), null, {x: r4(h.x), y: r4(h.y), d: r4(h.d), plated: !!h.plated}); continue; }
+      if (!cur) { add("hole-add", null, h.ident, "New " + (h.plated ? "plated" : "non-plated") + " " + (h.slot ? holeDesc(h) : "hole Ø" + fmt(h.d) + " mm") + " at " + fmt(h.x) + ", " + fmt(h.y), null, holePayload(h)); continue; }
       seen.add(key);
-      if (opts.ignorePlating) h = {...h, plated: cur.plated};
-      if (Math.hypot(h.x - cur.x, h.y - cur.y) <= EPS && Math.abs(h.d - cur.d) <= EPS && !!h.plated === !!cur.plated) continue;
+      if (opts.ignorePlating || h._fromCutout) h = {...h, plated: cur.plated};
+      if (Math.hypot(h.x - cur.x, h.y - cur.y) <= EPS && Math.abs(h.d - cur.d) <= EPS && !!h.plated === !!cur.plated && sameSlot(h.slot, cur.slot, Math.max(tol, EPS))) continue;
       if (cur.owner) { add("info", key, h.ident, "MCAD changed a footprint hole of " + (snap.index.get(cur.owner)?.ref || "a component") + " (edit the footprint; not applied).", null, null); continue; }
-      add("hole-change", key, h.ident, "Hole Ø" + fmt(cur.d) + " → Ø" + fmt(h.d) + " mm" + (Math.hypot(h.x - cur.x, h.y - cur.y) > EPS ? ", moved" : ""), {x: cur.x, y: cur.y, d: cur.d, plated: cur.plated}, {x: r4(h.x), y: r4(h.y), d: r4(h.d), plated: !!h.plated});
+      const slotChanged = !sameSlot(h.slot, cur.slot, Math.max(tol, EPS));
+      const label = (h.slot || cur.slot ? "Slot " + holeDesc(cur) + " → " + holeDesc(h) : "Hole Ø" + fmt(cur.d) + " → Ø" + fmt(h.d) + " mm")
+        + (Math.hypot(h.x - cur.x, h.y - cur.y) > EPS ? ", moved" : slotChanged ? ", changed" : "");
+      add("hole-change", key, h.ident, label, holePayload(cur), holePayload(h));
     }
     // Keep-outs and keep-ins.
     for (const k of design.keepouts || []) {
@@ -273,7 +318,7 @@ globalThis.AtriumMCAD = (() => {
     for (const key of gone) {
       const cur = snap.index.get(key);
       if (!cur) continue;
-      if (cur.d != null && !cur.owner) add("hole-remove", key, identOf(doc, key), "Remove hole Ø" + fmt(cur.d) + " mm at " + fmt(cur.x) + ", " + fmt(cur.y), {x: cur.x, y: cur.y, d: cur.d, plated: cur.plated}, null);
+      if (cur.d != null && !cur.owner) add("hole-remove", key, identOf(doc, key), "Remove " + (cur.slot ? holeDesc(cur) : "hole Ø" + fmt(cur.d) + " mm") + " at " + fmt(cur.x) + ", " + fmt(cur.y), holePayload(cur), null);
       else if (cur.points) add("keepout-remove", key, identOf(doc, key), "Remove " + (cur.kind === "keepin" ? "keep-in" : "keep-out") + " at " + centroid(cur.points).map(fmt).join(", "), {points: cur.points, kind: cur.kind, z0: cur.z0, z1: cur.z1}, null);
       else if (cur.ref != null) add("info", key, identOf(doc, key), "MCAD removed " + cur.ref + " (not applied; delete it in Waffle if intended).", null, null);
     }
@@ -330,8 +375,11 @@ globalThis.AtriumMCAD = (() => {
       }
       case "outline": setOutline(doc, p.after); return {outline: true};
       case "hole-add": {
-        const a = p.after, w = a.plated ? r4(a.d + 0.6) : a.d;
-        const it = {id: newId(), kind: "pad", number: "", x: a.x, y: a.y, w, h: w, drill: a.d, shape: "round", layer: "Multi", net: ""};
+        const a = p.after, s = a.slot ? slotMetrics(a.d, a.slot) : null;
+        const w = s ? (a.plated ? r4(s.length + 0.6) : s.length) : (a.plated ? r4(a.d + 0.6) : a.d);
+        const h = a.plated ? r4(a.d + 0.6) : a.d;
+        const it = {id: newId(), kind: "pad", number: "", x: a.x, y: a.y, w, h, drill: a.d,
+          ...(s && {slotLength: s.length, angle: s.angle}), shape: s ? "oval" : "round", layer: "Multi", net: ""};
         if (!a.plated) it.plated = false;
         doc.items.push(it);
         remember(doc, it.id, p.ident);
@@ -342,7 +390,28 @@ globalThis.AtriumMCAD = (() => {
         const pad = item(p.key);
         if (!pad) throw Error("The hole is no longer on the board.");
         const a = p.after, k = pad.drill > 0 ? a.d / pad.drill : 1;
-        pad.x = a.x; pad.y = a.y; pad.drill = a.d; pad.w = r4(Math.max(a.d, pad.w * k)); pad.h = r4(Math.max(a.d, pad.h * k));
+        pad.x = a.x; pad.y = a.y;
+        if (a.slot) {
+          const s = slotMetrics(a.d, a.slot);
+          const oldLen = pad.slotLength > pad.drill ? pad.slotLength : pad.drill;
+          const curSlotAngle = pad.shape === "rect" && pad.slotAngle != null ? norm((pad.angle || 0) + pad.slotAngle) : norm(pad.angle || 0);
+          const turn = norm(s.angle - curSlotAngle);
+          const rotated = turn !== 0 && turn !== 180;
+          const alongW = pad.shape === "rect" && pad.slotAngle != null ? pad.w >= pad.h : true;
+          const lenMargin = Math.max(0, (alongW ? pad.w : pad.h) - oldLen), widMargin = Math.max(0, (alongW ? pad.h : pad.w) - (pad.drill || a.d));
+          pad.drill = a.d;
+          pad.slotLength = s.length;
+          if (pad.shape === "rect" && pad.slotAngle != null && (Math.abs(pad.w - pad.h) <= 1e-6 || !rotated)) {
+            pad.slotAngle = norm(s.angle - (pad.angle || 0));
+          } else { pad.angle = rotated && pad.shape === "rect" && pad.slotAngle != null ? norm((pad.angle || 0) + turn) : s.angle; if (!rotated || pad.shape !== "rect" || pad.slotAngle == null) delete pad.slotAngle; }
+          const newW = r4(Math.max(s.length, s.length + lenMargin)), newH = r4(Math.max(a.d, a.d + widMargin));
+          if (pad.shape === "rect" && pad.slotAngle != null && !alongW) { pad.h = newW; pad.w = newH; }
+          else { pad.w = newW; pad.h = newH; }
+          if (!pad.shape || pad.shape === "round") pad.shape = "oval";
+        } else {
+          pad.drill = a.d; pad.w = r4(Math.max(a.d, pad.w * k)); pad.h = r4(Math.max(a.d, pad.h * k));
+          delete pad.slotLength; delete pad.slotAngle;
+        }
         if (a.plated === false) pad.plated = false; else delete pad.plated;
         return {changed: pad.id};
       }

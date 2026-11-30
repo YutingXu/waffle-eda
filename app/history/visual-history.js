@@ -59,7 +59,7 @@ globalThis.AtriumVisualHistory = (() => {
     // One time control (the documents family's pager beside the slider), one preview, one list of steps.
     const list=ui.list, panel=list.parentNode, scrub=el("div","hist-scrub");
     list.classList.add("ui-list"); list.setAttribute("role", "listbox");
-    const slider=el("input");slider.type="range";slider.min="0";slider.setAttribute("aria-label","Session and Git history");
+    const slider=el("input","ui-slider");slider.type="range";slider.min="0";slider.setAttribute("aria-label","Session and Git history");
     const pager=K().pager({unit:"step",label:"Step through history",onStep:d=>stepBy(d)});
     const place=el("output","hist-position ui-status-line","Current design");const older=button("Older commits",()=>loadGit(true),"quiet");older.hidden=true;
     const gitStatus = K().el("div");

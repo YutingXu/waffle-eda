@@ -2,7 +2,7 @@
 
 This guide takes you from an empty project to fabrication files. Menu paths are shown as **Menu → Item**. Key sequences such as `P` `W` are pressed one key at a time. `Mod` means Ctrl on Windows and Linux and ⌘ on macOS. The full list of keys is in [shortcuts.md](shortcuts.md).
 
-**Prefer to learn by doing?** **Help → Your First Board Tutorial** (also on Welcome under **Learn → Your first board · 10 min** and in the command palette) builds the same kind of board interactively in about 10 minutes: an LED, a resistor and a connector, wired with GND and VCC, through ERC, Update PCB, board shape, placement, routing, a GND pour, DRC and fabrication files.
+**Prefer to learn by doing?** **Help → Your First Board Tutorial** (also on Welcome under **Learn → Your first board · 10 min** and in Quick Search) builds the same kind of board interactively in about 10 minutes: an LED, a resistor and a connector, wired with GND and VCC, through ERC, Update PCB, board shape, placement, routing, a GND pour, DRC and fabrication files.
 
 - A small card docked at the top of **Properties** names each command with its menu path and keys (from your key map, so it follows rebinding and presets) and highlights the menu or button. A step completes when the design shows it is done; there is no Next button.
 - **Skip: do it for me** performs the step with the same operations the MCP tools use, as one undo step.
@@ -10,7 +10,7 @@ This guide takes you from an empty project to fabrication files. Menu paths are 
 - It runs in a practice project, never yours. If you open another project the tutorial pauses; **Back to the tutorial** returns to the practice board. At the end, **Back to …** reopens your own project.
 - Progress is saved: closing the card and choosing the command again resumes it. **Restart** starts over.
 
-**Coming from KiCad?** The default keys follow Altium. Choose **KiCad-like** in **Preferences → Keyboard → Key preset** for W to draw a wire, X to route a track, and M to move. Allegro users can pick **Allegro-like** (F2 zoom fit, F3 add connect, F6 done, F7 oops, F8 cancel, X for typed coordinates), and Mac users who prefer ⌘ and one-letter tools **Modern (Mac)** ([docs/keymap-modern-mac.md](keymap-modern-mac.md)). The command palette (`Mod+Shift+P`) also understands KiCad words: *ERC*, *zone*, *edge cuts*, *gerber*, *netlist* and so on.
+**Coming from KiCad?** The default keys follow Altium. Choose **KiCad-like** in **Preferences → Keyboard → Key preset** for W to draw a wire, X to route a track, and M to move. Allegro users can pick **Allegro-like** (F2 zoom fit, F3 add connect, F6 done, F7 oops, F8 cancel, X for typed coordinates), and Mac users who prefer ⌘ and one-letter tools **Modern (Mac)** ([docs/keymap-modern-mac.md](keymap-modern-mac.md)). Quick Search (`Mod+Shift+P` or `/`) also understands KiCad words: *ERC*, *zone*, *edge cuts*, *gerber*, *netlist* and so on.
 
 ## 1. Install and open
 
@@ -36,7 +36,7 @@ By default, Welcome opens when you start Waffle with an empty editor. On first r
 2. **Place → Part** (`P` `P`) opens the **Library** panel with its search focused; select a component and press **Enter** (or drag it onto the sheet) to place it. **Place → Component Catalogue…** opens the catalogue dialog with the symbol editor and footprint wizard. To generate a part with your choice of value and package, use **Place → Generic Part → Choose Generic Part…**. Press **Tab** while a part floats to edit it before placing. Placement stays armed and designators increment (C1, C2, …); press **Esc** to stop.
 3. While a part floats, press **Space** to rotate it and **X** or **Y** to mirror it.
 4. Draw wires with `P` `W`. Click to add vertices, press Space to change the corner direction, Backspace to remove the last vertex and Esc to finish. Junctions appear automatically at T-joins.
-5. Add power ports from **Place → Power Port → GND / VCC / +3V3 / +5V** (or `P` `O`, then **Tab** to name any other net), net labels (`P` `N`) and ports (`P` `R`). Labels auto-increment (D0, D1, …).
+5. Add power ports from **Place → Power Port → GND / VCC / +3V3 / +5V / VDD**, from the **GND** and **VDD** buttons on the Active Bar (or `P` `O`, then **Tab** to name any other net), net labels (`P` `N`) and ports (`P` `R`). Labels auto-increment (D0, D1, …).
 
    **Active-low names (negation).** Start a name with a backslash to draw it with a bar over the whole name: `\RESET` shows R̅E̅S̅E̅T̅. A backslash after a character bars that character only, as in Altium: `R\E\S\E\T\` or `C\S\`. To show a literal backslash at the start, type two: `\\RESET` shows `\RESET`. This applies to net labels, ports, power ports, pin names, sheet entries and off-sheet connectors, and to PDF output and to PCB text on silkscreen (text imported with an Altium-recorded box keeps its source look). It is display only: the net is still named `\RESET`, so it connects only to other `\RESET` labels, and netlists and exports keep the backslash. **Preferences → Schematic → General → Single “\” negation** turns the whole-name form off (Altium's default); `\RESET` then shows its backslash and only `R\E\S\E\T\` is barred. Altium projects keep their names as written, so a sheet drawn in Altium with the option off can now show `\RESET` barred.
 6. **Tools → Annotate Schematics…** numbers the designators.
@@ -113,8 +113,10 @@ The same outputs run headless: `python3 mcp/server.py --project board.waffle --c
 
 ## Finding things
 
-- **Command palette** (`Mod+Shift+P` or F1): `>` searches commands, `@` finds objects (U1, GND, U1-3) and `:` jumps to coordinates.
+- **Quick Search** (`Mod+Shift+P`, `F1`, or `/`): `>` searches commands, `@` finds objects (U1, GND, U1-3) and `:` jumps to coordinates.
 - **Help → Keyboard Shortcuts** (Shift+F1) shows a live cheat sheet. **Tools → Keyboard Shortcuts…** rebinds keys.
-- **File → Preferences…** (`Mod+,`) opens a searchable window with 14 built-in pages. You can keep editing while it is open. Changes apply as you make them. Close it with the titlebar button or press **Esc** while it has focus.
+- **File → Preferences…** (`Mod+,`) opens a searchable window with 15 built-in pages. You can keep editing while it is open. Changes apply as you make them. Close it with the titlebar button or press **Esc** while it has focus.
 - Look under a setting’s label for help where available. The field includes that help as an accessible description, and many fields also offer its full text on hover. **Restore Defaults…** at the bottom asks you to confirm a reset for the current page.
+- **The Active Bar** over the canvas holds the drawing tools. Hold a tool, right-click it or press ↓ on it for its flyout; the tool you choose there becomes that button until you choose another, for each document kind. On schematic sheets the bar also has **GND** and **VDD** power ports and **Widgets**: the text blocks, calculations, images, tables, to-do lists and other sheet widgets Quick Search can insert, including widgets from extensions. When the canvas is too narrow, the last tools move into a **⋯** menu.
+- **View → Customise Active Bar…** (also in Quick Search, and on the bar's right-click menu) opens **Preferences → Toolbars**. Pick Schematic, PCB or Drawing, then add commands and saved macros with the search field, drag a button by its handle or select it and press Alt+↑ / Alt+↓ to move it, put a button into the previous button's flyout, add separators, or remove buttons. The bar changes as you edit. **Reset** restores one kind's bar; **Restore Defaults…** restores every bar and forgets the remembered flyout choices. Macros with parameters open their **Run…** dialog from the bar. A button whose command is not available (an extension that is switched off, a macro from another workspace) is kept and comes back with it.
 - **Window → Panels** shows and hides editor panels. Use **View → Theme** for appearance changes and **Appearance Settings…** to open that page in Preferences.

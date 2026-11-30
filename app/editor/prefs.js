@@ -37,8 +37,12 @@ globalThis.AtriumPrefs = (() => {
     "routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
     "routing.cornerStyle": "last", "routing.neckDown": true, "routing.jitterTolerance": 100,
     "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
-    "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false, "labs.notebook": false
+    "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
   });
+  // Butter features ("butter.<feature>") start in beta, off by default. A feature comes out of beta by
+  // joining this list: its key then defaults to true, and a stored false still turns it off. AtriumLabs
+  // reads through get() once bound, and the MCP server mirrors the list (GRADUATED_BUTTER in mcp/server.py).
+  const GRADUATED = Object.freeze(["links"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
     "schematic.titleBlock": ["standard", "ansi", "none"], "schematic.afterUpdatePcb": ["show", "stay"],
     "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],
@@ -73,7 +77,7 @@ globalThis.AtriumPrefs = (() => {
   const json = v => { try { return JSON.parse(JSON.stringify(v)); } catch { return undefined; } };
   function get(key) {
     if (key == null) return {...DEFAULTS, ...values};
-    return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : key.startsWith("butter.") ? false : DEFAULTS[key];
+    return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : key.startsWith("butter.") ? GRADUATED.includes(key.slice(7)) : DEFAULTS[key];
   }
   const changed = () => ({...values});
   function persist() {
@@ -90,14 +94,13 @@ globalThis.AtriumPrefs = (() => {
     if (typeof key !== "string" || !key) throw Error("A preference needs a key.");
     const v = clean(key, json(value)), old = get(key);
     if (JSON.stringify(v) === JSON.stringify(old) && !(key in foreign)) return v;
-    if (globalThis.AtriumLabs?.permits(key, v) === false) throw Error("Finish editing before changing Experimental features.");
     delete foreign[key];
     if (key in DEFAULTS && JSON.stringify(v) === JSON.stringify(DEFAULTS[key])) delete values[key]; else values[key] = v;
     save(); emit(key, v, old);
     return v;
   }
   function reset(keys) {
-    for (const k of keys || Object.keys(values)) if (k in values && globalThis.AtriumLabs?.permits(k, DEFAULTS[k]) !== false) { const old = values[k]; delete values[k]; save(); emit(k, get(k), old); }
+    for (const k of keys || Object.keys(values)) if (k in values) { const old = values[k]; delete values[k]; save(); emit(k, get(k), old); }
   }
   function on(prefix, fn) {
     const l = typeof prefix === "function" ? {fn: prefix, prefix: ""} : {fn, prefix: String(prefix || "")};
@@ -197,7 +200,7 @@ globalThis.AtriumPrefs = (() => {
     "routing.spaceCyclesCorner": ["pcb/route-feel.js"], "routing.padEntry": ["pcb/route-feel.js"], "routing.snapLabels": ["pcb/route-feel.js"], "routing.cornerGlyph": ["pcb/route-feel.js"],
     "routing.cornerStyle": ["pcb/route-feel.js"], "routing.neckDown": ["pcb/route-feel.js"], "routing.jitterTolerance": ["pcb/route-feel.js"],
     "routing.dragReroute": ["pcb/drag-reroute.js"], "routing.dragRerouteCap": ["pcb/drag-reroute.js"], "routing.dragRerouteDepth": ["pcb/drag-reroute.js"],
-    "checks.courtyard": ["checks/rules.js"], "library.starterInNewProjects": ["editor/start-page.js"], "general.layoutByKind": ["editor/dock.js"], "keyboard.peekCheatsheet": ["editor/vscode-keys.js"], "labs.notebook": ["editor/labs.js"]
+    "checks.courtyard": ["checks/rules.js"], "library.starterInNewProjects": ["editor/start-page.js"], "general.layoutByKind": ["editor/dock.js"], "keyboard.peekCheatsheet": ["editor/vscode-keys.js"]
   });
   // Auto-junctions: a junction where a new wire ends on the inside of another wire, or another
   // wire ends on the inside of the new one (a T), as Altium places them. Returns the junctions added.
@@ -227,13 +230,13 @@ globalThis.AtriumPrefs = (() => {
   // Older routes lead to their section on the parent page.
   const parents = {search:"keyboard", "route-suggestions":"routing", clipboard:"general", history:"general",
     energy:"display", "external-tools":"extensions", "extension-dev":"extensions"};
-  const childPages = id => pages.filter(p => parents[p.id] === id && (p.id !== "search" || globalThis.AtriumLabs?.notebookEnabled()));
+  const childPages = id => pages.filter(p => parents[p.id] === id);
   const catalog = () => pages.filter(p => !Object.hasOwn(parents, p.id));
   const sections = [
-    ["App", {general:"settings", appearance:"layers", display:"drawing", keyboard:"command", mouse:"pan"}],
+    ["App", {general:"settings", appearance:"layers", display:"drawing", keyboard:"command", mouse:"pan", toolbars:"select"}],
     ["Design", {schematic:"schematic", pcb:"board", routing:"route", checks:"select", insights:"chip", library:"book"}],
     ["Connect", {extensions:"chip", collaboration:"comment"}],
-    ["Advanced", {labs:"grid"}]
+    ["Advanced", {}]
   ];
   function registerPage(spec) {
     if (!spec?.id || typeof spec.render !== "function") throw Error("A preferences page needs an id and render().");
@@ -254,7 +257,7 @@ globalThis.AtriumPrefs = (() => {
   }
   const doc = globalThis.document;
   function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
-  function button(text, fn, cls, title) { const b = el("button", cls, text); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; }
+  function button(text, fn, cls, title, variant) { const b = el("button", cls ? "ui-button " + cls : "ui-button", text); b.type = "button"; b.onclick = fn; if (title) b.title = title; if (variant) b.dataset.variant = variant; return b; }
   const act = a => { close(); setTimeout(() => host()?.act?.(a), 0); };
   const icon = name => AtriumNavCommon.icon(name);
   // Field rows: [key, label, help?, {type, options, unit, step}]
@@ -264,9 +267,9 @@ globalThis.AtriumPrefs = (() => {
     let input;
     if (typeof d === "boolean") {
       wrap.classList.add("prf-check");
-      input = el("input", "ui-checkbox"); input.type = "checkbox"; input.checked = !!get(key); input.id = id;
+      input = el("input", "ui-switch"); input.type = "checkbox"; input.setAttribute("role", "switch"); input.checked = !!get(key); input.id = id;
       input.onchange = () => { commit(key, input.checked, input); input.checked = !!get(key); };
-      const l = el("label", "ui-checkbox-row"); l.htmlFor = id; l.append(input, el("span", null, label)); wrap.append(l);
+      const l = el("label", "ui-switch-row"); l.htmlFor = id; l.append(input, el("span", null, label)); wrap.append(l);
     } else {
       const l = el("label", "prf-label", label); l.htmlFor = id;
       if (o.options) {
@@ -282,7 +285,7 @@ globalThis.AtriumPrefs = (() => {
         input.onchange = () => { commit(key, input.value, input); input.value = String(get(key)); };
       }
       input.id = id; input.classList.add("ui-field");
-      const control = el("span", "prf-control"); control.append(input); if (o.unit) control.append(el("span", "prf-unit", o.unit));
+      const control = el("span", "prf-control"); control.append(input); if (o.unit) control.append(el("span", "ui-field-unit prf-unit", o.unit));
       wrap.append(l, control);
     }
     if (help) { const h = el("small", "prf-help", help); h.id = id + "-help"; input.setAttribute("aria-describedby", h.id); wrap.append(h); }
@@ -291,8 +294,8 @@ globalThis.AtriumPrefs = (() => {
       if (input.type === "checkbox") input.checked = !!get(key);
       else input.value = String(get(key));
       updateReset(); input.focus();
-    }, "prf-reset");
-    restore.setAttribute("aria-label", "Reset " + label + " to default");
+    }, "prf-reset", null, "quiet");
+    restore.dataset.size = "sm"; restore.setAttribute("aria-label", "Reset " + label + " to default");
     const updateReset = () => {
       restore.hidden = get(key) === d;
       wrap.toggleAttribute("data-modified", !restore.hidden);
@@ -306,7 +309,7 @@ globalThis.AtriumPrefs = (() => {
   }
   let groupId = 0;
   function group(container, title) {
-    const section = el("section", "prf-group"), heading = el("h3", "prf-heading", title), card = el("div", "prf-card");
+    const section = el("section", "prf-group ui-settings-group"), heading = el("h3", "prf-heading ui-settings-group-title", title), card = el("div", "prf-card");
     heading.id = "prf-group-" + ++groupId;
     section.setAttribute("aria-labelledby", heading.id);
     section.append(heading, card); container.append(section); return card;
@@ -422,7 +425,7 @@ globalThis.AtriumPrefs = (() => {
     c.append(el("p", "prf-note", "API keys stay with each integration and never appear in a preferences export."));
     links(c, [["Extensions…", "extensions", "Install, enable and configure extensions."], ["AI integration…", "mcp", "Connect an AI client through MCP or the built-in assistant."], ["Scripting console", "scripting-console"]]);
   }});
-  registerPage({id: "search", title: "Command palette", order: 4.5, keywords: "palette aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
+  registerPage({id: "search", title: "Quick Search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
     resetKeys: ["search.commandAliases", "search.quicklinks"], render(c) {
     const P = globalThis.AtriumPalettePersonal;
     if (P) {P.renderPreferences(c,api); return;}
@@ -432,7 +435,10 @@ globalThis.AtriumPrefs = (() => {
       if (!c.isConnected) return;
       c.setAttribute("aria-busy","true");
       globalThis.AtriumLazy.need("AtriumPalettePersonal").then(personal => {
-        if (c.isConnected && globalThis.AtriumLabs?.notebookEnabled()) personal.renderPreferences(c,api);
+        if (c.isConnected) {
+          personal.renderPreferences(c,api);
+          prepareFields(c);
+        }
       }, error => {note.textContent = error.message;}).finally(() => c.removeAttribute("aria-busy"));
     });
   }});
@@ -550,12 +556,12 @@ globalThis.AtriumPrefs = (() => {
 
   // ------------------------------------------------------------------ dialog
   let dialog = null, ui = null, current = "general", pendingPage = null, opening = 0;
-  function status(text, error) { if (!ui) return; ui.status.textContent = text || ""; ui.status.classList.toggle("prf-status-error", !!error); }
+  function status(text, error) { if (!ui) return; ui.status.textContent = text || ""; if (error) ui.status.dataset.tone = "danger"; else delete ui.status.dataset.tone; }
   function build() {
     const d = el("dialog", "work-dialog prf-dialog"); d.setAttribute("aria-labelledby", "prf-title");
     const head = el("header", "prf-window-head"), title = el("h2", "prf-title", "Preferences"); title.id = "prf-title";
-    const dismiss = button("", () => close(), "prf-close ui-button", "Close Preferences");
-    dismiss.dataset.variant = "quiet"; dismiss.setAttribute("aria-label", "Close Preferences"); dismiss.append(icon("close"));
+    const dismiss = button("×", () => close(), "ui-close prf-close", "Close Preferences", "quiet");
+    dismiss.setAttribute("aria-label", "Close Preferences");
     if (globalThis.AtriumKeymap?.mac) head.append(dismiss, title); else head.append(title, dismiss);
     const search = el("input", "prf-search ui-field");
     search.type = "search"; search.placeholder = "Search preferences"; search.setAttribute("aria-label", "Search preferences");
@@ -570,9 +576,9 @@ globalThis.AtriumPrefs = (() => {
     nav.append(head, searchBox, list, picker);
     const main = el("div", "prf-page"); main.setAttribute("role", "region"); main.tabIndex = -1;
     body.append(nav, main);
-    const st = el("p", "prf-status"); st.setAttribute("role", "status");
+    const st = el("p", "ui-status-line prf-status"); st.setAttribute("role", "status");
     d.append(body, st);
-    AtriumShell.adoptDialog(d, {title, body:[body, st], defaultAction:false});
+    AtriumShell.adoptDialog(d, {title, body:[body, st], modeless:true, defaultAction:false});
     d.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault(); event.stopPropagation(); close();
@@ -591,7 +597,7 @@ globalThis.AtriumPrefs = (() => {
       else if (e.key === "Home" || e.key === "End") { e.preventDefault(); const b = bs[e.key === "Home" ? 0 : bs.length - 1]; b.focus(); b.click(); }
     });
     doc.body.append(d);
-    dialog = d; ui = {search, list, jump, main, status: st, show, head};
+    dialog = d; ui = {search, searchBox, list, jump, main, status: st, show, head};
   }
   function loadWindowControls() {
     if (ui.controls) return;
@@ -611,8 +617,11 @@ globalThis.AtriumPrefs = (() => {
     ui.main.querySelector(".prf-restore-link")?.focus({preventScroll:true});
   }
   function prepareFields(container) {
-    for (const input of container.querySelectorAll('.prf-check > label > input[type="checkbox"], .prf-appearance .thp-check > input[type="checkbox"]'))
-      { input.setAttribute("role", "switch"); input.classList.add("ui-switch"); input.parentElement.classList.add("ui-switch-row"); }
+    for (const i of container.querySelectorAll('.prf-check>label>input[type=checkbox],.prf-appearance .thp-check>input[type=checkbox]')) {
+      i.setAttribute("role", "switch");
+      i.classList.replace("ui-checkbox", "ui-switch") || i.classList.add("ui-switch");
+      i.parentElement.classList.replace("ui-checkbox-row", "ui-switch-row") || i.parentElement.classList.add("ui-switch-row");
+    }
     ui.controls?.enhance(container);
   }
   function refreshSections(body, page) {
@@ -647,7 +656,7 @@ globalThis.AtriumPrefs = (() => {
     catch (e) { c.append(el("p", "prf-note", "This page failed to load: " + e.message)); }
     prepareFields(c);
     const footer = el("div", "prf-page-footer");
-    footer.append(button("Restore Defaults…", () => confirmRestore(p), "prf-restore-link")); c.append(footer);
+    footer.append(button("Restore Defaults…", () => confirmRestore(p), "prf-restore-link", null, "quiet")); c.append(footer);
     refreshSections(c,p);
     return c;
   }
@@ -658,10 +667,9 @@ globalThis.AtriumPrefs = (() => {
       const group = el("li"), options = el("ul"); options.setAttribute("role", "list");
       group.append(el("div", "prf-nav-label", title), options);
       for (const [p, symbol] of entries) {
-        const li = el("li"), item = button("", event => ui.show(p.id, event), "prf-nav-item ui-button", p.title);
+        const li = el("li"), item = button("", event => ui.show(p.id, event), "prf-nav-item", p.title, p.id === current ? "primary" : "quiet");
         item.append(icon(symbol), el("span", null, p.title));
         if (p.id === current) item.setAttribute("aria-current", "page");
-        item.dataset.variant = p.id === current ? "primary" : "quiet";
         li.append(item); options.append(li);
       }
       list.append(group);
@@ -689,6 +697,7 @@ globalThis.AtriumPrefs = (() => {
       }
       shown.push({p, c, titleMatch});
     }
+    ui.searchBox.setCount?.(q ? String(shown.length) : null);
     if (!shown.some(x => x.p.id === current)) current = shown[0]?.p.id || current;
     pageNavigation(list, shown);
     const options = shown.map(({p}) => {
@@ -699,7 +708,11 @@ globalThis.AtriumPrefs = (() => {
     ui.jump.disabled = !shown.length;
     if (navFocused) list.querySelector('[aria-current="page"]')?.focus();
     const page = shown.find(x => x.p.id === current);
-    if (!page) { main.removeAttribute("aria-label"); delete main.dataset.shown; main.replaceChildren(el("p", "prf-note", "No preferences match “" + ui.search.value + "”.")); return; }
+    if (!page) {
+      main.removeAttribute("aria-label"); delete main.dataset.shown;
+      const empty = el("div", "ui-empty"); empty.append(el("p", null, "No preferences match “" + ui.search.value + "”."));
+      main.replaceChildren(empty); return;
+    }
     const body = page.c || pageBody(page.p);
     if (body.parentNode !== main) {
       main.setAttribute("aria-label", page.p.title);
@@ -744,7 +757,7 @@ globalThis.AtriumPrefs = (() => {
     const initialFocus = doc.activeElement;
     const modules = ["AtriumCanvasGPUPref", "AtriumExtensionDev", "AtriumCollabPresence", "AtriumCamera",
       "AtriumChecks", "AtriumInsightsUI", "AtriumExternalTools", "AtriumClipHistory", "AtriumHistoryPanel", "AtriumRouteSuggest"];
-    if (page === "search" && globalThis.AtriumLabs?.notebookEnabled()) modules.push("AtriumPalettePersonal");
+    if (page === "search") modules.push("AtriumPalettePersonal");
     const missing = modules.filter(name => !globalThis[name]);
     if (missing.length && globalThis.AtriumLazy) Promise.allSettled(missing.map(name => globalThis.AtriumLazy.need(name))).then(() => {
       if (!dialog.open || request !== opening) return;
@@ -771,12 +784,6 @@ globalThis.AtriumPrefs = (() => {
   // File › New from Template…: the start page on its templates.
   function newProject() { openStartPage({focus: "templates"}); return true; }
 
-  if (globalThis.AtriumLabs?.preview !== false) registerPage({id: "labs", title: "Experimental features", order:95,
-    keywords:"labs experimental preview notebook rich text math widgets images review notes palette touch pen", render(c) {
-      const g = group(c, "Butter");
-      row(g, "labs.notebook", "Enable notebook features", "Try notebooks, the new palettes and touch or pen tools.");
-    }});
-
   // ------------------------------------------------------------------ boot
   const api = {get, set, on, reset, changed, row, group, links, el, button, act};
   load();
@@ -790,7 +797,7 @@ globalThis.AtriumPrefs = (() => {
   syncDropPreference();
   const bootButter = () => globalThis.AtriumLazy?.need("AtriumButterEditor").catch(error => globalThis.console?.warn?.(error));
   on("butter.", ({value}) => {if (value === true) bootButter();});
-  if (Object.entries(values).some(([key,value]) => key.startsWith("butter.") && value === true)) bootButter();
+  if ([...Object.keys(values), ...GRADUATED.map(feature => "butter." + feature)].some(key => key.startsWith("butter.") && get(key) === true)) bootButter();
   try { const L = globalThis.AtriumLazy; L.register("AtriumVSCode", {scripts: ["editor/vscode-theme.js"]}); L.register("AtriumPrefsStorage", {scripts: ["editor/prefs-storage.js"]}); L.need("AtriumPrefsStorage").catch(() => {}); } catch {}
   if (doc) {
     const ready = () => {
@@ -815,7 +822,7 @@ globalThis.AtriumPrefs = (() => {
     };
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, {once: true}); else ready();
   }
-  return Object.freeze({STORE, FORMAT, VERSION, DEFAULTS, READERS, GUARDED, get, set, on, reset, changed, exportJSON, importJSON, sheetDefaults, registerPage,
+  return Object.freeze({STORE, FORMAT, VERSION, DEFAULTS, READERS, GUARDED, GRADUATED, get, set, on, reset, changed, exportJSON, importJSON, sheetDefaults, registerPage,
     junctions, exportSettings, importSettings, scrub, extend,
     pages: () => catalog().map(p => ({id: p.id, title: p.title})), open, close, openStartPage, newProject,
     // Tests: reload from storage.

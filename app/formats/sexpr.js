@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
 // Shared infrastructure for the KiCad, Eagle and EasyEDA importers.
 //
 // AtriumSexpr parses S-expression text (KiCad 6–9 .kicad_sch/.kicad_pcb) into
@@ -90,7 +91,7 @@ globalThis.AtriumSexpr = (() => {
 })();
 
 globalThis.AtriumImportFormats = (() => {
-  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|json|epro|esch|epcb|eprj)$/i;
+  const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|eprj)$/i;
   const handles = name => EXT.test(String(name || ""));
   const utf8 = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^﻿/, "");
   const ext = name => (/\.([^.\\/]+)$/.exec(name || "")?.[1] || "").toLowerCase();
@@ -98,18 +99,7 @@ globalThis.AtriumImportFormats = (() => {
   const stem = name => baseName(name).replace(/\.[^.]+$/, "");
 
   // ------------------------------------------------------------ bytes
-  function base64(text) {
-    const s = String(text).replace(/[^A-Za-z0-9+/]/g, ""), out = new Uint8Array(Math.floor(s.length * 3 / 4));
-    const v = c => c >= 65 && c <= 90 ? c - 65 : c >= 97 && c <= 122 ? c - 71 : c >= 48 && c <= 57 ? c + 4 : c === 43 ? 62 : 63;
-    let n = 0;
-    for (let i = 0; i + 1 < s.length; i += 4) {
-      const a = v(s.charCodeAt(i)), b = v(s.charCodeAt(i + 1)), c = i + 2 < s.length ? v(s.charCodeAt(i + 2)) : -1, d = i + 3 < s.length ? v(s.charCodeAt(i + 3)) : -1;
-      out[n++] = a << 2 | b >> 4;
-      if (c >= 0) out[n++] = (b & 15) << 4 | c >> 2;
-      if (d >= 0) out[n++] = (c & 3) << 6 | d;
-    }
-    return out.subarray(0, n);
-  }
+  const base64 = text => globalThis.AtriumBase64.decode(String(text || ""));
   // Raw DEFLATE (RFC 1951): stored, fixed and dynamic Huffman blocks.
   const LBASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
   const LEXT = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
@@ -223,15 +213,17 @@ globalThis.AtriumImportFormats = (() => {
     if (typeof asset?.zlib !== "string" || asset.zlib.length > Math.ceil(limit / 3) * 4) throw Error("Invalid compressed STEP size.");
     return inflateStepBytes(base64(asset.zlib));
   }
-  function inflateStepBytes(b, exact = false) {
-    const limit = 32 * 1048576;
-    if (b.length < 6 || (b[0] & 15) !== 8 || (b[0] >> 4) > 7 || ((b[0] * 256 + b[1]) % 31) || (b[1] & 32)) throw Error("Invalid STEP zlib header.");
+  function inflateZlib(b, limit = 32 * 1048576, exact = false, label = "zlib") {
+    if (b.length < 6 || (b[0] & 15) !== 8 || (b[0] >> 4) > 7 || ((b[0] * 256 + b[1]) % 31) || (b[1] & 32)) throw Error(`Invalid ${label} header.`);
     const raw = inflate(b.subarray(2, -4), null, limit, exact);
     let a = 1, sum = 0;
     for (let k = 0; k < raw.length; k++) { a = (a + raw[k]) % 65521; sum = (sum + a) % 65521; }
     const checksum = new DataView(b.buffer, b.byteOffset + b.length - 4, 4).getUint32(0);
-    if (checksum !== ((sum << 16 | a) >>> 0)) throw Error("Invalid STEP zlib checksum.");
+    if (checksum !== ((sum << 16 | a) >>> 0)) throw Error(`Invalid ${label} checksum.`);
     return raw;
+  }
+  function inflateStepBytes(b, exact = false) {
+    return inflateZlib(b, 32 * 1048576, exact, "STEP zlib");
   }
   function stepText(asset) {
     return new TextDecoder().decode(stepBytes(asset));
@@ -612,7 +604,7 @@ globalThis.AtriumImportFormats = (() => {
     if (bytes.length >= 16 && new TextDecoder("latin1").decode(bytes.subarray(0, 16)) === "SQLite format 3\0")
       throw Error("EasyEDA Pro .eprj projects (SQLite databases) are not supported. In EasyEDA Pro, use File → Save As (or Export) to write an .epro project, then open that.");
     if (format === "easyeda") return Y || missing("EasyEDA");
-    if (format === "eagle" && e !== "sch" && e !== "brd") return E || missing("Eagle");
+    if (format === "eagle" && e !== "sch" && e !== "brd" && e !== "lbr") return E || missing("Eagle");
     if (format === "kicad") {
       if (e === "kicad_sym" || e === "kicad_mod") return globalThis.AtriumLibraryImportKiCad || missing("KiCad library");
       return K || missing("KiCad");
@@ -620,14 +612,13 @@ globalThis.AtriumImportFormats = (() => {
     if (e === "kicad_pro" || e === "kicad_sch" || e === "kicad_pcb" || e === "kicad_dru") return K || missing("KiCad");
     // KiCad symbol and footprint libraries: paired into components across the chosen files (library-import-kicad.js).
     if (e === "kicad_sym" || e === "kicad_mod") return globalThis.AtriumLibraryImportKiCad || missing("KiCad library");
-    if (e === "sch" || e === "brd") {
+    if (e === "sch" || e === "brd" || e === "lbr") {
       if (/^<\?xml|^<!DOCTYPE eagle|^<eagle/i.test(head) || /<eagle[\s>]/i.test(head)) return E || missing("Eagle");
-      if (/^\(kicad_(sch|pcb)/.test(head)) return K || missing("KiCad");
-      if (/^EESchema|^PCBNEW/.test(head)) throw Error("Legacy KiCad 4/5 files are not supported. Open and save them in KiCad 6 or later.");
+      if (e !== "lbr" && /^\(kicad_(sch|pcb)/.test(head)) return K || missing("KiCad");
+      if (e !== "lbr" && /^EESchema|^PCBNEW/.test(head)) throw Error("Legacy KiCad 4/5 files are not supported. Open and save them in KiCad 6 or later.");
       if (bytes[0] === 0x10 || bytes[0] === 0x00) throw Error("Binary Eagle files (before version 6) are not supported. Open and save them in Eagle 6 or later.");
-      throw Error("Unrecognised .sch/.brd file. Waffle reads Eagle 6+ XML designs.");
+      throw Error(`Unrecognised .${e} file. Waffle reads Eagle 6+ XML designs.`);
     }
-    if (e === "json" && /^\{\s*"format"\s*:\s*"atrium"/.test(head)) throw Error("This is a Waffle project saved as .json. Rename it to .waffle and open it.");
     if (e === "json" || e === "epro" || e === "esch" || e === "epcb" || e === "eprj") return Y || missing("EasyEDA");
     throw Error("Unsupported file type ." + e + ".");
   }
@@ -677,6 +668,6 @@ globalThis.AtriumImportFormats = (() => {
     }
     return results;
   }
-  return {handles, read, readSet, base64, inflate, inflateStepBytes, stepBytes, stepText, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
+  return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
     geom: {circle3, arcPoints: projectArc, arc3, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, definitions, rulesFrom, setClassRules, classRuleEvidence, sourceClassDefaults};
 })();

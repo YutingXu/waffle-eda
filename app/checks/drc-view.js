@@ -132,7 +132,17 @@ globalThis.AtriumDRCView = (() => {
     const K = globalThis.AtriumChecks;
     if (!K) return;
     let a = adapters.get(d.id);
-    if (!a) adapters.set(d.id, a = v => K.fromDRC(v, d.id));
+    // An incremental check keeps the violation objects it did not re-check: their shared form is kept too,
+    // so a publication converts what the edit changed.
+    if (!a) {
+      const held = new WeakMap();
+      adapters.set(d.id, a = v => {
+        if (!v || typeof v !== "object") return K.fromDRC(v, d.id);
+        let x = held.get(v);
+        if (x === undefined) held.set(v, x = K.fromDRC(v, d.id));
+        return x;
+      });
+    }
     K.publish(d.id, "drc", shown.get(d.id) || EMPTY, a, {pending, unavailable});
     K.publish(d.id, "drc-waived", waivedShown.get(d.id) || EMPTY, a);
     // Net-wide results change only with a batch run (or a waiver): keep the published list while they hold.
@@ -169,10 +179,8 @@ globalThis.AtriumDRCView = (() => {
         ...(d.drcWaivers?.length ? ["AtriumDRCWaivers"] : [])].filter(name => !globalThis[name]);
       if (modules.length) await AtriumLazy.need(modules);
       const version = boardVersion(d);
-      const evaluate = () => AtriumLivePourClient.check(d,host.defs(),project,still,
+      return AtriumLivePourClient.check(d,host.defs(),project,still,
         {operation,version,outer:boardOuter(version,key),budget,...options},state);
-      const live = globalThis.AtriumPolygonPour?.live;
-      return operation === "online" && live?.readStored ? live.readStored(d,evaluate) : evaluate();
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }
@@ -413,15 +421,15 @@ globalThis.AtriumDRCView = (() => {
     // The first check of a board records the journal first (unrecorded "sync"): checked against the
     // journal's versions, the first edit after opening is incremental (unrecorded, it was a full check).
     S()?.client?.({id:"drc", key:d => "online-drc:" + d.id, unrecorded:"sync",
-      // The first check of a board waits for idle; later ones run right after the edit's frame
-      // (Efficiency mode keeps a short debounce).
+      // A cold board waits for idle. A committed journal edit can reach the worker before the next paint.
+      dispatch:phase => hosted() && phase === "rules" && !globalThis.AtriumUndoStore?.unrecorded?.(),
       phase:d => (hosted() ? stateFor(d).onlineAt : stateFor(d).engine.at()) == null ? "idle" : "rules",
       delay:() => globalThis.AtriumPower?.efficient?.() ? (globalThis.AtriumPower.delay?.(150) ?? 300) : 0,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => needsCheck(d),
       onDocument:bindProject,
       start(d, slice) {
-        if (hosted()) return check(slice,d,true);
         return (function* () {
+          if (hosted()) return yield check(slice,d,true);
           const work = {};
           try {
             for (;;) {
@@ -448,7 +456,12 @@ globalThis.AtriumDRCView = (() => {
         return needsPourCheck(d) && stateFor(d).poursAt !== stamp(d);
       },
       start(d) {
-        const revision = stamp(d), it = AtriumDRCPours.steps(d, host.defs(), rulesOf(d, host.project()), {project:host.project()});
+        // One session per board (drc-pours.js session()): from the undo journal's changed items since
+        // its last completed run, it re-checks what the edit and the refill changed.
+        const revision = stamp(d), project = host.project(), first = stateFor(d), U = globalThis.AtriumUndoStore, v = boardVersion(d);
+        const session = AtriumDRCPours.session ? (first.poursSession ??= AtriumDRCPours.session()) : null;
+        const from = session?.since(), changes = session && v && U?.changed?.(d,from);
+        const it = AtriumDRCOnline.pourSteps(session,d,host.defs(),rulesOf(d,project),project,v,from,changes);
         return (function* () {
           let r = it.next();
           while (!r.done) {yield; r = it.next();}
@@ -472,7 +485,7 @@ globalThis.AtriumDRCView = (() => {
         const state = stateFor(d);
         if (!hosted()) return state.engine.buildStore(() => certsStamp(d));
         state.wantsStore = false;
-        return workerCheck(d,"certificates",{},() => enabled && current(d)).catch(() => null);
+        return (function* () { return yield workerCheck(d,"certificates",{},() => enabled && current(d)).catch(() => null); })();
       }});
   }
   function certsStamp(d) {

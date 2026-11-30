@@ -389,7 +389,7 @@ globalThis.AtriumNaming = (() => {
         const f = el("fieldset", null, "nm-choice");
         f.append(el("legend", legend));
         for (const [v, label] of options) {
-          const l = el("label", null, "nm-radio"), r = el("input");
+          const l = el("label", null, "ui-radio-row nm-radio"), r = el("input", null, "ui-radio");
           r.type = "radio"; r.name = name; r.value = v; r.checked = v === value;
           r.onchange = () => r.checked && act(p => set(p, v));
           l.append(r, el("span", label));
@@ -488,7 +488,7 @@ globalThis.AtriumNaming = (() => {
           const f = el("fieldset", null, "nm-choice");
           f.append(el("legend", t("naming.prefer")));
           for (const [v, label] of [["file", t("naming.prefer.file")], ["project", t("naming.prefer.project")]]) {
-            const l = el("label", null, "nm-radio"), r = el("input");
+            const l = el("label", null, "ui-radio-row nm-radio"), r = el("input", null, "ui-radio");
             r.type = "radio"; r.name = "nm-prefer"; r.value = v; r.checked = imp.prefer === v;
             r.onchange = () => { if (r.checked) { imp.prefer = v; render(root, host); } };
             l.append(r, el("span", label)); f.append(l);

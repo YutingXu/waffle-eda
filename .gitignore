@@ -21,6 +21,7 @@ native/tests/macos-harness/target/
 /app/drc-worker-source.js
 /app/calculation-worker-source.js
 /app/datasheet-worker-source.js
+/app/design-worker-source.js
 /app/translator-table.js
 /app/translator-worker-modules.js
 /app/extensions/bundled.js

@@ -45,7 +45,7 @@
 .cm-colitem.drop-after {box-shadow:inset 0 -2px var(--focus)}
 .cm-tpl {display:flex;flex-direction:column;gap:6px}
 .cm-tpl-list {display:flex;flex-direction:column;gap:6px;margin-top:6px}
-.cm-tpl-item {display:flex;flex-direction:column;gap:4px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--paper)}
+.cm-tpl-item {display:flex;flex-direction:column;gap:var(--s-4);padding:var(--s-8) 0;border-bottom:1px solid var(--line)}
 .cm-tpl-item .cm-hint {margin:0}
 .cm-matrix {padding:8px 12px}
 .cm-mtx {border-collapse:separate;border-spacing:0;font-size:var(--fs-12);margin-bottom:8px}

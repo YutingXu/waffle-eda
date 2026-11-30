@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
 // Back-drill and via-stub report (Tools › Via Stub Report…), after Allegro's
 // backdrill analysis. A via's plated barrel that runs past the last copper
 // layer it connects to is a stub: an open-ended transmission line that
@@ -25,14 +26,7 @@ globalThis.AtriumViaStubs = (() => {
   const index = k => { if (k === "Top") return 0; if (k === "Bottom") return 127; const m = /^Inner (\d+)$/.exec(k || ""); return m ? Number(m[1]) : null; };
   const A = () => globalThis.Atrium;
 
-  function inside(p, poly) {
-    let c = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const a = poly[i], b = poly[j];
-      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
-    }
-    return c;
-  }
+  const inside = globalThis.AtriumGeometry.inRing;
   // Copper of each net by layer: [{layer, net, test(p, r)}], built once per report.
   function copperIndex(doc, defs) {
     const {nearSegment} = A();
@@ -218,7 +212,7 @@ globalThis.AtriumViaStubs = (() => {
       ctx.edit(() => { for (const r of flagged) { const v = ctx.doc.items.find(i => i.id === r.id); if (v) setBackdrill(v, r.recommend); } });
       paint(); summary.textContent += " · " + flagged.length + " back-drill" + (flagged.length === 1 ? "" : "s") + " added.";
     }, "", "Set a back-drill from the longer stub side to the last used layer on every flagged via"));
-    const wrap = el("div", null, "vstub-table-wrap ui-dialog-body"), table = el("table", null, "vstub-table"), tbody = el("tbody");
+    const wrap = el("div", null, "vstub-table-wrap ui-dialog-body"), table = el("table", null, "ui-table vstub-table"), tbody = el("tbody");
     const hr = el("tr");
     for (const h of ["Via", "Net", "Span", "Used layers", "Top stub", "Bottom stub", "Residual", "Back-drill", "Status", ""]) hr.append(el("th", h, null, {scope: "col"}));
     const thead = el("thead"); thead.append(hr); table.append(thead, tbody); wrap.append(table);
@@ -253,7 +247,7 @@ globalThis.AtriumViaStubs = (() => {
           el("td", STATUS[r.status] + (r.note ? " *" : ""), "vstub-status", r.note ? {title: r.note} : null), act);
         tbody.append(tr);
       });
-      if (!rows.length) { const tr = el("tr"), td = el("td", onlyIssues ? "No via needs attention." : "The board has no vias on a net.", "vstub-empty", {colspan: "10"}); tr.append(td); tbody.append(tr); }
+      if (!rows.length) { const tr = el("tr"), td = el("td", null, null, {colspan: "10"}), box = el("div", onlyIssues ? "No via needs attention." : "The board has no vias on a net.", "ui-empty vstub-empty", {"data-centred": ""}); td.append(box); tr.append(td); tbody.append(tr); }
     }
     document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d); d.showModal();
     return d;

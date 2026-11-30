@@ -46,6 +46,16 @@ globalThis.atriumWorkerProbe = (() => {
   // A file-script worker as the app starts it: the shared helper when there is one, else the file URL.
   const fileWorker = name => globalThis.AtriumWorkerPool?.script ? AtriumWorkerPool.script(appBase() + name) : new Worker(appBase() + name);
   const supplyOf = () => globalThis.AtriumWorkerPool?.script ? "blob bootstrap (worker-pool.js script())" : "file URL";
+  async function findInDesign(worker) {
+    const result = await answer(worker, w => {
+      w.postMessage({type:"begin",generation:1,reset:true,revision:1,ids:["sheet"],fields:{},library:true});
+      w.postMessage({type:"document",index:0,fields:{id:"sheet",kind:"schematic",name:"Sheet"}});
+      w.postMessage({type:"items",index:0,rows:[{id:"label",kind:"netlabel",text:"worker probe"}]});
+      w.postMessage({type:"commit",generation:1});
+      w.postMessage({type:"run",id:1,generation:1,operation:"find-search",args:{key:"probe",options:{scope:"project",query:"worker probe"}}});
+    });
+    return {...result,ok:result.ok && result.detail.startsWith('{"type":"result","id":1,"generation":1,"result":{"count":1')};
+  }
   const WORKERS = [
     // Script files next to the app (file URL before this fix).
     ["release-worker.js", "file", async () => {
@@ -55,6 +65,7 @@ globalThis.atriumWorkerProbe = (() => {
       return {...r, ok: r.ok && r.detail === JSON.stringify({type: "ready", globals})};
     }],
     ["diff-worker.js", "file", async () => { await L().need("AtriumDiff"); return answer(fileWorker("workers/diff-worker.js"), w => w.postMessage({before: {documents: []}, after: {documents: []}, opts: {validate: false}})); }],
+    ["design-worker.js", "file", async () => findInDesign(fileWorker("workers/design-worker.js"))],
     ["route-suggest-worker.js", "file", async () => { await L().need("AtriumRouteSuggest"); return answer(fileWorker("workers/route-suggest-worker.js"), w => w.postMessage({type: "ping"}), 15000); }],
     ["import-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/import-worker.js"))],
     ["pdn-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/pdn-worker.js"))],
@@ -62,6 +73,10 @@ globalThis.atriumWorkerProbe = (() => {
     ["autorouter-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/autorouter-worker.js"), w => w.postMessage({type: "route", id: 1, job: null}))],
     ["field-solver-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/field-solver-worker.js"), w => w.postMessage({type: "solve", id: 1, geom: null}))],
     // Blob workers built from in-page source, constructed as their modules construct them.
+    ["design (bundled design-worker-source.js)", "blob", async () => {
+      await L().need("AtriumDesignWorkerSource");
+      return findInDesign(AtriumWorkerPool.blobWorker(AtriumDesignWorkerSource));
+    }],
     ["import (bundled worker-source.js)", "blob", async () => { await L().need("AtriumImportWorkerSource"); return answer(new Worker(blob(globalThis.AtriumImportWorkerSource))); }],
     ["pdn (Blob of AtriumPDNCore)", "blob", async () => { await L().need("AtriumPDN"); return answer(new Worker(blob('"use strict";\n' + AtriumPDNCore + "\n" + AtriumPDNServe + "\nAtriumPDNServe(self, AtriumPDNCore());\n"))); }],
     ["thermal (Blob of AtriumThermalCore)", "blob", async () => { await L().need("AtriumThermal"); return answer(new Worker(blob('"use strict";\n' + AtriumPDNCore + "\n" + AtriumThermalCore + "\n" + AtriumPDNServe + "\nAtriumPDNServe(self, AtriumThermalCore(AtriumPDNCore()));\n")), w => w.postMessage({type: "solve", id: 1, job: null})); }],

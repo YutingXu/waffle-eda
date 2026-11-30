@@ -159,7 +159,7 @@ globalThis.AtriumShell = (() => {
     body.inert = !details.open;
   });
 
-  const {FIELD, visible, available, focusableFromMarkup, dialog, adoptDialog, openDialog, setupDialogs} = AtriumUI;
+  const {FIELD, visible, available, focusableFromMarkup, dialog, confirm, adoptDialog, openDialog, setupDialogs} = AtriumUI;
   function focusEditor() {
     if (globalThis.AtriumStartPage?.isOpen?.()) return;
     const canvas = globalThis.AtriumNavHost?.canvas?.();
@@ -349,6 +349,6 @@ globalThis.AtriumShell = (() => {
     }
   }).observe(head, { childList: true });
 
-  return { decorateInspector, dialog, adoptDialog, openDialog, focusEditor, browserShortcut };
+  return { decorateInspector, dialog, confirm, adoptDialog, openDialog, focusEditor, browserShortcut };
   } catch (error) { globalThis.console?.warn?.("Waffle shell enhancements unavailable", error); return {}; }
 })();

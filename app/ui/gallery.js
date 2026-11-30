@@ -164,7 +164,6 @@ globalThis.AtriumUIGallery = (() => {
       family("button", "Buttons", "One face per variant: soft-fill secondary, primary, quiet and danger. Sizes sm, md (default) and lg.",
         specimen("Variants", b("Secondary"), b("Primary", {variant: "primary"}), b("Quiet", {variant: "quiet"}), b("Delete", {variant: "danger"})),
         specimen("Sizes", b("Small", {size: "sm"}), b("Medium"), b("Large", {size: "lg"})),
-        specimen("Stepper", AtriumUI.nativeButton("+", null, "ui-stepper-button", null, {variant:"quiet", ariaLabel:"Increase value"})),
         specimen("States", b("Pressed", {pressed: true}), b("Disabled", {disabled: true}), b("Primary disabled", {variant: "primary", disabled: true}), focusDemo(b("Keyboard focus")))),
       family("icon-button", "Icon buttons", "A square button around one icon; its label is the tooltip and accessible name.",
         specimen("Sizes", k.iconButton("search", "Search", {size: "sm"}), k.iconButton("settings", "Settings"), k.iconButton("layers", "Layers", {size: "lg"})),
@@ -177,6 +176,10 @@ globalThis.AtriumUIGallery = (() => {
         specimen("Number with unit", k.field({type: "number", value: "0.15", unit: "mm", label: "Clearance"}), k.field({type: "number", value: "25", unit: "°C", label: "Ambient"})),
         specimen("States", k.field({value: "1.2.3", invalid: true, label: "Invalid"}), k.field({value: "Disabled", disabled: true, label: "Disabled"}), k.field({value: "U3 · SOT-23-5", readOnly: true, label: "Read only"}), focusDemo(k.field({value: "Focused", label: "Focused"})), AtriumNavCommon.elWithAttributes("input", null, "ui-field", {value: "Invalid length", "aria-label": "Rejected edit", "data-edit-rejected": "ink"})),
         specimen("Multiline", textarea())),
+      family("stepper", "Steppers", "28 px numeric well with an optional inline unit and centred − / + icon buttons.",
+        specimen("Default", k.stepper({value: "20", min: 1, max: 100, step: 1, label: "Recent files"}), k.stepper({value: "5", min: 1, max: 60, step: 1, unit: "min", label: "Autosave interval"})),
+        specimen("With unit", k.stepper({value: "0.15", min: 0.05, max: 10, step: 0.05, unit: "mm", label: "Grid"}), k.stepper({value: "64", min: 8, max: 512, step: 8, unit: "MB", label: "Cache size"})),
+        specimen("States", k.stepper({value: "0", min: 1, invalid: true, unit: "min", label: "Invalid"}), k.stepper({value: "5", unit: "min", disabled: true, label: "Disabled"}), k.stepper({value: "12", unit: "mm", readOnly: true, label: "Read only"}), focusDemo(k.stepper({value: "12", unit: "mm", label: "Focused"})))),
       family("select", "Selects", "A native single-line select; AtriumSelectPopup opens its list.",
         specimen("Default", k.select([["mm", "Millimetres"], ["mil", "Mils"], ["in", "Inches"]], {value: "mm", label: "Units"})),
         specimen("Disabled", k.select(["Top Layer"], {disabled: true, label: "Layer"})),
@@ -205,9 +208,17 @@ globalThis.AtriumUIGallery = (() => {
         specimen("Group", k.radioGroup([["top", "Top side"], ["bottom", "Bottom side"], ["both", "Both sides", true]], {value: "top", label: "Side"})),
         specimen("Canvas choices", marks, modifier),
         specimen("Checked row", Object.assign(k.radioGroup([["saved", "Saved snapshot"]], {value: "saved"}).firstElementChild, {className: "ui-radio-row ui-choice ui-choice-tinted"}))),
-      family("segmented", "Segmented controls", "Two to five exclusive modes in a soft track; the chosen segment is raised.",
+      family("slider", "Sliders", "4 px track with a 14 px primary thumb; 44 px touch hit height.",
+        specimen("Default", k.slider({value: 65, min: 0, max: 100, label: "Opacity"}), k.slider({value: 25, min: 0, max: 100, disabled: true, label: "Disabled"}), focusDemo(k.slider({value: 50, min: 0, max: 100, label: "Focused"})))),
+      family("color-well", "Color wells", "Compact 28 px swatch picker matching field height and control radius.",
+        specimen("Default", k.colorWell({value: "#2563eb", label: "Copper"}), k.colorWell({value: "#16a34a", label: "Solder mask"}), k.colorWell({value: "#94a3b8", disabled: true, label: "Disabled"}), focusDemo(k.colorWell({value: "#d97706", label: "Focused"})))),
+      family("segmented", "Segmented controls", "Two to five exclusive modes in a soft track; the chosen segment is raised and may carry a status tone.",
         specimen("Default", k.segmented([["2d", "2D"], ["3d", "3D"], ["split", "Split"]], {value: "2d", label: "View"})),
-        specimen("Small", k.segmented([["a", "All"], ["e", "Errors"], ["w", "Warnings"]], {value: "e", label: "Filter", size: "sm"}))),
+        specimen("Small", k.segmented([["a", "All"], ["e", "Errors"], ["w", "Warnings"]], {value: "e", label: "Filter", size: "sm"})),
+        specimen("Status tones",
+          k.segmented([["off", "Off", "off"], ["warn", "Warn", "warning"], ["err", "Error", "danger"], ["fatal", "Fatal", {tone: "danger", strong: true}]], {value: "warn", label: "Warning level", size: "sm"}),
+          k.segmented([["off", "Off", "off"], ["warn", "Warn", "warning"], ["err", "Error", "danger"], ["fatal", "Fatal", {tone: "danger", strong: true}]], {value: "err", label: "Error level", size: "sm"}),
+          k.segmented([["off", "Off", "off"], ["warn", "Warn", "warning"], ["err", "Error", "danger"], ["fatal", "Fatal", {tone: "danger", strong: true}]], {value: "fatal", label: "Fatal level", size: "sm"}))),
       family("tabs", "Tabs", "Switch between views of the same thing; one 2 px accent indicator.",
         specimen("Default", k.tabs([["general", "General"], ["rules", "Rules"], ["history", "History"]], {value: "rules", label: "Sections"})),
         specimen("Editor strip", editorTabs),
@@ -258,6 +269,11 @@ globalThis.AtriumUIGallery = (() => {
           return k.propRow(caption, row);
         })),
         specimen("Truncated value", k.propRow("Library", "Waffle standard parts · passive components · thick-film chip resistors, 0402", {clip: true}))),
+      family("settings-row", "Settings rows", "Hairline-separated setting rows with caption, help, trailing control, modified dot and hover Reset.",
+        specimen("Group", k.settingGroup("Electrical checks", {action: k.button("Reset checks", {variant: "quiet", size: "sm"})},
+          k.settingRow("Duplicate part designators", k.segmented([["off", "Off", "off"], ["warn", "Warn", "warning"], ["err", "Error", "danger"], ["fatal", "Fatal", {tone: "danger", strong: true}]], {value: "fatal", label: "Duplicate part designators", size: "sm"}), {help: "Two or more schematic components use the same designator.", modified: true, onReset: () => {}}),
+          k.settingRow("Autosave interval", k.stepper({value: "5", min: 1, max: 60, unit: "min", label: "Autosave interval"}), {help: "Time between recovery drafts after the first draft."}),
+          k.settingRow("Net identifier scope", k.select(["Global", "Automatic", "Flat", "Hierarchical"], {value: "Global", label: "Net identifier scope"}), {help: "Controls how net labels, ports and sheet entries connect across sheets."})))),
       family("row", "List and tree rows", "One row shape for lists and trees: icon, title, detail, meta, actions on hover.",
         specimen("List", k.list([
           k.row({title: "Sensor board", icon: "board", detail: "PCB · Saved 2 min ago", meta: "v12"}),
@@ -289,6 +305,9 @@ globalThis.AtriumUIGallery = (() => {
       family("viewport", "Design viewport", "Orbit uses the grab cursor over artwork.", specimen("Orbit", orbit), specimen("Orbit tools", orbitTools)),
       family("toolbar", "Toolbars", "Icon buttons, separators, a spacer and a search field on one row.",
         specimen("Default", k.toolbar([k.iconButton("select", "Select", {pressed: true}), k.iconButton("route", "Route"), "|", k.iconButton("undo", "Undo"), k.iconButton("redo", "Redo"), "->", k.search({placeholder: "Filter"})], {label: "Specimen tools"})),
+        specimen("Wrapping", (() => { const t = k.toolbar([k.segmented([["sch", "Schematic"], ["pcb", "PCB"], ["drawing", "Drawing"]], {value: "sch", label: "Document kind", size: "sm"}), "->",
+          k.el("span", null, "13 of 24 buttons"), k.button("Add Separator", {variant: "quiet", size: "sm"}), k.button("Reset", {variant: "quiet", size: "sm"})], {label: "Specimen wrapping", wrap: true});
+          t.style.maxInlineSize = "320px"; return t; })()),
         specimen("Table header", tableToolbar), specimen("Table actions", reportActions),
         specimen("Current copper layer", copperLayer),
         specimen("Floating", (() => { const t = k.toolbar([k.pager({index: 2, count: 12, unit: "slide"}), k.el("span", "ui-toolbar-title", "Power stage"), "|", k.button("Notes", {variant: "quiet", size: "sm", pressed: false}), k.button("End", {variant: "quiet", size: "sm"})], {label: "Specimen presentation", floating: true}); t.classList.add("ui-gallery-floating"); return t; })()),
@@ -331,6 +350,14 @@ globalThis.AtriumUIGallery = (() => {
           {title: "Run DRC", state: "skipped", result: "Condition false"}, {title: "Export Gerber", state: "failed", result: "No outline"}, {title: "Save"}]))),
       family("diff", "Before and after", "Proposed and previewed changes.",
         specimen("Values", k.diff("0.15 mm", "0.20 mm"), k.diff("10 kΩ", "12 kΩ")), specimen("Error span", (() => { const p = k.el("span", "ui-code"); p.append("width > ", k.el("span", "ui-error-span", "3 apples")); return p; })())),
+      family("mention", "Mentions", "Inline @reference jump chips and plain collaborator handles.",
+        specimen("Design target", (() => {
+          const b = k.el("button", "ui-mention", "@R1");
+          b.type = "button";
+          b.dataset.galleryFocus = "";
+          return b;
+        })()),
+        specimen("Person or unresolved", k.el("span", "ui-mention", "@alice"))),
       family("transcript", "Transcript", "AI requests, answers with citations and tool evidence.",
         specimen("Turns", k.el("div", "ui-transcript ui-gallery-transcript"))),
       family("recording", "Recording indicator", "A dot with a halo while a macro records.", specimen("Recording", k.recording("Recording · 4 steps"))),
@@ -340,10 +367,56 @@ globalThis.AtriumUIGallery = (() => {
       family("drag", "Drag handles and drop targets", "Handles keep the arrow cursor; targets say ready, over, denied or busy.",
         specimen("Handle", (() => { const r = k.row({title: "Step 2", detail: "Drag to reorder"}); r.prepend(k.dragHandle()); r.style.gridTemplateColumns = "auto auto minmax(0,1fr)"; return r; })()),
         specimen("Targets", ...["ready", "over", "denied", "busy"].map(state => k.dropState(k.el("div", "ui-gallery-drop", state), state))),
-        specimen("Insertion line", k.el("div", "ui-drop-line"))),
+        specimen("Insertion line", k.el("div", "ui-drop-line")),
+        specimen("Reorderable list", (() => {
+          // K.reorderable: Alt+↑/↓ or a handle (mouse, pen, touch) moves a row; the caller redraws.
+          const names = [["Select", "select"], ["Route track", "route"], ["Separator"], ["Measure distance", "measure"]];
+          const list = k.list([], {label: "Reorderable rows"});
+          const draw = () => list.replaceChildren(...names.map(([title, icon]) => k.row({title, icon,
+            actions: [k.iconButton("close", "Remove " + title, {size: "sm"})]})));
+          draw();
+          return k.reorderable(list, {onMove: (from, to) => { names.splice(to, 0, ...names.splice(from, 1)); draw(); }});
+        })())),
       family("panel", "Panels and list-detail", "A panel: heading with actions, scrolling body, footer. Detail panes reuse sections and property rows.",
         specimen("Inspector", detailPane()),
-        specimen("Overlay drawers", ...["workspace", "sheet"].map(edge => Object.assign(k.el("aside", "ui-drawer ui-gallery-static", edge === "sheet" ? "Columns" : "Workspace"), {style: `--ui-drawer-shadow:var(--elev-${edge}-drawer);background:var(--surface);padding:var(--s-8)`})))),
+        specimen("Overlay drawers", ...["workspace", "sheet"].map(edge => Object.assign(k.el("aside", "ui-drawer ui-gallery-static", edge === "sheet" ? "Columns" : "Workspace"), {style: `--ui-drawer-shadow:var(--elev-${edge}-drawer);background:var(--surface);padding:var(--s-8)`}))),
+        specimen("Master-detail manager", (() => {
+          const split = k.el("div", "ui-split-manager ui-gallery-split-demo");
+          split.style.setProperty("--ui-manager-side", "144px");
+          const side = k.el("div", "ui-manager-side"), list = k.el("div", "ui-manager-side-list");
+          list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "Specimen groups");
+          list.append(k.row({title: "Base", meta: "7"}), k.el("div", "ui-manager-side-sep"), k.row({title: "Low-cost", meta: "2", selected: true}));
+          const foot = k.el("div", "ui-manager-side-foot");
+          foot.append(k.field({placeholder: "New…", label: "New group"}), b("New"));
+          side.append(list, foot);
+          const main = k.el("div", "ui-manager-main"), bar = k.el("div", "ui-manager-bar");
+          bar.append(k.el("span", "ui-section-title", "Low-cost"), k.badge("Active", "accent"));
+          const wrap = k.el("div", "ui-manager-table-wrap"), tbl = table();
+          tbl.dataset.flush = ""; wrap.append(tbl);
+          main.append(bar, wrap);
+          split.append(side, main);
+          return split;
+        })()),
+        specimen("Live PCB workspace", (() => {
+          const split = k.el("div", "ui-split-workspace ui-gallery-split-demo");
+          split.style.setProperty("--ui-workspace-side", "168px");
+          const ctrl = k.el("div", "ui-workspace-controls"), sec = k.el("div", "ui-workspace-sec"), hd = k.el("div", "ui-workspace-sec-hd");
+          hd.append(k.el("span", null, "Setup"));
+          sec.append(hd, k.propRow("Pitch", k.field({type: "number", value: "1.0", unit: "mm", label: "Pitch"})));
+          ctrl.append(sec);
+          const stage = k.el("div", "ui-workspace-stage"), shd = k.el("div", "ui-workspace-stage-hd");
+          shd.append(k.el("span", null, "Preview"), k.badge("28 vias", "success"));
+          const well = k.el("div", "ui-cad-well ui-gallery-cad");
+          const stats = k.el("div", "ui-stat-grid");
+          for (const [l, v, tone] of [["Placed", "28 vias", "success"], ["Max gap", "1.00 mm", null]]) {
+            const c = k.el("div", "ui-stat-cell"), val = k.el("span", "ui-stat-value", v);
+            if (tone) val.dataset.tone = tone;
+            c.append(k.el("span", "ui-stat-label", l), val); stats.append(c);
+          }
+          stage.append(shd, well, stats);
+          split.append(ctrl, stage);
+          return split;
+        })())),
     ];
   }
 

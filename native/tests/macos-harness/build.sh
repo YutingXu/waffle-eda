@@ -40,13 +40,6 @@ export_parent = '            folder.message="Choose the parent folder for the ex
 assert text.count(export_parent) == 1
 text = text.replace(export_parent, export_parent + '\n' +
     '            if suite == "projects" { folder.directoryURL = work.appendingPathComponent("out",isDirectory:true) }')
-
-anchor = '                    if panel.urls.contains(where: { $0.pathExtension.lowercased() == "atrium" })'
-assert text.count(anchor) == 1
-start = text.index(anchor)
-end = text.index('                else { self.reply(id, []) }', start)
-selection = text[start:end].replace('panel.urls', 'selected')
-text = text[:start] + '                    let selected = Harness.legacyPickerURLs(panel)\n' + selection + text[end:]
 file.write_text(text)
 PYTHON
 perl -0pi -e 's/(guard let frame = action.targetFrame, let url = action.request.url else \{ decisionHandler\(.cancel\); return \})/$1\n        if ProcessInfo.processInfo.environment["HARNESS_TRACE"] != nil { print("POLICY", frame.isMainFrame, url.absoluteString, page.absoluteString) }/' $OUT/desktop.swift

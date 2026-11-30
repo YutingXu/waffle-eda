@@ -9,7 +9,7 @@ Build all Waffle UI from these components. Do not create your own controls. If a
 | Builders that add roles, state and keys | [`app/ui/kit.js`](../app/ui/kit.js): `await AtriumLazy.need("AtriumUIKit")` (lazy) |
 | Dialogs | `AtriumShell.dialog`, `adoptDialog`, `openDialog` ([`app/ui/dialog.js`](../app/ui/dialog.js)) |
 | Dropdown lists | native `<select>`; [`ui/select-popup.js`](../app/ui/select-popup.js) opens every one |
-| Menus | `AtriumContextMenu.popup`, `.dropdown`; `AtriumNavCommon.actionMenu` |
+| Menus | `AtriumContextMenu.popup` (context menus), `.dropdown` (menu buttons); `AtriumNavCommon.actionMenu` |
 | Tooltips and hover cards | `title` or `data-tooltip`; [`ui/tooltip.js`](../app/ui/tooltip.js) |
 | Keycaps | `AtriumShortcut.render(binding, {variant})` ([`ui/shortcut.js`](../app/ui/shortcut.js)) |
 | Toasts | `AtriumToast.show(text, {kind})` |
@@ -90,7 +90,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 
 ![Icon buttons](ui-library/icon-button.png)
 
-- **Use** for a toolbar, heading or row action with a well-known icon from the `index.html` icon bank.
+- **Use** for a toolbar, heading or row action with a well-known icon from the `index.html` icon bank. New symbols follow [Icons](design-system.md#icons).
 - **Markup** `<button class="ui-icon-button" aria-label="Add" title="Add"><svg class="icon"><use href="#i-plus"/></svg></button>`, or `K.iconButton(name, label, {size, run, pressed})`.
 - **States** hover (soft fill, mouse and pen only), `aria-pressed`/`aria-expanded` (selection fill), `disabled`, keyboard focus. Sizes are `sm` 20, `md` 24 and `lg` 28 px. The icon stays 16 px.
 - **Keyline** every icon in the bank draws with the same 1.6 stroke on the 24-unit grid and fits one optical size: about 16 units for square shapes (the geometry inside 4–20), at most 18 along the long side of a wide or tall shape, and 14 for open strokes such as plus, grid and the chevron (close stays 12). Scale a new icon to the keyline by its coordinates, never with a transform, so the stroke stays 1.6. The gallery's Icon set shows them side by side.
@@ -117,10 +117,21 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 - **Use** for typed values. Numbers use the 80 px number width and show their unit beside the field. In a [property row](#prop-row) the number fills the value column and its unit sits inside the field's box, at the trailing edge; the caption never carries the unit.
 - **Markup** `<input class="ui-field">`, `<textarea class="ui-field">`, number with unit: `<span class="ui-field-measure"><input class="ui-field" type="number"><span class="ui-field-unit">mm</span></span>`. `K.field({type, value, unit, invalid, disabled, onInput})`. Inside adopted dialogs, popovers and the inspector, plain inputs get the same face.
 - **States** placeholder, `disabled` (hairline `--line` border, a muted well and `--muted` text), `readonly` (`K.field({readOnly})`: no box line, ink text on a quiet well (a 6% `--ink` tint, so it shows on any surface and theme), still selectable), `aria-invalid=true` or `:user-invalid` (`--error` border), focus (fields always show their ring, as native fields do). The field stays 28 px on touch. A Link URL on editing artwork uses the native paper field face, `data-field-face="paper"`. The row label is the hit target. A rejected edit uses `data-edit-rejected` for its error border, or `data-edit-rejected="ink"` for the border and value ink used in the Library. The field’s numeric validation keeps its own `aria-invalid` state.
-- **Stepper commands** use `.ui-stepper-button` with the quiet button face. The square leading hairline separates the command from its number field in either text direction.
 - **Matrix values** use `.ui-field-number[data-value-source]` for compact clearance cells. `inherited` shows the faint fallback, `authored` marks a stored constraint, and `override` marks a per-object rule override. Lay the cells out in `table.ui-matrix`: muted column heads (`th[scope=col]`), end-aligned row heads (`th[scope=row]`) and 8 px by 6 px between cells; a lower-triangular matrix leaves the upper cells empty. The Rules dialog's clearance matrix uses it.
 - **Tokens** `--field`, `--input-line`, `--field-height`, `--field-number-width`, `--fs-12`.
-- **Do** use a native `<label>` or `aria-label`, and keep the caption, value and unit on one baseline. **Don't** turn on spelling or autocorrect in single-line fields. `shell.js` turns them off.
+- **Do** use a native `<label>` or `aria-label`. Centre a same-row caption on the field's box and keep a unit on the value's baseline ([Field text alignment](design-system.md)); the shared rows do both. **Don't** turn on spelling or autocorrect in single-line fields. `shell.js` turns them off.
+
+<a id="stepper"></a>
+### Steppers
+
+![Steppers](ui-library/stepper.png)
+
+- **Use** for a bounded numeric setting that benefits from quick ± adjustments alongside direct typing (such as intervals, counts, grid pitch or cache size in Preferences and Settings). Use a plain [number field](#field) when numbers are free-form coordinates or matrix cells.
+- **Markup** `<span class="ui-stepper"><span class="ui-stepper-value"><input class="ui-field" type="number"><span class="ui-field-unit">min</span></span><button class="ui-button ui-stepper-button" data-variant="quiet" aria-label="Decrease …"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button><button class="ui-button ui-stepper-button" data-variant="quiet" aria-label="Increase …"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></span>`. Build one with `K.stepper({value, min, max, step, unit, label, invalid, disabled, readOnly, onInput, onChange})`, or upgrade an existing numeric input with `K.adoptStepper(input, {unit, label})`.
+- **Face** 28 px high (`--field-height`), 132 px default width (`--field-stepper-width`, override via `--ui-stepper-width`), `--chrome-control-radius`, `--field` well and `--input-line` border. The value is end-aligned in tabular figures with its optional `.ui-field-unit` on the same baseline; long translated units wrap cleanly inside the well while both 24 px buttons stretch to the full box height. Each button uses the quiet button face with `--button-face-hover` / `--button-face-pressed`, a leading 1 px `--line` hairline in either text direction, and a centred `#i-minus` or `#i-plus` icon (`--chrome-glyph-dense` in `--ink`).
+- **States** `aria-invalid=true` / `:user-invalid` (`--error` border), `data-edit-rejected`, `disabled` (hairline border, muted well, dimmed buttons), `readonly` (quiet well without border, disabled buttons), focus (2 px inset `--focus` ring on the stepper box when the input is focused; keyboard focus ring on each step button). On touch, grows to 44 px (`--ctl-h-touch`) high with 44 px wide step buttons.
+- **Tokens** `--field`, `--input-line`, `--line`, `--field-height`, `--field-stepper-width`, `--ctl-h`, `--chrome-control-radius`, `--chrome-glyph-dense`, `--button-face-hover`, `--button-face-pressed`.
+- **Do** give both buttons descriptive `aria-label`s ("Decrease …" / "Increase …") and link the unit with `aria-describedby`. **Don't** use raw `"−"` or `"+"` text glyphs in the buttons or paint a custom stepper shell in feature CSS.
 
 <a id="select"></a>
 ### Selects
@@ -149,7 +160,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 ![Checkboxes](ui-library/checkbox.png)
 
 - **Markup** `<label class="ui-checkbox-row"><input class="ui-checkbox" type="checkbox"><span>Label</span></label>`, or `K.checkbox(label, {checked, indeterminate})`.
-- **Face** the library draws the box (not the platform widget): 14 px, `--r-md`, the field's `--input-line` border; checked and mixed fill with `--primary` and draw the tick (`--glyph-check`) or bar in `--on-primary`. The tick appears with the fill's fade over `--motion-fast`, at once with Reduced motion. Forced colours fall back to the platform checkbox. Full-cell grid checkboxes (`[data-checkbox-cells]`) keep their own face.
+- **Face** the library draws the box (not the platform widget): 14 px, `--r-md`, the field's `--input-line` border; checked and mixed fill with `--primary` and draw the tick (`--glyph-check`) or bar in `--on-primary`. The tick grows in over `--motion-fast` and appears at once with Reduced motion. Forced colours fall back to the platform checkbox. Full-cell grid checkboxes (`[data-checkbox-cells]`) keep their own face.
 - **States** checked, indeterminate, `disabled` (hairline border, muted well; a checked one fades its fill), keyboard focus. The row is 44 px high on touch.
 
 <a id="radio"></a>
@@ -161,9 +172,27 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 - **Use** for two to five exclusive options that need a sentence each. Use a segmented control when the labels are short.
 - **Markup** `<fieldset class="ui-radio-group"><label class="ui-radio-row"><input class="ui-radio" type="radio" name="side"><span>Top side</span></label>…</fieldset>`, or `K.radioGroup(options, {value, onChange})`.
-- **Face** drawn with the checkbox: a 14 px circle with the field line; checked fills with `--primary` and grows an `--on-primary` dot.
+- **Face** drawn with the checkbox: a 14 px circle with the field line; checked fills with `--primary` and grows an `--on-primary` dot over `--motion-fast`, at once with Reduced motion.
 
 - **Canvas choices** use `.ui-choice.ui-choice-tinted` on a native button. Markers add `.ui-choice-marker` and use `role=radio` and `aria-checked`. Touch modifiers use `data-size=touch` and `aria-pressed`. Their caller owns selection and grouping.
+
+<a id="slider"></a>
+### Sliders
+
+![Sliders](ui-library/slider.png)
+
+- **Use** for a continuous bounded setting such as opacity, zoom speed, section plane position, or fold sequence.
+- **Markup** `<input class="ui-slider" type="range">`, or `K.slider({value, min, max, step, label, disabled, onInput, onChange})`. Bare `input[type=range]` inside adopted dialogs, popovers and `#inspector` shares the same face.
+- **Face** 4 px hairline track (`--line-strong`, `--r-pill`), 14 px circular thumb (`--primary` with a 2 px `--surface` rim and `--elev-1`). 24 px desktop hit height, 44 px on touch (`--ctl-h-touch`), keyboard focus ring and `forced-colors` fallback.
+
+<a id="color-well"></a>
+### Color wells
+
+![Color wells](ui-library/color-well.png)
+
+- **Use** to pick a custom colour directly beside a field or swatch list (such as solder mask colour, board colour, or theme tokens).
+- **Markup** `<input class="ui-color-well" type="color">`, or `K.colorWell({value, label, disabled, onInput, onChange})`. Visible `input[type=color]` inside adopted dialogs, popovers and `#inspector` shares the same face; hidden anchor pickers (`aria-hidden=true` or `tabindex=-1`) are unaffected.
+- **Face** 28 × 28 px (`--field-height`, stays 28 px on touch inside 44 px rows), `--field` well, `--input-line` border, `--chrome-control-radius`, 2 px inset padding, and an inner swatch framed by `--swatch-edge`.
 
 <a id="segmented"></a>
 ### Segmented controls
@@ -173,7 +202,8 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Use** for two to five exclusive modes or filters.
 - **Markup** `.ui-segmented` around `.ui-segment` buttons with `aria-pressed`, or around labels that wrap native radio buttons. `K.segmented(options, {value, onChange, size})`. Arrow keys, Home and End move through the segments (`ui/dialog.js`).
 - **States** a soft track with the chosen segment raised (`light-dark(--field, --raised)`), hover, disabled, keyboard focus. High contrast keeps outlined segments.
-- **Motion** a pointer change slides the raised face from the old segment to the new one over `--motion-toggle`, like the switch knob. `ui/kit.js` adopts every `.ui-segmented`, built by the kit or in feature markup, once the kit has loaded (lazy.js prefetches it at idle); before that a change applies at once. Keyboard changes, Reduced motion, Off and high contrast change at once.
+- **Status tones** individual segments may carry `data-tone="off|warning|danger"` (plus `data-strong` on `danger` for fatal/solid fill), e.g. `K.segmented([["off","Off","off"], ["warn","Warn","warning"], ["err","Error","danger"], ["fatal","Fatal",{tone:"danger",strong:true}]], {value, size:"sm"})`.
+- **Motion** a pointer change slides the raised face from the old segment to the new one over `--motion-toggle` (crossfading its status colour alongside the slide), like the switch knob. `ui/kit.js` adopts every `.ui-segmented`, built by the kit or in feature markup, once the kit has loaded (lazy.js prefetches it at idle); before that a change applies at once. Keyboard changes, Reduced motion, Off and high contrast change at once.
 - **In a property row** the control fills the value column with equal segments, as Properties' Side does.
 
 <a id="tabs"></a>
@@ -278,7 +308,18 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
   An error uses `.ui-prop-error`. `K.propRow(caption, control|text, {error, stacked})` builds the same rows; `AtriumNavCommon.appendPropertyRow`, `appendSwitchRow` and `measure` build them in eager code. In `data-stacked` rows the caption sits above the value.
 - **Value column** the caption takes `--ui-prop-label` (42 % by default; the docked Properties sets `min(84px, 42%)`: 84 px from a 224 px dock, narrower below it, so every row's value starts on the same line at any dock width. There a caption that does not fit ends in an ellipsis, its full text in its tooltip). Every control and read-only value starts on that column. Text fields, selects, textareas, numbers and segmented controls fill it, so their end edges line up too; a switch keeps its natural width. Read-only text wraps, which suits a sentence such as a reason. A row whose value is a short name or number sets `data-clip` (`K.propRow(caption, text, {clip: true})`; `appendPropertyRow` sets it) to keep it on one line.
 - **States** read-only text (regular weight, inset to line up with the text inside fields; with `data-clip`, one line ending in an ellipsis, the full text as the row's tooltip), editable, a number with its unit inside the box (the focus ring, `aria-invalid` and `data-edit-rejected` borders, and the disabled and read-only faces are on the box), invalid (with its message under the value), and a switch at the start of the value column. Every row is as tall as a field row (28 px plus 2 px above and below), so read-only text keeps the same rhythm as editable values. Rows are 44 px high on touch; a field stays 28 px and a switch's hit area reaches 44 px.
+- **Alignment** the caption is centred by its cap height when the value is a single-line control: a field, a select, a number with its unit, a segmented control, a switch, or a group of fields ([Field text alignment](design-system.md)). Beside anything else (read-only text, code, badges, a textarea, a list box) it shares the value's first baseline, so it stays on the value's first line.
 - The PCB and schematic Properties panel (`#inspector`) uses `.ui-prop-row` for every object's rows, with 12 px side padding.
+
+<a id="settings-row"></a>
+### Settings rows
+
+![Settings rows](ui-library/settings-row.png)
+
+- **Use** in settings dialogs and windows (Preferences, Project Options, Symbol Styles, AI Integration) where each row carries a caption, optional help sentence, and a trailing control separated by hairlines rather than boxes.
+- **Markup** `<section class="ui-settings-group"><div class="ui-settings-group-head"><h3 class="ui-settings-group-title">Heading</h3>…</div><div class="ui-settings-row" data-modified><label class="ui-settings-label">Caption</label><span class="ui-settings-help">Help text.</span><div class="ui-settings-control">…</div><button class="ui-button ui-settings-reset" data-variant="quiet" data-size="sm">Reset</button></div></section>`, or `K.settingGroup(title, {action, note}, ...rows)` and `K.settingRow(caption, control, {id, help, modified, onReset})`.
+- **States** `data-modified` shows a 6 px `--accent` dot in the start gutter and reveals `.ui-settings-reset` on row hover or focus. `data-note` spans a full-width reference row without a trailing control column.
+- **Tokens** `--ui-settings-control-width` (240 px default), `--ui-settings-gap`, `--ui-settings-title-size`, `--line`, `--accent`, `--accent-text`.
 
 <a id="row"></a>
 ### List and tree rows
@@ -304,7 +345,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 - **Use** `.ui-table` for a read-only list with columns. The editable grids, such as Bill of Materials and Constraint Manager, share [`ui/spreadsheet.css`](../app/ui/spreadsheet.css) (`.ui-sheet-body`, `.ui-sheet-toolbar`, `.ui-sheet-wrap`, `.ui-sheet-grid`, `.ui-sheet-sort`, `.ui-sheet-resize`, `.ui-sheet-filter`) under `.ui-dialog[data-grid]`. Tables with inline pin editors use `.ui-sheet-fields`. Add `data-checkbox-cells` when checkboxes occupy the full cell. Large tables use `AtriumWindowedTable`.
 - **Cell editor** an active `.ui-field[data-grid-editing]` fills its cell and draws the focus border. The grid owns the editing and commit policy.
-- **Severity editing** Put `data-severity="none|warning|error|fatal"` on a matrix button with `.ui-severity-cell`, a select with `.ui-severity-field`, or a legend swatch with `.ui-severity-swatch`. Use the severity name in the control's accessible label.
+- **Severity editing** Put `data-severity="none|warning|error|fatal"` on a matrix button with `.ui-severity-cell` or a legend swatch with `.ui-severity-swatch`. Use status-toned [segmented controls](#segmented) for rule severity choices, and name the severity in each control's accessible label.
 - **Analysis results** Use `K.analysisTable(columns, rows, renderRow, {wrapClass, tableClass, empty, emptyClass})` for scoped headers and a full-width empty state. Keep result limits and row actions in the caller.
 - **Markup** `<table class="ui-table">`. The sticky `thead th` uses `--panel-head`, muted `--fs-11` and `--fw-medium`. Use `td.is-number` for numbers, `tr[aria-selected=true]` for a selected row, `td[data-state=error]` (an error bar at the start of the cell) and `td[data-state=stale]`.
 - **Do** attach an error to the affected cell and keep the authored value visible.
@@ -315,11 +356,12 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 ![Toolbar](ui-library/toolbar.png)
 
 - **Markup** `.ui-toolbar[role=toolbar]` with icon buttons, quiet buttons, `.ui-toolbar-sep`, `.ui-toolbar-spacer` and a search field. `K.toolbar(items)`, where `"|"` is a separator and `"->"` is a spacer.
+- **Wrapping** `K.toolbar(items, {wrap:true})` (`data-wrap`) lets the items flow onto further lines, 4 px apart, where the row is too narrow, and stays one line wherever it fits. Use it for a controls row in a dialog or a Preferences page that must fit a 390 px window (Preferences › Toolbars, the table editor's cell toolbar); a canvas or panel toolbar stays one line.
 - **Note formatting** `K.toolbar(items, {floating:"editing"})` uses the editing palette face. The text editor positions its palette next to the note. Formatting selects use `K.select(options, {native:true})`.
 - **Compact actions** `.ui-toolbar-actions` shares the 20 px action face: the small soft-fill button (`--button-face`, `--chrome-control-radius`, medium weight) for buttons and native menu summaries. Use `data-feature-actions` when the first of several actions needs the outlined emphasis.
 - **Table header** use `.ui-toolbar[data-table]` for the compact panel title and controls. `.ui-compact-field` is the 20 px field for the Nets and PCB List headers: the control radius, a 6 px text inset and, on a select, the library chevron. The shorter search uses `.ui-search[data-size=compact]`.
 - **Layer controls** `.ui-layer-action` uses the menu button’s `aria-expanded` or the layer’s `aria-pressed` to draw the state. A non-copper drawing layer uses `aria-current` for the inset mark. The menu can supply its own arrow with `data-menu-indicator=custom`.
-- The canvas Active Bar (`.active-bar .tool`) is a settled surface with its own 28 px tools. Do not copy it into panels.
+- The canvas Active Bar (`.active-bar .tool`) is a settled surface with its own 28 px tools. Do not copy it into panels. Its buttons are customisable (`app/editor/bars.js`): a command without an icon, and an extension button without one, shows its short title (`.tool-text`, approved 2026-11-27): the same 28 px tool with its height, radius, hover, pressed and focus states, widened with `--s-8` padding, `--fs-12` type on one line, at most four tool widths with an ellipsis, and the full name in the tooltip. Tools that do not fit move into a "⋯" flyout.
 - **Floating** (proposed component, 2026-11-23) `data-floating` (`K.toolbar(items, {floating:true})`) lifts the toolbar onto `--overlay` with `--elev-2` and `--r-lg`, for the presentation bar over the canvas. `data-idle` fades it out over `--motion-base` (no slide under Reduced motion) until the pointer moves, a key is pressed or focus enters it. `.ui-toolbar-title` holds one line of title text. Use it only for a mode the user started, never for chrome that appears on its own.
 
 <a id="menu"></a>
@@ -327,7 +369,8 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 ![Menus](ui-library/menu.png)
 
-- **Use** `AtriumContextMenu.popup` for context menus and `AtriumNavCommon.actionMenu(trigger, commands)` for a "⋯" or "Options…" button. Commands are `{label, run, enabled, shortcut, checked, sub}`, and `"-"` is a separator. The menu bar uses `.work-menu > .menu-items`.
+- **Use** `AtriumContextMenu.popup(ctx, entries, heading, x, y, focus, {pointer})` for a panel's context menu. `ctx` is `{host}`, `heading` names the menu, and Escape or a command returns focus to `focus`. Pass `{pointer:true}` when a right-click or touch hold opened the menu at the pointer: it then starts 2 px up and left, so the pointer lands inside it. A keyboard menu (Shift+F10, the menu key) passes the element's corner and no `pointer`, so it sits flush. Use `AtriumContextMenu.dropdown(button, entries)` or `AtriumNavCommon.actionMenu(trigger, commands)` for a "⋯" or "Options…" button.
+- **Entries** are `{label, run, enabled, checked, radio, action}`, enabled unless `enabled:false`. A submenu is `{sub:label, items}` and `"-"` is a separator. A command without `run` dispatches its `action`, and its keycap comes from that action's binding in the keymap. The menu bar uses `.work-menu > .menu-items`.
 - **Header triggers** `.ui-chrome-action[data-hover=raised]` shares the menu bar hover and open faces. A button-only export list uses `.ui-menu-buttons`. Use `.ui-menu-picks` for browsable native command buttons with a preview selection. A native group disclosure can use `.ui-chrome-action-compact` for its radius and `data-fill="soft"` for the group header.
 - **Selection face** the library styles the active choice in a menu bar or context menu. A menu with custom placement such as Visual Diff uses `.ui-menu-item` for the same highlight.
 - **States** hover and keyboard (selection fill), disabled (faint), checked (✓), submenu (›). Shortcuts sit at the end and are drawn by `AtriumShortcut`.
@@ -348,7 +391,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 
 ![Dialog](ui-library/dialog.png)
 
-- **Use** `AtriumShell.dialog({title, body, actions, sheet})` for a new prompt. Use `adoptDialog` or `openDialog` for existing markup ([Dialog inventory](dialog-inventory.md)). Dialogs are compact rows in the Output Job style. A dialog's title does not repeat the command name, and it has no subtitle.
+- **Use** `AtriumShell.dialog({title, body, actions, sheet})` for a new prompt. Use `adoptDialog` or `openDialog` for existing markup ([Dialog inventory](dialog-inventory.md)). A dialog surface hosted in an editor tab instead (the Library's Symbol and Footprint Editors) adopts its action row with `AtriumUI.adoptActions`. Dialogs are compact rows in the Output Job style. A dialog's title does not repeat the command name, and it has no subtitle.
 - **States** the default action (`data-ui-default`), a safe initial focus for destructive choices, a status line leading the action row (`.ui-dialog-status`) and sticky actions (`.ui-sticky-actions`). Dialogs centre in the safe area (`--dialog-safe-top`, `--dialog-avail-*`). Primary comes last on macOS and Linux and first on Windows.
 
 ### Window safe area
@@ -446,6 +489,15 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 
 - **Use** for proposed edits (AI, macros), previews and compare views. `.ui-diff` contains `del.ui-diff-before`, an arrow and `ins.ui-diff-after`. `K.diff(before, after)`. Use `.ui-error-span` for a located error in query or formula text, and `.ui-code` for inline source.
 
+<a id="mention"></a>
+### Mentions
+
+Inline `@reference` chips for design objects (`<button type="button" class="ui-mention">`) and inert collaborator or unresolved handles (`<span class="ui-mention">`).
+
+![Mentions](ui-library/mention.png)
+
+- **Use** in review comments and text surfaces where `@part`, `@net`, `@sheet`, or `@person` appears inline. Resolved targets use `<button type="button" class="ui-mention">` so keyboard focus and jump actions work cleanly; unresolved handles stay a plain `<span>`.
+
 <a id="transcript"></a>
 ### Transcript
 
@@ -481,6 +533,7 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 
 - **Handles** `.ui-drag-handle` shows six dots and keeps the arrow cursor. Do not use a grab hand on chrome. Lifted rows use `ui/spatial-motion` (`.ui-drag-lift`).
 - **Targets** `.ui-drop-target[data-drop=ready|over|denied|busy]` (`K.dropState(node, state)`) draws an inset ring and a tint above the content. Cells and geometry stay readable. Put a denied target's reason in the status line. `.ui-drop-line` marks an insertion point.
+- **Reorderable lists** (approved 2026-11-27; Preferences → Toolbars) `K.reorderable(list, {onMove, canMove})` adds behaviour to the ordinary `K.list` of `K.row`s: each row gets a `K.dragHandle` (`.ui-list[data-reorder]` puts the handle before the row's own columns with the row's column gap, as the Handle specimen does, and keeps the icon column at the icon's width, so titles line up whether or not a row has an icon; a tree row keeps its disclosure column, and its depth indents the disclosure, icon and title while the handles stay in one column), and rows move by keyboard (Alt+↑/↓ moves the focused row, ↑/↓ move focus), mouse, pen and touch (the handle has the 44 px touch hit area, `--ctl-h-touch`). Row actions follow the row rule: they show on hover or focus, and always on touch. Focus rings are the rows' own. The lifted row uses `.ui-drag-lift`, the target an insertion line, and a refused target `data-drop=denied`. `onMove(from, to)` redraws the rows in the same list and may return the moved row's index in the redrawn list (when rows around it change, as a tree's expanded children do); focus follows it. Also offer Move Up and Move Down in the row's menu.
 
 <a id="panel"></a>
 ### Panels and list-detail
@@ -488,6 +541,9 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 ![Panel](ui-library/panel.png)
 
 - **Markup** `.ui-panel` contains `.ui-panel-head` (`.ui-panel-title` and actions), `.ui-panel-body` (scrolls, `overscroll-behavior:contain`) and `.ui-panel-foot`. For a list-detail view, use `.ui-split` (list, `.ui-splitter`, detail), or `.ui-split[data-orientation=vertical]` with a horizontal `.ui-splitter` when the detail sits below the list. `K.panel({title, actions, body, foot})`. Dock panels keep the dock's `.pane-heading`. An overlay pane uses `.ui-drawer` and its responsive layout sets `--ui-drawer-shadow` to `--elev-workspace-drawer` or `--elev-sheet-drawer` while it overlays the content.
+- **Standardized 2-column dialogs** Full-bleed 2-column dialogs use `.ui-split-dialog` (with `.ui-split-head` and `.ui-split-foot`, plus `data-docked=true` for a `--window-safe-top` right-docked tool sheet) and pick one of two archetypes:
+  - **Master-Detail Manager** (`.ui-split-manager`): `240 px` `--chrome` sidebar (`.ui-manager-side` containing `.ui-manager-side-list`, optional `.ui-manager-side-sep` and pinned `.ui-manager-side-foot` creation bar) beside `.ui-manager-main` (`.ui-manager-bar` header/filter row and `.ui-manager-table-wrap` holding a flush `.ui-table[data-flush]`). Used for Design Rule Sets, Component Classes and Variant Management.
+  - **Live PCB & Analysis Workspace** (`.ui-split-workspace`): strict single-rail parameter column (`.ui-workspace-controls` with hairline-separated `.ui-workspace-sec` / `.ui-workspace-sec-hd`) beside a live stage (`.ui-workspace-stage` with `.ui-workspace-stage-hd`, `.ui-cad-well` dark-CAD preview surface and `.ui-stat-grid` / `.ui-stat-cell` metric strip). Used for Via Fencing, PDN Analyzer, Thermal Analysis, Board Shape, Panelize and Signal Integrity.
 
 ## Composition guide
 
@@ -559,7 +615,7 @@ These sites still draw their own face. They differ from the settled face, so mov
 
 | Family | Sites | Difference from the library |
 | --- | --- | --- |
-| Chips | `.nav-palette-scope-chip`, `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
+| Chips | `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
 | Avatars and overlay labels | The collaboration roster and toolbar faces (`.collab-face`, `#collab-more`, 24 px with a `currentColor` border) and Clipboard History's kind label (`.clip-kind`, over the thumbnail) | Same families as `.ui-avatar` and `.ui-overlay-label`, but not named in the 2026-11-23 decisions (proposal). |
 | Icon buttons | `.dv-tool`, `.fe-tool` | Their own sizes and radii; `.ui-icon-button` is 24 px with a 6 px radius. |
 | Empty states | 14 module `*-empty` classes listed in `polish.css`, plus about 20 more (`inventory`) with their own margins | Margins and font sizes (11 or 12 px) differ. New code uses `.ui-empty`. |

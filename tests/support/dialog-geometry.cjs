@@ -1,8 +1,8 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {textBaselines, baselineResults, assertBaselinePerturbations, assertStackedCaptionPerturbation,
-  BASELINE_CONTROL} = require("./field-text-baselines.cjs");
+const {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation,
+  FIELD_TEXT_CONTROL} = require("./field-text-alignment.cjs");
 const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),select:not([multiple]),[role=combobox]:not(:has(input,select))";
 const TOLERANCE = 0.5;
 
@@ -107,9 +107,9 @@ async function fields(page, session, scope) {
         node.closest("dialog,[role=dialog]").contains(root))).map((node, index) => {
       node.dataset.geometryField = index;
       const box = node.getBoundingClientRect(), style = getComputedStyle(node);
-      const stepper = node.closest(".prf-stepper");
+      const stepper = node.closest(".ui-stepper,.prf-stepper");
       // In a property row the unit sits inside the field, so the measure draws the box and the input has none.
-      const boxed = stepper || node.closest(".ui-prop-row > .ui-field-measure");
+      const boxed = stepper || node.closest(".ui-prop-row > .ui-field-measure, .ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > .ui-field-measure");
       const visualField = boxed ? boxed.getBoundingClientRect() : box;
       const visualBorder = boxed ? parseFloat(getComputedStyle(boxed).borderLeftWidth) : parseFloat(style.borderLeftWidth);
       const valueEnd = stepper ? (style.direction === "rtl" ? box.left : box.right) : null;
@@ -146,6 +146,7 @@ async function fields(page, session, scope) {
       return {index, name:node.getAttribute("aria-label") || node.labels?.[0]?.textContent?.trim() || node.name || node.id || node.tagName,
         native, value, probe, date, column:column(node), text:native ? null : textRect(node), height:visualField.height, width:visualField.width, x:visualField.x,
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
+        stepper:Boolean(stepper), touch:matchMedia("(any-pointer:coarse)").matches,
         search, palette};
     });
   }, FIELD);
@@ -191,7 +192,8 @@ function fieldResults(items) {
       metrics.push(...checks.map(([kind, actual, expected]) => ({kind:`palette ${kind}`, label:item.name, actual, expected})));
       continue;
     }
-    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:28});
+    // On touch, .ui-stepper grows to --ctl-h-touch (44px) high so its −/+ buttons meet touch target size.
+    metrics.push({kind:"field height", label:item.name, actual:item.height, expected:item.stepper && item.touch ? 44 : 28});
     if (item.search) {
       const {search, text, x, width, leftBorder} = item, rtl = item.direction === "rtl";
       const border = rtl ? search.rightBorder : leftBorder;
@@ -213,7 +215,10 @@ function fieldResults(items) {
       metrics.push({kind:"stepper text end", label:item.name, actual:end, expected:item.valueEnd});
     }
     const column = columns.get(item.column);
-    if (column?.length > 1) metrics.push({kind:"field text column", label:item.name, actual:item.text?.x, expected:column[0].text?.x,
+    const columnX = entry => entry?.text == null ? null : entry.direction === "rtl"
+      ? entry.text.x + entry.text.width + (entry.search ? 20 : 0)
+      : entry.text.x - (entry.search ? 20 : 0);
+    if (column?.length > 1) metrics.push({kind:"field text column", label:item.name, actual:columnX(item), expected:columnX(column[0]),
       column:item.column});
     if (item.unitNumber) metrics.push({kind:"number with external unit", label:item.name, actual:item.width, expected:80});
   }
@@ -403,6 +408,18 @@ async function dialogSections(scope) {
   });
 }
 
+// The surface's own box lies inside the layout viewport, so a dialog or popover with no fields, sections or key
+// lists still fails when it opens partly or wholly off screen.
+async function viewportGeometry(scope) {
+  return scope.evaluate(root => {
+    const box = root.getBoundingClientRect(), view = document.documentElement;
+    const label = root.getAttribute("aria-label") || root.querySelector("h1,h2,h3,.ui-dialog-title")?.textContent.trim() || root.className;
+    return [["left", -box.left], ["top", -box.top], ["right", box.right - view.clientWidth], ["bottom", box.bottom - view.clientHeight]]
+      .map(([edge, overflow]) => ({kind:"surface viewport overflow", label, edge, actual:Math.max(0, overflow), expected:0,
+        box:{left:box.left, top:box.top, right:box.right, bottom:box.bottom}, viewport:{width:view.clientWidth, height:view.clientHeight}}));
+  });
+}
+
 function failures(metrics) {
   return metrics.filter(({actual, expected, relation}) => relation === "greater" ? !(actual > expected + TOLERANCE) : !near(actual, expected));
 }
@@ -436,6 +453,6 @@ async function shiftsByPixel(locator, axis, measure, label) {
   }, axis), measure);
 }
 
-module.exports = {FIELD, near, fields, fieldResults, textBaselines, baselineResults, assertBaselinePerturbations,
-  assertStackedCaptionPerturbation, BASELINE_CONTROL,
-  preferenceGeometry, keyListGeometry, dialogSections, failures, changesByPixel, shiftsByPixel};
+module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
+  assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
+  preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, failures, changesByPixel, shiftsByPixel};

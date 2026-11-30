@@ -116,9 +116,8 @@ globalThis.AtriumTouchPrecision = (() => {
   // paste plan, including fresh references and ids. Cancellation has no project writes.
   function duplicate(h, start) {
     const doc = h.doc(), project = h.project(), ids = new Set(h.selection());
-    const signal = globalThis.AtriumLabs?.notebookSignal();
     let copy, plan, at, released = false;
-    const current = () => !signal?.aborted && h.doc() === doc && h.project() === project;
+    const current = () => h.doc() === doc && h.project() === project;
     const requested = () => current() && (released || h.drag()?.copy === gesture);
     function place() {
       if (!plan || !current()) return;
@@ -227,7 +226,10 @@ globalThis.AtriumTouchPrecision = (() => {
   function reveal() {
     focusFrame = 0;
     const vv = window.visualViewport;
-    if (!vv || !field?.isConnected || document.activeElement !== field) return;
+    if (!vv || !field) return;
+    // A focused field that is removed (an inspector rebuilt on Return) sends no focusout: the keyboard
+    // closing is the notice, and the viewport is let go.
+    if (!field.isConnected || document.activeElement !== field) { unwatch(); return; }
     const r = caretRect(field), kb = navigator.virtualKeyboard?.boundingRect;
     // Windows can overlay the layout viewport. A floating keyboard affects only its own columns.
     const covered = kb?.height > 0 && kb.right >= r.left && kb.left <= r.right;
@@ -270,39 +272,27 @@ globalThis.AtriumTouchPrecision = (() => {
     queueReveal();
   }
   const disappear = () => { hideLens(); if (!locked) clearKeys(); };
-  const labs = globalThis.AtriumLabs;
-  let subscriptions = [];
-  function attach(enabled) {
-    if (!enabled) {
-      for (const off of subscriptions) off();
-      subscriptions = [];
-      locked = false; disappear(); unwatch();
-      if (bar) bar.hidden = true;
-      document.documentElement.classList.remove("touch-controls");
-      return;
-    }
-    const signal = labs?.notebookSignal();
+  function attach() {
     const root = document.documentElement;
     root.classList.add("touch-controls");
-    document.addEventListener("waffle-touch-hit", e => hit(e.detail), {signal});
-    document.addEventListener("waffle-touch-edit", e => editing(e.detail), {signal});
-    document.addEventListener("focusin", e => { if (textual(e.target)) watch(e.target); }, {signal});
-    document.addEventListener("focusout", e => { if (field === e.target) unwatch(); }, {signal});
+    document.addEventListener("waffle-touch-hit", e => hit(e.detail));
+    document.addEventListener("waffle-touch-edit", e => editing(e.detail));
+    document.addEventListener("focusin", e => { if (textual(e.target)) watch(e.target); });
+    document.addEventListener("focusout", e => { if (field === e.target) unwatch(); });
     document.addEventListener("pointerdown", e => {
       if (e.pointerType === "touch") root.classList.add("touch-controls");
       else if (e.pointerType === "mouse") root.classList.remove("touch-controls");
       if (bar && !locked && e.pointerType !== "touch" && !bar.contains(e.target)) {
         bar.hidden = true; clearKeys();
       }
-    }, {capture:true,signal});
-    addEventListener("blur",disappear,{signal});
-    if (host()) subscriptions = ["document","replace","panes"].map(name => host().on(name, () => {
+    }, true);
+    addEventListener("blur", disappear);
+    if (host()) for (const name of ["document","replace","panes"]) host().on(name, () => {
       disappear();
       if (bar && (!owner?.isConnected || owner !== host().canvas())) bar.hidden = true;
-    })).filter(Boolean);
+    });
     if (textual(document.activeElement)) watch(document.activeElement);
   }
-  if (labs?.notebookEnabled() !== false) attach(true);
-  labs?.onChange(attach);
+  attach();
   return {free, duplicate};
 })();

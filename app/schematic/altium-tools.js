@@ -28,21 +28,7 @@ globalThis.AtriumAltiumTools = (() => {
   const EPS = 1e-6;
 
   // ------------------------------------------------------------------ geometry
-  const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
-  const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
-  function ptSeg(p, a, b) {
-    const d = sub(b, a), l = d[0] * d[0] + d[1] * d[1];
-    const t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l)) : 0;
-    return Math.hypot(p[0] - a[0] - t * d[0], p[1] - a[1] - t * d[1]);
-  }
-  function segsCross(a, b, c, d) {
-    const r = sub(b, a), s = sub(d, c), den = cross(r, s);
-    if (Math.abs(den) < 1e-15) return false;
-    const t = cross(sub(c, a), s) / den, u = cross(sub(c, a), r) / den;
-    return t >= -EPS && t <= 1 + EPS && u >= -EPS && u <= 1 + EPS;
-  }
-  const segSeg = (a, b, c, d) => segsCross(a, b, c, d) ? 0 : Math.min(ptSeg(a, c, d), ptSeg(b, c, d), ptSeg(c, a, b), ptSeg(d, a, b));
-  const inPoly = globalThis.AtriumGeometry.inRing;
+  const {pointSegmentDistance: ptSeg, segmentDistance: segSeg, inRing: inPoly} = globalThis.AtriumGeometry;
   const boxPts = b => [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
   const CLOSED = new Set(["polygon", "region", "fill", "pour", "zone", "cutout", "keepout-region"]);
   // The outline a line has to touch to "touch" an item: a stroked path, a filled outline or a circle.
@@ -241,7 +227,7 @@ globalThis.AtriumAltiumTools = (() => {
     const group = (title, name, rows, gapKey) => {
       const f = el("fieldset", null, "align-group"), g = el("input"); f.append(el("legend", title));
       for (const [v, label] of rows) {
-        const l = el("label", null, "align-option"), r = el("input"); r.type = "radio"; r.name = name; r.value = v; r.checked = alignPrefs[name] === v;
+        const l = el("label", null, "ui-radio-row align-option"), r = el("input", null, "ui-radio"); r.type = "radio"; r.name = name; r.value = v; r.checked = alignPrefs[name] === v;
         l.append(r, el("span", label)); f.append(l);
         if (v === "gap") {g.type = "text"; g.inputMode = "decimal"; g.className = "align-gap";g.dataset.unit=unit; g.setAttribute("aria-label", title + " spacing (" + unit + ")");
           g.value = U.format(alignPrefs[gapKey] ?? d.grid, unit); g.oninput = () => {r.checked = true;}; l.append(g);}

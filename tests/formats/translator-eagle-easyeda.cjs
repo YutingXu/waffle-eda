@@ -34,12 +34,14 @@ for (const name of ["demo-eagle.brd", "demo-eagle.sch", "demo-easyeda-pcb.json",
   console.log(name, total("kept") + " kept, " + total("approximated") + " approximated, " + total("dropped") + " dropped; " + outputs.length + " editable objects");
 }
 {
-  // Curved copper, an unrouted airwire, an unreferenced library pad and an
+  // Curved copper (kept as a true arc), an unrouted airwire, an unreferenced library pad and an
   // unfamiliar drawing element all have independent locations in the original XML.
   const xml = '<eagle><drawing><board><plain><futureGraphic/></plain><libraries><library name="parts"><packages><package name="unused"><pad name="1" drill="0.4"/></package></packages></library></libraries><signals><signal name="N"><wire x1="0" y1="0" x2="5" y2="0" width="0.2" layer="1"/><wire x1="5" y1="0" x2="8" y2="2" width="0.2" layer="1" curve="90"/><wire layer="19"/></signal></signals></board></drawing></eagle>';
-  const {records, outputs} = run("Arc.brd", encode(xml), E);
+  const {records, outputs, actual} = run("Arc.brd", encode(xml), E);
   const wires = records.filter(r => r.kind === "wire");
-  assert.deepEqual(wires.map(r => r.status), ["kept", "approximated", "dropped"]);
+  assert.deepEqual(wires.map(r => r.status), ["kept", "kept", "dropped"]);
+  const arc = actual.documents[0].items.find(i => i.kind === "track" && i.arc)?.arc;
+  assert.ok(arc && Math.abs(Atrium.arcSweep(arc) - 90) < 1e-9 && Atrium.pathArc(actual.documents[0].items.find(i => i.arc)), "the curved wire is a 90 degree arc");
   assert.ok(records.some(r => r.kind === "Other Eagle element" && r.status === "dropped" && r.reason.includes("futureGraphic")));
   assert.ok(records.some(r => r.kind === "pad" && r.status === "dropped"));
   for (const r of records) assert.ok(xml.slice(Number(r.ref.object.split(" ").at(-1))).startsWith(r.ref.object.split("> ")[0]));
@@ -113,4 +115,11 @@ for (const name of ["demo-eagle.brd", "demo-eagle.sch", "demo-easyeda-pcb.json",
   const r1 = actual.documents[0].items.find(i => i.kind === "part" && i.ref === "R1");
   assert.deepEqual(r1.parameters, {Manufacturer: "Acme", "Manufacturer Part": "RC0603FR-0710KL", Supplier: "LCSC", "Supplier Part": "C25804", Tolerance: "1%", Power: "0.1W"},
     "the library author (Contributor) and the structural fields are not part parameters");
+}
+{
+  const data = {head: {docType: "3"}, shape: ["PAD~OVAL~100~100~12~6~11~~1~1.5~~30~~8~bad_pts~Y~p1"]};
+  const {records, actual} = run("bad-slot.json", encode(JSON.stringify(data)), Q);
+  const pad = actual.documents[0].items.find(i => i.kind === "pad");
+  assert.ok(pad && pad.slotLength > pad.drill);
+  assert.deepEqual(records.map(r => [r.kind, r.status]), [["PAD", "approximated"]]);
 }

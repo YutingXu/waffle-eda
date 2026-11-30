@@ -788,7 +788,7 @@ globalThis.AtriumCatalogue = (() => {
       disclosure.append(el("summary", "Pins (" + pins.length + ")"));
       disclosure.addEventListener("toggle", () => {
         if (!disclosure.open || disclosure.children.length > 1) return;
-        const table = el("table"), head = table.createTHead().insertRow(), body = table.createTBody();
+        const table = el("table", null, "ui-table"), head = table.createTHead().insertRow(), body = table.createTBody();
         table.setAttribute("aria-label", "Symbol pins");
         for (const column of gated ? ["Number", "Name", "Gate"] : ["Number", "Name"]) {
           const header = el("th", column); header.scope = "col"; head.append(header);

@@ -13,7 +13,7 @@
   const intel = new Set(["ai", "query", "macros", "links"]);
   function intelSurfaces(feature) {
     if (!intel.has(feature) || !enabled(feature) && !G.AtriumIntelUI) return;
-    L.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"]});
+    L.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"], deps:["AtriumQueryPresentation"]});
     L.need("AtriumIntelUI").then(ui => G.AtriumNavCommon?.ready(() => ui.install(feature)), error => G.AtriumNavHost?.info(error.message));
   }
   function sync(feature) {

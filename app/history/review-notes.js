@@ -129,7 +129,6 @@ globalThis.AtriumReviewNotes=(()=>{
     },shapeHoldMs);
   }
   function handleSketch(event) {
-    if(G.AtriumLabs?.notebookEnabled()===false)return;
     const e=event.detail;
     syncTool();
     if(!armed||e.canvas!==armed.canvas||e.docId!==armed.docId)return;
@@ -184,13 +183,14 @@ globalThis.AtriumReviewNotes=(()=>{
     if(draft?.hidden.size)host.redraw();else host.redrawOverlay();
   }
   function open() {
-    if(G.AtriumLabs?.notebookEnabled()===false)return;
     if(host.doc().kind!=="schematic")return;
     if(!panel) {
-      panel=el("section");panel.id="review-notes-panel";panel.className="review-notes-panel";panel.setAttribute("aria-label","Review Notes");
-      const header=el("header");header.append(el("h2","Review Notes"));btn(header,"Close",close);
-      contents=el("div");contents.className="rn-controls";
-      const status=el("p");status.setAttribute("role","status");panel.append(header,contents,status);
+      panel=el("section");panel.id="review-notes-panel";panel.className="ui-panel review-notes-panel";panel.setAttribute("aria-label","Review Notes");
+      const header=el("header");header.className="ui-panel-head";const title=el("h2","Review Notes");title.className="ui-panel-title";
+      const x=el("button","×");x.type="button";x.className="ui-close";x.setAttribute("aria-label","Close");x.title="Close";x.onclick=()=>run(close);
+      header.append(title,x);
+      contents=el("div");contents.className="ui-panel-body rn-controls";
+      const status=el("p");status.className="ui-status-line";status.setAttribute("role","status");panel.append(header,contents,status);
       panel.addEventListener("keydown",e=>{if(e.key==="Escape"){e.stopPropagation();close();}});
       host.canvas().parentElement.append(panel);
     }
@@ -295,7 +295,7 @@ globalThis.AtriumReviewNotes=(()=>{
     host.on("selection",refresh);host.on("change",refresh);host.on("document",refresh);host.on("frame",syncTool);
     document.addEventListener("waffle-sketch-input",handleSketch);
     function restoreDot(i,d){
-      if(G.AtriumLabs?.notebookEnabled()===false || !i?.sticky || !M.localView(d).minimized.has(i.id))return false;
+      if(!i?.sticky || !M.localView(d).minimized.has(i.id))return false;
       local(v=>v.minimized.delete(i.id));h.select([i.id]);open();editRich(i);return true;
     }
     document.addEventListener("click",e=>{
@@ -324,5 +324,8 @@ globalThis.AtriumReviewNotes=(()=>{
     });
   }
   if(typeof document!=="undefined"&&G.AtriumNavHost)attach(G.AtriumNavHost);
+  // A sketch stroke still under the pen when the project is left asks once (leave-project.js) and is dropped at the commit.
+  const LP=G.AtriumLeaveProject;
+  LP?.draft("review-sketch",LP.order.notes,{state:()=>draft||null,message:"Discard the sketch stroke you are drawing?",discard:()=>release()});
   return Object.freeze({attach,place,open,close,inspect,links,hasPending:()=>!!draft});
 })();

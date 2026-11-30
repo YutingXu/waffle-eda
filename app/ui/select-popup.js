@@ -124,7 +124,7 @@ globalThis.AtriumSelectPopup = (() => {
     if (go) setActive(go());
     else if (e.key === "Enter" || e.key === " " && !typed) choose(active);
     else if (e.key === "Escape") close(true);
-    else if (e.key === "Tab") { close(true); return; }
+    else if (e.key === "Tab") { e.stopPropagation(); close(true); return; }
     else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const now = Date.now();
       typed = (now - typedAt > 700 ? "" : typed) + e.key.toLowerCase(); typedAt = now;
@@ -133,7 +133,7 @@ globalThis.AtriumSelectPopup = (() => {
         const i = (start + k) % n;
         if (!rows[i].disabled && rows[i].row.textContent.trim().toLowerCase().startsWith(typed)) { setActive(i); break; }
       }
-    } else return;
+    } else { e.stopPropagation(); if (e.key === "Delete" || e.key === "Backspace" || e.metaKey || e.ctrlKey) e.preventDefault(); return; }
     e.preventDefault(); e.stopPropagation();
   }
   function open(select) {
@@ -163,6 +163,9 @@ globalThis.AtriumSelectPopup = (() => {
     doc.addEventListener("scroll", scrolled, true);
     globalThis.addEventListener("resize", resized);
     box.addEventListener("focusout", blurred);
+    // A select that leaves (a key the list passes on rebuilt the inspector, a module arrived) takes its
+    // list with it at once: the list kept focus, so no focusout or press would come (ui/owner-layer.js).
+    globalThis.AtriumLayer?.watch(box, select, () => { if (list === box) close(false); });
     cleanup = () => {
       doc.removeEventListener("pointerdown", away, true);
       doc.removeEventListener("scroll", scrolled, true);

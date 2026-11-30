@@ -891,7 +891,7 @@ globalThis.AtriumVSCode = (() => {
     const file = fileInput(".json,.jsonc,application/json", f => f.text().then(t => { area.value = t; preview(); }));
     const skipRow = el("label", "vsc-row"), skip = el("input", "ui-checkbox"); skip.type = "checkbox"; skip.checked = true;
     skipRow.append(skip, el("span", null, "Skip bindings that conflict with an existing Waffle key"));
-    const table = el("table", "vsc-table");
+    const table = el("table", "ui-table vsc-table");
     ui.body.append(intro, el("div", "vsc-row"), area, skipRow, table);
     ui.body.children[1].append(btn("Open file…", () => file.click()), file);
     let plan = null, timer = 0;

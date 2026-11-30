@@ -97,9 +97,13 @@
 .work-dialog .thp-hint {color:var(--muted);font-size:var(--fs-11)}
 .thp-segment {flex-wrap:wrap;justify-self:start}
 .thp-color {display:flex;align-items:center;gap:6px}
-.work-dialog .thp-color input[type=color] {width:44px;height:24px;padding:1px 2px;cursor:default}
-.work-dialog .thp-default {min-height:var(--ctl-h-sm);padding:0 8px;font-size:var(--fs-11)}
-.thp-status {min-height:18px;margin:0;padding:4px 18px 0;font-size:var(--fs-11);color:var(--muted)}
-.thp-status.is-error {color:var(--danger)}
+.thp-status {margin:0;padding:4px 18px 0}
+.thp-status.is-error {color:var(--error-ink)}
 @media(max-width:620px) {.thp-field {grid-template-columns:1fr} .thp-field .thp-hint {grid-column:1}}
 @media(pointer:coarse) {.thp-check {min-block-size:var(--ctl-h-touch)}}
+/* A same-row caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md › Field text alignment).
+   Below 621 px a theme field stacks its caption above the control, where it keeps its line; in Preferences the
+   window's own width decides (editor/prefs.css). */
+@supports (text-box: trim-both cap alphabetic) {
+  @media (min-width:621px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) label.thp-field:not(.prf-appearance *) > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}
+}

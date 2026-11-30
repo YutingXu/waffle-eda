@@ -2,6 +2,16 @@
 globalThis.AtriumCalculatorPanel = (() => {
   const G = globalThis, C = G.AtriumCalc, Context = G.AtriumCalculatorContext, U = G.Atrium.units;
   const specs = new Map(C.list().map(c => [c.id,c])), calculations = new Map();
+  // Secondary inputs tucked into a collapsible hairline disclosure to keep primary inputs scannable.
+  const SECONDARY = {
+    track_width: {title: "Board & thermal", keys: new Set(["board", "plane", "conductivity", "length", "ambient"])},
+    current_capacity: {title: "Board & thermal", keys: new Set(["board", "plane", "conductivity", "method"])},
+    via_current: {title: "Span & ambient", keys: new Set(["ambient", "from", "to"])},
+    impedance: {title: "Solder mask & advanced", keys: new Set(["mask", "mask_er", "ground", "etch", "freq"])},
+    track_resistance: {title: "Thermal & layer", keys: new Set(["temperature", "rise", "layer"])},
+    divider: {title: "Range & bias", keys: new Set(["rmin", "rmax", "iadj"])},
+    derating: {title: "Curve & margin", keys: new Set(["knee", "tmax", "margin"])}
+  };
   let host, root, controls, observer, listeners = [], job, reader, ruleLoad;
   let current = "track_width", manual = {}, edits = {}, pinned = false, held, live, shown, manualPick = false;
   let formKey, formTarget, outputKey, boardRead, reviewed;
@@ -11,17 +21,22 @@ globalThis.AtriumCalculatorPanel = (() => {
     if (prefs.values && typeof prefs.values === "object") manual = prefs.values;
   } catch { /* Optional workspace preferences. */ }
   function save() { try { localStorage.setItem("atrium-calculators",JSON.stringify({current,values:manual})); } catch {} }
-  function el(tag, text, cls, attrs = {}) {
-    const node = document.createElement(tag);
-    if (text != null) node.textContent = text;
-    if (cls) node.className = cls;
-    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
-    return node;
+  function el(tag, text, cls, attrs = {}) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function notice(cls,tone,text,actions) {
+    const n = el("div",null,"ui-notice " + cls,{"data-tone":tone});
+    const body = el("span",text,"ui-notice-text");
+    n.append(el("span",null,"ui-dot",{"aria-hidden":"true"}),body);
+    if (actions?.length) {
+      const box = el("span",null,"ui-notice-actions");
+      box.append(...actions);
+      n.append(box);
+    }
+    return {node:n,body};
   }
   function build() {
     root = el("section",null,"panel panel-calc",{"aria-labelledby":"calc-heading",tabindex:"-1"});
     const head = el("header",null,"pane-heading calc-head"), heading = el("h2","Calculators",null,{id:"calc-heading"});
-    const close = el("button","×","calc-icon",{type:"button","aria-label":"Close Calculators"});
+    const close = el("button","×","ui-close",{type:"button","aria-label":"Close Calculators",title:"Close Calculators"});
     close.onclick = () => toggle(false);
     head.append(heading,close);
     const tools = el("div",null,"calc-tools"), picker = el("select",null,"calc-pick ui-field",{"aria-label":"Calculator"});
@@ -30,7 +45,7 @@ globalThis.AtriumCalculatorPanel = (() => {
       if (!groups.has(c.group)) { const group = el("optgroup",null,null,{label:c.group}); groups.set(c.group,group); picker.append(group); }
       groups.get(c.group).append(el("option",c.title,null,{value:c.id}));
     }
-    const pin = el("button","Pin","calc-button ui-button",{type:"button","aria-label":"Pin calculator","aria-pressed":"false"});
+    const pin = el("button","Pin","calc-button ui-button",{type:"button","aria-label":"Pin calculator","aria-pressed":"false","data-variant":"secondary","data-size":"lg"});
     picker.onchange = () => { current = picker.value; manualPick = true; save(); render(); };
     pin.onclick = () => {
       pinned = !pinned; held = pinned ? shown : null; manualPick = false;
@@ -39,18 +54,24 @@ globalThis.AtriumCalculatorPanel = (() => {
       if (pinned) render(); else refresh(true,true);
     };
     tools.append(picker,pin);
-    const scroll = el("div",null,"calc-body pane-scroll"), source = el("p",null,"calc-board"),
-      out = el("div",null,"calc-out",{"aria-live":"polite"}), proposal = el("div",null,"calc-proposal"),
-      summary = el("span"), apply = el("button","Apply","calc-button ui-button",{type:"button"}),
-      form = el("form",null,"calc-form"), notes = el("details",null,"calc-notes");
-    proposal.append(summary,apply); proposal.hidden = true;
+    const scroll = el("div",null,"calc-body pane-scroll");
+    const context = el("div",null,"calc-context");
+    const statusDot = el("span",null,"ui-dot calc-dot",{"aria-hidden":"true"});
+    const modeLabel = el("span","Manual","calc-mode-label");
+    const source = el("span",null,"calc-board");
+    context.append(statusDot,modeLabel,source);
+    const out = el("div",null,"calc-out",{"aria-live":"polite"});
+    const apply = el("button","Apply","calc-button ui-button",{type:"button","data-variant":"primary","data-size":"sm"});
+    const {node:proposal,body:summary} = notice("calc-proposal","accent",null,[apply]);
+    proposal.hidden = true;
+    const form = el("form",null,"calc-form"), notes = el("details",null,"calc-disc calc-notes");
     form.onsubmit = e => e.preventDefault();
-    scroll.append(source,out,proposal,form,notes); root.append(head,tools,scroll);
+    scroll.append(context,out,proposal,form,notes); root.append(head,tools,scroll);
     root.addEventListener("keydown",e => {
       e.stopPropagation();
       if (e.key === "Escape") { e.preventDefault(); toggle(false); }
     });
-    controls = {picker,pin,source,out,proposal,summary,apply,form,notes};
+    controls = {picker,pin,statusDot,modeLabel,source,out,proposal,summary,apply,form,notes};
   }
   function active() {
     if (!root?.isConnected || root.hidden || root.classList.contains("dock-inactive") || document.hidden) return false;
@@ -113,48 +134,114 @@ globalThis.AtriumCalculatorPanel = (() => {
     if (value == null || value === "") return "";
     return f.unit === "mm" && typeof value === "number" ? String(U.value(value,unit,8)) : typeof value === "number" ? String(+value.toPrecision(7)) : String(value);
   }
+  function isFieldHidden(c,key,fields) {
+    if (c.id === "impedance") {
+      const structure = fields.structure || "microstrip", mode = fields.mode || "single";
+      if (key === "gap" && mode !== "differential") return true;
+      if ((key === "height" || key === "mask" || key === "mask_er") && structure === "stripline") return true;
+      if ((key === "h1" || key === "h2") && structure !== "stripline") return true;
+    } else if (c.id === "divider") {
+      const solve = fields.solve || "resistors";
+      if (solve === "resistors" && (key === "top" || key === "bottom")) return true;
+      if (solve === "voltage" && (key === "vout" || key === "series" || key === "rmin" || key === "rmax")) return true;
+    } else if (c.id === "current_capacity") {
+      const solve = fields.solve || "current";
+      if (key === solve) return true;
+    }
+    return false;
+  }
+  function syncFieldVisibility(c,fields) {
+    const {form} = controls;
+    for (const row of form.querySelectorAll(".calc-row")) {
+      row.hidden = isFieldHidden(c,row.dataset.fieldKey,fields);
+    }
+    const adv = form.querySelector(".calc-adv");
+    if (adv) {
+      const visible = [...adv.querySelectorAll(".calc-row")].filter(r => !r.hidden);
+      adv.hidden = !visible.length;
+      const badge = adv.querySelector(".calc-adv-count");
+      if (badge) badge.textContent = String(visible.length);
+      const bound = shown?.facts?.fields[current];
+      if (bound && visible.some(r => Object.hasOwn(bound,r.dataset.fieldKey))) adv.open = true;
+    }
+  }
+  function buildFieldRow(c,f,layers,unit) {
+    const id = "calc-" + c.id + "-" + f.key;
+    const row = el("div",null,"ui-prop-row calc-row");
+    row.dataset.fieldKey = f.key;
+    const label = el("label",f.label,"calc-label",{for:id,title:f.label});
+    let input, control;
+    if (f.kind === "choice") {
+      input = el("select",null,"ui-field",{id});
+      const layerField = ["impedance","via_current"].includes(c.id) && ["layer","from","to"].includes(f.key);
+      const source = layerField ? [["",layers.length ? "Default" : "No board"],...layers.map(l => [l.key,l.name || l.key])] : f.choices;
+      for (const [value,title] of source) input.append(el("option",title,null,{value}));
+      input.disabled = layerField && !layers.length;
+      control = input;
+    } else {
+      const engineering = c.id === "eseries" && f.key === "value";
+      input = el("input",null,"ui-field",{id,type:"text",inputmode:engineering ? "text" : "decimal",autocomplete:"off",spellcheck:"false"});
+      input.placeholder = inputText(f,f.default,unit);
+      const physical = f.key === "rise" && f.unit === "°C" ? "Δ°C" : f.unit === "oz" ? "oz/ft²" : f.unit === "W/m·K" ? "W/m/K" : f.unit;
+      const display = physical === "mm" ? unit : physical;
+      G.AtriumLazy?.numericField?.(input,{unit:display,storageUnit:physical,nanometres:physical === "mm",
+        min:f.min,max:f.max,optional:true,
+        // This panel updates its calculator immediately on plain native edits.
+        nativeInput:raw => !raw.trim() || Number.isFinite(Number(raw)) || f.unit === "mm" && Number.isFinite(U.parse(raw.replace(",","."),unit))});
+      const unitText = f.unit === "mm" ? unit : f.unit || "";
+      if (unitText) {
+        control = el("span",null,"ui-field-measure");
+        control.append(input,el("span",unitText,"ui-field-unit"));
+      } else {
+        control = input;
+      }
+    }
+    const calcId = c.id;
+    input.dataset.key = f.key;
+    input.addEventListener(f.kind === "choice" ? "change" : "input",() => {
+      if (calcId !== current || !shown) return;
+      const bound = shown.facts?.fields[calcId], local = !!bound && Object.hasOwn(bound,f.key);
+      const store = local ? (edits[calcId] ||= {}) : (manual[calcId] ||= {});
+      if (!input.value.trim()) {
+        if (local) store[f.key] = ""; else delete store[f.key];
+      } else if (f.unit === "mm") {
+        const mm = U.parse(input.value.replace(",","."),unit);
+        store[f.key] = Number.isFinite(mm) ? mm : input.value; // Keep partial text visible while typing.
+      } else store[f.key] = input.value;
+      input.dataset.value = inputText(f,store[f.key],unit);
+      if (!local) save();
+      if (f.kind === "choice") syncFieldVisibility(c,inputsFor(shown));
+      compute();
+    });
+    row.append(label,control);
+    return row;
+  }
   function paintFields(c,layers,unit) {
     const {form,notes} = controls;
     form.replaceChildren();
+    const sec = el("div",null,"ui-section calc-inputs-sec");
+    const secHead = el("div",null,"ui-section-head",{"data-quiet":""});
+    secHead.append(el("h3","Inputs","ui-section-title"));
+    sec.append(secHead);
+    const groupSpec = SECONDARY[c.id];
+    const primaryRows = [], secondaryRows = [];
     for (const f of c.inputs) {
-      const id = "calc-" + c.id + "-" + f.key, row = el("label",null,"calc-row",{for:id});
-      row.append(el("span",f.label,"calc-label"));
-      let input;
-      if (f.kind === "choice") {
-        input = el("select",null,"ui-field",{id});
-        const layerField = ["impedance","via_current"].includes(c.id) && ["layer","from","to"].includes(f.key);
-        const source = layerField ? [["",layers.length ? "Default" : "No board"],...layers.map(l => [l.key,l.name || l.key])] : f.choices;
-        for (const [value,title] of source) input.append(el("option",title,null,{value}));
-        input.disabled = layerField && !layers.length;
-      } else {
-        const engineering = c.id === "eseries" && f.key === "value";
-        input = el("input",null,"ui-field",{id,type:"text",inputmode:engineering ? "text" : "decimal",autocomplete:"off",spellcheck:"false"});
-        input.placeholder = inputText(f,f.default,unit);
-        const physical=f.key==="rise" && f.unit==="°C"?"Δ°C":f.unit==="oz"?"oz/ft²":f.unit==="W/m·K"?"W/m/K":f.unit;
-        const display=physical==="mm"?unit:physical;
-        G.AtriumLazy?.numericField?.(input,{unit:display,storageUnit:physical,nanometres:physical==="mm",
-          min:f.min,max:f.max,optional:true,
-          // This panel updates its calculator immediately on plain native edits.
-          nativeInput:raw=>!raw.trim() || Number.isFinite(Number(raw)) || f.unit==="mm" && Number.isFinite(U.parse(raw.replace(",","."),unit))});
-      }
-      input.dataset.key = f.key;
-      input.addEventListener(f.kind === "choice" ? "change" : "input",() => {
-        const bound = shown.facts?.fields[current], local = !!bound && Object.hasOwn(bound,f.key);
-        const store = local ? (edits[current] ||= {}) : (manual[current] ||= {});
-        if (!input.value.trim()) {
-          if (local) store[f.key] = ""; else delete store[f.key];
-        }
-        else if (f.unit === "mm") {
-          const mm = U.parse(input.value.replace(",","."),unit);
-          store[f.key] = Number.isFinite(mm) ? mm : input.value; // Keep partial text visible while typing.
-        } else store[f.key] = input.value;
-        input.dataset.value = inputText(f,store[f.key],unit);
-        if (!local) save();
-        compute();
-      });
-      row.append(input,el("span",f.unit === "mm" ? unit : f.unit || "","calc-unit")); form.append(row);
+      const row = buildFieldRow(c,f,layers,unit);
+      if (groupSpec?.keys.has(f.key)) secondaryRows.push(row);
+      else primaryRows.push(row);
     }
-    notes.replaceChildren(el("summary","Formula and assumptions"),el("pre",c.formula.join("\n"),"calc-formula"));
+    for (const r of primaryRows) sec.append(r);
+    if (secondaryRows.length) {
+      const adv = el("details",null,"calc-disc calc-adv");
+      const sum = el("summary",null,"ui-disclosure-marker");
+      sum.append(el("span",groupSpec.title),el("span",String(secondaryRows.length),"ui-count calc-adv-count"));
+      const advBody = el("div",null,"calc-disc-body");
+      for (const r of secondaryRows) advBody.append(r);
+      adv.append(sum,advBody);
+      sec.append(adv);
+    }
+    form.append(sec);
+    notes.replaceChildren(el("summary","Formula and assumptions","ui-disclosure-marker"),el("pre",c.formula.join("\n"),"calc-formula"));
     for (const [title,items] of [[null,c.assumptions],["Sources",c.sources]]) {
       if (title) notes.append(el("h3",title));
       const list = el("ul"); for (const line of items) list.append(el("li",line)); notes.append(list);
@@ -177,12 +264,25 @@ globalThis.AtriumCalculatorPanel = (() => {
       input.dataset.selection = shown.selection;
       if (f.kind === "number" && f.key === "vref" && fields.vref === 0) { input.value = ""; input.placeholder = "Enter Vref"; }
     }
-    const board = shown.board, matched = shown.facts?.fields[current];
-    let source = matched ? shown.facts.label : "Manual inputs";
-    if (board && ["impedance","via_current","track_width","current_capacity","track_resistance"].includes(current)) {
-      source += " · " + (board.name || "Board") + (ctx.stack?.derived ? " (default stack)" : "");
+    syncFieldVisibility(c,fields);
+    const board = shown.board, matched = !!shown.facts?.fields[current];
+    if (matched) {
+      controls.statusDot.dataset.tone = "accent";
+      controls.modeLabel.textContent = "Live";
+      controls.modeLabel.classList.add("is-live");
+    } else {
+      delete controls.statusDot.dataset.tone;
+      controls.modeLabel.textContent = "Manual";
+      controls.modeLabel.classList.remove("is-live");
     }
-    controls.source.textContent = source;
+    const parts = [];
+    if (matched && shown.facts?.label) parts.push(shown.facts.label);
+    if (board && ["impedance","via_current","track_width","current_capacity","track_resistance"].includes(current)) {
+      parts.push((board.name || "Board") + (ctx.stack?.derived ? " (default stack)" : ""));
+    }
+    const detail = parts.join(" · ");
+    controls.source.textContent = detail ? "· " + detail : "";
+    controls.source.title = detail || (matched ? "Live selection" : "Manual inputs");
     compute();
   }
   function evaluate(view) {
@@ -200,6 +300,57 @@ globalThis.AtriumCalculatorPanel = (() => {
     calculations.set(key,result);
     return result;
   }
+  function rowText(r,unit) {
+    return r.unit === "mm" && unit === "mil" ? U.value(r.value,unit,4) + " mil" : r.text;
+  }
+  function renderResults(result,unit) {
+    const {out} = controls;
+    const primary = [], secondary = [];
+    const list = result.rows || [];
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i], text = rowText(r,unit);
+      if (r.primary) {
+        const next = list[i + 1];
+        let alt = null;
+        if (next && !next.label && !next.primary) { alt = rowText(next,unit); i++; }
+        primary.push({label:r.label,text,alt});
+      } else {
+        secondary.push({label:r.label,text,sub:/^\s{2}/.test(r.label)});
+      }
+    }
+    if (primary.length === 1) {
+      const p = primary[0], box = el("div",null,"calc-hero-single");
+      box.append(el("div",p.label,"calc-hero-label",{title:p.label}));
+      const line = el("div",null,"calc-hero-val-row");
+      line.append(el("span",p.text,"calc-hero-val"));
+      if (p.alt) line.append(el("span",p.alt,"calc-hero-alt"));
+      box.append(line);
+      out.append(box);
+    } else if (primary.length > 1) {
+      const grid = el("div",null,"calc-hero-grid");
+      for (const p of primary) {
+        const cell = el("div",null,"calc-hero-cell");
+        cell.append(el("div",p.label,"calc-hero-label",{title:p.label}));
+        const line = el("div",null,"calc-hero-val-row");
+        line.append(el("span",p.text,"calc-hero-val"));
+        if (p.alt) line.append(el("span",p.alt,"calc-hero-alt"));
+        cell.append(line);
+        grid.append(cell);
+      }
+      out.append(grid);
+    }
+    if (secondary.length) {
+      const kvList = el("dl",null,"calc-results");
+      for (const s of secondary) {
+        const label = s.label.trim();
+        const row = el("div",null,"calc-kv" + (s.sub ? " is-sub" : ""));
+        row.append(el("dt",label,"calc-kv-k",{title:label}),el("dd",s.text,"calc-kv-v"));
+        kvList.append(row);
+      }
+      out.append(kvList);
+    }
+    for (const w of result.warnings) out.append(notice("calc-warn","warning",w).node);
+  }
   function compute() {
     let result, error;
     try {
@@ -210,17 +361,8 @@ globalThis.AtriumCalculatorPanel = (() => {
     const unit = host.units(), output = JSON.stringify([unit,result?.rows,result?.warnings,error]);
     if (output !== outputKey) {
       outputKey = output; controls.out.replaceChildren();
-      if (error) controls.out.append(el("p",error,"calc-error"));
-      else {
-        const table = el("table",null,"calc-results");
-        for (const r of result.rows) {
-          const tr = el("tr",null,r.primary ? "primary" : null);
-          const text = r.unit === "mm" && unit === "mil" ? U.value(r.value,unit,4) + " mil" : r.text;
-          tr.append(el("th",r.label,null,{scope:"row"}),el("td",text)); table.append(tr);
-        }
-        controls.out.append(table);
-        for (const w of result.warnings) controls.out.append(el("p",w,"calc-warn"));
-      }
+      if (error) controls.out.append(notice("calc-error","danger",error).node);
+      else renderResults(result,unit);
     }
     reviewed = result && sameTarget(shown,live) && Context.plan(shown,current,result) || null;
     controls.proposal.hidden = !reviewed;
