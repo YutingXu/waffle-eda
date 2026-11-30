@@ -18,12 +18,69 @@
       {"id": "ngspice", "name": "ngspice", "description": "Run a SPICE test bench in batch mode.", "homepage": "https://ngspice.sourceforge.io", "args": ["-n", "-b", "-r"]}
     ],
     "commands": [
-      {"command": "spice.show", "title": "SPICE Simulation"},
-      {"command": "spice.probeSelection", "title": "Probe Selected Nets (SPICE)", "when": "schematic && selection"},
-      {"command": "spice.exportNetlist", "title": "Export SPICE Netlist…", "when": "schematic"},
-      {"command": "spice.simulate", "title": "Simulate (SPICE, programmatic)"},
-      {"command": "spice.coverage", "title": "Simulation Coverage (SPICE, programmatic)"},
-      {"command": "spice.modelWizard", "title": "SPICE Model Wizard…", "when": "schematic"}
+      {"command": "spice.show", "title": "SPICE Simulation", "description": "Open the SPICE Simulation panel in the editor."},
+      {"command": "spice.probeSelection", "title": "Probe Selected Nets (SPICE)", "when": "schematic && selection", "description": "Add SPICE probes for the currently selected schematic nets or parts."},
+      {
+        "command": "spice.exportNetlist",
+        "title": "Export SPICE Netlist…",
+        "when": "schematic",
+        "description": "Export the active schematic design as a SPICE .cir netlist file.",
+        "argsSchema": {"type": "array", "maxItems": 0}
+      },
+      {
+        "command": "spice.simulate",
+        "title": "Simulate (SPICE, programmatic)",
+        "description": "Run a SPICE simulation with a single options object [{analysis, ...}]. When passing netlist, standard SPICE netlists treat line 1 as the title/comment card, so start with a title line (e.g. \"* Circuit\") before circuit elements.",
+        "argsSchema": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "prefixItems": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["analysis"],
+              "properties": {
+                "analysis": {"type": ["string", "object"], "description": "\"op\" | \"dc\" | \"ac\" | \"tran\" or {type, ...} analysis spec."},
+                "netlist": {"type": "string", "description": "Optional raw SPICE netlist. Standard SPICE netlists treat line 1 as the title/comment card."},
+                "bench": {"type": "string", "description": "Saved SPICE bench ID when simulating the schematic."},
+                "probes": {"type": "array", "items": {"type": "string"}, "description": "Signal or net names to return."},
+                "engine": {"enum": ["builtin", "ngspice", "ltspice"], "default": "builtin"},
+                "tstep": {"type": ["number", "string"]},
+                "tstop": {"type": ["number", "string"]},
+                "tstart": {"type": ["number", "string"]},
+                "tmax": {"type": ["number", "string"]},
+                "method": {"enum": ["trap", "be"]},
+                "uic": {"type": "boolean"},
+                "fstart": {"type": ["number", "string"]},
+                "fstop": {"type": ["number", "string"]},
+                "sweep": {"enum": ["dec", "oct", "lin"]},
+                "points": {"type": ["integer", "string"]},
+                "source": {"type": "string"},
+                "start": {"type": ["number", "string"]},
+                "stop": {"type": ["number", "string"]},
+                "step": {"type": ["number", "string"]}
+              }
+            }
+          ]
+        },
+        "examples": [
+          [{"analysis": "op", "netlist": "* Voltage divider\nV1 in 0 DC 5\nR1 in out 1k\nR2 out 0 1k\n.end"}]
+        ]
+      },
+      {
+        "command": "spice.coverage",
+        "title": "Simulation Coverage (SPICE, programmatic)",
+        "description": "Compute SPICE model coverage across schematic parts.",
+        "argsSchema": {"type": "array", "maxItems": 0}
+      },
+      {
+        "command": "spice.modelWizard",
+        "title": "SPICE Model Wizard…",
+        "when": "schematic",
+        "description": "Open the SPICE Model Wizard in the editor, optionally for a part designator.",
+        "argsSchema": {"type": "array", "maxItems": 1, "prefixItems": [{"type": "string", "description": "Optional part designator."}]}
+      }
     ],
     "menus": {
       "tools": [{"command": "spice.show"}, {"command": "spice.modelWizard", "when": "schematic"}],
