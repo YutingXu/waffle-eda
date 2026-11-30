@@ -23,6 +23,36 @@ function harness() {
   };
 }
 
+// A prepared worker races the geometry frame. A newer edit, a hold,
+// or the frame consuming the job first must never dispatch it twice.
+{
+  const frames = [], turns = [], ran = [];
+  const p = AtriumEditPipeline.create({afterFrame: fn => frames.push(fn)}, () => true, fn => turns.push(fn));
+  const worker = label => p.stage("pours", "viewport", () => ran.push(label), {short:true, dispatchWorker:true});
+  worker("obsolete");
+  p.supersede();
+  worker("new");
+  turns.shift()();
+  assert.deepEqual(ran, []);
+  turns.shift()();
+  frames.splice(0).forEach(fn => fn());
+  assert.deepEqual(ran, ["new"]);
+  p.supersede();
+  worker("saved");
+  const release = p.holdFrom("pours");
+  turns.shift()();
+  frames.shift()();
+  assert.deepEqual(ran, ["new"], "save holds an already queued worker dispatch");
+  release();
+  turns.shift()();
+  assert.deepEqual(ran, ["new", "saved"]);
+  p.supersede();
+  worker("frame first");
+  frames.shift()();
+  turns.shift()();
+  assert.deepEqual(ran, ["new", "saved", "frame first"]);
+}
+
 for (const [contactTime, projectionTime, firstTurn, secondTurn] of [
   [2,1,["contacts","airwires","inline"],["contacts","airwires","inline"]],
   [5,1,["contacts"],["contacts","airwires","inline"]],

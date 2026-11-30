@@ -4,7 +4,6 @@
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
   let project, board, defs, positions, area, pending, lastRow, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
-  const pause = () => new Promise(resolve => setTimeout(resolve, 0));
   function load() {
     if (ready) return;
     importScripts("../translator-worker-modules.js");
@@ -88,10 +87,11 @@
           r = g.next(solved);
         } else r = g.next();
       } while (!r.done && performance.now()-t < 8);
-      await pause();
+      // Yield for cancellations without a nested timer's delay.
+      if (!r.done) await P._internal.yieldTurn();
       if (cancelled.has(id)) {area.sessions.clear();return;}
     }
-    await pause();
+    await P._internal.yieldTurn();
     if (cancelled.has(id)) {area.sessions.clear();return;}
     const {drawing, ...result} = r.value;
     if (drawing) {

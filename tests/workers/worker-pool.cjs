@@ -157,6 +157,22 @@ globalThis.__testDone = (async () => {
   assert.equal((await n1.then(() => null, e => e))?.crashed, true);
   assert.equal(await never.run("y"), "local y", "with no working worker, local runs (polygon-pour: in idle time with a budget)");
   never.close();
+  // A function original (a task whose buffers were transferred) is built only when needed:
+  // for the crash retry, or for the local fallback.
+  let built = 0;
+  const lazyPool = W.create("pour-lazy", () => "", {size: 1, crash: "fail", local: x => x});
+  const lazy = lazyPool.run("moved", [], undefined, () => { built++; return "rebuilt"; }), [c4] = inbox.splice(0);
+  assert.equal(built, 0, "not built while the first post runs");
+  c4.worker.onerror({preventDefault() {}});
+  const [r4] = inbox.splice(0);
+  assert.ok(r4 && r4.packet.task === "rebuilt" && built === 1, "the retry sends the rebuilt original");
+  answer(r4); assert.equal(await lazy, "rebuilt");
+  lazyPool.close();
+  const lazyLocal = W.create("lazy-local", () => "", {local: x => x});
+  const moved = lazyLocal.run("transferred", [], undefined, () => "rebuilt locally");
+  inbox.shift().worker.onerror({preventDefault() {}});
+  assert.equal(await moved, "rebuilt locally", "the local fallback builds the original");
+  lazyLocal.close();
   const excerpt = JSON.stringify(diagnostics.performanceSnapshot({shareable:true}));
   assert.ok(!excerpt.includes("test-private-pool") && !excerpt.includes("pour-solve-2") && !excerpt.includes("packed"));
   recording.stop();
