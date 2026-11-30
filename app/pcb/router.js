@@ -1399,13 +1399,25 @@ globalThis.AtriumRouter = (() => {
 
   // ---------------------------------------------------------------- world cache
   const worlds = new WeakMap();
+  const sameWorldDependencies = (a, b) => a && b && a.floor === b.floor && a.library === b.library && a.outer === b.outer && a.pours === b.pours;
+  // The editor calls this just after the Undo mark, before the first translation.
+  // A drag masks and appends features, so give it exclusive ownership of the world.
+  function takeDragWorld(board, defs, o) {
+    const c = worlds.get(board);
+    // A patched world may enumerate contacts in a different order from a fresh one.
+    if (!c?.v || c.defs !== defs || c.items !== board.items || c.count !== board.items.length || c.revision !== o.revision || c.W.hullEpoch || c.W.scene.dirty) return;
+    const v = globalThis.AtriumUndoStore?.documentVersions?.(board, o.project, true);
+    if (!sameWorldDependencies(c.v, v) || c.v.items !== v.items || c.W.holes !== !!rulesFor(board, o.rules, o.project, defs).holes) return;
+    worlds.delete(board);
+    return c.W;
+  }
   function worldFor(board, defs, o = {}) {
     if (o.world) return o.world;
     const journal = globalThis.AtriumUndoStore, host = globalThis.AtriumNavHost, holes = !!rulesFor(board, o.rules, o.project, defs).holes;
     if (host?.doc?.() === board && host.drag?.()?.before) return buildWorld(board, defs, holes);
     const v = journal?.documentVersions?.(board, o.project || undefined, true), c = worlds.get(board);
     if (c && c.defs === defs && c.W.holes === holes && c.items === board.items) {
-      if (v && c.v && c.v.floor === v.floor && c.v.library === v.library && c.v.outer === v.outer && c.v.pours === v.pours) {
+      if (sameWorldDependencies(c.v, v)) {
         let clean = c.v.items === v.items;
         if (!clean && c.W.retired < Math.max(128, c.W.nBuilt / 4)) {
           const ordered = journal.orderedItemChanges(board, c.v.seq, id => c.W.itemOwners.has(id));
@@ -2615,6 +2627,6 @@ globalThis.AtriumRouter = (() => {
 
   const core = {routeHeap, viaFitsSpan,layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
-  return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, check, copperLayers, dragSession, tabs,
+  return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});
 })();

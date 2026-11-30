@@ -1,19 +1,20 @@
 "use strict";
 
-// Cold drag re-routing regression tests:
+// PCB drag re-routing regression tests:
 // 1. Mid-drag load: AtriumLazy.need("AtriumRouter") starts on drag intent; when it finishes
 //    mid-drag, drag.reroute attaches at the current delta and commits cleanly on drop.
 // 2. Drop before load: endDrag awaits AtriumRouter before finalizing, guards re-entrant
 //    pointermove / lostpointercapture, emits one move-end, and records one undo step.
 // 3. Fallback when loading fails: attached track ends stretch to follow the moved pads/vias
 //    in a single undo step without throwing.
+// 4. Warm pickup: transfer only a verified world, before any drag geometry changes.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
 const APP_URL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 
-async function setupBoardPage(browser, {holdRouter = false, failRouter = false} = {}) {
+async function setupBoardPage(browser, {holdRouter = false, failRouter = false, warmRouter = false} = {}) {
   const context = await browser.newContext({viewport: {width: 1280, height: 880}, reducedMotion: "reduce"});
   const page = await context.newPage();
   const errors = [];
@@ -23,7 +24,7 @@ async function setupBoardPage(browser, {holdRouter = false, failRouter = false} 
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.waitForFunction(() => globalThis.AtriumNavHost && globalThis.AtriumLazy && !AtriumNavHost.isStarter?.());
 
-  const coords = await page.evaluate(async ({holdRouter, failRouter}) => {
+  const coords = await page.evaluate(async ({holdRouter, failRouter, warmRouter}) => {
     const h = AtriumNavHost;
     await AtriumLazy.need(["AtriumUndoStore", "AtriumCamera", "AtriumCanvasInput"]);
     if (globalThis.AtriumRouter) throw Error("Expected AtriumRouter to still be cold.");
@@ -84,6 +85,16 @@ async function setupBoardPage(browser, {holdRouter = false, failRouter = false} 
       });
     }
 
+    if (warmRouter) {
+      AtriumPower.setMode("off");
+      await AtriumLazy.need("AtriumRouter");
+      h.edit(() => { h.doc().name = "Routing board"; });
+      const router = AtriumRouter;
+      globalThis.AtriumRouter = Object.freeze({...router, world(...args) {
+        return globalThis.pickupWorld = router.world(...args);
+      }});
+    }
+
     globalThis.__moveEnds = 0;
     h.on("move-end", () => { globalThis.__moveEnds++; });
 
@@ -97,7 +108,7 @@ async function setupBoardPage(browser, {holdRouter = false, failRouter = false} 
       target: toScreen([1, 3]),
       historyCount: h.undoSteps().history.length
     };
-  }, {holdRouter, failRouter});
+  }, {holdRouter, failRouter, warmRouter});
 
   return {context, page, errors, coords};
 }
@@ -258,7 +269,66 @@ async function coldDragReroute(browser) {
     }
   }
 
-  console.log("PASS cold drag reroute: mid-drag load attach, deferred drop with re-entrancy guards, and track-end stretch fallback");
+  // 4. A warm world is transferred before motion. Undo and a pending geometry edit
+  // must not let a previous world, or the active scene, supply a later gesture.
+  {
+    const {context, page, errors, coords} = await setupBoardPage(browser, {warmRouter: true});
+    try {
+      const pickUp = async () => {
+        await page.evaluate(() => { globalThis.pickupWorld = null; });
+        await page.mouse.move(...coords.start);
+        await page.mouse.down();
+        await page.waitForFunction(() => !!globalThis.pickupWorld);
+      };
+      await pickUp();
+      await page.mouse.move(...coords.target);
+      const live = await page.evaluate(() => {
+        const h = AtriumNavHost, s = h.drag().reroute, world = pickupWorld;
+        globalThis.firstDragWorld = world;
+        const shared = AtriumRouter.world(h.doc(), h.defs(), {revision:h.revision(), project:h.project()});
+        return {usedPrewarm:s.world === world, exclusive:s.world !== shared, connections:s.state.connections};
+      });
+      assert.deepEqual(live, {usedPrewarm:true, exclusive:true, connections:1});
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await pickUp();
+      assert.equal(await page.evaluate(() => pickupWorld !== firstDragWorld), true,
+        "the finished preview's world is no longer in the shared cache");
+      await page.mouse.move(...coords.target);
+      await page.evaluate(() => { globalThis.firstDragWorld = pickupWorld; });
+      await page.mouse.up();
+      const dropped = await page.evaluate(() => {
+        const h = AtriumNavHost, u1 = h.doc().items.find(i => i.id === "U1"), track = h.doc().items.find(i => i.id === "t1");
+        return {y:u1.y, ends:[track.points[0], track.points.at(-1)], steps:h.undoSteps().history.length};
+      });
+      assert.deepEqual(dropped, {y:3, ends:[[-1, 3], [-8, 0]], steps:coords.historyCount + 1});
+      await page.evaluate(() => AtriumNavHost.act("undo"));
+      await pickUp();
+      assert.equal(await page.evaluate(() => pickupWorld !== firstDragWorld), true);
+      const restored = await page.evaluate(() => {
+        return AtriumNavHost.doc().items.find(i => i.id === "t1").points;
+      });
+      assert.deepEqual(restored, [[-1, 0], [-4, 0], [-8, 0]], "Undo restores the original track");
+      await page.evaluate(() => {
+        const h = AtriumNavHost, track = h.doc().items.find(i => i.id === "t1");
+        track.points = [[-2, 0], [-4, 0], [-8, 0]];
+        AtriumUndoStore.touch(h.project(), {doc:h.doc(), items:[track]});
+      });
+      await page.mouse.move(...coords.target);
+      const changed = await page.evaluate(() => {
+        const s = AtriumNavHost.drag().reroute;
+        return {usedPrewarm:s.world === pickupWorld, connections:s.state.connections};
+      });
+      assert.deepEqual(changed, {usedPrewarm:false, connections:0});
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+
+  console.log("PASS PCB drag reroute: mid-drag load, deferred drop, stretch fallback, and verified warm pickup");
 }
 
 if (require.main === module) {

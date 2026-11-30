@@ -1822,18 +1822,21 @@
       d.reroute.cancel();d.reroute=null;dragPreview=null;
     }
   }
-  function attachReroute(d){
+  function attachReroute(d,firstMove=false){
     if(drag!==d||d.cancelled||d.reroute||!d.before||!needsDragReroute(d))return false;
     const R=globalThis.AtriumDragReroute||globalThis.AtriumRouter;
     if(!globalThis.AtriumRouter?.dragSession||!R?.dragSession)return false;
     const delta=d.lastDelta,shifted=d.translation&&delta&&(delta[0]||delta[1]);
     if(shifted)d.translation.apply(0,0);
     try{
-      d.reroute=R.dragSession(doc(),defs,[...selectedIds],{
+      const board=doc();
+      const options={
         revision,project,enabled:dragPrefs.enabled,maxConnections:dragPrefs.maxConnections,
         mode:routePrefs.mode,corner:routePrefs.corner,shift:!!d.shift,
         onUpdate:p=>{if(drag===d&&d.reroute){dragPreview=p;if(p.statusText)info(p.statusText);drawPointer();}}
-      });
+      };
+      if(firstMove)options.world=AtriumRouter.takeDragWorld(board,defs,options);
+      d.reroute=R.dragSession(board,defs,[...selectedIds],options);
     }catch{d.reroute=null;}
     finally{if(shifted)d.translation.apply(...delta);}
     if(!d.reroute)return false;
@@ -2009,7 +2012,7 @@
           // Parts keep their tracks: re-route each pad's connection while dragging (one undo step on drop).
           drag.reroute=null;dragPreview=null;
           drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey));
-          attachReroute(drag);
+          attachReroute(drag,true);
           guideSession=smartGuides&&globalThis.AtriumGuides?AtriumGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight]))}):null;
         }
       }
