@@ -127,6 +127,39 @@ try{
   const x=extra.out.offset[0]-35,y=extra.out.offset[1]-5;
   assert.ok(children(extra.root,"wire").every(w=>children(child(w,"pts"),"xy").every(xy=>key(xy.slice(1).map(Number))!==key([x,y]))),"bare crossing stays separate");
   assert.equal(children(extra.root,"text")[0][1],'Quote " and slash \\');
+  {
+    const pwr=A.project("PowerPin"), ps=pwr.documents[0];
+    pwr.library.push({id:"reg",name:"REG",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[
+      {x:-2.54,y:0,number:"1",name:"VIN",electrical:7},
+      {x:2.54,y:0,number:"2",name:"VOUT",electrical:2}]},footprint:null});
+    ps.items.push({id:"u1",kind:"part",def:"reg",ref:"U1",value:"LDO",x:0,y:0,angle:0});
+    const res=verify(pwr,ps,dir), sym=children(child(res.root,"lib_symbols"),"symbol")[0], unit=children(sym,"symbol")[0];
+    const pins=children(unit,"pin"), vin=pins.find(n=>child(n,"number")[1]==="1"), vout=pins.find(n=>child(n,"number")[1]==="2");
+    assert.equal(vin[1],"power_in");assert.equal(vout[1],"output");
+    assert.ok(!res.out.diagnostics.some(d=>/unspecified/.test(d)));
+  }
+  {
+    // KiCad joins a hidden power_in pin to the global net named after it; Waffle does not.
+    const pwr=A.project("HiddenPower"), ps=pwr.documents[0];
+    pwr.library.push({id:"ldo",name:"LDO",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[
+      {x:-2.54,y:0,number:"1",name:"VIN",electrical:7,hidden:true},
+      {x:0,y:2.54,number:"2",name:"VDD",electrical:7,hidden:true},
+      {x:2.54,y:0,number:"3",name:"VOUT",electrical:7}]},footprint:null});
+    ps.items.push({id:"u1",kind:"part",def:"ldo",ref:"U1",value:"LDO",x:0,y:0,angle:0},
+      {id:"u2",kind:"part",def:"ldo",ref:"U2",value:"LDO",x:20,y:0,angle:0});
+    const defs=new Map(pwr.library.map(d=>[d.id,d])), pinAt=(id,n)=>A.pins(ps.items.find(i=>i.id===id),defs.get("ldo"),"schematic").find(q=>q.number===n).at;
+    // U1: VDD sits on net VDD (as the KiCad importer's named wires leave it), VIN is unwired. U2: both on their named nets.
+    for(const [id,n,net] of [["u1","2","VDD"],["u2","1","VIN"],["u2","2","VDD"]]){const at=pinAt(id,n);ps.items.push({id:id+"-w"+n,kind:"wire",net,points:[at,[at[0],at[1]-5.08]]});}
+    const res=verify(pwr,ps,dir), libs=new Map(children(child(res.root,"lib_symbols"),"symbol").map(d=>[d[1],d]));
+    const typesOf=ref=>{
+      const placed=children(res.root,"symbol").find(i=>children(i,"property").some(([_,k,v])=>k==="Reference"&&v===ref));
+      const pins=children(child(libs.get(child(placed,"lib_id")[1]),"symbol"),"pin");
+      return Object.fromEntries(pins.map(n=>[child(n,"number")[1],[n[1],n.includes("hide")]]));
+    };
+    assert.deepEqual(typesOf("U1"),{"1":["passive",true],"2":["power_in",true],"3":["power_in",false]},"unwired hidden power pin is written passive");
+    assert.deepEqual(typesOf("U2"),{"1":["power_in",true],"2":["power_in",true],"3":["power_in",false]},"hidden power pins on their named nets stay power_in");
+    assert.ok(res.out.diagnostics.some(d=>/Hidden power pins not on the net named after the pin were written as KiCad passive/.test(d)));
+  }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
     global.CFB=require("../../app/vendor/cfb.min.js");require("../../app/formats/sch-import.js");require("../../app/formats/io.js");

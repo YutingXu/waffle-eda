@@ -41,6 +41,16 @@ const fixture = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
   assert.ok(kicad.rows.filter(r=>r.kind==="offsheet").every(r=>r.status==="kept"));
   assert.equal(JSON.stringify(source),saved);
 }
+{
+  // A hidden power pin off the net named after it is written passive, and its part says so.
+  const source=A.project("Hidden power"),doc=source.documents[0];
+  source.documents=[doc];
+  source.library.push({id:"ldo",name:"LDO",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[{x:-2.54,y:0,number:"1",name:"VIN",electrical:7,hidden:true}]},footprint:null});
+  doc.items.push({id:"u1",kind:"part",def:"ldo",ref:"U1",value:"LDO",x:0,y:0,angle:0});
+  const kicad=run("kicad","export",source,{scope:"document",documentId:doc.id}), row=kicad.rows.find(r=>r.kind==="part");
+  assert.equal(row.status,"approximated");assert.match(row.reason,/Hidden power pins .* KiCad passive/);
+  assert.match(kicad.files[0].text,/\(pin passive line [^\n]* hide \(name "VIN"/);
+}
 const name = "PiDP11IOExpander", sch = file(name + ".SchDoc",fs.readFileSync(path.join(fixture,name + ".SchDoc")));
 const board = file(name + ".PcbDoc",fs.readFileSync(path.join(fixture,name + ".PcbDoc")));
 const p = A.project(name); p.documents = []; p.library = [];
