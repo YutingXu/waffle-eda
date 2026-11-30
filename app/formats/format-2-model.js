@@ -1401,17 +1401,19 @@ globalThis.AtriumFormat2Model = (() => {
   }
   function certifyCopper(current, result) {
     if (![...current.values()].some(ids => ids.length) && !current.stamps?.size) return;
-    const engine = [...current.values()].some(ids => ids.length) ? copperEngine() : null, native = manifest(result.manifest).project, files = new Map();
+    const engine = [...current.values()].some(ids => ids.length) ? copperEngine() : null;
+    const {project: native, members} = manifest(result.manifest);
+    const names = new Map(members.map(m => [m.id, m.name])), files = new Map();
     for (const member of result.files) {
       const header = member.file.header;
       if (header.kind === "library") native.library.push(library(member.file));
-      if (header.kind === "schematic") native.documents.push(document(member.file));
+      if (header.kind === "schematic") native.documents.push(document(member.file, {name: names.get(header.id)}));
       if (header.kind === "pcb") files.set(header.id, member);
     }
     const nativeDefs = new Map(native.library.map(d => [d.id, d]));
     const boards = new Map();
     for (const documentId of new Set([...current.keys(), ...(current.stamps || [])])) {
-      const board = document(files.get(documentId).file);
+      const board = document(files.get(documentId).file, {name: names.get(documentId)});
       native.documents.push(board); // Inherited rules require the board to belong to this project.
       boards.set(documentId, board);
     }

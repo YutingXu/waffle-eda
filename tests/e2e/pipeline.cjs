@@ -701,7 +701,7 @@ function run(spec) {
 
   // 2. Model against the source read independently.
   stage("model", () => {
-    const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb|brd)$/i.test(f.name)));
+    const source = oracleBoard(spec.sources.find(f => /\.(pcbdoc|kicad_pcb)$/i.test(f.name)) || spec.sources.find(f => /\.brd$/i.test(f.name)));
     sourceChecks(source, model, fixture.id, results);
     if (source.copper.owned) results.push(check("model.pour-strokes", true, source.copper.owned, [], false));
   });

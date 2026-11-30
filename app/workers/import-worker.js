@@ -104,7 +104,7 @@
         if (data.operation === "inspect-manifest") value.manifest = AtriumIO.read(data.name, bytes).manifest;
       } else if (data.operation === "source-copy") {
         modules(["source-copy"]);
-        value = AtriumSourceCopy.prepare(data.doc, data.library, inputBytes(data.buffer));
+        value = AtriumSourceCopy.prepare(data.doc, data.library, inputBytes(data.buffer), data.project ? {project: data.project} : {});
       } else if (data.operation == null) {
         modules(["altium-io"]);
         value = AtriumIO.read(data.name, inputBytes(data.buffer));

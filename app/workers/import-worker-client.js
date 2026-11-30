@@ -274,11 +274,12 @@ globalThis.AtriumImport = (() => {
       return [{operation: "foreign-set", files: members}, buffers];
     }, options);
   }
-  function prepareSource(doc, library, bytes) {
+  function prepareSource(doc, library, bytes, options = {}) {
     return run(() => {
       const ids = new Set(doc.items.filter(item => item.kind === "part").map(item => item.def));
       const [member] = filePayload([{name: doc.sourceName, bytes}], {}).members;
-      return [{operation: "source-copy", name: doc.sourceName, doc, library: library.filter(def => ids.has(def.id)), buffer: member.buffer}, [member.buffer]];
+      return [{operation: "source-copy", name: doc.sourceName, doc, library: library.filter(def => ids.has(def.id)),
+        ...(options.project ? {project: options.project} : {}), buffer: member.buffer}, [member.buffer]];
     });
   }
   function cancel() { cancelEpoch++; if (jobsInFlight) connection?.cancel(); }

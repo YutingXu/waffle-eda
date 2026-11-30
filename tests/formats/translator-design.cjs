@@ -286,7 +286,7 @@ assert.deepEqual(profileAgain.model.outputJobs, profileImport.model.outputJobs);
   for (const ref of root.members) {
     const parsed = AtriumFormat2.parse(mem.get(ref.path), {kind: ref.kind, id: ref.id});
     if (ref.kind === "library") reopened.library.push(AtriumFormat2Model.library(parsed));
-    else reopened.documents.push(AtriumFormat2Model.document(parsed));
+    else reopened.documents.push(AtriumFormat2Model.document(parsed, {name: ref.name}));
   }
   const rboard = reopened.documents.find(d => d.kind === "pcb");
   assert.equal(AtriumPolygonPour.state(rboard, new Map(reopened.library.map(d => [d.id, d])), {project: reopened}), "source");
