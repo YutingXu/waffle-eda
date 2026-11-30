@@ -162,9 +162,9 @@ globalThis.AtriumDRCView = (() => {
     const s = JSON.parse(globalThis.localStorage?.getItem("atrium-online-drc") || "null");
     if (s) {enabled = s.enabled !== false; if (s.budget > 0) budget = s.budget;}
   } catch {}
-  const hosted = () => typeof window !== "undefined" && !!window.document;
-  function stopWorker(state) {
-    if (state?.job) {state.job = null; state.worker?.close();}
+  // A page whose board worker cannot start checks on the editor thread, as headless callers do.
+  let workerless = false;
+  const hosted = () => typeof window !== "undefined" && !!window.document && !workerless;
   // Each board's worker mirror outlives check jobs and check-state resets. It stays warm while
   // Online DRC is on and the board is visible; otherwise its idle timer retires it.
   let sessions = new Map();
@@ -185,6 +185,11 @@ globalThis.AtriumDRCView = (() => {
   function stopJob(d, state = checks.get(d)) {
     if (state?.job) {state.job = null; sessions.get(d)?.worker?.cancel();}
   }
+  function useEditorThread() {
+    if (workerless) return;
+    workerless = true;
+    closeSessions(); checks = new WeakMap();
+    pourClient();
   }
   // Both commands use this board's journal-backed mirror. A newer command cancels the
   // older request; a late reply cannot publish to a replacement board.
@@ -347,6 +352,8 @@ globalThis.AtriumDRCView = (() => {
     const L = globalThis.AtriumLazy;
     const later = (wait, resume) => Promise.resolve(wait).then(() => active() ? resume() : finish(), finish);
     const options = {checkMode:ctx.checkMode, project};
+    // The editor-thread engine needs the rule modules the worker carries.
+    const editorModules = () => ["AtriumViaStubs","AtriumDRCFixes"].filter(n => !globalThis[n] && L?.modules?.().includes(n));
     function complete() {
       if (!active()) return finish();
       // Record a just-opened or just-edited board first, as the check scheduler does: its stamp then
@@ -355,8 +362,13 @@ globalThis.AtriumDRCView = (() => {
       if (!boardVersion(d)) U?.sync?.();
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
-        return workerCheck(d,"batch",{checkMode:ctx.checkMode},active).then(publishResult, e => finish(e.cancelled ? null : e));
         request.cancel = () => stopJob(d, state);
+        return workerCheck(d,"batch",{checkMode:ctx.checkMode},active).then(publishResult, e => {
+          if (!e.unavailable) return finish(e.cancelled ? null : e);
+          useEditorThread();
+          const modules = editorModules();
+          return modules.length ? later(L.need(modules), complete) : complete();
+        });
       }
       const rules = rulesOf(d, project), api = globalThis.AtriumDRC, prepared = api.prepare(rules);
       if (prepared) return later(prepared, complete);
@@ -418,8 +430,8 @@ globalThis.AtriumDRCView = (() => {
       return copper ? later(copper, complete) : complete();
     }
     const read = () => hosted() && globalThis.AtriumPolygonPour?.live?.readStored ? AtriumPolygonPour.live.readStored(d,prepare) : prepare();
-    const missing = ["AtriumMessages", "AtriumDRC", "AtriumRuleSets", ...(hosted() ? [] : ["AtriumViaStubs","AtriumDRCFixes"]), ...(d.drcWaivers?.length ? ["AtriumDRCWaivers"] : [])]
-      .filter(n => !globalThis[n] && L?.modules?.().includes(n));
+    const missing = ["AtriumMessages", "AtriumDRC", "AtriumRuleSets", ...(d.drcWaivers?.length ? ["AtriumDRCWaivers"] : [])]
+      .filter(n => !globalThis[n] && L?.modules?.().includes(n)).concat(hosted() ? [] : editorModules());
     return missing.length ? later(L.need(missing), () => {showPanel([], checkingText, [], true); return read();}) : read();
   }
   async function report(d, result, unit) {
@@ -463,9 +475,14 @@ globalThis.AtriumDRCView = (() => {
           }
         } finally {work.connections?.return();}
       }});
-    // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
-    // a rule change, in short steps (drc-pours.js). Outputs verify it again before they are made.
-    if (!hosted()) S()?.client?.({id:"pour-drc", key:d => "pour-drc:" + d.id, phase:() => "idle", unrecorded:"sync",
+    if (!hosted()) pourClient();
+    certsClient();
+  }
+  // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
+  // a rule change, in short steps (drc-pours.js). Outputs verify it again before they are made.
+  // The board worker checks it with the online rules; the editor thread checks it on its own.
+  function pourClient() {
+    S()?.client?.({id:"pour-drc", key:d => "pour-drc:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.AtriumPower?.efficient?.() ? 2000 : 300,
       enabled:() => enabled, docs:() => visibleBoards(),
       due:d => {
@@ -495,7 +512,6 @@ globalThis.AtriumDRCView = (() => {
           return r.value;
         })();
       }});
-    certsClient();
   }
   // The certificate store for Clearance (drc-certs.js), built in idle slices once a board is checked
   // and again after anything that dropped it (a full check, a rule change beyond its band).
@@ -579,7 +595,8 @@ globalThis.AtriumDRCView = (() => {
         if (checked.wantsStore) S()?.plan?.("drc-certs");
         return checked;
       }, e => {
-        if (!e.cancelled) reportFailure(e);
+        if (e.unavailable) {useEditorThread(); schedule();}
+        else if (!e.cancelled) reportFailure(e);
         else if (checks.get(d) === state && enabled && !homeOpen() && visibleBoards().includes(d) && needsCheck(d)) schedule();
         return null;
       });
@@ -744,7 +761,10 @@ globalThis.AtriumDRCView = (() => {
         const on = R().checkSelected(d,type,onlineMode) || (batchCurrent(d) && R().checkSelected(d,type,last.options));
         const findings = on ? (await workerCheck(d,"extra",{extra:type},still)).findings : [];
         if (still()) apply(d,findings);
-      }).catch(error => {if (!error.cancelled && still()) unavailable(d,error);});
+      }).catch(error => {
+        if (error.unavailable) {useEditorThread(); apply(d); schedule();}
+        else if (!error.cancelled && still()) unavailable(d,error);
+      });
     }
     host.invalidate?.();
   }

@@ -8,6 +8,7 @@ globalThis.AtriumLivePourClient = (() => {
   // reaches these limits. The certificate store is idle work and may take longer.
   const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, certificates:300000};
   const moved = () => Object.assign(Error("The board changed."), {cancelled:true});
+  let workers = 0; // numbers every worker a client starts on this page
   const defer = () => new Promise(resolve => {
     if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(resolve, {timeout:50});
     else setTimeout(resolve, 0);
@@ -70,9 +71,11 @@ globalThis.AtriumLivePourClient = (() => {
     }
     function open() {
       if (worker) return;
-      const opened = createWorker();
-      if (!opened) throw Error("The board worker could not start.");
-      worker = opened;
+      let opened;
+      try {opened = createWorker();} catch { /* reported below */ }
+      // The caller can use its editor-thread path instead.
+      if (!opened) throw Object.assign(Error("The board worker could not start."), {unavailable:true});
+      worker = opened; generation = ++workers;
       const crashed = event => {
         event.preventDefault?.();
         if (worker === opened) close(Error(event.message || "The board worker could not start."));
