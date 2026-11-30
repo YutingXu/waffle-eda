@@ -92,6 +92,7 @@ globalThis.AtriumProjectArchiveUI = (() => {
     check(session===host.fileSession(),"The project changed during original comparison.");
     return viewer.start({project:original.model,label:"Imported original"},{project:working,working:true,label:"Working design"});
   }
+  const newSnapshotId=()=>G.crypto?.randomUUID?.() || G.Atrium.id();
   async function acquireSavedExportSnapshot({project,signal,host=G.AtriumNavHost}) {
     check(project && host.project()===project,"The selected project changed before export.");
     const folder=folderOf(host), lease=await folder.readLease({signal,purpose:"project ZIP"});
@@ -114,7 +115,7 @@ globalThis.AtriumProjectArchiveUI = (() => {
       const read=async(path,opts)=>(await readBatch([path],opts))[0];
       const [ignoreFile]=await lease.read([S.IGNORE],{signal,optional:true,purpose:"saved export"});
       members.set(S.IGNORE,ignoreFile==null?utf8.encode(S.ignoreText):unpack(ignoreFile));
-      const snapshotId=G.crypto?.randomUUID?.() || G.Atrium.id(), projectCopy=saved.project;
+      const snapshotId=newSnapshotId(), projectCopy=saved.project;
       async function archiveSnapshot(archiveSignal) {
         // A PDF with no attached project needs its saved owners and the images actually used.
         // Only an explicit ZIP request traverses frozen revisions, models and original inputs.
@@ -178,7 +179,8 @@ globalThis.AtriumProjectArchiveUI = (() => {
       d.addEventListener("close",()=>finish(null),{once:true});document.body.append(d);d.showModal();
     });
   }
-  async function chooseSavedExportSnapshot({project,signal,host=G.AtriumNavHost,purpose="export"}) {
+  // The saved project to export after asking to save a new or changed project, or null when cancelled.
+  async function chooseSaved({project,signal,host=G.AtriumNavHost,purpose="export"}) {
     stop(signal);
     check(project && host.project()===project,"The selected project changed before export.");
     const folder=host.folderProject?.(),zip=purpose==="zip";
@@ -198,7 +200,7 @@ globalThis.AtriumProjectArchiveUI = (() => {
       check(opened?.project===adopted && adopted.name===name && (!project.id || adopted.id===project.id) &&
         savedIds.size===documentIds.length && documentIds.every(id=>savedIds.has(id)),
         "The new project folder could not be opened for export.");
-      return acquireSavedExportSnapshot({project:adopted,host,signal});
+      return adopted;
     }
     if(host.isDirty()){
       const detail=zip?"Choose the version to include in the ZIP.":"Choose the version to export.";
@@ -209,23 +211,30 @@ globalThis.AtriumProjectArchiveUI = (() => {
       check(host.folderProject()===folder && host.project()===project,"The selected project changed before export.");
       if(pick.id==="all" && !await host.saveAll({download:false}))return null;
     }
-    return acquireSavedExportSnapshot({project,host,signal});
+    return project;
   }
+  async function chooseSavedExportSnapshot({project,signal,host=G.AtriumNavHost,purpose="export"}) {
+    const chosen=await chooseSaved({project,signal,host,purpose});
+    return chosen && acquireSavedExportSnapshot({project:chosen,host,signal});
+  }
+  // File › Save as Zip (current: the download after Save). A browser project is verified and packed in
+  // its folder worker; a native folder exports through a saved snapshot lease.
   async function save({host=G.AtriumNavHost,current=false}={}) {
     async function download({name,bytes}) {
       const saved=await G.AtriumIO.exportFile(name,bytes);
       if(saved)host.info("Saved "+name+".");
       return !!saved;
     }
+    const project=current ? host.project() : await chooseSaved({project:host.project(),host,purpose:"zip"});
+    if(!project)return false;
     const folder=host.folderProject?.();
-    if(current && folder?.temporary) {
-      const result=await folder.archiveSaved();
+    if(folder?.temporary) {
+      check(host.project()===project,"The selected project changed before export.");
+      const result=await folder.archiveSaved({snapshotId:newSnapshotId()});
       check(host.folderProject()===folder,"The saved export snapshot is stale.");
       return download(result);
     }
-    const input={project:host.project(),host,purpose:"zip"};
-    const lease=await (current ? acquireSavedExportSnapshot(input) : chooseSavedExportSnapshot(input));
-    if(!lease)return false;
+    const lease=await acquireSavedExportSnapshot({project,host});
     try {return await download(await lease.projectArchive());}finally{await lease.release();}
   }
   async function discard({host=G.AtriumNavHost}={}) {

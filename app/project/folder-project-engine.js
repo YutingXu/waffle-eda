@@ -458,7 +458,7 @@ globalThis.AtriumFolderProjectEngine = (() => {
       return ref?.kind === "library" ? "library" : ref?.kind === "block" ? "layoutBlocks" :
         isDoc(ref?.kind) ? "documents" : null;
     }
-    async function archiveSaved({record,read,readBatch,strictModels}) {
+    async function archiveSaved({record,read,readBatch,strictModels,snapshotId}) {
       if (!globalThis.AtriumProjectArchive && typeof importScripts === "function")
         importScripts("../formats/import-sidecars.js","../formats/format-2-closure.js","../core/zip.js","../project/project-archive.js");
       const archive = globalThis.AtriumProjectArchive, side = globalThis.AtriumImportSidecars;
@@ -478,7 +478,7 @@ globalThis.AtriumFolderProjectEngine = (() => {
           if (closureOwnerList(live)) projectSavedOwner(live,{file});
         }
       });
-      return archive.archive({...checked,read:async path => {
+      return archive.archive({...checked,snapshotId,read:async path => {
         if (path !== side.IGNORE) return checked.files.get(path);
         const ignore = await read(path);
         return ignore == null ? side.ignoreText : bytesOf(ignore);

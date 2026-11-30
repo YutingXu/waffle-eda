@@ -93,13 +93,13 @@ async function main(){
   require("../../app/project/folder-project-engine.js");
   const manifestPath="Board.waffle", boardPath="Layout.wpcb";
   const receipts=new Map([...all,[S.logical(sha),source]].map(([path,bytes])=>[path,{path,bytes}]));
-  function archiveSaved() {
+  function archiveSaved(options={}) {
     const get=path=>receipts.get(path);
     const batch=paths=>paths.map(path=>{
       assert.notEqual(path,S.logical(sha),"Retained inputs are read individually.");
       return get(path);
     });
-    return AtriumFolderProjectEngine.create().run({op:"archiveSaved",record:get(manifestPath),read:get,readBatch:batch});
+    return AtriumFolderProjectEngine.create().run({op:"archiveSaved",record:get(manifestPath),read:get,readBatch:batch,...options});
   }
   assert.deepEqual((await archiveSaved()).bytes,a.bytes,"Browser Save produces the same ZIP and includes the retained release and original.");
   const olderBoard=enc.encode(dec.decode(all.get(boardPath)).replaceAll("\n","\r\n"));
@@ -143,6 +143,24 @@ async function main(){
   await assert.rejects(saved.projectArchive(),/stale/);await assert.rejects(saved.resolveAsset({owner:"sch",ref}),/stale/);
   assert.deepEqual(used,["held","original","release"]);
   delete globalThis.AtriumHost;
+  // File › Save as Zip and the download after Save both verify and pack a browser project in its
+  // folder worker, with the same result shape and bytes as the saved snapshot lease.
+  for(const path of [boardPath,assetPath])receipts.set(path,{path,bytes:all.get(path)});
+  const downloads=[],infos=[],packed=[];
+  const browserFolder={temporary:true,readLease:async()=>assert.fail("A browser project ZIP takes no editor-thread snapshot."),
+    async archiveSaved(o){const result=await archiveSaved(o);packed.push(result);return result;}};
+  const browserHost={project:()=>project,folderProject:()=>browserFolder,isDirty:()=>false,info:message=>infos.push(message)};
+  globalThis.AtriumIO={exportFile:async(name,bytes)=>{downloads.push({name,bytes});return true;}};
+  for(const current of [false,true])assert.equal(await AtriumProjectArchiveUI.save({host:browserHost,current}),true);
+  delete globalThis.AtriumIO;
+  assert.deepEqual(downloads.map(d=>d.name),["Board.zip","Board.zip"]);
+  for(const d of downloads)assert.deepEqual(d.bytes,a.bytes,"Save as Zip and the download after Save match the snapshot ZIP byte for byte.");
+  assert.deepEqual(infos,["Saved Board.zip.","Saved Board.zip."]);
+  for(const result of packed){
+    assert.deepEqual(Object.keys(result).sort(),Object.keys(exported).sort(),"Worker and lease archives have one shape.");
+    assert.equal(typeof result.snapshotId,"string");
+  }
+  assert.notEqual(packed[0].snapshotId,packed[1].snapshotId);
   all.delete(assetPath);await assert.rejects(verify(),/Missing required.*assets/);
   for(const path of ["../outside","C:/a","dir/.git/config","one/CON.txt","one/link."]){
     assert.throws(()=>Z.portable(path));}
