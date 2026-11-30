@@ -11,7 +11,10 @@ globalThis.AtriumCanvas = (() => {
     ink: "#25353b", wire: "#406f60", note: "#64716b", select: "#087d82", lightSelect: "#a0efe2"
   };
   const labelFont = 'system-ui, -apple-system, BlinkMacSystemFont, "DejaVu Sans", sans-serif';
-  const monoFont = 'ui-monospace, "SFMono-Regular", Menlo, "DejaVu Sans Mono", monospace';
+  const systemMono = 'ui-monospace, "SFMono-Regular", Menlo', dejavu = '"DejaVu Sans Mono"';
+  // WebKitGTK repeats font fallback when drawing each new pad-caption size.
+  const monoFont = (globalThis.AtriumHost && /^Linux\b/.test(globalThis.navigator?.platform)
+    ? dejavu + ", " + systemMono : systemMono + ", " + dejavu) + ", monospace";
   const bounded = (x, low, high) => Math.max(low, Math.min(high, x));
   const getDef = (defs, item, doc) => doc?.kind==="pcb" ? PCB.readDefinition(defs,item.def,doc) : defs.get(item.def);
   const layerOf = PCB.padLayer;
