@@ -4,6 +4,8 @@
 (() => {
   const G = globalThis, queue = [], cancelled = new Set();
   let project, board, defs, positions, area, pending, lastRow, previousCopper, mirrorSignatures, busy = false, running = 0, ready = false, engineTried = false;
+  // DRC: the journal position where the board edits not yet read by the online engine begin.
+  let changesFrom = null;
   const pause = () => new Promise(resolve => setTimeout(resolve, 0));
   function load() {
     if (ready || G.AtriumDRCWorker) return;
@@ -15,6 +17,7 @@
     project = {...message.fields, documents:[], library:[]};
     board = message.board; defs = new Map(); positions = null; pending = previousCopper = null; mirrorSignatures = null;
     area = {sessions:new Map(), dirtyBoxes:[], changedItems:new Set()};
+    changesFrom = null;
   }
   function bounds(row) {
     if (!row || !area.changedItems) return;
@@ -187,6 +190,9 @@
         else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = null;
+          if (m.incremental) changesFrom ??= m.from;
+          // A cancelled check is skipped. Its edits stay in the mirror for the next check.
+          if (cancelled.delete(m.id)) continue;
           // Detached query indexes observe the item-array identity between reads. Retain the
           // unchanged rows and give a committed delta its own array, even for an in-place move.
           if (ids.size) doc.items = doc.items.slice();
@@ -195,9 +201,12 @@
             const at = index(doc.items).get(id);
             if (at != null) items.set(id,doc.items[at]);
           }
-          const result = G.AtriumDRCWorker.check(project,doc,defs,m,{ids,items});
-          ids.clear();
-          G.postMessage({type:"result",id:m.id,result});
+          running = m.id;
+          const result = await G.AtriumDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items},() => cancelled.has(m.id));
+          running = 0;
+          // Online and batch checks advance the engine to this revision.
+          if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null;}
+          if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result});
         } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);
@@ -216,6 +225,8 @@
         // associated with this request, so the editor can recover with its fallback.
         if (!m.id) {setTimeout(() => {throw error;}, 0);break;}
         area?.sessions.clear(); cancelled.delete(m.id); running = 0;
+        // A failed rule pass may have stopped part way: the next check starts again from the mirror.
+        if (m.type === "drc") G.AtriumDRCWorker.forget(project.documents[board]);
         G.postMessage({type:"result", id:m.id, error:String(error?.message || error)});
       }
     }
@@ -223,7 +234,7 @@
   }
   G.onmessage = ({data}) => {
     if (data.type === "cancel") {
-      if (running === data.id || queue.some(m => m.id === data.id && m.type === "refill")) cancelled.add(data.id);
+      if (running === data.id || queue.some(m => m.id === data.id && (m.type === "refill" || m.type === "drc"))) cancelled.add(data.id);
     } else {queue.push(data);run();}
   };
 })();

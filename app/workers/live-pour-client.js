@@ -3,14 +3,19 @@
 // sends bounded messages; an ordinary edit sends only changed rows, in document order.
 globalThis.AtriumLivePourClient = (() => {
   const ROWS = 64, SLICE_MS = 4, IDLE_MS = 30000, TIMEOUT_MS = 120000;
+  // A DRC request waits behind any rule pass already running on the mirror, which cannot be
+  // interrupted. A full Manual DRC of the largest boards takes seconds, so only a hung worker
+  // reaches these limits. The certificate store is idle work and may take longer.
+  const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, certificates:300000};
   const moved = () => Object.assign(Error("The board changed."), {cancelled:true});
   const defer = () => new Promise(resolve => {
     if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(resolve, {timeout:50});
     else setTimeout(resolve, 0);
   });
 
-  function create(createWorker = () => AtriumWorkerPool.script("workers/live-pour-worker.js"), copy) {
-    let worker, mirror, active, retire, sequence = 0;
+  // keep (optional): while it returns true, an idle worker and its mirror are not retired.
+  function create(createWorker = () => AtriumWorkerPool.script("workers/live-pour-worker.js"), copy, keep) {
+    let worker, mirror, active, retire = 0, sequence = 0, generation = 0;
     // Command macros receive read-only proxies. Project those to plain records one bounded
     // message at a time; editor documents already support native structured cloning.
     const post = data => worker.postMessage(copy ? copy(data) : data);
@@ -19,7 +24,9 @@ globalThis.AtriumLivePourClient = (() => {
         const span = globalThis.AtriumDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
         const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
         active = request;
-        if (data.type !== "drc") request.timer = setTimeout(() => close(Object.assign(Error("The live pour worker stopped responding."), {hung:true})), TIMEOUT_MS);
+        const drc = data.type === "drc";
+        request.timer = setTimeout(() => close(Object.assign(Error(drc ? "The design rule worker stopped responding." : "The live pour worker stopped responding."), {hung:true})),
+          drc ? DRC_TIMEOUT_MS[data.operation] ?? DRC_TIMEOUT_MS.batch : TIMEOUT_MS);
         drive(request.id).then(() => {
           if (active !== request || !still()) throw moved();
           request.span?.start();
@@ -36,13 +43,18 @@ globalThis.AtriumLivePourClient = (() => {
     function finish(request, error, result) {
       if (active !== request) return;
       active = null; clearTimeout(request.timer);
-      if (worker) retire = setTimeout(() => close(), IDLE_MS);
+      idle();
       request.span?.end(error?.cancelled ? "cancelled" : error ? "failed" : "completed");
       if (error) request.reject(error);
       else request.resolve(result);
     }
+    // An owner that still needs the mirror keeps it warm; otherwise it is retired after IDLE_MS.
+    function idle() {
+      if (!worker || active || retire) return;
+      retire = setTimeout(() => {retire = 0; if (!active && !keep?.()) close();}, IDLE_MS);
+    }
     function close(error = moved()) {
-      clearTimeout(retire);
+      clearTimeout(retire); retire = 0;
       worker?.terminate();
       worker = null; mirror = null;
       if (active) finish(active, error);
@@ -165,9 +177,11 @@ globalThis.AtriumLivePourClient = (() => {
 
     async function send(doc, defs, project, journal, still, command) {
       if (!still()) throw moved();
+      // A newer request supersedes the active one. The worker keeps every delta it received.
+      if (active) cancel();
       const start = performance.now();
       open();
-      clearTimeout(retire);
+      clearTimeout(retire); retire = 0;
       const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
       const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = globalThis.AtriumPourMarker?.read(drawing);
       const previous = mirror, check = command.type === "drc";
@@ -243,13 +257,13 @@ globalThis.AtriumLivePourClient = (() => {
       send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});
     const check = (doc, defs, project, journal, still, options) =>
       send(doc,defs,project,journal,still,{type:"drc",...options});
-    return {refill, check, accept, cancel, close};
+    return {refill, check, accept, cancel, close, idle};
   }
-  async function check(doc, defs, project, still, {copy,...options}, session) {
+  async function check(doc, defs, project, still, {copy,keep,...options}, session) {
     if (!globalThis.AtriumDRCWorkerSource) await globalThis.AtriumLazy.need("AtriumDRCWorkerSource");
     if (!still()) throw moved();
     const client = session?.worker ?? create(() => AtriumWorkerPool.blobWorker(
-      '"use strict";\n' + (globalThis.AtriumEngine?.workerSource?.() || "") + "\n" + AtriumDRCWorkerSource),copy);
+      '"use strict";\n' + (globalThis.AtriumEngine?.workerSource?.() || "") + "\n" + AtriumDRCWorkerSource),copy,keep);
     if (session) session.worker = client;
     const preferences = Object.fromEntries(Object.values(AtriumRules.OPT_IN).map(key =>
       [key,globalThis.AtriumPref?.get?.(key,false) === true]));

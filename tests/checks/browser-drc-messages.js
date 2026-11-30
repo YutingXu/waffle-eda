@@ -52,7 +52,8 @@ async function supersedeRunningBatch(page) {
         WorkerClass.prototype.terminate = terminate;
       }
     }, action);
-    assert.deepEqual(result,{cancelled:true,closed:true,report:false}, action + " supersedes a running batch");
+    // An edit cancels the batch in the worker, keeping its mirror; a new project terminates it.
+    assert.deepEqual(result,{cancelled:true,closed:action === "replace",report:false}, action + " supersedes a running batch");
   }
 }
 

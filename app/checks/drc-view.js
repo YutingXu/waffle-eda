@@ -165,12 +165,32 @@ globalThis.AtriumDRCView = (() => {
   const hosted = () => typeof window !== "undefined" && !!window.document;
   function stopWorker(state) {
     if (state?.job) {state.job = null; state.worker?.close();}
+  // Each board's worker mirror outlives check jobs and check-state resets. It stays warm while
+  // Online DRC is on and the board is visible; otherwise its idle timer retires it.
+  let sessions = new Map();
+  function sessionFor(d) {
+    let session = sessions.get(d);
+    if (!session) {
+      const project = checkedProject;
+      sessions.set(d, session = {keep:() => sessions.get(d) === session && checkedProject === project &&
+        enabled && !homeOpen() && visibleBoards().includes(d)});
+    }
+    return session;
   }
-  // Both commands use this board's journal-backed mirror. A newer command can terminate
-  // a synchronous rule inside the worker; a late reply cannot publish to a replacement board.
+  function closeSessions(keep = () => false) {
+    for (const [d, session] of sessions) if (!keep(d)) {sessions.delete(d); session.worker?.close();}
+  }
+  // A superseded job is cancelled, not terminated: the worker skips it if it has not started and
+  // applies the edits queued behind it, so its mirror stays current.
+  function stopJob(d, state = checks.get(d)) {
+    if (state?.job) {state.job = null; sessions.get(d)?.worker?.cancel();}
+  }
+  }
+  // Both commands use this board's journal-backed mirror. A newer command cancels the
+  // older request; a late reply cannot publish to a replacement board.
   function workerCheck(d, operation, options = {}, eligible = () => true) {
     const project = host.project(), state = stateFor(d), key = stamp(d);
-    stopWorker(state);
+    stopJob(d, state);
     const job = state.job = {operation,key};
     const still = () => state.job === job && checkedProject === project && checks.get(d) === state &&
       project.documents.includes(d) && key === stamp(d) && eligible();
@@ -178,16 +198,16 @@ globalThis.AtriumDRCView = (() => {
       const modules = ["AtriumLivePourClient","AtriumRules",
         ...(d.drcWaivers?.length ? ["AtriumDRCWaivers"] : [])].filter(name => !globalThis[name]);
       if (modules.length) await AtriumLazy.need(modules);
-      const version = boardVersion(d);
+      const version = boardVersion(d), session = sessionFor(d);
       return AtriumLivePourClient.check(d,host.defs(),project,still,
-        {operation,version,outer:boardOuter(version,key),budget,...options},state);
+        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,...options},session);
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }
   function bindProject() {
     const project = host.project();
     if (project !== checkedProject) {
-      for (const d of checkedProject?.documents || []) checks.get(d)?.worker?.close();
+      closeSessions();
       fixesLoad?.clear(); clearPublished(null);
       manual?.cancel?.();
       checkedProject = project; checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = manual = null; focused = hover = null; adapters.clear();
@@ -296,7 +316,7 @@ globalThis.AtriumDRCView = (() => {
     const revision = owner.authoredRevision || owner.revision, authored = revision?.();
     const stays = () => host === owner && owner.project() === project && owner.doc() === d && revision?.() === authored;
     manual?.cancel?.();
-    stopWorker(checks.get(d));
+    stopJob(d);
     const request = manual = {doc:d, stays};
     const active = () => manual === request && stays();
     const panel = () => globalThis.AtriumMessages;
@@ -331,8 +351,8 @@ globalThis.AtriumDRCView = (() => {
       if (!active()) return finish();
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
-        request.cancel = () => stopWorker(state);
         return workerCheck(d,"batch",{checkMode:ctx.checkMode},active).then(publishResult, e => finish(e.cancelled ? null : e));
+        request.cancel = () => stopJob(d, state);
       }
       const rules = rulesOf(d, project), api = globalThis.AtriumDRC, prepared = api.prepare(rules);
       if (prepared) return later(prepared, complete);
@@ -413,7 +433,7 @@ globalThis.AtriumDRCView = (() => {
   const S = () => globalThis.AtriumChecks?.scheduler;
   function schedule() {S()?.plan?.("drc");}
   function cancelChecks() {
-    for (const d of checkedProject?.documents || []) if (manual?.doc !== d) checks.get(d)?.worker?.close();
+    for (const d of checkedProject?.documents || []) if (manual?.doc !== d) stopJob(d);
     fixesLoad?.clear(); S()?.cancel?.("drc");
   }
   function client(h) {
@@ -738,8 +758,10 @@ globalThis.AtriumDRCView = (() => {
     for (const d of boards.values()) if (!current(d) && (shown.has(d.id) || enabled && visible.has(d))) pending(d);
     for (const d of checkedProject?.documents || []) {
       const state = checks.get(d), job = state?.job;
-      if (job && (job.key !== stamp(d) || job.operation === "online" && !visible.has(d))) stopWorker(state);
+      if (job && (job.key !== stamp(d) || job.operation === "online" && !visible.has(d))) stopJob(d, state);
     }
+    // A board that left the view keeps its mirror only until its idle timer runs out.
+    for (const [d, session] of sessions) if (!visible.has(d)) session.worker?.idle();
     const superseded = !!manual && !manual.stays(), stale = !!last && !batchCurrent(last.doc);
     if (superseded) {manual.cancel?.(); manual = null; if (enabled) schedule();}
     if (stale) last = null;
@@ -772,7 +794,7 @@ globalThis.AtriumDRCView = (() => {
     enabled = !!on; save(); C.setChecked("drc-online", enabled);
     if (enabled) {cancelChecks(); checks = new WeakMap(); invalidateResults(); schedule();}
     else {
-      cancelChecks();
+      cancelChecks(); closeSessions(d => manual?.doc === d);
       for (const d of visibleBoards()) {
         if (batchCurrent(d)) continue;
         shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id);
@@ -861,7 +883,7 @@ globalThis.AtriumDRCView = (() => {
   C?.ready(attach);
 
   return {toMessages, online, signature, reachOf, pick, run, check, refresh, setEnabled, enabled:() => enabled, budget:() => budget,
-    setBudget(ms) {budget = Math.max(5, Number(ms) || 30); cancelChecks(); save(); if (host) {checks = new WeakMap(); schedule();}},
+    setBudget(ms) {budget = Math.max(5, Number(ms) || 30); cancelChecks(); closeSessions(d => manual?.doc === d); save(); if (host) {checks = new WeakMap(); schedule();}},
     // The checks selected changed outside the board (Preferences › Design Checks): check again, and
     // the last batch result no longer answers for the board.
     retype,
