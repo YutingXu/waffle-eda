@@ -253,4 +253,42 @@ assert.ok(AtriumUUID.isV7(profileJob.id) && AtriumUUID.isV7(profileJob.outputs[0
 assert.equal(profileJob.board, profileImport.model.documents[0].id);
 const profileAgain = T.import(profileInput, {identityBindings:profileImport.provenance.identityBindings});
 assert.deepEqual(profileAgain.model.outputJobs, profileImport.model.outputJobs);
+// Unlinked xsignalMembers (tag.altium) and sheet component classes survive import -> format-2 save -> reopen without pouring stale.
+{
+  for (const m of ["format-2-codec", "format-2-units", "format-2-values", "format-2-model", "polygon-pour", "design-query-record"])
+    require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const withAltium = json(signalImport.model);
+  const tag = withAltium.signals.tags[0];
+  tag.altium = {xsignalMembers: ["DANGLE_XS_MEMBER"]};
+  // Certify copper on a board with a schematic sheet and a sheet-scoped component class rule.
+  const copy = json(result);
+  const sch = copy.model.documents.find(d => d.kind === "schematic");
+  const pcb = copy.model.documents.find(d => d.kind === "pcb");
+  const defs = new Map(copy.model.library.map(d => [d.id, d]));
+  const firstPart = pcb.items.find(i => i.kind === "part");
+  const sheetClass = sch.name.replace(/\.[^.]+$/, "");
+  copy.model.rules.list.push({
+    id: AtriumUUID.next(), type: "clearance", name: "SheetClearance", comment: "", enabled: true, priority: 1, gap: 0.35,
+    scope: AtriumDesignQueryRecord.selector("componentclass", sheetClass),
+    scope2: AtriumDesignQueryRecord.selector("all")
+  });
+  const poly = AtriumPolygonPour.make([[0, 0], [10, 0], [10, 10], [0, 10]], {net: firstPart?.pinNets?.[Object.keys(firstPart.pinNets || {})[0]] || "", layer: "Top"});
+  pcb.items.push(poly);
+  AtriumPolygonPour.apply(pcb, defs, {project: copy.model});
+  const savedSignals = AtriumFormat2Model.fromEditor(withAltium, {provenance: signalImport.provenance});
+  const rootSignals = AtriumFormat2Model.manifest(AtriumFormat2.parse(AtriumFormat2.serialize(savedSignals.manifest), {kind: "project"}));
+  assert.deepEqual(rootSignals.project.signals.tags, withAltium.signals.tags);
+
+  const savedCopper = AtriumFormat2Model.fromEditor(copy);
+  const mem = new Map(savedCopper.files.map(f => [f.path, AtriumFormat2.serialize(f.file)]));
+  const root = AtriumFormat2Model.manifest(AtriumFormat2.parse(mem.get(savedCopper.manifestPath), {kind: "project"}));
+  const reopened = {...root.project, documents: [], library: []};
+  for (const ref of root.members) {
+    const parsed = AtriumFormat2.parse(mem.get(ref.path), {kind: ref.kind, id: ref.id});
+    if (ref.kind === "library") reopened.library.push(AtriumFormat2Model.library(parsed));
+    else reopened.documents.push(AtriumFormat2Model.document(parsed));
+  }
+  const rboard = reopened.documents.find(d => d.kind === "pcb");
+  assert.equal(AtriumPolygonPour.state(rboard, new Map(reopened.library.map(d => [d.id, d])), {project: reopened}), "source");
+}
 console.log("Design translators: licensed Altium source records and edited projections pass.");

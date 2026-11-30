@@ -251,10 +251,8 @@ globalThis.AtriumTranslatorProvenance = (() => {
       p.signals = AtriumSignals.fromLegacy(p);
       provenance.generatedSignals = clone(p.signals);
     }
-    for (const tag of p.signals?.tags || []) if (tag.altium) {
-      (provenance.signalTags ||= []).push({name:tag.name,source:tag.altium});
-      delete tag.altium;
-    }
+    // Keep tag.altium (unlinked xsignal/pair class member names) on p.signals.tags so
+    // native copper pour signatures match imported legacy signalScope across save/reopen.
     // Typed appearance geometry remains editable. Annotation ownership no longer depends on a
     // compound-file row number, and the chosen schematic page origin and net naming stay intact.
     for (const d of p.documents) {

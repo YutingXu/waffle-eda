@@ -208,8 +208,8 @@ globalThis.AtriumSourceCopy = (() => {
       resolved(sMir.footprint, mirrorDef.footprint);
       restoredDefs.set(mirrorDef.id, fromNative(oMir, sMir, mirrorDef));
     }
-    // A repour can insert, remove or reorder regions. Compare only the retained
-    // source contours in their original order when restoring their sub-nm coordinates.
+    // A repour can insert, remove or reorder regions. Match retained source contours
+    // by identity before restoring their sub-nm coordinates, and map flipped label rows.
     const mirLabels = d => !flippedIds.size ? d : {...d,
       ...(flippedKeys.size && d.pcbDrawing?.annotations && {pcbDrawing: projectAnnotations(d.pcbDrawing, flippedKeys)}),
       items: d.items.map(item => !flippedIds.has(item.id) ? item : {
@@ -217,8 +217,10 @@ globalThis.AtriumSourceCopy = (() => {
         ...(Array.isArray(item.boardLabels) && {boardLabels: mirrorTextRows(item.boardLabels)}),
         ...(Array.isArray(item.hiddenBoardLabels) && {hiddenBoardLabels: mirrorTextRows(item.hiddenBoardLabels)})
       })};
-    const doc = fromNative(mirLabels(withoutRepours(original,repoured)),mirLabels(withoutRepours(resolved(stored.documents[0],target),repoured)),
-      withoutRepours(target,repoured));
+    const cleanTarget = withoutRepours(target, repoured);
+    const [cleanOriginal, cleanStored] = alignSourcePours(mirLabels(withoutRepours(original, repoured)),
+      mirLabels(withoutRepours(resolved(stored.documents[0], target), repoured)), cleanTarget);
+    const doc = fromNative(cleanOriginal, cleanStored, cleanTarget);
     if (review) {
       delete doc.sourceSha256;
       for (const item of doc.items) { delete item.schSource; delete item.sourceRecord; }
@@ -443,6 +445,33 @@ globalThis.AtriumSourceCopy = (() => {
       return b && b.inputs===p.copperBasis.inputs && b.contours===p.copperBasis.contours;
     }).map(p=>p.id));
   }
+  const sourcePourKey = r => [r.polygon || "", r.layer || "", r.net || "", r.count || 0, r.data || ""].join("\u0000");
+  function alignSourcePours(originalDoc, storedDoc, targetDoc) {
+    const a = originalDoc.pcbDrawing?.pours, b = storedDoc.pcbDrawing?.pours, c = targetDoc.pcbDrawing?.pours;
+    if (!Array.isArray(a) || !Array.isArray(b) || !Array.isArray(c) || a.length !== b.length || b.length !== c.length)
+      return [originalDoc, storedDoc];
+    const buckets = new Map();
+    for (let i = 0; i < b.length; i++) {
+      if (b[i]?.source !== "altium") continue;
+      const k = sourcePourKey(b[i]);
+      if (!buckets.has(k)) buckets.set(k, []);
+      buckets.get(k).push(i);
+    }
+    const order = [], used = new Set();
+    for (let i = 0; i < c.length; i++) {
+      if (c[i]?.source !== "altium") return [originalDoc, storedDoc];
+      const q = buckets.get(sourcePourKey(c[i]));
+      if (!q?.length) return [originalDoc, storedDoc];
+      const idx = q.shift();
+      order.push(idx);
+      used.add(idx);
+    }
+    if (used.size !== b.length || order.every((idx, i) => idx === i)) return [originalDoc, storedDoc];
+    return [
+      {...originalDoc, pcbDrawing: {...originalDoc.pcbDrawing, pours: order.map(i => a[i])}},
+      {...storedDoc, pcbDrawing: {...storedDoc.pcbDrawing, pours: order.map(i => b[i])}},
+    ];
+  }
   function withoutRepours(doc,owners) {
     if (!owners.size || !doc.pcbDrawing?.pours) return doc;
     const pours=doc.pcbDrawing.pours.filter(r=>!owners.has(r.polygon) || Object.hasOwn(r,"source") && r.source!=="altium");
@@ -478,13 +507,18 @@ globalThis.AtriumSourceCopy = (() => {
     if(!a?.pours||!b?.pours)return equal(a,b);
     const {pours:left,...af}=a,{pours:right,...bf}=b;
     if(left.length!==right.length||!equal(af,bf))return false;
-    return left.every((r,n)=>{
-      const s=right[n];
+    const samePair=(r,s)=>{
       if(r.source!=="altium"||s.source!=="altium"||r.subPolygonIndex!==undefined&&s.subPolygonIndex!==undefined)return equal(r,s);
       // Earlier imports omitted the source index while keeping the contour and its owner.
       const {subPolygonIndex:ri,...leftRegion}=r,{subPolygonIndex:si,...rightRegion}=s;
       return equal(leftRegion,rightRegion);
-    });
+    };
+    if(left.every((r,n)=>samePair(r,right[n])))return true;
+    // Adopting rules can pour internal planes and reorder untouched Altium regions by polygon order.
+    if(!left.every(r=>r.source==="altium")||!right.every(r=>r.source==="altium"))return false;
+    const cmp=(x,y)=>{const kx=sourcePourKey(x),ky=sourcePourKey(y);return kx<ky?-1:kx>ky?1:0;};
+    const sa=[...left].sort(cmp),sb=[...right].sort(cmp);
+    return sa.every((r,n)=>samePair(r,sb[n]));
   }
   const mirrorTextRows = rows => rows.map(a => {
     const v = ((Math.round((-(a.angle || 0)) * 1e6) / 1e6) % 360 + 360) % 360;
@@ -500,7 +534,22 @@ globalThis.AtriumSourceCopy = (() => {
     }
     return {...drawing, annotations};
   }
-  function verifyDocument(before,after,storedRepours,flippedParts,renamed,removedParts) {
+  function equalComponentClasses(before,after,doc,project) {
+    if(!project||!globalThis.AtriumComponentClasses?.list)return equal(before,after);
+    const b=before||{},a=after||{};
+    for(const [name,members] of Object.entries(a))if(!Object.hasOwn(b,name)||!equal(b[name],members))return false;
+    const sheet=new Map();
+    for(const g of globalThis.AtriumComponentClasses.list(doc,project,{order:false}))if(g.source==="sheet")sheet.set(g.name,g.members);
+    for(const [name,members] of Object.entries(b)){
+      if(Object.hasOwn(a,name))continue;
+      const synth=sheet.get(name);
+      if(!Array.isArray(members)||!synth)return false;
+      const bs=new Set(members),ss=new Set(synth);
+      if(bs.size!==ss.size||members.length!==bs.size||[...bs].some(r=>!ss.has(r)))return false;
+    }
+    return true;
+  }
+  function verifyDocument(before,after,storedRepours,flippedParts,renamed,removedParts,project) {
     const hatch=before.pcbDrawing?.sourceHatchSignature!=null||after.pcbDrawing?.sourceHatchSignature!=null;
     const repoured=repouredOwners(before,after);
     for (const id of storedRepours || []) repoured.add(id);
@@ -517,6 +566,10 @@ globalThis.AtriumSourceCopy = (() => {
     }
     for(const field of new Set([...Object.keys(before),...Object.keys(after)])){
       if(editorFields.has(field))continue;
+      if(field==="componentClasses"){
+        if(!equalComponentClasses(before.componentClasses,after.componentClasses,after,project))throw Error("The "+field+" field changed. It cannot be written to this Altium source format yet.");
+        continue;
+      }
       // A user-supplied companion STEP is a separate project member. The binary
       // board records its id and filename; its bytes do not belong to the PCB.
       const value=(d,other,isBefore)=>field==="pcbDrawing"?sourceDrawing(isBefore?projectAnnotations(d[field],flippedParts,renamed,removedParts):projectAnnotations(d[field],null,null,removedParts),hatch,repoured):field==="bodyModels"?
@@ -546,7 +599,7 @@ globalThis.AtriumSourceCopy = (() => {
   }
   // appended: item id -> its new record (a schematic {record, role}, a board record key); renamed: a
   // board record key -> the key it has in the copy, after records before it were removed.
-  function verifyResult(doc,defs,reopened,appended,storedRepours,renamed,unions,flippedParts,removedParts,baseDoc) {
+  function verifyResult(doc,defs,reopened,appended,storedRepours,renamed,unions,flippedParts,removedParts,baseDoc,project) {
     let docForVerify = (renamed?.size || removedParts?.size) && doc.pcbDrawing?.annotations ?
       {...doc, pcbDrawing: projectAnnotations(doc.pcbDrawing, null, renamed, removedParts)} : doc;
     if (removedParts?.size && Array.isArray(doc.bodyModels)) {
@@ -583,7 +636,7 @@ globalThis.AtriumSourceCopy = (() => {
       docForVerify = {...docForVerify};
       if (kept.length) docForVerify.bodyModels = kept; else delete docForVerify.bodyModels;
     }
-    verifyDocument(reopened.doc, docForVerify, storedRepours);
+    verifyDocument(reopened.doc, docForVerify, storedRepours, null, null, null, project);
     const keyed=index(reopened.doc);
     if(keyed.size!==doc.items.length)throw Error("Reopening the copy changed the number of projected objects.");
     const baseUnions = new Set((baseDoc?.items || []).map(x => x.unionId).filter(Boolean));
@@ -642,6 +695,8 @@ globalThis.AtriumSourceCopy = (() => {
     for(const p of doc.items.filter(i=>i.kind==="polygon")){
       const a=(stored.get(p.id)||[]).map(key),b=(filled.get(p.id)||[]).map(key);
       if(a.length===b.length && a.every((k,i)=>k===b[i]))continue;
+      // Internal split planes have no stored Regions6 records in Altium and are maintained from plane outlines.
+      if(p.powerPlane && !a.length)continue;
       const m=/^polygons6\/data#(0|[1-9]\d*)$/.exec(p.sourceRecord||"");
       // A hatched pour is drawn with tracks the board adapter does not regenerate.
       if(!m || doc.items.some(i=>i.sourcePour===p.id)){result.stale.push(describe(p)+" is drawn with tracks");continue;}
@@ -776,7 +831,7 @@ globalThis.AtriumSourceCopy = (() => {
       if (provenance) ({doc:legacyDoc,library:legacyLib}=nativeSourceProjection(base,doc,normalizedLib,digest,provenance,storedRepours));
       const currentDefs=refs(legacyLib);
       const legacyBase = legacyDoc.kind==="pcb" ? alignMeanders(base.doc,legacyDoc) : base.doc;
-      verifyDocument(legacyBase,legacyDoc.sourceRules===undefined?{...legacyDoc,sourceRules:legacyBase.sourceRules}:legacyDoc);
+      verifyDocument(legacyBase,legacyDoc.sourceRules===undefined?{...legacyDoc,sourceRules:legacyBase.sourceRules}:legacyDoc,undefined,undefined,undefined,undefined,project);
       const binding = bindLegacy(legacyDoc,currentDefs,base,digest);
       binding.documentFingerprint = bindingFingerprint(doc);
       return {binding};
@@ -902,11 +957,11 @@ globalThis.AtriumSourceCopy = (() => {
       if (blockers.length) return {ok:false,blockers};
       // An authored polygon edit can invalidate its fill as well. Report the edit
       // that the source adapter cannot represent before its derived copper mismatch.
-      verifyDocument(beforeDoc,activeDoc,storedRepours,flippedParts,null,removedParts);
+      verifyDocument(beforeDoc,activeDoc,storedRepours,flippedParts,null,removedParts,project);
       const bytes=base.file.write(plan.replacements);
       if(written){
         const reopened=readSource(fileName,activeDoc,bytes,{renamed:plan.renamed});
-        verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,beforeDoc);
+        verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,beforeDoc,project);
         verifyFill(reopened,refill);
         if(activeDoc.kind==="pcb"){
           if(refill.owners.size)diagnostics.push("The edited board’s pour fill was written for "+refill.owners.size+" polygon"+(refill.owners.size===1?"":"s")+", as Waffle pours it.");

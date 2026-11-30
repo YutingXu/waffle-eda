@@ -43,8 +43,10 @@ globalThis.AtriumGerberViewer = (() => {
     return w.toFixed(2) + " × " + h.toFixed(2) + " mm";
   }
 
+  function layerBox(entry) { return entry?.bbox || entry?.contentBox || entry?.parsed?.contentBox || null; }
+
   function formatDetail(entry) {
-    const b = formatSizeMm(entry.bbox);
+    const b = formatSizeMm(layerBox(entry));
     if (entry.kind === "excellon") {
       const hits = entry.parsed?.hits?.length || 0;
       const slots = entry.parsed?.slots?.length || 0;
@@ -194,8 +196,8 @@ globalThis.AtriumGerberViewer = (() => {
     }
 
     function allBox() {
-      const visibleBoxes = state.layers.filter(l => l.visible && l.entry.bbox).map(l => l.entry.bbox);
-      const boxes = visibleBoxes.length ? visibleBoxes : state.layers.map(l => l.entry.bbox).filter(Boolean);
+      const visibleBoxes = state.layers.filter(l => l.visible).map(l => layerBox(l.entry)).filter(Boolean);
+      const boxes = visibleBoxes.length ? visibleBoxes : state.layers.map(l => layerBox(l.entry)).filter(Boolean);
       if (!boxes.length) return null;
       return [
         Math.min(...boxes.map(b => b[0])),

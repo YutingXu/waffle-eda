@@ -1405,6 +1405,7 @@ globalThis.AtriumFormat2Model = (() => {
     for (const member of result.files) {
       const header = member.file.header;
       if (header.kind === "library") native.library.push(library(member.file));
+      if (header.kind === "schematic") native.documents.push(document(member.file));
       if (header.kind === "pcb") files.set(header.id, member);
     }
     const nativeDefs = new Map(native.library.map(d => [d.id, d]));
