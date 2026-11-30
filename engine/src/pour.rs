@@ -305,7 +305,7 @@ impl CellPages {
         if cols.checked_mul(rows).is_none_or(|n| n > 64 << 20) { return Err(Error::Fallback); }
         let (w, h) = (cols.min(8).next_power_of_two(), rows.min(8).next_power_of_two());
         let wide = cols.div_ceil(w);
-        Ok(Self { parents: vec![0; wide * rows.div_ceil(h)], wide, xbits: w.ilog2(), ybits: h.ilog2(), len: 0 })
+        Ok(Self { parents: try_filled(wide * rows.div_ceil(h), 0)?, wide, xbits: w.ilog2(), ybits: h.ilog2(), len: 0 })
     }
     #[inline]
     fn address(&self, x: usize, y: usize) -> (usize, usize) {
@@ -399,9 +399,18 @@ fn visit_sub(x1: f64, y1: f64, x2: f64, y2: f64, g: &Sub, f: &mut impl FnMut(usi
 /// Most grid entries (cell visits, or padded items) one arrangement may hold: 1 GiB of u32.
 const GRID_ITEMS: usize = 256 << 20;
 
-/// `CAP` bounds the cell visits; the visit list grows only up to it (and only through a
-/// fallible reservation), so an oversized arrangement falls back before allocating past it.
-fn grid<const CAP: usize>(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
+/// `n` copies of `v`, or Fallback when the allocation fails (wasm32 aborts on an infallible one).
+fn try_filled<T: Clone>(n: usize, v: T) -> Result<Vec<T>, Error> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(n).map_err(|_| Error::Fallback)?;
+    out.resize(n, v);
+    Ok(out)
+}
+
+/// `cap` bounds the cell visits and padded items. Every table sized by them is allocated
+/// fallibly and the visit list grows only up to `cap`, so an oversized arrangement falls
+/// back instead of aborting the module.
+fn grid(e: &Edges, want_boxes: bool, cap: usize) -> Result<Grid, Error> {
     let (x1, y1, x2, y2) = (&e.x1, &e.y1, &e.x2, &e.y2);
     let n = x1.len();
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -419,8 +428,9 @@ fn grid<const CAP: usize>(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
     // sum of the cells' item counts squared.
     let limit = 48.0 * n as f64 + 1048576.0;
     let (mut cells, mut start, mut work);
-    let mut edge_start = vec![0usize; n + 1];
-    let mut edge_cells = Vec::with_capacity(n);
+    let mut edge_start = try_filled(n + 1, 0usize)?;
+    let mut edge_cells: Vec<u32> = Vec::new();
+    edge_cells.try_reserve_exact(n.min(cap)).map_err(|_| Error::Fallback)?;
     loop {
         let cols = (w / cs).floor() as usize + 1;
         let rows = (h / cs).floor() as usize + 1;
@@ -433,14 +443,17 @@ fn grid<const CAP: usize>(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
             supercover(x1[i] as f64, y1[i] as f64, x2[i] as f64, y2[i] as f64, grid, &mut |x, y| {
                 if over { return; }
                 let len = edge_cells.len();
-                // Grow by doubling, clamped to CAP, so capacity never exceeds CAP entries.
+                // Grow by doubling, clamped to cap, so capacity never exceeds cap entries.
                 if len == edge_cells.capacity()
-                    && (len >= CAP || edge_cells.try_reserve_exact(len.max(1024).min(CAP - len)).is_err()) {
+                    && (len >= cap || edge_cells.try_reserve_exact(len.max(1024).min(cap - len)).is_err()) {
                     over = true;
                     return;
                 }
                 let c = cells.insert(x, y);
-                if c >= start.len() { start.resize(cells.len, 0); }
+                if c >= start.len() {
+                    if start.try_reserve_exact(cells.len - start.len()).is_err() { over = true; return; }
+                    start.resize(cells.len, 0);
+                }
                 start[c] += 1;
                 edge_cells.push(c as u32);
             });
@@ -455,19 +468,20 @@ fn grid<const CAP: usize>(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
     let dense = work > limit;
     // Fill from the end so each cell stays in source order using its own
     // counter. SIMD cells leave their padding after the real entries.
-    let boxed = want_boxes && !dense && edge_cells.len() + 3 * cells.len <= CAP;
+    let boxed = want_boxes && !dense && edge_cells.len() + 3 * cells.len <= cap;
     let mut total = 0u32;
     for end in &mut start {
         let count = *end;
         *end = total + count;
         total += if boxed { count.next_multiple_of(4) } else { count };
     }
+    start.try_reserve_exact(1).map_err(|_| Error::Fallback)?;
     start.push(total);
     let total = total as usize;
-    let mut items = vec![0u32; total];
+    let mut items = try_filled(total, 0u32)?;
     let mut boxes: [Vec<i32>; 4] = Default::default();
     if boxed {
-        boxes = [vec![i32::MAX; total], vec![i32::MIN; total], vec![i32::MAX; total], vec![i32::MIN; total]];
+        boxes = [try_filled(total, i32::MAX)?, try_filled(total, i32::MIN)?, try_filled(total, i32::MAX)?, try_filled(total, i32::MIN)?];
     }
     for i in (0..n).rev() {
         for &cell in &edge_cells[edge_start[i]..edge_start[i + 1]] {
@@ -481,7 +495,7 @@ fn grid<const CAP: usize>(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
         }
     }
     // Each cell of m > 256 items gets ceil(sqrt(m/4)) (at most 256) sub-cells a side.
-    let mut sub_of = vec![-1i32; if dense { cells.len } else { 0 }];
+    let mut sub_of = try_filled(if dense { cells.len } else { 0 }, -1i32)?;
     let mut subs: Vec<Sub> = Vec::new();
     for (cell, col, row) in cells.allocated().take(sub_of.len()) {
         let (a, b) = (start[cell] as usize, start[cell + 1] as usize);
@@ -490,11 +504,11 @@ fn grid<const CAP: usize>(e: &Edges, want_boxes: bool) -> Result<Grid, Error> {
         let k = ((m as f64 / 4.0).sqrt().ceil() as i64).min(256);
         let kk = (k * k) as usize;
         let mut g = Sub { x0: min_x + col as f64 * cs, y0: min_y + row as f64 * cs, s: cs / k as f64, k, start: Vec::new(), items: Vec::new() };
-        let mut st = vec![0u32; kk + 1];
+        let mut st = try_filled(kk + 1, 0u32)?;
         for q in a..b { let j = items[q] as usize; visit_sub(x1[j] as f64, y1[j] as f64, x2[j] as f64, y2[j] as f64, &g, &mut |c| { st[c + 1] += 1; }); }
         for c in 0..kk { st[c + 1] += st[c]; }
         g.start = st;
-        let mut items_s = vec![0u32; g.start[kk] as usize];
+        let mut items_s = try_filled(g.start[kk] as usize, 0u32)?;
         let mut f: Vec<u32> = g.start[..kk].to_vec();
         for q in a..b { let j = items[q]; let ju = j as usize; visit_sub(x1[ju] as f64, y1[ju] as f64, x2[ju] as f64, y2[ju] as f64, &g, &mut |c| { items_s[f[c] as usize] = j; f[c] += 1; }); }
         g.items = items_s;
@@ -603,7 +617,7 @@ fn intersections(e: &Edges, blocked: bool, cuts: bool) -> Result<Found, Error> {
     let n = e.len();
     let mut found = Found::new(if cuts { n } else { 0 });
     if n < 2 { return Ok(found); }
-    let g = grid::<GRID_ITEMS>(e, blocked)?;
+    let g = grid(e, blocked, GRID_ITEMS)?;
     if g.boxes[0].is_empty() { candidates(e, &g, &mut found); } else { candidates_boxed(e, &g, &mut found); }
     Ok(found)
 }
@@ -1597,24 +1611,41 @@ mod tests {
 
     #[test]
     fn grid_falls_back_before_its_visit_list_passes_the_cap() {
-        // A long diagonal fan crosses many cells; the visit list must stop at CAP entries
-        // and report Fallback rather than grow (on wasm32 that growth aborted the module).
+        // Long diagonals cross many cells: the visits outnumber the edges several times over, so
+        // the visit list grows past its first reservation (n) through the clamped doubling.
         let mut fan = Edges::default();
         for i in 0..200 {
             fan.push(0, i * 7, 5000, 5000 - i * 11, 0, 1, -1);
         }
-        let full = grid::<GRID_ITEMS>(&fan, false).ok().expect("fits the real cap");
+        let full = grid(&fan, false, GRID_ITEMS).ok().expect("fits the real cap");
         let visits = full.edge_cells.len();
-        assert!(visits > 64, "{visits}");
+        assert!(visits > 200 + 1024, "{visits}");
         assert!(full.edge_cells.capacity() <= GRID_ITEMS);
+        // A cap of exactly the visits: the last reservation is clamped to it, and the grid is the same.
+        let exact = grid(&fan, false, visits).ok().expect("exactly at the cap");
+        assert_eq!(exact.edge_cells, full.edge_cells);
+        assert_eq!(exact.edge_cells.capacity(), visits, "the clamped reservation stops at the cap");
+        assert_eq!(exact.items, full.items);
+        // One under: Fallback, for the scalar and the boxed grid.
         for boxed in [false, true] {
-            assert!(matches!(grid::<64>(&fan, boxed), Err(Error::Fallback)));
+            assert!(matches!(grid(&fan, boxed, visits - 1), Err(Error::Fallback)));
         }
-        let mut pair = Edges::default();
-        pair.push(0, 0, 10, 10, 0, 1, -1);
-        pair.push(0, 10, 10, 0, 0, 1, -1);
-        let small = grid::<64>(&pair, false).ok().expect("under the cap");
-        assert!(small.edge_cells.len() <= 64 && small.edge_cells.capacity() <= 64);
+        // More edges than the cap: the first reservation is already the cap.
+        assert!(matches!(grid(&fan, false, 64), Err(Error::Fallback)));
+        // The boxed tables (items padded per cell, four box columns) stay within the cap.
+        let boxed = grid(&fan, true, GRID_ITEMS).ok().expect("boxed grid");
+        assert!(!boxed.boxes[0].is_empty() && boxed.items.len() <= GRID_ITEMS);
+        assert!(boxed.boxes.iter().all(|b| b.len() == boxed.items.len()));
+    }
+
+    #[test]
+    fn grid_tables_fall_back_when_they_cannot_be_allocated() {
+        // The items, boxes, cell and sub-grid tables share this allocation: a size no allocator
+        // can serve returns Fallback rather than aborting.
+        assert!(matches!(try_filled(usize::MAX / 2, 0u32), Err(Error::Fallback)));
+        assert!(matches!(try_filled(isize::MAX as usize / 4 + 1, i32::MAX), Err(Error::Fallback)));
+        assert_eq!(try_filled(3, -1i32).ok(), Some(vec![-1, -1, -1]));
+        assert!(matches!(CellPages::new(1 << 20, 1 << 20), Err(Error::Fallback)));
     }
 
     #[test]
