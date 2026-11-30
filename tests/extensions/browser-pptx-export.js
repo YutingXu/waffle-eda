@@ -43,6 +43,23 @@ function parseZip(bytes) {
   return out;
 }
 
+// Python's zipfile and XML parser, independent of the writer: the archive tests clean and every
+// .xml and .rels part parses.
+function pythonValidates(file) {
+  const {spawnSync} = require("node:child_process");
+  const script = [
+    "import sys, zipfile, xml.dom.minidom as m",
+    "z = zipfile.ZipFile(sys.argv[1])",
+    "assert z.testzip() is None, 'corrupt member'",
+    "parts = [n for n in z.namelist() if n.endswith(('.xml', '.rels'))]",
+    "for n in parts: m.parseString(z.read(n))",
+    "print(len(parts))"
+  ].join("\n");
+  const r = spawnSync("python3", ["-I", "-c", script, file], {encoding: "utf8"});
+  assert.equal(r.status, 0, "Python rejected " + file + ": " + r.stderr);
+  return Number(r.stdout.trim());
+}
+
 async function openEditor(browser, profileName, webkit = false) {
   const P = S.PROFILES[profileName];
   const context = await browser.newContext({
@@ -179,6 +196,7 @@ async function verifyProfile(browser, profileName) {
       const dlPath = await download.path();
       const bytes = new Uint8Array(fs.readFileSync(dlPath));
       const entries = parseZip(bytes);
+      assert.ok(pythonValidates(dlPath) >= 10, "every XML part parses");
 
       assert.ok(entries.has("[Content_Types].xml"));
       assert.ok(entries.has("ppt/presentation.xml"));
@@ -204,7 +222,8 @@ async function verifyProfile(browser, profileName) {
       assert.equal(seen.progressRow, true, "progress row appeared during export");
       assert.equal(seen.extStatus, true, "#ext-status appeared during export");
 
-      // 6. Error notice when a slide source is broken.
+      // 6. A slide whose source is broken leaves a gap, as in the PDF export: the deck is still
+      // exported, that slide says it could not be exported, and the panel reports the gap.
       await page.evaluate(async () => {
         const s0 = AtriumNavHost.project().slides[0];
         await AtriumButterEditor.apply("butter.slides.update", {
@@ -220,8 +239,19 @@ async function verifyProfile(browser, profileName) {
       });
       await press(exportBtn);
       await menu.waitFor();
-      await menu.getByRole("menuitem", {name: "Export PowerPoint (.pptx)…", exact: true}).click();
-      await pane.locator('.ui-notice[data-tone="danger"]').waitFor();
+      const [gapDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        menu.getByRole("menuitem", {name: "Export PowerPoint (.pptx)…", exact: true}).click()
+      ]);
+      const gapPath = await gapDownload.path();
+      const gapEntries = parseZip(new Uint8Array(fs.readFileSync(gapPath)));
+      assert.ok(pythonValidates(gapPath) >= 10);
+      const gapSlides = [...gapEntries.keys()].filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n));
+      assert.equal(gapSlides.length, 3, "the broken slide keeps its place");
+      assert.ok(gapSlides.some(n => /could not be exported/.test(Buffer.from(gapEntries.get(n)).toString("utf8"))));
+      const gapNotice = pane.locator('.ui-notice[data-tone="warning"]', {hasText: "Exported with gaps."});
+      await gapNotice.waitFor();
+      assert.match(await gapNotice.textContent(), /not exported/);
       await page.evaluate(() => AtriumNavHost.act("undo"));
 
       // 7. Empty deck behavior.
