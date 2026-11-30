@@ -18,9 +18,11 @@ globalThis.AtriumQueryService = (() => {
     const status = ["disabled","denied","cancelled","stale","missing","budget"].includes(code) ? code : "error";
     return {status,complete:false,diagnostic:{code,message,span}};
   }
-  function diagnosed(diagnostic) {
+  function diagnosed(diagnostic, hints) {
     if (diagnostic.code === "denied") return denial();
-    return failure(diagnostic.code || "query",diagnostic.message,diagnostic.span);
+    const out = failure(diagnostic.code || "query",diagnostic.message,diagnostic.span);
+    if (hints?.length) out.hints = copy(hints);
+    return out;
   }
   function request(options, write = false) {
     const {project,authority,signal} = options;
@@ -29,7 +31,7 @@ globalThis.AtriumQueryService = (() => {
     let defs;
     function check() {
       if (!(typeof options.enabled === "function" ? options.enabled() : options.enabled === true))
-        return failure("disabled","Enable butter.query to use this query service.");
+        return failure("disabled","Design queries are turned off in this profile's settings.");
       if (!project || authority?.revoked || authority?.readProject === false ||
           authority?.projectId && authority.projectId !== project.id || stamp(authority) !== version ||
           write && (authority?.writeProject === false || project.atriumCompat?.readOnly)) return denial();
@@ -123,7 +125,7 @@ globalThis.AtriumQueryService = (() => {
     const ready = await Q.prepare(query,context);
     const bad = options.check();
     if (bad) return bad;
-    if (!ready.ok) return diagnosed(ready.diagnostics[0]);
+    if (!ready.ok) return diagnosed(ready.diagnostics[0], ready.hints);
     if (privateDependency(ready.plan,options,selected.fields,doc) || !ready.plan.authorized()) return denial();
     return {context,compiled:ready.plan,hints:ready.hints};
   }
@@ -178,7 +180,10 @@ globalThis.AtriumQueryService = (() => {
     let prepared;
     if (opts.onPrepared) {
       const ready = await prepareDocuments(selected,options,work);
-      if (!ready.prepared) return ready;
+      if (!ready.prepared) {
+        if (ready.hints?.length) opts.onPrepared(copyPacket(ready.hints));
+        return ready;
+      }
       prepared = ready.prepared;
       const bad = options.check();
       if (bad) return bad;

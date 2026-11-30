@@ -16,7 +16,7 @@ globalThis.AtriumTableQuery = (() => {
   async function queryService(options) {
     const enabled = options.queryEnabled ?? (() => G.AtriumPrefs?.get("butter.query") === true);
     if (!(typeof enabled === "function" ? enabled() : enabled === true))
-      return failure("disabled","Enable Butter design queries to use a saved query.");
+      return failure("disabled","Design queries are turned off in this profile's settings.");
     const service = G.AtriumQueryService ?? (G.AtriumLazy?.modules().includes("AtriumQueryService") ?
       await G.AtriumLazy.need("AtriumQueryService") : null);
     return service ? {service,enabled} : failure("missing-queries","The saved query service is unavailable.");
