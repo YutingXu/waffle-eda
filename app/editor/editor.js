@@ -1230,20 +1230,27 @@
     layer=next;navEmit("layer",layer);
     return true;
   }
+  // Copper-only tools can't stay armed on a non-signal layer: Route becomes Place Line there (Multi has
+  // nothing to draw on, so Select), and diff pairs and vias go back to Select. Returns the action to run
+  // once the layer change has been drawn.
+  function leaveCopperTool(v){
+    if(isCopperLayer(v)||!["route","route-diffpair","via"].includes(tool))return "";
+    const line=tool==="route"&&v&&v!=="Multi";
+    setTool("select");
+    return line?"pcb-line":"";
+  }
   function setActiveLayer(v){
     if(routeSession){
+      if(v===layer)return;
       if(!isCopperLayer(v)){info("Routing stays on copper layers.");return;}
       routerLayer(v);return;
     }
     if(v===layer&&!hidden.has(v))return;
     if(chain.length){chain=[];routeStops=[];routeNet="";info("Layer changed. Click to start a new route.");}
     layer=v;navEmit("layer",layer);
-    if(!isCopperLayer(v)&&tool==="route"){
-      if(v&&v!=="Multi"){setTool("select");dispatchAction("pcb-line");return;}
-      setTool("select");
-    }
-    if(!isCopperLayer(v)&&(tool==="route-diffpair"||tool==="via"))setTool("select");
+    const then=leaveCopperTool(v);
     pruneSelection();inspect();syncTools();draw();
+    if(then)dispatchAction(then);
   }
   let loadingLayerBar=false;
   function syncLayerControl(){
@@ -1256,14 +1263,11 @@
     }
     if(layer!==prev){
       navEmit("layer",layer);
-      if(routeSession){
-        if(isCopperLayer(layer)){const r=routeSession.switchLayer(layer);if(!r?.ok){routeSession.cancel();routeSession=null;routePreview=null;}}
-        else{routeSession.cancel();routeSession=null;routePreview=null;}
-      }
-      if(!isCopperLayer(layer)){
-        if(tool==="route"){if(layer&&layer!=="Multi"){setTool("select");dispatchAction("pcb-line");}else setTool("select");}
-        else if(tool==="route-diffpair"||tool==="via")setTool("select");
-      }
+      // The layer being routed was hidden. Switching the router would drop a via into the route the
+      // user never asked for, so stop the route instead and say why.
+      if(routeSession){routeSession.cancel();routeSession=null;routePreview=null;routePointer=null;info("Route cancelled because its layer was hidden.");}
+      const then=leaveCopperTool(layer);
+      if(then)dispatchAction(then);
     }
     if(ui&&viewportVisible)return;
     if(viewportVisible&&!loadingLayerBar&&globalThis.AtriumLazy){
@@ -1360,7 +1364,8 @@
       const prompt=()=>{
         if(project!==owner||doc()!==target||tool!=="label")return;
         promptValue(board?"Board text":"Net name",board?"Text":"SIGNAL",text=>{
-          const textLayer=board?(layer&&layer!=="Multi"&&!isCopperLayer(layer)?layer:"Silk"):undefined;
+          // Text follows the current non-signal layer, except keep-out layers: an item there is a keep-out.
+          const textLayer=board?(layer&&layer!=="Multi"&&!isCopperLayer(layer)&&!/^keep-?out/i.test(layer)?layer:"Silk"):undefined;
           if(project===owner&&doc()===target)edit(()=>target.items.push({id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:textLayer,size:1}:{})}));
         });
       };

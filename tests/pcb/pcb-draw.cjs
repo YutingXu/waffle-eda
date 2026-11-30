@@ -449,6 +449,10 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     fillInfo.layerSelect.value = "Top";
     fillInfo.layerSelect.onchange();
     assert.ok(inspected > 0 && inspectLabels("pcb-fill").labels.includes("Net"), "switching pcb-fill to Top shows Net");
+    // A Layer preference left over from another board (here a 2-layer board has no Inner 2) is ignored.
+    D.prefs.copper.layer = "Inner 2"; D.prefs.line.layer = "Inner 2";
+    assert.equal(inspectLabels("pcb-fill").layerSelect.value, "Keepout", "fill ignores a layer this board lacks");
+    assert.equal(inspectLabels("pcb-line").layerSelect.value, "Keepout", "line ignores a layer this board lacks");
     emit("layer");
   } finally {
     globalThis.AtriumNavCommon = savedNav;

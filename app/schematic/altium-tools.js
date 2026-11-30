@@ -306,8 +306,10 @@ globalThis.AtriumAltiumTools = (() => {
     const next = layerCycle(copper, others, cur, action === "layer-prev" ? -1 : 1);
     if (!next) {info("Show a layer first."); return;}
     if (next === cur) {info("Only one layer is shown: " + name(next)); return;}
+    const tool = host.tool?.();
     host.setLayer(next);
-    if (!host.liveRoute()) info("Current layer: " + name(next));
+    // A tool change (Route becomes Place Line on a non-signal layer) has its own prompt: keep it.
+    if (!host.liveRoute() && host.tool?.() === tool) info("Current layer: " + name(next));
   }
 
   // Shift+Space and Tab while moving (M S, M D or a held drag).

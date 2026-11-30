@@ -811,8 +811,11 @@ globalThis.AtriumPCBDraw = (() => {
   const allDrawLayers = () => [...copperLayers(), ...otherLayers()];
   const dimLayers = extra => [...new Set([...(extra ? [extra] : []), "Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", ...otherLayers().filter(l => /^Mechanical/.test(l)), "Silk", "Bottom silk", "Drill drawing"])];
   const activeDrawLayer = () => { const l = H?.activeLayer?.(); return l && l !== "Multi" ? l : activeCopper(); };
-  const lineLayer = () => prefs.line.layer || activeDrawLayer();
-  const regionLayer = () => prefs.copper.layer || activeDrawLayer();
+  // A Layer preference outlives the board it was chosen on (switching boards keeps it when the current layer
+  // is unchanged), so it counts only while this board has that layer.
+  const onBoard = l => l && allDrawLayers().includes(l) ? l : null;
+  const lineLayer = () => onBoard(prefs.line.layer) || activeDrawLayer();
+  const regionLayer = () => onBoard(prefs.copper.layer) || activeDrawLayer();
   const isPcb = () => H?.doc?.()?.kind === "pcb";
 
   function ensureBoard() {
