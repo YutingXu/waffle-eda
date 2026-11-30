@@ -20,7 +20,8 @@ globalThis.AtriumKiCadSchematic = (() => {
   const electrical = ["input", "bidirectional", "output", "open_collector", "passive", "tri_state", "open_emitter", "power_in"];
   const same = (a,b) => point(a) === point(b);
 
-  function makeLibrary(def, entry, local, pinPoints, report) {
+  // passive: indices of hidden power pins written as passive (see the part export below).
+  function makeLibrary(def, entry, local, pinPoints, report, passive) {
     const lines = [], symbol = def.symbol, pinLines = [];
     // Multi-gate symbols become KiCad units (unit 0 holds pins shared by every gate) and De Morgan
     // art becomes body style 2 (style 0 = both). Sections are "<unit>_<style>".
@@ -54,7 +55,7 @@ globalThis.AtriumKiCadSchematic = (() => {
       }
       if (seenNumbers.has(pin.number) && !gated) report("Repeated pin numbers in a symbol require review of stacked pins or multiple units.");
       seenNumbers.add(pin.number);
-      const type = electrical[pin.electrical] || "unspecified";
+      const type = passive?.has(index) ? "passive" : electrical[pin.electrical] || "unspecified";
       if (type === "unspecified") report("Pins without an unambiguous electrical type use KiCad unspecified. Review their ERC types.");
       put(sec(pin), "(pin " + type + " line " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
         ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects() + ") (number " + q(pin.number) + " " + effects() + "))");
@@ -122,7 +123,9 @@ globalThis.AtriumKiCadSchematic = (() => {
       report(hierarchical?"Only the selected sheet is exported. Export each child sheet too; sheet symbols name them as <sheet>.kicad_sch.":
         "Only the selected sheet is exported. Sheet hierarchy and cross-sheet connections require reconstruction.");
     const isChild = !!project.documents.some(d=>d.kind==="schematic"&&d.items.some(i=>i.kind==="sheetsymbol"&&i.sheet===doc.id));
-    let powerCount = 0;
+    let powerCount = 0, nets;
+    const pinNet = (part,pin) => (nets ??= A.connectivity(doc,defs)).byPin.get(part.id+"/"+pin.number);
+    const inView = (def,part,unit,pin) => !(def.symbol.parts>1&&pin.part>0&&pin.part!==unit)&&!(def.symbol.alternate&&pin.alt!=null&&!!pin.alt!==!!part.alt);
     const extents = A.docBounds(doc,defs), positions = [extents.slice(0,2),extents.slice(2)];
     for (const part of doc.items.filter(i=>i.kind==="part")) {
       positions.push([part.x,part.y]);
@@ -218,11 +221,16 @@ globalThis.AtriumKiCadSchematic = (() => {
           const r=A.rotate([p[0]-origin[0],p[1]-origin[1]],-cardinal);
           return [rounded(r[0]),rounded(-r[1])];
         });
-        const key=JSON.stringify([def.id,bake,pinPoints,!!i.mirror]);
+        // KiCad joins a hidden power_in pin to the global net named after the pin. Waffle does not:
+        // a hidden pin keeps the net it is wired to. Such a pin stays power_in only where the two agree.
+        const passive=new Set();
+        for(const [j,p] of def.symbol.pins.entries())if(p.hidden&&p.electrical===7&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
+        if(passive.size)report("Hidden power pins not on the net named after the pin were written as KiCad passive pins, so KiCad does not join them to that global net.");
+        const key=JSON.stringify([def.id,bake,pinPoints,!!i.mirror,...(passive.size?[[...passive]]:[])]);
         let entry=entries.get(key);
         if(!entry){
           entry=String(def.name||"Symbol").replace(/[\x00-\x20:\/\\"]/g,"_")+"_"+K.uid(key).slice(0,8);
-          entries.set(key,entry);lib.set(entry,makeLibrary(def,entry,local,pinPoints,report));
+          entries.set(key,entry);lib.set(entry,makeLibrary(def,entry,local,pinPoints,report,passive));
         }
         const bounds=A.bounds(A.itemPoints(i,def,"schematic"))||[i.x,i.y,i.x,i.y],vertical=angle%180===90;
         const fallback=(j)=>vertical?[bounds[2]+.9,i.y+(j?1.65:-.4)]:[(bounds[0]+bounds[2])/2,bounds[1]-2.75+(j?1.85:0)];
@@ -234,7 +242,7 @@ globalThis.AtriumKiCadSchematic = (() => {
           property("Value",i.value,textAt(i.valueAt,1),propAngle,1.45,i.showValue===false,i.valueAt||vertical?"left":""),
           property("Footprint",footprint?K.footprintId(footprint):"",origin,0,1.27,true),property("Datasheet",datasheet(def),origin,0,1.27,true)];
         const uuid=K.symbolUuid(doc,i);
-        const pinIds=def.symbol.pins.flatMap((p,j)=>p.number&&!(def.symbol.parts>1&&p.part>0&&p.part!==unit)&&!(def.symbol.alternate&&p.alt!=null&&!!p.alt!==!!i.alt)?["(pin "+q(p.number)+" "+stamp(i.id+"/pin/"+p.number+"/"+j)+")"]:[]);
+        const pinIds=def.symbol.pins.flatMap((p,j)=>p.number&&inView(def,i,unit,p)?["(pin "+q(p.number)+" "+stamp(i.id+"/pin/"+p.number+"/"+j)+")"]:[]);
         objects.push(["(symbol (lib_id "+q("Waffle:"+entry)+") "+pos(origin,positiveAngle(-cardinal))+" (unit "+unit+")"+(def.symbol.alternate&&i.alt?" (convert 2)":"")+" (in_bom yes) (on_board yes) (uuid "+uuid+")",
           ...fields,...pinIds,instances(i.ref,unit)+")"].join("\n    "));
         counts.symbols++;counts.pins+=pinIds.length;
@@ -325,7 +333,7 @@ globalThis.AtriumKiCadSchematic = (() => {
       if(item)observer?.observed(doc,item,"junction","kept");
       objects.push("(junction (at "+point(p)+") (diameter 0) (color 0 0 0 0) "+stamp(id)+")");counts.junctions++;
     }
-    if(A.connectivity(doc,defs).nets.some(n=>n.conflict))report("A connected net has conflicting source labels. Resolve its name in KiCad.");
+    if((nets ??= A.connectivity(doc,defs)).nets.some(n=>n.conflict))report("A connected net has conflicting source labels. Resolve its name in KiCad.");
     counts.librarySymbols=lib.size;
     const content=["(kicad_sch (version 20230121) (generator waffle)","  (uuid "+root+")","  (paper "+paper+")","  (title_block (title "+q(doc.name)+"))",
       "  (lib_symbols",...[...lib.values()].map(s=>"    "+s),"  )",...objects.map(s=>"  "+s),'  (sheet_instances (path "/" (page "1")))',")",""].join("\n");
