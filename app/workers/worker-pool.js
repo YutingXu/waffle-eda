@@ -10,7 +10,8 @@
 //   pool.run(task, transfer?, progress?) -> Promise<result>  (a free worker, else queued; progress(p) for
 //                               {id, progress} messages the worker posts before its result)
 //   pool.run(task, transfer, progress, original)  original: what local() runs if the job falls back to
-//                               this thread after `transfer` may have detached task's buffers
+//                               this thread after `transfer` may have detached task's buffers (and what
+//                               a crash retry sends); a function is called for it only when needed
 //   promise.cancel()           cancels only that queued or in-flight job
 //   pool.map(tasks)             -> Promise<results[]> in the order of tasks
 //   pool.cancel()               stops the workers of jobs in flight; their promises reject "cancelled"
@@ -117,6 +118,7 @@ globalThis.AtriumWorkerPool = (() => {
     const localJobs = new Set();
     let broken = !canStart(), seq = 0, closed = false;
     const local = options.local || null;
+    const originalOf = job => typeof job.original === "function" ? job.original() : job.original;
     // The attempt measures dispatch to reply across the worker boundary. It includes
     // message transport and worker wait; only the worker itself could report CPU time.
     function startRequest(job) {
@@ -175,7 +177,7 @@ globalThis.AtriumWorkerPool = (() => {
         if (job.cancelled) return;
         startRequest(job);
         job.attempt?.start();
-        try { const p = local(job.original ?? job.task); job.stopLocal = p?.cancel; Promise.resolve(p).then(value => finish(true, value), e => finish(false, e)); }
+        try { const p = local(originalOf(job) ?? job.task); job.stopLocal = p?.cancel; Promise.resolve(p).then(value => finish(true, value), e => finish(false, e)); }
         catch (e) { finish(false, e); }
       });
     }
@@ -211,7 +213,7 @@ globalThis.AtriumWorkerPool = (() => {
           // transferred its buffers); a second crash rejects it (error.crashed). Never on this thread.
           if (options.crash === "fail") {
             if (job && !job.cancelled) {
-              if (!job.retried) { job.retried = true; if (job.original) { job.task = job.original; job.transfer = []; } queue.unshift(job); }
+              if (!job.retried) { job.retried = true; if (job.original) { job.task = originalOf(job); job.transfer = []; } queue.unshift(job); }
               else {
                 job.cancelled = true; finishRequest(job, "failed"); job.reject(new Crashed(name));
                 // Two crashes before any job ever finished: workers do not run here (later jobs go to local).
@@ -292,7 +294,7 @@ globalThis.AtriumWorkerPool = (() => {
       abandon(job);
       pump();
     }
-    /** @param {any} task @param {Transferable[]} [transfer] @param {(p: any) => void} [progress] messages the worker posts before its result @param {any} [original] task used in the local fallback @returns {Promise<any> & {cancel?: () => void}} */
+    /** @param {any} task @param {Transferable[]} [transfer] @param {(p: any) => void} [progress] messages the worker posts before its result @param {any} [original] task used in the local fallback and a crash retry (or a function that makes it) @returns {Promise<any> & {cancel?: () => void}} */
     function run(task, transfer, progress, original) {
       if (closed) return Promise.reject(new Cancelled());
       let job;

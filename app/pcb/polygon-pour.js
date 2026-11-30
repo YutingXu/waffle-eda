@@ -1004,9 +1004,15 @@ globalThis.AtriumPolygonPour=(()=>{
         for(let k=1;k<5;k++)metrics[k]+=m[k];
       }
       for(let i=0;i<counts.length;i++){const n=counts[i];counts[i]=total;total+=n;}
-      const all=new Int32Array(total);
-      for(const {edges} of results)for(let i=0;i<edges.length;i+=6){let at=counts[edges[i]];for(let k=0;k<6;k++)all[at+k]=edges[i+k];counts[edges[i]]+=6;}
-      const assembled=yield [{...task,shapes:[],componentMode:3,componentData:all,previewOpts:undefined}],solved=assembled[0];
+      const scatter=()=>{
+        const all=new Int32Array(total),at=counts.slice();
+        for(const {edges} of results)for(let i=0;i<edges.length;i+=6){const s=edges[i];for(let k=0;k<6;k++)all[at[s]+k]=edges[i+k];at[s]+=6;}
+        return all;
+      };
+      // rebuild (not enumerable, so never posted): the same records again for a crash retry,
+      // so a dispatcher may transfer componentData's buffer to the worker.
+      const assemble=Object.defineProperty({...task,shapes:[],componentMode:3,componentData:scatter(),previewOpts:undefined},"rebuild",{value:scatter});
+      const assembled=yield [assemble],solved=assembled[0];
       if(!solved)return null;
       const st=solved.stats;st.passes=passes;st.edges=metrics[1];st.merged=metrics[2];
       if(st.merged){st.faces=metrics[3];st.rays=metrics[4];}
@@ -1237,16 +1243,18 @@ globalThis.AtriumPolygonPour=(()=>{
     // A task for postMessage: its shapes and anchors packed into two Int32Arrays whose buffers are
     // transferred, so posting a large pour costs a copy, not a structured clone of thousands of
     // small arrays; unpack() gives readonly views into the transferred data. head: per shape cls, sign,
-    // ring length, tags length (-1: none); per anchor its length. The other fields are copied.
-    function pack(task){
+    // ring length, tags length (-1: none); per anchor its length. The other fields are copied, except
+    // that moveData also transfers an Int32Array componentData that owns its whole buffer.
+    function pack(task,moveData=false){
       const sh=task.shapes,an=task.anchors||[],arcs=!task.previewOnly;let n=0;
       for(const s of sh)n+=s.ring.length+(arcs&&s.tags?s.tags.length:0);
       for(const r of an)n+=r.length;
       const head=new Int32Array(4*sh.length+an.length),data=new Int32Array(n);let o=0,h=0;
       for(const s of sh){head[h++]=s.cls;head[h++]=s.sign;head[h++]=s.ring.length;head[h++]=arcs&&s.tags?s.tags.length:-1;data.set(s.ring,o);o+=s.ring.length;if(arcs&&s.tags){data.set(s.tags,o);o+=s.tags.length;}}
       for(const r of an){head[h++]=r.length;data.set(r,o);o+=r.length;}
-      const {shapes,anchors,...rest}=task;
-      return {task:{...rest,packed:1,nShapes:sh.length,nAnchors:an.length,head,data},transfer:[head.buffer,data.buffer]};
+      const {shapes,anchors,...rest}=task,transfer=[head.buffer,data.buffer],cd=task.componentData;
+      if(moveData&&cd instanceof Int32Array&&cd.byteOffset===0&&cd.byteLength===cd.buffer.byteLength)transfer.push(cd.buffer);
+      return {task:{...rest,packed:1,nShapes:sh.length,nAnchors:an.length,head,data},transfer};
     }
     function unpack(p){
       const {packed,nShapes,nAnchors,head,data,...rest}=p,shapes=new Array(nShapes),anchors=new Array(nAnchors);let o=0,h=0;
@@ -4862,10 +4870,14 @@ globalThis.AtriumPolygonPour=(()=>{
     const statsOf=new Array(n),gens=new Array(n),send=new Array(n),state=new Uint8Array(n),failed=[],blocked=[];// 0 runnable, 1 solving, 2 waiting, 3 done
     const budget=options.budgetMs??POUR_BUDGET_MS;
     // To a worker, tasks go packed (CORE.pack: two transferred buffers instead of a structured clone).
+    // The reassembled component records are transferred too; a crash retry rebuilds them (rebuild).
     const run=(task,progress)=>{
       // Without a pool: on this thread, in idle time, within the budget (mainSolve).
       if(!pool)return mainSolve(task,{budgetMs:budget>0?budget:Infinity});
-      const post=(t,progress)=>{const pk=CORE.pack(t);return pool.run(pk.task,pk.transfer,progress,t);};
+      const post=(t,progress)=>{
+        const move=typeof t.rebuild==="function",pk=CORE.pack(t,move);
+        return pool.run(pk.task,pk.transfer,progress,move?()=>({...t,componentData:t.rebuild()}):t);
+      };
       const workers=Math.min(pool.size,options.concurrency??Infinity,options.limit?.()??Infinity);
       if(!pool.available||pool.busy||workers<2)return post(task,progress);
       const plan=CORE.partitionSteps(task,workers);
