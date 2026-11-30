@@ -11,13 +11,30 @@ module.exports = async function savedViewsUI(browser) {
     assert.deepEqual(await S.commands(page, "butter.savedViews."), [], "flag off registers nothing");
     assert.ok(!page.scripts.some(n => ["views-panel.js", "docs-family.js"].includes(n)), "flag off loads no family UI");
     await S.enable(page, ["savedViews"]);
+    assert.equal(await page.evaluate(() => AtriumPrefs.get("butter.slides")), true, "Slides is on by default");
     const ids = await S.commands(page, "butter.savedViews.");
     assert.ok(ids.includes("butter.savedViews.panel") && ids.includes("butter.savedViews.capture-current"));
     assert.ok(!page.scripts.includes("views-panel.js"), "the panel loads only when opened");
 
+    // The default pair, Saved views and Slides: one Views panel with a tab for each.
     await S.run(page, "butter.savedViews.panel");
     const panel = page.locator(".panel-views"), pane = panel.locator("[data-pane=views]");
     await pane.locator(".ui-row").first().waitFor();
+    assert.equal(await panel.locator("#views-heading").textContent(), "Views");
+    assert.equal(await panel.locator(".ui-tabs").isHidden(), false, "two features, a tab strip");
+    assert.equal(await panel.getByRole("tab", {name:"Saved views"}).getAttribute("aria-selected"), "true");
+    await panel.getByRole("tab", {name:"Slides"}).click();
+    const slidesPane = panel.locator("[data-pane=slides]");
+    await slidesPane.locator(".ui-empty", {hasText:"No slides"}).waitFor();
+    assert.match(await slidesPane.locator(".ui-empty").textContent(), /saved view/, "with Saved views on, a slide can show a saved view");
+    await slidesPane.getByRole("button", {name:"Add saved view…", exact:true}).waitFor();
+    await panel.getByRole("tab", {name:"Saved views"}).click();
+    await pane.locator(".ui-row").first().waitFor();
+
+    // Turning Slides off leaves one feature: the panel stays, without a tab strip.
+    await page.evaluate(() => AtriumPrefs.set("butter.slides", false));
+    await panel.locator(".ui-tabs").waitFor({state:"hidden"});
+    assert.equal(await panel.locator("#views-heading").textContent(), "Views");
     assert.equal(await panel.locator(".ui-tabs").isHidden(), true, "one feature, no tab strip");
     assert.deepEqual(await pane.locator(".ui-row .ui-row-title").allTextContents(), ["Copper probe", "Schematic signal"]);
     assert.match(await pane.locator(".ui-status-line").textContent(), /2 views/);

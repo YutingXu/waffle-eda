@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const {createHash} = require("node:crypto");
 const {pathToFileURL} = require("node:url");
+const {appFile} = require("../support/app-source-paths.cjs");
 const serveApp = require("../support/browser-app-server.cjs");
 const fixture = path.join(__dirname,"../fixtures/butter-acceptance/slides");
 const names = ["Slide study.waffle","Top.wsch","Sensor.wsch"];
@@ -12,7 +13,7 @@ async function test(browser) {
   const page = await browser.newPage({viewport:{width:1360,height:960},reducedMotion:"reduce"}), errors = [];
   page.on("pageerror",error => errors.push(error.message));
   try {
-    await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
+    await page.goto(pathToFileURL(appFile("index.html")).href);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
     await page.waitForFunction(() => globalThis.AtriumNavHost?.captureViewState?.());
     const outcome = await page.evaluate(async fixture => {
@@ -24,7 +25,10 @@ async function test(browser) {
       await host.replaceProject(project,{force:true,dirty:false});
       const [top,sensor] = host.project().documents, [first,second] = host.project().slides;
       const toggle = value => G.AtriumPrefs.set("butter.slides",value);
-      const off = !G.AtriumKeymap.commands().some(command => command.id.startsWith("butter.slides."));
+      const defaultOn = G.AtriumPrefs.get("butter.slides") === true && G.AtriumKeymap.commands().some(command => command.id.startsWith("butter.slides."));
+      toggle(false);
+      const off = !G.AtriumKeymap.commands().some(command => command.id.startsWith("butter.slides.")) &&
+        (await G.AtriumButter.run("butter.slides.list").catch(error => error.code)) === "butter_disabled";
       toggle(true);
       G.AtriumPrefs.set("butter.query",true);
       await G.AtriumLazy.need("AtriumButterEditor");
@@ -66,12 +70,12 @@ async function test(browser) {
       const navigatorMask = G.AtriumQuery.applied();
       toggle(false);
       const hidden = (await read("list").catch(error => error.code)) === "butter_disabled";
-      return {off,hidden,plan,plannedWithoutNavigation,firstSlide,secondSlide,resumed,presenter,stop,
+      return {defaultOn,off,hidden,plan,plannedWithoutNavigation,firstSlide,secondSlide,resumed,presenter,stop,
         liveFirst,liveSecond,resumedView,snapshot,restored,restoredFilter:filter?.text,retainedEdit,
         changed,restoredNote,journal,history,changes:update.changes,top:top.id,sensor:sensor.id,first:first.id,second:second.id,
         navigatorMask,maskedId};
     },files);
-    assert.ok(outcome.off && outcome.hidden && outcome.plannedWithoutNavigation);
+    assert.ok(outcome.defaultOn && outcome.off && outcome.hidden && outcome.plannedWithoutNavigation);
     assert.equal(outcome.plan.current.id,outcome.first);
     assert.equal(outcome.plan.presenterWindow.status,"planned");
     assert.equal(outcome.firstSlide.presenterWindow.status,"unavailable");

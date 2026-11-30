@@ -381,7 +381,11 @@ globalThis.AtriumDock = (() => {
       if (t.textContent !== title(p)) t.textContent = title(p);
       t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; w.classList.toggle("is-active", on);
       const close = w.querySelector(".dock-tab-close");
-      if (close) close.tabIndex = on ? 0 : -1;
+      if (close) {
+        close.tabIndex = on ? 0 : -1;
+        const label = "Close " + title(p);
+        if (close.title !== label) { close.title = label; close.setAttribute("aria-label", label); }
+      }
     });
   }
   function indicatorRect(strip) {

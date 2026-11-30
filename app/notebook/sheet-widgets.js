@@ -13,7 +13,15 @@ globalThis.AtriumSheetWidgets = (() => {
     return [w,h].map((n,i)=>Math.max(range?.min[i] || 4,Math.min(range?.max[i] || limits.size,n)));}
   function copyFallback(f) {return {...f,...(f.assetRef?{assetRef:{...f.assetRef}}:{})};}
   function storedFallback(item) {
-    const f=item.widget?.fallback || {type:"text",text:item.text || ""};
+    const f=item.widget?.fallback || {type:"text",text:item.text || ""}, s=item.widget?.state;
+    // With Tables turned off, a full table shows its authored cells read-only instead of its stored note.
+    const cells=item.widget?.type==="table" && s?.tableVersion===1 ? G.AtriumTableData?.preview?.(s) : null;
+    if (cells) {
+      const width=Math.max(0,...cells.map(r=>r.length));
+      return frozen({title:item.text || types.table,width:item.w,height:item.h,
+        rows:cells.map((r,i)=>({...row(...r,...Array(width-r.length).fill("")),...(i<s.headerRows?{header:true}:{})})),
+        useFallback:true,fallback:{type:"text",text:cells.map(r=>r.join("\t")).join("\n").slice(0,limits.chars)}});
+    }
     return frozen({title:types[item.widget?.type] || "Widget",width:item.w,height:item.h,rows:[row(f.type==="image"?f.alt:f.text || "")],
       useFallback:true,fallback:copyFallback(f)});
   }

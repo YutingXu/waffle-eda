@@ -1614,20 +1614,36 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(preview["inputSchema"]["properties"]["mode"]["enum"], ["preview"])
         with self.assertRaisesRegex(ValueError, "read-only"):
             server.call("import_design", {"paths":[self.path.name], "mode":"save-as"})
-        # Graduated Butter features (links, query) and pure read commands are on by default, so run_command
-        # advertises PURE_READ_COMMANDS + Butter read/state commands, while edit commands and export_dxf are refused.
+        # Graduated Butter features (links, query, tables, slides) are on by default. A read-only run_command
+        # advertises PURE_READ_COMMANDS plus their read and state commands (state ones only in plan mode,
+        # as the mode enum below allows), and refuses their edit and output commands and export_dxf.
         from commands import PURE_READ_COMMANDS
+        from server import GRADUATED_BUTTER
         run = next(t for t in server.tool_list() if t["name"] == "run_command")
         self.assertTrue(run["annotations"]["readOnlyHint"])
         cmd_enum = run["inputSchema"]["properties"]["command"]["enum"]
         self.assertTrue(set(PURE_READ_COMMANDS).issubset(cmd_enum))
+        catalog = server.automation.butter_catalog()
+        graduated = {name: spec["kind"] for name, (_, spec) in catalog.items() if name.split(".")[1] in GRADUATED_BUTTER}
+        inspection = {name for name, kind in graduated.items() if kind in ("read", "state")}
+        self.assertEqual({name.split(".")[1] for name in inspection}, set(GRADUATED_BUTTER))
+        self.assertLessEqual({"butter.tables.list", "butter.tables.describe", "butter.slides.list", "butter.slides.presenter"}, inspection)
+        self.assertEqual({c for c in cmd_enum if c not in PURE_READ_COMMANDS}, inspection)
         for read_q in ("butter.query.plan", "butter.query.search", "butter.query.count",
                        "butter.query.list-saved", "butter.query.get-saved", "butter.query.rule-applicability"):
             self.assertIn(read_q, cmd_enum)
         for write_q in ("butter.query.save-query", "butter.query.delete-saved"):
             self.assertNotIn(write_q, cmd_enum)
-        self.assertTrue(all(c in PURE_READ_COMMANDS or c.startswith(("butter.links.", "butter.query.")) for c in cmd_enum))
         self.assertNotIn("export_dxf", cmd_enum)
+        for name in ("butter.tables.create", "butter.tables.edit-cells", "butter.slides.add", "butter.slides.export-pdf"):
+            self.assertIn(graduated[name], ("edit", "output"))
+            self.assertNotIn(name, cmd_enum)
+        for name, args in (("butter.tables.create", {"documentId": "sheet", "x": 0, "y": 0}), ("butter.slides.export-pdf", {})):
+            with self.assertRaisesRegex(ValueError, "read-only") as denied:
+                server.call("run_command", {"command": name, "args": args, "mode": "plan"})
+            self.assertEqual(denied.exception.code, "read_only")
+        with self.assertRaisesRegex(ValueError, "allow-write"):
+            server.call("run_command", {"command": "butter.slides.start", "args": {}, "mode": "write"})
         self.assertEqual(run["inputSchema"]["properties"]["mode"]["enum"], ["read", "plan"])
         self.assertGreaterEqual(server.call("run_command", {"command": "select", "args": {"kinds": ["part"]}, "mode": "read"})["total"], 1)
         q_search = server.call("run_command", {"command": "butter.query.search", "args": {"source": "part"}, "mode": "read"})

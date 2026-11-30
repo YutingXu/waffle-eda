@@ -13,11 +13,13 @@ globalThis.AtriumViewsPanel = (() => {
   const views = {rows: [], total: 0, shown: PAGE, selected: new Set(), focus: null, current: null, renaming: null, busy: null, notice: null};
   const slides = {rows: [], total: 0, current: null, notice: null, busy: null, deck: null};
 
+  const panelTitle = () => enabled("savedViews") ? "Views" : "Slides";
+
   // ------------------------------------------------------------------ shell
   async function open(which) {
     if (!enabled("savedViews") && !enabled("slides")) return false;
-    K = await G.AtriumLazy.need("AtriumUIKit");
-    await G.AtriumLazy.need("AtriumHistoryArtwork").catch(() => {});
+    K = G.AtriumUIKit || await G.AtriumLazy.need("AtriumUIKit");
+    if (!G.AtriumHistoryArtwork) await G.AtriumLazy.need("AtriumHistoryArtwork").catch(() => {});
     host = G.AtriumNavHost;
     if (!panel) build();
     choose(which || (enabled(tab === "views" ? "savedViews" : "slides") ? tab : enabled("savedViews") ? "views" : "slides"));
@@ -29,15 +31,18 @@ globalThis.AtriumViewsPanel = (() => {
   function toggle(which) { if (panel && !panel.hidden && (!which || which === tab)) close(); else void open(which); }
 
   function build() {
+    const title = panelTitle();
     panel = K.el("section", "panel panel-views docs-panel"); panel.hidden = true;
     panel.setAttribute("aria-labelledby", "views-heading");
-    const head = K.el("header", "pane-heading"), h2 = K.el("h2", null, "Views"); h2.id = "views-heading";
-    head.append(h2, K.closeButton(close, "Close Views"));
-    tabs = K.tabs([["views", "Saved views"], ["slides", "Slides"]], {strip: true, label: "Views", value: tab, onChange: id => choose(id)});
+    const head = K.el("header", "pane-heading"), h2 = K.el("h2", null, title); h2.id = "views-heading";
+    const closeBtn = K.closeButton(close, "Close " + title);
+    head.append(h2, closeBtn);
+    ui.h2 = h2; ui.close = closeBtn;
+    tabs = K.tabs([["views", "Saved views"], ["slides", "Slides"]], {strip: true, label: title, value: tab, onChange: id => choose(id)});
     ui.views = buildViews(); ui.slides = buildSlides();
     panel.append(head, tabs, ui.views.pane, ui.slides.pane);
     (document.getElementById("properties") || document.body).append(panel);
-    const spec = {id: "views", title: "Views", element: panel, area: "right", action: "views-panel"};
+    const spec = {id: "views", title, element: panel, area: "right", action: "views-panel"};
     if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
     host.on?.("change", schedule); host.on?.("document", schedule);
   }
@@ -334,14 +339,14 @@ globalThis.AtriumViewsPanel = (() => {
     return d.items.filter(i => S.isFrame(i)).map((f, i) => ({documentId: d.id, frameId: f.id, name: f.title || f.name || f.text || "Frame " + (i + 1), docName: d.name}));
   }
   function addEntries(apply) {
-    const frames = frameChoices(), saved = host.project().savedViews || [];
-    return [
-      ...(frames.length ? frames.map(f => ({label: "Frame · " + f.name, run: () => apply({name: f.name, source: {kind: "frame", documentId: f.documentId, frameId: f.frameId}})}))
-        : [{label: "No frames on this sheet", enabled: false}]),
-      "-",
+    const frames = frameChoices(), saved = enabled("savedViews") ? host.project().savedViews || [] : [];
+    const entries = frames.length
+      ? frames.map(f => ({label: "Frame · " + f.name, run: () => apply({name: f.name, source: {kind: "frame", documentId: f.documentId, frameId: f.frameId}})}))
+      : [{label: "No frames on this sheet", enabled: false}];
+    if (enabled("savedViews")) entries.push("-",
       saved.length ? {label: "Saved view", items: saved.slice(0, 40).map(v => ({label: v.name, run: () => apply({name: v.name, source: {kind: "savedView", savedViewId: v.id}})}))}
-        : {label: enabled("savedViews") ? "No saved views yet" : "Saved views are off", enabled: false}
-    ];
+        : {label: "No saved views yet", enabled: false});
+    return entries;
   }
   async function addMenu(anchor) {
     const M = await G.AtriumLazy.need("AtriumContextMenu");
@@ -376,12 +381,21 @@ globalThis.AtriumViewsPanel = (() => {
     ui.slides.notice();
   }
   function emptySlides() {
-    const frames = frameChoices(), saved = host.project().savedViews || [];
+    const frames = frameChoices(), saved = enabled("savedViews") ? host.project().savedViews || [] : [];
     const actions = [];
     if (frames.length) actions.push(K.button("Add current frame", {run: () => void addSlide({name: frames[0].name, source: {kind: "frame", documentId: frames[0].documentId, frameId: frames[0].frameId}})}));
-    if (saved.length) { const b = K.button("Add saved view…", {variant: frames.length ? "quiet" : "secondary"}); b.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(b, menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items))); actions.push(b); }
-    return K.empty({title: "No slides", text: frames.length || saved.length ? "Each slide shows a schematic frame or a saved view. Present them in order or export them as PDF or PowerPoint."
-      : "Draw a frame on a schematic sheet, or save a view, then add it here as the first slide.", actions});
+    if (saved.length) {
+      const b = K.button("Add saved view…", {variant: frames.length ? "quiet" : "secondary"});
+      b.setAttribute("aria-haspopup", "menu");
+      b.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(b, menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items)));
+      actions.push(b);
+    }
+    const text = frames.length || saved.length
+      ? (enabled("savedViews") ? "Each slide shows a schematic frame or a saved view. Present them in order or export them as PDF or PowerPoint."
+        : "Each slide shows a schematic frame. Present them in order or export them as PDF or PowerPoint.")
+      : (enabled("savedViews") ? "Draw a frame on a schematic sheet, or save a view, then add it here as the first slide."
+        : "Draw a frame on a schematic sheet, then add it here as the first slide.");
+    return K.empty({title: "No slides", text, actions});
   }
   function localStatus(s) {
     if (s.status !== "ready") return s.status;
@@ -428,6 +442,7 @@ globalThis.AtriumViewsPanel = (() => {
     const frame = s.source.kind === "frame" ? d?.items?.find(i => i.id === s.source.frameId) : null;
     const sourceTitle = s.source.kind === "frame" ? "Frame" + (frame ? " · " + (frame.title || frame.name || frame.text || "untitled") : "") : "Saved view" + (view ? " · " + view.name : "");
     const change = K.button("Change…", {variant: "quiet", size: "sm"});
+    change.setAttribute("aria-haspopup", "menu");
     change.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(change, menu(addEntries(spec => void updateSlide(s.id, {source: spec.source})))));
     const problem = s.status !== "ready" && s.status !== "loading-document";
     const source = K.row({title: sourceTitle, detail: d?.name || (problem ? statusText(s) : ""), icon: KIND_ICON[d?.kind] || "dview",
@@ -510,7 +525,7 @@ globalThis.AtriumViewsPanel = (() => {
     return viewProblem(s);
   }
   function presenterBlock() {
-    if (G.AtriumPrefs?.get("butter.windows") !== true) return "Turn on Project windows in Experimental features to use a second window";
+    if (G.AtriumPrefs?.get("butter.windows") !== true) return "Turn on project windows to present in a second window: import a settings file that sets butter.windows to true (Preferences › General › Import all settings…)";
     if (!host.folderProject?.()) return "Save the project as a folder to use a second window";
     return "";
   }
@@ -620,12 +635,26 @@ globalThis.AtriumViewsPanel = (() => {
     addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   }
 
+  function syncTitle() {
+    if (!panel) return;
+    const title = panelTitle();
+    ui.h2.textContent = title;
+    ui.close.setAttribute("aria-label", "Close " + title);
+    ui.close.title = "Close " + title;
+    tabs.setAttribute("aria-label", title);
+    G.AtriumDock?.register?.({id: "views", title});
+  }
+  G.AtriumNavCommon?.ready?.(h => h.registerAction?.("views-panel", () => toggle()));
   // A flag turned off closes its tab and any presentation of it.
   G.AtriumPrefs?.on?.("butter.", ({key}) => {
     if (key !== "butter.savedViews" && key !== "butter.slides") return;
     const deck = F()?.active?.();
     if (deck && !enabled(deck.kind === "views" ? "savedViews" : "slides")) deck.end("disabled");
-    if (panel) { if (!enabled("savedViews") && !enabled("slides")) close(); else schedule(); }
+    syncTitle();
+    if (panel) {
+      if (!enabled("savedViews") && !enabled("slides")) close();
+      else choose(enabled(tab === "views" ? "savedViews" : "slides") ? tab : enabled("savedViews") ? "views" : "slides", !panel.hidden);
+    }
   });
   return Object.freeze({open, close, toggle, isOpen: () => !!panel && !panel.hidden, captureView, presentSlides, presentViews});
 })();

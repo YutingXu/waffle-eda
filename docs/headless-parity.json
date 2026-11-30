@@ -10330,6 +10330,18 @@
    "status": "interactive"
   },
   {
+   "action": "views-panel",
+   "commands": [],
+   "labels": [],
+   "menus": [],
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Window \u203a Panels \u203a Views (or Slides) opens the Saved views and Slides panel; headless, run_command butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents.",
+   "sources": [
+    "automation/editor-command-host.js button",
+    "project/views-panel.js registerAction"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "views-remove",
    "commands": [
     "views-remove"
@@ -10578,9 +10590,9 @@
  "summary": {
   "command": 121,
   "headless": 281,
-  "interactive": 318,
+  "interactive": 319,
   "missing": 0,
   "tool": 160,
-  "total": 599
+  "total": 600
  }
 }
