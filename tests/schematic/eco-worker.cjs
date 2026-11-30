@@ -21,7 +21,7 @@ const W = globalThis.AtriumECOWorker;
 const board = {id:"pcb", kind:"pcb", items:[]}, project = {documents:[board]};
 const store = {documentIndex: id => id === "pcb" ? 0 : undefined, itemPositions: () => null};
 const context = (cache, signal, generation = 1) => ({project, generation, signal, store, cache});
-const flush = () => new Promise(resolve => setImmediate(resolve));
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
 (async () => {
   // Two users of one generation share a plan.
