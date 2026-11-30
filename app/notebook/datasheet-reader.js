@@ -1,26 +1,33 @@
 "use strict";
 // Datasheet reader: a dock panel with the documents family's page
-// strip, pager and status line. It renders only the pages and thumbnails in view, through two readers
-// on one shared worker (pages and strip never cancel each other). Lazy, behind butter.datasheets.
+// strip, outline tree, editable pager, true-scale zoom/pan, multi-match find, and snip card.
+// Lazy, behind butter.datasheets.
 globalThis.AtriumDatasheetReader = (() => {
   const G = globalThis, D = () => G.AtriumDatasheets, F = () => G.AtriumDocsFamily;
   const enabled = () => G.AtriumButter?.state("datasheets")?.enabled === true;
-  const ZOOMS = [["fit", "Fit width"], ["0.5", "50 %"], ["0.75", "75 %"], ["1", "100 %"], ["1.5", "150 %"], ["2", "200 %"]];
-  let K, host, panel, ui = {}, frame = 0;
-  // The open document: ref, page count, page aspect, current page, rendered page cache, readers.
+  const FULL = [0, 0, 1000000, 1000000];
+  const ZOOMS = [["fit", "Fit width"], ["fit-page", "Fit page"], ["0.5", "50 %"], ["0.75", "75 %"], ["1", "100 %"], ["1.25", "125 %"], ["1.5", "150 %"], ["2", "200 %"]];
+  const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  let K, host, panel, ui = {}, frame = 0, wheelTimer = 0, suppressScroll = false;
+  // The open document: ref, page count, aspect, true pt dimensions, current page, cache, readers.
   let open_ = null;
+  // Rail & narrow-dock drawer state.
+  let railOpen = true, wideRailOpen = true, narrowMode = false, railTab = "pages", drawerClose = null;
+  // Explicit snip state machine: "idle" | "armed" | "dragging" | "previewing".
+  let snipState = "idle", snipCleanup = null;
+  // Brief clip highlight when reopening a sheet image's source clip.
+  let clipFlashTimer = 0, clipFlashEl = null;
 
   async function ensure() {
     if (!enabled()) return false;
     K = await G.AtriumLazy.need("AtriumUIKit");
     host = G.AtriumNavHost;
     if (!panel) build();
-    // Opening a reader that sits behind another dock tab brings it to the front.
     if (panel.hidden) panel.hidden = false; else G.AtriumDock?.reveal?.("datasheet");
     return true;
   }
   async function toggle() { if (panel && !panel.hidden) close(); else { await ensure(); paint(); } }
-  function close() { if (panel) panel.hidden = true; release(); }
+  function close() { cancelSnip(); setRailOpen(false, {remember: false}); if (panel) panel.hidden = true; release(); }
 
   function build() {
     panel = K.el("section", "panel panel-datasheet docs-panel"); panel.hidden = true;
@@ -28,45 +35,80 @@ globalThis.AtriumDatasheetReader = (() => {
     const head = K.el("header", "pane-heading"), h2 = K.el("h2", null, "Datasheet"); h2.id = "datasheet-heading";
     head.append(h2, K.closeButton(close, "Close Datasheet"));
     const pane = K.el("div", "docs-pane");
-    const pager = K.pager({unit: "page", label: "Pages", onStep: d => step(d)});
+
+    const railBtn = K.iconButton("left", "Toggle pages and outline", {size: "sm", pressed: true, run: () => toggleRail()});
+    const zoomOut = K.iconButton("minus", "Zoom out", {size: "sm", run: () => stepZoom(-1)});
+    zoomOut.dataset.tooltipShortcut = "Mod+-";
     const zoom = K.select(ZOOMS, {value: "fit", label: "Zoom", onChange: v => setZoom(v)});
     zoom.classList.add("docs-zoom");
+    const zoomIn = K.iconButton("plus", "Zoom in", {size: "sm", run: () => stepZoom(1)});
+    zoomIn.dataset.tooltipShortcut = "Mod+=";
+    const zoomGroup = K.el("div", "docs-zoom-group");
+    zoomGroup.setAttribute("role", "group"); zoomGroup.setAttribute("aria-label", "Zoom");
+    zoomGroup.append(zoomOut, zoom, zoomIn);
+
     const find = K.iconButton("search", "Find in datasheet", {pressed: false, run: () => toggleFind()});
     find.dataset.tooltipShortcut = "Mod+F";
     const snip = K.button("Snip", {variant: "quiet", size: "sm", pressed: false, run: () => toggleSnip()});
-    snip.title = "Drag over a page to copy a region with its page link";
+    snip.dataset.tooltip = "Drag over a page to copy or place a region";
     const more = K.button("More…", {variant: "quiet", size: "sm"});
     more.setAttribute("aria-haspopup", "menu");
     more.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(more, menuEntries().map(e => e === "-" ? e : {...e, enabled: e.enabled ?? true})));
-    // Tools on top; the pager sits with the status line at the foot, as in a page viewer.
-    const bar = K.toolbar([zoom, "->", find, snip, more], {label: "Datasheet"});
+    const bar = K.toolbar([railBtn, zoomGroup, "->", find, snip, more], {label: "Datasheet"});
+
     const findRow = K.el("div", "docs-find");
     const search = K.search({placeholder: "Find text", label: "Find in datasheet", onInput: v => findText(v)});
     const matches = K.pager({unit: "match", label: "Matches", onStep: d => stepMatch(d)});
-    findRow.append(search, matches); findRow.hidden = true;
+    const findListBtn = K.button("List", {variant: "quiet", size: "sm", pressed: false, run: () => toggleFindList()});
+    findListBtn.setAttribute("aria-expanded", "false");
+    findListBtn.dataset.tooltip = "Show all matches";
+    findListBtn.hidden = true;
+    findRow.append(search, matches, findListBtn); findRow.hidden = true;
     search.input.addEventListener("keydown", e => {
       if (e.defaultPrevented || e.isComposing) return;
       if (e.key === "Enter") { e.preventDefault(); stepMatch(e.shiftKey ? -1 : 1); }
       else if (e.key === "Escape" && !search.input.value) toggleFind(false);
     });
+    const findList = K.el("div", "docs-find-list"); findList.hidden = true;
+
     const notice = K.el("div", "docs-notice-slot");
     const reader = K.el("div", "docs-reader");
-    const strip = F().strip(K, {label: "Pages", ratio: "1 / 1.294", onPick: n => goTo(Number(n), true)});
+    const rail = K.el("aside", "ui-drawer docs-rail"); rail.setAttribute("aria-label", "Document navigation");
+    const railTabs = K.tabs([["pages", "Pages"], ["outline", "Outline"]], {strip: true, label: "Document navigation", value: "pages", onChange: id => setRailTab(id)});
+    const strip = F().strip(K, {label: "Pages", ratio: "1 / 1.294", onPick: n => { goTo(Number(n), true); if (narrowMode) setRailOpen(false); }});
+    const outlinePane = K.el("div", "docs-outline"); outlinePane.hidden = true;
+    rail.append(railTabs, strip.node, outlinePane);
+    const splitter = K.splitter({label: "Resize page strip", onResize: d => {
+      const w = Math.max(96, Math.min(260, rail.getBoundingClientRect().width + d));
+      reader.style.setProperty("--docs-rail", w + "px");
+    }});
+    const viewport = K.el("div", "docs-viewport");
     const pages = K.el("div", "docs-pages"); pages.tabIndex = 0; pages.setAttribute("role", "document"); pages.setAttribute("aria-label", "Datasheet pages");
-    reader.append(strip.node, K.splitter({label: "Resize page strip", onResize: d => { const w = Math.max(56, Math.min(200, strip.node.getBoundingClientRect().width + d)); reader.style.setProperty("--docs-rail", w + "px"); }}), pages);
+    viewport.append(pages);
+    reader.append(rail, splitter, viewport);
+
     const library = K.el("div", "docs-scroll");
+    const pager = K.pager({unit: "page", label: "Pages", editable: true, onStep: d => step(d), onJump: i => goTo(i + 1, true)});
     const status = K.statusLine("");
     const foot = K.el("div", "docs-foot"); foot.append(pager, status);
-    pane.append(bar, findRow, notice, reader, library, foot);
+    pane.append(bar, findRow, findList, notice, reader, library, foot);
     panel.append(head, pane);
     (document.getElementById("properties") || document.body).append(panel);
-    const spec = {id: "datasheet", title: "Datasheet", element: panel, area: "right", action: "datasheet-reader"};
+    const spec = {id: "datasheet", title: "Datasheet", element: panel, area: "right", action: "butter.datasheets.reader"};
     if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
-    ui = {pane, bar, pager, zoom, find, snip, more, findRow, search, matches, notice, reader, strip, pages, library, status};
-    pages.addEventListener("scroll", () => schedule(), {passive: true});
+
+    ui = {pane, bar, railBtn, zoomOut, zoom, zoomIn, zoomGroup, find, snip, more, findRow, search, matches, findListBtn, findList,
+      notice, reader, rail, railTabs, strip, outlinePane, splitter, viewport, pages, library, pager, status};
+
+    pages.addEventListener("scroll", () => { if (!suppressScroll && !wheelTimer) schedule(); }, {passive: true});
     pages.addEventListener("keydown", pageKeys);
-    panel.addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); toggleFind(true); } });
-    new ResizeObserver(() => { if (open_) { relayout(); if (open_.pending && sized()) goTo(open_.pending); else schedule(); } }).observe(pages);
+    pages.addEventListener("wheel", onWheelZoom, {passive: false});
+    pages.addEventListener("pointerdown", onPagesPointerDown);
+    panel.addEventListener("keydown", onPanelKeyDown);
+    new ResizeObserver(() => {
+      syncNarrow();
+      if (open_) { relayout(); if (open_.pending && sized()) goTo(open_.pending); else schedule(); }
+    }).observe(panel);
     host.on?.("change", () => { if (!panel.hidden && !open_) paint(); });
   }
 
@@ -75,7 +117,9 @@ globalThis.AtriumDatasheetReader = (() => {
   function paint() {
     if (!panel || panel.hidden) return;
     const has = !!open_;
-    ui.reader.hidden = !has; ui.library.hidden = has; ui.bar.hidden = !has; ui.pager.hidden = !has; ui.findRow.hidden = !has || ui.find.getAttribute("aria-pressed") !== "true";
+    ui.reader.hidden = !has; ui.library.hidden = has; ui.bar.hidden = !has; ui.pager.hidden = !has;
+    ui.findRow.hidden = !has || ui.find.getAttribute("aria-pressed") !== "true";
+    ui.findList.hidden = ui.findRow.hidden || ui.findListBtn.getAttribute("aria-pressed") !== "true";
     if (has) return;
     setNotice(null);
     const list = refs();
@@ -108,6 +152,139 @@ globalThis.AtriumDatasheetReader = (() => {
     ui.notice.hidden = !spec;
   }
 
+  // ------------------------------------------------------------------ left rail & outline
+  function isNarrow() {
+    const w = panel?.getBoundingClientRect().width || 0;
+    return w > 0 && w <= 340;
+  }
+  function syncNarrow() {
+    if (!panel) return;
+    const next = isNarrow();
+    if (next === narrowMode) return;
+    narrowMode = next;
+    if (narrowMode) { wideRailOpen = railOpen; setRailOpen(false, {remember: false}); }
+    else setRailOpen(wideRailOpen, {remember: false});
+  }
+  function setRailOpen(on, {remember = true} = {}) {
+    if (!ui.rail) return;
+    railOpen = !!on;
+    if (remember && !narrowMode) wideRailOpen = railOpen;
+    ui.railBtn.setAttribute("aria-pressed", String(railOpen));
+    if (railOpen) delete ui.reader.dataset.rail; else ui.reader.dataset.rail = "closed";
+    drawerClose?.(); drawerClose = null;
+    if (railOpen && narrowMode) {
+      const onDown = e => { if (!ui.rail.contains(e.target) && !ui.railBtn.contains(e.target)) setRailOpen(false); };
+      const onKey = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRailOpen(false); ui.railBtn.focus(); } };
+      document.addEventListener("pointerdown", onDown, true);
+      document.addEventListener("keydown", onKey, true);
+      drawerClose = () => {
+        document.removeEventListener("pointerdown", onDown, true);
+        document.removeEventListener("keydown", onKey, true);
+      };
+    }
+    if (open_) { relayout(); schedule(); }
+  }
+  function toggleRail() { setRailOpen(!railOpen); }
+  function setRailTab(id) {
+    railTab = id === "outline" ? "outline" : "pages";
+    for (const b of ui.railTabs.querySelectorAll(".ui-tab")) {
+      const on = b.value === railTab;
+      b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+    }
+    ui.strip.node.hidden = railTab !== "pages";
+    ui.outlinePane.hidden = railTab !== "outline";
+    if (railTab === "outline" && open_) void ensureOutline(open_);
+  }
+  async function ensureOutline(o) {
+    if (o.outline) { renderOutline(o); return; }
+    if (o.outlineLoading) return;
+    o.outlineLoading = true;
+    ui.outlinePane.replaceChildren(K.statusLine("Loading outline…", {busy: true}));
+    try {
+      const res = await o.pagesReader.outline();
+      if (open_ !== o) return;
+      o.outline = res || {items: [], truncated: false};
+      o.outlineExpanded = new Set();
+      renderOutline(o);
+    } catch {
+      if (open_ !== o) return;
+      o.outline = {items: [], truncated: false};
+      renderOutline(o);
+    } finally { o.outlineLoading = false; }
+  }
+  function renderOutline(o, focusNode = null) {
+    const items = o.outline?.items || [];
+    if (!items.length) {
+      ui.outlinePane.replaceChildren(K.empty({text: "This PDF has no outline."}));
+      return;
+    }
+    const expanded = o.outlineExpanded || (o.outlineExpanded = new Set());
+    const visible = [];
+    const walk = (nodes, depth, parent) => {
+      for (const node of nodes) {
+        visible.push({node, depth, parent});
+        if (node.items?.length && expanded.has(node)) walk(node.items, depth + 1, node);
+      }
+    };
+    walk(items, 0, null);
+    const activeNode = focusNode && visible.some(v => v.node === focusNode) ? focusNode : visible[0]?.node;
+    const rows = visible.map(({node, depth}) => {
+      const hasKids = !!(node.items && node.items.length);
+      const row = K.row({title: node.title, depth, expanded: hasKids ? expanded.has(node) : undefined,
+        meta: node.page ? String(node.page) : undefined});
+      row.tabIndex = node === activeNode ? 0 : -1;
+      row.dataset.tooltip = node.title;
+      row.addEventListener("click", e => {
+        if (hasKids && (e.target.closest(".ui-disclosure") || node.page == null)) {
+          if (expanded.has(node)) expanded.delete(node); else expanded.add(node);
+          renderOutline(o, node);
+          return;
+        }
+        if (node.page != null) { goTo(node.page, true); if (narrowMode) setRailOpen(false); }
+      });
+      return row;
+    });
+    const tree = K.list(rows, {role: "tree", label: "Outline"});
+    tree.addEventListener("keydown", e => {
+      const idx = rows.indexOf(document.activeElement);
+      if (idx < 0) return;
+      const cur = visible[idx], hasKids = !!(cur.node.items && cur.node.items.length);
+      const focusAt = i => {
+        const target = rows[Math.max(0, Math.min(rows.length - 1, i))];
+        rows.forEach(r => { r.tabIndex = r === target ? 0 : -1; });
+        target?.focus();
+      };
+      if (e.key === "ArrowDown") { e.preventDefault(); focusAt(idx + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); focusAt(idx - 1); }
+      else if (e.key === "Home") { e.preventDefault(); focusAt(0); }
+      else if (e.key === "End") { e.preventDefault(); focusAt(rows.length - 1); }
+      else if (e.key === "ArrowRight" && hasKids) {
+        e.preventDefault();
+        if (!expanded.has(cur.node)) { expanded.add(cur.node); renderOutline(o, cur.node); }
+        else focusAt(idx + 1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (hasKids && expanded.has(cur.node)) { expanded.delete(cur.node); renderOutline(o, cur.node); }
+        else if (cur.parent) {
+          const pi = visible.findIndex(v => v.node === cur.parent);
+          if (pi >= 0) focusAt(pi);
+        }
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (cur.node.page != null) { goTo(cur.node.page, true); if (narrowMode) setRailOpen(false); }
+        else if (hasKids) {
+          if (expanded.has(cur.node)) expanded.delete(cur.node); else expanded.add(cur.node);
+          renderOutline(o, cur.node);
+        }
+      }
+    });
+    ui.outlinePane.replaceChildren(tree);
+    if (focusNode) {
+      const i = visible.findIndex(v => v.node === focusNode);
+      if (i >= 0) rows[i].focus({preventScroll: true});
+    }
+  }
+
   // ------------------------------------------------------------------ opening
   /** Open a project datasheet reference at a 1-based page. */
   async function show(id, page = 1) {
@@ -118,8 +295,8 @@ globalThis.AtriumDatasheetReader = (() => {
     const project = host.project();
     const load = D().loadFor(project.id), current = () => enabled() && host.project() === project && !panel.hidden;
     const pagesReader = D().createReader(ref, {load, current}), thumbsReader = D().createReader(ref, {load, current});
-    open_ = {ref, project, pagesReader, thumbsReader, pages: 0, page, aspect: 1.294, zoom: ui.zoom.value,
-      cache: new Map(), failed: new Set(), matches: [], match: -1};
+    open_ = {ref, project, pagesReader, thumbsReader, pages: 0, page, aspect: 1.294, pageWidthPt: 612, pageHeightPt: 792,
+      zoom: ui.zoom.value, cache: new Map(), failed: new Set(), matches: [], match: -1, outline: null};
     const mine = open_;
     panel.querySelector("h2").textContent = ref.title || "Datasheet";
     paint();
@@ -131,8 +308,11 @@ globalThis.AtriumDatasheetReader = (() => {
       if (open_ !== mine) return false;
       mine.pages = info.pages;
       mine.aspect = info.aspect || mine.aspect;
+      mine.pageWidthPt = info.pageWidthPt || mine.pageWidthPt;
+      mine.pageHeightPt = info.pageHeightPt || Math.round(mine.pageWidthPt * mine.aspect);
       layout(); goTo(page);
       status(statusText());
+      if (railTab === "outline") void ensureOutline(mine);
       if (!ui.findRow.hidden && ui.search.input.value) findText(ui.search.input.value);
       return true;
     } catch (error) {
@@ -149,6 +329,7 @@ globalThis.AtriumDatasheetReader = (() => {
     const o = open_, code = error?.code, ref = o?.ref;
     ui.pages.replaceChildren();
     ui.strip.update([]);
+    ui.outlinePane.replaceChildren();
     status("");
     const pick = K.button("Select PDF…", {size: "sm", run: () => void choose({expected: ref})});
     const download = ref?.sourceURL ? K.button("Download", {size: "sm", variant: "quiet", run: () => void fetchSource(ref)}) : null;
@@ -164,7 +345,6 @@ globalThis.AtriumDatasheetReader = (() => {
     const password = /password/i.test(error?.message || "");
     const chosen = password ? {tone: "warning", title: "Password-protected.", text: "Waffle opens unprotected PDFs only. Save an unprotected copy from the supplier's file, then select it.", actions: [pick]}
       : spec || {tone: "danger", title: "Can't open.", text: error?.message || "The PDF couldn't be read.", actions: [pick]};
-    // A narrow dock has no room for actions beside the text: the notice states it, the actions follow.
     const {actions = [], ...said} = chosen;
     setNotice(said);
     ui.reader.hidden = ui.pager.hidden = true; ui.library.hidden = false;
@@ -172,6 +352,9 @@ globalThis.AtriumDatasheetReader = (() => {
     ui.library.replaceChildren(K.empty({actions: [...actions, back]}));
   }
   function release() {
+    cancelSnip();
+    clearClipFlash();
+    clearTimeout(wheelTimer); wheelTimer = 0;
     if (!open_) return;
     clearMatches(open_);
     ui.search.input.value = "";
@@ -180,6 +363,7 @@ globalThis.AtriumDatasheetReader = (() => {
     open_ = null;
     ui.pages.replaceChildren();
     ui.strip?.update([]);
+    ui.outlinePane?.replaceChildren();
     cancelAnimationFrame(frame); frame = 0;
   }
   /** Open PDF…: a file the user chose becomes a project reference (one Undo step). With expected, the
@@ -224,7 +408,7 @@ globalThis.AtriumDatasheetReader = (() => {
     });
   }
 
-  // ------------------------------------------------------------------ pages
+  // ------------------------------------------------------------------ pages, zoom & pan
   function layout() {
     const o = open_;
     const nodes = document.createDocumentFragment();
@@ -240,17 +424,53 @@ globalThis.AtriumDatasheetReader = (() => {
     ui.strip.update(Array.from({length: o.pages}, (_, i) => ({id: String(i + 1), label: String(i + 1), title: "Page " + (i + 1),
       draw: (canvas, signal) => drawThumb(o, i + 1, canvas, signal)})), String(o.page));
   }
-  function relayout() {
-    const o = open_; if (!o) return;
-    const fit = Math.max(120, ui.pages.clientWidth - 24), w = Math.round(o.zoom === "fit" ? fit : fit * Number(o.zoom));
-    if (w === o.width) return;
+  const effectiveScale = o => o.width / (o.pageWidthPt * (96 / 72));
+  function relayout(anchor = null) {
+    const o = open_; if (!o) return false;
+    const availW = Math.max(120, ui.pages.clientWidth - 24), availH = Math.max(120, ui.pages.clientHeight - 24);
+    let w;
+    if (o.zoom === "fit") w = Math.round(availW);
+    else if (o.zoom === "fit-page") w = Math.round(Math.min(availW, availH / o.aspect));
+    else w = Math.round(o.pageWidthPt * (96 / 72) * Number(o.zoom));
+    w = Math.max(80, Math.min(4096, w));
+    if (w === o.width) return false;
+
+    let focal = null;
+    if (o.width > 0 && sized() && o.zoom !== "fit-page") {
+      const pr = ui.pages.getBoundingClientRect();
+      const vx = anchor ? anchor.clientX - pr.left : ui.pages.clientWidth / 2;
+      const vy = anchor ? anchor.clientY - pr.top : ui.pages.clientHeight / 2;
+      const hitNode = pageNodeAt(pr.top + vy) || pageNode(o.page);
+      if (hitNode) {
+        const box = hitNode.getBoundingClientRect();
+        if (box.width > 0 && box.height > 0) {
+          focal = {node: hitNode, vx, vy, rx: (pr.left + vx - box.left) / box.width, ry: (pr.top + vy - box.top) / box.height};
+        }
+      }
+    }
     o.width = w;
     ui.pages.style.setProperty("--docs-page-w", w + "px");
+    if (focal) {
+      const pr2 = ui.pages.getBoundingClientRect(), box2 = focal.node.getBoundingClientRect();
+      suppressScroll = true;
+      ui.pages.scrollLeft += box2.left - (pr2.left + focal.vx - focal.rx * box2.width);
+      ui.pages.scrollTop += box2.top - (pr2.top + focal.vy - focal.ry * box2.height);
+      suppressScroll = false;
+      o.scrollTop = ui.pages.scrollTop;
+    }
+    G.AtriumOverlayScroll?.show?.(ui.pages);
+    return true;
+  }
+  function pageNodeAt(clientY) {
+    for (const node of ui.pages.children) {
+      const r = node.getBoundingClientRect();
+      if (r.bottom >= clientY && r.top <= clientY) return node;
+    }
+    return null;
   }
   function schedule() { if (open_ && !frame) frame = requestAnimationFrame(() => { frame = 0; void renderVisible(); }); }
   function inView() {
     const el = ui.pages, nodes = el.children, box = el.getBoundingClientRect(), seen = [];
-    // Page slots are ordered. Skip the pages above the viewport without walking the document.
     let low = 0, high = nodes.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
@@ -263,16 +483,12 @@ globalThis.AtriumDatasheetReader = (() => {
       if (r.top > box.bottom + r.height) break;
       const a = Math.max(0, Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top));
       if (seen.length < 6 && r.bottom >= box.top - r.height) seen.push(n);
-      // Pages that show within a pixel of each other tie, and the upper one wins: a page scrolled to
-      // the top keeps its number when the pages below it fit in view too.
       if (a > bestArea + 1) { bestArea = a; best = n; }
     }
-    // At either end of the scroll the end page is current, even when a neighbour shows more of itself.
     if (el.scrollTop <= 0) best = 1;
     else if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) best = nodes.length;
     return {seen, best};
   }
-  // A reader with no size (a hidden tab, a collapsed side) has no page in view.
   const sized = () => ui.pages.clientHeight > 0;
   async function renderVisible() {
     const o = open_; if (!o || !o.pages || !sized()) return;
@@ -298,7 +514,6 @@ globalThis.AtriumDatasheetReader = (() => {
       if (open_ === o && o.render === render) { place(o, pages, side); continueRendering = true; }
     } catch (error) {
       if (open_ !== o || o.render !== render || error?.name === "AbortError" || error?.code === "cancelled") return;
-      // Keep an existing image and let the next viewport change retry its resolution upgrade.
       if (o.cache.has(n)) return;
       o.failed.add(n);
       markFailed(n, error);
@@ -315,7 +530,10 @@ globalThis.AtriumDatasheetReader = (() => {
       o.cache.set(r.page, {url, side});
       const node = pageNode(r.page); if (!node) continue;
       const img = new Image(); img.alt = "Page " + r.page; img.src = url; img.draggable = false;
+      const keepFlash = clipFlashEl && clipFlashEl.dataset.page === String(r.page) ? clipFlashEl : null;
       node.replaceChildren(img); delete node.dataset.state;
+      paintPageHighlights(o, r.page);
+      if (keepFlash) node.append(keepFlash);
     }
   }
   function markFailed(n, error) {
@@ -323,7 +541,7 @@ globalThis.AtriumDatasheetReader = (() => {
     node.dataset.state = "failed";
     node.replaceChildren(K.empty({text: "Page " + n + " couldn't be drawn.", actions: [K.button("Retry", {size: "sm", run: () => { open_?.failed.delete(n); node.dataset.state = "pending"; node.replaceChildren(); schedule(); }})]}));
     const t = ui.strip.tile(String(n)); if (t) t.dataset.state = "failed";
-    node.title = error?.message || "";
+    if (error?.message) node.dataset.tooltip = error.message;
   }
   async function drawThumb(o, n, canvas, signal) {
     if (open_ !== o) return;
@@ -344,7 +562,6 @@ globalThis.AtriumDatasheetReader = (() => {
     const o = open_; if (!o || !o.pages) return;
     n = Math.max(1, Math.min(o.pages, n));
     selectPage(o, n);
-    // Without a size there is nowhere to scroll: the resize observer goes to the page once there is.
     o.pending = sized() ? 0 : n;
     if (o.pending) return;
     const behavior = manual && G.AtriumMotionUI?.moves() ? "smooth" : "instant";
@@ -353,23 +570,80 @@ globalThis.AtriumDatasheetReader = (() => {
     schedule();
   }
   function step(d) { const o = open_; if (o) goTo(d === -Infinity ? 1 : d === Infinity ? o.pages : o.page + d, true); }
-  function setZoom(v) { const o = open_; if (!o) return; o.zoom = v; relayout(); goTo(o.page); }
+
+  function setZoom(v, {anchor = null, renderNow = true} = {}) {
+    const o = open_; if (!o) return;
+    const custom = ui.zoom.querySelector('option[data-custom-zoom="true"]');
+    if (ZOOMS.some(([value]) => value === v)) {
+      custom?.remove();
+      ui.zoom.value = v;
+    } else {
+      const opt = custom || document.createElement("option");
+      opt.dataset.customZoom = "true";
+      opt.value = v;
+      opt.textContent = Math.round(Number(v) * 100) + " %";
+      if (!custom) ui.zoom.append(opt);
+      ui.zoom.value = v;
+    }
+    o.zoom = v;
+    const changed = relayout(anchor);
+    if (v === "fit-page" && !anchor) goTo(o.page);
+    else if (changed) {
+      if (renderNow) schedule();
+      G.AtriumOverlayScroll?.show?.(ui.pages);
+    }
+  }
+  function stepZoom(d) {
+    const o = open_; if (!o) return;
+    const cur = effectiveScale(o);
+    const next = d > 0
+      ? ZOOM_STEPS.find(z => z > cur + 0.01) ?? ZOOM_STEPS.at(-1)
+      : [...ZOOM_STEPS].reverse().find(z => z < cur - 0.01) ?? ZOOM_STEPS[0];
+    setZoom(String(next));
+  }
+  function onWheelZoom(e) {
+    if (!(e.ctrlKey || e.metaKey) || !open_) return;
+    e.preventDefault();
+    const cur = effectiveScale(open_);
+    const factor = Math.exp(-e.deltaY * 0.0025);
+    const next = Math.max(0.25, Math.min(4, cur * factor));
+    const val = String(Number(next.toFixed(3)));
+    setZoom(val, {anchor: {clientX: e.clientX, clientY: e.clientY}, renderNow: false});
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => { wheelTimer = 0; schedule(); }, 80);
+  }
+  function onPagesPointerDown(e) {
+    if (snipState !== "idle" || e.pointerType === "touch" || (e.button !== 0 && e.button !== 1)) return;
+    if (e.target.closest("button,input,select,a,.docs-snip-card")) return;
+    const el = ui.pages;
+    if (el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1) return;
+    e.preventDefault();
+    el.focus({preventScroll: true});
+    const sx = e.clientX, sy = e.clientY, sl = el.scrollLeft, st = el.scrollTop;
+    G.AtriumPointerDrag.follow(el, e, {
+      move: ev => { el.scrollLeft = sl - (ev.clientX - sx); el.scrollTop = st - (ev.clientY - sy); },
+      end: () => { G.AtriumOverlayScroll?.show?.(el); }
+    });
+  }
   function pageKeys(e) {
     if (e.target !== ui.pages) return;
     const map = {PageDown: 1, PageUp: -1, Home: -Infinity, End: Infinity};
     if (map[e.key] != null && !e.shiftKey) { e.preventDefault(); step(map[e.key]); }
-    else if ((e.metaKey || e.ctrlKey) && (e.key === "=" || e.key === "-" || e.key === "0")) {
-      e.preventDefault();
-      const levels = ZOOMS.map(z => z[0]), at = levels.indexOf(open_.zoom);
-      const next = e.key === "0" ? "fit" : levels[Math.max(1, Math.min(levels.length - 1, (at < 1 ? 3 : at) + (e.key === "=" ? 1 : -1)))];
-      ui.zoom.value = next; setZoom(next);
-    }
+  }
+  function onPanelKeyDown(e) {
+    if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === "f") { e.preventDefault(); toggleFind(true); }
+    else if (open_ && (e.key === "=" || e.key === "+")) { e.preventDefault(); stepZoom(1); }
+    else if (open_ && e.key === "-") { e.preventDefault(); stepZoom(-1); }
+    else if (open_ && e.key === "0") { e.preventDefault(); setZoom("fit"); }
   }
 
-  // ------------------------------------------------------------------ find
+  // ------------------------------------------------------------------ find & highlights
   function toggleFind(on = ui.findRow.hidden) {
     const wasHidden = ui.findRow.hidden;
     ui.findRow.hidden = !on; ui.find.setAttribute("aria-pressed", String(on));
+    ui.findList.hidden = !on || ui.findListBtn.getAttribute("aria-pressed") !== "true";
     if (on) {
       ui.search.input.focus();
       if (wasHidden && ui.search.input.value) findText(ui.search.input.value);
@@ -378,9 +652,72 @@ globalThis.AtriumDatasheetReader = (() => {
       if (open_) { clearMatches(open_); if (open_.pages) status(statusText()); }
     }
   }
+  function toggleFindList(on = ui.findListBtn.getAttribute("aria-pressed") !== "true") {
+    ui.findListBtn.setAttribute("aria-pressed", String(on));
+    ui.findListBtn.setAttribute("aria-expanded", String(on));
+    ui.findList.hidden = !on || ui.findRow.hidden;
+    if (on && open_) renderFindList(open_);
+  }
   function clearMatches(o) {
     o.search?.abort();
-    o.matches = []; o.match = -1; ui.matches.set(0, 0); ui.search.setCount("");
+    o.matches = []; o.match = -1;
+    ui.matches.set(0, 0); ui.search.setCount("");
+    ui.findListBtn.hidden = true;
+    ui.findList.hidden = true;
+    ui.findList.replaceChildren();
+    for (const h of ui.pages.querySelectorAll(".docs-highlights")) h.remove();
+  }
+  function paintPageHighlights(o, pageNum) {
+    const node = pageNode(pageNum);
+    if (!node) return;
+    node.querySelector(".docs-highlights")?.remove();
+    if (!o.matches.length) return;
+    const entries = [];
+    for (let i = 0; i < o.matches.length; i++) if (o.matches[i].page === pageNum) entries.push([i, o.matches[i]]);
+    if (!entries.length) return;
+    const layer = K.el("div", "docs-highlights"); layer.setAttribute("aria-hidden", "true");
+    for (const [idx, m] of entries) {
+      for (const [l, t, r, b] of m.rects || []) {
+        const rect = K.el("div", "docs-match-rect");
+        if (idx === o.match) rect.dataset.current = "true";
+        rect.style.left = (l / 10000) + "%";
+        rect.style.top = (t / 10000) + "%";
+        rect.style.width = Math.max(0.2, (r - l) / 10000) + "%";
+        rect.style.height = Math.max(0.2, (b - t) / 10000) + "%";
+        layer.append(rect);
+      }
+    }
+    node.append(layer);
+  }
+  function paintHighlights(o) {
+    for (let n = 1; n <= o.pages; n++) paintPageHighlights(o, n);
+  }
+  function renderFindList(o) {
+    if (ui.findList.hidden) return;
+    const rows = o.matches.slice(0, 200).map((m, i) => {
+      const row = K.row({title: m.excerpt.trim() || "Match", meta: "p. " + m.page, selected: i === o.match});
+      row.tabIndex = i === o.match ? 0 : -1;
+      row.addEventListener("click", () => goToMatch(i));
+      row.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goToMatch(i); } });
+      return row;
+    });
+    ui.findList.replaceChildren(rows.length ? K.list(rows, {label: "Search matches"}) : K.empty({text: "No matches."}));
+  }
+  function updateMatchCount(o) {
+    if (!o.matches.length) { ui.search.setCount(""); ui.matches.set(0, 0); return; }
+    ui.search.setCount((o.match + 1) + " / " + o.matches.length);
+    ui.matches.set(o.match, o.matches.length);
+  }
+  function goToMatch(idx) {
+    const o = open_; if (!o?.matches.length) return;
+    o.match = idx;
+    updateMatchCount(o);
+    const m = o.matches[o.match];
+    goTo(m.page);
+    paintHighlights(o);
+    const currentRect = pageNode(m.page)?.querySelector('.docs-match-rect[data-current="true"]');
+    currentRect?.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
+    renderFindList(o);
   }
   function findText(text) {
     const o = open_; if (!o) return;
@@ -394,17 +731,23 @@ globalThis.AtriumDatasheetReader = (() => {
   }
   async function runSearch(o, query, signal) {
     try {
-      for (let start = 1; start && !signal.aborted;) {
+      for (let start = 1; start && !signal.aborted && o.matches.length < 1000;) {
         status("Searching page " + start + " of " + o.pages + "…", true);
-        // Yield the shared worker between batches so a jump or snip can get a turn.
         const r = await o.pagesReader.search({query, start, maxPages: 8, signal});
         if (signal.aborted) return;
         start = r.nextPage;
         if (!r.matches.length) continue;
-        o.matches.push(...r.matches);
-        if (o.match < 0) { o.match = 0; goTo(o.matches[0].page); }
-        ui.search.setCount(o.matches.length);
-        ui.matches.set(o.match, o.matches.length);
+        const room = 1000 - o.matches.length;
+        o.matches.push(...r.matches.slice(0, room));
+        ui.findListBtn.hidden = false;
+        if (o.match < 0) {
+          o.match = 0;
+          goToMatch(0);
+        } else {
+          updateMatchCount(o);
+          paintHighlights(o);
+          renderFindList(o);
+        }
       }
       if (signal.aborted) return;
       if (!o.matches.length) ui.search.setCount("0");
@@ -415,74 +758,230 @@ globalThis.AtriumDatasheetReader = (() => {
   }
   function stepMatch(d) {
     const o = open_; if (!o?.matches.length) return;
-    o.match = d === -Infinity ? 0 : d === Infinity ? o.matches.length - 1 : (o.match + d + o.matches.length) % o.matches.length;
-    ui.matches.set(o.match, o.matches.length); goTo(o.matches[o.match].page);
+    const next = d === -Infinity ? 0 : d === Infinity ? o.matches.length - 1 : (o.match + d + o.matches.length) % o.matches.length;
+    goToMatch(next);
   }
 
-  // ------------------------------------------------------------------ snip
-  function toggleSnip(on = ui.snip.getAttribute("aria-pressed") !== "true") {
-    ui.snip.setAttribute("aria-pressed", String(on));
-    ui.pages.dataset.snip = on ? "true" : "";
-    status(on ? "Drag over a page to snip a region. Esc cancels." : open_ ? statusText() : "");
+  // ------------------------------------------------------------------ snip state machine
+  function setSnipState(next) {
+    snipState = next;
+    if (ui.snip) ui.snip.setAttribute("aria-pressed", String(next !== "idle"));
+    if (ui.pages) ui.pages.dataset.snip = next === "idle" ? "" : "true";
+  }
+  function onSnipEscape(e) {
+    if (snipState === "idle" || e.key !== "Escape") return;
+    e.preventDefault(); e.stopPropagation();
+    cancelSnip();
+  }
+  function cancelSnip() {
+    if (snipCleanup) snipCleanup({disarm: true});
+    else if (snipState !== "idle") {
+      removeEventListener("keydown", onSnipEscape, true);
+      setSnipState("idle");
+      if (ui.status) status(open_ ? statusText() : "");
+    }
+  }
+  function toggleSnip(on = snipState === "idle") {
+    if (!on) { cancelSnip(); return; }
+    if (snipState !== "idle") cancelSnip();
+    setSnipState("armed");
+    addEventListener("keydown", onSnipEscape, true);
+    snipCleanup = ({disarm = true} = {}) => {
+      if (!disarm) return;
+      removeEventListener("keydown", onSnipEscape, true);
+      setSnipState("idle");
+      status(open_ ? statusText() : "");
+      snipCleanup = null;
+    };
+    status("Drag over a page to snip a region. Esc cancels.");
   }
   function snipStart(e) {
-    if (ui.pages.dataset.snip !== "true" || e.button) return;
+    if (snipState !== "armed" || e.button) return;
     const page = e.target.closest(".docs-page"); if (!page || page.dataset.state) return;
     e.preventDefault();
+    setSnipState("dragging");
     const box = page.getBoundingClientRect(), x0 = e.clientX - box.left, y0 = e.clientY - box.top;
     const mark = K.el("div", "docs-snip-mark"); page.append(mark);
     const at = ev => [Math.max(0, Math.min(box.width, ev.clientX - box.left)), Math.max(0, Math.min(box.height, ev.clientY - box.top))];
-    const move = ev => { const [x, y] = at(ev); Object.assign(mark.style, {left: Math.min(x, x0) + "px", top: Math.min(y, y0) + "px", width: Math.abs(x - x0) + "px", height: Math.abs(y - y0) + "px"}); };
-    const up = ev => {
-      removeEventListener("pointermove", move); removeEventListener("pointerup", up);
-      const [x, y] = at(ev);
-      if (Math.abs(x - x0) < 8 || Math.abs(y - y0) < 8) { mark.remove(); return; }
-      const region = [Math.min(x, x0) / box.width, Math.min(y, y0) / box.height, Math.max(x, x0) / box.width, Math.max(y, y0) / box.height].map(v => Math.round(v * 1e6));
-      void snipPreview(Number(page.dataset.page), region, mark);
+    let last = [x0, y0], aborted = false;
+    const stopDrag = G.AtriumPointerDrag.follow(page, e, {
+      move: ev => {
+        const [x, y] = last = at(ev);
+        Object.assign(mark.style, {left: Math.min(x, x0) + "px", top: Math.min(y, y0) + "px", width: Math.abs(x - x0) + "px", height: Math.abs(y - y0) + "px"});
+      },
+      end: ev => {
+        if (aborted) return;
+        const [x, y] = ev ? at(ev) : last;
+        if (!ev || ev.type !== "pointerup" || Math.abs(x - x0) < 8 || Math.abs(y - y0) < 8) {
+          mark.remove();
+          if (snipState === "dragging") setSnipState("armed");
+          return;
+        }
+        const region = [Math.min(x, x0) / box.width, Math.min(y, y0) / box.height, Math.max(x, x0) / box.width, Math.max(y, y0) / box.height].map(v => Math.round(v * 1e6));
+        void snipPreview(Number(page.dataset.page), region, mark);
+      }
+    });
+    snipCleanup = ({disarm = true} = {}) => {
+      aborted = true;
+      stopDrag?.();
+      mark.remove();
+      if (disarm) {
+        removeEventListener("keydown", onSnipEscape, true);
+        setSnipState("idle");
+        status(open_ ? statusText() : "");
+        snipCleanup = null;
+      } else {
+        setSnipState("armed");
+      }
     };
-    addEventListener("pointermove", move); addEventListener("pointerup", up);
   }
   async function snipPreview(page, region, mark) {
-    const o = open_; if (!o) return;
+    const o = open_; if (!o) { mark.remove(); return; }
+    setSnipState("previewing");
     const card = K.el("div", "ui-popover docs-snip-card"); card.setAttribute("role", "dialog"); card.setAttribute("aria-label", "Snip");
     const art = K.el("div", "ui-skeleton docs-snip-art");
     const meta = K.statusLine("Page " + page, {busy: true});
-    const done = () => { card.remove(); mark.remove(); removeEventListener("keydown", esc, true); };
-    const esc = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(); } };
-    addEventListener("keydown", esc, true);
-    const save = K.button("Save…", {size: "sm", disabled: true});
-    const copy = K.button("Copy", {size: "sm", variant: "primary", disabled: true});
-    const actions = K.el("div", "docs-snip-actions"); actions.append(K.button("Cancel", {size: "sm", variant: "quiet", run: done}), save, copy);
-    card.append(art, meta, actions);
-    mark.after(card);
+    let previewUrl = null, closed = false;
+
+    const position = () => {
+      if (!card.isConnected || !mark.isConnected) return;
+      const vr = ui.viewport.getBoundingClientRect(), mr = mark.getBoundingClientRect(), cr = card.getBoundingClientRect();
+      const cap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0;
+      const minTop = Math.max(8, Math.round(cap + 8 - vr.top));
+      const maxTop = Math.max(minTop, Math.round(vr.height - cr.height - 8));
+      const maxLeft = Math.max(8, Math.round(vr.width - cr.width - 8));
+      let top = Math.round(mr.bottom - vr.top + 8);
+      if (top > maxTop) top = Math.round(mr.top - vr.top - cr.height - 8);
+      top = Math.max(minTop, Math.min(maxTop, top));
+      const left = Math.max(8, Math.min(maxLeft, Math.round(mr.left - vr.left)));
+      card.style.left = left + "px";
+      card.style.top = top + "px";
+    };
+
+    const onScroll = () => position();
+    const ro = new ResizeObserver(position);
+    const done = ({disarm = true} = {}) => {
+      if (closed) return;
+      closed = true;
+      ui.pages.removeEventListener("scroll", onScroll);
+      ro.disconnect();
+      if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+      card.remove(); mark.remove();
+      if (disarm) {
+        removeEventListener("keydown", onSnipEscape, true);
+        setSnipState("idle");
+        status(open_ ? statusText() : "");
+        snipCleanup = null;
+      } else {
+        setSnipState("armed");
+      }
+    };
+    snipCleanup = done;
+
+    const session = host.folderProject?.(), doc = host.doc?.();
+    const canPlace = !!session && !session.readOnly && session.canEdit?.(doc?.id) !== false && doc?.kind === "schematic";
+    const cancel = K.button("Cancel", {size: "sm", variant: "quiet", run: () => done({disarm: true})});
+    const save = K.button("Save PNG…", {size: "sm", disabled: true});
+    const copy = K.button("Copy PNG", {size: "sm", disabled: true});
+    const place = K.button("Place on sheet", {size: "sm", variant: "primary", disabled: true});
+    if (!canPlace) place.dataset.tooltip = "Open an editable schematic in a folder project to place this snip.";
+    else place.dataset.tooltip = "Place this snip on the active schematic";
+    const actions = K.el("div", "docs-snip-actions");
+    actions.append(cancel, save, copy, place);
+
+    const copyText = K.button("Copy text", {size: "sm", variant: "quiet", disabled: true});
+    const extractPins = K.button("Extract pins…", {size: "sm", variant: "quiet", disabled: true});
+    const secondary = K.el("div", "docs-snip-secondary");
+    secondary.append(copyText, extractPins);
+
+    card.append(art, meta, actions, secondary);
+    ui.viewport.append(card);
+    ui.pages.addEventListener("scroll", onScroll, {passive: true});
+    ro.observe(ui.viewport);
+    ro.observe(card);
+    position();
+
     try {
       const r = await o.pagesReader.snip({page, region, side: 640});
-      const blob = new Blob([r.png], {type: "image/png"}), img = new Image(); img.src = URL.createObjectURL(blob); img.alt = "Snip of page " + page;
+      if (closed || open_ !== o) return;
+      const blob = new Blob([r.png], {type: "image/png"}), img = new Image();
+      previewUrl = URL.createObjectURL(blob);
+      img.src = previewUrl; img.alt = "Snip of page " + page;
       art.className = "docs-snip-art"; art.replaceChildren(img);
       const mm = r.physical ? r.physical.map((v, i) => Math.round(v * (region[i + 2] - region[i]) / 1e6 * 25.4 / 72)) : null;
       meta.replaceWith(K.statusLine("Page " + page + (mm ? " · " + mm[0] + " × " + mm[1] + " mm" : "") + " · keeps its page link"));
-      copy.disabled = save.disabled = false;
+      save.disabled = copy.disabled = copyText.disabled = extractPins.disabled = false;
+      place.disabled = !canPlace;
+      void img.decode?.().then(position, position);
+      position();
+
       copy.onclick = async () => {
-        try { await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]); G.AtriumToast?.show("Copied the snip. Paste it on a sheet to place it."); done(); }
+        try { await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]); G.AtriumToast?.show("Copied the snip. Paste it on a sheet to place it."); done({disarm: true}); }
         catch { G.AtriumToast?.show("Couldn't copy the image.", {kind: "warn"}); }
       };
       save.onclick = async () => {
-        try { await G.AtriumButterEditor.apply("butter.datasheets.snip", {id: o.ref.id, page, region}); done(); }
+        try { await G.AtriumButterEditor.apply("butter.datasheets.snip", {id: o.ref.id, page, region}); done({disarm: true}); }
         catch (error) { G.AtriumToast?.show(error.message, {kind: "error"}); }
       };
-      copy.focus();
-    } catch (error) { meta.replaceWith(K.statusLine(error.message, {tone: "danger"})); }
+      place.onclick = async () => {
+        try {
+          const [imageUI, bytes] = await Promise.all([
+            G.AtriumLazy.need("AtriumNotebookImageUI"),
+            D().readBytes(o.ref, {load: D().loadFor(o.project.id)})
+          ]);
+          const file = new File([bytes], (o.ref.title || "Datasheet") + ".pdf", {type: "application/pdf"});
+          done({disarm: true});
+          await imageUI.insert({host, file, clipSelection: {page, region}});
+        } catch (error) {
+          if (error?.name !== "AbortError") G.AtriumToast?.show(error.message, {kind: "error"});
+        }
+      };
+      copyText.onclick = async () => {
+        try {
+          const res = await o.pagesReader.text({page, region});
+          const text = joinFields(res?.fields || []);
+          if (!text) { G.AtriumToast?.show("No text in this snip.", {kind: "info"}); done({disarm: true}); return; }
+          await navigator.clipboard.writeText(text);
+          G.AtriumToast?.show("Copied text from the snip.");
+          done({disarm: true});
+        } catch (error) { G.AtriumToast?.show(error.message, {kind: "warn"}); }
+      };
+      extractPins.onclick = () => { done({disarm: true}); void pinTable(region, page); };
+      (canPlace ? place : copy).focus();
+    } catch (error) {
+      if (!closed) { meta.replaceWith(K.statusLine(error.message, {tone: "danger"})); position(); }
+    }
   }
 
-  // ------------------------------------------------------------------ menu
+  function joinFields(fields) {
+    let out = "";
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      out += f.text;
+      if (i < fields.length - 1) out += f.endLine ? "\n" : " ";
+    }
+    return out.trim();
+  }
+
+  // ------------------------------------------------------------------ menu & part actions
+  function selectedPart() {
+    const sel = host?.selection?.() || [], d = host?.doc?.();
+    if (sel.length !== 1 || !d?.items) return null;
+    const item = d.items.find(i => i.id === sel[0]);
+    return item?.kind === "part" ? item : null;
+  }
   function menuEntries() {
-    const o = open_;
+    const o = open_, part = selectedPart();
     return [
       {label: "Open PDF…", run: () => choose()},
       {label: "Show all datasheets", run: () => { release(); panel.querySelector("h2").textContent = "Datasheet"; paint(); }},
       "-",
       {label: "Copy link to page " + (o?.page || ""), enabled: !!o, run: () => copyPageLink()},
+      {label: "Copy page text", enabled: !!o, run: () => copyPageText()},
       {label: "Extract pin table from this page…", enabled: !!o, run: () => pinTable()},
+      "-",
+      {label: "Open selected part's datasheet", enabled: !!part, run: () => openForSelection()},
+      {label: part ? "Assign to " + (part.ref || "selected part") : "Assign to selected part", enabled: !!o && !!part?.def, run: () => assignToSelection()},
       {label: "Embed in project…", enabled: !!o && !o.ref.asset && !!host.folderProject?.(), run: () => embed()}
     ];
   }
@@ -493,18 +992,36 @@ globalThis.AtriumDatasheetReader = (() => {
       await navigator.clipboard.writeText(r.url); G.AtriumToast?.show("Copied the link to page " + o.page + ".");
     } catch (error) { G.AtriumToast?.show(error.message, {kind: "warn"}); }
   }
-  async function pinTable() {
+  async function copyPageText() {
     const o = open_; if (!o) return;
-    status("Reading the pin table on page " + o.page + "…", true);
     try {
-      const r = (await G.AtriumButter.run("butter.datasheets.pin-table", {id: o.ref.id, page: o.page}, {mode: "read"})).result;
+      const res = await o.pagesReader.text({page: o.page, region: FULL});
+      const text = joinFields(res?.fields || []);
+      if (!text) { G.AtriumToast?.show("No text on page " + o.page + ".", {kind: "info"}); return; }
+      await navigator.clipboard.writeText(text);
+      G.AtriumToast?.show("Copied text from page " + o.page + ".");
+    } catch (error) { G.AtriumToast?.show(error.message, {kind: "warn"}); }
+  }
+  async function pinTable(region = FULL, page = open_?.page) {
+    const o = open_; if (!o || !page) return;
+    status("Reading the pin table on page " + page + "…", true);
+    try {
+      const r = (await G.AtriumButter.run("butter.datasheets.pin-table", {id: o.ref.id, page, region}, {mode: "read"})).result;
       status(statusText());
-      if (!r.rows?.length) { setNotice({tone: "info", title: "No table found.", text: "Page " + o.page + " has no table Waffle can read. Try the page with the pin list, or copy the rows by hand."}); return; }
+      if (!r.rows?.length) { setNotice({tone: "info", title: "No table found.", text: "Page " + page + " has no table Waffle can read. Try the page with the pin list, or copy the rows by hand."}); return; }
       if (r.partial) setNotice({tone: "warning", title: "Partial table.", text: "Only the first rows fit. Check the wizard's preview before you build the symbol."});
       host.act?.("symbol-wizard");
       const field = await waitFor(() => document.querySelector("dialog[open] .sw-paste"));
       if (field) { field.value = r.wizardInput.table; field.dispatchEvent(new Event("input", {bubbles: true})); }
     } catch (error) { status(statusText()); setNotice({tone: "danger", title: "Not extracted.", text: error.message}); }
+  }
+  async function assignToSelection() {
+    const o = open_, part = selectedPart();
+    if (!o || !part?.def) return;
+    try {
+      await G.AtriumButterEditor.apply("butter.datasheets.assign-part", {id: o.ref.id, definitionId: part.def});
+      G.AtriumToast?.show("Assigned “" + (o.ref.title || "datasheet") + "” to " + (part.ref || "part") + ".", {kind: "ok"});
+    } catch (error) { G.AtriumToast?.show(error.message, {kind: "error"}); }
   }
   function waitFor(fn, ms = 3000) {
     return new Promise(resolve => { const t0 = performance.now(); const tick = () => { const v = fn(); if (v || performance.now() - t0 > ms) resolve(v); else requestAnimationFrame(tick); }; tick(); });
@@ -522,18 +1039,65 @@ globalThis.AtriumDatasheetReader = (() => {
     }
   }
 
+  // ------------------------------------------------------------------ external entry points
   /** Follow a waffle://…#datasheet:page=N link or a part's Datasheet link. */
   async function openLink({id, page = 1}) { return show(id, page); }
   async function openForSelection() {
-    const p = host.project(), sel = host.selection?.() || [], d = host.doc?.();
-    const item = d?.items?.find(i => sel.includes(i.id)), def = item?.def;
-    const link = Object.values(p.links || {}).find(l => l.source?.objectId === def && l.label === "Datasheet");
-    if (!link) { await ensure(); paint(); setNotice({tone: "info", title: "No datasheet.", text: "This part has no datasheet link. Open a PDF, then assign it to the part."}); return; }
+    if (!await ensure()) return false;
+    const p = host.project(), item = selectedPart(), def = item?.def;
+    const link = item && Object.values(p.links || {}).find(l => (l.source?.objectId === def || l.source?.objectId === item.id) &&
+      (l.label === "Datasheet" || l.target?.kind === "datasheet"));
+    if (!link) { paint(); setNotice({tone: "info", title: "No datasheet.", text: "This part has no datasheet link. Open a PDF, then assign it to the part."}); return false; }
     const page = Number(/page=(\d+)/.exec(link.target.fragment || "")?.[1] || 1);
     return show(link.target.objectId, page);
+  }
+  function clearClipFlash() {
+    clearTimeout(clipFlashTimer); clipFlashTimer = 0;
+    clipFlashEl?.remove(); clipFlashEl = null;
+  }
+  /** Open a sheet image's source clip in the Datasheet Reader at `page` and briefly highlight `region`. */
+  async function openSourceClip({source, name, page = 1, region, bytes} = {}) {
+    if (!await ensure()) return false;
+    let ref = source?.sha256 ? refs().find(r => r.sha256 === source.sha256 && r.byteLength === source.byteLength) : null;
+    try {
+      if (ref) {
+        if (!ref.asset && bytes?.length) {
+          try { await D().openBytes({bytes: new Uint8Array(bytes), name: name || ref.title}); } catch { /* ignore cache errors */ }
+        }
+      } else if (bytes?.length) {
+        ref = await D().referenceBytes({bytes: new Uint8Array(bytes), name: name || "Datasheet"});
+      } else {
+        paint();
+        setNotice({tone: "warning", title: "Source unavailable.", text: "The source PDF for this image could not be found."});
+        return false;
+      }
+      const ok = await show(ref.id, page);
+      if (!ok) return false;
+      if (Array.isArray(region) && region.length === 4 && region.every(Number.isFinite) && region[2] > region[0] && region[3] > region[1]) {
+        clearClipFlash();
+        const node = pageNode(page);
+        if (node) {
+          const flash = clipFlashEl = K.el("div", "docs-clip-flash");
+          flash.dataset.page = String(page);
+          flash.style.left = (region[0] / 10000) + "%";
+          flash.style.top = (region[1] / 10000) + "%";
+          flash.style.width = Math.max(0.2, (region[2] - region[0]) / 10000) + "%";
+          flash.style.height = Math.max(0.2, (region[3] - region[1]) / 10000) + "%";
+          node.append(flash);
+          flash.scrollIntoView({block: "center", inline: "center", behavior: "instant"});
+          clipFlashTimer = setTimeout(clearClipFlash, 2500);
+        }
+      }
+      return true;
+    } catch (error) {
+      paint();
+      setNotice({tone: "danger", title: "Can't open source.", text: error.message});
+      return false;
+    }
   }
 
   G.AtriumPrefs?.on?.("butter.datasheets", ({value}) => { if (value !== true) close(); });
   if (G.document) G.document.addEventListener("pointerdown", e => { if (panel && ui.pages?.contains(e.target)) snipStart(e); }, true);
-  return Object.freeze({toggle, close, show, choose, openLink, openForSelection, isOpen: () => !!panel && !panel.hidden, current: () => open_ && {id: open_.ref.id, page: open_.page, pages: open_.pages}});
+  return Object.freeze({toggle, close, show, choose, openLink, openForSelection, openSourceClip, isOpen: () => !!panel && !panel.hidden,
+    current: () => open_ && {id: open_.ref.id, page: open_.page, pages: open_.pages}});
 })();

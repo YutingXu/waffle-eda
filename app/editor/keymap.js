@@ -366,7 +366,7 @@ globalThis.AtriumKeymap = (() => {
     const when=[focus&&"focus == "+focus,spec.when&&(focus&&/\|\|/.test(spec.when)?"("+spec.when+")":spec.when)].filter(Boolean).join(" && ");
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,inForms:!!spec.inForms,short:spec.short,
-      titles:spec.titles||null,icon:spec.icon,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,palette:builtin?spec.palette:undefined,builtin,order:commandOrder++};
+      titles:spec.titles||null,icon:spec.icon,nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,palette:builtin||spec.palette===false?spec.palette:undefined,builtin,order:commandOrder++};
     cmd.whenTest=compileWhen(cmd.when);
     commands.set(cmd.id,cmd);return cmd;
   }

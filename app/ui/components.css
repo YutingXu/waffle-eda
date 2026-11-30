@@ -243,6 +243,8 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
     text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2);
   }
 }
+:is(.ui-prop-row):has(> :is(.ui-button)) {align-items:center}
+:is(.ui-prop-row) > :is(.ui-button) {justify-self:start;min-inline-size:0;max-inline-size:100%}
 :is(.ui-prop-row)[data-stacked] {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
 :is(.ui-prop-row) > :is(.ui-prop-error) {grid-column:2;color:var(--error);font-size:var(--fs-11)}
 /* Boxed controls fill the value column, so their end edges line up too. */
@@ -797,6 +799,13 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-pager) > :is(.ui-icon-button):first-child > :where(.icon) {scale:-1 1}
 :is(.ui-pager):dir(rtl) > :is(.ui-icon-button) > :where(.icon) {scale:-1 1}
 :is(.ui-pager):dir(rtl) > :is(.ui-icon-button):first-child > :where(.icon) {scale:1 1}
+:is(.ui-pager)[data-editable] > :is(.ui-pager-input) {
+  inline-size:calc(var(--ui-pager-digits,2ch) + var(--s-16));min-inline-size:0;block-size:var(--ctl-h-sm);min-block-size:0;
+  padding:0 var(--s-4);text-align:center;font-size:var(--fs-11);font-variant-numeric:tabular-nums;appearance:textfield;
+}
+:is(.ui-pager)[data-editable] > :is(.ui-pager-input)::-webkit-inner-spin-button,
+:is(.ui-pager)[data-editable] > :is(.ui-pager-input)::-webkit-outer-spin-button {appearance:none;margin:0}
+:is(.ui-pager)[data-editable] > :is(.ui-pager-position) {min-inline-size:auto;padding-inline:var(--s-2)}
 
 /* ---- Steps: an ordered list of work (macro steps, a job's stages) with each step's state --------- */
 :is(.ui-steps) {display:grid;gap:0;margin:0;padding:0;list-style:none;counter-reset:ui-step}

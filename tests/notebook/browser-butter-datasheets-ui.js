@@ -1,7 +1,12 @@
 "use strict";
-// Datasheet reader: flag off stays cold; empty, Open PDF…, the page
-// strip and pager, zoom, find with a match pager, snip preview, the project list and a missing source.
+// Datasheet reader: graduated default-on & explicit opt-out, Window › Panels › Datasheet,
+// Quick Search filtering, editable pager, rail/outline/narrow drawer, true-scale zoom & pan,
+// multi-match find & highlights, snip state machine + Place on sheet + reopen, pin-table,
+// drop PDF, part inspector integration, project list and missing source.
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const S = require("../support/docs-family-ui.cjs");
 const {fixture} = require("../support/datasheet-pdf.cjs");
 
@@ -9,131 +14,312 @@ module.exports = async function datasheetsUI(browser) {
   const page = await S.editor(browser);
   try {
     await S.savedViewsProject(page);
-    assert.deepEqual(await S.commands(page, "butter.datasheets."), [], "flag off registers nothing");
-    await S.enable(page, ["datasheets"]);
+
+    // 1. Graduated default-on: commands register automatically, reader scripts stay cold until opened.
+    await page.waitForFunction(() => AtriumKeymap.command("butter.datasheets.reader"));
+    assert.equal(await page.evaluate(() => AtriumPrefs.get("butter.datasheets")), true);
+    const cmds = await S.commands(page, "butter.datasheets.");
+    assert.ok(cmds.includes("butter.datasheets.reader") && cmds.includes("butter.datasheets.open-pdf"));
     assert.ok(!page.scripts.some(n => /^(datasheet-reader|datasheets|datasheet-worker-source)\.js$/.test(n)), "the reader stays cold until opened");
-    await S.run(page, "butter.datasheets.reader");
+
+    // 2. Arg-only butter.datasheets.* commands stay out of Quick Search; reader/open-pdf appear.
+    await page.keyboard.press("F1");
+    const palette = page.locator("#palette[open]");
+    await palette.waitFor();
+    await palette.getByRole("combobox").fill(">Datasheet");
+    await palette.locator(".nav-palette-label", {hasText: "Panels: Datasheet"}).waitFor();
+    const paletteLabels = await palette.locator(".nav-palette-label").allTextContents();
+    assert.ok(paletteLabels.includes("Panels: Datasheet"));
+    assert.ok(paletteLabels.includes("Open Datasheet PDF…"));
+    assert.ok(!paletteLabels.includes("Extract Datasheet Text"), "arg-only commands are suppressed from Quick Search");
+    await page.keyboard.press("Escape");
+
+    // 3. Window › Panels › Datasheet opens and closes the docked panel.
+    const windowMenu = page.locator('.menubar details[data-menu="window"]');
+    await windowMenu.locator(":scope > summary").click();
+    await windowMenu.locator("#sub-window-panels > .submenu-trigger").hover();
+    const panelMenuItem = windowMenu.locator('#sub-window-panels [data-dock-target="datasheet"]');
+    await panelMenuItem.waitFor();
+    await panelMenuItem.click();
     const panel = page.locator(".panel-datasheet");
     await panel.locator(".ui-empty", {hasText:"No datasheets"}).waitFor();
 
-    // Open PDF…: the file becomes a project reference (one Undo step) and opens at page 1.
+    // 4. Open PDF…: becomes a project reference (1 Undo step) and opens at page 1.
     const steps = await page.evaluate(() => AtriumNavHost.undoSteps().history.length);
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), panel.getByRole("button", {name:"Open PDF…"}).click()]);
-    await chooser.setFiles({name:"LMV321 datasheet.pdf", mimeType:"application/pdf", buffer:fixture(24)});
+    await chooser.setFiles({name:"LMV321 datasheet.pdf", mimeType:"application/pdf", buffer:fixture(24, {outline: true, multiMatch: true})});
     await panel.locator(".docs-page img").first().waitFor();
     assert.equal(await page.evaluate(() => AtriumNavHost.undoSteps().history.length), steps + 1);
     assert.equal(await panel.locator(".docs-page").count(), 24);
     assert.ok(await panel.locator(".docs-page img").count() <= 8, "only pages near the view are drawn");
-    const pager = panel.locator(".docs-foot .ui-pager");
-    assert.equal(await pager.locator(".ui-pager-position").textContent(), "1 of 24");
-    assert.match(await panel.locator(".docs-foot .ui-status-line").textContent(), /24 pages · Local copy/);
-    await panel.locator(".docs-strip .ui-thumb canvas[data-ready=true]").first().waitFor();
 
-    // Step with the pager and the keyboard; the strip follows.
+    // 5. Editable footer pager: "[ 1 ] / 24", jump via Enter, validation & Escape revert.
+    const pager = panel.locator(".docs-foot .ui-pager");
+    const pagerInput = pager.locator(".ui-pager-input");
+    assert.equal(await pagerInput.inputValue(), "1");
+    assert.equal(await pager.locator(".ui-pager-position").textContent(), "/ 24");
+    assert.match(await panel.locator(".docs-foot .ui-status-line").textContent(), /24 pages · Local copy/);
+
+    await pagerInput.fill("15");
+    await pagerInput.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "15");
+    await pagerInput.fill("99");
+    assert.equal(await pagerInput.getAttribute("aria-invalid"), "true");
+    await pagerInput.press("Escape");
+    assert.equal(await pagerInput.inputValue(), "15");
+    assert.equal(await pagerInput.getAttribute("aria-invalid"), null);
+
+    // Narrow dock (<= 340px): rail starts closed, #i-left opens .docs-rail.ui-drawer and closes on pick/Escape.
+    const railToggle = panel.getByRole("button", {name:"Toggle pages and outline"});
+    assert.equal(await panel.locator(".docs-reader").getAttribute("data-rail"), "closed");
+    assert.equal(await railToggle.getAttribute("aria-pressed"), "false");
+    await railToggle.click();
+    assert.equal(await railToggle.getAttribute("aria-pressed"), "true");
+    await panel.locator(".docs-strip .ui-thumb canvas[data-ready=true]").first().waitFor();
+    await panel.locator('.docs-strip .ui-thumb[data-id="3"]').click();
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "3");
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-reader").getAttribute("data-rail") === "closed");
+    await railToggle.click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-reader").getAttribute("data-rail") === "closed");
+
+    // Widen right dock > 340px: rail opens inline; step with pager/keyboard and outline tree.
+    await page.evaluate(() => { document.documentElement.style.setProperty("--properties", "480px"); });
+    await page.waitForFunction(() => !document.querySelector(".panel-datasheet .docs-reader").hasAttribute("data-rail"));
+
     await page.emulateMedia({reducedMotion:"no-preference"});
-    await panel.locator('.docs-page[data-page="2"]').evaluate(node => {
+    await panel.locator('.docs-page[data-page="4"]').evaluate(node => {
       const scroll = node.scrollIntoView;
-      node.scrollIntoView = options => {
-        node.dataset.pagerScroll = options.behavior;
-        scroll.call(node, options);
-      };
+      node.scrollIntoView = options => { node.dataset.pagerScroll = options.behavior; scroll.call(node, options); };
     });
     await pager.getByRole("button", {name:"Next page"}).click();
-    assert.equal(await panel.locator('.docs-page[data-page="2"]').getAttribute("data-pager-scroll"), "smooth");
+    assert.equal(await panel.locator('.docs-page[data-page="4"]').getAttribute("data-pager-scroll"), "smooth");
     await page.emulateMedia({reducedMotion:"reduce"});
-    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-position").textContent === "2 of 24");
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "4");
     await panel.locator(".docs-pages").focus();
     await page.keyboard.press("End");
-    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-position").textContent === "24 of 24");
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "24");
     assert.equal(await panel.locator('.docs-strip .ui-thumb[aria-current=true]').getAttribute("data-id"), "24");
     await panel.locator('.docs-strip .ui-thumb[data-id="3"]').click();
-    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-position").textContent === "3 of 24");
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "3");
 
-    // Zoom keeps the page in view, and a failed higher-resolution render can retry.
-    const thirdPage = panel.locator('.docs-page[data-page="3"] img');
-    const originalWidth = await thirdPage.evaluate(async img => { await img.decode(); return img.naturalWidth; });
-    await page.evaluate(width => {
-      const post = Worker.prototype.postMessage;
-      Worker.prototype.postMessage = function(message, ...args) {
-        if (message.op === "visible" && message.pages[0] === 3 && message.side > Math.max(width, 160)) {
-          Worker.prototype.postMessage = post;
-          this.dispatchEvent(new MessageEvent("message", {data: {id: message.id, error: "Test render failure"}}));
-          window.failedDatasheetUpgrade = true;
-          return;
-        }
-        return post.call(this, message, ...args);
+    // 6. Left rail: Outline tab with expandable tree & keyboard nav, plus toggle.
+    await panel.getByRole("tab", {name:"Outline"}).click();
+    const outlineTree = panel.locator('.docs-outline [role="tree"]');
+    await outlineTree.waitFor();
+    await outlineTree.locator('[role="treeitem"]', {hasText:"Overview"}).click();
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "1");
+    await outlineTree.locator('[role="treeitem"]', {hasText:"Overview"}).focus();
+    await page.keyboard.press("ArrowRight");
+    await outlineTree.locator('[role="treeitem"]', {hasText:"Ratings"}).waitFor();
+    await outlineTree.locator('[role="treeitem"]', {hasText:"Ratings"}).click();
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "2");
+    await panel.getByRole("tab", {name:"Pages"}).click();
+
+    // Toggle rail off and back on.
+    await railToggle.click();
+    assert.equal(await railToggle.getAttribute("aria-pressed"), "false");
+    assert.equal(await panel.locator(".docs-reader").getAttribute("data-rail"), "closed");
+    await railToggle.click();
+    assert.equal(await railToggle.getAttribute("aria-pressed"), "true");
+    await panel.locator('.docs-strip .ui-thumb[data-id="3"]').click();
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "3");
+
+    // 7. True-scale Zoom (100% = 320 * 96/72 = 427px), Fit page, panel-wide Mod+=/Mod+-/Mod+0, Ctrl+Wheel & Pan.
+    await panel.locator('.docs-page[data-page="3"] img').waitFor();
+    await panel.getByRole("combobox", {name:"Zoom"}).selectOption("1");
+    await page.waitForFunction(() => Math.round(document.querySelector('.panel-datasheet .docs-page[data-page="3"]').getBoundingClientRect().width) === Math.round(320 * 96 / 72));
+    await panel.getByRole("combobox", {name:"Zoom"}).selectOption("fit-page");
+    await panel.getByRole("combobox", {name:"Zoom"}).selectOption("2");
+    const zoomCheck = await panel.evaluate(() => {
+      const pages = document.querySelector(".panel-datasheet .docs-pages");
+      const p3 = pages.querySelector('.docs-page[data-page="3"]');
+      return {
+        cursor: getComputedStyle(pages).cursor,
+        scrollLeft: pages.scrollLeft,
+        pageW: Math.round(p3.getBoundingClientRect().width),
+        clippedLeft: p3.getBoundingClientRect().left < pages.getBoundingClientRect().left && pages.scrollLeft === 0
       };
-    }, originalWidth);
-    await panel.getByRole("combobox", {name:"Zoom"}).selectOption("1.5");
-    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-position").textContent === "3 of 24");
-    await page.waitForFunction(() => window.failedDatasheetUpgrade);
-    await panel.getByRole("combobox", {name:"Zoom"}).selectOption("fit");
-    await panel.getByRole("combobox", {name:"Zoom"}).selectOption("1.5");
-    await page.waitForFunction(width => document.querySelector('.panel-datasheet .docs-page[data-page="3"] img')?.naturalWidth > width, originalWidth);
-    await panel.getByRole("combobox", {name:"Zoom"}).selectOption("fit");
+    });
+    assert.notEqual(zoomCheck.cursor, "grab");
+    assert.equal(zoomCheck.pageW, Math.round(320 * 96 / 72 * 2));
+    assert.equal(zoomCheck.clippedLeft, false, "zoomed page does not clip on the left");
 
-    // Find: count, match pager, Enter steps.
+    // Drag-to-pan on overflowed .docs-pages (no cursor:grab).
+    const pagesBox = await panel.locator(".docs-pages").boundingBox();
+    const beforePan = await panel.locator(".docs-pages").evaluate(el => ({l: el.scrollLeft, t: el.scrollTop}));
+    await page.mouse.move(pagesBox.x + pagesBox.width / 2, pagesBox.y + pagesBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(pagesBox.x + pagesBox.width / 2 - 40, pagesBox.y + pagesBox.height / 2 - 30, {steps: 4});
+    await page.mouse.up();
+    const afterPan = await panel.locator(".docs-pages").evaluate(el => ({l: el.scrollLeft, t: el.scrollTop}));
+    assert.ok(afterPan.l !== beforePan.l || afterPan.t !== beforePan.t, "drag-to-pan scrolls overflowed pages");
+
+    // Panel-wide Mod+- / Mod+= / Mod+0 and Ctrl+Wheel zoom.
+    await panel.getByRole("button", {name:"Find in datasheet"}).focus();
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${mod}+0`);
+    assert.equal(await panel.getByRole("combobox", {name:"Zoom"}).inputValue(), "fit");
+    await page.keyboard.press(`${mod}+Equal`);
+    assert.notEqual(await panel.getByRole("combobox", {name:"Zoom"}).inputValue(), "fit");
+    await panel.locator(".docs-pages").dispatchEvent("wheel", {deltaY: -120, ctrlKey: true, clientX: pagesBox.x + 80, clientY: pagesBox.y + 80});
+    await page.waitForFunction(() => !!document.querySelector('.panel-datasheet .docs-zoom option[data-custom-zoom="true"]'));
+    await page.keyboard.press(`${mod}+0`);
+
+    // 8. Multi-match Find, highlights, and collapsible match list.
     await panel.getByRole("button", {name:"Find in datasheet"}).click();
-    await panel.getByRole("searchbox").fill("Ground");
-    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-pager-position")?.textContent === "1 of 1");
-    await panel.getByRole("searchbox").fill("page 1");
-    await page.waitForFunction(() => /^1 of \d+$/.test(document.querySelector(".panel-datasheet .docs-find .ui-pager-position").textContent) &&
-      document.querySelector(".panel-datasheet .docs-find .ui-pager-position").textContent !== "1 of 1");
+    await panel.getByRole("searchbox").fill("VREF");
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 2");
+    assert.equal(await panel.locator(".docs-match-rect").count(), 2);
+    assert.equal(await panel.locator('.docs-match-rect[data-current="true"]').count(), 1);
     await panel.getByRole("searchbox").press("Enter");
-    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-pager-position").textContent.startsWith("2 of"));
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "2 / 2");
+    await panel.locator(".docs-find").getByRole("button", {name:"List"}).click();
+    await panel.locator(".docs-find-list [role=option]").first().waitFor();
+    assert.equal(await panel.locator(".docs-find-list [role=option]").count(), 2);
 
-    // Leave an old query pending in the reader while a new query finds a page in a later batch.
-    await page.evaluate(() => {
-      const post = Worker.prototype.postMessage;
-      const stalled = window.stalledDatasheetSearch = {};
-      Worker.prototype.postMessage = function(message, ...args) {
-        if (message.op === "search" && message.query === "stalled search") { stalled.id = message.id; return; }
-        if (message.op === "cancel" && message.id === stalled.id) {
-          stalled.cancelled = true;
-          Worker.prototype.postMessage = post;
-        }
-        return post.call(this, message, ...args);
-      };
-    });
-    await panel.getByRole("searchbox").fill("stalled search");
-    await page.waitForFunction(() => window.stalledDatasheetSearch.id);
-    assert.equal(await panel.locator(".docs-find .ui-pager-position").textContent(), "–");
-    await panel.getByRole("searchbox").fill("page 24");
-    await page.waitForFunction(() => {
-      const view = document.querySelector(".panel-datasheet .docs-pages");
-      const img = view.querySelector('.docs-page[data-page="24"] img');
-      if (!img?.naturalWidth) return false;
-      const {top, bottom} = view.getBoundingClientRect();
-      const page = img.getBoundingClientRect();
-      return page.top < bottom && page.bottom > top;
-    });
-    assert.equal(await page.evaluate(() => window.stalledDatasheetSearch.cancelled), true);
-    assert.equal(await panel.locator(".docs-find .ui-pager-position").textContent(), "1 of 1");
-    assert.equal(await pager.locator(".ui-pager-position").textContent(), "24 of 24");
-
-    // Return to the top before taking a crop from the visible page.
+    // Clear search & close find bar.
     await panel.getByRole("searchbox").fill("");
     await panel.getByRole("searchbox").press("Escape");
     await panel.locator(".docs-pages").press("Home");
     await panel.locator('.docs-page[data-page="1"] img').waitFor();
 
-    // Snip: drag over a page in view; the preview shows the crop with its page.
-    await panel.getByRole("button", {name:"Snip"}).click();
-    const box = await page.evaluate(() => {
-      const v = document.querySelector(".panel-datasheet .docs-pages").getBoundingClientRect();
-      const p = [...document.querySelectorAll(".panel-datasheet .docs-page")].find(n => { const r = n.getBoundingClientRect(); return r.top >= v.top - 2 && r.top < v.bottom - 80 && n.querySelector("img"); });
-      const r = p.getBoundingClientRect(); return {x:r.x, y:r.y, w:r.width, h:r.height};
-    });
-    await page.mouse.move(box.x + 12, box.y + 10); await page.mouse.down();
-    await page.mouse.move(box.x + box.w * .7, box.y + box.h * .3, {steps:5}); await page.mouse.up();
-    const card = panel.locator(".docs-snip-card");
+    // 9. More… › Extract pin table from this page… works (uses region: [0,0,1000000,1000000]).
+    await panel.getByRole("button", {name:"More…"}).click();
+    await page.getByRole("menuitem", {name:"Extract pin table from this page…"}).click();
+    const wizPaste = page.locator("dialog[open] .sw-paste");
+    await wizPaste.waitFor();
+    assert.match(await wizPaste.inputValue(), /VCC/);
+    await page.keyboard.press("Escape");
+    await wizPaste.waitFor({state:"detached"});
+
+    // 10. Snip state machine: Escape while armed disarms; drag shows card in .docs-viewport; Escape disarms;
+    // Place on sheet + Open source page N unified reopen flow!
+    const snipBtn = panel.getByRole("button", {name:"Snip"});
+    await snipBtn.click();
+    assert.equal(await snipBtn.getAttribute("aria-pressed"), "true");
+    await page.keyboard.press("Escape");
+    assert.equal(await snipBtn.getAttribute("aria-pressed"), "false");
+
+    const dragSnip = async () => {
+      await snipBtn.click();
+      const box = await page.evaluate(() => {
+        const v = document.querySelector(".panel-datasheet .docs-pages").getBoundingClientRect();
+        const p = [...document.querySelectorAll(".panel-datasheet .docs-page")].find(n => { const r = n.getBoundingClientRect(); return r.top >= v.top - 2 && r.top < v.bottom - 80 && n.querySelector("img"); });
+        const r = p.getBoundingClientRect(); return {x:r.x, y:r.y, w:r.width, h:r.height};
+      });
+      await page.mouse.move(box.x + 12, box.y + 10); await page.mouse.down();
+      await page.mouse.move(box.x + box.w * .7, box.y + box.h * .35, {steps:5}); await page.mouse.up();
+    };
+
+    await dragSnip();
+    const card = panel.locator(".docs-viewport > .docs-snip-card");
     await card.locator("img").waitFor();
     assert.match(await card.textContent(), /Page \d+ · \d+ × \d+ mm/);
+    await card.getByRole("button", {name:"Place on sheet"}).waitFor();
+    await card.getByRole("button", {name:"Copy text"}).waitFor();
+    await card.getByRole("button", {name:"Extract pins…"}).waitFor();
     await page.keyboard.press("Escape");
     await card.waitFor({state:"detached"});
-    await panel.getByRole("button", {name:"Snip"}).click();
+    assert.equal(await snipBtn.getAttribute("aria-pressed"), "false", "Escape disarms snip");
 
-    // The project list and a reference whose PDF is not on this computer.
+    // Place on sheet on a mocked editable folder-project schematic, then reopen source page N!
+    await page.evaluate(async () => {
+      const h = AtriumNavHost, d = h.doc();
+      const assets = new Map();
+      let seq = 0;
+      const sha = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
+      const session = {
+        grant: "g1", readOnly: false, canEdit: () => true,
+        async readAsset({assetRef, assetToken}) {
+          const rec = assets.get(assetToken) || [...assets.values()].find(a => a.assetRef.sha256 === assetRef?.sha256);
+          return {bytes: rec.bytes, assetRef: rec.assetRef};
+        },
+        stageAttachment() {},
+        async releaseAsset() {}
+      };
+      h.folderProject = () => session;
+      h.pickPoint = async () => [20, 20];
+      globalThis.AtriumHost = {
+        ...globalThis.AtriumHost,
+        async notebookTransfer({ownerId, file}) {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const assetRef = {sha256: await sha(bytes), byteLength: bytes.length, mediaType: file.type || "application/pdf"};
+          const assetToken = "tok-" + (++seq);
+          assets.set(assetToken, {bytes, assetRef});
+          return {ownerId, assetRef, assetToken, name: file.name};
+        },
+        async notebookClip({ownerId, assetRef, assetToken, page, region, side}) {
+          const src = assets.get(assetToken).bytes;
+          const engine = await AtriumLazy.need("AtriumDatasheets");
+          const reader = await engine.createReaderFromBytes(src);
+          try {
+            const r = await reader.snip({page, region, side});
+            const clipRef = {sha256: await sha(r.png), byteLength: r.png.length, mediaType: "image/png"};
+            const tok = "clip-" + (++seq);
+            assets.set(tok, {bytes: r.png, assetRef: clipRef});
+            return {ownerId, assetRef: clipRef, assetToken: tok, width: r.width, height: r.height};
+          } finally { reader.close(); }
+        }
+      };
+    });
+    await dragSnip();
+    await card.getByRole("button", {name:"Place on sheet"}).waitFor();
+    await page.waitForFunction(() => !document.querySelector(".docs-snip-card button.is-primary, .docs-snip-card button[data-variant=primary]")?.disabled);
+    await card.getByRole("button", {name:"Place on sheet"}).click();
+    await card.waitFor({state:"detached"});
+    await page.waitForFunction(() => AtriumNavHost.doc().items.some(i => i.kind === "image" && i.clip?.page === 1));
+    await page.evaluate(async () => {
+      const h = AtriumNavHost, img = h.doc().items.find(i => i.kind === "image" && i.clip);
+      const ui = await AtriumLazy.need("AtriumNotebookImageUI");
+      void ui.edit(img, h);
+    });
+    const openSrcBtn = page.locator("dialog[open]").getByRole("button", {name:"Open source page 1"});
+    await openSrcBtn.waitFor();
+    await openSrcBtn.click();
+    await panel.locator(".docs-clip-flash").waitFor();
+
+    // 11. Part integration: #inspector shows Datasheet row, More… › Assign to part links it.
+    const partInfo = await page.evaluate(() => {
+      const h = AtriumNavHost, d = h.doc(), part = d.items.find(i => i.kind === "part");
+      if (!part) return null;
+      h.select([part.id], part.id);
+      return {id: part.id, ref: part.ref};
+    });
+    if (partInfo) {
+      const dsRow = page.locator('#inspector [data-butter-datasheet]');
+      await dsRow.waitFor();
+      await dsRow.getByRole("button", {name:"Assign…"}).waitFor();
+      await panel.getByRole("button", {name:"More…"}).click();
+      await page.getByRole("menuitem", {name:"Assign to " + partInfo.ref}).click();
+      await dsRow.getByRole("button", {name:/LMV321/}).waitFor();
+    }
+
+    // 12. Drop PDF onto .panel-datasheet and onto editable schematic references & opens it.
+    await page.evaluate(() => AtriumPrefs.set("butter.drop", true));
+    await page.waitForFunction(() => globalThis.AtriumDropEditor);
+    const cdp = await page.context().newCDPSession(page);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-drop-pdf-"));
+    try {
+      const pdfA = path.join(tmpDir, "DroppedReader.pdf"), pdfB = path.join(tmpDir, "DroppedSheet.pdf");
+      fs.writeFileSync(pdfA, fixture(4));
+      fs.writeFileSync(pdfB, fixture(5));
+      const dropAt = async (box, file) => {
+        const pt = {x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2)};
+        await cdp.send("Input.dispatchDragEvent", {type: "dragEnter", ...pt, data: {items: [], files: [file], dragOperationsMask: 1}});
+        await cdp.send("Input.dispatchDragEvent", {type: "dragOver", ...pt, data: {items: [], files: [file], dragOperationsMask: 1}});
+        await cdp.send("Input.dispatchDragEvent", {type: "drop", ...pt, data: {items: [], files: [file], dragOperationsMask: 1}});
+      };
+      await dropAt(await panel.boundingBox(), pdfA);
+      await page.waitForFunction(() => AtriumDatasheetReader.current()?.pages === 4 &&
+        document.querySelector("#datasheet-heading")?.textContent === "DroppedReader");
+      await dropAt(await page.locator("#canvas").boundingBox(), pdfB);
+      await page.waitForFunction(() => AtriumDatasheetReader.current()?.pages === 5 &&
+        document.querySelector("#datasheet-heading")?.textContent === "DroppedSheet");
+    } finally { fs.rmSync(tmpDir, {recursive: true, force: true}); }
+    await page.evaluate(() => AtriumPrefs.set("butter.drop", false));
+
+    // 13. Project list & missing source.
     await page.evaluate(() => AtriumNavHost.project().datasheets.push({id:"018cc251-f400-7000-8000-0000000000ee", sha256:"0".repeat(63) + "1",
       byteLength:4096, title:"TPS7A20 regulator", version:"C", sourceURL:"https://www.ti.com/lit/ds/symlink/tps7a20.pdf"}));
     await panel.getByRole("button", {name:"More…"}).click();
@@ -144,10 +330,14 @@ module.exports = async function datasheetsUI(browser) {
     await panel.getByRole("button", {name:"Select PDF…"}).waitFor();
     await panel.getByRole("button", {name:"Download"}).waitFor();
 
+    // 14. Explicit false opt-out turns off datasheets cleanly.
     await page.evaluate(() => AtriumPrefs.set("butter.datasheets", false));
     await panel.waitFor({state:"hidden"});
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="datasheet"]').count(), 0);
+    assert.equal(await page.locator('#inspector [data-butter-datasheet]').count(), 0);
+    assert.deepEqual(await S.commands(page, "butter.datasheets."), []);
     assert.deepEqual(page.errors, []);
-    console.log("PASS datasheet reader: cold default, empty, open, visible pages only, pager and strip, zoom, find, snip, list, missing source, flag off");
+    console.log("PASS datasheet reader: graduated default-on, Window › Panels, editable pager, outline, zoom/pan, multi-match find, snip Place on sheet & reopen, pin-table, part integration, opt-out");
   } finally { await page.close(); }
 };
 

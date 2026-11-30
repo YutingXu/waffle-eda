@@ -392,8 +392,12 @@ globalThis.AtriumDatasheets = (() => {
     }
     signal?.addEventListener("abort",close,{once:true});
     if (signal?.aborted) close();
-    return Object.freeze({visible,close,info:options=>read("info",options),text:options=>read("text",options),
+    return Object.freeze({visible,close,info:options=>read("info",options),outline:options=>read("outline",options),text:options=>read("text",options),
       table:options=>read("table",options),search:options=>read("search",options),snip:options=>read("snip",options)});
+  }
+  async function readBytes(ref,{load,signal,current}={}) {
+    const bytes = await checkedSource(ref,load,signal,current);
+    return bytes.slice();
   }
   async function createReaderFromBytes(input,{signal}={}) {
     check(signal);
@@ -402,5 +406,5 @@ globalThis.AtriumDatasheets = (() => {
     return createReader({sha256,byteLength:bytes.byteLength},{load:()=>bytes,signal});
   }
   const metrics = () => ({parseRequests,liveReaders});
-  return Object.freeze({openBytes,createReader,createReaderFromBytes,resolveFragment:G.AtriumDatasheetRecord.resolveFragment,safeURL,metrics,input,referenceBytes,chooseEmbedded,loadFor,download});
+  return Object.freeze({openBytes,readBytes,createReader,createReaderFromBytes,resolveFragment:G.AtriumDatasheetRecord.resolveFragment,safeURL,metrics,input,referenceBytes,chooseEmbedded,loadFor,download});
 })();

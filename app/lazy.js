@@ -988,7 +988,7 @@ globalThis.AtriumLazy = (() => {
   }
   function numericFocus(event) {
     const input=event.target;
-    if (input?.tagName!=="INPUT" || input.disabled || input.readOnly ||
+    if (input?.tagName!=="INPUT" || input.disabled || input.readOnly || input.classList.contains("ui-pager-input") ||
         !(input.type==="number" || input.waffleNumeric || input.dataset?.numericUnit!=null || input.inputMode==="decimal")) return;
     // An ordinary unbound spinner keeps the browser's original synchronous commit.
     if(input.type==="number" && !input.waffleNumeric && input.dataset.unit==null && !input.waffleNativeNumber){

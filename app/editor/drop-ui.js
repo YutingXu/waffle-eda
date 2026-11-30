@@ -87,9 +87,10 @@ globalThis.AtriumDropUI = (() => {
     }
     if (offer.clip) return onCanvas ? {state:"over", text:"Drop to paste here"} : {state:"ready", text:"Drop on the canvas to paste"};
     if (offer.count > 1) return {state:onCanvas ? "over" : "ready", text:"Drop to open " + plural(offer.count, "file")};
-    const k = fileKind(offer.mimes[0] ?? "");
+    const k = fileKind(offer.mimes[0] ?? ""), datasheets = G.AtriumPrefs?.get("butter.datasheets") === true;
+    if (k === "pdf" && datasheets && event.target?.closest?.(".panel-datasheet"))
+      return {state:"over", text:"Drop to open in Datasheet Reader"};
     if (!onCanvas) return {state:"ready", text:k === "other" ? "Drop to open the file" : "Drop on the canvas to use the file"};
-    const datasheets = G.AtriumPrefs?.get("butter.datasheets") === true;
     if (k === "csv") return kind === "schematic" && item?.widget?.type === "table" ? {state:"over", text:"Drop to add rows to " + name(item)}
       : {state:"denied", text:"CSV files go into a schematic table"};
     if (k === "pdf") return kind === "schematic"
@@ -124,7 +125,7 @@ globalThis.AtriumDropUI = (() => {
       if (!enabled() || transfer?.busy) return;
       offer ??= offerOf(event.dataTransfer);
       if (!offer) return;
-      const p = preview(offer, event), stage = event.target?.closest?.("#editor-panes .split-pane") ?? null;
+      const p = preview(offer, event), stage = event.target?.closest?.("#editor-panes .split-pane, .panel-datasheet") ?? null;
       light(stage, stage ? p.state : null);
       if (p.state === "denied") { event.preventDefault(); event.dataTransfer.dropEffect = "none"; }
       say(p.text, {tone:p.state === "denied" ? "warning" : null});

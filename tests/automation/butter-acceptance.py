@@ -248,6 +248,8 @@ def run_dynamic_feature(feature, specs, fixture):
     assert set(coverage) == set(names), (feature, "Dynamic command receipt mismatch", sorted(set(coverage) ^ set(names)))
     for name, spec in names.items():
         required = {"off", "read", "cliRead"} if spec["kind"] == "read" else {"off", "plan", "cliPlan", "denied", "write"}
+        if feature in GRADUATED:
+            required.discard("off")
         if spec["kind"] == "edit":
             required.add("proposal")
         if name in session_cli:

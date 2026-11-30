@@ -46,10 +46,9 @@ def coverage(project, pdf, identity, definition):
     assert set(cases) == set(kinds)
     prior = A["authored_files"](project.parent)
     modes = {}
-    flags = ("--enable-butter","datasheets","--datasheet-input","benchmark=" + str(pdf))
-    with A["Stdio"](A["server"](project)) as disabled, A["Stdio"](A["server"](project,*flags)) as client:
+    flags = ("--datasheet-input","benchmark=" + str(pdf))
+    with A["Stdio"](A["server"](project,*flags)) as client:
         for name,(args,mode) in cases.items():
-            assert run(disabled,name,args,mode,True)["code"] == "butter_disabled"
             command = "butter.datasheets." + name
             unavailable = name == "snip" and not os.environ.get("WAFFLE_PDF_CANVAS_ROOT")
             call = {"command":command,"args":args,"mode":mode}
@@ -58,10 +57,10 @@ def coverage(project, pdf, identity, definition):
                                  text=True,capture_output=True,timeout=25)
             if unavailable:
                 assert result["code"] == "pdf_raster_unavailable" and cli.returncode == 1
-                modes[name] = ["off"]
+                modes[name] = []
             else:
                 assert cli.returncode == 0 and result["command"] == command and json.loads(cli.stdout)["command"] == command, cli.stderr
-                modes[name] = ["off",mode,"cli" + mode.title()]
+                modes[name] = [mode,"cli" + mode.title()]
             if kinds[name] in ("edit","output"):
                 assert run(client,name,args,"write",True)["code"] == "write_not_allowed"
                 modes[name].append("denied")
@@ -127,11 +126,10 @@ def main():
         root = top / "reference"
         project = fixture(root)
         initial = A["authored_files"](root)
-        with A["Stdio"](A["server"](project)) as disabled:
-            assert run(disabled, "list", denied=True)["code"] == "butter_disabled"
+        with A["Stdio"](A["server"](project)) as default_client:
+            assert run(default_client, "list")["total"] == 0
         assert not Path(os.environ["XDG_CACHE_HOME"]).exists()
-        with A["Stdio"](A["server"](project, *FLAGS, "--enable-butter", "links",
-                                    "--datasheet-input", "benchmark=" + str(pdf))) as client:
+        with A["Stdio"](A["server"](project, "--allow-write", "--datasheet-input", "benchmark=" + str(pdf))) as client:
             assert run(client, "list")["total"] == 0
             assert run(client, "reference", {"path": str(pdf)}, "write", True)["code"] == "invalid_arguments"
             assert run(client, "reference", {"grant": "foreign"}, "write", True)["code"] == "datasheet_grant_required"
