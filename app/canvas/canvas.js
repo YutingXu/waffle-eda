@@ -1480,9 +1480,12 @@ globalThis.AtriumCanvas = (() => {
       const c=sync(doc,defs),b=c.bounds;
       // A view that holds the whole design skips the grid walk and the sort.
       if(b && box[0]<=b[0] && box[1]<=b[1] && box[2]>=b[2] && box[3]>=b[3])return keep?c.all.filter(keep):c.all.slice();
-      // While the grid is being built, query every exact cached bound in document order.
-      // Selection, snapping and the frame never consume a partial grid.
-      if(c.preparation)return c.all.filter(item=>(!keep||keep(item))&&AtriumSpatial.overlaps(c.boxes.get(item),box));
+      // Outside the cached scene there are no hits. Inside it, query every exact
+      // bound in document order until the grid is complete.
+      if(c.preparation){
+        if(!b || !AtriumSpatial.overlaps(b,box))return [];
+        return c.all.filter(item=>(!keep||keep(item))&&AtriumSpatial.overlaps(c.boxes.get(item),box));
+      }
       return spatial(c).query(box,c.all,keep);
     }
     function paintLayers(doc,defs,i){
