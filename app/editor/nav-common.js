@@ -147,10 +147,19 @@ globalThis.AtriumNavCommon = (() => {
         })) event.stopPropagation();
         else clear(event);
       }, options);
+      input.addEventListener("input", () => {
+        if (clearBtn) clearBtn.hidden = !input.value;
+      }, options);
+      clearBtn?.addEventListener("click", () => {
+        if (!d.open || d.paletteRequest !== request) return;
+        input.value = ""; clearBtn.hidden = true; input.focus({preventScroll:true});
+      }, options);
       d.querySelector(".nav-palette-scopes")?.addEventListener("click", event => {
         const tab = event.target.closest?.("[data-palette-filter]");
         if (!tab || !d.open || d.paletteRequest !== request) return;
         const next = tab.dataset.paletteFilter;
+        if (input.value && /^[@>:]/.test(input.value)) input.value = input.value.slice(1).trimStart();
+        if (clearBtn) clearBtn.hidden = !input.value;
         d.toggleAttribute("data-palette-commands", next === "commands");
         if (next && next !== "commands") d.dataset.paletteScope = next; else delete d.dataset.paletteScope;
         d.dataset.mode = next === "commands" ? "command" : next === "insert" ? "insert" : "search";

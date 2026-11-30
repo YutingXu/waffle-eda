@@ -19,8 +19,33 @@ globalThis.AtriumPalette = (() => {
     "palette.insert_item":"Insert {name}",
     "palette.run_item":"Run {name}",
     "palette.open_item":"Open {name}",
-    "palette.open_library_tab":"Open in Library tab"
-  });
+    "palette.open_library_tab":"Open in Library tab",
+    "palette.badge_board":"Board",
+    "palette.badge_schematic":"Schematic",
+    "palette.badge_drawing":"Drawing",
+    "palette.badge_top_layer":"Top Layer",
+    "palette.badge_bottom_layer":"Bottom Layer",
+    "palette.badge_board_net":"Board Net",
+    "palette.badge_schematic_net":"Schematic Net",
+    "palette.badge_footprint":"Footprint",
+    "palette.badge_symbol":"Symbol",
+    "palette.meta_position":"Position",
+    "palette.meta_document":"Document",
+    "palette.meta_component":"Component",
+    "palette.meta_net":"Net",
+    "palette.meta_pin":"Pin {num}",
+    "palette.meta_more_pins":"More pins",
+    "palette.meta_more_pins_value":"+{count} connected",
+    "palette.meta_objects":"Objects",
+    "palette.meta_package":"Package",
+    "palette.meta_pads":"Pads",
+    "palette.meta_pins":"Pins",
+    "palette.meta_library":"Library",
+    "palette.goto_item":"Go to {name}",
+    "palette.show_in_schematic":"Show in Schematic",
+    "palette.show_on_board":"Show on Board",
+    "palette.place":"Place"
+  }) || (k => k);
   const RECENT_KEY = "atrium-palette-recent", RECENT_MAX = 12, LIMIT = 60;
   let calculationAvailable = false;
   // Session keys and internal actions that make no sense out of context.
@@ -434,7 +459,7 @@ globalThis.AtriumPalette = (() => {
       e.run = () => gotoObject(e.target);
       e.preview = () => buildObjectPreview(e);
       const d = host.project()?.documents?.find(x => x.id === e.target?.docId);
-      if (d?.kind === "pcb") e.badge = "Board"; else if (d?.kind === "schematic") e.badge = "Schematic";
+      if (d?.kind === "pcb") {e.badge = t("palette.badge_board"); e.badgeTone = "accent";} else if (d?.kind === "schematic") e.badge = t("palette.badge_schematic");
       return e;
     }) : [];
     if (mode === ":") return locationEntries(q);
@@ -613,16 +638,16 @@ globalThis.AtriumPalette = (() => {
     const def = item?.kind === "part" ? defs.get(item.def) : null;
     const rows = [];
     const netColor = name => doc.netColors?.[name] || "";
-    let badge = isPcb ? "Board" : isSch ? "Schematic" : doc.kind === "drawing" ? "Drawing" : "";
+    let badge = isPcb ? t("palette.badge_board") : isSch ? t("palette.badge_schematic") : doc.kind === "drawing" ? t("palette.badge_drawing") : "";
     let subtitle = "";
     if (item?.kind === "part") {
-      if (isPcb) badge = (item.layer === "Bottom" || item.side === "bottom" || item.flipped) ? "Bottom Layer" : "Top Layer";
+      if (isPcb) badge = (item.layer === "Bottom" || item.side === "bottom" || item.flipped) ? t("palette.badge_bottom_layer") : t("palette.badge_top_layer");
       subtitle = [item.value, def?.name && def.name !== item.ref ? def.name : "", def?.footprint?.name && isPcb && def.footprint.name !== def?.name ? def.footprint.name : ""].filter(Boolean).join(" · ");
       if (Number.isFinite(item.x) && Number.isFinite(item.y) && U) {
         const ang = Number.isFinite(item.angle) ? " · " + Math.round(((item.angle % 360) + 360) % 360) + "°" : "";
-        rows.push({label:"Position", value:U.format(item.x, unit) + ", " + U.format(item.y, unit) + ang});
+        rows.push({label:t("palette.meta_position"), value:U.format(item.x, unit) + ", " + U.format(item.y, unit) + ang});
       }
-      rows.push({label:"Document", value:doc.name});
+      rows.push({label:t("palette.meta_document"), value:doc.name});
       // Pin → Net connections (up to 4)
       let pinMap = null;
       if (isSch) {
@@ -643,32 +668,32 @@ globalThis.AtriumPalette = (() => {
       }
       if (t.pad != null) {
         const net = t.net || item.pinNets?.[t.pad] || pinMap?.get(item.id + "/" + t.pad) || "";
-        rows.unshift({label:"Component", value:item.ref || ownerId});
-        if (net) rows.push({label:"Net", value:net, swatch:netColor(net), dot:true});
+        rows.unshift({label:t("palette.meta_component"), value:item.ref || ownerId});
+        if (net) rows.push({label:t("palette.meta_net"), value:net, swatch:netColor(net), dot:true});
       } else {
-        for (const [num, net] of pins.slice(0, 4)) rows.push({label:"Pin " + num, value:net, swatch:netColor(net), dot:true});
-        if (pins.length > 4) rows.push({label:"More pins", value:"+" + (pins.length - 4) + " connected"});
+        for (const [num, net] of pins.slice(0, 4)) rows.push({label:t("palette.meta_pin", {num}), value:net, swatch:netColor(net), dot:true});
+        if (pins.length > 4) rows.push({label:t("palette.meta_more_pins"), value:t("palette.meta_more_pins_value", {count:pins.length - 4})});
       }
     } else if (t.type === "net" && t.net) {
-      badge = isPcb ? "Board Net" : "Schematic Net";
+      badge = isPcb ? t("palette.badge_board_net") : t("palette.badge_schematic_net");
       const found = globalThis.AtriumCrossProbe?.netObjects?.(doc, defs, t.net);
-      rows.push({label:"Net", value:t.net, swatch:netColor(t.net), dot:true});
-      rows.push({label:"Document", value:doc.name});
-      if (found?.ids?.length) rows.push({label:"Objects", value:String(found.ids.length)});
+      rows.push({label:t("palette.meta_net"), value:t.net, swatch:netColor(t.net), dot:true});
+      rows.push({label:t("palette.meta_document"), value:doc.name});
+      if (found?.ids?.length) rows.push({label:t("palette.meta_objects"), value:String(found.ids.length)});
     } else if (item) {
       if (Number.isFinite(item.x) && Number.isFinite(item.y) && U)
-        rows.push({label:"Position", value:U.format(item.x, unit) + ", " + U.format(item.y, unit)});
-      rows.push({label:"Document", value:doc.name});
-      if (item.net || item.text) rows.push({label:"Net", value:item.net || item.text, swatch:netColor(item.net || item.text), dot:true});
+        rows.push({label:t("palette.meta_position"), value:U.format(item.x, unit) + ", " + U.format(item.y, unit)});
+      rows.push({label:t("palette.meta_document"), value:doc.name});
+      if (item.net || item.text) rows.push({label:t("palette.meta_net"), value:item.net || item.text, swatch:netColor(item.net || item.text), dot:true});
     } else {
       return null;
     }
     const actions = [];
-    if (entry.run) actions.push({label:"Go to " + entry.label, primary:true, run:() => runEntry(entry)});
+    if (entry.run) actions.push({label:t("palette.goto_item", {name:entry.label}), primary:true, run:() => runEntry(entry)});
     const X = globalThis.AtriumCrossProbe;
-    const cpTarget = item ? X?.targetAt?.(doc, defs, item) : t.type === "net" ? {type:"net", net:t.net} : null;
+    const cpTarget = item ? X?.targetAt?.(doc, defs, item) : t.type === "net" ? {kind:"net", net:t.net, docId:doc.id} : null;
     if (cpTarget && X?.resolve?.(project, defs, doc.id, cpTarget)) {
-      actions.push({label:isPcb ? "Show in Schematic" : "Show on Board", run:() => {close(false); X.probe(cpTarget);}});
+      actions.push({label:t(isPcb ? "palette.show_in_schematic" : "palette.show_on_board"), run:() => {close(false); X.probe(cpTarget);}});
     }
     const hasScene = (isPcb || isSch) && (item || t.type === "net");
     return {
@@ -688,9 +713,9 @@ globalThis.AtriumPalette = (() => {
     const e = {key:rec.key, kind:rec.kind, label:rec.label, detail:rec.detail, target:rec.target};
     if (rec.target?.docId && host) {
       const d = host.project()?.documents?.find(x => x.id === rec.target.docId);
-      if (d?.kind === "pcb") e.badge = "Board";
-      else if (d?.kind === "schematic") e.badge = "Schematic";
-      else if (d?.kind === "drawing") e.badge = "Drawing";
+      if (d?.kind === "pcb") {e.badge = t("palette.badge_board"); e.badgeTone = "accent";}
+      else if (d?.kind === "schematic") e.badge = t("palette.badge_schematic");
+      else if (d?.kind === "drawing") e.badge = t("palette.badge_drawing");
     }
     if (rec.kind === "library") {
       if (rec.family) e.family = rec.family;
@@ -698,17 +723,17 @@ globalThis.AtriumPalette = (() => {
         const def = await definition(rec);
         if (req.signal?.aborted || !def) return null;
         const rows = [];
-        if (def.footprint?.name) rows.push({label:"Package", value:def.footprint.name});
+        if (def.footprint?.name) rows.push({label:t("palette.meta_package"), value:def.footprint.name});
         const pinCount = def.symbol?.pins?.length || def.footprint?.pads?.length || 0;
-        if (pinCount) rows.push({label:req.context.kind === "pcb" ? "Pads" : "Pins", value:String(pinCount)});
-        if (rec.library?.name) rows.push({label:"Library", value:rec.library.name});
+        if (pinCount) rows.push({label:t(req.context.kind === "pcb" ? "palette.meta_pads" : "palette.meta_pins"), value:String(pinCount)});
+        if (rec.library?.name) rows.push({label:t("palette.meta_library"), value:rec.library.name});
         return {
           kind:req.context.kind === "pcb" ? "footprint" : "symbol",
           def,
-          badge:req.context.kind === "pcb" ? "Footprint" : "Symbol",
+          badge:t(req.context.kind === "pcb" ? "palette.badge_footprint" : "palette.badge_symbol"),
           badgeTone:"accent",
           rows,
-          actions:[{label:"Place", primary:true, run:() => runEntry(e)}]
+          actions:[{label:t("palette.place"), primary:true, run:() => runEntry(e)}]
         };
       };
       e.run = async req => {
@@ -848,7 +873,7 @@ globalThis.AtriumPalette = (() => {
       const e = rows[i].e, name = ctx && !mode && i === 0 ? "Top hit" : localGroup(e);
       if (!groups.has(name)) groups.set(name,[]);
       const group = groups.get(name);
-      if (group.length < (mode || narrow === "library" ? LIMIT : 8)) group.push(e);
+      if (group.length < (mode || narrow === "library" || narrow === "insert" ? LIMIT : 8)) group.push(e);
     }
     const out = groupEntries(groups,null,hits.total + rows.length - hits.length);
     out.ms = now() - t;
@@ -890,12 +915,13 @@ globalThis.AtriumPalette = (() => {
   // Find (the project's objects), Quick Open (documents), Insert and Library narrow the one dialog; the scope strip or Backspace widens it.
   const entryScope = () => dialog?.dataset.paletteScope || "";
   function activeScopeId() {
-    if (commandScope()) return "commands";
-    const s = entryScope();
-    if (s) return s;
     const p = parse(input?.value || "");
     if (p.mode === ">") return "commands";
     if (p.mode === "@") return "find";
+    if (p.mode === ":") return "";
+    if (commandScope()) return "commands";
+    const s = entryScope();
+    if (s) return s;
     return session?.mode === "insert" ? "insert" : "";
   }
   function syncScopes() {
@@ -909,7 +935,7 @@ globalThis.AtriumPalette = (() => {
   }
   function setCommandScope(enabled) {
     dialog.toggleAttribute("data-palette-commands",enabled);
-    if (!enabled) delete dialog.dataset.paletteScope;
+    if (!enabled) {delete dialog.dataset.paletteScope; dialog.dataset.mode = "search";}
     if (!enabled && session?.mode === "command") session = Object.freeze({...session,mode:"search"});
     if (!enabled && session?.mode === "insert") session = Object.freeze({...session,mode:"search"});
     syncScopes();
@@ -954,7 +980,7 @@ globalThis.AtriumPalette = (() => {
     const savedCmd = commandScope(), savedScope = narrow;
     dialog.removeAttribute("data-palette-commands"); delete dialog.dataset.paletteScope;
     let broad;
-    try {broad = ranked("", q, session, false);}
+    try {broad = ranked("", q, session.mode === "search" ? session : Object.freeze({...session, mode:"search"}), false);}
     finally {
       dialog.toggleAttribute("data-palette-commands", savedCmd);
       if (savedScope) dialog.dataset.paletteScope = savedScope;
@@ -1195,10 +1221,11 @@ globalThis.AtriumPalette = (() => {
     }
     query.sourceVersion = indexChanges;
     const timing = globalThis.AtriumDiagnostics?.performance?.begin("search", "search");
+    const narrow = entryScope();
+    const isEmptyBrowse = !q && !mode && !narrow && session.mode === "search" && !session.surface;
     let next;
     try {
-      const narrow = entryScope();
-      if (!q && !mode && !narrow && session.mode === "search" && !session.surface) next = emptyBrowse();
+      if (isEmptyBrowse) next = emptyBrowse();
       else next = ranked(mode, q, session, true);
       timing?.end("completed");
     } catch (error) {
@@ -1208,7 +1235,7 @@ globalThis.AtriumPalette = (() => {
     next.groups ??= [];
     next.total ??= next.length;
     next = arrangeCommandMatches(next,mode,false);
-    if (!next.length && !mode && !scope && !entryScope() && q && query.catalogue !== "loading" && indexedAt === indexChanges) {
+    if (!next.length && !mode && !scope && !narrow && q && query.catalogue !== "loading" && indexedAt === indexChanges) {
       const fallback = [];
       for (const p of providers.values()) if (p.fallback) fallback.push(...(p.fallback(requestOf()) || []));
       if (fallback.length) {next.push(...fallback); next.total = next.length; next.groups.push({name:"Actions",start:0,count:next.length,total:next.length});}
@@ -1220,7 +1247,7 @@ globalThis.AtriumPalette = (() => {
       next.groups.unshift({name:"Answer",start:0,count:1,total:1}); next.total++;
       query.answer = true;
     }
-    if (newQuery || !results.length) results = next;
+    if (newQuery || !results.length || isEmptyBrowse) results = next;
     else appendFreshLocal(next);
     render(newQuery);
     if (newQuery && !mode && q) {

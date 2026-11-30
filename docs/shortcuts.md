@@ -12,7 +12,7 @@ How to read the tables:
 - **Context** says where a binding applies (for example only on boards, or only while routing).
 - Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.
 - Shortcuts contributed by bundled extensions apply while those extensions are enabled.
-- Commands without a key are still reachable from the menus and the command palette (`Mod+Shift+P` or F1).
+- Commands without a key are still reachable from the menus and Quick Search (`Mod+Shift+P` or F1).
 
 Presets: [Altium-style (default)](#altium-style-default), [Waffle Classic](#waffle-classic), [KiCad-like](#kicad-like), [VS Code-like](#vs-code-like), [Allegro-like](#allegro-like), [Modern (Mac)](#modern-mac), [Altium + RTS camera (WASD, edge scroll)](#altium--rts-camera-wasd-edge-scroll).
 
@@ -22,17 +22,17 @@ The *Altium-style*, *KiCad-like* and *VS Code-like* presets are named after the 
 
 ## Search
 
-There is one search surface, the palette. Each key opens it with a different starting filter, shown as a chip in its field; Backspace in the empty field or a click on the chip removes the filter and searches everything. The app bar has no search field (removed 2026-11-23).
+There is one search surface, **Quick Search**, with scope tabs (`All`, `Commands >`, `Project @`, `Documents`, `Insert`, `Library`). Each key opens it with a different starting scope; Backspace in the empty field or clicking `All` removes the scope and searches everything. The app bar has no search field (removed 2026-11-23).
 
-| Key (default) | Filter | Lists | Menu |
+| Key (default) | Scope | Lists | Menu |
 | --- | --- | --- | --- |
-| `/` | none | Everything: objects across the project, documents, commands, settings, library parts, help. | View › Search Everything… |
-| `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Command Palette… |
+| `/` | All | Everything: objects across the project, documents, commands, settings, library parts, help. | View › Quick Search… |
+| `Mod+Shift+P`, F1 | Commands | Commands and settings | View › Quick Search… (`>`) |
 | `Mod+F` | Project | Components (designators), pins and pads, nets, ports, labels and text in every document of the project | Edit › Find… |
-| `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick Open… |
-| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of the same palette | Edit › Jump to… |
+| `Mod+P` | Documents | The project's documents and recent files (quick open) | View › Quick Search… |
+| `J C`, `Mod+Shift+O` / `J L` | Jump to object / location | Typed `@` / `:` prefixes of Quick Search | Edit › Jump to… |
 
-Find and Replace Text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip Board on boards (Flip Board stays on `V` `B` and View › Flip Board), `Mod+P` was Print (File › Print…) and `/` opened the notebook Insert palette at the pointer (Place › Insert or Search…).
+Find and Replace Text (`Ctrl+H` on sheets, `Mod+Shift+F`) and Find Similar Objects (`Shift+F`) keep their own dialogs. Panel filter fields filter only their panel. Before 2026-11-23 `Mod+F` was Find Text on sheets and Flip Board on boards (Flip Board stays on `V` `B` and View › Flip Board), `Mod+P` was Print (File › Print…) and `/` opened Quick Search in Insert mode at the pointer (Place › Insert or Search…).
 
 ## VS Code keys
 

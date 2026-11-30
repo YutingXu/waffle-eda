@@ -55,7 +55,10 @@ globalThis.AtriumPaletteView = (() => {
     "palette.group_notebook": "Notebook",
     "palette.group_clipboard": "Clipboard",
     "palette.help": "Use arrow keys to choose, {activate} to act, and Escape to close.",
-    "palette.options_help": "Use Tab when options are available, or {shortcut} for actions."
+    "palette.options_help": "Use Tab when options are available, or {shortcut} for actions.",
+    "palette.widen_one": "1 match found across All",
+    "palette.widen_many": "{count} matches found across All",
+    "palette.widen_action": "Search all for “{query}”"
   });
 
   const artworkAspects = new WeakMap();
@@ -402,7 +405,7 @@ globalThis.AtriumPaletteView = (() => {
         ACTION_ICONS[entry.action] || CATEGORY_ICONS[entry.category?.toLowerCase()] || "select" :
         ICONS[entry.kind === "object" ? entry.target?.type : entry.kind] || "new";
       const icon = entry.icon || typeIcon;
-      const signature = [title, detail, entry.hint, icon, source, badge, enabled].join("\u0000");
+      const signature = [title, detail, entry.hint, icon, source, badge, entry.badgeTone || "", enabled].join("\u0000");
       let item = cache.get(entry.key);
       if (item?.signature !== signature) {
         const row = C.el("div", null, "ui-row nav-palette-item");
@@ -417,7 +420,7 @@ globalThis.AtriumPaletteView = (() => {
         if (source) row.append(C.el("span", source, "nav-palette-source"));
         if (badge) {
           const b = C.el("span", badge, "ui-badge");
-          if (badge === "Board") b.dataset.tone = "accent";
+          if (entry.badgeTone) b.dataset.tone = entry.badgeTone;
           row.append(b);
         }
         if (entry.hint) {
@@ -499,10 +502,11 @@ globalThis.AtriumPaletteView = (() => {
         mode === ">" ? t("palette.no_commands") : mode === "@" ? t("palette.no_objects") : t("palette.no_results"));
       if (emptyTitle.textContent !== message) emptyTitle.textContent = message;
       if (!next.length && widen?.count > 0) {
-        const groupList = widen.groups?.length ? " (" + widen.groups.join(", ") + ")" : "";
-        emptySub.textContent = (widen.count === 1 ? "1 match found across All" : widen.count + " matches found across All") + groupList;
+        const groupNames = (widen.groups || []).map(g => {const k = GROUPS.get(g); return k ? t(k) : text(g);});
+        const groupList = groupNames.length ? " (" + groupNames.join(", ") + ")" : "";
+        emptySub.textContent = (widen.count === 1 ? t("palette.widen_one") : t("palette.widen_many", {count: widen.count})) + groupList;
         emptySub.hidden = false;
-        const btn = C.el("button", "Search all for “" + text(widen.query, 40) + "”", "ui-button");
+        const btn = C.el("button", t("palette.widen_action", {query: text(widen.query, 40)}), "ui-button");
         btn.type = "button"; btn.dataset.variant = "secondary"; btn.dataset.size = "sm";
         btn.addEventListener("click", () => widen.run());
         emptyActions.replaceChildren(btn);

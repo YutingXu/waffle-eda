@@ -7,9 +7,9 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 ## Design
 
 - **File and edit commands** use the familiar Mac shortcuts, including ⌘S for Save, ⇧⌘S for Save As, ⌘Z for Undo and ⇧⌘Z for Redo.
-- **⌘K and ⇧⌘P open the command palette.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. Once the palette opens, press Command with the next key to complete the shortcut, or type to search.
+- **⌘K and ⇧⌘P open Quick Search.** ⌘K also begins two-step shortcuts such as ⌘K, ⌘T. Once Quick Search opens, press Command with the next key to complete the shortcut, or type to search.
 - **One letter per tool, as in Figma** (V select, H hand, R route, W wire, P place, N net label, T text, M measure, L layers, C comment). Hold **Space** to pan in any tool. The letters show in menus, toolbar tooltips and the cheat sheet (⌘?), whose *Single keys* group lists them first.
-- **No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or the palette.
+- **No two-key Altium sequences.** What Altium puts on P …, T …, D … sequences is on a letter, a ⌘ chord, a ⌘K chord, a menu or Quick Search.
 - **Nothing macOS keeps for itself** (the list under *Left off* below; tests/editor/keymap.cjs checks every key of every binding against it). No ⌘ arrows either: on a PC they would be Ctrl arrows, which macOS uses for Spaces.
 - **On Windows and Linux, Ctrl stands in for ⌘** (`Mod`), so the preset works there unchanged; it is not Mac-only. Ctrl+` (console) stays on Control everywhere because ⌘` cycles windows on macOS. Alt+letter (align) may open a menu on a Windows host with native menu mnemonics; Waffle's web menus have none.
 - **Context, not modes.** One key can mean two things only in contexts that never overlap: R routes, but rotates while you place or move a part; V selects, but adds a via while routing; arrows nudge a selection, step the cursor while placing and pan otherwise. The preset has no conflicts on PC or Mac (tests/editor/keymap.cjs).
