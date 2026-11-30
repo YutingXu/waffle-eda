@@ -199,18 +199,17 @@ globalThis.AtriumDesignReview = (() => {
       if(unsupported.length===1){
         note("1 design rule not transferred: rule types KiCad has no constraint for ("+unsupported[0]+").");
       }else if(unsupported.length>1){
-        const li=el("li",null,"exp-grouped");
+        const li=el("li",null,"exp-grouped ui-notice");li.dataset.tone="warning";
+        const bodyWrap=el("div",null,"ui-notice-text exp-group-body");
         const hd=el("div",null,"exp-group-hd");
-        const title=el("span");
-        title.append(el("strong",unsupported.length+" design rules not transferred "),el("span","(no KiCad equivalent)","ui-split-meta"));
-        const badge=el("span",unsupported.length+" rules","ui-badge");badge.dataset.tone="warning";
-        hd.append(title,badge);
+        hd.append(el("strong",unsupported.length+" design rules not transferred"),el("span","(no KiCad equivalent)","ui-split-meta"));
         const shown=unsupported.slice(0,5).join(", ")+(unsupported.length>5?", +"+(unsupported.length-5)+" more…":"");
         const det=el("details",null,"exp-group-more");
         det.append(el("summary","Show all "+unsupported.length+" rules","ui-disclosure-marker"));
         const ul=el("ul");for(const r of unsupported)ul.append(el("li",r));
         det.append(ul);
-        li.append(hd,el("div",shown,"exp-group-preview"),det);
+        bodyWrap.append(hd,el("div",shown,"exp-group-preview"),det);
+        li.append(el("span",null,"ui-dot"),bodyWrap);
         notes.append(li);
       }
       const total=regular.length+(unsupported.length?1:0);
@@ -298,7 +297,7 @@ globalThis.AtriumDesignReview = (() => {
         const c=meta.counts||{},totals=(doc.kind==="pcb"||whole&&c.footprints!=null)?
           [[c.footprints,"footprint"],[c.pads,"pad"],[c.segments,"track"],[c.vias,"via"]]:
           [[c.symbols,"symbol"],[c.pins,"pin"],[c.wires,"wire"],[c.junctions,"junction"]];
-        countsBox.replaceChildren(...totals.filter(([n])=>n!=null).map(([n,lbl])=>el("span",count(n,lbl),"ui-badge")));
+        countsBox.textContent=totals.filter(([n])=>n!=null).map(([n,lbl])=>count(n,lbl)).join(" · ");
         summaryText.hidden=true;
         const msgs=[...(r.report.notes||[])];
         if(!whole && r.files.length>1)msgs.push("Use KiCad project (.zip) to include "+r.files.slice(1).map(f=>f.name).join(", ")+".");
@@ -357,7 +356,7 @@ globalThis.AtriumDesignReview = (() => {
     body.append(side,right);
 
     const bomBtn=button("Open Active BOM…",()=>{d.close();globalThis.AtriumNavHost?.act?.("bom");},"quiet");
-    bomBtn.dataset.size="sm";bomBtn.classList.add("review-bom-note");
+    bomBtn.classList.add("review-bom-note");
     const foot=el("footer",null,"ui-split-foot");
     const footLeft=el("div",null,"ui-split-foot-start");footLeft.append(bomBtn);
     const actions=el("div",null,"work-actions ui-split-foot-end");
