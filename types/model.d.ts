@@ -418,6 +418,7 @@ interface PinDef {
   /** Electrical type (input, output, power...). */
   type?: string;
   part?: number;
+  swapGroup?: string;
   [k: string]: unknown;
 }
 interface PadDef extends PcbPadFabrication {
