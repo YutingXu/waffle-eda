@@ -156,6 +156,10 @@ async function testDesktop(browser, theme, capture) {
     assert.equal(await focused(input), true);
     await input.fill("@GND");
     await dialog.getByRole("button", {name:"Go to", exact:true}).waitFor();
+    await dialog.locator('.nav-palette-preview canvas[data-artwork="scene-schematic"], .nav-palette-preview canvas[data-artwork="scene-pcb"]').waitFor();
+    assert.ok((await dialog.locator(".nav-palette-preview-title-row .ui-badge").textContent())?.trim().length > 0, "object preview renders a badge");
+    assert.ok(await dialog.locator(".nav-palette-preview-meta .ui-prop-row").count() >= 1, "object preview renders metadata rows");
+    assert.ok(await dialog.locator(".nav-palette-preview-actions button").count() >= 1, "object preview renders action buttons");
     await page.keyboard.press(actionsKey);
     await menu.waitFor();
     assert.ok(await focused(menu.getByRole("menuitem").first()));

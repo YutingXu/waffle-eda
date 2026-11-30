@@ -621,19 +621,19 @@ globalThis.AtriumPalette = (() => {
     return rec.def?.stub && rec.library ? globalThis.AtriumLibrarySources?.load(rec.library, rec.def.id) : rec.def;
   }
   function buildObjectPreview(entry) {
-    const t = entry?.target;
-    if (!t || !host) return null;
+    const target = entry?.target;
+    if (!target || !host) return null;
     const project = host.project(), defs = host.defs(), U = globalThis.Atrium?.units, unit = host.units?.() || "mm";
     if (!project) return null;
-    let docId = t.docId;
-    if (t.type === "net" && !docId) {
-      const docs = IX?.state.netDocs.get(t.net), cur = host.currentId();
+    let docId = target.docId;
+    if (target.type === "net" && !docId) {
+      const docs = IX?.state.netDocs.get(target.net), cur = host.currentId();
       docId = docs?.has(cur) || !docs?.size ? cur : [...docs][0];
     }
     const doc = project.documents.find(d => d.id === docId);
     if (!doc) return null;
     const isPcb = doc.kind === "pcb", isSch = doc.kind === "schematic";
-    const ownerId = t.ownerId || t.id;
+    const ownerId = target.ownerId || target.id;
     const item = ownerId ? doc.items?.find(i => i.id === ownerId) : null;
     const def = item?.kind === "part" ? defs.get(item.def) : null;
     const rows = [];
@@ -666,18 +666,18 @@ globalThis.AtriumPalette = (() => {
           if (n) pins.push([p.number, n]);
         }
       }
-      if (t.pad != null) {
-        const net = t.net || item.pinNets?.[t.pad] || pinMap?.get(item.id + "/" + t.pad) || "";
+      if (target.pad != null) {
+        const net = target.net || item.pinNets?.[target.pad] || pinMap?.get(item.id + "/" + target.pad) || "";
         rows.unshift({label:t("palette.meta_component"), value:item.ref || ownerId});
         if (net) rows.push({label:t("palette.meta_net"), value:net, swatch:netColor(net), dot:true});
       } else {
         for (const [num, net] of pins.slice(0, 4)) rows.push({label:t("palette.meta_pin", {num}), value:net, swatch:netColor(net), dot:true});
         if (pins.length > 4) rows.push({label:t("palette.meta_more_pins"), value:t("palette.meta_more_pins_value", {count:pins.length - 4})});
       }
-    } else if (t.type === "net" && t.net) {
+    } else if (target.type === "net" && target.net) {
       badge = isPcb ? t("palette.badge_board_net") : t("palette.badge_schematic_net");
-      const found = globalThis.AtriumCrossProbe?.netObjects?.(doc, defs, t.net);
-      rows.push({label:t("palette.meta_net"), value:t.net, swatch:netColor(t.net), dot:true});
+      const found = globalThis.AtriumCrossProbe?.netObjects?.(doc, defs, target.net);
+      rows.push({label:t("palette.meta_net"), value:target.net, swatch:netColor(target.net), dot:true});
       rows.push({label:t("palette.meta_document"), value:doc.name});
       if (found?.ids?.length) rows.push({label:t("palette.meta_objects"), value:String(found.ids.length)});
     } else if (item) {
@@ -691,18 +691,18 @@ globalThis.AtriumPalette = (() => {
     const actions = [];
     if (entry.run) actions.push({label:t("palette.goto_item", {name:entry.label}), primary:true, run:() => runEntry(entry)});
     const X = globalThis.AtriumCrossProbe;
-    const cpTarget = item ? X?.targetAt?.(doc, defs, item) : t.type === "net" ? {kind:"net", net:t.net, docId:doc.id} : null;
+    const cpTarget = item ? X?.targetAt?.(doc, defs, item) : target.type === "net" ? {kind:"net", net:target.net, docId:doc.id} : null;
     if (cpTarget && X?.resolve?.(project, defs, doc.id, cpTarget)) {
       actions.push({label:t(isPcb ? "palette.show_in_schematic" : "palette.show_on_board"), run:() => {close(false); X.probe(cpTarget);}});
     }
-    const hasScene = (isPcb || isSch) && (item || t.type === "net");
+    const hasScene = (isPcb || isSch) && (item || target.type === "net");
     return {
       kind:hasScene ? (isPcb ? "scene-pcb" : "scene-schematic") : "text",
       title:entry.label,
       subtitle,
       badge,
       badgeTone:"accent",
-      scene:hasScene ? {doc, defs, item, def, target:t} : null,
+      scene:hasScene ? {doc, defs, item, def, target} : null,
       rows,
       actions
     };
