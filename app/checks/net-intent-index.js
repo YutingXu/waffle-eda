@@ -468,8 +468,9 @@ globalThis.AtriumNetIntentIndex = (() => {
   const regMemo = new WeakMap();
   function regulatorVoltages(F, conv, board) {
     let state = regMemo.get(F);
-    if (!state || state.conv !== conv) {
-      state = {conv, schematic: findRegulators(F, conv, F.pins, F.twoPin), boards: new Map()};
+    const locale = G.AtriumI18n?.locale?.();
+    if (!state || state.conv !== conv || state.locale !== locale) {
+      state = {conv, locale, schematic: findRegulators(F, conv, F.pins, F.twoPin), boards: new Map()};
       regMemo.set(F, state);
     }
     if (!board) return state.schematic;
