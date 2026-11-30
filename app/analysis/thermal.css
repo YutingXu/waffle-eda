@@ -6,7 +6,6 @@
   --ui-dock-width:440px;
   z-index:var(--z-popover);
 }
-.thm-dialog.ui-dialog:not([data-docked=true]) {position:fixed;inset:0;margin:auto;box-shadow:var(--elev-3)}
 .thm-form .ui-prop-row {grid-template-columns:96px minmax(0,1fr);align-items:center;min-block-size:var(--field-height);padding-block:0}
 .thm-checks {display:flex;flex-direction:column;gap:var(--s-2)}
 .thm-checks .ui-checkbox-row {min-block-size:var(--ctl-h);font-size:var(--fs-12)}

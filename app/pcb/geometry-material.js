@@ -143,7 +143,7 @@ globalThis.AtriumGeometryMaterial = (() => {
 
   const polygons = new WeakMap();
   function polygon(loop) {
-    if (!polygons.has(loop)) polygons.set(loop, curves().flatten(loop, TOL).slice(0, -1));
+    if (!polygons.has(loop)) polygons.set(loop, curves().project(loop, TOL, {closed: true}).slice(0, -1));
     return polygons.get(loop);
   }
   function areaRings(area) {

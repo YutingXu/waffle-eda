@@ -246,5 +246,37 @@ globalThis.__testDone = (async () => {
   }
   assert.equal(await g.prepareSpatial(),true);
   assert.deepEqual(g.spatial(first.bounds),[anchor.id]);
+
+  // P0-5 & P1-4: padStack extremes fallback, arc/fill/region/polygon/keepout physical geometry, non-Map geoCache.
+  const stackDef = {id:"stack-only", footprint:{pads:[{number:"1", x:0, y:0, w:.4, h:.4, shape:"rect", layer:"Multi",
+    stackMode:"tmb", padStack:{Top:{w:.4, h:.4}, Bottom:{w:4, h:2}}}]}};
+  assert.ok(AtriumDFA.outlineEvidence(stackDef, {}).boxes.body);
+  assert.ok(AtriumDFA.outlines(stackDef, {}).courtyard);
+  const shapesDoc = {id:"shapes", kind:"pcb", items:[
+    part("su","U10",stackDef.id,0,0),
+    pad("probe-stack",2.5,0,.4,.4),
+    {id:"g-arc", kind:"graphic", layer:"Top", width:.2, arc:{kind:"arc", c:[10,0], r:2, start:0, end:90, ccw:true}},
+    {id:"g-fill", kind:"graphic", layer:"Top", points:loop(20,-1,22,1), fill:true, closed:true, fillRect:true, width:0},
+    {id:"g-region", kind:"region", layer:"Bottom", points:loop(30,-1,32,1), fill:true},
+    {id:"g-poly", kind:"polygon", layer:"Top", name:"GND", points:loop(40,-2,44,2)},
+    {id:"g-keepout", kind:"graphic", layer:"Keepout", keepout:true, points:loop(50,-1,52,1), fill:true}
+  ]};
+  const sg = G.create({doc:shapesDoc, defs:new Map([[stackDef.id, stackDef]]), revision:1});
+  const stackNear = sg.prepareNear({anchor:{id:"su"}, mode:"body", radius:.3});
+  assert.equal(stackNear.basis,"pad-bounds");
+  assert.equal(stackNear.matches({id:"probe-stack"}),true,"padStack Bottom extreme [-2,-1,2,1] is 0.3 mm from probe at 2.5");
+  almost(sg.distanceMm({id:"probe-stack"}, {id:"su"}), .3);
+  almost(sg.distanceMm({id:"g-arc"}, {id:"su"}), Math.hypot(8, 1) - .1);
+  almost(sg.distanceMm({id:"g-fill"}, {id:"su"}), 18);
+  almost(sg.distanceMm({id:"g-region"}, {id:"su"}), 28);
+  almost(sg.distanceMm({id:"g-poly"}, {id:"su"}), 38);
+  almost(sg.distanceMm({id:"g-keepout"}, {id:"su"}), 48);
+  assert.equal(sg.prepareNear({anchor:{id:"g-poly"}, mode:"body", radius:0}).matches({id:"g-poly"}), true);
+  assert.equal(sg.prepareNear({anchor:{id:"g-keepout"}, mode:"body", radius:0}).matches({id:"g-keepout"}), true);
+  assert.equal(sg.prepareNear({anchor:{id:"g-arc"}, mode:"body", radius:0}).matches({id:"g-arc"}), true);
+  assert.ok(sg.spatial([19,-2,23,2]).includes("g-fill"));
+  assert.ok(sg.spatial([39,-3,45,3]).includes("g-poly"));
+  assert.ok(sg.spatial([49,-2,53,2]).includes("g-keepout"));
+
   console.log("PASS design-query clearance, transformed courtyards and panel copies, copper lands and cuts, authority, cancellation and indexed Undo");
 })();

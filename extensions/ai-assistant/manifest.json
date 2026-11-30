@@ -14,8 +14,8 @@
   "timeoutMs": 60000,
   "contributes": {
     "commands": [
-      {"command": "ai.show", "title": "AI Assistant"},
-      {"command": "ai.askSelection", "title": "Ask AI about Selection", "when": "selection"}
+      {"command": "ai.show", "title": "AI Assistant", "description": "Open the AI Assistant panel in the editor."},
+      {"command": "ai.askSelection", "title": "Ask AI about Selection", "when": "selection", "description": "Ask the AI Assistant about the currently selected objects."}
     ],
     "menus": {
       "tools": [{"command": "ai.show"}],

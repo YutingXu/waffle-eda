@@ -28,7 +28,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/checks/constraints.js | modeless | 1 | Constraint Manager |
 | app/notebook/datasheet-reader.js | popover | 1 | Datasheet snip preview |
-| app/history/design-review.js | modal | 1 | Board connectivity and Export Design |
+| app/history/design-review.js | modal | 2 | Board connectivity and Export Design |
 | app/history/diff-view.js | modal | 2 | Compare picker and stale comparison review |
 | app/history/diff-view.js | popover | 1 | Comparison display options |
 | app/formats/drawing.js | modal | 1 | New drawing, drawing view or table, and place or edit drawing text |
@@ -72,7 +72,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/pcb/panel-ui.js | modeless | 1 | Panelize |
 | app/editor/paste-special.js | modal | 1 | Paste Special and Paste Array |
 | app/pcb/pcb-draw.js | modal | 1 | PCB placement properties |
-| app/pcb/pcb-edit.js | modal | 1 | Locked objects |
 | app/pcb/pcb-selection-inspector.js | modal | 1 | Design rule checks |
 | app/pcb/pcb-selection-inspector.js | popover | 1 | Snap options |
 | app/analysis/pdn-view.js | modeless | 1 | PDN Analyzer |

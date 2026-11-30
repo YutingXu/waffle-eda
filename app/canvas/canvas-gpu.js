@@ -1073,7 +1073,8 @@ void main(){
   // canvas-source upload path throughout.
   const ua = G.navigator?.userAgent || "";
   const READBACK = /AppleWebKit/.test(ua) && !/Chrome\/|Chromium\//.test(ua);
-  const webKitGTK = READBACK && /^Linux\b/.test(G.navigator?.platform || "") && !/Android/.test(ua);
+  // canvas.js loads first and defines the WebKitGTK test that also picks its caption font.
+  const webKitGTK = !!G.AtriumCanvas?.webKitGTK?.(G.navigator);
   const directStrips = !READBACK && /(?:Chrome|Chromium)\//.test(ua);
   function emptyRGBA(pixels) {
     if (!pixels?.byteLength || pixels.byteOffset % 4 || pixels.byteLength % 4) return false;
@@ -1081,7 +1082,8 @@ void main(){
     for (let i = 0; i < words.length; i++) if (words[i]) return false;
     return true;
   }
-  function uploadCanvas(gl, tex, canvas, sx, sy, sw, sh, format=gl.RGBA, timing, freshStripe=false) {
+  function uploadCanvas(gl, tex, canvas, sx, sy, sw, sh, format=gl.RGBA, timing, freshStripe=false,
+                        targetX=sx, targetY) {
     const w = canvas.width, h = canvas.height, bottom = h-sy-sh, partial = sw !== w || sh !== h;
     gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     const directMask = webKitGTK && !partial && format === gl.ALPHA;
@@ -1096,7 +1098,7 @@ void main(){
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         return false;
       }
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, sx, bottom, sw, sh, format, gl.UNSIGNED_BYTE, source);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, targetX, targetY ?? bottom, sw, sh, format, gl.UNSIGNED_BYTE, source);
       if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       return true;
@@ -1105,13 +1107,24 @@ void main(){
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, w); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, sx); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, bottom);
     }
     if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, sx, bottom, sw, sh, format, gl.UNSIGNED_BYTE, canvas);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, targetX, targetY ?? bottom, sw, sh, format, gl.UNSIGNED_BYTE, canvas);
     if (format === gl.ALPHA) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     if (partial) {
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
     }
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     return true;
+  }
+  // Source bounds run down from the canvas top. A wrapped strip can occupy
+  // a different position in the destination texture, whose Y axis runs up.
+  function uploadBandRegions(gl, tex, canvas, regions, timing, targetLeft=0, targetTop=canvas.height) {
+    let bytes = 0;
+    for (const [left, top, right, bottom] of regions) {
+      const width = right - left, height = bottom - top;
+      uploadCanvas(gl, tex, canvas, left, top, width, height, gl.RGBA, timing, false, targetLeft + left, targetTop - bottom);
+      bytes += width * height * 4;
+    }
+    return bytes;
   }
   // Keep a small set of bounds for widely spaced marks, using device pixels
   // in the same top-down coordinates as getImageData. Cells never overlap.
@@ -2625,10 +2638,11 @@ void main(){
     } else if (owner) owner.captionBoxes = null;
     // One band's content for its pass (in g's current transform), from these objects: also how a pan draws
     // the strips it uncovers (scrollText), with the objects there.
+    const copperBand = next => orderedBands.has(next) || !!observeLayers && exact.size > 0;
     function paintBand(g, next, items, all, details, entries, viewport, painted, bounds, layers) {
       const bandBounds = bounds?.include;
       const mine = next === last ? l => !own.has(nextOf(l)) : l => nextOf(l) === next;
-      if (orderedBands.has(next) || observeLayers && exact.size) I.drawBoard(g, all, doc, defs, scale, {...V.o2, skipPartBoxes: true, hidden: new Hide(opts.hidden || [], l => exact.has(l) && mine(l))}, bandPours, viewport, lod, painted, bandBounds);
+      if (copperBand(next)) I.drawBoard(g, all, doc, defs, scale, {...V.o2, skipPartBoxes: true, hidden: new Hide(opts.hidden || [], l => exact.has(l) && mine(l))}, bandPours, viewport, lod, painted, bandBounds);
       for (const [layer, list] of details || []) if (!exact.has(layer) && mine(layer)) {
         const captions = entries(list);
         if (painted) for (const {parent,p} of captions) painted(parent || p);
@@ -2641,7 +2655,9 @@ void main(){
     }
     // A pan can extend these bands only while they hold just text and pad captions drawn for this camera.
     T.valid = [0, 0];
-    T.strip = planning ? null : {paintBand, need: need.slice(), exact, lod: !!lod, cam: cam.slice(), padDetails: V.padDetails, o2: V.o2, gone: goneIds(opts)};
+    // drawBoard reports unknown bounds for copper drawn with level of detail, so a pan uploads each piece of those bands whole.
+    T.strip = planning ? null : {paintBand, need: need.slice(), exact, lod: !!lod, wholeBands: lod ? need.map(copperBand) : null,
+      cam: cam.slice(), padDetails: V.padDetails, o2: V.o2, gone: goneIds(opts)};
     // A raster callback can be interrupted by a foreground paint. Attribute
     // its transfers to the job that started it.
     const uploadCounter = area && T === st.wideText?.T ? "wideSliceUploadBytes" :
@@ -2704,10 +2720,7 @@ void main(){
             uploaded += bytes;
           }
           if (regions) {
-            for (const [left,top,right,bottom] of regions) {
-              uploadCanvas(gl,tex,T.canvas,left,top,right-left,bottom-top,gl.RGBA,timing);
-              uploaded += (right-left)*(bottom-top)*4;
-            }
+            uploaded += uploadBandRegions(gl, tex, T.canvas, regions, timing);
           } else if (uploadCanvas(gl,tex,T.canvas,x,y,w,h,gl.RGBA,timing,!!row && job === st.textJob)) {
             uploaded += w*h*4;
           }
@@ -3066,6 +3079,25 @@ void main(){
       band.inkRect = left < right && top < bottom ? [left, top, right, bottom] : null;
     return [x0, y0, x1 - x0, y1 - y0];
   }
+  // A viewport-length pan replaces every wrapped piece. Clear the old ink once
+  // on WebKitGTK so only new ink is read back. The framebuffer owns no pixels.
+  function clearPanTextures(gl, bands) {
+    const fb = gl.createFramebuffer();
+    if (!fb) return false;
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb);
+    try {
+      const clear = new Float32Array(4);
+      for (const band of bands) if (band.tex) {
+        gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, band.tex, 0);
+        gl.clearBufferfv(gl.COLOR, 0, clear);
+        band.inkRect = null;
+      }
+    } finally {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fb);
+    }
+    return true;
+  }
   // A pan (the exact frame's scale) moves the text bands by whole device pixels (X, Y) and draws only what it
   // uncovers. A band's texels hold the view around the exact camera modulo the band's size (the copy shader's
   // u_wrap), so each frame paints the strips that came into view where the strips that left it were, in a
@@ -3081,7 +3113,8 @@ void main(){
     // The uncovered strips, in the exact frame's device pixels (unwrapped).
     // Transpose the strips so the vertical texture upload retains the corner.
     const ddx = nx - vx, ddy = ny - vy;
-    const rects = Math.abs(ddx) >= W || Math.abs(ddy) >= H ? [[nx, ny, W, H]]
+    const fullPan = Math.abs(ddx) >= W || Math.abs(ddy) >= H;
+    const rects = fullPan ? [[nx, ny, W, H]]
       : I.exposedPanStrips(H, W, -ddy, -ddx).map(([y0, x0, y1, x1]) => [nx + x0, ny + y0, x1 - x0, y1 - y0]);
     // Each strip in texels: split where it wraps.
     const mod = (a, n) => ((a % n) + n) % n, pieces = [];
@@ -3113,6 +3146,9 @@ void main(){
     }
     const gone = P.gone?.length ? new Set(P.gone) : null, t = now();
     const all = e => e, boxes = st.scene.cache.boxes;
+    // A band uploaded whole in every piece gains nothing from the clear.
+    const crop = fullPan && webKitGTK && gl.clearBufferfv ? T.bands.map((band, n) => !P.wholeBands?.[n]) : null;
+    const cleared = !!crop?.includes(true) && clearPanTextures(gl, T.bands.filter((band, n) => crop[n]));
     let blank = st.emptyStrip;
     for (const [sx, sy, tx, ty, w, h] of pieces) {
       const g = w >= h ? horizontal : vertical;
@@ -3127,15 +3163,28 @@ void main(){
       // until the exact frame at rest: a pan never stops to redraw whole bands for them.
       if (P.padDetails) details = padDetails(found, defs, scale, P.o2, doc, P.exact);
       P.need.forEach((next, n) => {
-        const band = T.bands[n];
+        const band = T.bands[n], bounds = cleared && crop[n] ? bandRectangle(w, h, true) : null;
         let ink = P.lod;
         if (found.length || T.pours || ink) {
           g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h);
           g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip();
           g.setTransform(f * k, 0, 0, k, o[0] * dpr - sx, o[1] * dpr - sy); g.lineJoin = "round"; g.lineCap = "round";
           P.paintBand(g, next, items, found, details, all, box,
-            ink ? null : (item, bounds) => ink ||= inkTouches(boxes, box, item, bounds));
+            ink ? null : (item, extent) => ink ||= inkTouches(boxes, box, item, extent), bounds);
           g.restore();
+        }
+        if (bounds) {
+          const rect = bounds.rect();
+          if (rect) {
+            const tex = bandTexture(st, band, W, H);
+            band.inkRect = mergeBounds(band.inkRect, [tx + rect[0], ty + rect[1], tx + rect[2], ty + rect[3]]);
+            const regions = bandReadRegions(bounds.cells, null, null, rect, w, h) || [rect];
+            st.stats.textUpload += uploadBandRegions(gl, tex, g.canvas, regions, null, tx, H - ty);
+            return;
+          }
+          // Null: nothing reached this piece, which the clear left empty. Undefined
+          // (unknown bounds) falls through to read the whole piece.
+          if (!ink || rect === null) return;
         }
         let x = tx, y = ty, width = w, height = h;
         if (ink) {

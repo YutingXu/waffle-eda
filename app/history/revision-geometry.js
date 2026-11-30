@@ -27,10 +27,10 @@ globalThis.AtriumRevisionGeometry = (() => {
       const appearance=AtriumPCBAppearance;
       const width=shape.kind==="track" ? appearance.boardStrokeWidth(shape) : appearance.shapeStrokeWidth(shape);
       if (shape.kind==="track" && width===null) return;
-      const vertices=edges=>curves.flatten(frame ? edges.map(edge=>curves.placeEdge(edge,frame)) : edges,.005);
-      curves.artworkInk(shape,width,ink=>{
-        if (ink.kind==="stroke") path(vertices(ink.centerline),false,ink.width ?? 0);
-        else for (const island of ink.islands) path(vertices(island.outer),true,0,true,island.holes.map(vertices));
+      const vertices=(edges,closed=false)=>curves.project(frame ? edges.map(edge=>curves.placeEdge(edge,frame)) : edges,.005,{closed});
+      curves.artworkInk(shape,width,(ink,part)=>{
+        if (ink.kind==="stroke") path(vertices(ink.centerline,!!shape.closed||part==="outline"||part==="ring"),false,ink.width ?? 0);
+        else for (const island of ink.islands) path(vertices(island.outer,true),true,0,true,island.holes.map(hole=>vertices(hole,true)));
       });
     }
     function ellipse(center,w,h,angle=0,role="body") {
