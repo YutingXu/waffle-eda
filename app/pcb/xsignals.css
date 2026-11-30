@@ -10,7 +10,7 @@
 .xs-loads-hd {display:flex;align-items:center;justify-content:space-between;gap:var(--s-6);margin-block-start:var(--s-2)}
 .xs-loads-label {display:inline-flex;align-items:center;gap:var(--s-6);font-size:var(--fs-12);color:var(--muted)}
 .xs-loads {
-  display:flex;flex-direction:column;gap:0;max-height:138px;overflow:auto;overscroll-behavior:contain;
+  display:flex;flex-direction:column;gap:0;max-height:150px;overflow:auto;overscroll-behavior:contain;
   border-block:1px solid var(--soft);
 }
 .xs-loads .ui-checkbox-row {min-block-size:var(--ctl-h);padding-inline:var(--s-2);font-size:var(--fs-12);border-block-end:1px solid var(--soft)}
