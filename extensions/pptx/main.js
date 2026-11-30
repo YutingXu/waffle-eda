@@ -26,6 +26,14 @@ function bomTable(bom) {
   };
 }
 
+// The host accepts a binary files.export payload up to 128 MB (docs/extension-api.md › Limits).
+// A deck is the slide PNGs plus a few kilobytes of XML per slide, so stop rendering as soon as
+// the images alone pass the limit instead of rendering every slide and failing at the end.
+const MAX_EXPORT_BYTES = 128e6;
+const XML_ALLOWANCE = 64 * 1024; // per slide: slide, rels and notes parts plus ZIP headers
+const tooLarge = bytes => Error("The PowerPoint file would be larger than " + MAX_EXPORT_BYTES / 1e6 +
+  " MB (" + Math.ceil(bytes / 1e6) + " MB so far). Export fewer slides or a smaller width and height.");
+
 exports.activate = function activate(api) {
   api.commands.register("pptx.exportSlides", async (args = {}) => {
     const opts = args && typeof args === "object" ? args : {};
@@ -38,6 +46,8 @@ exports.activate = function activate(api) {
     const renderedSlides = [];
     const extraTables = [];
     const warnings = [];
+    const note = w => { if (!warnings.includes(w)) warnings.push(w); };
+    let failed = 0, firstError = null, running = 0;
 
     try {
       for (let i = 0; i < deck.slides.length; i++) {
@@ -46,28 +56,36 @@ exports.activate = function activate(api) {
           text: `Exporting PowerPoint (${i + 1}/${deck.slides.length})\u2026`,
           tooltip: "Building .pptx presentation"
         });
-        const rendered = await api.slides.render(slide.id, {
-          width: opts.width,
-          height: opts.height,
-          color: opts.color,
-          includeTitle: false,
-          includeTables: opts.includeTables === true
-        });
-        renderedSlides.push({
-          title: slide.name,
-          aspect: slide.aspect,
-          notes: slide.notes,
-          uri: slide.uri,
-          width: rendered.width,
-          height: rendered.height,
-          png: rendered.png,
-          recordLinks: rendered.recordLinks
-        });
-        for (const w of rendered.warnings || []) if (!warnings.includes(w)) warnings.push(w);
+        const entry = {title: slide.name, aspect: slide.aspect, notes: slide.notes, uri: slide.uri};
+        let rendered;
+        try {
+          rendered = await api.slides.render(slide.id, {
+            ...(opts.width != null ? {width: opts.width} : {}),
+            ...(opts.height != null ? {height: opts.height} : {}),
+            ...(opts.color != null ? {color: opts.color} : {}),
+            includeTitle: false,
+            includeTables: opts.includeTables === true
+          });
+        } catch (error) {
+          // As in the PDF export, one slide that cannot be drawn leaves a gap, not a failed export:
+          // the deck keeps the slide (title, link and notes) with a note in place of its artwork.
+          failed++;
+          firstError = firstError || error;
+          const reason = String(error?.message || error || "unknown error");
+          note(slide.name + ": not exported (" + reason + ")");
+          renderedSlides.push({...entry, error: reason});
+          running += XML_ALLOWANCE;
+          continue;
+        }
+        running += (rendered.png?.byteLength || 0) + XML_ALLOWANCE;
+        if (running > MAX_EXPORT_BYTES) throw tooLarge(running);
+        renderedSlides.push({...entry, width: rendered.width, height: rendered.height, png: rendered.png, recordLinks: rendered.recordLinks});
+        for (const w of rendered.warnings || []) note(w);
         if (opts.includeTables && Array.isArray(rendered.tables)) {
           for (const t of rendered.tables) extraTables.push({...t, uri: slide.uri});
         }
       }
+      if (failed === deck.slides.length) throw Error("No slide could be exported. " + String(firstError?.message || ""));
 
       if (opts.includeBom) {
         await api.ui.setStatus("pptx.export", {
@@ -85,10 +103,12 @@ exports.activate = function activate(api) {
         slides: renderedSlides,
         tables: extraTables
       });
+      if (bytes.byteLength > MAX_EXPORT_BYTES) throw tooLarge(bytes.byteLength);
       const name = safeStem(deck.projectName) + "-Slides.pptx";
+      const count = renderedSlides.length;
       const saved = await api.files.export(name, api.transfer(bytes));
-      if (saved === false) return {exported: false, cancelled: true, name, count: renderedSlides.length, warnings};
-      return {exported: true, cancelled: false, name, count: renderedSlides.length, warnings};
+      if (saved === false) return {exported: false, cancelled: true, name, count, failed, warnings};
+      return {exported: true, cancelled: false, name, count, failed, warnings};
     } finally {
       await api.ui.clearStatus("pptx.export").catch(() => {});
     }

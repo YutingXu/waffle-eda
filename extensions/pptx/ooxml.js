@@ -15,9 +15,13 @@ const NS_P = "http://schemas.openxmlformats.org/presentationml/2006/main";
 
 const XML_HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
+// XML 1.0 allows only #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF].
+// Drop the C0 controls (and DEL), the non-characters U+FFFE/U+FFFF, and replace a lone
+// surrogate (half of a broken pair) with U+FFFD, as a UTF-8 encoder would.
 function escXml(value) {
   return String(value ?? "")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffe\uffff]/g, "")
+    .replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, m => m.length === 2 ? m : "\ufffd")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -110,12 +114,16 @@ function buildImageSlide(slide, slideNum, imageNum, deck, hasNotes) {
   let seq = 1;
   const nextRel = () => "rId" + (++seq);
 
-  const imgRelId = nextRel();
-  rels.push({
-    id: imgRelId,
-    type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
-    target: "../media/image" + imageNum + ".png"
-  });
+  // A slide that could not be rendered (imageNum null) keeps its place, title and notes and
+  // says why in place of the artwork.
+  const imgRelId = imageNum ? nextRel() : null;
+  if (imgRelId) {
+    rels.push({
+      id: imgRelId,
+      type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+      target: "../media/image" + imageNum + ".png"
+    });
+  }
 
   if (hasNotes) {
     rels.push({
@@ -143,14 +151,21 @@ function buildImageSlide(slide, slideNum, imageNum, deck, hasNotes) {
   const aspectFallback = slide.aspect === "4:3" ? [1920, 1440] : [1920, 1080];
   const pic = fitBox(slide.width || aspectFallback[0], slide.height || aspectFallback[1], marginX, contentTop, availW, availH);
   const picId = nextId();
-  const picXml =
-    `<p:pic><p:nvPicPr><p:cNvPr id="${picId}" name="${escXml("Slide Image " + slideNum)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
+  const picXml = !imgRelId
+    ? `<p:sp><p:nvSpPr><p:cNvPr id="${picId}" name="${escXml("Slide Unavailable " + slideNum)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+      `<p:spPr><a:xfrm><a:off x="${pic.x}" y="${pic.y}"/><a:ext cx="${pic.w}" cy="${pic.h}"/></a:xfrm>` +
+      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="F8FAFC"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln></p:spPr>` +
+      `<p:txBody><a:bodyPr wrap="square" anchor="ctr"/><a:lstStyle/>` +
+      `<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="1600" b="1"><a:solidFill><a:srgbClr val="B91C1C"/></a:solidFill></a:rPr><a:t>This slide could not be exported.</a:t></a:r></a:p>` +
+      (slide.error ? `<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="334155"/></a:solidFill></a:rPr><a:t>${escXml(slide.error)}</a:t></a:r></a:p>` : "") +
+      `</p:txBody></p:sp>`
+    : `<p:pic><p:nvPicPr><p:cNvPr id="${picId}" name="${escXml("Slide Image " + slideNum)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
     `<p:blipFill><a:blip r:embed="${imgRelId}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
     `<p:spPr><a:xfrm><a:off x="${pic.x}" y="${pic.y}"/><a:ext cx="${pic.w}" cy="${pic.h}"/></a:xfrm>` +
     `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln w="9525"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln></p:spPr></p:pic>`;
 
   const hotspotXml = [];
-  for (const link of slide.recordLinks || []) {
+  for (const link of imgRelId ? slide.recordLinks || [] : []) {
     if (!link?.href || !Array.isArray(link.box) || link.box.length !== 4) continue;
     const [l, t, r, b] = link.box;
     if (!(r > l && b > t)) continue;
@@ -207,27 +222,39 @@ function buildNotesSlide(slideNum, notes) {
   return {xml, relsXml: relsXml(rels)};
 }
 
+// Merges as whole, in-range cell blocks: {r, c, rows, columns} clipped to the table.
+function cleanMerges(merges, rowCount, colCount) {
+  const out = [];
+  for (const m of Array.isArray(merges) ? merges : []) {
+    const r = Math.max(0, Math.floor(Number(m?.r))), c = Math.max(0, Math.floor(Number(m?.c)));
+    const rows = Math.floor(Number(m?.rows)), columns = Math.floor(Number(m?.columns));
+    if (![r, c, rows, columns].every(Number.isFinite) || rows < 1 || columns < 1 || r >= rowCount || c >= colCount) continue;
+    const clipped = {r, c, rows: Math.min(rows, rowCount - r), columns: Math.min(columns, colCount - c)};
+    if (clipped.rows > 1 || clipped.columns > 1) out.push(clipped);
+  }
+  return out;
+}
+
+// The part of merge `m` that falls inside rows [from, to), shifted by `shift`, or null when
+// nothing of it (or only one cell) is left there.
+function clipMerge(m, from, to, shift) {
+  const r0 = Math.max(m.r, from), r1 = Math.min(m.r + m.rows, to);
+  if (r1 <= r0 || (r1 - r0 < 2 && m.columns < 2)) return null;
+  return {r: r0 - from + shift, c: m.c, rows: r1 - r0, columns: m.columns};
+}
+
 function paginateTable(tableSpec, deck) {
   const rows = Array.isArray(tableSpec?.rows) ? tableSpec.rows : [];
   if (!rows.length) return [];
   const colCount = Math.max(1, ...rows.map(r => Array.isArray(r) ? r.length : 0));
   const rawHeader = Math.max(0, Math.min(rows.length, Number(tableSpec.headerRows) || 0));
-  const {cx: deckW, cy: deckH} = deck;
-  const marginX = 365760, headerTop = 182880, headerH = 457200;
+  const {cy: deckH} = deck;
+  const headerTop = 182880, headerH = 457200;
   const contentTop = headerTop + headerH + 91440, contentBottom = deckH - 228600;
   const availH = contentBottom - contentTop;
   const rowH = 342900; // 0.375"
   const maxRows = Math.max(rawHeader + 1, Math.floor(availH / rowH));
-  const merges = Array.isArray(tableSpec.merges) ? tableSpec.merges : [];
-
-  // Keep vertical merges together on the same page.
-  const blockEnd = r => {
-    let end = r + 1;
-    for (const m of merges) {
-      if (m && r >= m.r && r < m.r + m.rows) end = Math.max(end, m.r + m.rows);
-    }
-    return end;
-  };
+  const merges = cleanMerges(tableSpec.merges, rows.length, colCount);
 
   if (rows.length <= maxRows) {
     return [{
@@ -248,17 +275,24 @@ function paginateTable(tableSpec, deck) {
   while (cursor < rows.length) {
     const cap = maxRows - headerSlice.length;
     let end = Math.min(rows.length, cursor + cap);
-    // Avoid splitting inside a vertical merge when possible.
-    const splitInside = merges.find(m => m.r < end && m.r + m.rows > end && m.r >= cursor);
-    if (splitInside && splitInside.r > cursor) end = splitInside.r;
-    if (end <= cursor) end = Math.min(rows.length, blockEnd(cursor));
-    const bodyRows = rows.slice(cursor, end);
-    const pageRows = [...headerSlice, ...bodyRows];
+    // Break before a vertical merge rather than through it when the merge starts on this page
+    // after its first row. A merge taller than a page (or one starting at `cursor`) is split:
+    // each page keeps the part of it that falls on that page.
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const m of merges) {
+        if (m.r > cursor && m.r < end && m.r + m.rows > end) { end = m.r; moved = true; }
+      }
+    }
+    const pageRows = [...headerSlice, ...rows.slice(cursor, end).map(r => Array.isArray(r) ? [...r] : [])];
     const pageMerges = [...headerMerges];
     for (const m of merges) {
-      if (m.r >= cursor && m.r + m.rows <= end) {
-        pageMerges.push({...m, r: m.r - cursor + headerSlice.length});
-      }
+      if (repeatHeader && m.r + m.rows <= rawHeader) continue;
+      const part = clipMerge(m, cursor, end, headerSlice.length);
+      if (!part) continue;
+      // A merge continued from the previous page shows its text again on this one.
+      if (m.r < cursor) pageRows[part.r][m.c] = rows[m.r]?.[m.c] ?? "";
+      pageMerges.push(part);
     }
     pages.push({
       title: tableSpec.title || "Table",
@@ -456,11 +490,11 @@ function build(deck = {}) {
 
   for (const slide of slides) {
     slideSeq++;
-    imgSeq++;
-    const png = cleanBytes(slide.png, "Slide " + slideSeq + " PNG");
+    const png = slide.png == null && slide.error ? null : cleanBytes(slide.png, "Slide " + slideSeq + " PNG");
+    if (png) imgSeq++;
     const hasNotes = typeof slide.notes === "string" && slide.notes.trim().length > 0;
-    const built = buildImageSlide(slide, slideSeq, imgSeq, size, hasNotes);
-    entries.push({name: `ppt/media/image${imgSeq}.png`, data: png});
+    const built = buildImageSlide(slide, slideSeq, png ? imgSeq : null, size, hasNotes);
+    if (png) entries.push({name: `ppt/media/image${imgSeq}.png`, data: png});
     entries.push({name: `ppt/slides/slide${slideSeq}.xml`, data: built.xml});
     entries.push({name: `ppt/slides/_rels/slide${slideSeq}.xml.rels`, data: built.relsXml});
     overrides.push([`/ppt/slides/slide${slideSeq}.xml`, "application/vnd.openxmlformats-officedocument.presentationml.slide+xml"]);
@@ -498,11 +532,14 @@ function build(deck = {}) {
       target: "notesMasters/notesMaster1.xml"
     });
     overrides.push(["/ppt/notesMasters/notesMaster1.xml", "application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"]);
+    // Each master owns its theme part, as PowerPoint writes it: the notes master uses theme2.
+    overrides.push(["/ppt/theme/theme2.xml", "application/vnd.openxmlformats-officedocument.theme+xml"]);
     entries.push({name: "ppt/notesMasters/notesMaster1.xml", data: notesMasterXml()});
     entries.push({
       name: "ppt/notesMasters/_rels/notesMaster1.xml.rels",
-      data: relsXml([{id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme", target: "../theme/theme1.xml"}])
+      data: relsXml([{id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme", target: "../theme/theme2.xml"}])
     });
+    entries.push({name: "ppt/theme/theme2.xml", data: themeXml()});
   }
 
   const contentTypesXml = XML_HEADER +
