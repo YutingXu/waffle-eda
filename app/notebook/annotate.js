@@ -331,7 +331,7 @@ globalThis.AtriumAnnotate=(()=>{
             if(nextExpr!==run.expression){run.expression=nextExpr;touched=true;}
           }
           if(touched||(typeof it.text==="string"&&it.text.includes("@"))){
-            if(globalThis.AtriumNotebook?.bodyText)it.text=globalThis.AtriumNotebook.bodyText(it.richText,project,d).text;
+            if(globalThis.AtriumNotebook?.bodyText)it.text=globalThis.AtriumNotebook.bodyText(it.richText,null,null,{},true).text;
             else if(typeof it.text==="string")it.text=rewrite(it.text,d.id);
           }
         }

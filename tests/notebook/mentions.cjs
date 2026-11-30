@@ -259,9 +259,11 @@ function makeProject() {
   const tSub = RC.add(project, { doc: schSub.id, anchor: { kind: "part", id: r1Sub.id, at: [40, 25], label: "R1" }, text: "Keep @R1 untouched", author: "Bob" });
   project.review.records["orphan-1"] = { id: "orphan-1", type: "reply", thread: "missing-thread", text: "Orphan @R1", author: "Eve", created: "2026-01-01T00:00:00Z" };
   const richNote = {
-    id: A.id(), kind: "textframe", x: 1, y: 1, w: 40, h: 12, size: 1.5, text: "Check @R1",
+    id: A.id(), kind: "textframe", x: 1, y: 1, w: 40, h: 12, size: 1.5, text: "Sheet {sheet.Title} check {@R1}",
     richText: { font: "sans", blocks: [{ style: "paragraph", runs: [
-      { type: "text", text: "Check " },
+      { type: "text", text: "Sheet " },
+      { type: "field", expression: "sheet.Title" },
+      { type: "text", text: " check " },
       { type: "field", expression: "@R1", binding: { scope: "item", docId: schMain.id, itemId: r1.id, field: "designator" } }
     ] }] }
   };
@@ -271,8 +273,8 @@ function makeProject() {
   assert.equal(project.review.records[tMain.id].text, "Check @R99 and @R99", "lowercase @r1 updates on target sheet");
   assert.equal(project.review.records[tSub.id].text, "Keep @R1 untouched", "sibling sheet R1 not corrupted");
   assert.equal(project.review.records["orphan-1"].text, "Orphan @R1", "ambiguous orphan record untouched");
-  assert.equal(richNote.richText.blocks[0].runs[1].expression, "@R99", "richText field expression updates");
-  assert.equal(richNote.text, "Check @R99", "item.text projection stays in sync");
+  assert.equal(richNote.richText.blocks[0].runs[3].expression, "@R99", "richText field expression updates");
+  assert.equal(richNote.text, "Sheet {sheet.Title} check {@R99}", "item.text projection preserves field delimiters");
 }
 
 console.log("PASS mentions unit: people, completion ranking, targets, live note fields, pin/sheet follow, todo backlinks, atomic swap re-annotation, multi-sheet isolation");

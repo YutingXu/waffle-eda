@@ -540,7 +540,7 @@ globalThis.AtriumMentions = (() => {
       if (!r) return;
       const vw = doc.documentElement?.clientWidth || G.innerWidth || 1200;
       const vh = doc.documentElement?.clientHeight || G.innerHeight || 800;
-      const safeTop = Math.max(8, parseFloat(G.getComputedStyle?.(doc.documentElement)?.getPropertyValue("--dialog-safe-top")) || 8);
+      const safeTop = 8 + (parseFloat(G.getComputedStyle?.(doc.documentElement)?.getPropertyValue("--window-caption-height")) || 0);
       if (r.bottom < safeTop || r.top > vh) { hide(); return; }
       list.style.minWidth = Math.min(260, Math.max(180, Math.round(r.width))) + "px";
       const below = vh - r.bottom - 10, above = r.top - safeTop - 4;
