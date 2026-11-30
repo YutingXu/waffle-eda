@@ -700,6 +700,19 @@ globalThis.AtriumRouter = (() => {
     }
     return Math.sqrt(best) - W.r[f];
   }
+  // True when a route of half width hw along pts would touch the copper (not just the clearance)
+  // of feature f's owner. Hug mode uses it to tell a graze (the cursor only reaches into a
+  // clearance) from a route that has to cross the obstacle to reach the cursor.
+  function crossesCopper(W, f, pts, hw = 0) {
+    const o = W.own[f], rec = o >= 0 ? W.owners[o] : null;
+    const owned = rec && f >= rec.first && f < rec.first + rec.count;
+    const lo = owned ? rec.first : f, hi = owned ? rec.first + rec.count : f + 1;
+    for (let g = lo; g < hi; g++) {
+      if (g !== f && (W.dead[g] || W.own[g] !== o)) continue;
+      for (let i = 1; i < pts.length; i++) if (fdist(W, g, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]) <= hw) return true;
+    }
+    return false;
+  }
 
   // ---------------------------------------------------------------- scene (transient edits)
   function createScene(W) {
@@ -1561,14 +1574,18 @@ globalThis.AtriumRouter = (() => {
     const st = {
       mode:MODES.includes(o.mode) ? o.mode : "walkaround",
       corner,
-      bend:o.bend != null ? !!o.bend : baseCorner(corner) === "45", bendLockedAt:null,
+      // interactive: an editor session (AtriumRouteFeel.routeOptions). It starts 45° routes
+      // straight-first, continues each leg's posture after a click and glosses weakly. Headless
+      // callers (route(), autorouter-v2, route suggestions) keep diagonal-first and strong gloss.
+      interactive:!!o.interactive,
+      bend:o.bend != null ? !!o.bend : !!o.interactive && baseCorner(corner) === "45", bendLockedAt:null,
       widthOverride, width:widthOverride ? o.width : rules.width(net, layer, start).preferred,
       viaOverride, via:viaOverride ? {...o.viaStyle} : (() => { const v = rules.via(net); return {diameter:v.diameter, drill:v.drill}; })(),
       arcRadius:finite(o.arcRadius) ? o.arcRadius : finite(corner0.radius) && corner0.radius > 0 ? corner0.radius : null,
       legs:[{layer, width:0, points:[start], anchors:[start]}], vias:[], undo:[], base:new Map(), last:null, cursor:null,
       pushMs:finite(o.pushBudgetMs) ? o.pushBudgetMs : 5, moveMs:finite(o.moveBudgetMs) ? o.moveBudgetMs : 6, maxShoves:o.maxShoves || 48,
       halos:o.halos !== false, locked:new Set(o.locked || []),
-      glossEffort:["weak", "strong", "off"].includes(o.glossEffort) ? o.glossEffort : "weak",
+      glossEffort:["weak", "strong", "off"].includes(o.glossEffort) ? o.glossEffort : o.interactive ? "weak" : "strong",
       pushVias:o.pushVias !== false,
       neckDown:o.neckDown !== false, neckWidth:finite(o.neckWidth) && o.neckWidth > 0 ? o.neckWidth : null, necks:new Map()
     };
@@ -1719,8 +1736,9 @@ globalThis.AtriumRouter = (() => {
           else {
             const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend});
             path = r.path; status = r.status; keepSide(a2, r);
-            // Grazing an obstacle's clearance halo slides along it rather than shoving.
-            const grazing = !r.ok && r.clamped && r.blocked >= 0 && fdist(W, r.blocked, p[0], p[1], p[0], p[1]) > 0;
+            // Grazing an obstacle's clearance halo slides along it rather than shoving. Once the
+            // direct line crosses the obstacle's copper the cursor is past it, so that pushes.
+            const grazing = !r.ok && r.clamped && r.blocked >= 0 && !crossesCopper(W, r.blocked, direct, c.hw);
             const directLen = pathLength(direct), walkLen = pathLength(r.path);
             const bigDetour = r.ok && walkLen > Math.max(directLen + 2.0, 1.8 * directLen);
             if (!grazing && (!r.ok || bigDetour)) {
@@ -1833,7 +1851,7 @@ globalThis.AtriumRouter = (() => {
         // Tangent posture continuation: keep straight or 45° flowing naturally after each click.
         st.bendLockedAt = null;
         const ptsNow = st.legs[st.legs.length - 1].points;
-        if (ptsNow.length >= 2) {
+        if (st.interactive && ptsNow.length >= 2) {
           const u = ptsNow[ptsNow.length - 2], v = ptsNow[ptsNow.length - 1];
           const vx = v[0] - u[0], vy = v[1] - u[1];
           if (Math.hypot(vx, vy) > 1e-6) {
@@ -2807,7 +2825,7 @@ globalThis.AtriumRouter = (() => {
   }
 
   const core = {routeHeap, viaFitsSpan,layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
-    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
+    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
   return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, check, copperLayers, dragSession, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});
 })();

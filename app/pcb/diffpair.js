@@ -355,7 +355,7 @@ globalThis.AtriumDiffPair = (() => {
           if (alt) path = alt;
           else {
             const r = walkSticky(c, a, p, lockBend); path = r.path; status = r.status;
-            const grazing = !r.ok && r.clamped && r.blocked >= 0 && C.fdist(W, r.blocked, p[0], p[1], p[0], p[1]) > 0;
+            const grazing = !r.ok && r.clamped && r.blocked >= 0 && !C.crossesCopper(W, r.blocked, direct, c.hw);  // see router.js
             const directLen = pathLength(direct), walkLen = pathLength(r.path);
             const bigDetour = r.ok && walkLen > Math.max(directLen + 2.0, 1.8 * directLen);
             if (!grazing && (!r.ok || bigDetour)) {

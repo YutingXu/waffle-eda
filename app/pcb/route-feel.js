@@ -37,7 +37,6 @@ globalThis.AtriumRouteFeel = (() => {
   const doc = () => globalThis.document || null;
   const host = () => globalThis.AtriumNavHost || null;
   const CORNER_NAMES = {"45":"45°", "45arc":"45° with arc", "90":"90°", "90arc":"90° with arc", any:"Any angle"};
-  const MODE_NAMES = new Set(["walkaround", "push", "hug", "stop", "ignore"]);
   const SPACE_HINT_KEY = "atrium.routing.spaceHint";
 
   // ---------------------------------------------------------------- preferences and motion
@@ -55,10 +54,11 @@ globalThis.AtriumRouteFeel = (() => {
     const corner = pref("routing.cornerStyle"), percent = pref("routing.jitterTolerance");
     const mode = pref("routing.conflictMode"), gloss = pref("routing.glossEffort");
     return {corner: Object.hasOwn(CORNER_NAMES, corner) ? corner : lastCorner,
-      ...(MODE_NAMES.has(mode) ? {mode} : lastMode ? {mode: lastMode} : {}),
+      ...(globalThis.AtriumRouter?.modes?.includes(mode) ? {mode} : lastMode ? {mode: lastMode} : {}),
       neckDown: pref("routing.neckDown") !== false,
       glossEffort: gloss === "strong" || gloss === "off" ? gloss : "weak",
       pushVias: pref("routing.pushVias") !== false,
+      interactive: true,
       sideSlack: Number.isFinite(percent) ? Math.min(300, Math.max(0, percent)) / 100 : 1};
   }
   let reduceQuery;

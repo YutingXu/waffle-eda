@@ -874,7 +874,7 @@ test("neck-down out of a fine-pitch pad exits at rule min then widens once clear
 
 test("default 45° posture is straight-first, toggleBend flips, and click continues tangent", () => {
   const board = {kind:"pcb", items:[{id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}]};
-  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0]});
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], interactive:true});
   assert.deepEqual(s.move([10, 3]).preview[0].points, [[0, 0], [7, 0], [10, 3]]);
   s.toggleBend();
   assert.deepEqual(s.move([10, 3]).preview[0].points, [[0, 0], [3, 3], [10, 3]]);
@@ -892,14 +892,14 @@ test("walkaround glides along clearance on a graze; hug refrains from gratuitous
     {id:"t1", kind:"track", points:[[-2, 1], [15, 1]], width:.25, layer:"Top", net:"OTHER"}
   ]};
   // 0.05 mm inside t1's clearance (y = 0.55 limit -> y = 0.60 graze): walkaround slides smoothly to x=5, status=blocked.
-  const w = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"walkaround", width:.25, rules:{clearance:.2}});
+  const w = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], interactive:true, mode:"walkaround", width:.25, rules:{clearance:.2}});
   const wr = w.move([5, 0.60]);
   assert.equal(wr.status, "blocked");
   assert.ok(wr.end[0] > 4.5 && wr.end[1] <= 0.55 + 1e-3, "slid along clearance boundary instead of collapsing: " + wr.end);
   assert.ok(audit([...board.items, ...routeItems(wr, "SIG")], .2).worst >= -1e-6);
 
   // Hug on the same graze does NOT shove t1.
-  const h = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"hug", width:.25, rules:{clearance:.2}});
+  const h = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], interactive:true, mode:"hug", width:.25, rules:{clearance:.2}});
   const hr = h.move([5, 0.60]);
   assert.equal(hr.pushed.length, 0, "hug does not push on clearance graze");
   assert.ok(hr.end[0] > 4.5);
@@ -914,7 +914,7 @@ test("walkaround glides along clearance on a graze; hug refrains from gratuitous
     {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
     {id:"t1", kind:"track", points:[[5, -2], [5, 0.5]], width:.25, layer:"Top", net:"OTHER"}
   ]};
-  const pSess = R.begin(altBoard, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"push", width:.25, rules:{clearance:.2}});
+  const pSess = R.begin(altBoard, new Map(), {net:"SIG", layer:"Top", start:[0, 0], interactive:true, mode:"push", width:.25, rules:{clearance:.2}});
   const pr1 = pSess.move([10, 3]);
   assert.equal(pr1.pushed.length, 0, "took clear alternate elbow [0,0]->[3,3]->[10,3]");
   // Explicitly locking bend at this anchor via toggleBend() forces pushing when the locked elbow is blocked.
@@ -927,7 +927,7 @@ test("walkaround glides along clearance on a graze; hug refrains from gratuitous
     {id:"p1", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
     {id:"v1", kind:"via", x:5, y:0, diameter:.6, drill:.3, layer:"Multi", net:"OTHER"}
   ]};
-  const nv = R.begin(viaBoard, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"push", pushVias:false, width:.25, rules:{clearance:.2}});
+  const nv = R.begin(viaBoard, new Map(), {net:"SIG", layer:"Top", start:[0, 0], interactive:true, mode:"push", pushVias:false, width:.25, rules:{clearance:.2}});
   const nvr = nv.move([10, 0]);
   assert.equal(nvr.pushed.length, 0, "via was not pushed");
   assert.equal(nvr.status, "ok", "walked around immovable via");
@@ -940,7 +940,7 @@ test("weak gloss preserves deliberate user clicks; loops keeps branched tracks",
     {id:"p2", kind:"pad", x:10, y:4, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}
   ]};
   // Textbook straight-exit + 45° + straight-entry trace.
-  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], width:.25});
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], interactive:true, width:.25});
   s.move([5, 0]); s.click();
   s.move([9, 4]); s.click();
   s.move([10, 4]); s.click();
@@ -948,7 +948,7 @@ test("weak gloss preserves deliberate user clicks; loops keeps branched tracks",
   assert.deepEqual(weakPlan.add[0].points, [[0, 0], [5, 0], [9, 4], [10, 4]], "weak gloss keeps user anchors");
 
   // Strong gloss straightens globally.
-  const s2 = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], width:.25, glossEffort:"strong"});
+  const s2 = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], interactive:true, width:.25, glossEffort:"strong"});
   s2.move([5, 0]); s2.click();
   s2.move([9, 4]); s2.click();
   s2.move([10, 4]); s2.click();
@@ -962,9 +962,40 @@ test("weak gloss preserves deliberate user clicks; loops keeps branched tracks",
     {id:"mid", kind:"pad", x:5, y:4, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
     {id:"old", kind:"track", points:[[0, 0], [0, 4], [10, 4], [10, 0]], width:.25, layer:"Top", net:"SIG"}
   ]};
-  const sb = R.begin(branched, new Map(), {net:"SIG", layer:"Top", start:[0, 0]});
+  const sb = R.begin(branched, new Map(), {net:"SIG", layer:"Top", start:[0, 0], interactive:true});
   sb.move([10, 0]); sb.click();
   assert.deepEqual(sb.commit().remove, [], "branched track is not removed as redundant loop");
+});
+
+test("hug pushes once the route must cross an obstacle, not only while the cursor is on its copper", () => {
+  const board = {kind:"pcb", items:[
+    {id:"a", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"t", kind:"track", points:[[5, -3], [5, 3]], width:.3, layer:"Top", net:"OTHER"}
+  ], outline:[[-5, -8], [20, -8], [20, 8], [-5, 8]]};
+  const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"hug", interactive:true, bend:false});
+  const seq = [];
+  for (let x = 4.6; x <= 6.01; x += 0.1) { const r = s.move([x, 0]); seq.push(r.pushed.length ? "push" : r.status === "ok" ? "walk" : "graze"); }
+  // Near-side graze, then push across the track (including its far-side clearance), then walk round once that is short enough.
+  const runs = seq.filter((v, i) => i === 0 || v !== seq[i - 1]);
+  assert.deepEqual(runs, ["graze", "push", "walk"], seq.join(" "));
+});
+
+test("headless sessions keep diagonal-first elbows and strong gloss", () => {
+  const board = () => ({kind:"pcb", items:[
+    {id:"a", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"b", kind:"pad", x:10, y:4, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}
+  ], outline:[[-5, -5], [20, -5], [20, 10], [-5, 10]]});
+  const s = R.begin(board(), new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"push", corner:"45"});
+  s.move([10, 4]); s.click();
+  assert.deepEqual(s.commit({makeId:() => "x"}).add[0].points, [[0, 0], [4, 4], [10, 4]]);
+  const r = R.route(board(), new Map(), {net:"SIG", layer:"Top", from:[0, 0], to:[10, 4]});
+  assert.deepEqual(r.points, [[0, 0], [4, 4], [10, 4]]);
+  // Two clicks that leave a jog: a headless commit straightens it, an interactive one keeps the click.
+  for (const [interactive, want] of [[false, 3], [true, 4]]) {
+    const h = R.begin(board(), new Map(), {net:"SIG", layer:"Top", start:[0, 0], width:.25, interactive});
+    h.move([5, 0]); h.click(); h.move([9, 4]); h.click(); h.move([10, 4]); h.click();
+    assert.equal(h.commit().add[0].points.length, want, "interactive " + interactive);
+  }
 });
 
 let failed = 0;
