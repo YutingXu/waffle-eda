@@ -1124,8 +1124,10 @@ globalThis.AtriumViaFence = (() => {
     d.append(head, tabs, body, foot);
 
     const propRow = (label, control, unit) => {
-      control.classList.add("ui-field");
-      if (unit) control.classList.add("ui-field-number");
+      if (control.matches?.("input,select,textarea")) {
+        control.classList.add("ui-field");
+        if (unit) control.classList.add("ui-field-number");
+      }
       return el("label", {class:"ui-prop-row"}, el("span", {text:label}), unit ? el("span", {class:"ui-field-measure"}, control, el("span", {class:"ui-field-unit", text:unit})) : control);
     };
     const pairRow = (label, leftCtl, rightCtl) => el("div", {class:"ui-prop-row"}, el("span", {text:label}), el("div", {class:"vf-pair"}, leftCtl, rightCtl));
