@@ -6399,10 +6399,12 @@ globalThis.AtriumPolygonPour=(()=>{
       // With a worker pool: the two-stage scheduler of Repour All (repourParallel: every stale pour's
       // stage 1 at once, stage 2 as the pours it reads are done, main-thread steps in short slices),
       // at most LIVE_WORKERS solves at once, one in Efficiency mode (AtriumPower.efficient()). Else
-      // one worker, one solve at a time. Both give the same copper.
+      // one worker, one solve at a time. Both give the same copper. The pour pool may use every
+      // core for Repour All; live pours run beside a drag, so they leave the page one core
+      // (worker-pool.js cores(): its default reserve) and on two cores do not partition.
       const pool=livePool();
       if(pool){
-        const limit=()=>globalThis.AtriumPower?.efficient?.()?1:LIVE_WORKERS;
+        const limit=()=>globalThis.AtriumPower?.efficient?.()?1:Math.min(LIVE_WORKERS,globalThis.AtriumWorkerPool?.cores?.()??LIVE_WORKERS);
         result=await repourParallel(doc,defs,{project:H.project(),only:ids,active:()=>!moved(),control,limit,onProgress:p=>fillProgress(doc,p)},pool);
         if(!result||moved())throw "moved";
         main+=result.stats.main;steps=Math.max(steps,result.stats.longest);slices.push(["pool",+result.stats.main.toFixed(2)]);
