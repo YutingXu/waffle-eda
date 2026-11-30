@@ -332,7 +332,14 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         assert.equal((await item(a, board.part.id)).locked, false, "U2 is unlocked");
         assert.equal(await status(a), "1 object unlocked.");
         await shot(a, "altium-unlocked");
-        await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
+        // With cold drag-reroute enabled, dragging attached U2 turns 2-endpoint native tracks into multi-point polylines,
+        // which the binary patcher refuses; off-mode stretches pad endpoints while keeping 2-endpoint native tracks.
+        await a.evaluate(() => AtriumNavHost.act("drag-reroute-toggle"));
+        try {
+          await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
+        } finally {
+          await a.evaluate(() => AtriumNavHost.act("drag-reroute-toggle"));
+        }
         const moved = await item(a, board.part.id);
         assert.ok(near(moved.x, board.part.x + 1, .3), "U2 follows the pointer once unlocked: " + JSON.stringify(moved));
       },
