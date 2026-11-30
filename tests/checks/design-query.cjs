@@ -263,6 +263,14 @@ async function coreSecurityAndFieldsRegressions() {
   assert.ok(Q.compile("track where width < 1 mm",allowWidthOnly).ok);
   assert.equal(Q.compile("net",allowWidthOnly).diagnostics[0].code,"denied");
   assert.equal(Q.compile('track in net "VCC"',allowWidthOnly).diagnostics[0].code,"denied");
+  // An allowlist grants signal fields only together with the net, as the canReadField deny groups do.
+  const allowSignalOnly = Q.context(protoProject,protoBoard,{authority:{fields:new Set(["signal.name","polarity","paired","width"])}});
+  for (const src of ['track where signal.name = "CLK"','track where polarity = "+"',"track where paired"])
+    assert.equal(Q.compile(src,allowSignalOnly).diagnostics[0].code,"denied",src);
+  for (const f of ["signal","signal.name","polarity","paired"]) assert.equal(allowSignalOnly.canReadField(f),false,f);
+  const allowSignalAndNet = Q.context(protoProject,protoBoard,{authority:{fields:new Set(["signal.name","net"])}});
+  assert.equal(allowSignalAndNet.canReadField("signal.name"),true);
+  assert.ok(Q.compile('track where signal.name = "CLK"',allowSignalAndNet).ok);
   const anchorAuth = {canReadItem:id => id !== "p1",version:1};
   const anchorGeoCtx = Q.context(protoProject,protoBoard,{authority:anchorAuth,
     resolveRef:({family,name}) => family === "anchor" ? {target:{id:"p1",docId:"pb",name}} : {target:{name}},
@@ -343,8 +351,14 @@ async function coreSecurityAndFieldsRegressions() {
   assert.ok(Q.parse("track near U3 within 2 mm in differential pair DP1").ok);
   const notMultiRel = Q.parse("pad where not on layer Top near U3 within 2 mm");
   assert.ok(notMultiRel.ok);
-  assert.equal(notMultiRel.ast.type,"not");
-  assert.equal(notMultiRel.ast.arg.type,"and");
+  // "not" covers only the relation it precedes; the next relation joins with an implied "and".
+  assert.equal(notMultiRel.ast.type,"and");
+  assert.deepEqual(notMultiRel.ast.args.map(a => a.type),["not","near"]);
+  assert.equal(notMultiRel.ast.args[0].arg.type,"relation");
+  const notLayerPlan = ok('track where not on layer Top in net "VCC"',pCtx).plan;
+  assert.equal(notLayerPlan.matches({...protoBoard.items[0],layer:"Bottom"}),true);
+  assert.equal(notLayerPlan.matches(protoBoard.items[0]),false);
+  assert.equal(notLayerPlan.matches({...protoBoard.items[0],layer:"Bottom",net:"GND"}),false,"not must not cover the net relation");
   assert.equal(Q.compile("track where count(via) > 0",pCtx).diagnostics[0].code,"query-incomplete");
   assert.equal(Q.compile("track where width + count(via) * 1 mm < 2 mm",pCtx).diagnostics[0].code,"query-incomplete");
   const ciRule = ok("track where width < rule(minwidth)",Q.context(protoProject,protoBoard,{ruleValue:()=>({value:.3,unit:"mm"})}));
@@ -360,6 +374,14 @@ async function coreSecurityAndFieldsRegressions() {
   for (const k of ["inductor","led","hole","layer","offsheet","powerport","graphic","room","tag","note","footprint","widget"]) {
     assert.equal(AtriumQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
   }
+  // Without the parser loaded (the import-rules path), singular and plural kinds still read as native.
+  const savedParser = globalThis.AtriumDesignQueryParser;
+  delete globalThis.AtriumDesignQueryParser;
+  try {
+    for (const k of savedParser.kinds) assert.equal(AtriumQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
+    for (const k of ["components","tracks","busentries","sheets"]) assert.equal(AtriumQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
+    assert.equal(AtriumQueryExchange.nativeInput("InNet('GND')"),false);
+  } finally { globalThis.AtriumDesignQueryParser = savedParser; }
   const savedRules = globalThis.AtriumRules, savedDFA = globalThis.AtriumDFA, savedLazy = globalThis.AtriumLazy;
   const loadedModules = [];
   globalThis.AtriumDFA = {outlineEvidence:()=>({}),record:()=>null};

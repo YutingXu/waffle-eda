@@ -55,6 +55,10 @@ globalThis.AtriumDesignQueryContext = (() => {
       const allowKeys = fieldAllowGroups[fk] || fieldDenyGroups[fk];
       const ok = member(list, key) || (allowKeys ? allowKeys.some(k => member(list, k)) : false);
       if (!ok) return false;
+      // Signal fields derive from net membership, as fieldDenyGroups says: an allowlist must also grant the net.
+      if (signalFields.has(fk) || fk === "signal") {
+        if (!["net","net.name"].some(k => member(list, k))) return false;
+      }
     }
     if (authority.canReadField) {
       const denyKeys = fieldDenyGroups[fk];
