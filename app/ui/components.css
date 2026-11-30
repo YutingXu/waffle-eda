@@ -520,7 +520,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-split-dialog).ui-dialog {--ui-dialog-padding:0;display:flex;flex-direction:column;overflow:hidden}
 :is(.ui-split-dialog):not([open]) {display:none}
 :is(.ui-split-dialog).ui-dialog[data-docked=true] {
-  position:fixed;inset:var(--window-safe-top,0px) 0 calc(24px + var(--d-bar,0px)) auto;margin:0;
+  position:fixed;inset:var(--window-safe-top,0px) 0 calc(24px + var(--d-bar,0px)) auto;margin:0;translate:none;
   inline-size:var(--ui-dock-width,420px);max-inline-size:calc(100vw - var(--s-16));
   block-size:auto;max-block-size:none;
   border-radius:0;border-inline-end:0;border-block:0;box-shadow:var(--elev-workspace-drawer);
