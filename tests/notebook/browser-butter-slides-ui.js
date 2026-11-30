@@ -182,6 +182,7 @@ module.exports = async function slidesUI(browser) {
     assert.equal(await pane.getByRole("button", {name:"Export PDF…"}).isDisabled(), true);
     await page.evaluate(() => AtriumPrefs.set("butter.savedViews", false));
     await page.waitForFunction(() => document.querySelector(".panel-views #views-heading")?.textContent === "Slides");
+    await pane.getByRole("button", {name:"Add saved view…"}).waitFor({state:"detached"});
     assert.doesNotMatch(await pane.locator(".ui-empty").textContent(), /save a view|saved view/i);
     await pane.getByRole("button", {name:"Add current frame"}).click();
     await page.waitForFunction(() => AtriumNavHost.project().slides.length === 1);
