@@ -532,6 +532,9 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 ![Panel](ui-library/panel.png)
 
 - **Markup** `.ui-panel` contains `.ui-panel-head` (`.ui-panel-title` and actions), `.ui-panel-body` (scrolls, `overscroll-behavior:contain`) and `.ui-panel-foot`. For a list-detail view, use `.ui-split` (list, `.ui-splitter`, detail), or `.ui-split[data-orientation=vertical]` with a horizontal `.ui-splitter` when the detail sits below the list. `K.panel({title, actions, body, foot})`. Dock panels keep the dock's `.pane-heading`. An overlay pane uses `.ui-drawer` and its responsive layout sets `--ui-drawer-shadow` to `--elev-workspace-drawer` or `--elev-sheet-drawer` while it overlays the content.
+- **Standardized 2-column dialogs** Full-bleed 2-column dialogs use `.ui-split-dialog` (with `.ui-split-head` and `.ui-split-foot`, plus `data-docked=true` for a `--window-safe-top` right-docked tool sheet) and pick one of two archetypes:
+  - **Master-Detail Manager** (`.ui-split-manager`): `240 px` `--chrome` sidebar (`.ui-manager-side` containing `.ui-manager-side-list`, optional `.ui-manager-side-sep` and pinned `.ui-manager-side-foot` creation bar) beside `.ui-manager-main` (`.ui-manager-bar` header/filter row and `.ui-manager-table-wrap` holding a flush `.ui-table[data-flush]`). Used for Design Rule Sets, Component Classes and Variant Management.
+  - **Live PCB & Analysis Workspace** (`.ui-split-workspace`): strict single-rail parameter column (`.ui-workspace-controls` with hairline-separated `.ui-workspace-sec` / `.ui-workspace-sec-hd`) beside a live stage (`.ui-workspace-stage` with `.ui-workspace-stage-hd`, `.ui-cad-well` dark-CAD preview surface and `.ui-stat-grid` / `.ui-stat-cell` metric strip). Used for Via Fencing, PDN Analyzer, Thermal Analysis, Board Shape, Panelize and Signal Integrity.
 
 ## Composition guide
 
