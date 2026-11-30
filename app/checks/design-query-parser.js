@@ -101,11 +101,7 @@ globalThis.AtriumDesignQueryParser = (() => {
           if (peek().value !== ")") expected("Close the grouped condition.");
           at++; return arg;
         }
-        if (relationAhead()) {
-          const items = [relation()];
-          while (relationAhead()) items.push(relation());
-          return items.length === 1 ? items[0] : {type:"and",args:items,span:[items[0].span[0],items.at(-1).span[1]]};
-        }
+        if (relationAhead()) return relation();
         const start = at;
         at = scalarEnd(true);
         const left = operand(start, at);
@@ -123,7 +119,9 @@ globalThis.AtriumDesignQueryParser = (() => {
       }
       function conjunction(depth) {
         const args = [unary(depth)];
-        while (is("and") || relationAhead() && ["relation","near"].includes(args.at(-1).type)) {
+        // Adjacent relations chain with an implied "and"; a "not" covers only the relation it precedes.
+        const chained = n => ["relation","near"].includes(n.type) || n.type === "not" && chained(n.arg);
+        while (is("and") || relationAhead() && chained(args.at(-1))) {
           if (is("and")) at++;
           args.push(unary(depth));
         }

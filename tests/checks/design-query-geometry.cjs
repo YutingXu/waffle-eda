@@ -278,5 +278,21 @@ globalThis.__testDone = (async () => {
   assert.ok(sg.spatial([39,-3,45,3]).includes("g-poly"));
   assert.ok(sg.spatial([49,-2,53,2]).includes("g-keepout"));
 
+  // A filled keepout with a cutout measures 0 inside its material and the gap to the hole edge inside the cutout.
+  const cutOuter = loop(60,-5,70,5), cutHole = loop(64,-1,66,1);
+  const cutDoc = {id:"cut", kind:"pcb", items:[
+    {id:"g-cut", kind:"graphic", layer:"Keepout", keepout:true, fill:true, points:cutOuter,
+      regionShape:{version:1, contour:B.fromPolygon(cutOuter).contour, cutouts:[B.fromPolygon(cutHole).contour], sig:B.signature(cutOuter)}},
+    pad("probe-in",62,0,.2,.2), pad("probe-hole",65,0,.2,.2), pad("probe-out",72,0,.2,.2)
+  ]};
+  const cg = G.create({doc:cutDoc, defs:new Map(), revision:1});
+  assert.ok(B.regionOf(cutDoc.items[0])?.cutouts?.length, "fixture region keeps its cutout");
+  almost(cg.distanceMm({id:"probe-in"}, {id:"g-cut"}), 0);
+  almost(cg.distanceMm({id:"probe-hole"}, {id:"g-cut"}), .9);
+  almost(cg.distanceMm({id:"probe-out"}, {id:"g-cut"}), 1.9);
+  assert.equal(cg.prepareNear({anchor:{id:"g-cut"}, mode:"body", radius:0}).matches({id:"probe-in"}), true);
+  assert.equal(cg.prepareNear({anchor:{id:"g-cut"}, mode:"body", radius:.5}).matches({id:"probe-hole"}), false);
+  assert.ok(cg.spatial([59,-6,71,6]).includes("g-cut"));
+
   console.log("PASS design-query clearance, transformed courtyards and panel copies, copper lands and cuts, authority, cancellation and indexed Undo");
 })();

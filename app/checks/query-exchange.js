@@ -254,7 +254,11 @@ globalThis.AtriumQueryExchange = (() => {
   const byValue = (dict,value) => Object.keys(dict).find(key => dict[key] === value);
   function issue(code,message,span) {return {code,message,span};}
   function refused(code,message,span) {return {ok:false,diagnostics:[issue(code,message,span)],map:[]};}
-  const nativeKinds = new Set(("objects components parts pads tracks vias nets pins wires ports arcs polygons regions fills keepouts " +
+  // Singular kinds match AtriumDesignQueryParser.kinds, which may not be loaded here; plurals keep the old spelling.
+  const nativeKinds = new Set(("object part component resistor capacitor inductor led track arc via pad pin hole net layer wire bus busentry " +
+    "netlabel port offsheet power powerport sheetsymbol junction polygon region fill text label graphic keepout room " +
+    "signal tag rule document sheet library footprint drawing panel cell drawingview panelcell note calculation widget " +
+    "objects components parts pads tracks vias nets pins wires ports arcs polygons regions fills keepouts " +
     "text labels buses busentries netlabels power powerports sheetsymbols junctions resistors capacitors inductors leds holes " +
     "layers offsheets graphics rooms signals tags rules documents sheets library footprints drawings panels cells drawingviews panelcells notes calculations widgets").split(" "));
   function nativeInput(s) {
