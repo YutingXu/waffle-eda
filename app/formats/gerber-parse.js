@@ -549,7 +549,7 @@
         units, format: fmt, shapes: root.shapes, flashes: root.flashes, draws: root.draws, regions: root.regions,
         regionCount: root.regionCount, drawCount: root.drawCount, flashCount: root.flashCount,
         arcDrawCount: root.arcDrawCount, arcRegionCount: root.arcRegionCount,
-        apertures, attributes, warnings, bbox: bboxOf(root.shapes)
+        apertures, attributes, warnings, bbox: bboxOf(root.shapes), contentBox: bboxOf(root.shapes, false)
       };
     }
 
@@ -1071,11 +1071,12 @@
         const parsed = parseExcellon(text);
         const shapes = excellonShapes(parsed), bbox = bboxOf(shapes);
         const info = classifyLayer(name, parsed, "excellon");
-        return {name, kind, text, parsed, shapes, bbox, warnings: parsed.warnings, attributes: {file: {}}, ...info};
+        return {name, kind, text, parsed, shapes, bbox, contentBox: bbox, warnings: parsed.warnings, attributes: {file: {}}, ...info};
       }
       const parsed = parseGerber(text, options);
       const info = classifyLayer(name, parsed, "gerber");
-      return {name, kind, text, parsed, shapes: parsed.shapes, bbox: parsed.bbox, warnings: parsed.warnings, attributes: parsed.attributes, ...info};
+      const contentBox = parsed.contentBox ?? bboxOf(parsed.shapes, false);
+      return {name, kind, text, parsed, shapes: parsed.shapes, bbox: parsed.bbox || contentBox, contentBox, warnings: parsed.warnings, attributes: parsed.attributes, ...info};
     }
 
     function pointInRing(pt, ring) {

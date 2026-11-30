@@ -111,6 +111,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     const end = await screen(page, to);
     await page.mouse.move(end[0], end[1], {steps: 8});
     await page.mouse.up();
+    await page.waitForFunction(() => !AtriumNavHost.editInProgress(), null, {timeout: 15000});
   }
   // The harness frames the view on the object the person is about to drag.
   const frame = (page, at, scale) => page.evaluate(({at, scale}) => {
@@ -179,19 +180,34 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       return {part: {id: part.id, x: part.x, y: part.y}, via: {id: via.id, x: via.x, y: via.y}};
     });
     await frame(k, [25, 20], 24);
-    const copper = () => k.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "track").map(t => JSON.stringify(t.points)));
+    const copper = () => k.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "track")
+      .map(t => ({id: t.id, net: t.net || "", layer: t.layer, points: t.points.map(p => [p[0], p[1]])})));
     const tracksBefore = await copper();
+    assert.equal(await k.evaluate(() => !!globalThis.AtriumRouter), false, "the router is cold before the first drag");
     await drag(k, [placed.part.x, placed.part.y], [placed.part.x + 2.5, placed.part.y]);
     const r1 = await item(k, placed.part.id);
     assert.deepEqual(await k.evaluate(() => AtriumNavHost.selection()), [placed.part.id], "the drag selects R1");
     assert.ok(near(r1.x, placed.part.x + 2.5, .3) && near(r1.y, placed.part.y, .3), "R1 follows the pointer: " + JSON.stringify(r1));
+    assert.equal(await k.evaluate(() => !!globalThis.AtriumRouter), true, "the first cold drag loads the lazy router");
+    const tracksAfterR1 = await copper();
+    assert.notDeepEqual(tracksAfterR1, tracksBefore, "tracks follow the first cold drag of R1");
+    const r1Pad1 = await k.evaluate(id => {
+      const d = AtriumNavHost.doc(), p = d.items.find(i => i.id === id), def = AtriumNavHost.defs().get(p.def);
+      return Atrium.pins(p, def, "pcb").find(pin => pin.number === "1").at;
+    }, placed.part.id);
+    assert.ok(tracksAfterR1.some(t => t.net === "SIG" && t.layer === "Top" &&
+      [t.points[0], t.points.at(-1)].some(pt => near(pt[0], r1Pad1[0], 1e-3) && near(pt[1], r1Pad1[1], 1e-3))),
+      "the Top SIG track follows R1 pad 1 to " + JSON.stringify(r1Pad1));
     await drag(k, [placed.via.x, placed.via.y], [placed.via.x + 1, placed.via.y]);
     const via = await item(k, placed.via.id);
     assert.ok(near(via.x, placed.via.x + 1, .3) && near(via.y, placed.via.y, .3), "the via follows the pointer: " + JSON.stringify(via));
-    // Gap: parts and vias keep their tracks only once the lazy router has loaded. On a freshly
-    // imported board it has not, so both drags leave every track where it was, without a word.
-    assert.equal(await k.evaluate(() => !!globalThis.AtriumRouter), false, "the router is now loaded before the first drag: assert the tracks follow");
-    assert.deepEqual(await copper(), tracksBefore, "the tracks now follow a cold drag: update this test and the report");
+    const tracksAfterVia = await copper();
+    assert.notDeepEqual(tracksAfterVia, tracksAfterR1, "tracks follow the drag of the via");
+    assert.ok(tracksAfterVia.some(t => t.net === "SIG" && t.layer !== "Top" &&
+      [t.points[0], t.points.at(-1)].some(pt => near(pt[0], via.x, 1e-3) && near(pt[1], via.y, 1e-3))),
+      "the inner SIG track follows the moved via to " + JSON.stringify([via.x, via.y]));
+    assert.deepEqual(tracksAfterVia.filter(t => t.net === "VCC"), tracksBefore.filter(t => t.net === "VCC"),
+      "unattached VCC track stays untouched");
     assert.equal(await unsavedShown(k), true, "the status bar shows Unsaved");
     assert.match(await k.title(), /^• /);
     await shot(k, "kicad-edited");
@@ -247,7 +263,12 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.match(await a.locator(".import-save-hint").innerText(), /Imported from Altium/);
     const board = await a.evaluate(() => {
       const d = AtriumNavHost.doc(), part = d.items.find(i => i.kind === "part" && i.ref === "U2");
-      const [via, spare] = d.items.filter(i => i.kind === "via" && i.net && i.locked !== true).sort((a, b) => a.x - b.x || a.y - b.y);
+      const vias = d.items.filter(i => i.kind === "via" && i.net && i.locked !== true).sort((a, b) => a.x - b.x || a.y - b.y);
+      // Pick an unlocked via without attached tracks so drag-reroute does not turn a 2-endpoint
+      // native Altium track into a multi-point polyline, which the binary patcher refuses.
+      const via = vias.find(v => !d.items.some(t => t.kind === "track" && t.net === v.net &&
+        t.points.some(p => Math.hypot(p[0] - v.x, p[1] - v.y) < 0.01))) || vias[0];
+      const spare = vias.find(v => v !== via);
       return {part: {id: part.id, x: part.x, y: part.y, angle: part.angle || 0, layer: part.layer, locked: part.locked === true}, via: {id: via.id, x: via.x, y: via.y},
         spare: {id: spare.id, x: spare.x, y: spare.y}};
     });
@@ -311,7 +332,14 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         assert.equal((await item(a, board.part.id)).locked, false, "U2 is unlocked");
         assert.equal(await status(a), "1 object unlocked.");
         await shot(a, "altium-unlocked");
-        await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
+        // With cold drag-reroute enabled, dragging attached U2 turns 2-endpoint native tracks into multi-point polylines,
+        // which the binary patcher refuses; off-mode stretches pad endpoints while keeping 2-endpoint native tracks.
+        await a.evaluate(() => AtriumNavHost.act("drag-reroute-toggle"));
+        try {
+          await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
+        } finally {
+          await a.evaluate(() => AtriumNavHost.act("drag-reroute-toggle"));
+        }
         const moved = await item(a, board.part.id);
         assert.ok(near(moved.x, board.part.x + 1, .3), "U2 follows the pointer once unlocked: " + JSON.stringify(moved));
       },

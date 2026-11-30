@@ -56,11 +56,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
     visit(value);
   }
 
-  // Keep the source key separate from the time-ordered native UUID. Ordinal
-  // addresses are scoped to exact bytes, so a reordered revision cannot inherit
-  // identities just because it has the same number of objects.
-  function adoptIdentities(project, provenance, prior) {
-    const UUID = globalThis.AtriumUUID;
+  function exactDigest(provenance) {
     const files = provenance.files.filter(file => file.documents.length || file.library.length);
     const fileName = file => file.path || file.name;
     const encoder = new TextEncoder(), scopes = new Map();
@@ -70,7 +66,45 @@ globalThis.AtriumTranslatorProvenance = (() => {
       return scopes.get(text);
     };
     const inputDigest = group => digest(group.map(file => JSON.stringify([fileName(file), file.sha256])).sort());
-    const exact = inputDigest(files.length ? files : provenance.files);
+    return {files, fileName, digest, inputDigest, exact: inputDigest(files.length ? files : provenance.files)};
+  }
+  function parsePrior(prior, UUID) {
+    const previous = new Map(), priorIds = new Set();
+    for (const row of (Array.isArray(prior) ? prior : [])) {
+      if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== "string" || !UUID.isV7(row[1])) continue;
+      if (previous.has(row[0]) || priorIds.has(row[1])) throw Error("Duplicate retained import identity.");
+      previous.set(row[0], row[1]);
+      priorIds.add(row[1]);
+    }
+    return previous;
+  }
+  function assignIdentities(proposed, previous, used, priorOwners, UUID) {
+    const counts = new Map(), ids = new Map(), bindings = [];
+    for (const {stable} of proposed) if (stable) counts.set(stable, (counts.get(stable) || 0) + 1);
+    for (const {owner} of proposed) {
+      if (!owner.id) continue;
+      if (priorOwners.has(owner.id)) throw Error("Duplicate identity in translated design.");
+      priorOwners.add(owner.id);
+    }
+    for (const {owner, stable, fallback} of proposed) {
+      const key = counts.get(stable) === 1 ? stable : fallback;
+      const old = owner.id, known = previous.get(key);
+      let next = known || (UUID.isV7(old) ? old : UUID.next());
+      if (used.has(next) || next !== old && priorOwners.has(next)) next = UUID.next();
+      used.add(next);
+      bindings.push([key, next]);
+      if (old && old !== next) ids.set(old, next);
+      else if (!old) owner.id = next;
+    }
+    return {ids, bindings};
+  }
+
+  // Keep the source key separate from the time-ordered native UUID. Ordinal
+  // addresses are scoped to exact bytes, so a reordered revision cannot inherit
+  // identities just because it has the same number of objects.
+  function adoptIdentities(project, provenance, prior) {
+    const UUID = globalThis.AtriumUUID;
+    const {files, fileName, digest, inputDigest, exact} = exactDigest(provenance);
     const docs = new Map(), libraries = new Map();
     for (const file of files) {
       for (const id of file.documents) {
@@ -116,14 +150,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
       const scope = (signal.boards ?? [...boardScopes.keys()]).map(id => boardScopes.get(id) ?? id).sort();
       take(signal, ["signal", digest(scope), signal.kind, signal.name], ["signal", exact, index]);
     }
-    const counts = new Map();
-    const previous = new Map(), priorIds = new Set();
-    for (const row of (Array.isArray(prior) ? prior : [])) {
-      if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== "string" || !UUID.isV7(row[1])) continue;
-      if (previous.has(row[0]) || priorIds.has(row[1])) throw Error("Duplicate retained import identity.");
-      previous.set(row[0], row[1]);
-      priorIds.add(row[1]);
-    }
+    const previous = parsePrior(prior, UUID);
     // An output identity is scoped to its job. Different boards can both
     // contribute an imported profile carrying the same source option name.
     for (const [index, job] of (project.outputJobs ?? []).entries()) {
@@ -135,23 +162,10 @@ globalThis.AtriumTranslatorProvenance = (() => {
         take(output, ["output", scope, job.name, name], ["output", exact, index, ordinal]);
       }
     }
-    for (const {stable} of proposed) if (stable) counts.set(stable, (counts.get(stable) || 0) + 1);
-    const ids = new Map(), priorOwners = new Set(), used = new Set(), identityBindings = [];
-    for (const {owner} of proposed) {
-      if (!owner.id) continue;
-      if (priorOwners.has(owner.id)) throw Error("Duplicate identity in translated design.");
-      priorOwners.add(owner.id);
+    for (const [index, variant] of (project.variants ?? []).entries()) {
+      take(variant, ["variant", exact, variant.name], ["variant", exact, index]);
     }
-    for (const {owner, stable, fallback} of proposed) {
-      const key = counts.get(stable) === 1 ? stable : fallback;
-      const old = owner.id, known = previous.get(key);
-      let next = known || (UUID.isV7(old) ? old : UUID.next());
-      if (used.has(next) || next !== old && priorOwners.has(next)) next = UUID.next();
-      used.add(next);
-      identityBindings.push([key, next]);
-      if (old && old !== next) ids.set(old, next);
-      else if (!old) owner.id = next;
-    }
+    const {ids, bindings: identityBindings} = assignIdentities(proposed, previous, new Set(), new Set(), UUID);
     if (ids.size) {
       // Source copper signatures can contain polygon IDs or scoped rules. Only a
       // signature verified before rebinding can be reissued for the same geometry.
@@ -170,9 +184,29 @@ globalThis.AtriumTranslatorProvenance = (() => {
       }
       for (const row of provenance.classRuleDefaults || []) row.documentId = ids.get(row.documentId) ?? row.documentId;
       for (const row of provenance.libraryAlternatives || []) row.id = ids.get(row.id) ?? row.id;
+      if (typeof project.activeVariant === "string" && ids.has(project.activeVariant)) project.activeVariant = ids.get(project.activeVariant);
     }
     provenance.identityBindings = identityBindings;
     if (generated) provenance.generatedSignals = clone(project.signals);
+  }
+  function adoptVariantIdentities(project, provenance, prior) {
+    if (!project?.variants?.length) return;
+    const UUID = globalThis.AtriumUUID;
+    const {exact} = exactDigest(provenance);
+    const existingBindings = provenance.identityBindings || [];
+    const boundIds = new Set(existingBindings.map(row => row[1]));
+    const pending = project.variants.map((variant, index) => ({variant, index})).filter(({variant}) => !boundIds.has(variant.id));
+    if (!pending.length) return;
+    const proposed = pending.map(({variant, index}) => ({
+      owner: variant,
+      stable: JSON.stringify(["variant", exact, variant.name]),
+      fallback: JSON.stringify(["variant", exact, index])
+    }));
+    const previous = parsePrior(prior, UUID);
+    const {ids, bindings} = assignIdentities(proposed, previous, new Set(boundIds), new Set(boundIds), UUID);
+    for (const {variant} of pending) if (ids.has(variant.id)) variant.id = ids.get(variant.id);
+    if (typeof project.activeVariant === "string" && ids.has(project.activeVariant)) project.activeVariant = ids.get(project.activeVariant);
+    provenance.identityBindings = [...existingBindings, ...bindings];
   }
   function owners(p, visit) {
     visit("project", "", p);
@@ -251,10 +285,8 @@ globalThis.AtriumTranslatorProvenance = (() => {
       p.signals = AtriumSignals.fromLegacy(p);
       provenance.generatedSignals = clone(p.signals);
     }
-    for (const tag of p.signals?.tags || []) if (tag.altium) {
-      (provenance.signalTags ||= []).push({name:tag.name,source:tag.altium});
-      delete tag.altium;
-    }
+    // Keep tag.altium (unlinked xsignal/pair class member names) on p.signals.tags so
+    // native copper pour signatures match imported legacy signalScope across save/reopen.
     // Typed appearance geometry remains editable. Annotation ownership no longer depends on a
     // compound-file row number, and the chosen schematic page origin and net naming stay intact.
     for (const d of p.documents) {
@@ -474,5 +506,5 @@ globalThis.AtriumTranslatorProvenance = (() => {
       return stock.get(id)!==current;
     };
   }
-  return Object.freeze({adoptIdentities, separate, toLegacy, schematicSourceKey, drillDrawing, usedRule, defaultRuleKeys});
+  return Object.freeze({adoptIdentities, adoptVariantIdentities, separate, toLegacy, schematicSourceKey, drillDrawing, usedRule, defaultRuleKeys});
 })();

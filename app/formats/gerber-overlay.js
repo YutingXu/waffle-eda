@@ -116,9 +116,73 @@ globalThis.AtriumGerberOverlay = (() => {
     return fab.originFor(model, { origin: state.originMode });
   }
 
+  function mismatchColors() {
+    return {
+      gerberOnly: tokenColor("--danger") || layerColor({ pcbLayer: "Top" }, 3),
+      pcbOnly: tokenColor("--accent") || layerColor({ pcbLayer: "Bottom" }, 0),
+      match: tokenColor("--ok-ink") || layerColor({ pcbLayer: "Silk" }, 1)
+    };
+  }
+
+  function camOverlayProvider(doc) {
+    if (!state.active || !state.layers.length || doc?.kind !== "pcb" || doc.panelView != null) return null;
+    const host = hostRef || G.AtriumNavHost, hd = host?.doc?.();
+    if (hd && hd.kind !== "pcb" && doc.id === hd.id + ":view") return null;
+    const mc = ensureModelCache(state.blend === "mismatch", doc);
+    const model = mc?.model;
+    const [ox, oy] = datumFor(model);
+    const visible = state.layers.filter(l => l.visible && l.entry?.shapes?.length);
+    if (state.blend === "mismatch" && mc?.refByLayer) {
+      const [refOx, refOy] = FAB()?.originFor ? FAB().originFor(model, { origin: "auto" }) : [ox, oy];
+      return {
+        mode: "mismatch",
+        opacity: state.opacity,
+        offset: [ox + state.dx, oy + state.dy],
+        refOffset: [refOx, refOy],
+        colors: mismatchColors(),
+        layers: visible.map(l => {
+          const refEntry = (l.entry.pcbLayer && mc.byPcb?.get(l.entry.pcbLayer))
+            || (l.entry.layer && mc.byLayer?.get(l.entry.layer))
+            || null;
+          return {
+            shapes: l.entry.shapes,
+            refShapes: refEntry?.shapes?.length ? refEntry.shapes : null,
+            color: l.color,
+            opacity: l.opacity
+          };
+        })
+      };
+    }
+    return {
+      mode: "tint",
+      opacity: state.opacity,
+      offset: [ox + state.dx, oy + state.dy],
+      layers: visible.map(l => ({
+        shapes: l.entry.shapes,
+        color: l.color,
+        opacity: l.opacity
+      }))
+    };
+  }
+
+  function registerGpuOverlay() {
+    G.AtriumCanvasGPU?.setCamOverlay?.(camOverlayProvider);
+  }
+
   // Draws Gerber overlay directly into the active 2D/WebGL2 editor overlay context.
   function drawGerberOverlay(ctx, renderDoc = null) {
     if (!state.active || !state.layers.length || !ctx?.canvas) return;
+    const gpu = G.AtriumCanvasGPU;
+    if (gpu?.overlays?.()) {
+      if (gpu.hasActiveCamOverlay?.(renderDoc)) return;
+      if (gpu.setCamOverlay) {
+        registerGpuOverlay();
+        if (gpu.hasActiveCamOverlay?.(renderDoc)) {
+          (hostRef || G.AtriumNavHost)?.redraw?.();
+          return;
+        }
+      }
+    }
     const bw = ctx.canvas.width, bh = ctx.canvas.height;
     if (!(bw > 0) || !(bh > 0) || !ensureOffscreens(bw, bh)) return;
 
@@ -136,9 +200,7 @@ globalThis.AtriumGerberOverlay = (() => {
       const [refOx, refOy] = FAB()?.originFor ? FAB().originFor(model, { origin: "auto" }) : [ox, oy];
       const pcbToCanvas = new DOMMatrix(boardMat).translate(refOx, refOy).scale(1, -1);
       const refViewport = parser.camViewportFor(bw, bh, pcbToCanvas);
-      const gerberOnlyColor = tokenColor("--danger") || layerColor({ pcbLayer: "Top" }, 3);
-      const pcbOnlyColor = tokenColor("--accent") || layerColor({ pcbLayer: "Bottom" }, 0);
-      const matchColor = tokenColor("--ok-ink") || layerColor({ pcbLayer: "Silk" }, 1);
+      const { gerberOnly: gerberOnlyColor, pcbOnly: pcbOnlyColor, match: matchColor } = mismatchColors();
       for (const layer of state.layers) {
         if (!layer.visible || !layer.entry?.shapes?.length) continue;
         const refEntry = (layer.entry.pcbLayer && mc.byPcb?.get(layer.entry.pcbLayer))
@@ -230,7 +292,8 @@ globalThis.AtriumGerberOverlay = (() => {
     G.AtriumNavCommon?.setChecked?.("gerber-overlay", state.active);
     host?.syncChecks?.();
     if (!host) return;
-    if (topologyChanged) host.redraw?.();
+    registerGpuOverlay();
+    if (topologyChanged || G.AtriumCanvasGPU?.hasActiveCamOverlay?.(activeDocAndProject().doc)) host.redraw?.();
     else host.invalidate?.({ overlay: true });
   }
 
@@ -238,12 +301,13 @@ globalThis.AtriumGerberOverlay = (() => {
     const mc = ensureModelCache(false);
     const model = mc?.model;
     if (!model?.extents) return false;
+    const boxOf = layer => layer?.entry?.bbox || layer?.entry?.contentBox || layer?.entry?.parsed?.contentBox || null;
     const outline = state.layers.find(l => l.entry?.group === "Profile" || l.entry?.pcbLayer === "Mechanical 1")
-      || state.layers.find(l => l.visible && l.entry?.bbox)
-      || state.layers.find(l => l.entry?.bbox);
-    let box = outline?.entry?.bbox;
+      || state.layers.find(l => l.visible && boxOf(l))
+      || state.layers.find(l => boxOf(l));
+    let box = boxOf(outline);
     if (!box) {
-      const boxes = state.layers.map(l => l.entry?.bbox).filter(Boolean);
+      const boxes = state.layers.map(boxOf).filter(Boolean);
       if (!boxes.length) return false;
       box = [
         Math.min(...boxes.map(b => b[0])),
@@ -573,6 +637,7 @@ globalThis.AtriumGerberOverlay = (() => {
   }
 
   function ensureHook(host = G.AtriumNavHost) {
+    registerGpuOverlay();
     if (!host?.addRenderer || offUnreg) return;
     hostRef = host;
     offUnreg = host.addRenderer(doc => (doc?.kind === "pcb" && state.active ? { overlay: ctx => drawGerberOverlay(ctx, doc) } : null));
@@ -598,6 +663,8 @@ globalThis.AtriumGerberOverlay = (() => {
       if (state.active) invalidateOverlay(false);
     });
   }
+
+  registerGpuOverlay();
 
   G.AtriumNavCommon?.ready?.(host => {
     ensureHook(host);

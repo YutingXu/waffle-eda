@@ -81,7 +81,6 @@ globalThis.AtriumAuthorV2 = (() => {
       ...(h.family ? {family: h.family.name, part: h.family.part} : {}),
       part_numbers: partNumbers(h.d), description: String(h.d.description || "").slice(0, 300)}});
   function findParts(a, ctx) {
-    if (!a.query && !a.match) fail("Give a query or match.");
     const hits = search(ctx.project(), {...a, placeable: a.placeable_only !== false});
     return {...ctx.page(hits.map(row), a),
       note: "Starter and built-in parts are generic and carry no manufacturer or supplier part number. Waffle never invents part numbers; set them from your own sourcing."};
@@ -118,6 +117,15 @@ globalThis.AtriumAuthorV2 = (() => {
     requireExactFamilyMatch(hits.filter(e => e.score === best.score && e.source === best.source));
     if (best.source !== "project") p.library.push(A.clone(best.d));
     return {id: best.d.id, source: best.source, alternatives: hits.slice(1, 5).map(h => h.d.id), tied: hits.length > 1 && hits[1].score === best.score};
+  }
+  function addLibraryPart(a, ctx) {
+    const p = ctx.mutable(), r = resolve(p, a);
+    if (r.source === null) fail("No library part matches " + JSON.stringify(String(a.def)) + ".");
+    if (r.source !== "project") ctx.touched();
+    const def = p.library.find(d => d.id === r.id);
+    return {def_id: r.id, source: r.source, added: r.source !== "project",
+      ...(a.query || a.match ? {alternatives: r.alternatives, tied: !!r.tied} : {}),
+      untrusted_design_text: {name: def?.name || "", value: def?.value || "", footprint: fpName(def)}};
   }
   function placePart(a, ctx) {
     const p = ctx.mutable(), {query, match, ...rest} = a, r = resolve(p, a);
@@ -230,7 +238,7 @@ globalThis.AtriumAuthorV2 = (() => {
       untrusted_design_text: {nets: r.nets}};
   }
 
-  const OPS = {find_parts: findParts, place_part: placePart, connect, import_netlist: importNetlist, multi_route: multiRoute, route_bus: routeBus};
+  const OPS = {find_parts: findParts, add_library_part: addLibraryPart, place_part: placePart, connect, import_netlist: importNetlist, multi_route: multiRoute, route_bus: routeBus};
   function headless(op, a, ctx, body) { return (OPS[op] || fail("Unknown authoring operation " + op + "."))(a || {}, ctx, body); }
   return Object.freeze({headless, search, resolve, POWER});
 })();

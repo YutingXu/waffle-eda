@@ -94,7 +94,7 @@ globalThis.AtriumThermalView = (() => {
     ui = {d, badge, dockBtn, tabs, status, msgBtn, body, footEnd, readout: null, redrawMap: null};
     syncDock();
     paint();
-    globalThis.AtriumShell.adoptDialog(d, {title, body, actions: footEnd, order: "provided", defaultAction: false});
+    globalThis.AtriumShell.adoptDialog(d, {title, body, actions: footEnd, modeless: true, order: "provided", defaultAction: false});
     document.body.append(d); d.show();
     requestAnimationFrame(() => ui?.redrawMap?.());
     return d;

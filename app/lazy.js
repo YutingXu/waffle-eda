@@ -467,9 +467,9 @@ globalThis.AtriumLazy = (() => {
   register("AtriumDiffView", {scripts: ["history/diff-props.js", "history/diff-view.js"], css: ["history/diff-props.css", "history/diff-view.css"], deps: ["AtriumDiffModel", "AtriumCamera", "AtriumPCBText"]}, ["diff-compare", "diff-compare-with"]);
   register("AtriumDiffExport", {scripts: ["formats/diff-export.js"], deps: ["AtriumDiffView", "AtriumPrint"]});
   register("AtriumGerberParser", {scripts: ["formats/gerber-parse.js"]});
-  register("AtriumGerberViewer", {scripts: ["formats/gerber-view.js"], css: ["formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumFabOutputs", "AtriumUIKit"]}, ["gerber-viewer"]);
+  register("AtriumGerberViewer", {scripts: ["formats/gerber-view.js"], css: ["formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumFabOutputs", "AtriumUIKit", "AtriumCanvasGPU"]}, ["gerber-viewer"]);
   register("AtriumGerberOverlay", {scripts: ["formats/gerber-overlay.js"], css: ["formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumFabOutputs", "AtriumUIKit"]}, ["gerber-overlay"]);
-  register("AtriumGerberDiff", {scripts: ["formats/gerber-diff.js"], css: ["history/diff-view.css", "formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumFabOutputs", "AtriumUIKit"]}, ["gerber-diff"]);
+  register("AtriumGerberDiff", {scripts: ["formats/gerber-diff.js"], css: ["history/diff-view.css", "formats/gerber-view.css"], deps: ["AtriumGerberParser", "AtriumWorkerPool", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumFabOutputs", "AtriumUIKit", "AtriumCanvasGPU"]}, ["gerber-diff"]);
   register("AtriumSchSimilar", {scripts: ["schematic/sch-similar.js"], deps: ["AtriumFindSimilarDialog"]});
   register("AtriumCollabLock", {scripts: ["project/collab-lock.js"]});
   register("AtriumCollabPresence", {scripts: ["project/collab-presence.js"], css: ["project/collab.css"], deps: ["AtriumCollabLock", "AtriumPCBTextRich"]},
@@ -1135,7 +1135,7 @@ globalThis.AtriumLazy = (() => {
   // clipboard keys, Select All and shortcuts run through the keymap).
   const pressable="button,summary,a[href]";
   function topModal() {
-    try {return [...doc().querySelectorAll("dialog:modal")].at(-1) || null;} catch {return null;}
+    try {return /** @type {HTMLDialogElement | null} */ ([...doc().querySelectorAll("dialog:modal")].at(-1) || null);} catch {return null;}
   }
   function tabOrder(scope) {
     const radios=new Map(),order=[];
@@ -1161,7 +1161,7 @@ globalThis.AtriumLazy = (() => {
     } else if(key.key==="Escape"){
       const dialog=topModal();
       if(dialog){if(dialog.requestClose)dialog.requestClose();else if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();}
-      else {try {[...d.querySelectorAll(":popover-open")].at(-1)?.hidePopover();} catch {/* no popovers here */}}
+      else {try {/** @type {HTMLElement | undefined} */ ([...d.querySelectorAll(":popover-open")].at(-1))?.hidePopover();} catch {/* no popovers here */}}
     } else if((key.key==="Enter" || key.key===" ") && focused.matches?.(key.key===" " ? "button,summary" : pressable) && !focused.disabled) {
       focused.click();
     }
@@ -1208,7 +1208,7 @@ globalThis.AtriumLazy = (() => {
     const before=openModals();
     if(leaves){
       globalThis.AtriumNumericFields?.pressed?.(active,e);
-      active.blur(); // as Tab: change commits the value
+      /** @type {HTMLElement} */ (active).blur(); // as Tab: change commits the value
     }
     if(numericBusy()){
       if(typing(e))return;

@@ -43,8 +43,10 @@ globalThis.AtriumGerberViewer = (() => {
     return w.toFixed(2) + " × " + h.toFixed(2) + " mm";
   }
 
+  function layerBox(entry) { return entry?.bbox || entry?.contentBox || entry?.parsed?.contentBox || null; }
+
   function formatDetail(entry) {
-    const b = formatSizeMm(entry.bbox);
+    const b = formatSizeMm(layerBox(entry));
     if (entry.kind === "excellon") {
       const hits = entry.parsed?.hits?.length || 0;
       const slots = entry.parsed?.slots?.length || 0;
@@ -113,6 +115,7 @@ globalThis.AtriumGerberViewer = (() => {
 
     // View controller (Y-up CAM)
     const view = parser.createCamView(canvas, { onChange: scheduleDraw });
+    const camGpu = G.AtriumCanvasGPU?.createCamSurface?.(canvas, { alpha: false, onChange: scheduleDraw }) || null;
 
     // Toolbar
     let btnInspect, btnMeasure, btnOverlay, btnDiff, btnFit, btnShowAll, btnHideAll, btnClear;
@@ -194,8 +197,8 @@ globalThis.AtriumGerberViewer = (() => {
     }
 
     function allBox() {
-      const visibleBoxes = state.layers.filter(l => l.visible && l.entry.bbox).map(l => l.entry.bbox);
-      const boxes = visibleBoxes.length ? visibleBoxes : state.layers.map(l => l.entry.bbox).filter(Boolean);
+      const visibleBoxes = state.layers.filter(l => l.visible).map(l => layerBox(l.entry)).filter(Boolean);
+      const boxes = visibleBoxes.length ? visibleBoxes : state.layers.map(l => layerBox(l.entry)).filter(Boolean);
       if (!boxes.length) return null;
       return [
         Math.min(...boxes.map(b => b[0])),
@@ -399,13 +402,19 @@ globalThis.AtriumGerberViewer = (() => {
       const ctx = canvas.getContext("2d");
       if (!ctx || !offCtx) return;
       const { cw, ch, bw, bh, dpr } = resizeCanvas();
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = tokenColor("--canvas-bg", stage) || "#000000";
-      ctx.fillRect(0, 0, bw, bh);
-
       const mat = view.matrix(dpr);
       const viewport = parser.camViewportFor(bw, bh, mat);
+      const bg = tokenColor("--canvas-bg", stage) || "#000000";
+      const gpuDrawn = !!camGpu?.render?.(state.layers, { ...view.camera(), dpr }, { bg });
+
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (gpuDrawn) {
+        ctx.clearRect(0, 0, bw, bh);
+      } else {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, bw, bh);
+      }
 
       // Subtle origin axes
       ctx.setTransform(mat.a, mat.b, mat.c, mat.d, mat.e, mat.f);
@@ -419,19 +428,21 @@ globalThis.AtriumGerberViewer = (() => {
       }
       ctx.stroke();
 
-      // Composite each visible CAM layer with accurate LPD/LPC polarity offscreen before tinting.
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      for (const layer of state.layers) {
-        if (!layer.visible || !layer.entry.shapes?.length) continue;
-        const drawn = parser.paintLayerBuffer(offCtx, bw, bh, mat, layer.entry.shapes, {
-          viewport,
-          color: layer.color
-        });
-        if (!drawn) continue;
-        ctx.save();
-        ctx.globalAlpha = layer.opacity;
-        ctx.drawImage(offCanvas, 0, 0);
-        ctx.restore();
+      if (!gpuDrawn) {
+        // Composite each visible CAM layer with accurate LPD/LPC polarity offscreen before tinting.
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        for (const layer of state.layers) {
+          if (!layer.visible || !layer.entry.shapes?.length) continue;
+          const drawn = parser.paintLayerBuffer(offCtx, bw, bh, mat, layer.entry.shapes, {
+            viewport,
+            color: layer.color
+          });
+          if (!drawn) continue;
+          ctx.save();
+          ctx.globalAlpha = layer.opacity;
+          ctx.drawImage(offCanvas, 0, 0);
+          ctx.restore();
+        }
       }
 
       // Highlight inspected object box
@@ -722,6 +733,7 @@ globalThis.AtriumGerberViewer = (() => {
       if (state.raf) { G.cancelAnimationFrame(state.raf); state.raf = 0; }
       ro?.disconnect();
       releaseCanvasInput?.();
+      camGpu?.dispose?.();
     }
 
     return {
@@ -731,6 +743,11 @@ globalThis.AtriumGerberViewer = (() => {
       fit: fitAll,
       inspectAt,
       setMode,
+      composite: () => {
+        if (!state.disposed) draw();
+        return (camGpu?.status?.()?.renderer === "gpu" && camGpu.composite?.()) || canvas;
+      },
+      renderer: () => (camGpu?.status?.()?.renderer === "gpu" ? "gpu" : "2d"),
       layers: () => state.layers,
       state: () => state
     };

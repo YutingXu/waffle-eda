@@ -152,7 +152,295 @@ function layerName(n) {
 const isCopper = name => name === "top" || name === "bottom" || /^mid\d+$/.test(name) || name === "multi";
 
 // ------------------------------------------------------------------ board reader
-function readBoard(bytes) { return readStreams(compoundFile(bytes)); }
+const OLE_SIG = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+const utf8Decoder = typeof TextDecoder === "function" ? new TextDecoder("utf-8", {fatal: true}) : null;
+const cp1252Decoder = typeof TextDecoder === "function" ? new TextDecoder("windows-1252") : null;
+
+function decodeUtf8(u8) {
+  if (utf8Decoder) {
+    try { return utf8Decoder.decode(u8); } catch { return latin1(u8); }
+  }
+  return latin1(u8);
+}
+
+function decodeCp1252(u8) {
+  return cp1252Decoder ? cp1252Decoder.decode(u8) : latin1(u8);
+}
+
+function asBytes(input) {
+  if (typeof input === "string") {
+    const s = input.startsWith("\ufeff") ? input.slice(1) : input;
+    return Uint8Array.from(s, c => c.charCodeAt(0) & 0xff);
+  }
+  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  return new Uint8Array(input);
+}
+
+function stripBom(u8) {
+  return u8.length >= 3 && u8[0] === 0xef && u8[1] === 0xbb && u8[2] === 0xbf ? u8.subarray(3) : u8;
+}
+
+function isAsciiPcbDoc(bytes) {
+  const u8 = stripBom(asBytes(bytes));
+  if (u8.length >= 8 && OLE_SIG.every((b, i) => u8[i] === b)) return false;
+  const head = latin1(u8.subarray(0, Math.min(u8.length, 4096)));
+  return /^\s*(?:\|?\s*(?:RECORD|HEADER)\s*=|PCB\s+[56]\.0)/i.test(head) ||
+    /(?:^|[\r\n])\s*\|?RECORD\s*=\s*(?:Board|Component|Net|Track|Arc|Via|Pad|Fill|Region|Polygon|Text)\b/i.test(head);
+}
+
+function splitAsciiLines(u8) {
+  const lines = [];
+  let start = 0;
+  for (let i = 0; i < u8.length; i++) {
+    const b = u8[i];
+    if (b === 0x0d || b === 0x0a) {
+      if (i > start) lines.push(u8.subarray(start, i));
+      if (b === 0x0d && i + 1 < u8.length && u8[i + 1] === 0x0a) i++;
+      start = i + 1;
+    }
+  }
+  if (start < u8.length) lines.push(u8.subarray(start));
+  return lines;
+}
+
+function asciiProperties(lineBytes) {
+  const out = Object.create(null), utf8 = Object.create(null);
+  let start = 0;
+  for (let i = 0; i <= lineBytes.length; i++) {
+    if (i !== lineBytes.length && lineBytes[i] !== 0x7c) continue;
+    if (i > start) {
+      const field = lineBytes.subarray(start, i);
+      const eq = field.indexOf(0x3d);
+      if (eq > 0) {
+        const key = latin1(field.subarray(0, eq)).trim().toUpperCase();
+        const valBytes = field.subarray(eq + 1);
+        if (key.startsWith("%UTF8%")) utf8[key.slice(6)] = decodeUtf8(valBytes);
+        else out[key] = decodeCp1252(valBytes);
+      }
+    }
+    start = i + 1;
+  }
+  return Object.assign(out, utf8);
+}
+
+function decodeWideString(value) {
+  if (typeof value !== "string" || !/^(?:\d{1,5},)*\d{1,5}$/.test(value)) return null;
+  const codes = value.split(",").map(Number);
+  return codes.every(n => n <= 65535) ? String.fromCharCode(...codes) : null;
+}
+
+function asciiPadShape(value) {
+  const s = String(value || "").trim().toUpperCase();
+  if (/^(1|ROUND|CIRCULAR|CIRCLE|OVAL)$/.test(s)) return "round";
+  if (/^(2|RECT|RECTANGLE)$/.test(s)) return "rect";
+  if (/^(3|OCTAGON|OCTAGONAL)$/.test(s)) return "octagonal";
+  if (/^(9|ROUNDEDRECTANGLE|ROUNDRECT)$/.test(s)) return "roundrect";
+  return s ? s.toLowerCase() : "rect";
+}
+
+function boardLayerStack(boardProps) {
+  const stack = new Map();
+  for (let id = 1, i = 0, guard = 0; id && guard++ < 64; id = Number(boardProps["LAYER" + id + "NEXT"]) || 0, i++) {
+    if (boardProps["LAYER" + id + "NAME"] == null) break;
+    stack.set(id, i);
+    if (id === 32) { for (const [k, v] of stack) stack.set(k, k === 32 ? "bottom" : v === 0 ? "top" : "mid" + v); break; }
+  }
+  const complete = stack.get(32) === "bottom";
+  return n => (complete && typeof stack.get(n) === "string" ? stack.get(n) : layerName(n));
+}
+
+function readAsciiBoard(bytes) {
+  const u8 = stripBom(asBytes(bytes));
+  const yes = s => /^(true|t|1)$/i.test(String(s || "").trim());
+  const records = [];
+  const boardProps = Object.create(null);
+  const netEntries = [], netsById = new Map();
+  const components = [], componentsById = new Map();
+  let netSeq = 0, compSeq = 0;
+
+  for (const line of splitAsciiLines(u8)) {
+    const p = asciiProperties(line);
+    const kind = String(p.RECORD || "").trim().toLowerCase();
+    if (!kind) continue;
+    if (kind === "board") {
+      Object.assign(boardProps, p);
+    } else if (kind === "net") {
+      const id = p.ID != null && p.ID !== "" ? Number(p.ID) : netSeq;
+      netSeq++;
+      const name = p.NAME || "";
+      netsById.set(id, name);
+      netEntries.push([id, name]);
+    } else if (kind === "component") {
+      const id = p.ID != null && p.ID !== "" ? Number(p.ID) : compSeq;
+      compSeq++;
+      const comp = {
+        designator: p.SOURCEDESIGNATOR || p.DESIGNATOR || p.NAME || "",
+        layer: /BOTTOM/i.test(p.LAYER || "") ? "bottom" : "top",
+        x: mil(p.X), y: mil(p.Y), rotation: Number(p.ROTATION || 0),
+        footprint: p.PATTERN || "",
+        fixed: yes(p.LOCKED) || Number(p.UNIONINDEX || 0) !== 0 || Number(p.GROUPNUM || 0) !== 0
+      };
+      components.push(comp);
+      componentsById.set(id, comp);
+    } else {
+      records.push({kind, p});
+    }
+  }
+
+  const nets = netEntries.sort((a, b) => a[0] - b[0]).map(([, name]) => name);
+  const outline = [];
+  for (let i = 0; boardProps["VX" + i] != null; i++) {
+    outline.push({x:mil(boardProps["VX" + i]), y:mil(boardProps["VY" + i]), arc:Number(boardProps["KIND" + i] || 0) === 1,
+      cx:mil(boardProps["CX" + i]), cy:mil(boardProps["CY" + i]), r:mil(boardProps["R" + i]),
+      sa:Number(boardProps["SA" + i] || 0), ea:Number(boardProps["EA" + i] || 0)});
+  }
+  const layerOf = boardLayerStack(boardProps);
+  const asciiLayer = raw => {
+    if (raw == null || raw === "") return "unknown";
+    const trimmed = String(raw).trim();
+    if (/^\d+$/.test(trimmed)) return layerOf(Number(trimmed));
+    const s = trimmed.toUpperCase().replace(/[ _-]/g, "");
+    if (s === "TOP" || s === "TOPLAYER") return layerOf(1);
+    if (s === "BOTTOM" || s === "BOTTOMLAYER") return layerOf(32);
+    const mid = /^MID(?:LAYER)?(\d+)$/.exec(s);
+    if (mid) {
+      const k = Number(mid[1]);
+      return k >= 1 && k <= 30 ? layerOf(k + 1) : "mid" + k;
+    }
+    const plane = /^(?:INTERNAL)?PLANE(\d+)$/.exec(s);
+    if (plane) {
+      const k = Number(plane[1]);
+      return k >= 1 && k <= 16 ? layerOf(38 + k) : "plane" + k;
+    }
+    const named = {TOPOVERLAY:"top-overlay", BOTTOMOVERLAY:"bottom-overlay", TOPPASTE:"top-paste",
+      BOTTOMPASTE:"bottom-paste", TOPSOLDER:"top-solder", BOTTOMSOLDER:"bottom-solder",
+      DRILLGUIDE:"drill-guide", KEEPOUT:"keepout", KEEPOUTLAYER:"keepout",
+      DRILLDRAWING:"drill-drawing", MULTI:"multi", MULTILAYER:"multi"}[s];
+    if (named) return named;
+    const mech = /^MECH(?:ANICAL)?(\d+)$/.exec(s);
+    return mech ? "mech" + mech[1] : trimmed.toLowerCase();
+  };
+  const net = v => {
+    if (v == null || v === "") return "";
+    const i = Number(v);
+    if (!Number.isFinite(i) || i === 0xffff || i === -1) return "";
+    return netsById.get(i) ?? "?" + i;
+  };
+  const owner = v => {
+    if (v == null || v === "") return null;
+    const i = Number(v);
+    if (!Number.isFinite(i) || i === 0xffff || i === -1) return null;
+    return componentsById.get(i)?.designator ?? "?" + i;
+  };
+  const poly = v => {
+    if (v == null || v === "") return 0xffff;
+    const i = Number(v);
+    return !Number.isFinite(i) || i === -1 || i === 0xffff ? 0xffff : i;
+  };
+
+  const tracks = [], arcs = [], vias = [], fills = [], pads = [], regions = [], polygons = [], texts = [];
+  for (const {kind, p} of records) {
+    if (kind === "track") {
+      tracks.push({layer:asciiLayer(p.LAYER), net:net(p.NET), polygon:poly(p.POLYGON), component:owner(p.COMPONENT),
+        keepout:yes(p.KEEPOUT), x1:mil(p.X1), y1:mil(p.Y1), x2:mil(p.X2), y2:mil(p.Y2), width:mil(p.WIDTH)});
+    } else if (kind === "arc") {
+      arcs.push({layer:asciiLayer(p.LAYER), net:net(p.NET), polygon:poly(p.POLYGON), component:owner(p.COMPONENT),
+        keepout:yes(p.KEEPOUT), cx:mil(p["LOCATION.X"] ?? p.LOCATIONX ?? p.X), cy:mil(p["LOCATION.Y"] ?? p.LOCATIONY ?? p.Y),
+        r:mil(p.RADIUS), start:Number(p.STARTANGLE || 0), end:Number(p.ENDANGLE || 0), width:mil(p.WIDTH)});
+    } else if (kind === "via") {
+      const comp = owner(p.COMPONENT), polyId = poly(p.POLYGON);
+      vias.push({net:net(p.NET), x:mil(p.X), y:mil(p.Y), diameter:mil(p.DIAMETER || p.SIZE || p.TOPLAYERSIZE),
+        drill:mil(p.HOLESIZE), from:asciiLayer(p.STARTLAYER || "TOP"), to:asciiLayer(p.ENDLAYER || "BOTTOM"),
+        fixed:comp != null || polyId !== 0xffff || yes(p.LOCKED)});
+    } else if (kind === "fill") {
+      fills.push({layer:asciiLayer(p.LAYER), net:net(p.NET), component:owner(p.COMPONENT), keepout:yes(p.KEEPOUT),
+        x1:mil(p.X1), y1:mil(p.Y1), x2:mil(p.X2), y2:mil(p.Y2), rotation:Number(p.ROTATION || 0)});
+    } else if (kind === "pad") {
+      const modeText = String(p.PADMODE || "0").trim();
+      const mode = /^(1|top[-_ ]?middle[-_ ]?bottom)$/i.test(modeText) ? 1 : /^(2|full)/i.test(modeText) ? 2 : Number(modeText) || 0;
+      const cornerFor = (shape, ...keys) => {
+        if (shape !== "roundrect") return null;
+        for (const k of keys) if (p[k] != null && p[k] !== "" && Number.isFinite(Number(p[k]))) return Number(p[k]);
+        return null;
+      };
+      const baseShape = asciiPadShape(p.SHAPE || p.TOPSHAPE);
+      const topShape = asciiPadShape(p.TOPSHAPE || p.SHAPE);
+      const midShape = asciiPadShape(p.MIDSHAPE || p.SHAPE);
+      const botShape = asciiPadShape(p.BOTSHAPE || p.SHAPE);
+      const stack = mode === 0 ? (() => {
+        const simple = {w:mil(p.XSIZE ?? p.TOPXSIZE), h:mil(p.YSIZE ?? p.TOPYSIZE), shape:baseShape, cornerPct:cornerFor(baseShape, "CRPERCENTAGE", "TOPLAYERCRPCT")};
+        return {top:{...simple}, mid:{...simple}, bottom:{...simple}};
+      })() : {
+        top: {w:mil(p.TOPXSIZE ?? p.XSIZE), h:mil(p.TOPYSIZE ?? p.YSIZE), shape:topShape, cornerPct:cornerFor(topShape, "TOPLAYERCRPCT", "CRPERCENTAGE")},
+        mid: {w:mil(p.MIDXSIZE ?? p.XSIZE ?? p.TOPXSIZE), h:mil(p.MIDYSIZE ?? p.YSIZE ?? p.TOPYSIZE), shape:midShape, cornerPct:cornerFor(midShape, "MIDLAYER1CRPCT", "CRPERCENTAGE")},
+        bottom: {w:mil(p.BOTXSIZE ?? p.XSIZE ?? p.TOPXSIZE), h:mil(p.BOTYSIZE ?? p.YSIZE ?? p.TOPYSIZE), shape:botShape, cornerPct:cornerFor(botShape, "BOTTOMLAYERCRPCT", "CRPERCENTAGE")}
+      };
+      const cx = mil(p.X), cy = mil(p.Y), rotation = Number(p.ROTATION || 0);
+      let drill = mil(p.HOLESIZE), slot = null;
+      const holeType = String(p.HOLETYPE || "").trim().toLowerCase().replace(/\s+hole$/, "");
+      if (drill > 0 && /^(2|slot|slotted)$/.test(holeType)) {
+        const sizeX = mil(p.HOLELENGTH), sizeY = drill, holeTurn = Number(p.HOLEROTATION || 0);
+        if (sizeX > 0 && sizeY > 0 && Number.isFinite(holeTurn)) {
+          drill = Math.min(sizeX, sizeY);
+          const path = Math.abs(sizeX - sizeY), length = drill + path;
+          if (path > 0) {
+            const turn = (rotation + holeTurn) * Math.PI / 180;
+            const axis = sizeX > sizeY ? [Math.cos(turn), Math.sin(turn)] : [-Math.sin(turn), Math.cos(turn)];
+            const ends = [-path / 2, path / 2].map(step => [cx + step * axis[0], cy + step * axis[1]]);
+            slot = {width:drill, length, rotation:holeTurn, sizeX, sizeY, ends};
+          }
+        }
+      }
+      pads.push({name:p.NAME || p.DESIGNATOR || "", layer:asciiLayer(p.LAYER || "MULTI"), net:net(p.NET),
+        component:owner(p.COMPONENT), x:cx, y:cy, drill, rotation, plated:!/^(false|f|0)$/i.test(p.PLATED || ""), mode, stack, slot});
+    } else if (kind === "region") {
+      const layer = asciiLayer(p.V7_LAYER || p.LAYER);
+      const holes = Math.max(0, Number(p.HOLECOUNT || 0) | 0);
+      const native = p.MAINCONTOURVERTEXCOUNT != null;
+      const rings = [];
+      const readLoop = (count, xPrefix, yPrefix, rawUnits) => {
+        const ring = [];
+        for (let i = 0; i < count; i++) {
+          const vx = p[xPrefix + i], vy = p[yPrefix + i];
+          if (vx == null || vy == null) break;
+          ring.push(rawUnits ? [Number(vx) * MM, Number(vy) * MM] : [mil(vx), mil(vy)]);
+        }
+        return ring;
+      };
+      if (native && p.MVX0 != null) rings.push(readLoop(Number(p.MAINCONTOURVERTEXCOUNT) || 0, "MVX", "MVY", true));
+      else {
+        const n = native ? Number(p.MAINCONTOURVERTEXCOUNT) || 0 : 1e6;
+        const ring = [];
+        for (let i = 0; i < n && p["VX" + i] != null && p["VY" + i] != null; i++) ring.push([mil(p["VX" + i]), mil(p["VY" + i])]);
+        rings.push(ring);
+      }
+      for (let h = 0; h < holes; h++) {
+        const useRaw = native || p["H" + h + "VX0"] != null;
+        const count = Number(p["HOLE" + h + "VERTEXCOUNT"] ?? p["HOLE" + h + "COUNT"] ?? 0);
+        rings.push(readLoop(count, useRaw ? "H" + h + "VX" : "HOLE" + h + "VX", useRaw ? "H" + h + "VY" : "HOLE" + h + "VY", useRaw));
+      }
+      regions.push({layer, net:net(p.NET), polygon:poly(p.POLYGON), component:owner(p.COMPONENT),
+        kind:Number(p.KIND || 0), cutout:yes(p.ISBOARDCUTOUT), keepout:yes(p.KEEPOUT) || layer === "keepout", rings});
+    } else if (kind === "polygon") {
+      const rawName = p.NAME || "";
+      const wide = (rawName.includes(",") || p.INDEXFORSAVE != null) ? decodeWideString(rawName) : null;
+      polygons.push({layer:p.LAYER || "", net:p.NET != null ? net(p.NET) : "",
+        type:p.POLYGONTYPE || "Polygon", hatch:p.HATCHSTYLE || "", name:wide ?? rawName});
+    } else if (kind === "text") {
+      const text = decodeWideString(p.WIDESTRING) ?? (p.TEXT || "");
+      texts.push({layer:asciiLayer(p.LAYER), component:owner(p.COMPONENT), x:mil(p.X), y:mil(p.Y), text,
+        rotation:Number(p.ROTATION || 0), height:mil(p.HEIGHT), width:mil(p.WIDTH),
+        designator:yes(p.DESIGNATOR || p.ISDESIGNATOR), comment:yes(p.COMMENT || p.ISCOMMENT)});
+    }
+  }
+  return {nets, components, outline, tracks, arcs, vias, fills, pads, regions, polygons, texts,
+    origin:{x:mil(boardProps.ORIGINX), y:mil(boardProps.ORIGINY)}};
+}
+
+function readBoard(bytes) {
+  return isAsciiPcbDoc(bytes) ? readAsciiBoard(bytes) : readStreams(compoundFile(bytes));
+}
 function readStreams(s) {
   const get = name => s.get(name.toLowerCase() + "/data");
   const nets = textRecords(get("Nets6")).map(p => p.NAME || "");
@@ -170,14 +458,7 @@ function readStreams(s) {
   }
   // Copper is named by its position in the layer stack (Board6 LAYER<id>NEXT chain from the top),
   // as fabrication outputs number it: the k-th layer below the top is "mid<k>" whatever its id.
-  const stack = new Map();
-  for (let id = 1, i = 0, guard = 0; id && guard++ < 64; id = Number(boardProps["LAYER" + id + "NEXT"]) || 0, i++) {
-    if (boardProps["LAYER" + id + "NAME"] == null) break;
-    stack.set(id, i);
-    if (id === 32) { for (const [k, v] of stack) stack.set(k, k === 32 ? "bottom" : v === 0 ? "top" : "mid" + v); break; }
-  }
-  const complete = stack.get(32) === "bottom";
-  const layerOf = n => (complete && typeof stack.get(n) === "string" ? stack.get(n) : layerName(n));
+  const layerOf = boardLayerStack(boardProps);
   const net = i => (i === 0xffff ? "" : nets[i] ?? "?" + i);
   const owner = i => (i === 0xffff ? null : components[i]?.designator ?? "?" + i);
   const common = (g) => {
@@ -263,9 +544,10 @@ function readStreams(s) {
 // Board6 and Components6 coordinates are written as "1234.5mil".
 function mil(s) {
   if (s == null || s === "") return 0;
-  const m = /^\s*([-+]?[\d.]+(?:e[-+]?\d+)?)\s*(mil|mm)?\s*$/i.exec(String(s));
+  const m = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mil|mm|in|inch|um|µm)?\s*$/i.exec(String(s));
   if (!m) return NaN;
-  return (m[2] || "mil").toLowerCase() === "mm" ? +m[1] : +m[1] * 0.0254;
+  const u = (m[2] || "mil").toLowerCase();
+  return u === "mm" ? +m[1] : u === "in" || u === "inch" ? +m[1] * 25.4 : u === "um" || u === "µm" ? +m[1] * 0.001 : +m[1] * 0.0254;
 }
 
 // Pin-to-net groups the board itself records: each net's sorted "REF.PAD" members.
@@ -292,4 +574,4 @@ function writeRecords(records) {
   return out;
 }
 
-module.exports = {compoundFile, readBoard, readStreams, writeRecords, textRecords, binaryRecords, layerName, isCopper, padNetGroups, MM};
+module.exports = {compoundFile, readBoard, readAsciiBoard, isAsciiPcbDoc, readStreams, writeRecords, textRecords, binaryRecords, layerName, isCopper, padNetGroups, MM};
