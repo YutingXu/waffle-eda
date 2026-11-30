@@ -12,7 +12,7 @@ globalThis.AtriumSourceCopy = (() => {
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
-  const definitionFields = new Set(["id"]);
+  const definitionFields = new Set(["id", "mirrorOf", "mirrorSig"]);
 
   function equal(a, b, tolerance=0) {
     if (a===b) return true;
@@ -24,11 +24,14 @@ globalThis.AtriumSourceCopy = (() => {
     const rect=(a.kind==="path"||a.kind==="graphic") && a.kind===b.kind && a.closed && b.closed && a.fill && b.fill && !a.arc && !b.arc &&
       Array.isArray(a.points) && Array.isArray(b.points) && a.points.length===5 && b.points.length===5 &&
       equal(a.points[0],a.points[4],tolerance) && equal(b.points[0],b.points[4],tolerance);
-    const sameRect=()=>[0,1,2,3].some(s=>[0,1,2,3].every(i=>equal(a.points[i],b.points[(i+s)%4],tolerance)));
-    const keys=Object.keys(a).filter(k=>a[k]!==undefined), keysB=Object.keys(b).filter(k=>b[k]!==undefined);
+    const sameRect=()=>[0,1,2,3].some(s=>[0,1,2,3].every(i=>equal(a.points[i],b.points[(i+s)%4],tolerance))||
+      [0,1,2,3].every(i=>equal(a.points[i],b.points[(s-i+4)%4],tolerance)));
+    const isArr=Array.isArray(a);
+    const keys=isArr?Object.keys(a):Object.keys(a).filter(k=>a[k]!==undefined);
+    const bCount=isArr?Object.keys(b).length:Object.keys(b).filter(k=>b[k]!==undefined).length;
     // An angle is periodic: a turned record is stored in [0, 360) whatever the editor's own spelling.
     const periodic=k=>typeof a[k]==="number" && typeof b[k]==="number" && (k==="angle" || a.kind==="arc" && (k==="start" || k==="end"));
-    return keys.length===keysB.length && keys.every(k=>Object.hasOwn(b,k) && b[k]!==undefined && (arcs && k==="points" || rect && k==="points" && sameRect() ||
+    return keys.length===bCount && keys.every(k=>Object.hasOwn(b,k) && (isArr || b[k]!==undefined) && (arcs && k==="points" || rect && k==="points" && sameRect() ||
       (periodic(k) ? Math.abs(((a[k]-b[k])%360+540)%360-180)<=Math.max(tolerance,1e-9) : equal(a[k],b[k],tolerance))));
   }
   function without(obj, omitted) {return Object.fromEntries(Object.entries(obj).filter(([key])=>!omitted.has(key)));}
@@ -114,7 +117,7 @@ globalThis.AtriumSourceCopy = (() => {
       const polygons = review ? target.items.map((item,i)=>({...item,sourceRecord:base.doc.items[i].sourceRecord})) : target.items;
       alignPolygons(base.doc,{...target,items:polygons});
     }
-    const definitions = new Map();
+    const definitions = new Map(), flippedIds = new Set(), flippedKeys = new Set();
     const origDefFor = item => {
       const d = base.defs.get(item.def);
       return [...libraryIds].find(lid => { const x = library.find(lib => lib.id === lid); return x && !x.mirrorOf && (lid === item.def || (d && x.name === d.name && x.footprintName === d.footprintName)); }) || item.def;
@@ -124,24 +127,23 @@ globalThis.AtriumSourceCopy = (() => {
       // An unlinked import can only propose the existing all-fields, in-order review.
       // No matching decision is committed until the caller explicitly applies its receipt.
       const key = sourceKey(item), id = review ? target.items[i].id : (bindings.get(key) || target.items.find(x => sourceKey(x) === key)?.id), after = targetItems.get(id);
-      // Removed routing leaves the projection (no item is bound to its record); the board adapter removes it (pcb-patch.js routing).
-      if (!after && !review && target.kind === "pcb" && /^(?:tracks6|arcs6|vias6)\/data#\d+$/.test(item.sourceRecord || "") && item.sourcePour == null) return [];
+      // Removed routing and removed footprints leave the projection (no item is bound to its record); the board adapter removes them.
+      if (!after && !review && target.kind === "pcb" && /^(?:tracks6|arcs6|vias6|components6)\/data#\d+$/.test(item.sourceRecord || "") && item.sourcePour == null) return [];
       if (!after && !review && item.kind === "part") { recordBlocker({kind:"restore-removal",original:item,restoreId:missingBindings.get(key),restoreDefId:origDefFor(item),message:footprintChange("removed",item)}); return []; }
       if (!after) { recordBlocker({kind:"restore-removal",original:item,restoreId:missingBindings.get(key),message:describe(item)+" was added or removed (no unique retained record). Removed "+item.kind+"s cannot be written to this Altium source format yet. Undo this change, or export as KiCad / Save as Waffle Project."}); return []; }
       if (item.kind !== "part") return [{...item,id}];
-      if (after.layer !== item.layer || (!libraryIds.has(after.def) && library.find(d=>d.id===after.def)?.mirrorOf))
-        { recordBlocker({kind:"revert-item",original:item,after,restoreDefId:library.find(d=>d.id===after.def)?.mirrorOf||origDefFor(item),message:flippedFootprint(after)}); return []; }
-      if (definitions.has(item.def) && definitions.get(item.def) !== after.def)
+      const afterDef = library.find(d=>d.id===after.def);
+      const flipped = (after.layer === "Bottom") !== (item.layer === "Bottom");
+      if (flipped) { flippedIds.add(id); if (item.sourceRecord) flippedKeys.add(item.sourceRecord); }
+      const origId = flipped && afterDef?.mirrorOf && libraryIds.has(afterDef.mirrorOf) ? afterDef.mirrorOf : libraryIds.has(after.def) ? after.def : null;
+      if (!origId || !libraryIds.has(origId))
+        { recordBlocker({kind:"revert-item",original:item,after,restoreDefId:afterDef?.mirrorOf||origDefFor(item),message:"The source library binding for "+describe(after)+" changed. Restore its original component definition, or export as KiCad / Save as Waffle Project."}); return []; }
+      if (definitions.has(item.def) && definitions.get(item.def) !== origId)
         { recordBlocker({kind:"revert-item",original:item,after,restoreDefId:origDefFor(item),message:"The source library binding for "+describe(after)+" changed. Restore its original component definition, or export as KiCad / Save as Waffle Project."}); return []; }
-      if (!libraryIds.has(after.def))
-        { recordBlocker({kind:"revert-item",original:item,after,restoreDefId:origDefFor(item),message:"The source library binding for "+describe(after)+" changed. Restore the original component definition, or export as KiCad / Save as Waffle Project."}); return []; }
-      definitions.set(item.def,after.def);
-      return [{...item,id,def:after.def}];
+      definitions.set(item.def,origId);
+      return [{...item,id,def:origId}];
     });
     if (blockers?.length) return {doc:target,library,blockers};
-    const mirrored=[...definitions.values()].find(id=>!libraryIds.has(id) && library.find(d=>d.id===id)?.mirrorOf);
-    // Waffle holds a part flipped to the other side as a mirrored copy of its footprint (pcb-edit.js counterpart).
-    if (mirrored) throw Error(flippedFootprint(target.items.find(i=>i.def===mirrored)||{id:mirrored}));
     if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed. Restore the original component definition, or export as KiCad / Save as Waffle Project.");
     const original = {...base.doc,id:target.id,items};
     const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));
@@ -186,13 +188,33 @@ globalThis.AtriumSourceCopy = (() => {
     }
     for (const def of stored.library) {
       const current = currentDefs.get(def.id);
-      if (!current) continue;
-      if (def.footprint && current.footprint) resolved(def.footprint,current.footprint);
-      restoredDefs.set(def.id,fromNative(originalDefs.get(def.id),def,current));
+      if (current) {
+        if (def.footprint && current.footprint) resolved(def.footprint,current.footprint);
+        restoredDefs.set(def.id,fromNative(originalDefs.get(def.id),def,current));
+      }
+    }
+    const inner = target.kind === "pcb" ? innerCount(target, currentDefs) : 0;
+    for (const mirrorDef of library) {
+      if (!mirrorDef.mirrorOf) continue;
+      const storedBase = stored.library.find(d=>d.id===mirrorDef.mirrorOf), origBase = originalDefs.get(mirrorDef.mirrorOf);
+      if (!storedBase?.footprint || !origBase?.footprint || !mirrorDef.footprint) continue;
+      const mirOf = (d) => ({...d, id: mirrorDef.id, mirrorOf: d.id, ...(Object.hasOwn(mirrorDef,"mirrorSig") && {mirrorSig: mirrorDef.mirrorSig}),
+        footprint: Atrium.pcbMirror.footprint(d.footprint, inner)});
+      const sMir = mirOf(storedBase), oMir = mirOf(origBase);
+      for (const k of ["sourceName", "source"]) if (!Object.hasOwn(mirrorDef, k)) delete sMir[k];
+      resolved(sMir.footprint, mirrorDef.footprint);
+      restoredDefs.set(mirrorDef.id, fromNative(oMir, sMir, mirrorDef));
     }
     // A repour can insert, remove or reorder regions. Compare only the retained
     // source contours in their original order when restoring their sub-nm coordinates.
-    const doc = fromNative(withoutRepours(original,repoured),withoutRepours(resolved(stored.documents[0],target),repoured),
+    const mirLabels = d => !flippedIds.size ? d : {...d,
+      ...(flippedKeys.size && d.pcbDrawing?.annotations && {pcbDrawing: projectAnnotations(d.pcbDrawing, flippedKeys)}),
+      items: d.items.map(item => !flippedIds.has(item.id) ? item : {
+        ...item,
+        ...(Array.isArray(item.boardLabels) && {boardLabels: mirrorTextRows(item.boardLabels)}),
+        ...(Array.isArray(item.hiddenBoardLabels) && {hiddenBoardLabels: mirrorTextRows(item.hiddenBoardLabels)})
+      })};
+    const doc = fromNative(mirLabels(withoutRepours(original,repoured)),mirLabels(withoutRepours(resolved(stored.documents[0],target),repoured)),
       withoutRepours(target,repoured));
     if (review) {
       delete doc.sourceSha256;
@@ -214,6 +236,7 @@ globalThis.AtriumSourceCopy = (() => {
   }
   function sourceItemProjection(original,saved) {
     if(original.kind==="pad")return sourcePadProjection(original,saved);
+    if(original.kind==="part")return original.layer==="Top"&&!Object.hasOwn(saved,"layer")?without(original,new Set(["layer"])):original;
     if(original.kind!=="polygon")return original;
     const optional=["sourcePourOver"];
     if(original.fillMode!=="hatched")optional.push("hatchPitch");
@@ -250,19 +273,50 @@ globalThis.AtriumSourceCopy = (() => {
     return result;
   }
   const refs = defs => new Map(defs.map(d=>[d.id,d]));
-  // A footprint owns designator and comment texts. Adding or removing one adds or shifts Texts6 records, which
-  // LettersGeometry and WideStrings6 name by index; WideStrings6 has no reader here, so its entries cannot be
-  // shown to follow.
+  // A footprint owns designator and comment texts. Adding or duplicating one requires inventing Texts6 box
+  // metrics, LettersGeometry glyphs, and unique primitive IDs/GUIDs that are not in the source.
   const describe = i => globalThis.AtriumPCBPatch?.describeItem?.(i) || i?.ref || ((i?.kind ? i.kind[0].toUpperCase() + i.kind.slice(1) : "Object") + (i?.net ? " (" + i.net + ")" : ""));
   const footprintChange = (how,i) => (how==="added" ?
     "The document contains a new or unlinked footprint "+(i.ref||describe(i))+" (placed or duplicated in Waffle)." :
     "Footprint "+(i.ref||describe(i))+" was removed.")+
-    " Its texts are named by index in WideStrings6, whose layout is not known, so adding or removing a footprint cannot be written to this Altium source format yet. Undo this edit, or export as KiCad / Save as Waffle Project.";
+    " Its texts are named by index in WideStrings6 and its glyphs in LettersGeometry, so adding a footprint cannot be written to this Altium source format yet. Undo this edit, or export as KiCad / Save as Waffle Project.";
   const flippedFootprint = i => "Footprint "+(i.ref||describe(i))+" was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet. Flip it back, or export as KiCad / Save as Waffle Project.";
+  function innerCount(doc, defs) {
+    try {
+      const l = globalThis.AtriumStackup?.copperLayers?.(doc, defs);
+      if (Array.isArray(l) && l.length >= 2) return l.filter(k => /^Inner \d+$/.test(typeof k === "string" ? k : k?.name || k?.key || "")).length;
+    } catch {}
+    let n = doc.stackup?.layers?.filter(l => /^Inner \d+$/.test(l?.key || "")).length || 0;
+    const note = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) n = Math.max(n, +m[1]); };
+    for (const i of doc?.items || []) { note(i.layer); note(i.fromLayer); note(i.toLayer); }
+    return n;
+  }
+  function sourceShapeProjection(shape, peer) {
+    let out = shape;
+    if (out.kind === "text" && peer?.kind === "text") {
+      if (!Object.hasOwn(peer, "mirrored") && Object.hasOwn(out, "mirrored") && out.mirrored === /^Bottom/.test(out.layer || "")) {
+        const {mirrored: _, ...rest} = out; out = rest;
+      } else if (Object.hasOwn(peer, "mirrored") && peer.mirrored === false && !Object.hasOwn(out, "mirrored") && !/^Bottom/.test(out.layer || "")) {
+        out = {...out, mirrored: false};
+      }
+    }
+    if (out.kind === "path" && (out.layer === "Silk" || out.layer === "Bottom silk") && peer?.kind === "path" && peer.layer === out.layer &&
+        (out.style === "silk" || out.style === "body") && (peer.style === "silk" || peer.style === "body") && out.style !== peer.style) {
+      out = {...out, style: "silk"};
+    }
+    if (out.arc?.kind === "arc" && peer?.arc?.kind === "arc" && !out.arc.ccw && peer.arc.ccw) {
+      out = {...out, arc: {...out.arc, start: out.arc.end, end: out.arc.start, ccw: true},
+        ...(Array.isArray(out.points) && {points: [...out.points].reverse()})};
+    }
+    return out;
+  }
   function sourceFootprint(original,saved) {
     if(!original?.pads||!saved?.pads||original.pads.length!==saved.pads.length)return original;
     const pads=original.pads.map((pad,i)=>sourcePadProjection(pad,saved.pads[i]));
-    return pads.some((pad,i)=>pad!==original.pads[i])?{...original,pads}:original;
+    const shapes=original.shapes&&saved.shapes&&original.shapes.length===saved.shapes.length ?
+      original.shapes.map((s,i)=>sourceShapeProjection(s,saved.shapes[i])) : original.shapes;
+    const padsChanged=pads.some((pad,i)=>pad!==original.pads[i]),shapesChanged=shapes!==original.shapes&&shapes.some((s,i)=>s!==original.shapes[i]);
+    return padsChanged||shapesChanged?{...original,...(padsChanged&&{pads}),...(shapesChanged&&{shapes})}:original;
   }
   function geometry(def,kind,peer) {
     return kind==="pcb"?sourceFootprint(def.footprint,peer?.footprint):{symbol:def.symbol,footprintName:def.footprintName};
@@ -403,7 +457,21 @@ globalThis.AtriumSourceCopy = (() => {
       return equal(leftRegion,rightRegion);
     });
   }
-  function verifyDocument(before,after,storedRepours) {
+  const mirrorTextRows = rows => rows.map(a => {
+    const v = ((Math.round((-(a.angle || 0)) * 1e6) / 1e6) % 360 + 360) % 360;
+    return {...a, at: [-a.at[0], a.at[1]], angle: v === 0 ? 0 : v, layer: Atrium.pcbMirror.layer(a.layer), mirrored: !a.mirrored};
+  });
+  function projectAnnotations(drawing, flippedParts, renamed, removedParts) {
+    if (!drawing?.annotations || (!flippedParts?.size && !renamed?.size && !removedParts?.size)) return drawing;
+    const annotations = {};
+    for (const [k, rows] of Object.entries(drawing.annotations)) {
+      if (removedParts?.has(k)) continue;
+      const targetKey = renamed?.get(k) || k;
+      annotations[targetKey] = flippedParts?.has(k) ? mirrorTextRows(rows) : rows;
+    }
+    return {...drawing, annotations};
+  }
+  function verifyDocument(before,after,storedRepours,flippedParts,renamed,removedParts) {
     const hatch=before.pcbDrawing?.sourceHatchSignature!=null||after.pcbDrawing?.sourceHatchSignature!=null;
     const repoured=repouredOwners(before,after);
     for (const id of storedRepours || []) repoured.add(id);
@@ -422,9 +490,9 @@ globalThis.AtriumSourceCopy = (() => {
       if(editorFields.has(field))continue;
       // A user-supplied companion STEP is a separate project member. The binary
       // board records its id and filename; its bytes do not belong to the PCB.
-      const value=(d,other)=>field==="pcbDrawing"?sourceDrawing(d[field],hatch,repoured):field==="bodyModels"?
+      const value=(d,other,isBefore)=>field==="pcbDrawing"?sourceDrawing(isBefore?projectAnnotations(d[field],flippedParts,renamed,removedParts):projectAnnotations(d[field],null,null,removedParts),hatch,repoured):field==="bodyModels"?
         modelDescriptors(d.bodyModels,other.bodyModels):d[field];
-      const a=value(before,after),b=value(after,before);
+      const a=value(before,after,true),b=value(after,before,false);
       if(!(field==="pcbDrawing"?equalSourceDrawing(a,b):equal(a,b)))throw Error("The "+field+" field changed. It cannot be written to this Altium source format yet. Revert that change, or export as KiCad / Save as Waffle Project.");
     }
   }
@@ -434,22 +502,90 @@ globalThis.AtriumSourceCopy = (() => {
     if(!projected || !target || !equal(without(projected,definitionFields),without(target,definitionFields)))
       throw Error("The library definition for "+label+" differs from the source. Restore its source symbol or footprint, or export as KiCad.");
   }
+  function projectBody(b, flipped, renamed) {
+    let out = b;
+    if (renamed?.size) {
+      const sr = renamed.get(out.sourceRecord), sh = out.shapeRecord && renamed.get(out.shapeRecord);
+      if (sr || sh) out = {...out, ...(sr && {sourceRecord: sr}), ...(sh && {shapeRecord: sh})};
+    }
+    if (!flipped) return out;
+    const refl = p => [-p[0], p[1]];
+    const flipContour = c => c.map(g => g.kind === "arc" ? Atrium.transformArc(g, refl, 0, true) : {kind: "line", a: refl(g.a), b: refl(g.b)});
+    const norm = a => ((a % 360) + 360) % 360;
+    return {...out, side: out.side === "Bottom" ? "Top" : "Bottom", ownerSide: out.ownerSide === "Bottom" ? "Top" : "Bottom",
+      rings: out.rings.map(r => r.map(refl)), ...(out.contour && {contour: flipContour(out.contour)}), at: refl(out.at), angle: norm(180 - out.angle)};
+  }
   // appended: item id -> its new record (a schematic {record, role}, a board record key); renamed: a
   // board record key -> the key it has in the copy, after records before it were removed.
-  function verifyResult(doc,defs,reopened,appended,storedRepours,renamed) {
-    verifyDocument(reopened.doc,doc,storedRepours);
+  function verifyResult(doc,defs,reopened,appended,storedRepours,renamed,unions,flippedParts,removedParts,baseDoc) {
+    let docForVerify = (renamed?.size || removedParts?.size) && doc.pcbDrawing?.annotations ?
+      {...doc, pcbDrawing: projectAnnotations(doc.pcbDrawing, null, renamed, removedParts)} : doc;
+    if (removedParts?.size && Array.isArray(doc.bodyModels)) {
+      const byId = new Map(doc.bodyModels.map(a => [a.id, a]));
+      const order = sr => {
+        const key = renamed?.get(sr) || sr;
+        const m = /^(?:shapebased)?componentbodies6\/data#(\d+)$/.exec(key || "");
+        return m ? (key.startsWith("shape") ? 1e9 : 0) + Number(m[1]) : 2e9;
+      };
+      const stepBodies = [...(doc.bodies3d || []), ...doc.items.flatMap(i => i.bodies3d || [])]
+        .filter(b => b.type === "step" && b.modelId && byId.has(b.modelId))
+        .sort((a, b) => order(a.sourceRecord) - order(b.sourceRecord));
+      const kept = [], seenIds = new Set(), firstOwner = new Map();
+      for (const b of stepBodies) {
+        if (seenIds.has(b.modelId)) continue;
+        seenIds.add(b.modelId);
+        const orig = byId.get(b.modelId), canon = orig.assetId || orig.id;
+        const next = {...orig};
+        if (firstOwner.has(canon)) {
+          delete next.zlib; delete next.stepText; delete next.model;
+          next.assetId = firstOwner.get(canon);
+        } else {
+          firstOwner.set(canon, orig.id);
+          if (orig.assetId) {
+            const target = byId.get(orig.assetId);
+            if (target?.zlib) next.zlib = target.zlib;
+            if (target?.stepText !== undefined) next.stepText = target.stepText;
+            if (target?.model) next.model = target.model;
+            delete next.assetId;
+          }
+        }
+        kept.push(next);
+      }
+      docForVerify = {...docForVerify};
+      if (kept.length) docForVerify.bodyModels = kept; else delete docForVerify.bodyModels;
+    }
+    verifyDocument(reopened.doc, docForVerify, storedRepours);
     const keyed=index(reopened.doc);
     if(keyed.size!==doc.items.length)throw Error("Reopening the copy changed the number of projected objects.");
+    const baseUnions = new Set((baseDoc?.items || []).map(x => x.unionId).filter(Boolean));
+    const verifiedUnions = new Map(), seenActualUnions = new Set();
     for(const i of doc.items){
       const newRecord=appended?.get(i.id),key=sourceKey(i);
       const actual=keyed.get(typeof newRecord==="string"?newRecord:newRecord?sourceKey({schSource:newRecord}):renamed?.get(key)||key);
       // An object drawn in Waffle acquires the source sheet's wire/junction
       // styling on its first native export. A split wire keeps its own styling.
       const ignored=newRecord && !i.schPaint?new Set([...itemFields,"schPaint"]):itemFields;
-      if(!actual || !equal(without(i,ignored),without(sourceItemProjection(actual,i),ignored),tickTolerance))throw Error("Reopening the copy did not reproduce "+describe(i)+". No file was written.");
+      let expectedItem = i, actualItem = actual ? sourceItemProjection(actual, i) : null;
+      if (actualItem && i.kind === "part" && Array.isArray(i.bodies3d) && Array.isArray(actualItem.bodies3d) && i.bodies3d.length === actualItem.bodies3d.length) {
+        const flipped = flippedParts?.has(key);
+        if (renamed?.size) expectedItem = {...expectedItem, bodies3d: expectedItem.bodies3d.map(b => projectBody(b, false, renamed))};
+        if (flipped) actualItem = {...actualItem, bodies3d: actualItem.bodies3d.map(b => projectBody(b, true, null))};
+      }
+      if (actualItem && unions?.has(i.unionId)) {
+        if (!actualItem.unionId || baseUnions.has(actualItem.unionId))
+          throw Error("Reopening the copy did not reproduce "+describe(i)+". No file was written.");
+        if (!verifiedUnions.has(i.unionId)) {
+          if (seenActualUnions.has(actualItem.unionId)) throw Error("Reopening the copy merged separate unions. No file was written.");
+          verifiedUnions.set(i.unionId, actualItem.unionId); seenActualUnions.add(actualItem.unionId);
+        } else if (verifiedUnions.get(i.unionId) !== actualItem.unionId) {
+          throw Error("Reopening the copy split a union. No file was written.");
+        }
+        actualItem = {...actualItem, unionId: i.unionId};
+      }
+      if(!actualItem || !equal(without(expectedItem,ignored),without(actualItem,ignored),tickTolerance))throw Error("Reopening the copy did not reproduce "+describe(i)+". No file was written.");
       if(i.kind==="part"){
         const expected=defs.get(i.def),observed=reopened.defs.get(actual.def);
-        if(!equal(geometry(expected,doc.kind),geometry(observed,doc.kind,expected),tickTolerance))
+        if(!equal(geometry(expected,doc.kind,observed),geometry(observed,doc.kind,expected),tickTolerance))
           throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written.");
       }
     }
@@ -615,7 +751,6 @@ globalThis.AtriumSourceCopy = (() => {
       binding.documentFingerprint = bindingFingerprint(doc);
       return {binding};
     }
-
     function executeOnce(targetDoc, targetLib, collect) {
       let activeDoc = targetDoc, activeLib = targetLib;
       const projectionBlockers = [];
@@ -639,7 +774,7 @@ globalThis.AtriumSourceCopy = (() => {
           return {...copy,kind:raw.kind};
         })};
       }
-      const blockers=[], additions=[], edits=[], current=new Map(), originalById=new Map();
+      const blockers=[], additions=[], edits=[], flippedParts=new Set(), current=new Map(), originalById=new Map();
       const record=entry=>{ if (collect) blockers.push(entry); else throw Error(entry.message); };
       for (const i of activeDoc.items) {
         const key=sourceKey(i);
@@ -651,13 +786,14 @@ globalThis.AtriumSourceCopy = (() => {
         if (current.has(key)) throw Error("Two objects claim the same Altium source record ("+describe(i)+"). The copy cannot be matched uniquely.");
         current.set(key,i);
       }
-      // A board adapter writes removed routing; anything else removed has no native form.
+      // A board adapter writes removed routing and removed footprints; anything else removed has no native form.
       const removals=[];
       for (const [key, item] of before) if (!current.has(key)) {
         if (activeDoc.kind!=="pcb") { record({kind:"restore-removal",original:item,message:describe(item)+" was added or removed without a matching record. Removed "+item.kind+"s cannot be written to this Altium source format yet. Undo this change, or export as KiCad / Save as Waffle Project."}); continue; }
-        if (item.kind==="part") { record({kind:"restore-removal",original:item,message:footprintChange("removed",item)}); continue; }
         removals.push(item);
       }
+      const removedParts=new Set(removals.filter(i=>i.kind==="part"&&i.sourceRecord).map(i=>i.sourceRecord));
+      const inner=activeDoc.kind==="pcb"?innerCount(activeDoc,currentDefs):0;
       for(const [key,after] of current){
         const original=before.get(key);
         if(!original || original.kind!==after.kind){
@@ -666,13 +802,21 @@ globalThis.AtriumSourceCopy = (() => {
         }
         originalById.set(after.id, original);
         const raw=sourceItemProjection(original,after);
-        if(raw.kind==="part"&&(after.layer!==raw.layer||currentDefs.get(after.def)?.mirrorOf)){
-          record({kind:"revert-item",original,after,restoreDefId:currentDefs.get(after.def)?.mirrorOf||original.def,message:flippedFootprint(after)});
-          continue;
-        }
         if(raw.kind==="part"){
-          try { assertDefinition(base.defs.get(raw.def),currentDefs.get(after.def),describe(after)); }
-          catch (err) { record({kind:"revert-def",original,after,message:err.message}); continue; }
+          const beforeSide=raw.layer==="Bottom"?"Bottom":"Top",afterSide=after.layer==="Bottom"?"Bottom":"Top";
+          const flipped=beforeSide!==afterSide;
+          const baseDef=base.defs.get(raw.def),afterDef=currentDefs.get(after.def);
+          try {
+            if(flipped){
+              if(!baseDef?.footprint||!afterDef?.footprint)throw Error("The library definition for "+describe(after)+" differs from the source. Restore its source symbol or footprint, or export as KiCad.");
+              const mirrored={...baseDef,footprint:Atrium.pcbMirror.footprint(sourceFootprint(baseDef.footprint,afterDef.footprint),inner)};
+              assertDefinition(mirrored,afterDef,describe(after));
+              flippedParts.add(key);
+            }else{
+              if(afterDef?.mirrorOf)throw Error("The library definition for "+describe(after)+" differs from the source. Restore its source symbol or footprint, or export as KiCad.");
+              assertDefinition(baseDef,afterDef,describe(after));
+            }
+          } catch (err) { record({kind:"revert-def",original,after,message:err.message}); continue; }
         }
         if(!equal(without(raw,itemFields),without(after,itemFields))){
           const previous={...raw,id:after.id};
@@ -727,11 +871,11 @@ globalThis.AtriumSourceCopy = (() => {
       if (blockers.length) return {ok:false,blockers};
       // An authored polygon edit can invalidate its fill as well. Report the edit
       // that the source adapter cannot represent before its derived copper mismatch.
-      verifyDocument(base.doc,activeDoc,storedRepours);
+      verifyDocument(base.doc,activeDoc,storedRepours,flippedParts,null,removedParts);
       const bytes=base.file.write(plan.replacements);
       if(written){
         const reopened=readSource(fileName,activeDoc,bytes);
-        verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed);
+        verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,base.doc);
         verifyFill(reopened,refill);
         if(activeDoc.kind==="pcb"){
           if(refill.owners.size)diagnostics.push("The edited board’s pour fill was written for "+refill.owners.size+" polygon"+(refill.owners.size===1?"":"s")+", as Waffle pours it.");

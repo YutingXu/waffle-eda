@@ -5,7 +5,7 @@ const crypto=require("node:crypto");
 const fs=require("node:fs");
 const path=require("node:path");
 globalThis.CFB=require("../../app/vendor/cfb.min.js");
-for(const module of ["model","source-file","sch-import","altium-rules","pcb-pours","pcb-import","sch-patch","pcb-patch","source-copy","io","eco","blocks","symbols"])require(require("../support/app-source-paths.cjs").appFile(module));
+for(const module of ["model","source-file","sch-import","altium-rules","pcb-pours","pcb-import","pcb-edit","sch-patch","pcb-patch","source-copy","io","eco","blocks","symbols"])require(require("../support/app-source-paths.cjs").appFile(module));
 
 const {reopenAltium}=require("../support/altium-folder.cjs");
 const clone=structuredClone;
@@ -289,29 +289,38 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     assert.throws(()=>prepare(persisted(older),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Locking a source object requires editing in Altium."));
   }
 
-  // Union membership is the source's too, and this writer cannot change it either. On a board imported with its
-  // unions, breaking one, adding an object to one and moving a member to another are each refused by name.
+  // Union membership for components, polygons, regions, tracks and arcs can be edited (creating UnionNames entries
+  // when needed); vias/pads/texts/fills and earlier imports without sourceUnionVersion stay refused.
   {
     assert.equal(persisted(p).documents[0].sourceUnionVersion,1,"the union stamp survives a native save and reopen");
-    const member=d=>d.documents[0].items.find(i=>i.unionId),union=member(p).unionId;
-    assert.ok(p.documents[0].items.filter(i=>i.unionId===union).length===18&&/^union:/.test(union));
-    const broken=clone(p),left=member(broken);delete left.unionId;
-    assert.throws(()=>prepare(persisted(broken),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Removing a source object from its union requires editing in Altium."));
-    const joined=clone(p),via=joined.documents[0].items.find(i=>i.kind==="via"&&!i.locked);via.unionId=union;
+    const member=d=>d.documents[0].items.find(i=>i.unionId),union=member(pristine).unionId;
+    assert.ok(pristine.documents[0].items.filter(i=>i.unionId===union).length===18&&/^union:/.test(union));
+    const broken=clone(pristine),left=member(broken);delete left.unionId;
+    const bCopy=prepare(persisted(broken),bytes),bAgain=reread(bCopy,left.sourceRecord);
+    assert.equal(bAgain.unionId,undefined);
+    const created=clone(pristine),docC=created.documents[0];
+    const tC=docC.items.find(i=>i.kind==="track"&&i.sourceRecord?.startsWith("tracks6/data#")&&!i.sourcePour&&!i.unionId);
+    const rC=docC.items.find(i=>i.kind==="graphic"&&i.sourceRecord?.startsWith("regions6/data#")&&!i.unionId);
+    const pC=docC.items.find(i=>i.kind==="part"&&!i.unionId);
+    for(const item of [tC,rC,pC].filter(Boolean))item.unionId="union:waffle-test";
+    const cCopy=prepare(persisted(created),bytes);
+    const cRe=imported(name,cCopy.bytes);
+    const cIds=new Set([tC,rC,pC].filter(Boolean).map(i=>cRe.documents[0].items.find(x=>x.sourceRecord===i.sourceRecord)?.unionId));
+    assert.equal(cIds.size,1);assert.ok([...cIds][0]&&[...cIds][0]!==union);
+    // Vias cannot be union-edited yet (neither Binary nor SmartUnions).
+    const joined=clone(pristine),via=joined.documents[0].items.find(i=>i.kind==="via"&&!i.locked);via.unionId=union;
     assert.throws(()=>prepare(persisted(joined),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Adding a source object to a union requires editing in Altium."));
-    const moved=clone(p),away=member(moved);away.unionId="union:another";
-    assert.throws(()=>prepare(persisted(moved),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Moving a source object to another union requires editing in Altium."));
     // An earlier import (no unionId, no stamp) in which the user made a union: still an edit, still named.
-    const older=clone(p),doc=older.documents[0];
+    const older=clone(pristine),doc=older.documents[0];
     for(const i of doc.items)delete i.unionId;
     delete doc.sourceUnionVersion;
     const pair=doc.items.filter(i=>i.kind==="via"&&!i.locked).slice(0,2);for(const v of pair)v.unionId="union:made-in-waffle";
     assert.throws(()=>prepare(persisted(older),bytes),error=>!/#\d+/.test(error.message) && error.message.includes("Adding a source object to a union requires editing in Altium."));
   }
 
-  // A quarter turn maps Altium's tick grid onto itself: the component's ROTATION and every record it owns turn
-  // with it (pads, tracks, arcs, texts, and its 3D body's place and MODEL.2D.ROTATION). Turning back restores
-  // every original stream. Any other turn would round coordinates, and a flip needs mirrored records: both refused.
+  // Quarter turns and board-side flips map Altium's tick grid onto itself: the component's ROTATION, LAYER and
+  // every record it owns move/mirror with it (pads, tracks, arcs, texts, fills, regions, 3D bodies and labels).
+  // Turning or flipping back restores every original stream. Non-quarter turns and mismatched layer-only edits stay refused.
   {
     const close=(a,b)=>Math.abs(((a-b)%360+540)%360-180)<1e-9;
     for(const turn of [90,180,270]){
@@ -327,23 +336,52 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     }
     const odd=clone(pristine),part=odd.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");part.angle=(part.angle||0)+30;
     assert.throws(()=>prepare(persisted(odd),bytes),/A turn of 330° puts this footprint's records between Altium's 2\.54 nm coordinates/);
-    const flipped=clone(pristine),target=flipped.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
-    const def=flipped.library.find(d=>d.id===target.def),mirror={...clone(def),id:"mirror-of-u1",mirrorOf:def.id};
-    flipped.library.push(mirror);target.def=mirror.id;target.layer="Bottom";
-    assert.throws(()=>prepare(persisted(flipped),bytes),/flipped to the other board side/);
-    // Without provenance (as in Export Design before a project save) and when layer flips without a new def: still named.
-    assert.throws(()=>AtriumSourceCopy.prepare(flipped.documents[0],flipped.library,bytes),/flipped to the other board side/);
+    const flipped=clone(pristine),docF=flipped.documents[0],target=docF.items.find(i=>i.kind==="part"&&i.ref==="U1"),defsF=new Map(flipped.library.map(d=>[d.id,d]));
+    AtriumPCBEdit.applyFlip(docF,flipped,AtriumPCBEdit.flipPlan(docF,defsF,[target.id]),defsF);
+    const fSaved=persisted(flipped);
+    const fCopy=AtriumSourceCopy.prepare(fSaved.documents[0],fSaved.library,bytes,{provenance:retained.get(fSaved),project:fSaved});
+    const fDirect=AtriumSourceCopy.prepare(flipped.documents[0],flipped.library,bytes,{project:flipped});
+    assert.deepEqual(diff(fCopy.bytes,fDirect.bytes).filter(s=>!fillStream.test(s)),[]);
+    const fRe=imported(name,fCopy.bytes),fPart=fRe.documents[0].items.find(i=>i.sourceRecord===target.sourceRecord),defsR=new Map(fRe.library.map(d=>[d.id,d]));
+    assert.equal(fPart.layer,"Bottom");assert.ok(close(fPart.angle,target.angle||0));
+    AtriumPCBEdit.applyFlip(fRe.documents[0],fRe,AtriumPCBEdit.flipPlan(fRe.documents[0],defsR,[fPart.id]),defsR);
+    const fBackSaved=persisted(fRe);
+    const fBack=AtriumSourceCopy.prepare(fBackSaved.documents[0],fBackSaved.library,Buffer.from(fCopy.bytes),{provenance:retained.get(fBackSaved),project:fBackSaved});
+    assert.deepEqual(diff(bytes,fBack.bytes).filter(s=>!fillStream.test(s)),[]);
+    // When layer flips without a mirrored def, it is still safely refused.
     const sideOnly=clone(pristine);sideOnly.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1").layer="Bottom";
-    assert.throws(()=>prepare(persisted(sideOnly),bytes),/flipped to the other board side/);
-    assert.throws(()=>AtriumSourceCopy.prepare(sideOnly.documents[0],sideOnly.library,bytes),/flipped to the other board side/);
+    assert.throws(()=>prepare(persisted(sideOnly),bytes),/library definition for Component U1 .* differs/);
+    assert.throws(()=>AtriumSourceCopy.prepare(sideOnly.documents[0],sideOnly.library,bytes),/library definition for Component U1 .* differs/);
   }
 
-  // Adding or removing a footprint is refused by name: its texts are indexed by WideStrings6, which has no reader.
+  // Removing a footprint deletes its owned primitives and renumbers WideStrings6, Parameters and IDs; adding/duplicating a footprint stays refused.
   {
-    const removed=clone(pristine),docR=removed.documents[0],k=docR.items.findIndex(i=>i.kind==="part"&&i.ref==="U1");
-    docR.items.splice(k,1);
-    assert.throws(()=>prepare(persisted(removed),bytes),/Footprint U1 was removed\. Its texts are named by index in WideStrings6/);
-    assert.throws(()=>AtriumSourceCopy.prepare(docR,removed.library,bytes),/Footprint U1 was removed\. Its texts are named by index in WideStrings6/);
+    const removed=clone(pristine),docR=removed.documents[0],u1=docR.items.find(i=>i.kind==="part"&&i.ref==="U1");
+    docR.items.splice(docR.items.indexOf(u1),1);
+    const rSaved=persisted(removed);
+    const rCopy=AtriumSourceCopy.prepare(rSaved.documents[0],rSaved.library,bytes,{provenance:retained.get(rSaved),project:rSaved});
+    const rDirect=AtriumSourceCopy.prepare(docR,removed.library,bytes,{project:removed});
+    assert.deepEqual(diff(rCopy.bytes,rDirect.bytes).filter(s=>!fillStream.test(s)),[]);
+    const rAfter=imported(name,rCopy.bytes);
+    assert.equal(rAfter.documents[0].items.filter(i=>i.kind==="part").length,pristine.documents[0].items.filter(i=>i.kind==="part").length-1);
+    assert.equal(rAfter.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1"),undefined);
+    // Deleting C2 (whose shared 3D modelId precedes U2 and is shared with C1/C3) reorders surviving bodyModels cleanly.
+    {
+      const remC2=clone(pristine),docC2=remC2.documents[0],c2=docC2.items.find(i=>i.kind==="part"&&i.ref==="C2");
+      docC2.items.splice(docC2.items.indexOf(c2),1);
+      const c2Saved=persisted(remC2);
+      const c2Copy=AtriumSourceCopy.prepare(c2Saved.documents[0],c2Saved.library,bytes,{provenance:retained.get(c2Saved),project:c2Saved});
+      const c2Direct=AtriumSourceCopy.prepare(docC2,remC2.library,bytes,{project:remC2});
+      assert.deepEqual(diff(c2Copy.bytes,c2Direct.bytes).filter(s=>!fillStream.test(s)),[]);
+      assert.equal(imported(name,c2Copy.bytes).documents[0].items.find(i=>i.kind==="part"&&i.ref==="C2"),undefined);
+    }
+    // Boards with non-empty PadViaCacheLibraryLinksSection safely refuse footprint deletion.
+    {
+      const pxBytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pairs-xsignals/PairsXSignals.PcbDoc"));
+      const px=imported("PairsXSignals.PcbDoc",pxBytes),pxDoc=px.documents[0],pxPart=pxDoc.items.find(i=>i.kind==="part");
+      pxDoc.items.splice(pxDoc.items.indexOf(pxPart),1);
+      assert.throws(()=>prepare(persisted(px),pxBytes),/padviacachelibrarylinkssection/);
+    }
     const added=clone(pristine),docA=added.documents[0],copy={...clone(docA.items.find(i=>i.kind==="part"&&i.ref==="U1")),id:"u1-copy",ref:"U9",x:30};
     delete copy.sourceRecord;docA.items.push(copy);
     assert.throws(()=>prepare(persisted(added),bytes),/new or unlinked footprint U9 \(placed or duplicated in Waffle\)/);
@@ -462,6 +500,50 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const reopenedIso=imported(iso.name,iso.bytes).documents[0];
     assert.ok(Math.abs(reopenedIso.items.find(i=>i.sourceRecord===via.sourceRecord).x-(origViaX+.254))<.00000131);
     assert.equal(reopenedIso.items.find(i=>i.sourceRecord===part.sourceRecord).angle||0,origAngle);
+  }
+
+  // Explicit undefined keys (e.g. regionShape.sig = undefined) survive JSON/Format-2 round-trips without breaking library checks.
+  {
+    const pxBytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pairs-xsignals/PairsXSignals.PcbDoc"));
+    const px=imported("PairsXSignals.PcbDoc",pxBytes);
+    for(const shape of px.library.flatMap(d=>d.footprint?.shapes||[])){
+      if(shape.regionShape)assert.equal(Object.hasOwn(shape.regionShape,"sig"),false);
+    }
+    const jsonRound=JSON.parse(JSON.stringify(px));
+    assert.deepEqual(AtriumSourceCopy.prepare(jsonRound.documents[0],jsonRound.library,pxBytes).records,[]);
+    const withOwnUndef=JSON.parse(JSON.stringify(pristine));
+    const shape=withOwnUndef.library.find(d=>d.footprint?.shapes?.length).footprint.shapes[0];
+    shape.sig=undefined;
+    assert.deepEqual(AtriumSourceCopy.prepare(withOwnUndef.documents[0],withOwnUndef.library,bytes).records,[]);
+    if(shape.regionShape){
+      shape.regionShape.sig=undefined;
+      assert.deepEqual(AtriumSourceCopy.prepare(withOwnUndef.documents[0],withOwnUndef.library,bytes).records,[]);
+    }
+  }
+
+  // UnionFeatures and DifferentialPairs6 contain union-level / net-name metadata only, so footprint move/flip/delete and via edits stay lossless.
+  {
+    const cfb=CFB.read(bytes,{type:"buffer"});
+    const cCount=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n,0);return b;};
+    const cProp=s=>{const t=Buffer.from(s+"\0","latin1");return Buffer.concat([cCount(t.length),t]);};
+    const setCfb=(p,b)=>{const e=CFB.find(cfb,"/"+p);if(e){e.content=b;e.size=b.length;}else CFB.utils.cfb_add(cfb,p,b);};
+    setCfb("UnionFeatures/Header",cCount(1));
+    setCfb("UnionFeatures/Data",Buffer.concat([cCount(4),cProp("|DEADCOPPER=TRUE")]));
+    setCfb("DifferentialPairs6/Header",cCount(1));
+    setCfb("DifferentialPairs6/Data",cProp("|SELECTION=FALSE|LAYER=TOP|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|POSITIVENETNAME=USB_P|NEGATIVENETNAME=USB_N|NAME=USB|GATHERCONTROL=FALSE|UNIQUEID=DP1"));
+    const metaBytes=Buffer.from(CFB.write(cfb,{type:"buffer"}));
+    const mp=imported(name,metaBytes);
+    const mv=clone(mp),mvU1=mv.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");mvU1.x+=1.27;
+    assert.ok(prepare(persisted(mv),metaBytes).records.includes(mvU1.sourceRecord));
+    const fl=clone(mp),flDefs=new Map(fl.library.map(d=>[d.id,d])),flU1=fl.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
+    AtriumPCBEdit.applyFlip(fl.documents[0],fl,AtriumPCBEdit.flipPlan(fl.documents[0],flDefs,[flU1.id]),flDefs);
+    assert.equal(imported(name,prepare(persisted(fl),metaBytes).bytes).documents[0].items.find(i=>i.sourceRecord===flU1.sourceRecord).layer,"Bottom");
+    const dl=clone(mp),dlU1=dl.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
+    dl.documents[0].items.splice(dl.documents[0].items.indexOf(dlU1),1);
+    assert.equal(imported(name,prepare(persisted(dl),metaBytes).bytes).documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1"),undefined);
+    const rv=clone(mp),vIdx=rv.documents[0].items.findIndex(i=>i.kind==="via"&&!i.locked);
+    rv.documents[0].items.splice(vIdx,1);
+    assert.ok(prepare(persisted(rv),metaBytes).records.some(r=>r.startsWith("vias6/data#")));
   }
 }
 
