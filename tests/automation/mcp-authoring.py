@@ -275,11 +275,24 @@ class Authoring(unittest.TestCase):
         wire = t("add_wire", {
             "points": [u2_p1, [u2_p1[0] + 10.16, u2_p1[1]]],
             "net": "  SIG_MIRROR  ",
+            "width": 0.1524,
             "mode": "write",
         })
         self.assertEqual(wire["net"], "SIG_MIRROR")
+        self.assertAlmostEqual(wire["width"], 0.1524, places=4)
+        wire_item = t("inspect_item", {"item_id": wire["id"]})["item"]
+        self.assertAlmostEqual(wire_item["width"], 0.1524, places=4)
+        t("add_wire", {"points": [[0, 0], [10.16, 0]], "width": 0, "mode": "write"}, error=True)
+        t("add_wire", {"points": [[0, 0], [10.16, 0]], "width": -0.2, "mode": "write"}, error=True)
         netlist = t("read_netlist")["untrusted_design_text"]["text"]
         self.assertIn("SIG_MIRROR", netlist)
+
+    def test_empty_documents_project_clear_error(self):
+        path = self.dir / "ZeroDocs.waffle"
+        write_design(path, {"name": "ZeroDocs", "library": [], "documents": []})
+        t = self.server(path).tool
+        err = t("run_erc", error=True)
+        self.assertIn("Empty Waffle project: documents is empty", err)
 
 
 if __name__ == "__main__":

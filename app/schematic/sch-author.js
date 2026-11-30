@@ -196,10 +196,14 @@ globalThis.AtriumSchAuthor = (() => {
       if (hit.length) fail("The wire would connect to " + hit.slice(0, 12).join("; ") + (hit.length > 12 ? " and " + (hit.length - 12) + " more" : "") + ". Pass allow_join to connect them.");
     }
     const wire = {id: A.id(), kind: "wire", points: pts};
+    if (a.width != null) {
+      if (!num(a.width) || a.width <= 0 || a.width > 100) fail("Wire width must be a positive number in mm.");
+      wire.width = Number(a.width);
+    }
     const net = typeof a.net === "string" ? a.net.trim() : "";
     if (net) wire.net = net;
     doc.items.push(wire);
-    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire), ...(wire.net ? {net: wire.net} : {})};
+    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire), ...(wire.net ? {net: wire.net} : {}), ...(wire.width != null ? {width: wire.width} : {})};
   }
   const dedupe = pts => pts.filter((q, i) => !i || !A.same(q, pts[i - 1]));
   function placeAt(p, doc, a) {
