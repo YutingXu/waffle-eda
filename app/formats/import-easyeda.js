@@ -208,7 +208,9 @@ globalThis.AtriumEasyEDAImport = (() => {
   }
 
   // ------------------------------------------------------------ Standard: schematic
-  const ELECTRIC = {0: 7, 1: 0, 2: 2, 3: 1, 4: 7};
+  // EasyEDA pin types: 0 Undefined, 1 Input, 2 Output, 3 I/O, 4 Power. Undefined (and a missing or
+  // unknown type) maps to Waffle passive (4), so only a real Power pin becomes Waffle power (7).
+  const ELECTRIC = {0: 4, 1: 0, 2: 2, 3: 1, 4: 7};
   function stdSheet(name, data, title, notes, defs, evidence, scope) {
     const doc = A.sheet("schematic", title);
     doc.sourceName = name; doc.sourceEncoding = "easyeda-standard"; doc.grid = 2.54;
@@ -277,7 +279,7 @@ globalThis.AtriumEasyEDAImport = (() => {
         // The connection point is required; the name label and the pin graphic are minor.
         const label = name[0] === "1" && name[4] ? minorPart(notes, () => local([num(name[1]), num(name[2])]), null) : null;
         const graphic = minorPart(notes, () => svgPath((seg[2] || "").split("~")[0]), []);
-        pins.push({x: at[0], y: at[1], number: numb[4] || h[3] || "", name: name[4] || "", hidden: h[1] === "0", electrical: pick(ELECTRIC, h[2], 7)});
+        pins.push({x: at[0], y: at[1], number: numb[4] || h[3] || "", name: name[4] || "", hidden: h[1] === "0", electrical: pick(ELECTRIC, h[2], 4)});
         for (const line of graphic) shapes.push({kind: "path", style: "body", points: line.map(local), closed: false, fill: false, width: 0});
         if (label) shapes.push({kind: "text", x: label[0], y: label[1], text: name[4], size: 1.27, style: "body"});
       } else if (t === "T") {
@@ -875,7 +877,7 @@ globalThis.AtriumEasyEDAImport = (() => {
         // The connection point is required; the length and angle only draw the pin line.
         const c = [num(r[4]), num(r[5])], len = minor(r[6]), a = minor(r[7]) * Math.PI / 180, inner = [c[0] + len * Math.cos(a), c[1] + len * Math.sin(a)];
         const at = pinAttrs.get(String(r[1])) || {}, hot = map(c);
-        pins.push({x: hot[0], y: hot[1], number: String(at["Pin Number"] ?? at.NUMBER ?? ""), name: String(at["Pin Name"] ?? at.NAME ?? ""), hidden: r[2]===0, electrical: pick(ELECTRIC,r[3],7)});
+        pins.push({x: hot[0], y: hot[1], number: String(at["Pin Number"] ?? at.NUMBER ?? ""), name: String(at["Pin Name"] ?? at.NAME ?? ""), hidden: r[2]===0, electrical: pick(ELECTRIC,r[3],4)});
         if (len) shapes.push({kind: "path", style: "body", points: [hot, map(inner)], closed: false, fill: false, width: 0});
       } else if (r[0] === "RECT") {
         const x1 = num(r[2]), y1 = num(r[3]), x2 = num(r[4]), y2 = num(r[5]);

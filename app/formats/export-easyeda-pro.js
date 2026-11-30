@@ -3,7 +3,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
   const basic={Top:1,Bottom:2,Silk:3,"Bottom silk":4,"Top mask":5,"Bottom mask":6,"Top paste":7,"Bottom paste":8,"Mechanical 13":9,"Mechanical 14":10,Outline:11,Multi:12,Mechanical:13};
   const titles={1:"TOP",2:"BOTTOM",3:"TOP_SILK",4:"BOTTOM_SILK",5:"TOP_SOLDER_MASK",6:"BOTTOM_SOLDER_MASK",7:"TOP_PASTE_MASK",8:"BOTTOM_PASTE_MASK",9:"TOP_ASSEMBLY",10:"BOTTOM_ASSEMBLY",11:"OUTLINE",12:"MULTI",13:"DOCUMENT"};
   const palette={1:"#ff0000",2:"#0000ff",3:"#ffcc00",4:"#33cc66",11:"#cc00cc"};
-  const types={0:1,1:3,2:2,7:4}, loc=i=>[i.x,i.y];
+  const types={0:1,1:3,2:2,4:0,7:4}, loc=i=>[i.x,i.y];
   const encode=rows=>rows.map(r=>JSON.stringify(r)).join("\n")+"\n";
   const uuid=key=>AtriumSourceFile.sha256(AtriumZip.utf8(key)).slice(0,32);
   const font=["FONTSTYLE","st2",null,null,null,7,null,null,null,null,0,0];

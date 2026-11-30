@@ -3,7 +3,7 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
   const layers={"Top":1,"Bottom":2,"Silk":3,"Bottom silk":4,"Top paste":5,"Bottom paste":6,"Top mask":7,"Bottom mask":8,"Outline":10,"Multi":11,"Mechanical":12,"Mechanical 13":13,"Mechanical 14":14};
   const layerNames={1:"TopLayer",2:"BottomLayer",3:"TopSilkLayer",4:"BottomSilkLayer",5:"TopPasteMaskLayer",6:"BottomPasteMaskLayer",7:"TopSolderMaskLayer",8:"BottomSolderMaskLayer",10:"BoardOutLine",11:"Multi-Layer",12:"Document",13:"Mechanical 13",14:"Mechanical 14"};
   const colors={1:"#FF0000",2:"#0000FF",3:"#FFCC00",4:"#66CC33",10:"#CC00CC"};
-  const U=.254, electric={0:1,1:3,2:2,7:4};
+  const U=.254, electric={0:1,1:3,2:2,4:0,7:4};
   const loc=o=>[o.x,o.y];
   function documentFile(c,d) {
     const pcb=d.kind==="pcb", source=c.source(d), old=source?.data;
@@ -95,7 +95,8 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
         let ps=i.points.map(abs);
         if(Atrium.same(ps[0],ps.at(-1)))ps=ps.slice(0,-1);
         if(ps.length<3)return null;
-        return row("SOLIDREGION",layer(i.layer) || 1,"",path(ps)+" Z","cutout",id(),"",0);
+        // A Top or Bottom keepout keeps its copper layer; an all-layer keepout goes on Multi-Layer.
+        return row("SOLIDREGION",layer(i.layer) || layer("Multi"),"",path(ps)+" Z","cutout",id(),"",0);
       }
       const l=layer(i.layer || (i.style==="package"?"Mechanical 13":"Silk"));if(!l)return null;
       if(i.kind==="circle")return row("CIRCLE",...pt(abs(loc(i))),n(i.r),n(i.width || .15),l,id(),0);
