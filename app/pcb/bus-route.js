@@ -427,7 +427,7 @@ globalThis.AtriumBusRoute = (() => {
       via: o.viaStyle && finite(o.viaStyle.diameter) ? {...o.viaStyle} : (() => { const v = rules.via(nets); return {diameter: v.diameter, drill: v.drill}; })(),
       order: null, manualOrder: Array.isArray(o.order) ? o.order.slice() : null,
       legs: [], vias: [], undo: [], base: new Map(), last: null, cursor: null, done: false, swaps: [], dests: null, visited: [], hop: 0, arrivals: [], clicks: [],
-      pushMs: finite(o.pushBudgetMs) ? o.pushBudgetMs : 6, moveMs: finite(o.moveBudgetMs) ? o.moveBudgetMs : 8, maxShoves: o.maxShoves || 64, locked: new Set(o.locked || [])
+      pushMs: finite(o.pushBudgetMs) ? o.pushBudgetMs : 6, moveMs: finite(o.moveBudgetMs) ? o.moveBudgetMs : 8, maxShoves: o.maxShoves || 64, locked: new Set(o.locked || []), pushVias: o.pushVias !== false
     };
     // Lane configuration for an order: widths, offsets (centred) and the ribbon half width.
     function cfgFor(order, neck, lay) {
@@ -635,7 +635,7 @@ globalThis.AtriumBusRoute = (() => {
         const lines = memberLines(L, sp.spine, cfg);
         const c0 = memberCtx(lay, 0, cfg.widths[0]); c0.deadline = now() + st.moveMs;
         const heads = [...lines.flatMap(m => [{pts: m.pts, hw: m.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}, ...m.pre ? [{pts: m.pre.pts, hw: m.pre.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}] : []]), ...anchoredLines(li)];
-        const r = C.shove(null, c0, heads, {ms: st.pushMs, shoves: st.maxShoves, locked: st.locked});
+        const r = C.shove(null, c0, heads, {ms: st.pushMs, shoves: st.maxShoves, locked: st.locked, pushVias: st.pushVias});
         if (r.ok) return lines;
         restoreScene(); return null;
       };
@@ -647,7 +647,7 @@ globalThis.AtriumBusRoute = (() => {
         res.hit = test(res.lines);
         // Both 45° elbows have the same shortest length. Keep the last legal bend;
         // when it hits copper, test the other before taking a detour or moving a neighbour.
-        if (res.hit && !st.fixedBend && (st.mode === "walkaround" || st.mode === "hug")) {
+        if (res.hit && !st.fixedBend && (st.mode === "walkaround" || st.mode === "hug" || st.mode === "push")) {
           const alternate = computeSpine(L, p, null, !bend);
           if (alternate.head.length > 2 && (alternate.head.length !== direct.head.length || dist(alternate.head.at(-2), direct.head.at(-2)) > EPS)) {
             const lines = memberLines(L, alternate.spine, cfg);
@@ -664,7 +664,7 @@ globalThis.AtriumBusRoute = (() => {
             if (!pushed) res = walk(); else delete res.hit;
           } else {
             res = walk();
-            if (st.mode === "hug" && (res.sp.status !== "ok" || plen(res.sp.head) > 1.4 * plen(direct.head) + 0.5 || test(res.lines))) {
+            if (st.mode === "hug" && (res.sp.status !== "ok" || plen(res.sp.head) > Math.max(plen(direct.head) + 2.0, 1.8 * plen(direct.head)) || test(res.lines))) {
               pushed = !!tryPush(direct);
               if (pushed) res = {sp: direct, lines: memberLines(L, direct.spine, cfg)};
             }

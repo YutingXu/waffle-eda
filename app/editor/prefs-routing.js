@@ -3,6 +3,9 @@
 globalThis.AtriumRoutingPrefs = function renderRoutingPrefs(c, {row, group, el}) {
   const r = group(c, "Interactive routing");
   row(r, "routing.cornerStyle", "Starting corner style", "Last used remembers corner changes for this session.", {options: [["last", "Last used"], ["45", "45°"], ["45arc", "Rounded 45°"], ["90", "90°"], ["90arc", "Rounded 90°"], ["any", "Any angle"]]});
+  row(r, "routing.conflictMode", "Starting conflict mode", "Last used remembers Shift+R mode changes for this session.", {options: [["last", "Last used"], ["walkaround", "Walkaround"], ["hug", "Hug and push"], ["push", "Push"], ["stop", "Stop at first obstacle"], ["ignore", "Ignore obstacles"]]});
+  row(r, "routing.glossEffort", "Gloss on finish", "Weak tidies jogs while keeping your clicks; Strong straightens the whole track.", {options: [["weak", "Weak (keep clicks)"], ["strong", "Strong"], ["off", "Off"]]});
+  row(r, "routing.pushVias", "Push vias", "Allow Push and Hug modes to move existing vias out of the way.");
   row(r, "routing.neckDown", "Neck down at pads", "Use the rule’s minimum track width to enter a tight pad.");
   row(r, "routing.jitterTolerance", "Walkaround jitter tolerance", "Higher values stick to one side of obstacles longer.", {unit: "%", step: 10});
   const k = group(c, "Keys while routing");
