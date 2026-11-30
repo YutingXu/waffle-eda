@@ -303,7 +303,9 @@ globalThis.AtriumRelease = (() => {
     return {checks, ok: !checks.some(c => c.status === "fail"), targets: tgts};
   }
   async function preflightAsync(project, ref, opts = {}) {
-    const set = J().resolve(project, ref, opts);
+    const set = J().resolve(project, ref, opts), board = boardOf(project, set), R = globalThis.AtriumRules;
+    // The DRC gate checks every rule: load the optional modules the board's rules use first.
+    if (board && R && set.gates?.drc !== false) await globalThis.AtriumDRC?.prepare?.(R.stored(board, project) || R.defaults());
     const calculationSnapshot = set.gates?.erc === false ? null :
       await globalThis.AtriumERC?.prepareCalculations?.(project, {signal: opts.signal});
     return preflight(project, set, {...opts, calculationSnapshot});

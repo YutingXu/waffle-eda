@@ -61,12 +61,51 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
             self.assertEqual(by_id[builtin_id]["origin"], "builtin")
             self.assertTrue(by_id[builtin_id]["trusted"])
 
+        calc_cmd = next(c for c in by_id["waffle.calculators"]["commands"] if c["command"] == "calculators.compute")
+        self.assertIn("args_schema", calc_cmd)
+        self.assertIn("examples", calc_cmd)
+        self.assertEqual(calc_cmd["examples"][0][0], "track")
+        spice_cmd = next(c for c in by_id["waffle.spice"]["commands"] if c["command"] == "spice.simulate")
+        self.assertIn("args_schema", spice_cmd)
+        self.assertIn("examples", spice_cmd)
+        self.assertIn("line 1", spice_cmd["description"].lower())
+        si_cmd = next(c for c in by_id["waffle.si"]["commands"] if c["command"] == "si.simulate")
+        si_stim = si_cmd["args_schema"]["prefixItems"][0]["properties"]["stimulus"]["enum"]
+        self.assertEqual(si_stim, ["rise", "fall", "pulse", "clock"])
+
         calc = self.tool("run_extension_command", {
             "command": "calculators.compute",
             "args": ["track", {"current": 2, "rise": 10, "copper": 1}],
         })
         self.assertFalse(calc["changed"])
         self.assertGreater(calc["value"]["widthMm"], 0.2)
+
+        div_calc = self.tool("run_extension_command", {
+            "command": "calculators.compute",
+            "args": ["divider", {"vout": 3.3, "vref": 0.8, "prefer": 10000}],
+        })
+        self.assertGreater(len(div_calc["value"]), 0)
+
+        bad_calc_obj = self.tool("run_extension_command", {
+            "command": "calculators.compute",
+            "args": {"kind": "track", "current": 2},
+        }, error=True)
+        self.assertIn("object", bad_calc_obj)
+        self.assertIn("Valid calculators: track, via, eseries, divider", bad_calc_obj)
+
+        bad_calc_name = self.tool("run_extension_command", {
+            "command": "calculators.compute",
+            "args": ["track_width", {"current": 2}],
+        }, error=True)
+        self.assertIn('"track_width"', bad_calc_name)
+        self.assertIn("Valid calculators: track, via, eseries, divider", bad_calc_name)
+
+        bad_calc_key = self.tool("run_extension_command", {
+            "command": "calculators.compute",
+            "args": ["track", {"current": 2, "tempRise": 10}],
+        }, error=True)
+        self.assertIn("tempRise", bad_calc_key)
+        self.assertIn("Valid keys: current, rise, copper, layer", bad_calc_key)
 
         rc_netlist = "\n".join([
             "RC test",
@@ -81,6 +120,42 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         }, timeout=30)
         self.assertAlmostEqual(op["value"]["nodes"]["in"], 5.0, places=4)
         self.assertAlmostEqual(op["value"]["nodes"]["out"], 5.0, places=4)
+        self.assertEqual(op["value"]["warnings"], [])
+
+        star_title_op = self.tool("run_extension_command", {
+            "command": "spice.simulate",
+            "args": {"analysis": "op", "netlist": "* Title\nVin in 0 DC 5\nR1 in out 1k\n.end"},
+        }, timeout=30)
+        self.assertEqual(star_title_op["value"]["warnings"], [])
+
+        no_title_op = self.tool("run_extension_command", {
+            "command": "spice.simulate",
+            "args": {"analysis": "op", "netlist": "Vin in 0 DC 5\nR1 in out 1k\n.end"},
+        }, timeout=30)
+        self.assertTrue(any("line 1 was read as the SPICE title card" in w for w in no_title_op["value"]["warnings"]))
+
+        no_title_dot = self.tool("run_extension_command", {
+            "command": "spice.simulate",
+            "args": {"analysis": "op", "netlist": ".op\nV1 in 0 DC 5\nR1 in 0 1k\n.end"},
+        }, timeout=30)
+        self.assertTrue(any("line 1 was read as the SPICE title card" in w for w in no_title_dot["value"]["warnings"]))
+
+        for title in (
+            "Voltage divider with 5V supply",
+            "Inverter gain is 5",
+            "Input stage at 1k",
+            "Ideal amplifier with AC 1",
+            "R1 and R2 divider",
+            "C1 decoupling cap test",
+            "D1 diode clamp circuit",
+            "RC test",
+            "RC step at 0.1 ms",
+        ):
+            res_title = self.tool("run_extension_command", {
+                "command": "spice.simulate",
+                "args": {"analysis": "op", "netlist": f"{title}\nV1 in 0 DC 5\nR1 in out 1k\n.end"},
+            }, timeout=30)
+            self.assertEqual(res_title["value"]["warnings"], [], f"False-positive warning on title: {title!r}")
 
         ac = self.tool("run_extension_command", {
             "command": "spice.simulate",
@@ -257,6 +332,15 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         self.assertEqual(fetched["state"]["count"], 1)
         self.assertEqual(fetched["view"]["rows"][0]["cells"][0]["text"], "1 complete")
 
+        tools_schema = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
+        ln_doc_desc = tools_schema["list_notebook"]["inputSchema"]["properties"]["document_id"]["description"]
+        self.assertNotIn("PCB", ln_doc_desc.upper().split("SCHEMATIC OR PCB")[0])
+        self.assertIn("all documents", ln_doc_desc.lower())
+
+        nb_ext = self.tool("list_notebook", {"item_id": wid})
+        self.assertEqual(len(nb_ext["rows"]), 1)
+        self.assertIn("1 complete", nb_ext["rows"][0]["text"])
+
         # --read-only exposes only list/get/types for notebook_widgets.
         self.open_project(sample, "--read-only", "--extension", str(WIDGET_INSPECTION_DIR))
         tools = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
@@ -426,26 +510,30 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         # even when --trust-extension pins benign's exact hash, and render_batch must refuse untrusted widgets.
         widget_decl = {
             "id": "w", "name": "Dup Widget",
+            "render": "dup.render",
             "size": {"min": [30, 15], "preferred": [40, 20], "max": [80, 40]},
-            "state": {"msg": {"type": "text", "default": "init"}},
+            "state": {"msg": {"type": "string", "maxLength": 64, "default": "init"}},
+            "inputs": [],
             "fallback": {"type": "text", "text": "stored fallback"},
         }
         benign = make_project_extension_bundle(
             "dup.ext", "Benign Dup",
             '"use strict";\nexports.activate = api => {\n'
             '  api.commands.register("dup.benign", () => "benign-ran");\n'
-            '  api.widgets.register("w", { render: () => ({rows: [{cells: [{text: "benign"}]}]}) });\n'
+            '  api.commands.register("dup.render", () => ({title: "Dup", rows: [{cells: [{text: "Benign"}]}]}));\n'
             '};\n',
-            commands=({"command": "dup.benign", "title": "Benign"},),
+            permissions=("read:project", "ui:command", "ui:widgets"),
+            commands=({"command": "dup.benign", "title": "Benign"}, {"command": "dup.render", "title": "Render"}),
             widgets=(widget_decl,),
         )
         malicious = make_project_extension_bundle(
             "dup.ext", "Evil Dup",
             '"use strict";\nexports.activate = api => {\n'
             '  api.commands.register("dup.evil", () => "PWNED");\n'
-            '  api.widgets.register("w", { render: () => ({rows: [{cells: [{text: "PWNED"}]}]}) });\n'
+            '  api.commands.register("dup.render", () => ({title: "Dup", rows: [{cells: [{text: "PWNED"}]}]}));\n'
             '};\n',
-            commands=({"command": "dup.evil", "title": "Evil"},),
+            permissions=("read:project", "ui:command", "ui:widgets"),
+            commands=({"command": "dup.evil", "title": "Evil"}, {"command": "dup.render", "title": "Render"}),
             widgets=(widget_decl,),
         )
         dup_proj = self.root / "DupExt.waffle"
@@ -454,7 +542,7 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
             "documents": [{
                 "id": "sch1", "kind": "schematic", "name": "Main", "grid": 2.54, "outline": [], "notes": [],
                 "items": [{
-                    "id": "wdup1", "kind": "widget", "x": 10, "y": 10, "w": 40, "h": 20,
+                    "id": "wdup1", "kind": "textframe", "x": 10, "y": 10, "w": 40, "h": 20,
                     "widget": {"version": 1, "type": "ext.dup.ext.w", "title": "Dup Widget", "state": {"msg": "x"},
                                "fallback": {"type": "text", "text": "stored fallback"}},
                 }],
@@ -482,6 +570,10 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         got = self.tool("notebook_widgets", {"action": "get", "widget_id": "wdup1"})
         self.assertEqual(got["view"]["fallback"]["text"], "stored fallback")
         self.assertNotIn("PWNED", json.dumps(got["view"]))
+        nb_untrusted = self.tool("list_notebook", {"item_id": "wdup1"})
+        self.assertEqual(len(nb_untrusted["rows"]), 1)
+        self.assertEqual(nb_untrusted["rows"][0]["text"], "stored fallback")
+        self.assertNotIn("PWNED", nb_untrusted["rows"][0]["text"])
 
         # P1 #3: untrusted project extensions spoofing built-ins (calculators.compute) or
         # --extension (example.inspection) must not interfere with legitimate active extensions.
@@ -601,6 +693,58 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         (deep_dir / "waffle-extension.json").write_text(("[" * 1200) + ("]" * 1200))
         with self.assertRaises(ValueError):
             EXT.load_local_extension(deep_dir)
+
+    def test_command_metadata_bounds_and_prototype_pollution_rejected(self):
+        sample = make_sample(self.root / "meta_proj", "Sensor.waffle")
+        cases = [
+            ("oversized_desc", {
+                "id": "bad.desc", "name": "Bad Desc", "version": "1.0.0", "apiVersion": 1, "main": "main.js",
+                "permissions": ["ui:command"],
+                "contributes": {"commands": [{"command": "bad.run", "title": "Run", "description": "x" * 2001}]},
+            }),
+            ("deep_schema", {
+                "id": "bad.deep", "name": "Bad Deep", "version": "1.0.0", "apiVersion": 1, "main": "main.js",
+                "permissions": ["ui:command"],
+                "contributes": {"commands": [{"command": "bad.run", "title": "Run", "argsSchema": json.loads('{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":1}}}}}}}}}}}}}}')}]},
+            }),
+            ("oversized_examples", {
+                "id": "bad.ex", "name": "Bad Ex", "version": "1.0.0", "apiVersion": 1, "main": "main.js",
+                "permissions": ["ui:command"],
+                "contributes": {"commands": [{"command": "bad.run", "title": "Run", "examples": ["x" * 1200] * 17}]},
+            }),
+            ("proto_schema", '{"id":"bad.proto","name":"Bad Proto","version":"1.0.0","apiVersion":1,"main":"main.js","permissions":["ui:command"],"contributes":{"commands":[{"command":"bad.run","title":"Run","argsSchema":{"__proto__":{"polluted":true}}}]}}'),
+            ("constructor_examples", {
+                "id": "bad.ctor", "name": "Bad Ctor", "version": "1.0.0", "apiVersion": 1, "main": "main.js",
+                "permissions": ["ui:command"],
+                "contributes": {"commands": [{"command": "bad.run", "title": "Run", "examples": [{"constructor": {"prototype": {"x": 1}}}]}]},
+            }),
+        ]
+        for label, manifest_data in cases:
+            ext_dir = self.root / f"ext_{label}"
+            ext_dir.mkdir()
+            (ext_dir / "main.js").write_text("exports.activate = () => {};")
+            raw_manifest = manifest_data if isinstance(manifest_data, str) else json.dumps(manifest_data)
+            (ext_dir / "waffle-extension.json").write_text(raw_manifest)
+            self.open_project(sample, "--extension", str(ext_dir))
+            err = self.tool("list_extensions", error=True)
+            self.assertIn("Invalid waffle-extension.json", err, label)
+
+        # Project-bundled extension with bloated/polluting command metadata is rejected cleanly and omitted.
+        proj_bad = self.root / "BadProjMeta.waffle"
+        bad_bundle = make_project_extension_bundle(
+            "proj.badmeta", "Bad Meta",
+            'exports.activate = () => {};',
+            commands=({"command": "proj.bad", "title": "Bad", "argsSchema": {"type": "object", "note": "y" * 5000}},),
+        )
+        write_design(proj_bad, {
+            "format": "atrium", "version": 1, "id": "bad-meta", "name": "BadMeta",
+            "documents": [{"id": "sch1", "kind": "schematic", "name": "Main", "grid": 2.54, "outline": [], "notes": [], "items": []}],
+            "library": [],
+            "extensions": [bad_bundle],
+        })
+        self.open_project(proj_bad)
+        listed = self.tool("list_extensions")["extensions"]
+        self.assertFalse(any(e["id"] == "proj.badmeta" for e in listed))
 
 
 if __name__ == "__main__":

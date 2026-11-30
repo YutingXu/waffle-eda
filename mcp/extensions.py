@@ -158,7 +158,10 @@ def run_host(automation, op, payload, project_bytes, *, document_id=None, mode=N
     command = [node, *_node_sandbox_flags(node, memory, allow_child_process=True), str(HERE / "extension-host.cjs")]
     text = _run_child(command, (head_bytes, project_bytes), timeout, task="extension", memory=memory, env={})
     head_line, _, body = text.partition("\n")
-    reply = json.loads(head_line)
+    try:
+        reply = json.loads(head_line)
+    except RecursionError as err:
+        raise ValueError("Extension host reply nested too deeply") from err
     if not reply.get("ok"):
         raise ToolError(reply.get("error") or "Extension command failed.", reply.get("code") or "tool_failed")
     return reply["result"], (body if body else None)

@@ -27,8 +27,35 @@ function reimport(out) {
   A.validate(p);
   return {project: p, manifest};
 }
+const cleanSchText = value => String(value ?? "").replace(/[\r\n\t]+/g, " ").replace(/\|/g, "\u00a6").replace(/[\x00-\x1f]/g, " ");
+const pinSwapGroup = pin => {
+  const g = pin?.swapGroup ?? pin?.pinGroup;
+  if (g == null) return "";
+  const s = cleanSchText(g).trim();
+  return s === "0" ? "" : s;
+};
+const RAW_CP1252 = {0x20ac: 0x80, 0x201a: 0x82, 0x192: 0x83, 0x201e: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x2c6: 0x88, 0x2030: 0x89, 0x160: 0x8a, 0x2039: 0x8b,
+  0x152: 0x8c, 0x17d: 0x8e, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x2dc: 0x98, 0x2122: 0x99, 0x161: 0x9a,
+  0x203a: 0x9b, 0x153: 0x9c, 0x17e: 0x9e, 0x178: 0x9f};
+function decodeRawUtf8(v) {
+  if (typeof v !== "string" || !/[^\x00-\x7f]/.test(v)) return v;
+  const bytes = new Uint8Array(v.length);
+  for (let i = 0; i < v.length; i++) { const c = v.charCodeAt(i), x = c < 0x100 ? c : RAW_CP1252[c]; if (x == null) return v; bytes[i] = x; }
+  return new TextDecoder("utf-8", {fatal: true}).decode(bytes);
+}
+function parseRawSchRecord(line) {
+  const fields = Object.create(null);
+  for (const part of line.split("|")) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    fields[part.slice(0, eq)] = part.slice(eq + 1);
+  }
+  for (const key of Object.keys(fields)) if (key.startsWith("%UTF8%")) fields[key.slice(6)] = decodeRawUtf8(fields[key]);
+  return fields;
+}
 function pinsOf(doc, defs, shift = [0, 0]) {
-  return doc.items.filter(i => i.kind === "part").flatMap(i => A.pins(i, defs.get(i.def), "schematic").map(p => ({key: i.ref + "." + p.number, at: [p.at[0] + shift[0], p.at[1] + shift[1]], id: i.id + "/" + p.number})));
+  return doc.items.filter(i => i.kind === "part").flatMap(i => A.pins(i, defs.get(i.def), "schematic").map(p => ({key: i.ref + "." + p.number, at: [p.at[0] + shift[0], p.at[1] + shift[1]], id: i.id + "/" + p.number, swapGroup: pinSwapGroup(p)})));
 }
 function partition(doc, defs, pins) {
   const c = A.connectivity(doc, defs), groups = new Map();
@@ -51,7 +78,43 @@ function compareSheet(src, srcDefs, out, back, backDefs, label) {
   const shift = [out.offset[0], -out.offset[1]];
   const p1 = pinsOf(s1, srcDefs, shift), p2 = pinsOf(s2, backDefs);
   assert.equal(p2.length, p1.length, label + " pin count");
-  for (const p of p1) assert.ok(p2.some(q => q.key === p.key && nearP(q.at, p.at, 1e-3)), label + " pin " + p.key + " at " + p.at);
+  for (const p of p1) {
+    const match = p2.find(q => q.key === p.key && nearP(q.at, p.at, 1e-3));
+    assert.ok(match, label + " pin " + p.key + " at " + p.at);
+    assert.equal(match.swapGroup, p.swapGroup, label + " pin " + p.key + " swapGroup");
+  }
+  const parsed = records.map(parseRawSchRecord);
+  const rawPinsByOwner = new Map();
+  for (const rec of parsed) {
+    if (rec.RECORD !== "2") continue;
+    const owner = Number(rec.OWNERINDEX);
+    if (!rawPinsByOwner.has(owner)) rawPinsByOwner.set(owner, []);
+    rawPinsByOwner.get(owner).push(rec);
+  }
+  const compIndices = parsed.map((rec, idx) => rec.RECORD === "1" ? idx : -1).filter(idx => idx >= 0);
+  const srcParts = s1.items.filter(i => i.kind === "part" && srcDefs.get(i.def)?.symbol);
+  assert.equal(compIndices.length, srcParts.length, label + " raw RECORD=1 count");
+  let rawPinTotal = 0;
+  for (const [k, part] of srcParts.entries()) {
+    const ownerIdx = compIndices[k], sym = srcDefs.get(part.def).symbol, view = A.gate ? A.gate(sym, part) : sym;
+    const srcPins = view.pins || [], rawPins = rawPinsByOwner.get(ownerIdx) || [];
+    assert.equal(rawPins.length, srcPins.length, label + " " + part.ref + " raw RECORD=2 count");
+    for (const [pi, pin] of srcPins.entries()) {
+      const r = rawPins[pi], tag = label + " " + part.ref + "." + (pin.number || "");
+      assert.equal(r.DESIGNATOR, cleanSchText(pin.number || ""), tag + " raw DESIGNATOR");
+      assert.equal(r.NAME, cleanSchText(pin.name || ""), tag + " raw NAME");
+      assert.equal(Number(r.ELECTRICAL), Math.min(7, Math.max(0, pin.electrical ?? 4)), tag + " raw ELECTRICAL");
+      const wantSwap = cleanSchText(pinSwapGroup(pin));
+      if (wantSwap) {
+        assert.ok(Object.hasOwn(r, "SWAPIDPIN"), tag + " raw SWAPIDPIN present");
+        assert.equal(r.SWAPIDPIN, wantSwap, tag + " raw SWAPIDPIN");
+      } else {
+        assert.equal(Object.hasOwn(r, "SWAPIDPIN"), false, tag + " raw SWAPIDPIN omitted when unswappable");
+      }
+      rawPinTotal++;
+    }
+  }
+  assert.equal(parsed.filter(r => r.RECORD === "2").length, rawPinTotal, label + " total raw RECORD=2 count");
   assert.deepEqual(partition(s2, backDefs, p2), partition(s1, srcDefs, p1), label + " net partition");
   // %UTF8% fields of an ASCII file come back as written (sch-import.js decodeAscii decodes them as UTF-8).
   const refs = d => d.items.filter(i => i.kind === "part").map(i => i.ref + "=" + i.value).sort();
@@ -345,4 +408,72 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const imported=AtriumRules.fromAltium(width,decoded).rule;
   assert.deepEqual(imported.layers,rule.layers);
   assert.match(imported.scope.source,/DATA/);
+}
+
+// Pin swap groups: SWAPIDPIN carries swapGroup / pinGroup, never pin designators, and is omitted on unswappable pins.
+{
+  const p = A.project("Pin swap groups"), sheet = p.documents.find(d => d.kind === "schematic");
+  const def = {
+    id: "swap-ic", name: "SwapIC",
+    symbol: {
+      shapes: [{kind: "path", style: "body", closed: true, points: [[0, -5], [10, -5], [10, 20], [0, 20]]}],
+      pins: [
+        {number: "1", name: "D0", x: 0, y: 0, electrical: 3, swapGroup: "DQ"},
+        {number: "2", name: "D1", x: 0, y: 2.54, electrical: 3, swapGroup: "DQ"},
+        {number: "3", name: "GPIOA", x: 0, y: 5.08, electrical: 1, pinGroup: "IO"},
+        {number: "4", name: "GPIOB", x: 0, y: 7.62, electrical: 2, pinGroup: "IO"},
+        {number: "5", name: "VCC", x: 10, y: 0, electrical: 7},
+        {number: "6", name: "GND", x: 10, y: 2.54, electrical: 7, swapGroup: "   \t "},
+        {number: "7", name: "NC0", x: 10, y: 5.08, electrical: 4, swapGroup: "0"},
+        {number: "8", name: "CTL", x: 10, y: 7.62, electrical: 4, swapGroup: "\x01\x02"}
+      ]
+    }
+  };
+  p.library.push(def);
+  sheet.items.push({id: "u1", kind: "part", def: def.id, ref: "U1", value: "SwapIC", x: 20, y: 20, angle: 0});
+  const exported = X.exportProject(p), schOut = X.exportSchematic(p, sheet);
+  const pinLines = schOut.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l));
+  assert.equal(pinLines.length, 8);
+  for (const n of ["1", "2"]) {
+    const line = pinLines.find(l => l.includes("|DESIGNATOR=" + n));
+    assert.ok(line && /\|SWAPIDPIN=DQ(\||$)/.test(line), "pin " + n + " emits SWAPIDPIN=DQ");
+    assert.doesNotMatch(line, new RegExp("\\|SWAPIDPIN=" + n + "(\\||$)"));
+  }
+  for (const n of ["3", "4"]) {
+    const line = pinLines.find(l => l.includes("|DESIGNATOR=" + n));
+    assert.ok(line && /\|SWAPIDPIN=IO(\||$)/.test(line), "pin " + n + " emits SWAPIDPIN=IO");
+    assert.doesNotMatch(line, new RegExp("\\|SWAPIDPIN=" + n + "(\\||$)"));
+  }
+  for (const n of ["5", "6", "7", "8"]) {
+    const line = pinLines.find(l => l.includes("|DESIGNATOR=" + n));
+    assert.ok(line && !line.includes("SWAPIDPIN="), "unswappable pin " + n + " omits SWAPIDPIN");
+  }
+  const {project: back} = reimport(exported);
+  compareSheet(sheet, defsOf(p), schOut, back.documents.find(d => d.kind === "schematic"), defsOf(back), "swapGroup round trip");
+  const direct = AtriumSCH.read("Swap.SchDoc", null, schOut.content);
+  for (const pins of [back.library[0].symbol.pins, direct.library[0].symbol.pins]) {
+    const byNum = Object.fromEntries(pins.map(pin => [pin.number, pin]));
+    assert.equal(byNum["1"].swapGroup, "DQ");
+    assert.equal(byNum["2"].swapGroup, "DQ");
+    assert.equal(byNum["3"].swapGroup, "IO");
+    assert.equal(byNum["4"].swapGroup, "IO");
+    assert.equal(byNum["5"].swapGroup, undefined);
+    assert.equal(byNum["6"].swapGroup, undefined);
+    assert.equal(byNum["7"].swapGroup, undefined);
+    assert.equal(byNum["8"].swapGroup, undefined);
+  }
+  // Altium SWAPIDPIN=0 is a non-swappable sentinel: import drops it and export omits it.
+  const zeroDoc = [
+    "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
+    "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial",
+    "|RECORD=1|LIBREFERENCE=Buck|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=100|LOCATION.Y=100",
+    "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=100|NAME=VIN|DESIGNATOR=1|SWAPIDPIN=0",
+    "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=7|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=80|NAME=GND|DESIGNATOR=2|SWAPIDPIN=0"
+  ].join("\r\n");
+  const zeroRead = AtriumSCH.read("ZeroSwap.SchDoc", null, zeroDoc);
+  assert.ok(zeroRead.library[0].symbol.pins.every(pin => pin.swapGroup === undefined), "SWAPIDPIN=0 imports without swapGroup");
+  const zeroProj = A.project("ZeroSwap"); zeroProj.documents = zeroRead.documents; zeroProj.library = zeroRead.library;
+  const zeroOut = X.exportSchematic(zeroProj, zeroRead.documents[0]);
+  assert.ok(zeroOut.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l)).every(l => !l.includes("SWAPIDPIN=")), "re-export of SWAPIDPIN=0 omits SWAPIDPIN");
+  console.log("PASS Altium SWAPIDPIN export and swapGroup import round trip");
 }

@@ -99,6 +99,10 @@ globalThis.AtriumPourAnim = (() => {
     return true;
   }
   const live = token => run && run.token === token && !run.ended ? run : null;
+  const needsPreview = (token, id) => {
+    const s = live(token)?.byId.get(id);
+    return !!s && !s.old.length && s.phase < READY;
+  };
   function solving(token, id) {
     const R = live(token), s = R?.byId.get(id);
     if (!s || s.phase >= READY) return;
@@ -147,6 +151,9 @@ globalThis.AtriumPourAnim = (() => {
     pump();
   }
   const repaint = () => { try { host()?.redraw?.(); } catch { /* no editor */ } };
+  function repaintOutline() {
+    try { const h = host(); if (h?.redrawOverlay) h.redrawOverlay(); else h?.redraw?.(); } catch { /* no editor */ }
+  }
   // Abandon the run: the board shows what the document holds from the next frame.
   function stop() {
     if (!run) return;
@@ -273,7 +280,7 @@ globalThis.AtriumPourAnim = (() => {
     const solving = R.level !== "off" && R.list.some(s => s.phase === SOLVING);
     const board = moving || R.struct !== struct;
     if (board) { stats.boardFrames++; overlayAt = t0; repaint(); }
-    else if (flashing || solving && R.level === "full") { stats.overlayFrames++; overlayAt = t0; try { host()?.redrawOverlay?.() ?? host()?.redraw?.(); } catch { /* no editor */ } }
+    else if (flashing || solving && R.level === "full") { stats.overlayFrames++; overlayAt = t0; repaintOutline(); }
     // The next pour in order is ready but held back (the reveal before it has just started): come back for it.
     const head = R.list[R.next], held = !!head && head.phase === READY;
     note(t0);
@@ -281,7 +288,7 @@ globalThis.AtriumPourAnim = (() => {
     else if (held) { timer = setTimeout(() => { timer = 0; pump(); }, 40); }
     else if (solving && R.level === "full") pump(true);
     // Reduced motion: a slow breath on the outlines (4 frames a second is enough).
-    else if (solving) { timer = setTimeout(() => { timer = 0; try { host()?.redrawOverlay?.() ?? host()?.redraw?.(); } catch {} pump(true); }, 250); }
+    else if (solving) { timer = setTimeout(() => { timer = 0; repaintOutline(); pump(true); }, 250); }
   }
   function note(t0) { const ms = now() - t0; stats.lastTickMs = ms; if (ms > stats.maxTickMs) stats.maxTickMs = ms; if (ms > SLOW_BOARD_MS) stats.slowTicks++; }
   function pump(slow = false) {
@@ -366,6 +373,6 @@ globalThis.AtriumPourAnim = (() => {
     G.AtriumPower?.onChange?.(state => { if (!state.visible || state.efficient) stop(); });
   }
 
-  return Object.freeze({begin, solving, preview, done, end, display, of, gpu, active, stop,
+  return Object.freeze({begin, solving, needsPreview, preview, done, end, display, of, gpu, active, stop,
     ANIMATE_MS, get version() { return version; }, get run() { return run; }, stats: () => ({...stats})});
 })();

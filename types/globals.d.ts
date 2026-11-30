@@ -589,6 +589,9 @@ declare var AtriumDRCFixes: AtriumGen<"AtriumDRCFixes">; // app/drc-fixes.js
 declare var AtriumDRCInspector: AtriumGen<"AtriumDRCInspector">; // app/drc-inspector.js
 declare var AtriumDRCMarkers: AtriumGen<"AtriumDRCMarkers">; // app/drc-markers.js
 declare var AtriumDRCPours: AtriumGen<"AtriumDRCPours">; // app/drc-pours.js
+declare var AtriumDRCOnline: AtriumGen<"AtriumDRCOnline">; // app/checks/drc-online.js
+declare var AtriumDRCWorker: AtriumGen<"AtriumDRCWorker">; // app/workers/drc-worker.js
+declare var AtriumDRCWorkerSource: string; // app/drc-worker-source.js
 declare var AtriumDRCView: AtriumGen<"AtriumDRCView">; // app/drc-view.js
 declare var AtriumDRCWaivers: AtriumGen<"AtriumDRCWaivers">; // app/drc-waivers.js
 declare var AtriumDXF: AtriumGen<"AtriumDXF">; // app/dxf.js
@@ -761,6 +764,8 @@ declare var AtriumGeometryReceipts: {
     instancePath?: readonly string[]): {owner: import("../app/pcb/resolved-geometry").Owner; ambiguous: boolean} | null;
   itemArtwork(view: import("../app/pcb/resolved-geometry").GeometryView, item: Item, documentId: string):
     {features: readonly import("../app/pcb/resolved-geometry").Feature[]; ambiguous: boolean};
+  boardItemBounds(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
+    ((item: Item) => import("../app/pcb/resolved-geometry").Bounds | null) | null;
   ownerBounds(view: import("../app/pcb/resolved-geometry").GeometryView,
     owner: import("../app/pcb/resolved-geometry").Owner): import("../app/pcb/resolved-geometry").Bounds | null;
 } | undefined;

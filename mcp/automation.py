@@ -253,7 +253,7 @@ class Automation:
         def tool(name, description, props, required=(), kind="read"):
             T.append((name, description, props, list(required), kind))
         tool("list_notebook", "Read notebook notes, resolved design fields and broken references for this project. Each row identifies its document and object.",
-             dict(document_id=DOC, item_id=STRING, **page))
+             dict(document_id={"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional document ID (schematic or PCB) to filter by. Defaults to all documents in the project."}, item_id=STRING, **page))
         tool("apply_proposal", "Inspect the exact edits in a saved .waffle-ai file beside this project. Plan returns one page and both SHA-256 digests. "
              "Write applies the reviewed file without replanning; supply both digests and explicit mode write.",
              {"file": {"type":"string", "minLength":1, "maxLength":255},
@@ -801,7 +801,8 @@ class Automation:
              "Junctions are added where a wire ends on another wire. A route that would pass over another pin, wire end, label or port "
              "tries the other elbow, else is refused with what it would hit." + ids_note,
              dict(sheet=SHEET, points={"type": "array", "items": XY, "minItems": 2, "maxItems": 1000}, **{"from": WIRE_END, "to": WIRE_END},
-                  via={"type": "array", "items": XY, "maxItems": 100}, net={"type": "string", "maxLength": 256}, snap=BOOL,
+                  via={"type": "array", "items": XY, "maxItems": 100}, net={"type": "string", "maxLength": 256},
+                  width={"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "Optional wire stroke width in mm."}, snap=BOOL,
                   allow_join={"type": "boolean", "description": "Connect pins, wire ends, labels or ports the route passes over (refused by default)."}, **author), (), "edit")
         tool("add_net_label", "Place a net label at a point or on a pin. Signal directives act on the board at once (no update_pcb): signal names the signal "
              "this net belongs to (with polarity 1 or -1 for a differential leg; no naming rule, polarity is guessed from the names and reported when it can't be), "
@@ -1016,7 +1017,7 @@ class Automation:
                   **page, mode=plan_mode, source_sha256=SHA), ["action"], "edit")
         tool("list_extensions", "List built-in, local (--extension) and project-bundled extensions with permissions, commands, contributed widgets, panels and trust status (never executes untrusted project code)." + UNTRUSTED_NOTE,
              {}, (), "read")
-        tool("run_extension_command", "Run a command from a built-in, local (--extension) or trusted (--trust-extension ID@SHA256) extension in an isolated sandbox. Untrusted project extensions are refused. mode read/plan previews proposed edits without changing the project; proposal/write adopt edits." + UNTRUSTED_NOTE,
+        tool("run_extension_command", "Run a command from a built-in, local (--extension) or trusted (--trust-extension ID@SHA256) extension in an isolated sandbox. Untrusted project extensions are refused. list_extensions returns each command's args_schema and examples. mode read/plan previews proposed edits without changing the project; proposal/write adopt edits." + UNTRUSTED_NOTE,
              dict(command={"type": "string", "minLength": 1, "maxLength": 128},
                   args={"type": ["array", "object", "string", "number", "boolean", "null"]},
                   document_id=DOC,
@@ -1689,11 +1690,29 @@ class Automation:
 
     # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
+        import extensions as EXT
         from board_runner import MODULES
         needs = self.js("notebook_modules", a, modules=("notebook",))[0]["names"]
         readers = {"AtriumCalculations": "calculations", "AtriumSheetWidgets": "sheet-widgets", "AtriumTableVisual": "table-visual", "AtriumMarkup": "review-notes-model"}
         modules = ("notebook",) + tuple(readers[name] for name in needs if readers.get(name) in MODULES)
         result = self.js("list_notebook", a, modules=modules)[0]
+        ext_items = result.pop("ext_items", ())
+        if ext_items:
+            _, project_json = self.js("export")
+            views_res, _ = EXT.run_host(self, "widget", {"subop": "render_batch", "items": ext_items}, project_json.encode("utf-8"))
+            views = views_res.get("views", {})
+            for row in result.get("rows", ()):
+                view = views.get(row.get("itemId"))
+                if not isinstance(view, dict) or view.get("useFallback"):
+                    continue
+                title = view.get("title") or row.get("label") or ""
+                lines = [title] + [
+                    " · ".join(c["text"] for c in r.get("cells", ()) if isinstance(c, dict) and c.get("text"))
+                    for r in view.get("rows", ()) if isinstance(r, dict)
+                ]
+                rendered = "\n".join(line for line in lines if line)
+                row["label"] = title
+                row["text"] = rendered or (view.get("fallback") or {}).get("text") or row.get("text", "")
         return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
 
     WIDGET_MODULES = ("sheet-widgets", "table-visual", "table-query", "calculations", "calculators", "review-comments", "note-fields", "notebook", "extension-widget-declarations")

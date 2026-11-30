@@ -3,12 +3,73 @@
 globalThis.AtriumDesignQueryContext = (() => {
   const G = globalThis;
   const own = (o,k) => o != null && Object.prototype.hasOwnProperty.call(o,k);
-  const folded = value => String(value ?? "").toLowerCase();
+  const folded = value => String(value ?? "").trim().toLowerCase();
+  const member = (collection,key) => !collection || (collection.has?.(key) ?? collection.includes(key));
+  const fieldDenyGroups = {
+    __proto__:null,
+    net:["net","net.name","hasNet","hasnet"],
+    "net.name":["net","net.name","hasNet","hasnet"],
+    hasnet:["net","net.name","hasNet","hasnet"],
+    component:["component","designator","component.designator","ref"],
+    designator:["component","designator","component.designator","ref"],
+    "component.designator":["component","designator","component.designator","ref"],
+    ref:["component","designator","component.designator","ref"],
+    layer:["layer","layer.name"],
+    "layer.name":["layer","layer.name"],
+    sheet:["sheet","sheet.name"],
+    "sheet.name":["sheet","sheet.name"],
+    signal:["signal","signal.name","paired","polarity","net","net.name","hasNet","hasnet"],
+    "signal.name":["signal","signal.name","paired","polarity","net","net.name","hasNet","hasnet"],
+    paired:["signal","signal.name","paired","polarity","net","net.name","hasNet","hasnet"],
+    polarity:["signal","signal.name","paired","polarity","net","net.name","hasNet","hasnet"],
+    side:["side","layer","layer.name"],
+    signallayer:["signalLayer","signallayer","layer","layer.name"],
+    innerlayer:["innerLayer","innerlayer","layer","layer.name"],
+    outerlayer:["outerLayer","outerlayer","layer","layer.name"],
+    multilayer:["multilayer","layer","layer.name"],
+    pin:["pin","pin.number"],
+    "pin.number":["pin","pin.number"],
+    hole:["holeDiameter","hole","drill","holeSize"],
+    drill:["holeDiameter","hole","drill","holeSize"],
+    holesize:["holeDiameter","hole","drill","holeSize"],
+    holediameter:["holeDiameter","hole","drill","holeSize"],
+    rotation:["rotation","angle"],
+    angle:["rotation","angle"],
+    qty:["qty","quantity"],
+    quantity:["qty","quantity"]
+  };
+  const fieldAllowGroups = {
+    __proto__:null,
+    net:["net","net.name"],
+    "net.name":["net","net.name"],
+    hasnet:["hasNet","hasnet","net","net.name"],
+    signal:["signal","signal.name"],
+    "signal.name":["signal","signal.name"],
+    paired:["paired","signal","signal.name"],
+    polarity:["polarity","signal","signal.name"]
+  };
+  function fieldAllowed(authority, key) {
+    if (!authority) return true;
+    const fk = folded(key), list = authority.fields || authority.allowedFields;
+    if (list) {
+      const allowKeys = fieldAllowGroups[fk] || fieldDenyGroups[fk];
+      const ok = member(list, key) || (allowKeys ? allowKeys.some(k => member(list, k)) : false);
+      if (!ok) return false;
+    }
+    if (authority.canReadField) {
+      const denyKeys = fieldDenyGroups[fk];
+      if (!authority.canReadField(key)) return false;
+      if (fk !== key && !authority.canReadField(fk)) return false;
+      if (denyKeys && !denyKeys.every(k => authority.canReadField(k))) return false;
+    }
+    return true;
+  }
   const texts = new Set(("kind name text designator component.designator net.name footprint layer side pin.number signal polarity " +
-    "package comment description component net").split(" "));
-  const booleans = new Set(["locked","plated","throughhole","smd","teardrop","keepout","hasnet","inpolygon"]);
+    "package comment description component net layer.name sheet.name").split(" "));
+  const booleans = new Set(["locked","plated","fitted","dnp","throughhole","smd","teardrop","keepout","hasnet","inpolygon"]);
   const signalFields = new Set(["signal.name","polarity","paired"]);
   const kindAliases = {__proto__:null,component:"part",powerport:"power",label:"netlabel",poly:"polygon"};
+  const prefixFamilies = {__proto__:null,r:"resistor",c:"capacitor",l:"inductor"};
   const signalField = key => signalFields.has(folded(key));
   function instance(project, doc, instanceId) {
     const hierarchy = G.AtriumHierarchy;
@@ -60,7 +121,7 @@ globalThis.AtriumDesignQueryContext = (() => {
       rows.push({...pin, ...part, item:pin, part:item, sub:true, kind:board ? "pad" : "pin",
         ...(board ? {padIndex:slot, padId:pin.id} : {}),
         id:terminalId(item.id,pin,number,occurrence), ownerId:item.id, pin:number,
-        component:part.component ?? item.ref, net:item.pinNets?.[number] ?? pin.net, layer});
+        component:part.component ?? item.ref, net:own(item.pinNets,number) ? item.pinNets[number] : pin.net, layer});
     }
     return rows;
   }
@@ -89,7 +150,7 @@ globalThis.AtriumDesignQueryContext = (() => {
     if (["resistor","capacitor","inductor","led"].includes(kind(row))) return kind(row);
     const part = row.item || row, definition = row.definition || defs?.get(part.def);
     const type = folded(part.generic?.family || definition?.generic?.family || definition?.genericPart?.family);
-    return type || ({r:"resistor",c:"capacitor",l:"inductor"})[folded(definition?.prefix || String(part.ref || row.component || "").replace(/[\d?].*$/,""))] || null;
+    return type || prefixFamilies[folded(definition?.prefix || String(part.ref || row.component || "").replace(/[\d?].*$/,""))] || null;
   }
   const copper = l => l === "Top" ? 0 : l === "Bottom" ? 127 : /^Inner ([1-9]\d?)$|^Inner (1[01]\d|12[0-6])$/.test(l || "") ? Number(l.slice(6)) : null;
   function layerRange(row) {
@@ -105,17 +166,79 @@ globalThis.AtriumDesignQueryContext = (() => {
     const item = row.item || row, part = row.part || item, def = row.definition || defs?.get(part.def);
     switch (folded(key)) {
       case "kind": return kind(row);
-      case "layer": return row.layer ?? item.layer ?? (["track","part"].includes(kind(row)) ? "Top" : kind(row)==="via" ? "Multi" : undefined);
-      case "net": case "net.name": return kind(row) === "net" ? row.name : typeof row.net === "object" ? row.net?.name : row.net ?? item.net;
-      case "component": case "component.designator": case "designator": return typeof row.component === "object" ? row.component.ref : row.component ?? part.ref ?? row.designator;
+      case "layer": case "layer.name": return row.layer ?? item.layer ?? (["track","part"].includes(kind(row)) ? "Top" : kind(row)==="via" ? "Multi" : undefined);
+      case "net": case "net.name": return kind(row) === "net" ? row.name : row.net && typeof row.net === "object" ? row.net.name : row.net ?? item.net;
+      case "component": case "component.designator": case "designator": case "ref": return row.component && typeof row.component === "object" ? row.component.ref : row.component ?? part.ref ?? row.designator ?? item.designator;
       case "sheet": return row.docId ?? row.sheet ?? doc?.id;
+      case "sheet.name": return row.sheetName ?? doc?.name;
+      case "side": {
+        if (own(row,"side")) return row.side;
+        if (own(item,"side")) return item.side;
+        if ((doc?.kind ?? row.docKind) !== "pcb") return undefined;
+        const k = kind(row);
+        if (k === "part") return (row.layer ?? item.layer) === "Bottom" ? "Bottom" : "Top";
+        const l = raw(row,"layer",doc,defs);
+        return ["Top","Silk","Top mask","Top paste"].includes(l) ? "Top" :
+          ["Bottom","Bottom silk","Bottom mask","Bottom paste"].includes(l) ? "Bottom" :
+          l === "Multi" ? "Multi" : undefined;
+      }
       case "pin.number": return row.pin ?? row.number ?? item.number;
-      case "hole": case "holesize": case "holediameter": return row.drill ?? item.drill ?? (["pad","via"].includes(kind(row)) ? 0 : undefined);
-      case "throughhole": return row.drill != null ? row.drill > 0 : item.drill != null ? item.drill > 0 : null;
+      case "hole": case "holesize": case "holediameter": case "drill": return row.drill ?? item.drill ?? (["pad","via"].includes(kind(row)) ? 0 : undefined);
+      case "throughhole": return ["pad","via"].includes(kind(row)) ? (row.drill > 0 || item.drill > 0) : row.drill != null ? row.drill > 0 : item.drill != null ? item.drill > 0 : null;
       case "smd": return kind(row) === "pad" ? !(row.drill > 0 || item.drill > 0) : null;
       case "hasnet": return !!raw(row,"net.name",doc,defs);
       case "inpolygon": return kind(row)==="polygon" || !!(row.polygonId || row.polygon || item.polygonId || item.polygon);
       case "teardrop": return row.teardrop ?? (item.teardrop===true || String(item.groupId || "").startsWith("teardrop:"));
+      case "locked": return !!(row.locked ?? item.locked ?? row.part?.locked);
+      case "fitted":
+        if (row.fitted != null) return !!row.fitted;
+        if (item.fitted != null) return !!item.fitted;
+        if (row.dnp != null || item.dnp != null) return !(row.dnp ?? item.dnp);
+        return kind(row) === "part" ? true : undefined;
+      case "dnp":
+        if (row.dnp != null) return !!row.dnp;
+        if (item.dnp != null) return !!item.dnp;
+        if (row.fitted != null || item.fitted != null) return !(row.fitted ?? item.fitted);
+        return kind(row) === "part" ? false : undefined;
+      case "diameter": {
+        const d = row.diameter ?? item.diameter;
+        if (d != null) return d;
+        const k = kind(row);
+        if (k === "pad" || k === "via") {
+          const w = row.w ?? item.w ?? row.width ?? item.width, h = row.h ?? item.h ?? row.height ?? item.height;
+          const m = Math.max(Number(w) || 0, Number(h) || 0);
+          return m > 0 ? m : undefined;
+        }
+        return Number.isFinite(item.r) ? item.r * 2 : undefined;
+      }
+      case "width": return row.width ?? item.width ?? row.w ?? item.w;
+      case "height": return row.height ?? item.height ?? row.h ?? item.h;
+      case "length": {
+        if (row.length != null || item.length != null) return row.length ?? item.length;
+        const k = !row.sub && !row.item && doc ? placedKind(doc, row) : kind(row);
+        if (!["track","arc","wire","bus","line"].includes(k) && !(k === "graphic" && !item.fill)) return undefined;
+        const arc = item.arc && typeof item.arc === "object" ? item.arc : null;
+        if (arc && Number.isFinite(arc.r) && Number.isFinite(arc.start) && Number.isFinite(arc.end)) {
+          if (G.Atrium?.pathLength && Array.isArray(item.points) && item.points.length >= 2) return G.Atrium.pathLength(item);
+          const d = (arc.ccw ? arc.end - arc.start : arc.start - arc.end) % 360;
+          const sweep = (arc.ccw ? 1 : -1) * (d === 0 ? 360 : d < 0 ? d + 360 : d);
+          return arc.r * Math.abs(sweep) * Math.PI / 180;
+        }
+        if (Number.isFinite(item.r) && Number.isFinite(item.start) && (Number.isFinite(item.end) || Number.isFinite(item.sweep))) {
+          const sweep = Number.isFinite(item.sweep) ? item.sweep : (() => { const d = (item.ccw ? item.end - item.start : item.start - item.end) % 360; return d === 0 ? 360 : d < 0 ? d + 360 : d; })();
+          return item.r * Math.abs(sweep) * Math.PI / 180;
+        }
+        if (Array.isArray(item.points) && item.points.length >= 2) {
+          if (G.Atrium?.pathLength) return G.Atrium.pathLength(item);
+          let total = 0;
+          for (let i = 1; i < item.points.length; i++) total += Math.hypot(item.points[i][0] - item.points[i - 1][0], item.points[i][1] - item.points[i - 1][1]);
+          if (item.closed) total += Math.hypot(item.points[0][0] - item.points.at(-1)[0], item.points[0][1] - item.points.at(-1)[1]);
+          return total;
+        }
+        if (Number.isFinite(item.x1) && Number.isFinite(item.y1) && Number.isFinite(item.x2) && Number.isFinite(item.y2))
+          return Math.hypot(item.x2 - item.x1, item.y2 - item.y1);
+        return undefined;
+      }
       case "signallayer": case "innerlayer": case "outerlayer": case "multilayer": {
         const layer=raw(row,"layer",doc,defs),index=copper(layer),interval=layerRange(row) || (index==null ? null : [index,index]);
         if(!interval)return false;
@@ -139,11 +262,10 @@ globalThis.AtriumDesignQueryContext = (() => {
   }
   function context(project, doc, opts = {}) {
     const authority=opts.authority;
-    const member=(collection,key)=>!collection || (collection.has?.(key) ?? collection.includes(key));
     const projectAllowed=()=>!authority || !(authority.revoked || authority.readProject===false || authority.projectId && authority.projectId!==project?.id);
     const canReadDoc=id=>projectAllowed() && (!id || member(authority?.documentIds,id) && (authority?.canReadDocument?.(id) ?? true));
     const canReadItem=(id,owner)=>!id || (authority?.canReadItem?.(id,owner) ?? true);
-    const canReadField=key=>projectAllowed() && member(authority?.fields || authority?.allowedFields,key) && (authority?.canReadField?.(key) ?? true);
+    const canReadField=key=>projectAllowed() && fieldAllowed(authority,key);
     const defs = opts.defs || new Map((projectAllowed() ? project?.library || [] : []).map(d => [d.id,d]));
     const docs = project?.documents || (doc ? [doc] : []);
     const board = doc?.kind === "pcb" && canReadDoc(doc.id) ? doc : docs.find(d => canReadDoc(d.id) && d.kind === "pcb");
@@ -171,7 +293,7 @@ globalThis.AtriumDesignQueryContext = (() => {
     function geometryFor() {
       if (geometry===undefined && canReadDoc(doc?.id) && doc?.kind==="pcb") {
         const api=G.AtriumDesignQueryGeometry;
-        const scoped = authority?.canReadItem ? {...opts,allows:ref => canReadItem(ref.id ?? ref.itemId,ref.docId ?? doc.id) &&
+        const scoped = authority?.canReadItem ? {...opts,allows:ref => canReadItem(ref.ownerId ?? ref.objectId ?? ref.itemId ?? ref.part?.id ?? ref.parent?.id ?? ref.id,ref.docId ?? doc.id) &&
           (opts.allows?.(ref) ?? true)} : opts;
         geometry=project && api?.context ? api.context(project,doc,scoped) : api?.create?.({doc,defs,
           revision:typeof opts.revision==="function" ? opts.revision : ()=>opts.revision,
@@ -186,7 +308,10 @@ globalThis.AtriumDesignQueryContext = (() => {
       const components = new Map((board?.items || []).filter(i => i.kind === "part").map(i => [i.ref,i]));
       const nets = new Map(), classes = new Map(Object.entries(store.xSignalClasses || {}).map(([k,v])=>[k,new Set(v)]));
       for (const x of store.xSignals || []) {
-        const members = x.nets?.length ? x.nets : [x.from,x.to].map(p=>components.get(p?.ref)?.pinNets?.[p?.pin]);
+        const members = x.nets?.length ? x.nets : [x.from,x.to].map(p=>{
+          const comp = components.get(p?.ref);
+          return own(comp?.pinNets,p?.pin) ? comp.pinNets[p.pin] : undefined;
+        });
         nets.set(x.name,new Set(members.filter(Boolean)));
         if (x.class) { if (!classes.has(x.class)) classes.set(x.class,new Set()); classes.get(x.class).add(x.name); }
       }
@@ -259,7 +384,10 @@ globalThis.AtriumDesignQueryContext = (() => {
           const idx = copper(name), span = layerRange(row), l = row.layer ?? row.item?.layer ?? (["track","part"].includes(kind(row)) ? "Top" : null);
           return idx != null && span ? span[0] <= idx && idx <= span[1] : idx != null && l === "Multi" || l === name;
         }
-        if (role === "pad") return (row.pin ?? row.number) === name;
+        if (role === "pad" || role === "pin") {
+          const pin = row.pin ?? row.number ?? row.item?.number;
+          return pin != null && String(pin) === String(name);
+        }
         if (role === "polygon") return kind(row) === "polygon" && (row.name ?? row.polygon) === name;
         if (role === "room") {
           if (row.room === name || row.rooms?.includes(name)) return true;
@@ -280,12 +408,13 @@ globalThis.AtriumDesignQueryContext = (() => {
         const pair = row.pair || s?.pairOfNet?.get(net)?.name ||
           board?.rules?.diffPairs?.find(p=>p.positive===net || p.negative===net)?.name;
         if (role === "diffpair") return pair === name || s?.signalOf?.(net)?.kind === "diff" && s.signalOf(net).name === name;
-        if (role === "diffpairclass") return s?.pairClasses?.get(name)?.has(pair) ?? !!board?.rules?.diffPairClasses?.[name]?.includes(pair);
+        if (role === "diffpairclass") return s?.pairClasses?.get(name)?.has(pair) ?? !!(own(board?.rules?.diffPairClasses,name) && board.rules.diffPairClasses[name]?.includes?.(pair));
         if (role === "signal") return s ? !!s.netsOfSignal?.(name)?.has(net) : pair === name || !!pathGroups().nets.get(name)?.has(net);
         if (role === "tag" && s) return !!s.hasTag?.(net,name);
         if (role === "xsignal") return row.xSignal != null ? row.xSignal === name : !!pathGroups().nets.get(name)?.has(net);
         if (role === "xsignalclass" || role === "tag") {
-          if (role === "tag" && (board?.rules?.netClasses?.[name]?.includes(net) || board?.rules?.diffPairClasses?.[name]?.includes(pair))) return true;
+          if (role === "tag" && (own(board?.rules?.netClasses,name) && board.rules.netClasses[name]?.includes?.(net) ||
+              own(board?.rules?.diffPairClasses,name) && board.rules.diffPairClasses[name]?.includes?.(pair))) return true;
           const xs = pathGroups(), members = xs.classes.get(name);
           if (!members) return false;
           if (row.xSignal != null) return members.has(row.xSignal);
@@ -307,9 +436,9 @@ globalThis.AtriumDesignQueryContext = (() => {
         return shared || null;
       });
     }
-    function fieldValue(row, key, declaration) {
+    function fieldValue(row, key, declaration, options) {
       if (!canReadDoc(row.docId || doc?.id) || !canReadField(key)) return null;
-      const read=opts.fieldValue, projected=read?.(row,key,declaration);
+      const read=opts.fieldValue, projected=read?.(row,key,declaration,options);
       if(projected!==undefined)return projected;
       if (derivedNets) {
         const name = folded(key);
@@ -325,22 +454,24 @@ globalThis.AtriumDesignQueryContext = (() => {
         const sign=signal?.polarity ?? (pair && pair.positive===net ? 1 : pair && pair.negative===net ? -1 : null);
         return sign===1 ? "+" : sign===-1 ? "-" : signal ? "" : null;
       }
-      if(declaration?.source==="builtin" && declaration.type==="quantity") {
+      if(!options?.rawText && declaration?.source==="builtin" && declaration.type==="quantity") {
         const n=raw(row,key,doc,defs);
         if(typeof n==="number" && Number.isFinite(n))return n;
       }
-      if (declaration?.id==="length" && kind(row)==="net" && row.length==null) {
+      if (!options?.rawText && declaration?.id==="length" && kind(row)==="net" && row.length==null) {
         if (!board || !G.AtriumLength?.netLength) return null;
         const measurement=G.AtriumLength.netLength(board,defs,row.net || row.name,{project,revision:opts.revision});
         return measurement && !measurement.unrouted && Number.isFinite(measurement.length) ? {value:measurement.length,unit:"mm"} : null;
       }
-      const numeric = ["quantity","polymorphic","undeclared","number"].includes(declaration?.type);
+      const numeric = options?.rawText || ["quantity","polymorphic","undeclared","number"].includes(declaration?.type);
       if (numeric && G.AtriumQueryFields?.fieldValue) {
         const part = row.part || row.item || row, definition = row.definition || defs.get(part.def);
-        const out = G.AtriumQueryFields.fieldValue({...row,item:part,definition,partType:family(row,defs),project,doc},key,declaration);
+        const out = G.AtriumQueryFields.fieldValue({...row,item:part,definition,partType:family(row,defs),project,doc},key,declaration,options);
         if (out !== undefined) return out;
       }
-      return raw(row,key,doc,defs);
+      const direct = raw(row,key,doc,defs);
+      if (options?.rawText && direct != null && typeof direct !== "string") return typeof direct === "object" ? null : String(direct);
+      return direct;
     }
     function scalarField(name,span,binding) {
       const target=binding?.target, key=target?.field || name.slice(name.lastIndexOf(".")+1);
@@ -371,7 +502,7 @@ globalThis.AtriumDesignQueryContext = (() => {
       resolveRef,relation,describeField,fieldValue,posting,scalarField,canReadDoc,canReadItem,canReadField,projectAllowed,netName,derivedNets,__nativeContext:true,
       customProviders:!!(opts.resolveRef || opts.relation || opts.fieldValue || opts.describeField || opts.ruleValue || opts.geometry),
       customFieldProjection:!!(opts.fieldValue || opts.describeField),customRelationProjection:!!opts.relation,hasGeometryProvider:!!opts.geometry,
-      kindOf:kind,partType:row => family(row,defs)};
+      kindOf:row => doc && !row.sub && !row.item ? placedKind(doc,row) : kind(row),partType:row => family(row,defs)};
   }
-  return Object.freeze({context,kind,placedKind,subject,terminalSubjects,terminalId,netNames,netSubject,projectOwner,raw,copper,layerRange,partType:family,instance,signalField});
+  return Object.freeze({context,kind,placedKind,subject,terminalSubjects,terminalId,netNames,netSubject,projectOwner,raw,copper,layerRange,partType:family,instance,signalField,fieldAllowed});
 })();

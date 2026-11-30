@@ -254,8 +254,14 @@ globalThis.AtriumQueryExchange = (() => {
   const byValue = (dict,value) => Object.keys(dict).find(key => dict[key] === value);
   function issue(code,message,span) {return {code,message,span};}
   function refused(code,message,span) {return {ok:false,diagnostics:[issue(code,message,span)],map:[]};}
+  const nativeKinds = new Set(("objects components parts pads tracks vias nets pins wires ports arcs polygons regions fills keepouts " +
+    "text labels buses busentries netlabels power powerports sheetsymbols junctions resistors capacitors inductors leds holes " +
+    "layers offsheets graphics rooms signals tags rules documents sheets library footprints drawings panels cells drawingviews panelcells notes calculations widgets").split(" "));
   function nativeInput(s) {
-    return /^(?:objects?|components?|parts?|pads?|tracks?|vias?|nets?|pins?|wires?|ports?|arcs?|polygons?|regions?|fills?|keepouts?|text|labels?|buses?|busentr(?:y|ies)|netlabels?|power|sheetsymbols?|junctions?|resistors?|capacitors?|signals?|sheets?)(?:\s+(?:where|in|on|near)\b|\s*$)/i.test(s.trim());
+    const m = /^([A-Za-z]+)(?:\s+(?:where|in|on|near)\b|\s*$)/i.exec(s.trim());
+    if (!m) return false;
+    const head = m[1].toLowerCase();
+    return globalThis.AtriumDesignQueryParser?.kinds?.has(head) || nativeKinds.has(head);
   }
   function lower(input, foreign, options = {}) {
     if (typeof input !== "string") return refused("query-source","A scope must contain text.",[0,0]);

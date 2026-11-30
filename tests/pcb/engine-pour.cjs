@@ -100,6 +100,7 @@ async function testTrappedEngineMemory(root) {
     instances.push({module, memory:new WeakRef(own), initial:own.buffer.byteLength});
     return {...exports,
       in_i32(slot, len) {
+        if (action === "grow-input" && slot === 0) own.grow(4096);
         if (failMorph && slot === 1) { own.grow(4096); return 0; }
         return exports.in_i32(slot, len);
       },
@@ -146,6 +147,13 @@ async function testTrappedEngineMemory(root) {
   assert.equal(instances.length, 5, "status -2 retires the grown instance");
   await collect();
   assert.equal(instances[3].memory.deref(), undefined);
+  action = "grow-input";
+  const invalid = core.pack(task).task;
+  invalid.head[2] = -1;
+  assert.equal(retry.pourSolve(invalid), null);
+  assert.equal(instances.length, 6, "invalid packed geometry after allocation releases the oversized instance");
+  await collect();
+  assert.equal(instances[4].memory.deref(), undefined);
   action = "grow";
   shouldFailRestart = true;
   assert.deepEqual(retry.pourSolve(task).islands, exact, "restart failure after status 0 still returns the solved islands");
@@ -153,7 +161,7 @@ async function testTrappedEngineMemory(root) {
   assert.equal(retry.workerSource(), "");
   assert.match(retry.failure, /injected restart failure/);
   await collect();
-  assert.equal(instances[4].memory.deref(), undefined);
+  assert.equal(instances[5].memory.deref(), undefined);
   assert.deepEqual(core.solve(task).islands, exact);
 }
 if (process.versions?.node) {
@@ -197,6 +205,7 @@ for (let trial = 0; trial < 400; trial++) {
   const js = withEngine(false, () => core.solve(task)), rust = engine.pourSolve(task);
   assert.ok(rust, "trial " + trial + " was refused");
   assert.deepEqual(clean(rust), clean(js), "trial " + trial);
+  assert.deepEqual(clean(engine.pourSolve(core.pack(task).task)), clean(rust), "packed worker geometry, trial " + trial);
   compared++; if (js.stats.unresolved) unresolved++; if (js.islands.length) nonEmpty++;
 }
 assert.ok(nonEmpty > 100, "the fuzz produces copper");
@@ -209,6 +218,64 @@ for (const bad of [{...ok, K: 3}, {...ok, shapes: [{...ok.shapes[0], cls: 9}]}, 
   {...ok, minArea: NaN}]) assert.equal(engine.pourSolve(bad), null);
 // The hook: PourCore().solve uses the module when it is there and the JS core otherwise.
 assert.deepEqual(clean(core.solve(ok)), clean(withEngine(false, () => core.solve(ok))));
+const packed = core.pack(ok).task;
+assert.deepEqual(clean(core.solve(packed)), clean(engine.pourSolve(ok)));
+assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engine.pourSolve(ok)));
+
+// Independent groups share the rounding decision and reassemble in source order.
+// Repeated vertices exercise large-input dispatch without needing a large fixture.
+{
+  const boundary = new Int32Array(2 * 262144);
+  boundary.set([200000,0,200000,200000,0,200000],boundary.length-6);
+  const ring = (cls, points) => ({cls, sign:1, ring:Int32Array.from(points), tags:null});
+  const shapes = [ring(2,[125000,125000,145000,125000,145000,145000,125000,145000]),
+    {...ring(0,[]),ring:boundary},
+    ring(1,[10754,10119,10972,10090,10539,10071]),
+    ring(4,[10558,10084,10920,10126,10602,10305]),
+    ring(0,[10559,10084,10921,10126,10603,10305])];
+  shapes[0].tags = Int32Array.of(4,-1,-1,5);
+  const task = {...ok,shapes,anchors:[square(2)]};
+  const expected = engine.pourSolve(task);
+  const plan = core.partitionSteps(task,3);
+  let result = plan.next();
+  while (!result.done) result = plan.next();
+  assert.equal(result.value?.length,3,"the production loader exposes the component kernel");
+  const steps = core.componentSteps(task,result.value);
+  let work = steps.next(), forced = false;
+  while (!work.done) {
+    forced ||= work.value.some(t=>t.snap);
+    work = steps.next(work.value.map(t=>core.solvePiece(core.unpack(core.pack(t).task))));
+  }
+  assert.ok(forced,"a crossing in one group forces the same snap in the other two");
+  assert.deepEqual(clean(work.value),clean(expected),"packed workers retain the global trace, tags, links and counts");
+  assert.deepEqual(clean(core.solve(task)),clean(expected),"the synchronous path makes the same decision");
+
+  // The live tile keeps independent boundaries through successive edits. An
+  // external winding, a new crossing or a change of source order must still
+  // give exactly the same rings, tags, anchor links and stats as a fresh solve.
+  const outline = {...shapes[1],ring:boundary.slice(-2048)};
+  const [obstacle,,a,b,c] = shapes;
+  const before = [obstacle,outline,a,b,c];
+  let previous = new WeakMap();
+  function edit(shapes,options={}) {
+    const t = {...task,shapes,...options}, cache = {previous,next:new WeakMap()};
+    const calls = engine.stats.calls, result = core.solve(t,cache), used = engine.stats.calls-calls;
+    previous = cache.next;
+    assert.deepEqual(clean(result),clean(engine.pourSolve(t)));
+    return used;
+  }
+  const first = edit(before);
+  assert.ok(edit(before)<first,"an unchanged group reuses its native boundary");
+  edit([c,b,a,outline,obstacle]);
+  const join = ring(2,[10700,10000,140000,135000,139900,135100,10600,10100]);
+  edit([outline,obstacle,join,a,b,c]);
+  edit([outline,obstacle,a]);
+  const surround = ring(2,[9700,9700,11500,9700,11500,11300,9700,11300]);
+  edit([outline,obstacle,a,surround]);
+  edit([outline,obstacle,a,surround],{hasBoard:true});
+  edit([outline,obstacle,a,surround],{hasBoard:true,K:7});
+  edit([outline,obstacle,a],{anchors:[obstacle.ring],removeDead:true});
+}
 
 // ---------------------------------------------------------------- 2. boards
 function area(doc) {

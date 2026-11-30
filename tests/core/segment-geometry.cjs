@@ -41,6 +41,11 @@ assert.notEqual(witness.d,scalar);
 
 const P = [[1,0],[3,0]], Q = [[0,2],[4,2]];
 assert.deepEqual(AtriumPCBDraw.featureGap({pts:P},{pts:Q}),{d:2,pa:[1,0],pb:[1,2]});
+const nearest = closestSegments(...P,...Q);
+assert.equal(closestSegments([7,0],[9,0],[7,2],[9,2],nearest),nearest,"Equal gaps keep the earlier edge pair");
+assert.equal(closestSegments(...P,[0,4],[4,4],nearest),nearest);
+assert.deepEqual(closestSegments(...P,[0,1],[4,1],nearest),{d:1,pa:[1,0],pb:[1,1]});
+assert.equal(closestSegments([0,0],[2,2],[2,0],[0,2],crossing),crossing);
 const kit = AtriumRules.kit;
 assert.deepEqual(kit.gap(kit.feature({},P,0),kit.feature({},Q,0)),{d:2,at:[1,1]});
 

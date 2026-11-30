@@ -25,7 +25,7 @@ globalThis.AtriumRouter = (() => {
   const CORNER_NAMES = {"45":"45°", "45arc":"45° with arc", "90":"90°", "90arc":"90° with arc", any:"Any angle"};
   // Net ids at or above zero are named nets. Special ids are offset by NET0 in clearance tables.
   const HOLE = -4, OUTLINE = -3, KEEPOUT = -2, NONET = -1, NET0 = 4;
-  const SIDE_SLACK = 1;     // walkaround side hysteresis, in (track width + clearance)
+  const SIDE_SLACK = 0.9;   // walkaround side hysteresis, in (track width + clearance)
 
   // ---------------------------------------------------------------- layers
   const {index: layerIndex, copperInterval, padPlanes} = globalThis.AtriumPCBAppearance;
@@ -700,6 +700,19 @@ globalThis.AtriumRouter = (() => {
     }
     return Math.sqrt(best) - W.r[f];
   }
+  // True when a route of half width hw along pts would touch the copper (not just the clearance)
+  // of feature f's owner. Hug mode uses it to tell a graze (the cursor only reaches into a
+  // clearance) from a route that has to cross the obstacle to reach the cursor.
+  function crossesCopper(W, f, pts, hw = 0) {
+    const o = W.own[f], rec = o >= 0 ? W.owners[o] : null;
+    const owned = rec && f >= rec.first && f < rec.first + rec.count;
+    const lo = owned ? rec.first : f, hi = owned ? rec.first + rec.count : f + 1;
+    for (let g = lo; g < hi; g++) {
+      if (g !== f && (W.dead[g] || W.own[g] !== o)) continue;
+      for (let i = 1; i < pts.length; i++) if (fdist(W, g, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]) <= hw) return true;
+    }
+    return false;
+  }
 
   // ---------------------------------------------------------------- scene (transient edits)
   function createScene(W) {
@@ -820,7 +833,7 @@ globalThis.AtriumRouter = (() => {
       if (!all && (ctx.exempt.size || ctx.endExempt.size) && (ctx.exempt.has(f) || ctx.endExempt.has(f))) continue;
       if (fdist(W, f, ax, ay, bx, by) >= req - TOL) continue;
       // Earliest contact along the segment, measured at the closest approach to its start.
-      const t = W.kind[f] === 0 ? Math.sqrt(pt2(W.ax[f], W.ay[f], ax, ay, ax, ay)) : Math.hypot(W.ax[f] - ax, W.ay[f] - ay);
+      const t = fdist(W, f, ax, ay, ax, ay);
       if (t < bestT) { bestT = t; best = f; }
     }
     return best;
@@ -873,6 +886,26 @@ globalThis.AtriumRouter = (() => {
     const D = DIRS[H.K];
     for (let k = 0; k < H.K; k++) if (p[0] * D.c[k] + p[1] * D.s[k] >= H.h[k] - 1e-9) return false;
     return true;
+  }
+  // Projects a point strictly inside convex hull H onto just outside its nearest boundary edge.
+  function projectOutsideHull(H, p) {
+    const V = H.v, m = V.length;
+    if (m < 2) return null;
+    let bestD2 = Infinity, bestX = p[0], bestY = p[1], nx = 0, ny = 0;
+    for (let e = 0; e < m; e++) {
+      const a = V[e], b = V[(e + 1) % m], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+      let t = l2 > 1e-18 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const cx = a[0] + dx * t, cy = a[1] + dy * t, d2 = (cx - p[0]) ** 2 + (cy - p[1]) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2; bestX = cx; bestY = cy;
+        const l = Math.sqrt(l2) || 1;
+        nx = dy / l; ny = -dx / l;
+      }
+    }
+    const ox = bestX - p[0], oy = bestY - p[1], ol = Math.hypot(ox, oy);
+    if (ol > 1e-9) return [bestX + ox / ol * 1e-4, bestY + oy / ol * 1e-4];
+    return [bestX + nx * 1e-4, bestY + ny * 1e-4];
   }
   // First entry into / last exit from the hull boundary along the path.
   function crossings(pts, H) {
@@ -977,11 +1010,11 @@ globalThis.AtriumRouter = (() => {
     return {path:pts, ok:false, blocked};
   }
   // Shortcut pairs of vertices with corner-style connectors while the result stays clear.
-  function optimize(ctx, pts, base, budget = 80) {
-    return shortcut(pts, base, budget, ctx.deadline, v => pathClear(ctx, v));
+  function optimize(ctx, pts, base, budget = 80, bend = false, slide = Infinity) {
+    return shortcut(pts, base, budget, ctx.deadline, v => pathClear(ctx, v), slide, bend);
   }
   // `slide` bounds the area a shortcut may sweep (Infinity: any).
-  function shortcut(pts, base, budget, deadline, clear, slide = Infinity) {
+  function shortcut(pts, base, budget, deadline, clear, slide = Infinity, bend = false) {
     pts = unloop(simplify(pts));
     let tries = 0, changed = true, pass = 0;
     while (changed && pass++ < 6) {
@@ -1025,7 +1058,7 @@ globalThis.AtriumRouter = (() => {
       for (let i = 0; i < pts.length - 2 && !changed; i++) {
         for (let j = Math.min(pts.length - 1, i + 12); j >= i + 2 && !changed; j--) {
           let orig = 0; for (let k = i + 1; k <= j; k++) orig += dist(pts[k - 1], pts[k]);
-          const variants = base === "any" ? [connector(pts[i], pts[j], base, false)] : [connector(pts[i], pts[j], base, false), connector(pts[i], pts[j], base, true)];
+          const variants = base === "any" ? [connector(pts[i], pts[j], base, false)] : [connector(pts[i], pts[j], base, bend), connector(pts[i], pts[j], base, !bend)];
           for (const v of variants) {
             const len = pathLength(v);
             if (len > orig + 1e-9 || (len > orig - 1e-9 && v.length - 1 >= j - i)) continue;
@@ -1059,8 +1092,12 @@ globalThis.AtriumRouter = (() => {
     // forwards and (while time allows) backwards from the cursor, keep the shortest.
     // opt.side (the side the previous head took) is kept unless the other way is
     // shorter by more than opt.slack: the head no longer flips with hand jitter.
-    const tries = [[0, false], [1, false], [2, false], [0, true], [1, true], [2, true]];
-    for (const [policy, reverse] of tries) {
+    const tries = [[0, false, bend]];
+    if (opt.tryAlt && !opt.lockBend && base !== "any" && !opt._clamped) tries.push([0, false, !bend]);
+    tries.push([1, false, bend], [2, false, bend], [0, true, bend], [1, true, bend], [2, true, bend]);
+    const optBudget = Math.min(opt.budget || 80, 32);
+    const seen = opt.side ? new Set() : null;
+    for (const [policy, reverse, bnd] of tries) {
       if (best && best.ok && now() - t0 > spare) break;
       let r;
       if (reverse) {
@@ -1068,11 +1105,18 @@ globalThis.AtriumRouter = (() => {
         const saved = new Set(ctx.exempt), savedEnd = new Set(ctx.endExempt);
         // Swap the roles of the start and end exemptions for the reversed walk.
         ctx.exempt = savedEnd; ctx.endExempt = saved;
-        r = walk(prov, connector(b, a, base, !bend), policy, iters);
+        r = walk(prov, connector(b, a, base, !bnd), policy, iters);
         for (const f of ctx.exempt) savedEnd.add(f); for (const f of ctx.endExempt) saved.add(f);
         ctx.exempt = saved; ctx.endExempt = savedEnd;
         if (r.ok) r.path = r.path.slice().reverse();
-      } else r = walk(prov, initial, policy, iters);
+      } else r = walk(prov, bnd === bend ? initial : connector(a, b, base, bnd), policy, iters);
+      if (r.ok && opt.side) {
+        const key = r.path.map(q => q[0].toFixed(4) + "," + q[1].toFixed(4)).join(";");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        r.path = optimize(ctx, r.path, base, optBudget, bnd);
+        r.preOpt = true;
+      }
       const len = r.ok ? pathLength(r.path) : Infinity;
       if (!best || (r.ok && (!best.ok || len < bestLen))) { best = r; bestLen = len; }
       if (r.ok && opt.side && len < stickyLen && sideOf(r.path) === opt.side) { sticky = r; stickyLen = len; }
@@ -1080,11 +1124,23 @@ globalThis.AtriumRouter = (() => {
     }
     if (sticky && stickyLen <= bestLen + (opt.slack || 0)) best = sticky;
     let path = best.path, ok = best.ok;
-    if (ok) path = optimize(ctx, path, base, opt.budget);
+    if (opt.clamp && !ok && best.endInside && !opt._clamped && best.blocked >= 0 && now() < ctx.deadline) {
+      const q = projectOutsideHull(ctxHull(ctx, best.blocked), b);
+      if (q && insideOutline(ctx.W, q[0], q[1])) {
+        const cl = walkaround(ctx, a, q, bend, {...opt, _clamped:true, iterations:Math.min(iters, 24), budget:Math.min(opt.budget || 80, 32)});
+        if (cl.path.length > 1 && cl.status !== "violation") {
+          const trunc = truncate(ctx, path, false).path;
+          if (cl.ok || dist(cl.path[cl.path.length - 1], b) < dist(trunc[trunc.length - 1], b) - 1e-4) {
+            return {path:cl.path, ok:false, status:"blocked", side:cl.side || sideOf(cl.path), clamped:true, clampDist:dist(q, b), blocked:best.blocked};
+          }
+        }
+      }
+    }
+    if (ok) { if (!best.preOpt) path = optimize(ctx, path, base, opt.budget, bend); }
     else {
       // A head that stops short is tidied too (its clear prefix), not left with hull-corner steps.
       const t = truncate(ctx, path, false);
-      path = t.path.length > 2 ? optimize(ctx, t.path, base, opt.budget) : t.path;
+      path = t.path.length > 2 ? optimize(ctx, t.path, base, opt.budget, bend) : t.path;
     }
     // Exempt features (start / end inside a conservative hull) must still clear exactly.
     let status = ok ? "ok" : "blocked";
@@ -1094,7 +1150,7 @@ globalThis.AtriumRouter = (() => {
       if (hit.seg === 0 && ctx.exempt.has(hit.f)) status = "violation";
       else { path = truncate(ctx, path, true).path; status = "blocked"; ok = false; }
     }
-    return {path, ok:ok && status === "ok", status, side:ok ? sideOf(path) : 0};
+    return {path, ok:ok && status === "ok", status, side:ok ? sideOf(path) : 0, blocked:best.blocked ?? -1, endInside:!!best.endInside};
   }
   // Which side of its chord a path bends to: the sign of the area between them (0: straight).
   function sideOf(pts) {
@@ -1236,7 +1292,8 @@ globalThis.AtriumRouter = (() => {
     // never pushes copper that started nearer the route (that copper pushes it instead), so
     // a bus keeps its order and nests around the route rather than piling up.
     // Copper the route crosses wraps around its tip: the crossing farthest from the tip is innermost.
-    const ranks = new Map(), pending = new Map(), tipLine = heads[0].pts, tipLen = pathLength(tipLine);
+    const ranks = new Map(), pending = new Map(), origLen = new Map(), tipLine = heads[0].pts, tipLen = pathLength(tipLine);
+    const noteOrig = (o, g) => { if (!origLen.has(o)) origLen.set(o, g.kind === "track" ? pathLength(g.points) : null); };
     const rankOf = o => {
       let v = ranks.get(o);
       if (v === undefined) {
@@ -1294,7 +1351,7 @@ globalThis.AtriumRouter = (() => {
       let tier = Infinity, deferred = false;
       for (const o of hitOwners) {
         const rec = W.owners[o];
-        if (!rec.movable || budget.locked?.has(rec.id)) return fail("immovable", o);
+        if (!rec.movable || budget.locked?.has(rec.id) || (budget.pushVias === false && rec.kind === "via")) return fail("immovable", o);
         if (P.owner >= 0 && rankOf(o) < P.rank - 1e-9) {
           // Nearer the route: it pushes this pusher outward instead (once per geometry).
           const g0 = sc.mods.get(o) || null, q = pending.get(o);
@@ -1344,6 +1401,7 @@ globalThis.AtriumRouter = (() => {
             const p = tg.points, s0 = Math.hypot(p[0][0] - g.x, p[0][1] - g.y) < 1e-4, s1 = Math.hypot(p[p.length - 1][0] - g.x, p[p.length - 1][1] - g.y) < 1e-4;
             if (s0 || s1) drags.push(t);
           }
+          noteOrig(o, g);
           sc.set(o, ng);
           enqueue({pts:[[x, y]], hw:r, net:rec.net, net2:-99, lo:g.lo, hi:g.hi, owner:o, g:ng});
           for (const t of drags) {
@@ -1358,6 +1416,7 @@ globalThis.AtriumRouter = (() => {
             p = simplify([...(jog.length <= alt.length ? jog : alt), ...p.slice(2)]);
             if (!atStart) p.reverse();
             const ntg = {...tg, points:p};
+            noteOrig(t, tg);
             sc.set(t, ntg); attached.set(t, true);
             const li = layerIndex(ntg.layer);
             enqueue({pts:p, hw:ntg.width / 2, net:trec.net, net2:-99, lo:li, hi:li, owner:t, g:ntg});
@@ -1377,6 +1436,7 @@ globalThis.AtriumRouter = (() => {
         const li = layerIndex(g.layer);
         const pts = tidyShoved(W, sc, r.path, g.width / 2, rec.net, li, o, prov, clrOf, ctx.maxClr, deadline, budget.locked);
         const ng = {...g, points:pts};
+        noteOrig(o, g);
         sc.set(o, ng);
         enqueue({pts, hw:g.width / 2, net:rec.net, net2:-99, lo:li, hi:li, owner:o, g:ng});
       }
@@ -1394,7 +1454,14 @@ globalThis.AtriumRouter = (() => {
         if (!ok) return fail("clearance",h.owner);
       }
     }
-    return {ok:true, shoves};
+    let addedLen = 0, movedVias = 0;
+    for (const [o, oldL] of origLen) {
+      const cur = sc.mods.get(o);
+      if (!cur) continue;
+      if (cur.kind === "track") addedLen += Math.max(0, pathLength(cur.points) - oldL);
+      else movedVias++;
+    }
+    return {ok:true, shoves, addedLen, movedVias};
   }
 
   // ---------------------------------------------------------------- world cache
@@ -1528,17 +1595,24 @@ globalThis.AtriumRouter = (() => {
     const start = [o.start[0], o.start[1]];
     if (!rules.allowsLayer(net, layer, start)) throw Error(layerDenial(layer));
     const corner0 = rules.corners(net);
+    const corner = CORNERS.includes(o.corner) ? o.corner : corner0.style || "45";
     const widthOverride = finite(o.width), viaOverride = finite(o.viaStyle?.diameter);
     const st = {
       mode:MODES.includes(o.mode) ? o.mode : "walkaround",
-      corner:CORNERS.includes(o.corner) ? o.corner : corner0.style || "45",
-      bend:!!o.bend,
+      corner,
+      // interactive: an editor session (AtriumRouteFeel.routeOptions). It starts 45° routes
+      // straight-first, continues each leg's posture after a click and glosses weakly. Headless
+      // callers (route(), autorouter-v2, route suggestions) keep diagonal-first and strong gloss.
+      interactive:!!o.interactive,
+      bend:o.bend != null ? !!o.bend : !!o.interactive && baseCorner(corner) === "45", bendLockedAt:null,
       widthOverride, width:widthOverride ? o.width : rules.width(net, layer, start).preferred,
       viaOverride, via:viaOverride ? {...o.viaStyle} : (() => { const v = rules.via(net); return {diameter:v.diameter, drill:v.drill}; })(),
       arcRadius:finite(o.arcRadius) ? o.arcRadius : finite(corner0.radius) && corner0.radius > 0 ? corner0.radius : null,
-      legs:[{layer, width:0, points:[start]}], vias:[], undo:[], base:new Map(), last:null, cursor:null,
+      legs:[{layer, width:0, points:[start], anchors:[start]}], vias:[], undo:[], base:new Map(), last:null, cursor:null,
       pushMs:finite(o.pushBudgetMs) ? o.pushBudgetMs : 5, moveMs:finite(o.moveBudgetMs) ? o.moveBudgetMs : 6, maxShoves:o.maxShoves || 48,
       halos:o.halos !== false, locked:new Set(o.locked || []),
+      glossEffort:["weak", "strong", "off"].includes(o.glossEffort) ? o.glossEffort : o.interactive ? "weak" : "strong",
+      pushVias:o.pushVias !== false,
       neckDown:o.neckDown !== false, neckWidth:finite(o.neckWidth) && o.neckWidth > 0 ? o.neckWidth : null, necks:new Map()
     };
     st.legs[0].width = st.width;
@@ -1561,10 +1635,10 @@ globalThis.AtriumRouter = (() => {
     }
     const legEnd = () => { const l = st.legs[st.legs.length - 1]; return l.points[l.points.length - 1]; };
     // A layer change or via that does not fit leaves the session exactly as it was.
-    const saveState = () => ({legs:st.legs.map(l => ({...l, points:l.points.slice()})), vias:st.vias.length, undo:st.undo.length, base:st.base});
+    const saveState = () => ({legs:st.legs.map(l => ({...l, points:l.points.slice(), anchors:(l.anchors || []).slice()})), vias:st.vias.length, undo:st.undo.length, base:st.base, bend:st.bend, bendLockedAt:st.bendLockedAt});
     function restoreState(s) {
       st.legs = s.legs; st.vias.length = s.vias; st.undo.length = s.undo; st.base = s.base;
-      st.last = null; ctx = null;
+      st.bend = s.bend; st.bendLockedAt = s.bendLockedAt; st.last = null; ctx = null;
       restoreScene();
     }
     function anchoredLines(layerI) {
@@ -1594,6 +1668,46 @@ globalThis.AtriumRouter = (() => {
       if (!r.ok || dist(q, p) > 1e-6 || pathLength(r.path) > (rw.neck ?? 2.5)) return null;
       return {path:r.path, width:w};
     }
+    // Neck-down out of tight pads: when the route starts inside a pad's clearance at full
+    // width, exit at the Width rule's minimum until full width clears (within neckLength).
+    function neckDownStart(c, a, p) {
+      if (!st.neckDown || dist(a, p) < 1e-6) return null;
+      if (segmentHit(c, a[0], a[1], a[0], a[1], true) < 0) return null;
+      const src = sameNetAt(W, netId, c.li, a, null);
+      if (!src || W.owners[src.owner]?.kind !== "pad") return null;
+      const rw = rules.width(net, c.layer, a);
+      let w = st.neckWidth;
+      if (w == null) w = rw.ruled ? rw.min : null;
+      if (!(w > 0 && w < st.width - 1e-9)) return null;
+      const key = c.layer + "|" + w + "|" + c.base;
+      let nc = st.necks.get(key);
+      if (!nc || nc.epoch !== W.hullEpoch) { nc = makeContext(W, rules, {layer:c.layer, hw:w / 2, net:netId, netName:net, base:c.base, dirs:c.dirs}); nc.epoch = W.hullEpoch; st.necks.set(key, nc); }
+      nc.exempt = new Set(); nc.deadline = Math.max(c.deadline, now() + 1); nc.checks = 0;
+      if (segmentHit(nc, a[0], a[1], a[0], a[1], true) >= 0) return null;
+      const nr = walkaround(nc, a, p, st.bend, {budget:24, iterations:24, lockBend:st.bendLockedAt === a});
+      if (nr.status === "violation" || nr.path.length < 2) return null;
+      const maxNeck = rw.neck ?? 2.5, step = Math.max(0.05, st.width / 4);
+      let walked = 0;
+      const prefix = [nr.path[0]];
+      for (let i = 1; i < nr.path.length; i++) {
+        const u = nr.path[i - 1], v = nr.path[i], L = dist(u, v);
+        if (L < 1e-9) continue;
+        const n = Math.max(1, Math.ceil(L / step));
+        for (let k = 1; k <= n; k++) {
+          const t = k / n, q = k === n ? v : [u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t];
+          if (walked + L * t > maxNeck + 1e-9) return null;
+          if (segmentHit(c, q[0], q[1], q[0], q[1], true) < 0) {
+            return {path:simplify([...prefix, q]), at:q, width:w, full:false};
+          }
+        }
+        walked += L;
+        prefix.push(v);
+      }
+      if (nr.ok && walked <= maxNeck + 1e-9 && dist(nr.path[nr.path.length - 1], p) < 1e-6) {
+        return {path:nr.path, at:p, width:w, full:true};
+      }
+      return null;
+    }
     // Side hysteresis: the head keeps going round obstacles the way it went last frame (from the
     // same anchor) unless the other way is clearly shorter.
     const slack = finite(o.sideSlack) ? Math.max(0, o.sideSlack) : SIDE_SLACK;
@@ -1607,44 +1721,79 @@ globalThis.AtriumRouter = (() => {
       const t0 = now(), c = context(), a = legEnd();
       c.deadline = t0 + st.moveMs; c.checks = 0;
       restoreScene();
-      const base = baseCorner(st.corner), direct = connector(a, p, base, st.bend);
+      const base = baseCorner(st.corner);
+      const startNeck = st.mode !== "ignore" && st.mode !== "stop" ? neckDownStart(c, a, p) : null;
+      const a2 = startNeck ? startNeck.at : a;
+      const direct = connector(a2, p, base, st.bend);
       let path = direct, status = "ok", pushed = false, fallback = false;
-      const tryPush = () => {
-        const li = c.li, heads = [{pts:direct, hw:c.hw, net:netId, net2:-99, lo:li, hi:li}, ...anchoredLines(li)];
-        // Fails (and restores the scene) when the head itself hits immovable copper.
-        const r = shove(null, c, heads, {ms:st.pushMs, shoves:st.maxShoves, locked:st.locked});
-        if (r.ok) return true;
-        restoreScene(); return false;
+      const lockBend = st.bendLockedAt === a;
+      const altClear = () => {
+        if (base === "any" || lockBend) return null;
+        const alt = connector(a2, p, base, !st.bend);
+        return pathHit(c, alt, true) ? null : alt;
       };
-      if (st.mode === "ignore") {
+      const tryPush = (pts = direct) => {
+        const li = c.li, heads = [{pts, hw:c.hw, net:netId, net2:-99, lo:li, hi:li},
+          ...(startNeck ? [{pts:startNeck.path, hw:startNeck.width / 2, net:netId, net2:-99, lo:li, hi:li}] : []),
+          ...anchoredLines(li)];
+        // Fails (and restores the scene) when the head itself hits immovable copper.
+        const r = shove(null, c, heads, {ms:st.pushMs, shoves:st.maxShoves, locked:st.locked, pushVias:st.pushVias});
+        if (r.ok) return r;
+        restoreScene(); return null;
+      };
+      if (startNeck && startNeck.full) {
+        path = [a2];
+      } else if (st.mode === "ignore") {
         path = direct;
         if (pathHit(c, direct, true)) status = "violation";
       } else if (st.mode === "stop") {
         const t = truncate(c, direct, true); path = t.path; status = t.clipped ? "blocked" : "ok";
       } else if (st.mode === "push") {
         if (pathHit(c, direct, true)) {
-          if (tryPush()) { pushed = true; status = "pushed"; }
-          else { const r = walkaround(c, a, p, st.bend, sticky(a)); path = r.path; status = r.status; fallback = true; keepSide(a, r); }
+          const alt = altClear();
+          if (alt) path = alt;
+          else if (tryPush(direct)) { pushed = true; status = "pushed"; }
+          else { const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend}); path = r.path; status = r.status; fallback = true; keepSide(a2, r); }
         }
       } else if (st.mode === "hug") {
-        const r = walkaround(c, a, p, st.bend, sticky(a));
-        path = r.path; status = r.status; keepSide(a, r);
-        const detour = pathLength(r.path) > 1.4 * pathLength(direct) + 0.5;
-        if ((!r.ok || detour) && pathHit(c, direct, true) && tryPush()) { path = direct; pushed = true; status = "pushed"; }
+        if (pathHit(c, direct, true)) {
+          const alt = altClear();
+          if (alt) path = alt;
+          else {
+            const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend});
+            path = r.path; status = r.status; keepSide(a2, r);
+            // Grazing an obstacle's clearance halo slides along it rather than shoving. Once the
+            // direct line crosses the obstacle's copper the cursor is past it, so that pushes.
+            const grazing = !r.ok && r.clamped && r.blocked >= 0 && !crossesCopper(W, r.blocked, direct, c.hw);
+            const directLen = pathLength(direct), walkLen = pathLength(r.path);
+            const bigDetour = r.ok && walkLen > Math.max(directLen + 2.0, 1.8 * directLen);
+            if (!grazing && (!r.ok || bigDetour)) {
+              const sh = tryPush(direct);
+              if (sh) {
+                if (r.ok && (sh.addedLen + sh.movedVias * 2.0) > (walkLen - directLen)) restoreScene();
+                else { path = direct; pushed = true; status = "pushed"; }
+              }
+            }
+          }
+        }
       } else {
-        const r = walkaround(c, a, p, st.bend, sticky(a)); path = r.path; status = r.status; keepSide(a, r);
+        if (pathHit(c, direct, true)) {
+          const alt = altClear();
+          if (alt) path = alt;
+          else { const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend}); path = r.path; status = r.status; keepSide(a2, r); }
+        }
       }
       // Corner arcs, vetoed per corner where they would cut into a clearance.
       if (hasArc(st.corner) && path.length > 2 && st.mode !== "ignore") {
         const R = st.arcRadius || Math.max(0.25, 2.5 * st.width);
         path = fillet(path, R, pts => pathClear(c, pts));
       } else if (hasArc(st.corner) && path.length > 2) path = fillet(path, st.arcRadius || Math.max(0.25, 2.5 * st.width), null);
-      const neck = st.mode !== "ignore" && st.mode !== "stop" ? neckDown(c, path, p) : null;
+      const neck = !startNeck?.full && st.mode !== "ignore" && st.mode !== "stop" ? neckDown(c, path, p) : null;
       if (neck) status = "ok";
       const end = neck ? p : path[path.length - 1];
-      const startOwners = new Set(), sAt = sameNetAt(W, netId, c.li, path[0], null); if (sAt) startOwners.add(sAt.owner);
-      const reached = (path.length > 1 || neck) && Math.hypot(end[0] - p[0], end[1] - p[1]) < 1e-6 ? sameNetAt(W, netId, c.li, end, startOwners) : null;
-      const r = {path, status, pushed, fallback, reached, neck, ms:0, checks:c.checks};
+      const startOwners = new Set(), sAt = sameNetAt(W, netId, c.li, startNeck ? startNeck.path[0] : path[0], null); if (sAt) startOwners.add(sAt.owner);
+      const reached = (path.length > 1 || neck || startNeck) && Math.hypot(end[0] - p[0], end[1] - p[1]) < 1e-6 ? sameNetAt(W, netId, c.li, end, startOwners) : null;
+      const r = {path, status, pushed, fallback, reached, neck, startNeck, ms:0, checks:c.checks};
       r.ms = now() - t0;
       return r;
     }
@@ -1656,6 +1805,7 @@ globalThis.AtriumRouter = (() => {
         if (l.points.length > 1) preview.push({points:l.points, width:l.width, layer:l.layer, net});
       }
       const leg = st.legs[st.legs.length - 1];
+      if (r && r.startNeck) preview.push({points:r.startNeck.path, width:r.startNeck.width, layer:leg.layer, net, head:true, neck:true});
       if (head.length > 1) preview.push({points:head, width:st.width, layer:leg.layer, net, head:true});
       if (r && r.neck) preview.push({points:r.neck.path, width:r.neck.width, layer:leg.layer, net, head:true, neck:true});
       const pushedItems = [], hidden = [];
@@ -1665,14 +1815,16 @@ globalThis.AtriumRouter = (() => {
         else pushedItems.push({id:rec.id, kind:"via", x:g.x, y:g.y, diameter:g.diameter, drill:rec.item.drill, net:W.netName(g.net)});
       }
       let length = 0; for (const l of st.legs) length += pathLength(l.points);
+      const startNeckLength = r && r.startNeck ? pathLength(r.startNeck.path) : 0;
       const headLength = pathLength(head), neckLength = r && r.neck ? pathLength(r.neck.path) : 0;
       const c = context(), clr = c.clr[NONET + NET0];
+      const haloPts = head.length > 1 ? head : r?.startNeck ? r.startNeck.path : head;
       const out = {preview, vias:st.vias.map(v => ({x:v.x, y:v.y, diameter:v.diameter, drill:v.drill, fromLayer:v.fromLayer, toLayer:v.toLayer})),
         pushed:pushedItems, hidden, status:r ? r.status : "ok", reached:!!(r && r.reached), end:r && r.neck ? r.neck.path[r.neck.path.length - 1] : head[head.length - 1],
-        length:length + headLength + neckLength, headLength:headLength + neckLength, neck:r && r.neck ? r.neck.width : null, mode:st.mode, modeName:MODE_NAMES[st.mode], corner:st.corner, cornerName:CORNER_NAMES[st.corner],
+        length:length + startNeckLength + headLength + neckLength, headLength:startNeckLength + headLength + neckLength, neck:r && (r.neck?.width ?? r.startNeck?.width) || null, mode:st.mode, modeName:MODE_NAMES[st.mode], corner:st.corner, cornerName:CORNER_NAMES[st.corner],
         layer:leg.layer, width:st.width, via:{...st.via}, ms:r ? r.ms : 0,
-        halo:{points:head, width:st.width + 2 * clr, layer:leg.layer}, boundaries:[]};
-      if (st.halos && st.cursor) out.boundaries = boundaries(c, head[head.length - 1], Math.max(1.5, 8 * c.hw));
+        halo:{points:haloPts, width:st.width + 2 * clr, layer:leg.layer}, boundaries:[]};
+      if (st.halos && st.cursor) out.boundaries = boundaries(c, out.end, Math.max(1.5, 8 * c.hw));
       return out;
     }
     const api = {
@@ -1695,16 +1847,45 @@ globalThis.AtriumRouter = (() => {
         const r = st.last;
         if (!r || r.status === "violation" && st.mode !== "ignore") return {anchored:false, done:false};
         const neck = r.neck && trackPoints(r.neck.path).length > 1 ? r.neck : null;
-        if (trackPoints(r.path).length < 2 && !neck) return {anchored:false, done:false};
+        const sneck = r.startNeck && trackPoints(r.startNeck.path).length > 1 ? r.startNeck : null;
+        if (trackPoints(r.path).length < 2 && !neck && !sneck) return {anchored:false, done:false};
         const leg = st.legs[st.legs.length - 1];
-        st.undo.push({legs:st.legs.length, points:leg.points.length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer});
-        if (leg.points.length > 1 && Math.abs(leg.width - st.width) > 1e-9) {
-          // A width change starts a new track segment on the same layer.
-          st.legs.push({layer:leg.layer, width:st.width, points:[leg.points[leg.points.length - 1]]});
+        st.undo.push({legs:st.legs.length, points:leg.points.length, anchors:(leg.anchors || []).length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend});
+        if (sneck) {
+          if (leg.points.length === 1) {
+            leg.width = sneck.width;
+            leg.points = simplify([...leg.points, ...sneck.path.slice(1)]);
+            (leg.anchors ||= [leg.points[0]]).push(sneck.path[sneck.path.length - 1]);
+          } else {
+            st.legs.push({layer:leg.layer, width:sneck.width, points:sneck.path.map(q => [q[0], q[1]]), anchors:[sneck.path[0], sneck.path[sneck.path.length - 1]]});
+          }
         }
-        const cur = st.legs[st.legs.length - 1]; cur.width = st.width;
-        cur.points = simplify([...cur.points, ...r.path.slice(1)]);
-        if (neck) st.legs.push({layer:cur.layer, width:neck.width, points:neck.path.map(q => [q[0], q[1]])});
+        const cur0 = st.legs[st.legs.length - 1];
+        if (trackPoints(r.path).length >= 2) {
+          if (cur0.points.length > 1 && Math.abs(cur0.width - st.width) > 1e-9) {
+            // A width change starts a new track segment on the same layer.
+            st.legs.push({layer:cur0.layer, width:st.width, points:[cur0.points[cur0.points.length - 1]], anchors:[cur0.points[cur0.points.length - 1]]});
+          }
+          const cur = st.legs[st.legs.length - 1]; cur.width = st.width;
+          cur.points = simplify([...cur.points, ...r.path.slice(1)]);
+          (cur.anchors ||= [cur.points[0]]).push(r.path[r.path.length - 1]);
+        }
+        if (neck) {
+          const np = neck.path.map(q => [q[0], q[1]]);
+          st.legs.push({layer:leg.layer, width:neck.width, points:np, anchors:[np[0], np[np.length - 1]]});
+        }
+        // Tangent posture continuation: keep straight or 45° flowing naturally after each click.
+        st.bendLockedAt = null;
+        const ptsNow = st.legs[st.legs.length - 1].points;
+        if (st.interactive && ptsNow.length >= 2) {
+          const u = ptsNow[ptsNow.length - 2], v = ptsNow[ptsNow.length - 1];
+          const vx = v[0] - u[0], vy = v[1] - u[1];
+          if (Math.hypot(vx, vy) > 1e-6) {
+            const b = baseCorner(st.corner);
+            if (b === "45") st.bend = !(Math.abs(Math.abs(vx) - Math.abs(vy)) < 1e-5);
+            else if (b === "90") st.bend = Math.abs(vx) > Math.abs(vy);
+          }
+        }
         st.base = new Map(W.scene.mods);
         st.last = null;
         if (ctx) ctx.exempt = new Set();
@@ -1715,7 +1896,10 @@ globalThis.AtriumRouter = (() => {
         if (!u) return false;
         const layerChanged = st.legs.at(-1).layer !== u.layer;
         st.legs.length = u.legs; const leg = st.legs[st.legs.length - 1];
-        leg.points.length = u.points; leg.width = u.width; leg.layer = u.layer;
+        leg.points.length = u.points; if (leg.anchors && u.anchors != null) leg.anchors.length = u.anchors;
+        leg.width = u.width; leg.layer = u.layer;
+        if (u.bend !== undefined) st.bend = u.bend;
+        st.bendLockedAt = null;
         if (layerChanged && !st.widthOverride) st.width = u.width;
         st.vias.length = u.vias; st.base = u.base; st.last = null; ctx = null;
         if (st.cursor) st.last = compute(st.cursor);
@@ -1774,10 +1958,11 @@ globalThis.AtriumRouter = (() => {
         if (st.vias.some(near)) { restoreState(saved); return {ok:false, message:"Too close to another via of this route."}; }
         if (cut) leg.points = cut;
         const moved = dist(at, pos);
-        st.undo.push({legs:st.legs.length, points:leg.points.length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer});
+        st.undo.push({legs:st.legs.length, points:leg.points.length, anchors:(leg.anchors || []).length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend});
         st.vias.push({x:pos[0], y:pos[1], diameter:v.diameter, drill:v.drill, lo:span.lo, hi:span.hi, fromLayer:span.fromLayer, toLayer:span.toLayer, ...span.parts ? {parts:span.parts} : {}, ...span.extra ? {extra:span.extra} : {}});
         if (!st.widthOverride) st.width = rules.width(net, next, pos).preferred;
-        st.legs.push({layer:next, width:st.width, points:[[pos[0], pos[1]]]});
+        st.legs.push({layer:next, width:st.width, points:[[pos[0], pos[1]]], anchors:[[pos[0], pos[1]]]});
+        st.bendLockedAt = null;
         st.last = null; ctx = null;
         if (st.cursor) st.last = compute(st.cursor);
         return {ok:true, via:{x:pos[0], y:pos[1], diameter:v.diameter, drill:v.drill}, layer:next,
@@ -1790,9 +1975,9 @@ globalThis.AtriumRouter = (() => {
         if (st.last && st.last.path.length > 1) api.click();
         restoreScene(); // Via clearance only uses shoves retained by an accepted anchor.
         const leg = st.legs[st.legs.length - 1], at = legEnd(), v = style && finite(style.diameter) ? style : st.via;
-        if (!viaClear(W, rules, netId, net, at, v.diameter / 2, 0, 32, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:"No room for a via here."}; }
+        if (!viaClear(W, rules, netId, net, at, v.diameter / 2, 0, 127, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:"No room for a via here."}; }
         if (st.vias.some(o => dist(at, [o.x, o.y]) < Math.max(o.diameter, v.diameter))) { restoreState(saved); return {ok:false, message:"There is already a via here."}; }
-        st.undo.push({legs:st.legs.length, points:leg.points.length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer});
+        st.undo.push({legs:st.legs.length, points:leg.points.length, anchors:(leg.anchors || []).length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend});
         st.vias.push({x:at[0], y:at[1], diameter:v.diameter, drill:v.drill, lo:0, hi:127});
         st.last = null;
         return {ok:true, via:{x:at[0], y:at[1], diameter:v.diameter, drill:v.drill}};
@@ -1826,7 +2011,7 @@ globalThis.AtriumRouter = (() => {
         return {ok:true, ...api.click()};
       },
       cycleCorner(step = 1) { st.corner = CORNERS[(CORNERS.indexOf(st.corner) + CORNERS.length + step) % CORNERS.length]; st.last = null; return st.corner; },
-      toggleBend() { st.bend = !st.bend; st.last = null; return st.bend; },
+      toggleBend() { st.bend = !st.bend; st.bendLockedAt = legEnd(); st.last = null; return st.bend; },
       cycleMode(step = 1) { st.mode = MODES[(MODES.indexOf(st.mode) + MODES.length + step) % MODES.length]; st.last = null; return st.mode; },
       setMode(m) { if (MODES.includes(m)) { st.mode = m; st.last = null; } return st.mode; },
       setCorner(c) { if (CORNERS.includes(c)) { st.corner = c; st.last = null; } return st.corner; },
@@ -1841,14 +2026,38 @@ globalThis.AtriumRouter = (() => {
       commit(opt = {}) {
         if (opt.head && st.last && st.last.path.length > 1) api.click();
         const add = [], idOf = opt.makeId || newId;
+        const effort = opt.gloss === false ? "off" : ["weak", "strong", "off"].includes(opt.glossEffort) ? opt.glossEffort : st.glossEffort;
         for (const l of st.legs) {
           let pts = simplify(l.points);
           if (pts.length < 2) continue;
-          if (opt.gloss !== false && !hasArc(st.corner)) {
+          if (effort !== "off" && !hasArc(st.corner)) {
             const gctx = makeContext(W, rules, {layer:l.layer, hw:l.width / 2, net:netId, netName:net, base:baseCorner(st.corner), dirs:8});
             gctx.deadline = now() + 20;
             restoreScene();
-            pts = optimize(gctx, pts, isOctilinear(pts) ? (baseCorner(st.corner) === "90" && isOrthogonal(pts) ? "90" : "45") : "any", 300);
+            const style = isOctilinear(pts) ? (baseCorner(st.corner) === "90" && isOrthogonal(pts) ? "90" : "45") : "any";
+            if (effort === "strong") {
+              pts = optimize(gctx, pts, style, 300, st.bend);
+            } else {
+              // Weak gloss (Altium default): tidy jogs between user-anchored points without erasing deliberate clicks.
+              const splits = [0];
+              for (const anc of (l.anchors || []).slice(1, -1)) {
+                const idx = pts.findIndex((q, k) => k > splits[splits.length - 1] && k < pts.length - 1 && dist(q, anc) < 1e-6);
+                if (idx > 0) splits.push(idx);
+              }
+              splits.push(pts.length - 1);
+              const out = [pts[0]];
+              for (let k = 1; k < splits.length; k++) {
+                let span = pts.slice(splits[k - 1], splits[k] + 1);
+                if (span.length > 2) {
+                  const dx = span[1][0] - span[0][0], dy = span[1][1] - span[0][1];
+                  const bnd = style === "45" ? !(Math.abs(Math.abs(dx) - Math.abs(dy)) < 1e-5 && Math.abs(dx) > 1e-6) : st.bend;
+                  const slide = span.length > 3 ? Infinity : (2 * l.width + gctx.maxClr) ** 2 * 2;
+                  span = optimize(gctx, span, style, 120, bnd, slide);
+                }
+                out.push(...span.slice(1));
+              }
+              pts = simplify(out);
+            }
           }
           const points = trackPoints(pts);
           if (points.length > 1) add.push({id:idOf(), kind:"track", points, width:l.width, layer:l.layer, net});
@@ -1865,7 +2074,7 @@ globalThis.AtriumRouter = (() => {
         let length = 0; for (const t of add) if (t.points) length += pathLength(t.points);
         return {add, remove, modify, length};
       },
-      cancel() { W.scene.reset(); st.last = null; st.legs.length = 1; st.legs[0].points.length = 1; st.vias.length = 0; st.base = new Map(); st.undo.length = 0; },
+      cancel() { W.scene.reset(); st.last = null; st.legs.length = 1; st.legs[0].points.length = 1; if (st.legs[0].anchors) st.legs[0].anchors.length = 1; st.bendLockedAt = null; st.vias.length = 0; st.base = new Map(); st.undo.length = 0; },
       world:W
     };
     if (o.cursor) api.move(o.cursor);
@@ -1931,7 +2140,23 @@ globalThis.AtriumRouter = (() => {
           const o = W.own[f]; if (o < 0 || seen.has(o) || W.net[f] !== netId) continue; seen.add(o);
           const rec = W.owners[o]; if (rec.kind !== "track" || skip.has(rec.id) || rec.item.locked) continue;
           const p = rec.item.points;
-          if (p.length >= 2 && onRoute(p[0], rec.item.layer) && onRoute(p[p.length - 1], rec.item.layer) && Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) > 1e-6) out.push(rec.id);
+          if (p.length >= 2 && onRoute(p[0], rec.item.layer) && onRoute(p[p.length - 1], rec.item.layer) && Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) > 1e-6) {
+            // Keep the track if another same-net pad, via or branch connects to its interior.
+            let branched = false;
+            for (let k = 1; k < p.length && !branched; k++) {
+              const m2 = candidates(W, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], 1e-4, li, li);
+              for (let j = 0; j < m2; j++) {
+                const f2 = W.qb[j], o2 = W.own[f2];
+                if (o2 < 0 || o2 === o || W.net[f2] !== netId) continue;
+                if (fdist(W, f2, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1]) > 1e-4) continue;
+                if (fdist(W, f2, p[0][0], p[0][1], p[0][0], p[0][1]) > 1e-4 &&
+                    fdist(W, f2, p[p.length - 1][0], p[p.length - 1][1], p[p.length - 1][0], p[p.length - 1][1]) > 1e-4) {
+                  branched = true; break;
+                }
+              }
+            }
+            if (!branched) out.push(rec.id);
+          }
         }
       }
     }
@@ -1968,7 +2193,7 @@ globalThis.AtriumRouter = (() => {
     let walked = null;
     if (arrived) {
       s.click();
-      const plan = s.commit({gloss:o.gloss, makeId:o.makeId, removeLoops:o.removeLoops});
+      const plan = s.commit({gloss:o.gloss, glossEffort:"strong", makeId:o.makeId, removeLoops:o.removeLoops});
       walked = {ok:true, method:"walkaround", plan, points:plan.add[0]?.points || [], length:plan.length, ms:now() - t0};
       // Hull walking is local; a long detour is worth a global grid search.
       const direct = Math.hypot(o.to[0] - o.from[0], o.to[1] - o.from[1]);
@@ -2626,7 +2851,7 @@ globalThis.AtriumRouter = (() => {
   }
 
   const core = {routeHeap, viaFitsSpan,layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
-    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
+    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
   return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});
 })();

@@ -372,4 +372,101 @@ if (patched("L7 pcb-edit.js", [AtriumPCBEdit.kindOf], "fills")) assert.equal(Atr
 }
 if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.py): " + pending.join(", "));
 
+// Non-signal active layers (Mechanical, Keepout): lines, arcs, fills, and regions follow the active layer.
+{
+  const {p, d, defs} = board();
+  let active = "Mechanical", tool = "select";
+  const hidden = new Set(["Keepout"]), listeners = new Map();
+  let inspected = 0;
+  const mockHost = {
+    doc: () => d, project: () => p, defs: () => defs,
+    activeLayer: () => active, copperLayers: () => ["Top", "Bottom"],
+    hiddenLayers: () => hidden,
+    tool: () => tool, setTool: t => { tool = t; },
+    pointer: () => [0, 0], snapAt: q => q,
+    units: () => "mm", info() {}, redraw() {}, inspect() { inspected++; },
+    canvas: () => ({focus() {}}),
+    view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10]}),
+    edit: fn => fn(),
+    registerAction() {}, addRenderer() {},
+    on: (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); }
+  };
+  const emit = ev => { for (const fn of listeners.get(ev) || []) fn(); };
+  D.install(mockHost);
+
+  D.prefs.line.layer = "Top";
+  D.prefs.copper.layer = "Top";
+  emit("layer");
+  assert.equal(D.prefs.line.layer, null, "switching layer tab clears explicit line layer override");
+  assert.equal(D.prefs.copper.layer, null, "switching layer tab clears explicit fill/region layer override");
+
+  const savedNav = globalThis.AtriumNavCommon, savedDoc = globalThis.document;
+  const makeNode = (tag, text, cls) => {
+    const attrs = {}, children = [];
+    const node = {
+      tagName: tag.toUpperCase(), textContent: text || "", className: cls || "",
+      dataset: {}, options: [], children,
+      matches: () => false,
+      classList: { add() {} },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return Object.hasOwn(attrs, k) ? attrs[k] : null; },
+      add(opt) { node.options.push(opt); },
+      append(...kids) { children.push(...kids); },
+      replaceChildren(...kids) { children.length = 0; children.push(...kids); }
+    };
+    return node;
+  };
+  globalThis.AtriumNavCommon = {
+    el: (tag, text, cls) => makeNode(tag, text, cls),
+    elWithAttributes: (tag, text, cls, attrs) => { const n = makeNode(tag, text, cls); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; },
+    measure: (inp, unit) => { const m = makeNode("span"); m.append(inp, makeNode("span", unit)); return m; }
+  };
+  globalThis.document = { getElementById: () => null, body: makeNode("body") };
+  globalThis.Option = function(text, value) { return {text, value}; };
+  try {
+    const inspectLabels = id => {
+      D.startAt(id, [0, 0]);
+      const panel = makeNode("div");
+      assert.equal(D.inspectTool(panel), true);
+      const sec = panel.children[0];
+      const rows = sec.children.filter(c => c.tagName === "LABEL");
+      const inputs = rows.map(r => r.children.flatMap(x => x.tagName === "SPAN" && x.children.length ? x.children : [x]).find(x => x.tagName === "SELECT" || x.tagName === "INPUT"));
+      return {
+        labels: inputs.map(i => i.getAttribute("aria-label")),
+        layerSelect: inputs.find(i => i.getAttribute("aria-label") === "Layer")
+      };
+    };
+    const lineInfo = inspectLabels("pcb-line");
+    assert.equal(lineInfo.layerSelect.value, "Mechanical", "pcb-line defaults to active Mechanical layer");
+    assert.ok(lineInfo.layerSelect.options.some(o => o.value === "Keepout"), "pcb-line offers Keepout");
+
+    active = "Keepout";
+    emit("layer");
+    const fillInfo = inspectLabels("pcb-fill");
+    assert.equal(fillInfo.layerSelect.value, "Keepout", "pcb-fill defaults to active Keepout layer");
+    assert.ok(fillInfo.layerSelect.options.some(o => o.value === "Mechanical"), "pcb-fill offers Mechanical");
+    assert.ok(!fillInfo.labels.includes("Net"), "pcb-fill hides Net on non-copper layers");
+    fillInfo.layerSelect.value = "Top";
+    fillInfo.layerSelect.onchange();
+    assert.ok(inspected > 0 && inspectLabels("pcb-fill").labels.includes("Net"), "switching pcb-fill to Top shows Net");
+    // A Layer preference left over from another board (here a 2-layer board has no Inner 2) is ignored.
+    D.prefs.copper.layer = "Inner 2"; D.prefs.line.layer = "Inner 2";
+    assert.equal(inspectLabels("pcb-fill").layerSelect.value, "Keepout", "fill ignores a layer this board lacks");
+    assert.equal(inspectLabels("pcb-line").layerSelect.value, "Keepout", "line ignores a layer this board lacks");
+    emit("layer");
+  } finally {
+    globalThis.AtriumNavCommon = savedNav;
+    if (savedDoc === undefined) delete globalThis.document; else globalThis.document = savedDoc;
+    delete globalThis.Option;
+  }
+
+  const keepFill = D.create({type: "fill", a: [0, 0], b: [2, 2], layer: "Keepout", net: "GND"});
+  assert.equal(keepFill.layer, "Keepout");
+  assert.equal(keepFill.net, undefined);
+  assert.ok(D.isKeepout(keepFill), "fill on Keepout counts as a keep-out");
+  const mechRegion = D.create({type: "region", points: [[0, 0], [3, 0], [3, 3]], layer: "Mechanical", net: "VCC"});
+  assert.equal(mechRegion.layer, "Mechanical");
+  assert.equal(mechRegion.net, undefined);
+}
+
 console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, keys");

@@ -42,6 +42,7 @@ for test_path in $test_paths; do
     apricot-native-pidp-scopes) reason="writes and reopens physical project, model and retained-source files in a Node temporary directory" ;;
     ai) reason="requires Node filesystem writes and a child process" ;;
     import-worker|live-pour-worker|live-pour-messages) reason="requires Node worker threads" ;;
+    pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
     altium-links) reason="requires URL to check link addresses (the Node inventory runs it)" ;;
     integration-browser|collab-pair-browser|collab-remote-scope-browser|palette-actions.browser|browser-apricot-readonly|browser-apricot-native-query|browser-import-export-target|browser-butter-ai|butter-macros-browser|browser-butter-ai-ui|browser-butter-query-ui|browser-butter-macros-ui|browser-butter-links-ui|browser-links-open|butter-intel-ui-shared|browser-library-drag|browser-owner-layers|browser-route-no-op|browser-scripting-console|browser-step-worker|browser-schematic-worker|browser-wire-finish|browser-active-bar|browser-board-connectivity-lazy) reason="requires Node, Playwright and Chromium" ;;

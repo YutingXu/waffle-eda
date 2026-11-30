@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -253,6 +254,7 @@ MODULES = {
     "translator-manufacturing": _app("formats/translator-manufacturing"),
     "translators": _app("formats/translators", "translator-registry", "translator-provenance"),
     "viastack": _app("pcb/viastack", "stackup", optional=True),
+    "via-fence": _app("pcb/via-fence", "geometry", "rules", "stackup", optional=True),
     "via-stubs": _app("pcb/via-stubs", "rules", "stackup", "viastack", optional=True),
     "si": _app("analysis/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", optional=True),
     "pdn": _app("analysis/pdn", "model", "land-contours", "stackup", "pcb-pours", "electrical-material", optional=True),
@@ -273,7 +275,7 @@ MODULES = {
     "collision-3d": _app("canvas/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
     # Creepage and clearance by voltage (app/checks/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
     "creepage": _app("checks/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
-    "drc": _app("checks/drc", "rules", "connectivity", "length", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
+    "drc": _app("checks/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("checks/drc-fixes", "rules"),
     "waivers": _app("checks/waivers", "model", optional=True),
@@ -1120,6 +1122,19 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
     """Run with a hard deadline (and optional RSS limit). Return stdout text, or just its header if files are spooled."""
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE if output is None else output, stderr=subprocess.DEVNULL,
                                start_new_session=True, env=env)
+
+    def kill_tree():
+        try:
+            if hasattr(os, "killpg") and process.pid and process.pid > 0:
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except (ProcessLookupError, PermissionError):
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+
     finished = None
     oom = None
     if cancel_event is not None or memory is not None:
@@ -1129,23 +1144,23 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
         def monitor():
             while not finished.wait(0.02):
                 if cancel_event is not None and cancel_event.is_set():
-                    process.kill()
+                    kill_tree()
                     return
                 if memory is not None:
                     rss = _resident(process.pid)
                     if rss is not None and rss > memory:
                         oom.set()
-                        process.kill()
+                        kill_tree()
                         return
         Thread(target=monitor, daemon=True).start()
     try:
         out, _ = process.communicate(_frames(parts), timeout=timeout + SCRIPT_GRACE)
     except subprocess.TimeoutExpired:
-        process.kill()
+        kill_tree()
         process.communicate()
         raise ValueError("The %s exceeded its time limit of %g s and its process was stopped." % (task, timeout)) from None
     except BaseException:
-        process.kill()
+        kill_tree()
         process.communicate()
         raise
     finally:

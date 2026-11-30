@@ -241,7 +241,7 @@ globalThis.AtriumPCBEdit = (() => {
     switch (i?.kind) {
       case "track": return "tracks"; case "via": return "vias"; case "pad": return "pads"; case "part": return "parts";
       case "polygon": return "polygons"; case "label": return "text";
-      case "graphic": return i.fill && copperName(i.layer) ? (i.fillRect ? "fills" : "regions") : "other";
+      case "graphic": return i.fill ? (i.fillRect ? "fills" : "regions") : "other";
       default: return "other";
     }
   }
@@ -516,7 +516,7 @@ globalThis.AtriumPCBEdit = (() => {
     // ctx: doc, defs, project, pcb, view, canvas, stage, selection, primary, select(ids,primary),
     // edit, info, draw, inspect, refreshDefs, unit, len, parseLength, layers, layerName, mode, drag, revision, hit(p), netAt(p)
     let ghostFlip = false, hud = globalThis.AtriumPref?.get("pcb.hud", false) === true, lastPointer = null, origin = null, snapMark = null, overlay = null, overlayCanvas = null;
-    let drc = {revision: -1, list: [], timer: 0}, lockCue = null, lockCueTimer = 0, modHeld = false;
+    let lockCue = null, lockCueTimer = 0, modHeld = false;
     // Ctrl (Cmd on macOS) held suspends object snap everywhere, as it does while dragging.
     const modifiers = e => { modHeld = !!(e.ctrlKey || e.metaKey); };
     for (const type of ["keydown", "keyup", "pointermove", "pointerdown"]) globalThis.addEventListener?.(type, modifiers, true);
@@ -561,17 +561,8 @@ globalThis.AtriumPCBEdit = (() => {
         }
       }
     }
-    // DRC results for the HUD, refreshed lazily once per design revision when idle.
-    function violations() {
-      if (!hud || !globalThis.AtriumRules?.drc) return [];
-      const rev = ctx.revision();
-      if (drc.revision !== rev && !drc.timer) drc.timer = setTimeout(() => {
-        drc.timer = 0;
-        try { const d = ctx.doc(); drc.list = d.kind === "pcb" ? AtriumRules.drc(d, ctx.defs(), AtriumRules.stored(d, ctx.project()) || AtriumRules.defaults(), {limit: 500}).violations : []; } catch { drc.list = []; }
-        drc.revision = ctx.revision(); paintOverlay();
-      }, 400);
-      return drc.list;
-    }
+    // The last published findings: Online DRC's, or with it off the last Manual DRC's.
+    const violations = () => globalThis.AtriumDRCView?.published?.(ctx.doc().id) || [];
 
     // ---------- snapping (editor snapAt hook)
     function snap(p, o = {}) {

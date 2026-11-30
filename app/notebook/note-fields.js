@@ -186,7 +186,7 @@ globalThis.AtriumNoteFields = (() => {
   }
   function parse(expression) {
     const text=String(expression ?? "").trim().replace(/^\{([\s\S]*)\}$/,"$1").trim();
-    const quoted=/^net\s+(["'])((?:\\.|(?!\1)[\s\S])*)\1\s*\.\s*([^\.]+)$/i.exec(text);
+    const quoted=/^net\s+(["'])((?:\\[\s\S]|(?!\1)[^\\])*)\1\s*\.\s*([^.]+)$/i.exec(text);
     if(quoted) {
       const delimiter=quoted[1],n=quoted[2].replace(/\\(.)/gs,(all,c)=>c===delimiter || c==="\\"?c:all);
       return {text,head:"net "+n,signal:n,sheet:"",field:lower(quoted[3])};
