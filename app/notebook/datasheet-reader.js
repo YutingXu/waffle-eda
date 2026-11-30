@@ -70,6 +70,14 @@ globalThis.AtriumDatasheetReader = (() => {
       else if (e.key === "Escape" && !search.input.value) toggleFind(false);
     });
     const findList = K.el("div", "docs-find-list"); findList.hidden = true;
+    const onFindEscape = e => {
+      if (e.defaultPrevented || e.isComposing || e.key !== "Escape") return;
+      if (e.target === search.input && search.input.value) return;
+      e.preventDefault();
+      toggleFind(false);
+    };
+    findRow.addEventListener("keydown", onFindEscape);
+    findList.addEventListener("keydown", onFindEscape);
 
     const notice = K.el("div", "docs-notice-slot");
     const reader = K.el("div", "docs-reader");
@@ -598,7 +606,7 @@ globalThis.AtriumDatasheetReader = (() => {
     const cur = effectiveScale(o);
     const next = d > 0
       ? ZOOM_STEPS.find(z => z > cur + 0.01) ?? ZOOM_STEPS.at(-1)
-      : [...ZOOM_STEPS].reverse().find(z => z < cur - 0.01) ?? ZOOM_STEPS[0];
+      : [...ZOOM_STEPS].reverse().find(z => z < cur - 0.01) ?? Math.min(cur, ZOOM_STEPS[0]);
     setZoom(String(next));
   }
   function onWheelZoom(e) {
@@ -701,7 +709,19 @@ globalThis.AtriumDatasheetReader = (() => {
       row.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goToMatch(i); } });
       return row;
     });
-    ui.findList.replaceChildren(rows.length ? K.list(rows, {label: "Search matches"}) : K.empty({text: "No matches."}));
+    if (!rows.length) { ui.findList.replaceChildren(K.empty({text: "No matches."})); return; }
+    const list = K.list(rows, {label: "Search matches"});
+    list.addEventListener("keydown", e => {
+      const idx = rows.indexOf(document.activeElement);
+      if (idx < 0) return;
+      const move = {ArrowDown: idx + 1, ArrowUp: idx - 1, Home: 0, End: rows.length - 1}[e.key];
+      if (move == null) return;
+      e.preventDefault();
+      const target = rows[Math.max(0, Math.min(rows.length - 1, move))];
+      rows.forEach(r => { r.tabIndex = r === target ? 0 : -1; });
+      target?.focus();
+    });
+    ui.findList.replaceChildren(list);
   }
   function updateMatchCount(o) {
     if (!o.matches.length) { ui.search.setCount(""); ui.matches.set(0, 0); return; }
@@ -772,6 +792,7 @@ globalThis.AtriumDatasheetReader = (() => {
     if (snipState === "idle" || e.key !== "Escape") return;
     e.preventDefault(); e.stopPropagation();
     cancelSnip();
+    if (panel && !panel.hidden && enabled()) (ui.snip?.offsetParent ? ui.snip : ui.pages)?.focus({preventScroll: true});
   }
   function cancelSnip() {
     if (snipCleanup) snipCleanup({disarm: true});
@@ -929,6 +950,7 @@ globalThis.AtriumDatasheetReader = (() => {
             G.AtriumLazy.need("AtriumNotebookImageUI"),
             D().readBytes(o.ref, {load: D().loadFor(o.project.id)})
           ]);
+          if (closed || open_ !== o || !enabled()) return;
           const file = new File([bytes], (o.ref.title || "Datasheet") + ".pdf", {type: "application/pdf"});
           done({disarm: true});
           await imageUI.insert({host, file, clipSelection: {page, region}});
@@ -1007,13 +1029,18 @@ globalThis.AtriumDatasheetReader = (() => {
     status("Reading the pin table on page " + page + "…", true);
     try {
       const r = (await G.AtriumButter.run("butter.datasheets.pin-table", {id: o.ref.id, page, region}, {mode: "read"})).result;
+      if (open_ !== o || !enabled()) return;
       status(statusText());
       if (!r.rows?.length) { setNotice({tone: "info", title: "No table found.", text: "Page " + page + " has no table Waffle can read. Try the page with the pin list, or copy the rows by hand."}); return; }
       if (r.partial) setNotice({tone: "warning", title: "Partial table.", text: "Only the first rows fit. Check the wizard's preview before you build the symbol."});
       host.act?.("symbol-wizard");
       const field = await waitFor(() => document.querySelector("dialog[open] .sw-paste"));
+      if (open_ !== o || !enabled()) return;
       if (field) { field.value = r.wizardInput.table; field.dispatchEvent(new Event("input", {bubbles: true})); }
-    } catch (error) { status(statusText()); setNotice({tone: "danger", title: "Not extracted.", text: error.message}); }
+    } catch (error) {
+      if (open_ !== o || !enabled()) return;
+      status(statusText()); setNotice({tone: "danger", title: "Not extracted.", text: error.message});
+    }
   }
   async function assignToSelection() {
     const o = open_, part = selectedPart();
@@ -1059,13 +1086,14 @@ globalThis.AtriumDatasheetReader = (() => {
   async function openSourceClip({source, name, page = 1, region, bytes} = {}) {
     if (!await ensure()) return false;
     let ref = source?.sha256 ? refs().find(r => r.sha256 === source.sha256 && r.byteLength === source.byteLength) : null;
+    const copyBytes = b => b instanceof ArrayBuffer ? new Uint8Array(b.slice(0)) : Uint8Array.from(b);
     try {
       if (ref) {
         if (!ref.asset && bytes?.length) {
-          try { await D().openBytes({bytes: new Uint8Array(bytes), name: name || ref.title}); } catch { /* ignore cache errors */ }
+          try { await D().openBytes({bytes: copyBytes(bytes), name: name || ref.title}); } catch { /* ignore cache errors */ }
         }
       } else if (bytes?.length) {
-        ref = await D().referenceBytes({bytes: new Uint8Array(bytes), name: name || "Datasheet"});
+        ref = await D().referenceBytes({bytes: copyBytes(bytes), name: name || "Datasheet"});
       } else {
         paint();
         setNotice({tone: "warning", title: "Source unavailable.", text: "The source PDF for this image could not be found."});

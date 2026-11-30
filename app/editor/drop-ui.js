@@ -125,7 +125,8 @@ globalThis.AtriumDropUI = (() => {
       if (!enabled() || transfer?.busy) return;
       offer ??= offerOf(event.dataTransfer);
       if (!offer) return;
-      const p = preview(offer, event), stage = event.target?.closest?.("#editor-panes .split-pane, .panel-datasheet") ?? null;
+      const p = preview(offer, event), onReader = offer.some?.(o => o.kind === "pdf"),
+        stage = event.target?.closest?.(onReader ? "#editor-panes .split-pane, .panel-datasheet" : "#editor-panes .split-pane") ?? null;
       light(stage, stage ? p.state : null);
       if (p.state === "denied") { event.preventDefault(); event.dataTransfer.dropEffect = "none"; }
       say(p.text, {tone:p.state === "denied" ? "warning" : null});
@@ -141,7 +142,7 @@ globalThis.AtriumDropUI = (() => {
   }
 
   // ------------------------------------------------------------------ after the drop
-  const VERBS = {"open-design":["Open", "Opened"], "insert-image":["Add", "Added"], "insert-pdf":["Add", "Added"],
+  const VERBS = {"open-design":["Open", "Opened"], "open-pdf":["Open", "Opened"], "insert-image":["Add", "Added"], "insert-pdf":["Add", "Added"],
     "place-library":["Place", "Placed"], "attach-model":["Attach", "Attached"], "import-table":["Import", "Imported"],
     "scope-rule":["Apply", "Applied"], "bind-calculation":["Bind", "Bound"], "resolve-result":["Show", "Showing"],
     "paste-entry":["Paste", "Pasted"], "transfer-tab":["Move", "Moved"]};

@@ -53,10 +53,12 @@
 .docs-outline[hidden] {display:none}
 .docs-outline > .ui-empty {padding:var(--s-16) var(--s-8)}
 @container (max-width:340px) {
+  .docs-pane > .ui-toolbar {flex-wrap:wrap;row-gap:var(--s-4)}
+  .docs-zoom {inline-size:calc(8ch + var(--s-24))}
   .docs-reader {grid-template-columns:minmax(0,1fr)}
   .docs-reader > .ui-splitter {display:none}
   .docs-reader[data-rail=closed] > .docs-rail {display:none}
-  .docs-rail {position:absolute;inset-block:0;inset-inline-start:0;z-index:var(--z-popover);inline-size:min(220px,calc(100% - var(--s-24)));border-inline-end:1px solid var(--line);--ui-drawer-shadow:var(--elev-sheet-drawer)}
+  .docs-rail {position:absolute;inset-block:0;inset-inline-start:0;z-index:var(--z-popover);inline-size:min(220px,calc(100% - var(--s-24)));border-inline-end:1px solid var(--line);--ui-drawer-shadow:var(--elev-workspace-drawer)}
 }
 .panel-datasheet {container-type:inline-size}
 .docs-viewport {position:relative;display:flex;flex-direction:column;min-block-size:0;min-inline-size:0}

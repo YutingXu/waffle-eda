@@ -591,6 +591,7 @@ globalThis.AtriumUIKit = (() => {
         if (!curCount) return;
         const n = parse();
         if (n != null) {
+          input.value = String(n);
           input.removeAttribute("aria-invalid");
           if (n - 1 !== curIndex) onJump?.(n - 1);
         } else if (revertOnInvalid) {

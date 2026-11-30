@@ -3,12 +3,13 @@ const assert = require("node:assert/strict");
 const {mkdtemp,writeFile,readFile,rm} = require("node:fs/promises");
 const os = require("node:os"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {appFile} = require("../support/app-source-paths.cjs");
 const {fixture} = require("../support/datasheet-pdf.cjs");
 
 module.exports = async function datasheets(browser) {
   const stage = await mkdtemp(path.join(os.tmpdir(),"waffle-datasheet-browser-"));
   // The trailing slash makes the base the app folder itself, not its parent.
-  const app = pathToFileURL(path.join(__dirname,"../../app/")).href;
+  const app = pathToFileURL(path.dirname(appFile("index.html")) + path.sep).href;
   const entry = path.join(stage,"reader.html");
   const probe = await readFile(path.join(__dirname,"../support/datasheet-probe.js"),"utf8");
   await writeFile(entry, '<!doctype html><meta charset="utf-8"><base href="'+app+

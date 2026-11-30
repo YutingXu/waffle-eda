@@ -25,6 +25,12 @@
     if (!on) {
       existingItem?.remove();
       inspector?.querySelector("[data-butter-datasheet]")?.remove();
+      if (G.AtriumDock?.register) {
+        if (G.AtriumDock.panels?.().some(p => p.id === "datasheet"))
+          G.AtriumDock.register({id:"datasheet", title:"Datasheet", area:"right", action:null});
+      } else if (Array.isArray(G.AtriumDockPending)) {
+        G.AtriumDockPending = G.AtriumDockPending.filter(s => s?.id !== "datasheet");
+      }
       return;
     }
     G.AtriumNavCommon?.ready?.(host => {

@@ -63,11 +63,33 @@ module.exports = async function datasheetsUI(browser) {
     await pagerInput.fill("15");
     await pagerInput.press("Enter");
     await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "15");
+    await pagerInput.fill("12");
+    await pagerInput.evaluate(el => el.blur());
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input").value === "12");
+    await pagerInput.fill("99");
+    assert.equal(await pagerInput.getAttribute("aria-invalid"), "true");
+    await pagerInput.evaluate(el => el.blur());
+    assert.equal(await pagerInput.inputValue(), "12");
+    await pagerInput.fill("15");
+    await pagerInput.press("Enter");
     await pagerInput.fill("99");
     assert.equal(await pagerInput.getAttribute("aria-invalid"), "true");
     await pagerInput.press("Escape");
     assert.equal(await pagerInput.inputValue(), "15");
     assert.equal(await pagerInput.getAttribute("aria-invalid"), null);
+
+    // Narrow dock (<= 340px and 256px min): toolbar wraps without clipping More…, rail starts closed.
+    for (const width of [null, "256px"]) {
+      if (width) await page.evaluate(w => document.documentElement.style.setProperty("--properties", w), width);
+      const fit = await panel.evaluate(() => {
+        const p = document.querySelector(".panel-datasheet").getBoundingClientRect();
+        const bar = document.querySelector(".panel-datasheet .ui-toolbar");
+        const more = bar.querySelector('button[aria-haspopup="menu"]').getBoundingClientRect();
+        return {overflow: bar.scrollWidth > bar.clientWidth + 1, clippedRight: more.right > p.right + 1};
+      });
+      assert.deepEqual(fit, {overflow: false, clippedRight: false}, "toolbar fits narrow dock width " + (width || "default"));
+    }
+    await page.evaluate(() => document.documentElement.style.removeProperty("--properties"));
 
     // Narrow dock (<= 340px): rail starts closed, #i-left opens .docs-rail.ui-drawer and closes on pick/Escape.
     const railToggle = panel.getByRole("button", {name:"Toggle pages and outline"});
@@ -161,12 +183,16 @@ module.exports = async function datasheetsUI(browser) {
     await page.keyboard.press(`${mod}+0`);
     assert.equal(await panel.getByRole("combobox", {name:"Zoom"}).inputValue(), "fit");
     await page.keyboard.press(`${mod}+Equal`);
-    assert.notEqual(await panel.getByRole("combobox", {name:"Zoom"}).inputValue(), "fit");
+    const zoomedUp = Number(await panel.getByRole("combobox", {name:"Zoom"}).inputValue());
+    assert.ok(zoomedUp > 0);
+    await page.keyboard.press(`${mod}+Minus`);
+    const zoomedDown = Number(await panel.getByRole("combobox", {name:"Zoom"}).inputValue());
+    assert.ok(zoomedDown < zoomedUp, "Mod+- zooms out panel-wide");
     await panel.locator(".docs-pages").dispatchEvent("wheel", {deltaY: -120, ctrlKey: true, clientX: pagesBox.x + 80, clientY: pagesBox.y + 80});
     await page.waitForFunction(() => !!document.querySelector('.panel-datasheet .docs-zoom option[data-custom-zoom="true"]'));
     await page.keyboard.press(`${mod}+0`);
 
-    // 8. Multi-match Find, highlights, and collapsible match list.
+    // 8. Multi-match Find, highlights, and collapsible match list (with arrow-key navigation + Escape).
     await panel.getByRole("button", {name:"Find in datasheet"}).click();
     await panel.getByRole("searchbox").fill("VREF");
     await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 2");
@@ -177,8 +203,16 @@ module.exports = async function datasheetsUI(browser) {
     await panel.locator(".docs-find").getByRole("button", {name:"List"}).click();
     await panel.locator(".docs-find-list [role=option]").first().waitFor();
     assert.equal(await panel.locator(".docs-find-list [role=option]").count(), 2);
+    await panel.locator('.docs-find-list [role="option"][tabindex="0"]').focus();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 2");
 
-    // Clear search & close find bar.
+    // Clear search & close find bar (also Escape from find list).
+    await panel.locator('.docs-find-list [role="option"][tabindex="0"]').focus();
+    await page.keyboard.press("Escape");
+    await panel.locator(".docs-find").waitFor({state: "hidden"});
+    await panel.getByRole("button", {name:"Find in datasheet"}).click();
     await panel.getByRole("searchbox").fill("");
     await panel.getByRole("searchbox").press("Escape");
     await panel.locator(".docs-pages").press("Home");
