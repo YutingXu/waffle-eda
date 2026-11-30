@@ -20,6 +20,7 @@ const request = JSON.parse(fs.readFileSync(0, "utf8"));
 require(path.join(request.root, "tests/e2e/modules.cjs")).load(request.root);
 const P = require("./pipeline.cjs");
 const S = require("./sch-oracle.cjs");
+const {altiumFrames, packAltiumFrames} = require("./sch-shared.cjs");
 const C = require("../formats/gerber-compare.cjs");
 const Raster = require("../altium-fidelity/raster.cjs");
 const {TOL, check} = P;
@@ -370,15 +371,7 @@ function readSchFiles(files) {
 function altiumSchMutation(name, bytes) {
   const file = AtriumSourceFile.open(bytes), fh = file.read("FileHeader");
   if (!fh) return null;
-  const v = new DataView(fh.buffer, fh.byteOffset, fh.byteLength);
-  const frames = [];
-  for (let p = 0; p + 4 <= fh.length;) {
-    const hdr = v.getUint32(p, true), len = hdr & 0xffffff, flag = hdr >>> 24;
-    p += 4;
-    if (p + len > fh.length) break;
-    frames.push({flag, bytes:fh.subarray(p, p + len)});
-    p += len;
-  }
+  const frames = altiumFrames(fh).frames.map(f => ({flag:f.flag, bytes:f.payload}));
   const textOf = b => Buffer.from(b).toString("latin1").replace(/\0+$/, "");
   const packText = (t, oldLen) => Buffer.from(t + "\0".repeat(Math.max(1, oldLen - t.length)), "latin1");
   let changed = false;
@@ -419,14 +412,7 @@ function altiumSchMutation(name, bytes) {
     }
   }
   if (!changed) return null;
-  const total = frames.reduce((s, f) => s + 4 + f.bytes.length, 0);
-  const out = new Uint8Array(total), ov = new DataView(out.buffer);
-  for (let i = 0, p = 0; i < frames.length; i++) {
-    ov.setUint32(p, ((frames[i].flag & 0xff) << 24) | frames[i].bytes.length, true);
-    out.set(frames[i].bytes, p + 4);
-    p += 4 + frames[i].bytes.length;
-  }
-  return file.write(new Map([["fileheader", out]]));
+  return file.write(new Map([["fileheader", packAltiumFrames(frames.map(f => ({flag:f.flag, payload:f.bytes})))]]));
 }
 
 function kicadSchMutation(name, text) {
@@ -462,6 +448,26 @@ function kicadSchMutation(name, text) {
 }
 
 function eagleSchMutation(name, text) {
+  if (name === "saved-sch-pinref-corrupt") {
+    // Swap the pins of two pinrefs of one part and gate on different nets: each still names a real
+    // pin, and only the pin-to-net assignment is wrong.
+    const refs = [];
+    const netRe = /<net [^>]*>[\s\S]*?<\/net>/g;
+    for (let m, k = 0; (m = netRe.exec(text)); k++) {
+      for (const r of m[0].matchAll(/<pinref part="([^"]*)" gate="([^"]*)" pin="([^"]*)"\s*\/>/g)) {
+        refs.push({net:k, part:r[1], gate:r[2], pin:r[3], at:m.index + r.index, len:r[0].length});
+      }
+    }
+    for (const a of refs) {
+      const b = refs.find(x => x.net !== a.net && x.part === a.part && x.gate === a.gate && x.pin !== a.pin);
+      if (!b) continue;
+      const put = (t, r, pin) => t.slice(0, r.at) + '<pinref part="' + r.part + '" gate="' + r.gate + '" pin="' + pin + '"/>' + t.slice(r.at + r.len);
+      const [first, second] = a.at > b.at ? [a, b] : [b, a];  // patch the later one first: offsets stay valid
+      return put(put(text, first, first === a ? b.pin : a.pin), second, second === a ? b.pin : a.pin);
+    }
+    const r = refs[0];
+    return r ? text.slice(0, r.at) + '<pinref part="' + r.part + '" gate="' + r.gate + '" pin="EDIT_FLOW_MUTATION"/>' + text.slice(r.at + r.len) : null;
+  }
   if (name === "saved-sch-pin-electrical") {
     const m = /<pin [^>]*direction="(?!sup")([^"]*)"/.exec(text);
     if (!m) return null;
@@ -523,6 +529,7 @@ function schCompareChecks(prefix, want, got, touchedRefs, opts = {}) {
     ...wrongPos.map(p => "pin pos " + p),
   ];
   const compErrs = [
+    ...cmp.components.duplicate.map(c => "duplicate " + c),
     ...missingC.map(c => "missing " + c),
     ...extraC.map(c => "extra " + c),
     ...wrongV.map(c => "value " + c),
@@ -533,13 +540,15 @@ function schCompareChecks(prefix, want, got, touchedRefs, opts = {}) {
   ];
   return [
     check(prefix + ".components", !compErrs.length, {
-      matched:cmp.components.matched, missing:missingC.length, extra:extraC.length, wrongValue:wrongV.length,
+      matched:cmp.components.matched, missing:missingC.length, extra:extraC.length, wrongValue:wrongV.length, duplicate:cmp.components.duplicate.length,
     }, compErrs),
     check(prefix + ".pins", !pinErrs.length, {
       compared:cmp.pins.compared, missing:cmp.pins.missing.length, extra:cmp.pins.extra.length,
       wrongName:cmp.pins.wrongName.length, wrongElectrical:cmp.pins.wrongElectrical.length,
       wrongSwapGroup:cmp.pins.wrongSwapGroup.length, wrongHidden:cmp.pins.wrongHidden.length, wrongPos:wrongPos.length,
     }, pinErrs),
+    check(prefix + ".power", !cmp.power.wrongDirection.length, {compared:cmp.power.compared, wrongDirection:cmp.power.wrongDirection.length},
+      cmp.power.wrongDirection.map(p => "power direction " + p)),
     check(prefix + ".nets", !netErrs.length, {
       groups:cmp.nets.groups, savedGroups:cmp.nets.savedGroups, missing:cmp.nets.missing.length, extra:cmp.nets.extra.length,
     }, netErrs),
@@ -574,7 +583,7 @@ function run() {
 
     const savedSchFiles = entry.files.filter(f => SCH.test(f.name)).map(f => ({name:f.name, bytes:bytesOf(f.path)}));
     if (request.mutation && savedSchFiles.length && /^saved-sch-/.test(request.mutation)) {
-      if (applySchMutation(request.mutation, savedSchFiles)) mutationApplied = true;
+      mutationApplied = applySchMutation(request.mutation, savedSchFiles) || mutationApplied === true;
     }
     if (savedSchFiles.length && origSchFiles.length) {
       const afterSch = stageOf(prefix + ".sch.oracle-read", () => readSchFiles(savedSchFiles), results);

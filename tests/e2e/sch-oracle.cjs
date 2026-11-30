@@ -1,47 +1,22 @@
 "use strict";
 // Independent schematic readers and comparison oracle (tests/e2e/sch-oracle.cjs).
 //
-// Zero app/ code! Uses altium-oracle.cjs (MS-CFB), kicad-oracle.cjs (S-expressions),
-// and census-eagle.cjs (XML) to read exported Altium .SchDoc, KiCad .kicad_sch, and
+// No app/ code. Uses altium-oracle.cjs (MS-CFB), kicad-oracle.cjs (S-expressions),
+// census-eagle.cjs (XML) and sch-shared.cjs to read exported Altium .SchDoc, KiCad .kicad_sch and
 // Eagle .sch files into a neutral representation:
 //   {format, sheets, components, wires, labels, powerPorts, junctions, nets, issues}
-// Coordinates are millimetres with Y down (Waffle's neutral frame).
+// Coordinates are millimetres with Y down (Waffle's neutral frame). `issues` lists what the file
+// gets wrong on its own (a truncated record, a <pinref> naming no pin or a pin off its net).
 
 const O = require("./altium-oracle.cjs");
 const K = require("./kicad-oracle.cjs");
 const E = require("./census-eagle.cjs");
+const {u8s, isCfb, altiumFrames, altiumText, altiumBinaryPin, altiumOwners, placeWorld, kicadPlace} = require("./sch-shared.cjs");
 
 const isL = Array.isArray;
-const u8s = b => (b instanceof Uint8Array ? b : new Uint8Array(b));
-const isCfb = b => b.length >= 8 && b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0;
 const textOf = b => (typeof b === "string" ? b : new TextDecoder("utf-8").decode(b)).replace(/^\uFEFF/, "");
 const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
 const near = (a, b, t = 0.05) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= t;
-
-const CP1252 = {
-  0x80:0x20ac, 0x82:0x201a, 0x83:0x0192, 0x84:0x201e, 0x85:0x2026, 0x86:0x2020, 0x87:0x2021, 0x88:0x02c6,
-  0x89:0x2030, 0x8a:0x0160, 0x8b:0x2039, 0x8c:0x0152, 0x8e:0x017d, 0x91:0x2018, 0x92:0x2019, 0x93:0x201c,
-  0x94:0x201d, 0x95:0x2022, 0x96:0x2013, 0x97:0x2014, 0x98:0x02dc, 0x99:0x2122, 0x9a:0x0161, 0x9b:0x203a,
-  0x9c:0x0153, 0x9e:0x017e, 0x9f:0x0178,
-};
-const CP1252_REV = new Map(Object.entries(CP1252).map(([b, cp]) => [cp, +b]));
-function win1252(bytes) {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(CP1252[b] ?? b);
-  return s;
-}
-function utf8FromWin1252(s) {
-  if (!/[^\x00-\x7f]/.test(s)) return s;
-  const out = [];
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c < 0x100) out.push(c);
-    else if (CP1252_REV.has(c)) out.push(CP1252_REV.get(c));
-    else return s;
-  }
-  try { return new TextDecoder("utf-8", {fatal:true}).decode(new Uint8Array(out)); }
-  catch { return s; }
-}
 
 // ------------------------------------------------------------------ connectivity (union-find)
 
@@ -196,7 +171,7 @@ function buildNets(sheets, {globalNetNames = false, sheetLinks = []} = {}) {
 
 function readAltiumSch(bytesOrFiles) {
   const list = Array.isArray(bytesOrFiles) ? bytesOrFiles : [{name:"sheet.SchDoc", bytes:bytesOrFiles}];
-  const sheets = list.map(f => ({name:f.name || "sheet.SchDoc", ...parseOneAltiumSheet(f.bytes ?? f.text ?? f)}));
+  const sheets = list.map(f => ({name:f.name || "sheet.SchDoc", ...parseOneAltiumSheet(f.bytes ?? f.text ?? f, f.name || "sheet.SchDoc")}));
   const sheetLinks = [];
   sheets.forEach((sh, from) => {
     for (const ss of sh.sheetSymbols) {
@@ -214,59 +189,34 @@ function readAltiumSch(bytesOrFiles) {
     powerPorts:sheets.flatMap(s => s.powerPorts),
     junctions:sheets.flatMap(s => s.junctions),
     nets,
-    issues:[],
+    issues:sheets.flatMap(s => s.issues),
   };
 }
 
-function parseOneAltiumSheet(bytesOrText) {
-  const bytes = typeof bytesOrText === "string" ? Buffer.from(bytesOrText, "latin1") : u8s(bytesOrText);
-  const records = [];
-  const parseProps = text => {
-    const fields = {};
-    for (const part of text.replace(/\0+$/, "").split("|")) {
-      const eq = part.indexOf("=");
-      if (eq > 0) fields[part.slice(0, eq).trim().toUpperCase()] = part.slice(eq + 1).replace(/[\r\n]+$/, "");
-    }
-    for (const k of Object.keys(fields)) if (k.startsWith("%UTF8%")) fields[k.slice(6)] = utf8FromWin1252(fields[k]);
-    return fields;
-  };
-  const decodeBinPin = buf => {
-    const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    if (buf.length < 26 || v.getInt32(0, true) !== 2) return null;
-    let p = 12;
-    const str = () => { const n = buf[p], e = Math.min(buf.length, p + 1 + n); const s = win1252(buf.subarray(p + 1, e)); p = e; return s; };
-    str();
-    if (p + 13 > buf.length) return null;
-    const r = {
-      RECORD:"2", OWNERPARTID:String(v.getInt16(5, true)), OWNERPARTDISPLAYMODE:String(buf[7]),
-      ELECTRICAL:String(buf[p + 1]), PINCONGLOMERATE:String(buf[p + 2]), PINLENGTH:String(v.getInt16(p + 3, true)),
-      "LOCATION.X":String(v.getInt16(p + 5, true)), "LOCATION.Y":String(v.getInt16(p + 7, true)),
-    };
-    p += 13; r.NAME = str(); r.DESIGNATOR = str();
-    return r;
-  };
-
+function parseOneAltiumSheet(bytesOrText, name) {
+  const bytes = typeof bytesOrText === "string" ? Uint8Array.from(bytesOrText, c => c.charCodeAt(0) & 0xff) : u8s(bytesOrText);
+  const records = [], binary = [], issues = [];
   if (isCfb(bytes)) {
-    const cfb = O.compoundFile(bytes), fh = cfb.get("fileheader");
+    const fh = O.compoundFile(bytes).get("fileheader");
     if (!fh) throw Error("Missing SchDoc FileHeader stream");
-    const v = new DataView(fh.buffer, fh.byteOffset, fh.byteLength);
-    for (let off = 0; off + 4 <= fh.length;) {
-      const hdr = v.getUint32(off, true), len = hdr & 0xffffff, flag = hdr >>> 24;
-      off += 4;
-      if (off + len > fh.length) break;
-      const payload = fh.subarray(off, off + len);
-      off += len;
-      const rec = flag === 0 ? parseProps(win1252(payload)) : (payload[0] === 2 ? decodeBinPin(payload) : null);
-      if (rec && rec.HEADER === undefined) records.push(rec);
+    const {frames, truncated} = altiumFrames(fh);
+    if (truncated) issues.push(name + ": FileHeader record frame at byte " + truncated.offset + " runs past the end of the stream (" +
+      (truncated.length ?? "?") + " bytes declared, " + truncated.available + " left)");
+    // Every record after the header keeps its place: OWNERINDEX counts them all.
+    for (const {flag, payload} of frames) {
+      const rec = flag === 0 ? altiumText(payload) : payload[0] === 2 ? altiumBinaryPin(payload) : null;
+      if (flag !== 0 && payload[0] === 2 && !rec) issues.push(name + ": damaged binary pin record");
+      if (flag === 0 && rec.HEADER !== undefined && rec.RECORD === undefined) continue;
+      records.push(rec || {RECORD:"binary"});
+      binary.push(flag !== 0);
     }
   } else {
-    const text = win1252(bytes).replace(/^\uFEFF/, "");
-    for (const line of text.split(/\r\n|\r|\n/)) {
-      if (!line.trim()) continue;
-      const rec = parseProps(line);
-      if (rec.RECORD !== undefined) records.push(rec);
+    for (const line of O.splitAsciiLines(O.stripBom(bytes))) {
+      const rec = altiumText(line);
+      if (rec.RECORD !== undefined) { records.push(rec); binary.push(false); }
     }
   }
+  const owners = altiumOwners(records, binary);
 
   const mm = (r, k) => Number(r[k] ?? 0) * 0.254 + Number(r[k + "_FRAC"] ?? 0) * 0.00000254;
   const pt = (r, stem = "LOCATION") => [r4(mm(r, stem + ".X")), r4(-mm(r, stem + ".Y"))];
@@ -275,8 +225,7 @@ function parseOneAltiumSheet(bytesOrText) {
 
   const inTemplate = new Set();
   records.forEach((r, i) => {
-    const owner = r.OWNERINDEX != null ? Number(r.OWNERINDEX) : -1;
-    if (Number(r.RECORD) === 39 || inTemplate.has(owner)) inTemplate.add(i);
+    if (Number(r.RECORD) === 39 || inTemplate.has(owners[i])) inTemplate.add(i);
   });
 
   const comps = new Map(), wires = [], labels = [], powerPorts = [], junctions = [], sheetSymbols = new Map();
@@ -295,10 +244,14 @@ function parseOneAltiumSheet(bytesOrText) {
 
   records.forEach((r, i) => {
     if (inTemplate.has(i)) return;
-    const t = Number(r.RECORD), owner = r.OWNERINDEX != null ? Number(r.OWNERINDEX) : -1, c = comps.get(owner);
+    const t = Number(r.RECORD), owner = owners[i], c = comps.get(owner);
     if (t === 34 && c) { c.ref = r.TEXT || ""; return; }
     if (t === 41 && c) { if (r.NAME) c.params[r.NAME] = r.TEXT || ""; return; }
-    if (t === 2 && c) {
+    if (t === 2 && !c) {
+      issues.push(name + ": pin " + JSON.stringify(r.DESIGNATOR ?? "") + " (record " + i + ") has no component");
+      return;
+    }
+    if (t === 2) {
       const ownerPart = Number(r.OWNERPARTID ?? -1), recMode = Number(r.OWNERPARTDISPLAYMODE || 0);
       const partMatch = c.parts <= 1 || ownerPart <= 0 || ownerPart === c.unit;
       const modeMatch = c.modeCount <= 1 ? recMode === 0 : recMode === c.mode;
@@ -328,7 +281,7 @@ function parseOneAltiumSheet(bytesOrText) {
     } else if (t === 25 && !truthy(r.ISHIDDEN) && r.TEXT) {
       const [x, y] = pt(r); labels.push({kind:"netlabel", text:r.TEXT, x, y, global:false});
     } else if (t === 17 && !truthy(r.ISHIDDEN) && r.TEXT) {
-      const [x, y] = pt(r); powerPorts.push({text:r.TEXT, x, y});
+      const [x, y] = pt(r); powerPorts.push({text:r.TEXT, x, y, direction:Number(r.ORIENTATION || 0) % 4});
     } else if (t === 18) {
       const text = [r.NAME, r.TEXT].find(v => v && v.trim());
       if (text) {
@@ -362,21 +315,16 @@ function parseOneAltiumSheet(bytesOrText) {
     components.push({ref:c.ref, value:val, unit:c.unit, parts:c.parts, pins:c.pins});
   }
 
-  return {components, wires, labels, powerPorts, junctions, sheetSymbols:[...sheetSymbols.values()]};
+  return {components, wires, labels, powerPorts, junctions, sheetSymbols:[...sheetSymbols.values()], issues};
 }
 
 // ------------------------------------------------------------------ KiCad .kicad_sch reader
 
-const K_ESC = {dblquote:'"', quote:"'", lt:"<", gt:">", backslash:"\\", slash:"/", bar:"|", comma:",", colon:":", space:" ", dollar:"$", tab:"\t", return:"\n", brace:"{"};
-const kUnescape = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (_, k) => K_ESC[k]);
-const kPlain = s => kUnescape(String(s ?? "").replace(/~\{([^}]*)\}/g, "$1"));
+const kPlain = K.plain;
 
+// A library pin (Y up) placed by a symbol at (sx, sy), in the sheet's Y-down frame.
 function kicadPinWorld(px, py, sx, sy, kaDeg, mirror) {
-  const rad = kaDeg * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
-  // Library pins are Y-up; rotate CCW by kaDeg in Y-up, then convert to Y-down and apply mirror.
-  const rx = px * c - py * s, ry = px * s + py * c;
-  const dx = mirror === "y" ? -rx : rx;
-  const dy = mirror === "x" ? ry : -ry;
+  const [dx, dy] = kicadPlace(px, py, kaDeg, mirror);
   return [r4(sx + dx), r4(sy + dy)];
 }
 
@@ -487,7 +435,7 @@ function parseOneKicadSheet(text) {
       components.push({ref, value, unit, parts, pins});
     }
   }
-  return {components, wires, labels, powerPorts, junctions, sheetSymbols};
+  return {components, wires, labels, powerPorts, junctions, sheetSymbols, issues:[]};
 }
 
 function readKicadSch(filesOrText) {
@@ -515,6 +463,34 @@ function readKicadSch(filesOrText) {
 }
 
 // ------------------------------------------------------------------ Eagle .sch reader
+
+// Which way a placed supply symbol points: from its pin towards the middle of its artwork, after the
+// instance's rotation and mirror. 0 right, 1 up, 2 left, 3 down on the sheet (Waffle's power-port
+// directions); undefined for a symbol with no artwork.
+function supplyDirection(sym, pin, at, r) {
+  const pts = E.kids(sym, "wire").flatMap(w => [[E.mm(w.attrs.x1), E.mm(w.attrs.y1)], [E.mm(w.attrs.x2), E.mm(w.attrs.y2)]]);
+  if (!pts.length) return undefined;
+  const mid = [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+  const a = E.eaglePlace(at, r, [E.mm(pin.attrs.x), E.mm(pin.attrs.y)]), b = E.eaglePlace(at, r, mid);
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  if (Math.hypot(dx, dy) < 0.1) return undefined;
+  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+}
+
+// A ground glyph is two or more horizontal bars on one side of the supply pin, each shorter than the
+// one nearer the pin. Eagle draws it below its pin at R0 (the instance's rot turns it from there); a
+// plain supply bar may point either way (VCC up, VEE or -12V down), so only the ground glyph is
+// checked. Returns how far the bars sit above the pin when they do, else null.
+function groundUpsideDown(sym, pinY) {
+  const n = v => E.mm(v);
+  const bars = E.kids(sym, "wire").map(w => ({y1:n(w.attrs.y1), y2:n(w.attrs.y2), w:Math.abs(n(w.attrs.x2) - n(w.attrs.x1))}))
+    .filter(b => Math.abs(b.y1 - b.y2) < 1e-3 && b.w > 1e-3).map(b => ({d:b.y1 - pinY, w:b.w}));
+  const ys = new Set(bars.map(b => Math.round(b.d * 1000)));
+  if (ys.size < 2 || !(bars.every(b => b.d > 0.1) || bars.every(b => b.d < -0.1))) return null;
+  const order = [...bars].sort((a, b) => Math.abs(a.d) - Math.abs(b.d));
+  if (!order.every((b, i) => i === 0 || b.w < order[i - 1].w - 1e-3 || Math.abs(Math.abs(b.d) - Math.abs(order[i - 1].d)) < 1e-3)) return null;
+  return order[0].d > 0 ? order.at(-1).d.toFixed(2) + " mm" : null;
+}
 
 function readEagleSch(bytesOrText) {
   const text = textOf(bytesOrText);
@@ -580,15 +556,10 @@ function readEagleSch(bytesOrText) {
         const pin = symPins[0];
         const net = supplyNet.get(a.part + "\0" + a.gate + "\0" + pin.attrs.name) || pinLabel(pin.attrs.name);
         const [wx, wy] = place(n(pin.attrs.x), n(pin.attrs.y));
-        powerPorts.push({text:net, x:wx, y:wy});
-        // Check Y-coordinates of supply symbol artwork relative to the supply pin in Eagle Y-up frame.
-        const pinY = n(pin.attrs.y), wireYs = kids(sym, "wire").flatMap(w => [n(w.attrs.y1), n(w.attrs.y2)]);
-        if (wireYs.length) {
-          const relMin = Math.min(...wireYs) - pinY, relMax = Math.max(...wireYs) - pinY;
-          const isDown = /gnd|vss|ground|earth|chassis/i.test(net);
-          if (isDown && relMax > 0.1 && relMin >= -1e-3) issues.push("supply symbol " + net + " points UP (y=" + relMax.toFixed(2) + ") instead of DOWN");
-          if (!isDown && relMin < -0.1 && relMax <= 1e-3) issues.push("supply symbol " + net + " points DOWN (y=" + relMin.toFixed(2) + ") instead of UP");
-        }
+        powerPorts.push({text:net, x:wx, y:wy, direction:supplyDirection(sym, pin, at, r)});
+        pinAtByKey.set(a.part + "\0" + a.gate + "\0" + pin.attrs.name, {x:wx, y:wy});
+        const flipped = groundUpsideDown(sym, n(pin.attrs.y));
+        if (flipped) issues.push("ground supply symbol " + sym.attrs.name + " (" + net + ") draws its bars " + flipped + " above its pin instead of below it");
         continue;
       }
 
@@ -632,29 +603,46 @@ function readEagleSch(bytesOrText) {
         }
       }
     }
-    sheets.push({components, wires, labels, powerPorts, junctions, globalNames:true});
+    sheets.push({components, wires, labels, powerPorts, junctions, globalNames:true, pinAtByKey});
   }
 
-  // Note: Eagle <net> connects segments geometrically AND by <pinref>s inside named <net>s;
-  // check geometric wire connectivity too by NOT trusting eagleNet when a wire is dropped!
-  // Actually: if a segment has wires, pins must connect geometrically through wires/labels/junctions;
-  // only wire-less segments (direct pin-to-pin) use eagleNet.
+  // A <pinref> says which pins a segment connects, and Eagle draws that connection: a pin on a
+  // wired segment sits on one of its wires, and pins of a wire-less segment touch each other. Check
+  // every pinref names a placed part, gate and pin and lies where its segment says, so a pinref that
+  // names the wrong pin is caught even when the geometry alone still connects. Then let only the pins
+  // of wire-less segments connect by net name: a wired pin must connect through the wires, so a
+  // dropped wire still breaks the net.
+  const sheetEls = kids(kid(sch, "sheets"), "sheet");
   for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
-    const shEl = kids(kid(sch, "sheets"), "sheet")[sIdx];
-    const sh = sheets[sIdx];
+    const shEl = sheetEls[sIdx], sh = sheets[sIdx];
     const wirelessPins = new Set();
     for (const net of kids(kid(shEl, "nets"), "net")) {
       for (const seg of kids(net, "segment")) {
-        if (!kids(seg, "wire").length) {
-          for (const pr of kids(seg, "pinref")) wirelessPins.add(pr.attrs.part + "\0" + pr.attrs.gate + "\0" + pr.attrs.pin);
+        const segWires = kids(seg, "wire").map(w => [[n(w.attrs.x1), -n(w.attrs.y1)], [n(w.attrs.x2), -n(w.attrs.y2)]]);
+        const placedRefs = [];
+        for (const pr of kids(seg, "pinref")) {
+          const {part:pn, gate:gn, pin:pinName} = pr.attrs, key = pn + "\0" + gn + "\0" + pinName;
+          const where = "net " + (net.attrs.name || "") + ": <pinref part=\"" + pn + "\" gate=\"" + gn + "\" pin=\"" + pinName + "\">";
+          const part = partsMap.get(pn)?.attrs, lib = part && libs.get(part.library), ds = lib?.devicesets.get(part.deviceset);
+          const gate = kids(kid(ds, "gates"), "gate").find(g => g.attrs.name === gn), sym = gate && lib.symbols.get(gate.attrs.symbol);
+          if (!part) { issues.push(where + " names no part"); continue; }
+          if (!gate) { issues.push(where + " names no gate of " + part.deviceset); continue; }
+          if (!sym || !kids(sym, "pin").some(p => p.attrs.name === pinName)) { issues.push(where + " names no pin of symbol " + (gate.attrs.symbol || "")); continue; }
+          const at = sh.pinAtByKey.get(key);
+          if (!at) { issues.push(where + " names a gate not placed on this sheet"); continue; }
+          if (!segWires.length) { wirelessPins.add(key); placedRefs.push({where, at}); continue; }
+          if (!segWires.some(([a, b]) => ptOnSeg([at.x, at.y], a, b))) issues.push(where + " pin at (" + at.x + ", " + at.y + ") is on none of the segment's wires");
+        }
+        if (placedRefs.length > 1) for (const p of placedRefs) {
+          if (!placedRefs.some(q => q !== p && Math.hypot(q.at.x - p.at.x, q.at.y - p.at.y) <= 0.02)) issues.push(p.where + " touches no other pin of its wire-less segment");
         }
       }
     }
-    // Strip eagleNet from wired pins so dropping a wire breaks connectivity!
     for (const c of sh.components) for (const p of c.pins) {
       if (!wirelessPins.has(p._rawPinKey)) delete p.eagleNet;
       delete p._rawPinKey;
     }
+    delete sh.pinAtByKey;
   }
 
   const nets = buildNets(sheets, {globalNetNames:true});
@@ -678,11 +666,7 @@ function readWaffleSch(model) {
   const defs = new Map((model.library || []).map(d => [d.id, d]));
   const ELEC = ["input", "bidirectional", "output", "open_collector", "passive", "tri_state", "open_emitter", "power"];
 
-  const world = (local, part) => {
-    const rad = (part.angle || 0) * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
-    const lx = part.mirror ? -local[0] : local[0], ly = local[1];
-    return [r4(part.x + lx * c - ly * s), r4(part.y + lx * s + ly * c)];
-  };
+  const world = (local, part) => placeWorld(local, part).map(r4);
 
   const sheets = [];
   for (const doc of docs) {
@@ -714,9 +698,9 @@ function readWaffleSch(model) {
       } else if (it.kind === "junction") {
         junctions.push({x:r4(it.x), y:r4(it.y)});
       } else if (it.kind === "power") {
-        powerPorts.push({text:it.text || "", x:r4(it.x), y:r4(it.y)});
+        powerPorts.push({text:it.text || "", x:r4(it.x), y:r4(it.y), direction:Number.isInteger(it.direction) ? it.direction : undefined});
       } else if (it.kind === "netlabel") {
-        if (it.schPaint?.type === "power") powerPorts.push({text:it.text || "", x:r4(it.x), y:r4(it.y)});
+        if (it.schPaint?.type === "power") powerPorts.push({text:it.text || "", x:r4(it.x), y:r4(it.y), direction:Number.isInteger(it.schPaint.direction) ? it.schPaint.direction : undefined});
         else if (it.schPaint?.type === "port") labels.push({kind:"port", text:it.text || "", x:r4(it.x), y:r4(it.y), global:false});
         else labels.push({kind:"netlabel", text:it.text || "", x:r4(it.x), y:r4(it.y), global:false});
       } else if (it.kind === "offsheet") {
@@ -759,6 +743,8 @@ function readWaffleSch(model) {
 
 // ------------------------------------------------------------------ comparison
 
+const DIRECTION = ["right", "up", "left", "down"];
+
 function compareSchematics(want, got, opts = {}) {
   const tolMm = opts.tolMm ?? 0.05;
   const checkElectrical = opts.checkElectrical !== false;
@@ -770,13 +756,23 @@ function compareSchematics(want, got, opts = {}) {
   // 1. Structural issues (e.g. duplicate Eagle <connect pad="..."/> or flipped supply symbol)
   const structure = {issues:got.issues || []};
 
-  // 2. Components (keyed by REF#UNIT)
+  // 2. Components (keyed by REF#UNIT). A key used twice on one side is a mismatch of its own: only
+  // one of the two could be compared. Unannotated references (empty, or "R?") are legitimately shared
+  // and are compared once.
+  const compResult = {missing:[], extra:[], wrongValue:[], duplicate:[], matched:0};
   const keyOf = c => c.ref.toUpperCase() + "#" + (c.unit || 1);
-  const wComps = new Map(), gComps = new Map();
-  for (const c of want.components) { const k = keyOf(c); if (!wComps.has(k)) wComps.set(k, c); }
-  for (const c of got.components) { const k = keyOf(c); if (!gComps.has(k)) gComps.set(k, c); }
+  const unannotated = c => !c.ref || c.ref.includes("?");
+  const index = (list, side) => {
+    const map = new Map();
+    for (const c of list) {
+      const k = keyOf(c);
+      if (!map.has(k)) map.set(k, c);
+      else if (!unannotated(c)) compResult.duplicate.push(side + " " + k);
+    }
+    return map;
+  };
+  const wComps = index(want.components, "want"), gComps = index(got.components, "got");
 
-  const compResult = {missing:[], extra:[], wrongValue:[], matched:0};
   const pinResult = {missing:[], extra:[], wrongName:[], wrongElectrical:[], wrongSwapGroup:[], wrongHidden:[], wrongPos:[], compared:0};
 
   // Estimate sheet-level translation if allowSheetOffset is true (KiCad shifts onto page),
@@ -842,7 +838,21 @@ function compareSchematics(want, got, opts = {}) {
   }
   for (const k of gComps.keys()) if (!wComps.has(k)) compResult.extra.push(k);
 
-  // 3. Nets (pin-set partition equivalence)
+  // 3. Power ports: matched by name and place. One drawn pointing another way (a supply bar turned
+  // down, a ground turned up) is a mismatch when both sides say which way it points.
+  const powerResult = {compared:0, wrongDirection:[]};
+  const gUsedP = new Set();
+  for (const wp of want.powerPorts || []) {
+    const k = (got.powerPorts || []).findIndex((p, i) => !gUsedP.has(i) && p.text === wp.text && near(p.x - offset[0], wp.x, tolMm) && near(p.y - offset[1], wp.y, tolMm));
+    if (k < 0) continue;
+    gUsedP.add(k);
+    const gp = got.powerPorts[k];
+    if (wp.direction == null || gp.direction == null) continue;
+    powerResult.compared++;
+    if (wp.direction !== gp.direction) powerResult.wrongDirection.push(wp.text + " at (" + wp.x + "," + wp.y + "): want " + DIRECTION[wp.direction] + ", got " + DIRECTION[gp.direction]);
+  }
+
+  // 4. Nets (pin-set partition equivalence)
   const norm = map => {
     const out = new Map();
     for (const [name, set] of map) {
@@ -860,7 +870,7 @@ function compareSchematics(want, got, opts = {}) {
     extra:[...gn].filter(([k]) => !wn.has(k)).map(([k, n]) => (n.startsWith("__") ? "" : n + ": ") + k.replace(/\0/g, ", ")),
   };
 
-  return {structure, components:compResult, pins:pinResult, nets:netResult};
+  return {structure, components:compResult, pins:pinResult, power:powerResult, nets:netResult};
 }
 
 module.exports = {readAltiumSch, readKicadSch, readEagleSch, readWaffleSch, compareSchematics};

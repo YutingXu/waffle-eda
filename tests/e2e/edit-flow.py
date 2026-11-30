@@ -583,7 +583,7 @@ class Flow:
 # A known failure is excused only as far as it was recorded: the same check failing worse is a new failure.
 MEASURES = ("missing", "extra", "wrong", "wrongSize", "netMismatch", "unattributed", "differing", "renamed",
             "outlineAreaChangeMm2", "pours", "savedPours", "changed",
-            "wrongValue", "wrongName", "wrongElectrical", "wrongSwapGroup", "wrongHidden", "wrongPos", "issues")
+            "wrongValue", "wrongName", "wrongElectrical", "wrongSwapGroup", "wrongHidden", "wrongPos", "issues", "duplicate", "wrongDirection")
 
 
 def measures(metric):

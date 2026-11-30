@@ -92,7 +92,7 @@
   },
   {
    "project": "kicad-sch-edit",
-   "bug": "[Fixed in PR A] KiCad schematic exporter maps electrical=7 (power) to \"unspecified\" instead of \"power_in\" (app/formats/kicad-schematic.js), which also drops the implicit global VCC net connection on hidden power_in pin U1.8.",
+   "bug": "[Fixed in #211] KiCad schematic exporter maps electrical=7 (power) to \"unspecified\" instead of \"power_in\" (app/formats/kicad-schematic.js), which also drops the implicit global VCC net connection on hidden power_in pin U1.8.",
    "checks": [
     "clean.kicad.sch.untouched.pins",
     "clean.kicad.sch.untouched.nets",
@@ -106,7 +106,7 @@
   },
   {
    "project": "pidp11-io-expander-edit",
-   "bug": "[Fixed in PR A] KiCad schematic exporter maps electrical=7 (power) to \"unspecified\" instead of \"power_in\" (app/formats/kicad-schematic.js), losing the power electrical type on 7 schematic pins.",
+   "bug": "[Fixed in #211] KiCad schematic exporter maps electrical=7 (power) to \"unspecified\" instead of \"power_in\" (app/formats/kicad-schematic.js), losing the power electrical type on 7 schematic pins.",
    "checks": [
     "clean.kicad.sch.model.pins",
     "slide.kicad.sch.model.pins",
@@ -117,13 +117,23 @@
   },
   {
    "project": "demo-eagle-edit",
-   "bug": "[Fixed in PR A] Eagle schematic exporter writes GND supply symbol art with negated Y coordinates so it points UP (+3.81 mm) instead of DOWN (app/formats/export-eagle.js).",
+   "bug": "[Fixed in #211] Eagle schematic exporter writes GND supply symbol art with negated Y coordinates so it points UP (+3.81 mm) instead of DOWN (app/formats/export-eagle.js): the ground glyph sits above its pin (structure) and the placed GND points up where the source and the model point down (power).",
    "checks": [
     "clean.eagle.sch.structure",
+    "clean.eagle.sch.untouched.power",
+    "clean.eagle.sch.model.power",
     "slide.eagle.sch.structure",
+    "slide.eagle.sch.untouched.power",
+    "slide.eagle.sch.model.power",
     "drag.eagle.sch.structure",
+    "drag.eagle.sch.untouched.power",
+    "drag.eagle.sch.model.power",
     "rework.eagle.sch.structure",
-    "sch_edit.eagle.sch.structure"
+    "rework.eagle.sch.untouched.power",
+    "rework.eagle.sch.model.power",
+    "sch_edit.eagle.sch.structure",
+    "sch_edit.eagle.sch.untouched.power",
+    "sch_edit.eagle.sch.model.power"
    ]
   },
   {
@@ -144,13 +154,18 @@
   },
   {
    "project": "census-eagle-edit",
-   "bug": "[Fixed in PR A] Eagle schematic exporter writes VCC supply symbol art with negated Y coordinates so it points DOWN (-2.54 mm) instead of UP (app/formats/export-eagle.js).",
+   "bug": "[Fixed in #211] Eagle schematic exporter writes VCC supply symbol art with negated Y coordinates so it points DOWN (-2.54 mm) instead of UP (app/formats/export-eagle.js): the placed VCC points down where the source and the model point up. A supply bar may point either way (VEE, -12V), so only the comparison with the source and the model shows it.",
    "checks": [
-    "clean.eagle.sch.structure",
-    "slide.eagle.sch.structure",
-    "drag.eagle.sch.structure",
-    "rework.eagle.sch.structure",
-    "sch_edit.eagle.sch.structure"
+    "clean.eagle.sch.untouched.power",
+    "clean.eagle.sch.model.power",
+    "slide.eagle.sch.untouched.power",
+    "slide.eagle.sch.model.power",
+    "drag.eagle.sch.untouched.power",
+    "drag.eagle.sch.model.power",
+    "rework.eagle.sch.untouched.power",
+    "rework.eagle.sch.model.power",
+    "sch_edit.eagle.sch.untouched.power",
+    "sch_edit.eagle.sch.model.power"
    ]
   },
   {
@@ -340,6 +355,9 @@
     "wrongHidden": 0,
     "wrongPos": 0
    },
+   "clean.eagle.sch.untouched.power": {
+    "wrongDirection": 1
+   },
    "clean.eagle.sch.model.pins": {
     "missing": 0,
     "extra": 0,
@@ -348,6 +366,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "clean.eagle.sch.model.power": {
+    "wrongDirection": 1
    },
    "slide.eagle.sch.structure": {
     "issues": 1
@@ -361,6 +382,9 @@
     "wrongHidden": 0,
     "wrongPos": 0
    },
+   "slide.eagle.sch.untouched.power": {
+    "wrongDirection": 1
+   },
    "slide.eagle.sch.model.pins": {
     "missing": 0,
     "extra": 0,
@@ -369,6 +393,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "slide.eagle.sch.model.power": {
+    "wrongDirection": 1
    },
    "drag.eagle.sch.structure": {
     "issues": 1
@@ -382,6 +409,9 @@
     "wrongHidden": 0,
     "wrongPos": 0
    },
+   "drag.eagle.sch.untouched.power": {
+    "wrongDirection": 1
+   },
    "drag.eagle.sch.model.pins": {
     "missing": 0,
     "extra": 0,
@@ -390,6 +420,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "drag.eagle.sch.model.power": {
+    "wrongDirection": 1
    },
    "rework.eagle.sch.structure": {
     "issues": 1
@@ -403,6 +436,9 @@
     "wrongHidden": 0,
     "wrongPos": 0
    },
+   "rework.eagle.sch.untouched.power": {
+    "wrongDirection": 1
+   },
    "rework.eagle.sch.model.pins": {
     "missing": 0,
     "extra": 0,
@@ -411,6 +447,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "rework.eagle.sch.model.power": {
+    "wrongDirection": 1
    },
    "sch_edit.eagle.sch.structure": {
     "issues": 1
@@ -424,6 +463,9 @@
     "wrongHidden": 0,
     "wrongPos": 0
    },
+   "sch_edit.eagle.sch.untouched.power": {
+    "wrongDirection": 1
+   },
    "sch_edit.eagle.sch.model.pins": {
     "missing": 0,
     "extra": 0,
@@ -432,12 +474,12 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "sch_edit.eagle.sch.model.power": {
+    "wrongDirection": 1
    }
   },
   "census-eagle-edit": {
-   "clean.eagle.sch.structure": {
-    "issues": 1
-   },
    "clean.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
@@ -446,6 +488,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "clean.eagle.sch.untouched.power": {
+    "wrongDirection": 1
    },
    "clean.eagle.sch.untouched.nets": {
     "missing": 1,
@@ -459,6 +504,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "clean.eagle.sch.model.power": {
+    "wrongDirection": 1
    },
    "clean.eagle.sch.model.nets": {
     "missing": 1,
@@ -488,9 +536,6 @@
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    },
-   "slide.eagle.sch.structure": {
-    "issues": 1
-   },
    "slide.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
@@ -499,6 +544,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "slide.eagle.sch.untouched.power": {
+    "wrongDirection": 1
    },
    "slide.eagle.sch.untouched.nets": {
     "missing": 1,
@@ -512,6 +560,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "slide.eagle.sch.model.power": {
+    "wrongDirection": 1
    },
    "slide.eagle.sch.model.nets": {
     "missing": 1,
@@ -541,9 +592,6 @@
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    },
-   "drag.eagle.sch.structure": {
-    "issues": 1
-   },
    "drag.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
@@ -552,6 +600,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "drag.eagle.sch.untouched.power": {
+    "wrongDirection": 1
    },
    "drag.eagle.sch.untouched.nets": {
     "missing": 1,
@@ -565,6 +616,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "drag.eagle.sch.model.power": {
+    "wrongDirection": 1
    },
    "drag.eagle.sch.model.nets": {
     "missing": 1,
@@ -590,9 +644,6 @@
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    },
-   "rework.eagle.sch.structure": {
-    "issues": 1
-   },
    "rework.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
@@ -601,6 +652,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "rework.eagle.sch.untouched.power": {
+    "wrongDirection": 1
    },
    "rework.eagle.sch.untouched.nets": {
     "missing": 1,
@@ -614,6 +668,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "rework.eagle.sch.model.power": {
+    "wrongDirection": 1
    },
    "rework.eagle.sch.model.nets": {
     "missing": 1,
@@ -639,9 +696,6 @@
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    },
-   "sch_edit.eagle.sch.structure": {
-    "issues": 1
-   },
    "sch_edit.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
@@ -650,6 +704,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "sch_edit.eagle.sch.untouched.power": {
+    "wrongDirection": 1
    },
    "sch_edit.eagle.sch.untouched.nets": {
     "missing": 1,
@@ -663,6 +720,9 @@
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
+   },
+   "sch_edit.eagle.sch.model.power": {
+    "wrongDirection": 1
    },
    "sch_edit.eagle.sch.model.nets": {
     "missing": 1,
