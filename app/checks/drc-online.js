@@ -337,11 +337,13 @@ globalThis.AtriumDRCOnline = (() => {
       return {violations, mode:left ? "partial" : "incremental", ms, dirty:parts.reduce((n, p) => n + p.length, 0),
         checked, layers:(delta?.items ?? delta)?.layers, overBudget:ms > budget, tracked:known, ...(left ? {pending:parts.length-k} : null)};
     }
-    // Seed from a batch run so online results match it until the next edit.
+    // Project the batch findings into online marker types, and seed the live engine when needed.
     function seed(doc, defs, rules, violations, at, outer, library, pours, project, batchOptions, geometry, floor) {
       const keep = new Set(types(doc)), local = violations.filter(v => keep.has(v.type));
       // A batch can omit online-only checks. The next online pass must check the whole board.
-      if (geometry === null || [...keep].some(t=>!R().checkSelected(doc,t,batchOptions))) {state = null;return local;}
+      if (batchOptions?.seedOnline === false || geometry === null || [...keep].some(t=>!R().checkSelected(doc,t,batchOptions))) {
+        state = null;return local;
+      }
       const compiled = batchOptions?.compiled ?? R().compiled(doc,{rules,defs,project});
       const index = indexBoard(doc, boundsOf(doc,defs,project,geometry), !!geometry || batchOptions?.ordered);
       state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...dependencies(doc, defs, rules, {outer,library,pours,project}),

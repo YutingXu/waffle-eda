@@ -332,7 +332,7 @@ globalThis.AtriumDRCView = (() => {
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
         request.cancel = () => stopWorker(state);
-        return workerCheck(d,"batch",{checkMode:ctx.checkMode},active).then(publishResult, e => finish(e.cancelled ? null : e));
+        return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult, e => finish(e.cancelled ? null : e));
       }
       const rules = rulesOf(d, project), api = globalThis.AtriumDRC, prepared = api.prepare(rules);
       if (prepared) return later(prepared, complete);

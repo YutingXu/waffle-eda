@@ -58,7 +58,8 @@ async function supersedeRunningBatch(page) {
 
 async function incrementalWorker(page) {
   const begin = await page.evaluate(async () => {
-    const h = AtriumNavHost, p = Atrium.project("Worker checks", []);
+    const h = AtriumNavHost, view = AtriumDRCView, p = Atrium.project("Worker checks", []);
+    view.setEnabled(false);
     const board = {...Atrium.sheet("pcb","Worker board"),id:"worker-board",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
       items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
         {id:"b",kind:"track",layer:"Top",net:"B",width:.2,points:[[0,5],[10,5]]}]};
@@ -72,6 +73,7 @@ async function incrementalWorker(page) {
         const reply = event => {
           if (event.data.type !== "result" || event.data.id !== data.id) return;
           call.mode = event.data.result?.mode;
+          call.seeded = event.data.result?.seeded;
           this.removeEventListener("message",reply);
         };
         this.addEventListener("message",reply);
@@ -89,11 +91,21 @@ async function incrementalWorker(page) {
     }
     window.workerChecks = {calls,local,restore() {Worker.prototype.postMessage=post; for (const f of restores) f();}};
     AtriumUndoStore.sync(h.project());
-    const r = await AtriumDRCView.run();
-    return {complete:r?.complete,clearance:r?.violations.filter(v => v.type === "clearance").length};
+    const run = async () => {
+      const result = await view.run();
+      const {ms,...stats} = result.stats;
+      return {result:{...result,stats},markers:view.violations(board.id)};
+    };
+    const disabled = await run(), repeated = await run();
+    view.setEnabled(true);
+    const enabled = await run();
+    return {disabled,repeated,enabled};
   });
   try {
-    assert.deepEqual(begin,{complete:true,clearance:0});
+    assert.ok(begin.enabled.result.complete);
+    assert.equal(begin.enabled.result.violations.filter(v => v.type === "clearance").length,0);
+    assert.deepEqual(begin.disabled,begin.enabled,"disabling Online DRC preserves manual findings and markers");
+    assert.deepEqual(begin.repeated,begin.disabled,"an unseeded manual rerun preserves the findings");
     await page.evaluate(() => {
       const h=AtriumNavHost;
       h.edit(() => {h.doc().items[1].points = [[0,.05],[10,.05]];});
@@ -111,6 +123,9 @@ async function incrementalWorker(page) {
     });
     assert.deepEqual(cached,["none",await page.evaluate(() => AtriumDRCView.violations("worker-board").length)]);
     assert.deepEqual(local,[]);
+    const batches = calls.filter(call => call.operation === "batch");
+    assert.deepEqual(batches.map(call => call.seeded),[false,false,true]);
+    assert.equal(batches[1].incremental,true,"a disabled rerun still reuses the mirror");
     assert.ok(calls.filter(c => c.operation === "online" && c.incremental && c.mode === "incremental").length >= 2,
       "both edits must use the batch worker's mirror and incremental rules: " + JSON.stringify(calls));
   } finally {await page.evaluate(() => workerChecks.restore());}
