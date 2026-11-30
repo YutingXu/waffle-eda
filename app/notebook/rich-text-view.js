@@ -19,10 +19,13 @@ globalThis.AtriumRichTextView = (() => {
   globalThis.addEventListener?.("atrium-theme",()=>{theme=null;});
   function textFace(font,run) {return F.face(font,run);}
   function resolved(project,doc,block,opts) {
-    return block.runs.map(r=>{
-      if(r.type==="field") {const f=Fields.resolve(project,doc,r.expression,r.binding,opts);return {r,text:f.text,field:f};}
-      if(r.type==="math") {const math=globalThis.AtriumMath?.layout?.(r.tex,{display:false});return {r,text:math?.plain || r.tex,math};}
-      return {r,text:r.text || ""};
+    const M=globalThis.AtriumMentions;
+    return block.runs.flatMap(r=>{
+      if(r.type==="field") {const f=Fields.resolve(project,doc,r.expression,r.binding,opts);return [{r,text:f.text,field:f}];}
+      if(r.type==="math") {const math=globalThis.AtriumMath?.layout?.(r.tex,{display:false});return [{r,text:math?.plain || r.tex,math}];}
+      const txt=r.text || "";
+      if(!r.href && txt.includes("@") && M?.segments) return M.segments(txt).map(s=>({r,text:s.text,mention:!!(s.mention && M.resolveTarget?.(project,doc,s.mention))}));
+      return [{r,text:txt}];
     });
   }
   function paragraph(block,index,font,size,width,values) {
@@ -121,7 +124,7 @@ globalThis.AtriumRichTextView = (() => {
         for(const run of line.runs) {
           const {r,field,face,em,width}=run,x=PAD+run.x,baseline=y+run.y,top=baseline-em;
           if(r.highlight) {ctx.fillStyle=r.highlight;ctx.fillRect(x,top,width,em*1.18);}
-          const color=field?.broken?c.broken:r.color || (field||r.href?c.field:ink);
+          const color=field?.broken?c.broken:r.color || (field||r.href||run.mention?c.field:ink);
           ctx.fillStyle=color;ctx.font=F.css(face,em);
           if(run.math) globalThis.AtriumMath.draw(ctx,run.math,{x,y:baseline,size:em,ink:color});
           else ctx.fillText(run.text,x,baseline);

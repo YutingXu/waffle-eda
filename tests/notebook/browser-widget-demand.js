@@ -46,7 +46,6 @@ async function install(page, name) {
 
 async function run(browser, appURL, archive) {
   const context = await browser.newContext({viewport:{width:1280,height:900}});
-  await require("../fixtures/notebook-labs.cjs").profile(context);
   await context.addInitScript(() => {
     window.widgetSheetPaints=new Set();
     const fillText=CanvasRenderingContext2D.prototype.fillText;

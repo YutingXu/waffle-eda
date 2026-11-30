@@ -265,6 +265,8 @@ interface AtriumModelAPI {
   geometries(def: Definition | undefined | null, kind: DocumentKind): Geometry | undefined;
   gate<G extends Geometry | undefined | null>(g: G, item?: Partial<PartItem> | null): G;
   gateLabel<T extends {ref?: string}>(item: T, def?: Definition | null): T;
+  padsForPin(def: Definition | undefined | null, pinNum: string | number | null | undefined): string[];
+  pinForPad(def: Definition | undefined | null, padNum: string | number | null | undefined): string | null;
   special<S>(s: S, item?: {ref?: string; value?: string} | null): S;
   projectText(project: {parameters?: unknown} | null | undefined, text: string): string;
   pins(item: Item, def: Definition | undefined | null, kind: DocumentKind): PlacedPin[];
@@ -400,6 +402,7 @@ declare var AtriumAIProvidersDesktop: AtriumGen<"AtriumAIProvidersDesktop">; // 
 declare var AtriumAIProvidersMCP: AtriumGen<"AtriumAIProvidersMCP">; // app/ai-provider-mcp.js
 declare var AtriumAltiumRecords: AtriumGen<"AtriumAltiumRecords">; // app/formats/altium-records.js
 declare var AtriumAskUI: AtriumGen<"AtriumAskUI">; // app/automation/ai-ui.js
+declare var AtriumBars: AtriumGen<"AtriumBars">; // app/editor/bars.js
 declare var AtriumCanvasHover: AtriumGen<"AtriumCanvasHover">; // app/canvas/canvas-hover.js
 declare var AtriumCommitGraph: AtriumGen<"AtriumCommitGraph">; // app/ui/commit-graph.js
 declare var AtriumDatasheetReader: AtriumGen<"AtriumDatasheetReader">; // app/notebook/datasheet-reader.js
@@ -425,6 +428,7 @@ declare var AtriumHistoryView: AtriumGen<"AtriumHistoryView">; // app/history/hi
 declare var AtriumIntelUI: AtriumGen<"AtriumIntelUI">; // app/editor/workspace-tools.js
 declare var AtriumLandContours: AtriumGen<"AtriumLandContours">; // app/pcb/land-contours.js
 declare var AtriumLayer: AtriumGen<"AtriumLayer">; // app/ui/owner-layer.js
+declare var AtriumLeaveProject: AtriumGen<"AtriumLeaveProject">; // app/project/leave-project.js
 declare var AtriumLegacyCommandContract: AtriumGen<"AtriumLegacyCommandContract">; // app/automation/legacy-command-contract.js
 declare var AtriumLibraryDockUI: AtriumGen<"AtriumLibraryDockUI">; // app/library/library-ui.js
 declare var AtriumLibraryFacetsUI: AtriumGen<"AtriumLibraryFacetsUI">; // app/library/library-ui.js
@@ -443,6 +447,7 @@ declare var AtriumODB: AtriumGen<"AtriumODB">; // app/odb.js
 declare var AtriumODBCard: AtriumGen<"AtriumODBCard">; // app/formats/release-odb.js
 declare var AtriumODBData: AtriumGen<"AtriumODBData">; // app/odb-eda.js
 declare var AtriumOverlayScroll: AtriumGen<"AtriumOverlayScroll">; // app/ui/overlay-scroll.js
+declare var AtriumPointerDrag: AtriumGen<"AtriumPointerDrag">; // app/ui/pointer-drag.js
 declare var AtriumProjectWindowClient: AtriumGen<"AtriumProjectWindowClient">; // app/project-window-client.js
 declare var AtriumQueryPresentation: AtriumGen<"AtriumQueryPresentation">; // app/checks/query-presentation.js
 declare var AtriumQueryService: AtriumGen<"AtriumQueryService">; // app/butter-query-service.js
@@ -454,6 +459,7 @@ declare var AtriumSchematicWire: AtriumGen<"AtriumSchematicWire">; // app/schema
 declare var AtriumSchematicWorker: AtriumGen<"AtriumSchematicWorker">; // app/schematic/schematic-worker.js
 declare var AtriumSlides: AtriumGen<"AtriumSlides">; // app/slides.js
 declare var AtriumTabOverflow: AtriumGen<"AtriumTabOverflow">; // app/ui/tab-overflow.js
+declare var AtriumToolbarsPage: AtriumGen<"AtriumToolbarsPage">; // app/editor/toolbars-page.js
 declare var AtriumUIGallery: AtriumGen<"AtriumUIGallery">; // app/ui/gallery.js
 declare var AtriumUIKit: AtriumGen<"AtriumUIKit">; // app/ui/kit.js
 declare var AtriumUUID: AtriumGen<"AtriumUUID">; // app/uuid-v7.js
@@ -471,7 +477,8 @@ declare var AtriumAltiumIds: AtriumGen<"AtriumAltiumIds">; // app/altium-ids.js
 declare var AtriumAltiumIO: Pick<AtriumIOAPI, "read" | "streams" | "modelLinks" | "modelNotes">; // app/io.js
 declare var AtriumAltiumKeys: AtriumGen<"AtriumAltiumKeys">; // app/altium-keys.js
 declare var AtriumAltiumProjectExport: AtriumGen<"AtriumAltiumProjectExport">;
-declare var AtriumAltiumRules: AtriumGen<"AtriumAltiumRules">; // app/altium-rules.js
+declare var AtriumAltiumRules: AtriumGen<"AtriumAltiumRules">; // app/checks/altium-rules.js
+declare var AtriumAltiumStackup: AtriumGen<"AtriumAltiumStackup">; // app/formats/altium-stackup.js
 declare var AtriumAltiumTools: AtriumGen<"AtriumAltiumTools">; // app/altium-tools.js
 declare var AtriumAltiumTypefaces: AtriumGen<"AtriumAltiumTypefaces">; // app/altium-typefaces.js
 declare var AtriumAnnotate: AtriumGen<"AtriumAnnotate">; // app/annotate.js
@@ -648,6 +655,10 @@ declare var AtriumFrameConversion: AtriumGen<"AtriumFrameConversion">; // app/fr
 declare var AtriumGenericParts: AtriumGen<"AtriumGenericParts">; // app/generic-parts.js
 declare var AtriumGenericPartsUI: AtriumGen<"AtriumGenericPartsUI">; // app/generic-parts-ui.js
 declare var AtriumGeometry: AtriumGen<"AtriumGeometry">; // app/geometry.js
+declare var AtriumGerberDiff: AtriumGen<"AtriumGerberDiff">; // app/formats/gerber-diff.js
+declare var AtriumGerberOverlay: AtriumGen<"AtriumGerberOverlay">; // app/formats/gerber-overlay.js
+declare var AtriumGerberParser: AtriumGen<"AtriumGerberParser">; // app/formats/gerber-parse.js
+declare var AtriumGerberViewer: AtriumGen<"AtriumGerberViewer">; // app/formats/gerber-view.js
 declare var AtriumGit: AtriumGen<"AtriumGit">; // app/git-picker.js
 declare var AtriumGitPicker: AtriumGen<"AtriumGitPicker">; // app/git-picker.js
 declare var AtriumGroupLibrary: AtriumGen<"AtriumGroupLibrary">; // app/group-library.js
@@ -708,6 +719,7 @@ declare var AtriumLibraryDiff: AtriumGen<"AtriumLibraryDiff">; // app/library-di
 declare var AtriumLibraryEditor: AtriumGen<"AtriumLibraryEditor">; // app/library-editor.js
 declare var AtriumLibraryFamiliesUI: AtriumGen<"AtriumLibraryFamiliesUI">; // app/library-families-ui.js
 declare var AtriumLibraryImportAltium: AtriumGen<"AtriumLibraryImportAltium">; // app/library-import-altium.js
+declare var AtriumLibraryImportDbLib: AtriumGen<"AtriumLibraryImportDbLib">; // app/library/library-import-dblib.js
 declare var AtriumLibraryImportKiCad: AtriumGen<"AtriumLibraryImportKiCad">; // app/library-import-kicad.js
 declare var AtriumLibrarySources: AtriumGen<"AtriumLibrarySources">; // app/library-sources.js
 declare var AtriumLibrarySourcesUI: AtriumGen<"AtriumLibrarySourcesUI">; // app/library-sources-ui.js
@@ -727,6 +739,7 @@ declare var AtriumMCADPanel: AtriumGen<"AtriumMCADPanel">; // app/mcad-panel.js
 declare var AtriumMCADStep: AtriumGen<"AtriumMCADStep">; // app/mcad-step.js
 declare var AtriumMerge3: AtriumGen<"AtriumMerge3">; // app/merge3.js
 declare var AtriumMergeDriver: AtriumGen<"AtriumMergeDriver">; // app/merge3.js
+declare var AtriumMentions: AtriumGen<"AtriumMentions">; // app/notebook/mentions.js
 declare var AtriumMergeUI: AtriumGen<"AtriumMergeUI">; // app/merge-ui.js
 declare var AtriumMessages: AtriumGen<"AtriumMessages">; // app/messages.js
 declare var AtriumMinimap: AtriumGen<"AtriumMinimap">; // app/minimap.js
@@ -876,6 +889,7 @@ declare var AtriumSaveCache: AtriumGen<"AtriumSaveCache">; // app/save-cache.js
 declare var AtriumSCH: AtriumGen<"AtriumSCH">; // app/sch-import.js
 declare var AtriumSHA256: AtriumGen<"AtriumSHA256">; // app/sha256.js
 declare var AtriumSchAppearance: AtriumGen<"AtriumSchAppearance">; // app/sch-appearance.js
+declare var AtriumSchClusters: AtriumGen<"AtriumSchClusters">; // app/schematic/sch-clusters.js
 declare var AtriumSchCurves: AtriumGen<"AtriumSchCurves">; // app/schematic/sch-curves.js
 declare var AtriumSchAuthor: AtriumGen<"AtriumSchAuthor">; // app/sch-author.js
 declare var AtriumSchematicOutput: AtriumGen<"AtriumSchematicOutput">; // app/schematic-output.js
@@ -911,9 +925,10 @@ declare var AtriumSheetWidgets: AtriumGen<"AtriumSheetWidgets">; // app/sheet-wi
 declare var AtriumSelectPopup: AtriumGen<"AtriumSelectPopup">; // app/ui/select-popup.js
 declare var AtriumShortcut: AtriumGen<"AtriumShortcut">; // app/ui/shortcut.js
 declare var AtriumWholePixels: AtriumGen<"AtriumWholePixels">; // app/ui/whole-pixels.js
-declare var AtriumShell: Pick<AtriumGen<"AtriumUI">, "dialog" | "adoptDialog" | "openDialog"> & {
+declare var AtriumShell: Pick<AtriumGen<"AtriumUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  browserShortcut(event: KeyboardEvent): boolean;
 };
 declare var AtriumSI: AtriumGen<"AtriumSI">; // app/si.js
 declare var AtriumSignals: AtriumGen<"AtriumSignals">; // app/signals.js

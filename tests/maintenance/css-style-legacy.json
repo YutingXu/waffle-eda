@@ -136,16 +136,6 @@
   "app/notebook/sheet-widgets.css": [
     [".sw-body fieldset", "border-radius", "5px"]
   ],
-  "app/analysis/si.css": [
-    [".si-band", "fill", "#2fb35a"],
-    [".si-step", "stroke", "#6aa0ff"],
-    [".si-step.si-antipad", "stroke", "#7f8a99"],
-    [".si-step.si-fail", "stroke", "#ff5cf0"],
-    [".si-step.si-nomodel", "stroke", "#c04fd8"],
-    [".si-step.si-ok", "stroke", "#2fb35a"],
-    [".si-step.si-warn", "stroke", "#e6a417"],
-    [".si-target", "stroke", "#2fb35a"]
-  ],
   "app/project/split-view.css": [
     [".pane-caption i", "border-radius", "50%"]
   ],
@@ -171,7 +161,6 @@
   "app/editor/theme-ui.css": [
     [".the-pairs i", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thg-thumb", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
-    [".thq-current", "box-shadow", "inset 0 0 0 1px currentColor"],
     [".thq-strip", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],
   "app/editor/theme.css": [
@@ -194,12 +183,7 @@
     [".touch-loupe", "border-radius", "50%"],
     [".touch-loupe i", "border-radius", "50%"]
   ],
-  "app/project/variants.css": [
-    [".variants-grid tbody tr.is-diff > th.ref", "box-shadow", "inset 3px 0 var(--warning)"],
-    [".variants-grid td.cell.is-selected", "box-shadow", "inset 0 0 0 999px color-mix(in srgb,var(--selection) 70%,transparent)"],
-    [".variants-grid thead th.is-focus", "box-shadow", "inset 0 -2px var(--focus)"],
-    [":root[data-focus-nav=keys] .variants-grid-wrap:focus-visible", "box-shadow", "inset 0 0 0 1px var(--focus)"]
-  ],
+  "app/project/variants.css": [],
   "app/pcb/viastack.css": [],
   "app/canvas/view3d.css": [
     [":root[data-focus-nav=keys] .v3d-canvas:focus-visible", "box-shadow", "inset 0 0 0 2px var(--focus)"]

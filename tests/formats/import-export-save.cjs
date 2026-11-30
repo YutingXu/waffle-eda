@@ -37,8 +37,8 @@ async function test() {
   assert.ok(!before.lost.some(row=>row.label==='Output job'));
   assert.ok(!before.kept.some(row=>row.label==='Schematic document'));
   assert.ok(!before.kept.some(row=>row.label.startsWith('KiCad ')));
-  assert.ok(writes[0].files.some(f=>f.name.endsWith('.kicad_pro')));
-  const primary = write => write.files.find(f=>f.name.endsWith('.kicad_pcb'));
+  assert.ok(!writes[0].files && writes[0].name.endsWith('.kicad_pcb') && writes[0].bytes instanceof Uint8Array);
+  const primary = write => write.files ? write.files.find(f=>f.name.endsWith('.kicad_pcb')) : {name:write.name,bytes:write.bytes};
   const savedTrack = async row => (await C.import([{name:row.name,bytes:row.bytes}])).model.documents[0].items.find(i=>i.kind==='track');
   const firstTrack=await savedTrack(primary(writes[0])); assert.equal(firstTrack.width,wire.width);
   wire.width = .729; revision++;
@@ -46,6 +46,12 @@ async function test() {
   assert.equal(second.status,'exported');assert.equal(writes.length,2);assert.equal(reviewed.length,previouslyReviewed);
   assert.equal(writes[1].destination,'separate-grant');assert.equal((await savedTrack(primary(writes[1]))).width,.729);
   assert.equal(remembers.length,1); assert.equal(new TextDecoder().decode(file.bytes),fs.readFileSync(path.join(root,file.name),'utf8'));
+  // Multi-file KiCad projects keep ZIP output with .kicad_pro.
+  const multiSession={...session,sourceKey:'verified-multi',sourceFiles:[file,{name:'demo.kicad_pro',bytes:new TextEncoder().encode('{}')}]};
+  const multiWrite=await E.exportImported({session:multiSession,project:p,choice:'export'});
+  assert.equal(multiWrite.status,'exported');
+  assert.ok(writes.at(-1).files.some(f=>f.name.endsWith('.kicad_pro')));
+  writes.pop(); target={destination:'separate-grant',name:'Demo export'};
   duringWrite=()=>revision++;
   const third=await E.exportImported({session,project:p});assert.equal(third.revision,revision-1);duringWrite=null;
   const duplicate=await Promise.all([E.exportImported({session,project:p}),E.exportImported({session,project:p})]);

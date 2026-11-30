@@ -34,12 +34,9 @@ globalThis.AtriumPrint = (() => {
   const DEFAULTS = {paper: "A4", orientation: "auto", scale: "fit", margin: 10, color: "color", whiteBackground: true,
     layerSets: ["top", "bottom", "assembly-top", "drill"], links: true, bookmarks: true, viewerLayers:true, searchable:true, footer: true, parameters: {}};
   const INFINITE_LAYOUTS = [["fit", "Fit whole drawing on one page"], ["frames", "One page per frame"], ["tile", "Tile at chosen scale"]];
-  const notebookEnabled = () => globalThis.AtriumLabs?.notebookEnabled() !== false;
   function settle(o = {}) {
     const s = {...DEFAULTS, ...o};
     s.recordLinks = o.recordLinks === true || globalThis.AtriumPrefs?.get("butter.links") === true;
-    if (!notebookEnabled()) Object.assign(s,{viewerLayers:false, properties:false, searchable:false, attachments:false,
-      includeProject:false, projectArchive:null, notebook:null, widgetViews:null, calculationRecords:null});
     if (!Array.isArray(s.paper) && !PAPER[s.paper]) throw Error("Unknown paper size " + s.paper + ".");
     if (Array.isArray(s.paper) && !(s.paper.length === 2 && s.paper.every(v => v >= 20 && v <= 5000))) throw Error("Paper size must be [width, height] in mm.");
     if (!["auto", "landscape", "portrait"].includes(s.orientation)) s.orientation = "auto";
@@ -431,7 +428,7 @@ globalThis.AtriumPrint = (() => {
     // previews and in synchronous headless exports with unavailable sources.
     opts.assets = ctx.o.assets || new Map();
     opts.calculationRecords = ctx.calculations?.sheet(job.doc,job.instanceId) || new Map();
-    const widgets = notebookEnabled() ? globalThis.AtriumSheetWidgets : null;
+    const widgets = globalThis.AtriumSheetWidgets;
     opts.widgetViews = ctx.o.widgetViews ? ctx.o.widgetViews.get(job.doc.id) :
       widgets?.views(ctx.project,job.doc,{...ctx.o.widgetContext,defs:ctx.defs,purpose:"print",
         revision:ctx.o.snapshotId ?? ctx.o.revision,calculation:ctx.calculations?.lookup}) || new Map();
@@ -1012,25 +1009,21 @@ globalThis.AtriumPrint = (() => {
   }
   // The synchronous writer receives its data from one snapshot. The preview uses
   // the current document without acquiring a saved export lease.
-  function prepareNotebook(project, ids, resolveAsset, options) {
-    const notebook=notebookEnabled(), output=globalThis.AtriumNotebookOutput;
-    if (notebook && output) return output.prepare(project,ids,resolveAsset);
-    const compat=globalThis.AtriumNotebookCompat;
-    if (!notebook && compat?.prepare) return compat.prepare(project,ids,resolveAsset,options);
+  function prepareNotebook(project, ids, resolveAsset) {
+    const output=globalThis.AtriumNotebookOutput;
+    if (output) return output.prepare(project,ids,resolveAsset);
     const chosen=Array.isArray(ids) ? new Set(ids) : null;
     if (!project.documents.some(doc=>doc.kind==="schematic" && (!chosen || chosen.has(doc.id)) &&
         doc.items.some(item=>A().notebookItemKind?.(item)))) return null;
     const lazy=globalThis.AtriumLazy;
-    if (!notebook) return !compat && lazy?.need("AtriumNotebookCompat").then(module=>module.prepare?.(project,ids,resolveAsset,options));
     if (lazy) return lazy.need("AtriumNotebookOutput").then(module=>module.prepare(project,ids,resolveAsset));
     return null;
   }
   async function prepareDocument(project, options, providers, consume) {
-    const o = settle(options), original = project, notebook = notebookEnabled();
-    const labsSignal = notebook ? globalThis.AtriumLabs?.notebookSignal() : null;
+    const o = settle(options), original = project;
     const host = globalThis.AtriumNavHost;
     const folder = host?.project?.() === project ? host.folderProject?.() : null;
-    const checkCancel = () => { if (o.signal?.aborted || labsSignal?.aborted) throw Error("PDF export cancelled."); };
+    const checkCancel = () => { if (o.signal?.aborted) throw Error("PDF export cancelled."); };
     let lease, assets;
     try {
       checkCancel();
@@ -1054,10 +1047,10 @@ globalThis.AtriumPrint = (() => {
       const jobs=plan(project,settle(o)).filter(j=>j.kind==="schematic");
       if (jobs.length) {
         const documentIds=[...new Set(jobs.map(j=>j.doc.id))];
-        if (providers.loadNotebookModules && notebook)
+        if (providers.loadNotebookModules)
           await providers.loadNotebookModules(globalThis.AtriumNotebookOutput?.roots(project,documentIds) ?? []);
         checkCancel();
-        await prepareNotebook(project,documentIds,resolveAsset,{includeNotes:o.includeNotes});
+        await prepareNotebook(project,documentIds,resolveAsset);
         checkCancel();
         const windows=jobs.map(j=>({sheetId:j.doc.id,clip:j.viewport ? viewportBounds(j) : j.box || SCH()?.pageBounds(j.doc),purpose:"print"}));
         const clipsBySheet=new Map();
@@ -1075,9 +1068,9 @@ globalThis.AtriumPrint = (() => {
           for (const item of doc.items) {
             if (o.links!==false && ["port","offsheet","sheetsymbol"].includes(item.kind)) modules.add("AtriumSheetConnections");
             if (item.kind==="image" && item.asset || item.widget?.fallback?.assetRef ||
-                notebook && item.widget?.state?.tableVersion===1 && item.widget.state.cells.some(c=>c.content?.kind==="image")) modules.add("AtriumNotebookImages");
-            if (!notebook && item.kind==="imageMarkup") modules.add("AtriumSchNoteMarkup");
-            if (!notebook || !(item.widget || item.calculation || item.kind==="calculation") || !visible(item)) continue;
+                item.widget?.state?.tableVersion===1 && item.widget.state.cells.some(c=>c.content?.kind==="image")) modules.add("AtriumNotebookImages");
+            if (item.kind==="imageMarkup") modules.add("AtriumSchNoteMarkup");
+            if (!(item.widget || item.calculation || item.kind==="calculation") || !visible(item)) continue;
             if (item.widget) {
               if (!widgetItems.has(doc.id)) widgetItems.set(doc.id,[]);
               widgetItems.get(doc.id).push(item);
@@ -1095,7 +1088,7 @@ globalThis.AtriumPrint = (() => {
         }
         const recordAPI=globalThis.AtriumCalculationRecords, records=providers.frozenCalculations || recordAPI?.frozen;
         const revision=o.snapshotId ?? o.revision;
-        if (notebook && records) {
+        if (records) {
           o.calculationRecords=new Map();
           for (const job of jobs) {
             if (!calculationSheets.has(job.doc.id)) continue;
@@ -1105,7 +1098,7 @@ globalThis.AtriumPrint = (() => {
           }
         }
         const widgets=globalThis.AtriumSheetWidgets;
-        const calculations=notebook ? recordAPI?.forOutput(project,revision,o.calculationRecords) : null;
+        const calculations=recordAPI?.forOutput(project,revision,o.calculationRecords);
         const defs=new Map(project.library.map(def=>[def.id,def]));
         o.widgetViews=new Map();
         if (widgets) for (const [sheetId,items] of widgetItems) {
@@ -1119,7 +1112,7 @@ globalThis.AtriumPrint = (() => {
           o.widgetViews.set(sheetId,views);
         }
         const scene = providers.notebookScene || globalThis.AtriumMarkup?.notebookScene;
-        if (notebook && !o.notebook && scene && o.includeNotes !== false) {
+        if (!o.notebook && scene && o.includeNotes !== false) {
           o.notebook=await scene(project,{documentIds,windows,signal:o.signal,widgetViews:o.widgetViews,frozen:true});
         }
       }
@@ -1151,7 +1144,7 @@ globalThis.AtriumPrint = (() => {
     if (project.variantApplied===undefined && globalThis.AtriumVariants) project=globalThis.AtriumVariants.forOutput(project,o.variant);
     if (!globalThis.AtriumCanvas) throw Error("Printing needs the editor renderer (canvas.js).");
     const defs = new Map(project.library.map(d => [d.id, d])), notes = [...(o.assetNotes ?? [])], models = new Map(), geometry = new Map();
-    const calculations = notebookEnabled() ? globalThis.AtriumCalculationRecords?.forOutput(project,o.snapshotId ?? o.revision,o.calculationRecords) : undefined;
+    const calculations = globalThis.AtriumCalculationRecords?.forOutput(project,o.snapshotId ?? o.revision,o.calculationRecords);
     const note = m => { if (!notes.includes(m)) notes.push(m); };
     const jobs = plan(project, o, defs);
     if (!jobs.length) throw Error("Choose at least one document (and, for boards, a layer set) to print.");
@@ -1346,7 +1339,7 @@ globalThis.AtriumPrint = (() => {
     const o = {...DEFAULTS, attachments:true, ...(remembered || {}), includeProject:false, documents: docs.map(d => d.id), parameters: {...(remembered?.parameters || {})}};
     const d = el("dialog", null, "work-dialog ui-dialog print-dialog"); d.setAttribute("aria-label", how.mode === "pdf" ? "Export PDF" : "Print");
     d.dataset.printTarget = "";
-    const operation = new AbortController(), offLabs = globalThis.AtriumLabs?.onChange(() => d.close());
+    const operation = new AbortController();
     const {body, form, status, choice, paintPages, clearPages, releasePages, printBtn, pdfBtn, close} = dialogControls(d, changed);
     const section = (title, ...rows) => { const s = el("fieldset"); s.append(el("legend", title), ...rows); form.append(s); return s; };
     const check = (label, on, fn) => { const l = el("label", null, "print-check"), b = el("input", null, "ui-checkbox"); b.type = "checkbox"; b.checked = on; b.onchange = () => { fn(b.checked); changed(); }; l.append(b, el("span", label)); return l; };
@@ -1383,7 +1376,7 @@ globalThis.AtriumPrint = (() => {
       check("Board footer and scale bar", o.footer, v => { o.footer = v; }),
       check("Include comments", !!o.comments, v => { o.comments = v; needComments(); }));
     const providers={...ctx.pdfProviders}, host=globalThis.AtriumNavHost;
-    if (notebookEnabled() && !providers.acquireSavedExportSnapshot && host?.folderProject?.() &&
+    if (!providers.acquireSavedExportSnapshot && host?.folderProject?.() &&
         (globalThis.AtriumProjectArchiveUI || globalThis.AtriumLazy?.modules?.().includes("AtriumProjectArchiveUI"))) {
       providers.acquireSavedExportSnapshot=async args=>{
         const archive=globalThis.AtriumProjectArchiveUI || await globalThis.AtriumLazy.need("AtriumProjectArchiveUI");
@@ -1393,7 +1386,7 @@ globalThis.AtriumPrint = (() => {
     const archive=check("Attach portable project ZIP",false,v=>{o.includeProject=v;});
     archive.firstChild.disabled=!providers.acquireSavedExportSnapshot;
     archive.title=archive.firstChild.disabled ? "Requires a saved portable project snapshot." : "Pages, BOM, netlist and ZIP use the same saved project.";
-    if (notebookEnabled()) section("Smart PDF",check("Viewer layers",o.viewerLayers,v=>{o.viewerLayers=v;}),
+    section("Smart PDF",check("Viewer layers",o.viewerLayers,v=>{o.viewerLayers=v;}),
       choice("Schematic notes",[["sheet","Sheet print setting"],["yes","Include"],["no","Exclude"]],
         o.includeNotes==null ? "sheet" : o.includeNotes ? "yes" : "no",v=>{o.includeNotes=v==="sheet" ? undefined : v==="yes";}),
       check("Part property notes",o.properties ?? o.links,v=>{o.properties=v;}),
@@ -1409,7 +1402,7 @@ globalThis.AtriumPrint = (() => {
     section("Title block values", params, el("small", "Sheet parameters win; these fill blanks for this print (=DocumentNumber, =Revision…)."));
     let timer = 0, busy = false, revision = 0, preview;
     const options = () => ({...o, documents: docs.filter(x => chosen.has(x.id)).map(x => x.id), layerSets: LAYER_SETS.filter(s => sets.has(s.id)).map(s => s.id)});
-    const activeOptions = () => notebookEnabled() ? options() : {...options(),includeNotes:undefined};
+    const activeOptions = options;
     function changed() {
       revision++; preview?.abort(); clearTimeout(timer); timer = setTimeout(refresh, 160);
       try { const {documents, ...keep} = options(); void documents; localStorage.setItem("atrium.print.v1", JSON.stringify(keep)); remembered = keep; } catch {}
@@ -1428,7 +1421,7 @@ globalThis.AtriumPrint = (() => {
         if (media) {
           pages=await prepareDocument(project,{...selected,includeProject:false,attachments:false,signal:opened.signal},providers,record);
         } else {
-          await prepareNotebook(project,selected.documents,providers.resolveAsset,{includeNotes:selected.includeNotes});
+          await prepareNotebook(project,selected.documents,providers.resolveAsset);
           if (opened.signal.aborted || !d.open) return;
           pages=record(build(project,selected));
         }
@@ -1464,7 +1457,7 @@ globalThis.AtriumPrint = (() => {
     d.append(title, body, actions);
     globalThis.AtriumShell.openDialog(d, {title, body, actions, initialFocus: () => form.querySelector("select, input, button"),
       onClose() {
-        offLabs?.(); clearTimeout(timer); preview?.abort(); operation.abort();
+        clearTimeout(timer); preview?.abort(); operation.abort();
         releasePages();
       }});
     refresh();

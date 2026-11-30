@@ -15,7 +15,7 @@ async function rotatedMarkers(browser, {capture} = {}) {
   try {
     await page.goto(editor);
     await page.waitForFunction(() => globalThis.AtriumNavHost && globalThis.AtriumPrefs);
-    await page.evaluate(() => AtriumPrefs.set({"labs.notebook":true, "display.renderer":"2d"}));
+    await page.evaluate(() => AtriumPrefs.set({"display.renderer":"2d"}));
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.evaluate(async ({at, land}) => {

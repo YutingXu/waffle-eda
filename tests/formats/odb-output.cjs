@@ -79,7 +79,7 @@ function nativeConnectivity(project, board, pcbStep) {
   const actual = new Map(), physical = new Set(pcbStep.electrical.points.map(p => [p.net,p.x.toFixed(5),p.y.toFixed(5)].join("|")));
   for (const component of [...pcbStep.components.T,...pcbStep.components.B]) for (const pin of component.pins.values()) {
     if (pin.net === "$NONE$") continue;
-    const identity = [decodeURIComponent(component.ref),decodeURIComponent(pin.name)];
+    const identity = [decodeURIComponent(component.ref),pin.name === "$NONE$" ? "" : decodeURIComponent(pin.name)];
     assert.ok(physical.has([pin.net,pin.x.toFixed(5),pin.y.toFixed(5)].join("|")), "Missing CADNET test point " + JSON.stringify(identity));
     if (!actual.has(pin.net)) actual.set(pin.net,new Map());
     actual.get(pin.net).set(JSON.stringify(identity),identity);
@@ -692,6 +692,159 @@ function ipc356(project, board, source, pcbSource) {
     vias:viaChecks,unassigned,unassignedCad,mechanical,netGroups:names.size,maxPositionErrorMm:maxError}));
 }
 
+function profileNormalization() {
+  const O = G.AtriumODB, S = G.AtriumBoardShape;
+  const poly = pts => S.polySegments(pts, true);
+  const sample = (shapes, x, y) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+
+  // 1. Micro-hairpin corner artifact (7.8 um x 15 nm) + degenerate zero-length closing segment (oak-ng2092).
+  {
+    const {project, board} = synthetic();
+    const contour = [
+      S.line([0,2], [0,10]),
+      S.arc([2,10], 2, 180, 270, true),
+      S.line([2,12], [18,12]),
+      S.arc([18,10], 2, 270, 0, true),
+      S.line([20,10], [19.999985,10.0078]),
+      S.line([19.999985,10.0078], [19.999985,2]),
+      S.arc([18,2], 2, 0, 90, true),
+      S.line([18,0], [2,0]),
+      S.arc([2,2], 2, 90, 180, true),
+      {kind:"line", a:[0,2], b:[0,2]}
+    ];
+    board.outline = S.flattenContour(contour);
+    board.boardShape = {version:1, contour, sig:S.signature(board.outline)};
+    for (const units of ["mm", "in"]) {
+      const built = O.build(project, board.id, {date, origin:"absolute", units});
+      const read = R.read(built.bytes);
+      const contours = read.steps.get("pcb").profile.features[0].contours;
+      assert.equal(contours.length, 1);
+      assert.equal(contours[0].kind, "I");
+      assert.ok(Math.abs(Math.abs(S.polyArea(contours[0].points)) - Math.abs(S.signedArea(contour))) < 0.05, units);
+    }
+  }
+
+  // 2. Flush edge notches (mosaic-g5-smart) + overhanging edge cutout (antmicro-usp) + strictly-interior arc hole.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[24,0],[24,14],[0,14]];
+    const flushArcNotch = [
+      S.line([5,0], [8,0]),
+      S.arc([6.5,0], 1.5, 0, 180, false),
+    ];
+    // In Y-down: center [6.5,0], start=0 is [8,0], end=180 is [5,0], ccw=false goes through 270 ([6.5,1.5]) inside the board!
+    const flushRectNotch = poly([[10,14],[13,14],[13,11.5],[10,11.5]]);
+    const overhangCutout = poly([[-0.5,3.8],[3,3.8],[3,8.2],[-0.5,8.2]]);
+    const interiorCircle = [S.arc([18,7], 1.2, 0, 0, false)];
+    board.boardShape = S.normalize({
+      version:1,
+      contour:poly(board.outline),
+      cutouts:[flushArcNotch, flushRectNotch, overhangCutout, interiorCircle],
+      sig:S.signature(board.outline)
+    });
+    for (const units of ["mm", "in"]) {
+      const built = O.build(project, board.id, {date, origin:"absolute", units});
+      assert.ok(!built.warnings.some(w => w.includes("Intersecting cutout paths")), units);
+      const read = R.read(built.bytes);
+      const step = read.steps.get("pcb");
+      assert.deepEqual(step.profile.features[0].contours.map(c => c.kind), ["I", "H"], units);
+      assert.equal(read.entries.get("steps/pcb/profile").match(/^OC .* N$/gm)?.length, 3, "interior hole keeps 3 exact arcs");
+      const expectedIslandArea = 24 * 14 - (Math.PI * 1.5 * 1.5 / 2) - (3 * 2.5) - (3 * 4.4);
+      const actualIslandArea = Math.abs(S.polyArea(step.profile.features[0].contours[0].points));
+      assert.ok(Math.abs(actualIslandArea - expectedIslandArea) < 0.05, units + " notched island area: " + actualIslandArea);
+      const shapes = step.profile.shapes;
+      assert.deepEqual([
+        sample(shapes, 6.5, 0.8),  // inside flush arc notch -> void
+        sample(shapes, 11.5, 13),  // inside flush rect notch -> void
+        sample(shapes, 1.5, 6),    // inside overhanging cutout -> void
+        sample(shapes, 18, 7),     // inside circular hole -> void
+        sample(shapes, 15, 7),     // solid board interior
+      ], [0, 0, 0, 0, 1], units + " notches and interior hole are all void");
+    }
+  }
+
+  // 3. Genuine bowtie/figure-8 self-intersecting outline still throws.
+  {
+    const {project, board} = synthetic();
+    delete board.boardShape;
+    board.outline = [[0,0],[18,12],[18,0],[0,12]];
+    assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
+  }
+
+  // 4. Loop-de-loop self-intersecting outline still throws (both opposite-handed and same-handed loops).
+  {
+    const {project, board} = synthetic();
+    delete board.boardShape;
+    board.outline = [[0,0],[20,0],[20,14],[0,14],[0,8],[10,8],[10,4],[6,4],[6,10],[0,10]];
+    assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
+    board.outline = [[0,0],[20,0],[20,14],[0,14],[0,10],[6,10],[6,4],[10,4],[10,8],[0,8]];
+    assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
+    board.outline = [[0,0],[20,0],[20,14],[0,14],[0,8.001],[9.8,8.001],[9.8,7.801],[10,7.801],[10,8.000],[0,8.000]];
+    assert.throws(() => O.build(project, board.id, {date}), /The ODB\+\+ board outline crosses or touches itself/);
+  }
+
+  // 5. Cutout bisecting the board into two material islands still throws.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[20,0],[20,12],[0,12]];
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline), cutouts:[poly([[9,-1],[11,-1],[11,13],[9,13]])], sig:S.signature(board.outline)
+    });
+    assert.throws(() => O.build(project, board.id, {date}), /material island/);
+  }
+
+  // 6. Stray cutout completely outside (or only grazing from outside) still throws.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[20,0],[20,12],[0,12]];
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline), cutouts:[poly([[25,2],[28,2],[28,6],[25,6]])], sig:S.signature(board.outline)
+    });
+    assert.throws(() => O.build(project, board.id, {date}), /An ODB\+\+ profile cutout must be inside the board outline/);
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline), cutouts:[poly([[20,2],[23,2],[23,6],[20,6]])], sig:S.signature(board.outline)
+    });
+    assert.throws(() => O.build(project, board.id, {date}), /An ODB\+\+ profile cutout must be inside the board outline/);
+  }
+
+  // 7. Transitive edge-notch cluster is folded into I without warning, while separate intersecting interior cutouts stay on profile_rout.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[24,0],[24,14],[0,14]];
+    const notch = poly([[3,-1],[7,-1],[7,4],[3,4]]);
+    const notchExtension = poly([[5,3],[9,3],[9,6],[5,6]]);
+    const interiorHole = [S.arc([13,7], 1, 0, 0, false)];
+    const pairA = poly([[17,3],[20,3],[20,6],[17,6]]);
+    const pairB = poly([[19,5],[22,5],[22,8],[19,8]]);
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline), cutouts:[notch, notchExtension, interiorHole, pairA, pairB], sig:S.signature(board.outline)
+    });
+    const built = O.build(project, board.id, {date, origin:"absolute"});
+    assert.equal(built.stats.steps.pcb.routedCutouts, 2);
+    assert.ok(built.warnings.some(w => w.includes("Intersecting cutout paths")));
+    const contours = R.read(built.bytes).steps.get("pcb").profile.features[0].contours;
+    assert.deepEqual(contours.map(c => c.kind), ["I", "H"]);
+  }
+
+  // 8. Wraparound duplicate vertices under imperial quantization do not drop both corner endpoints.
+  {
+    const {project, board} = synthetic();
+    board.outline = [[0,0],[100,0],[100,50],[0,50]];
+    board.boardShape = S.normalize({
+      version:1, contour:poly(board.outline),
+      cutouts:[poly([[-1,51],[-1,1e-5],[1e-5,1e-5],[20,20],[20,51]])],
+      sig:S.signature(board.outline)
+    });
+    for (const units of ["in", "mm"]) {
+      const built = O.build(project, board.id, {date, origin:"absolute", units});
+      const contours = R.read(built.bytes).steps.get("pcb").profile.features[0].contours;
+      assert.deepEqual(contours.map(c => c.kind), ["I"], units);
+      const area = Math.abs(S.polyArea(contours[0].points));
+      assert.ok(Math.abs(area - 4200) < 0.05, units + " area: " + area);
+    }
+  }
+}
+
 function main() {
   negativeReader();
   if (!fixtures) archiveStreaming();
@@ -740,6 +893,7 @@ function main() {
     panelCheck();
     flexAndMixedStacks();
     manufacturingReuse();
+    profileNormalization();
   }
 }
 

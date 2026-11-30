@@ -539,10 +539,8 @@ globalThis.AtriumCamera = (() => {
     for (const [k, t] of KEYS) { const w = wrap(bg, k, t); w.classList.add("prf-link"); w.append(el("span", "prf-label", k), el("small", "prf-help", t)); }
     const cg = group("Camera");
     check(cg, "camera.animate", "Animate camera moves", "Smooth moves follow your reduced-motion setting.");
-    if (globalThis.AtriumLabs?.notebookEnabled() !== false) {
-      check(cg, "camera.momentum", "Continue panning after a two-finger swipe", "Touch again to stop. Reduced motion also turns this off.");
-      check(cg, "camera.rotate", "Rotate the canvas with two fingers", "Turn two fingers around their midpoint to rotate the view.");
-    }
+    check(cg, "camera.momentum", "Continue panning after a two-finger swipe", "Touch again to stop. Reduced motion also turns this off.");
+    check(cg, "camera.rotate", "Rotate the canvas with two fingers", "Turn two fingers around their midpoint to rotate the view.");
     range(cg, "camera.panSpeed", "Keyboard and edge pan speed");
     select(cg, "camera.edgeScroll", "Edge scrolling", [["auto", "With the RTS camera key preset"], ["on", "On"], ["off", "Off"]],
       "Pan when the pointer rests at a canvas edge.");
@@ -578,31 +576,23 @@ globalThis.AtriumCamera = (() => {
     reload(); subscribe();
     const command=(id,title,run)=>{
       H.registerAction(id,()=>{
-        const signal=globalThis.AtriumLabs?.notebookSignal(), view=H.view(), owner=H.doc();
+        const view=H.view(), owner=H.doc();
         const keyboard=globalThis.document?.documentElement?.dataset?.motionInput==="keyboard";
-        if(signal?.aborted)return;
         if(globalThis.AtriumCanvasInput)run(keyboard);
         else globalThis.AtriumLazy?.need("AtriumCanvasInput").then(()=>{
-          if(!signal?.aborted&&H.view()===view&&H.doc()===owner)run(keyboard);
-        },e=>{if(!signal?.aborted)H.info(e.message);});
+          if(H.view()===view&&H.doc()===owner)run(keyboard);
+        },e=>H.info(e.message));
       });
       return globalThis.AtriumKeymap?.registerCommand?.({id:"camera:"+id,title,category:"View",action:id});
     };
-    let notebookCommands;
-    function allowNotebookCommands(enabled) {
-      if (!enabled) { for (const handle of notebookCommands || []) handle?.dispose(); notebookCommands = null; return; }
-      if (notebookCommands) return;
-      notebookCommands=[command("camera-zoom-selection","Zoom to selected object",keyboard=>{
-        const id=H.selection()[0],item=H.doc().items.find(i=>i.id===id);
-        const box=item?globalThis.AtriumNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.AtriumCanvasInput?.documentHit(H.doc())?.box;
-        if(box) globalThis.AtriumCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
-      })];
-      for(const [id,title,step] of [["left","Rotate view counterclockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){
-        notebookCommands.push(command("camera-turn-"+id,title,()=>{const v=H.view();takeCamera(v);v.rotate(step?step*Math.PI/12:-(v.camera().rotation||0));H.redraw();}));
-      }
+    command("camera-zoom-selection","Zoom to selected object",keyboard=>{
+      const id=H.selection()[0],item=H.doc().items.find(i=>i.id===id);
+      const box=item?globalThis.AtriumNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.AtriumCanvasInput?.documentHit(H.doc())?.box;
+      if(box) globalThis.AtriumCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
+    });
+    for(const [id,title,step] of [["left","Rotate view counterclockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){
+      command("camera-turn-"+id,title,()=>{const v=H.view();takeCamera(v);v.rotate(step?step*Math.PI/12:-(v.camera().rotation||0));H.redraw();});
     }
-    allowNotebookCommands(globalThis.AtriumLabs?.notebookEnabled() !== false);
-    globalThis.AtriumLabs?.onChange(allowNotebookCommands);
     H.registerAction("view-back", () => step(-1));
     H.registerAction("view-forward", () => step(1));
     H.registerAction("jump-alert", jumpAlert);

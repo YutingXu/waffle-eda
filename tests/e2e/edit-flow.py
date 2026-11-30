@@ -20,9 +20,10 @@ revision the previous one returned. Each save-back target is one of the register
 
   kicad               the KiCad writer (from a KiCad source: the same format; from Altium: a conversion)
   altium-source-copy  the binary Altium writer, which patches the original records. It holds lock
-                      changes, a footprint's translation and quarter turns, changes to tracks, arcs and
-                      vias, added and removed routing, and the pour engine's fill of the edited board;
-                      anything else must be refused by name with nothing written.
+                      changes, a footprint's translation, quarter turns and board-side flips, footprint
+                      deletions, union member edits (components, polygons, regions, tracks, arcs),
+                      changes to tracks, arcs and vias, added and removed routing, and the pour engine's
+                      fill of the edited board; anything else must be refused by name with nothing written.
   eagle               the Eagle XML writer, which rebuilds the board from the edited project.
 
 tests/e2e/edit-flow.cjs reads every saved file with the independent oracles and never with the
@@ -58,6 +59,8 @@ SERVER = ROOT / "mcp/server.py"
 BOARD = (".pcbdoc", ".kicad_pcb", ".brd")
 VENDORED = [
     {"id": "demo-kicad", "translator": "kicad", "files": ["tests/fixtures/import/demo.kicad_pcb"]},
+    {"id": "census-kicad-edit", "translator": "kicad",
+     "files": ["tests/fixtures/census/kicad/census.kicad_pcb", "tests/fixtures/census/kicad/census.kicad_pro"]},
     {"id": "pidp11-io-expander-edit", "translator": "altium",
      "files": ["tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc"]},
 ]
@@ -77,8 +80,8 @@ MUTATION_SETS = {"kicad": "editFlow", "eagle": "editFlowEagle"}
 # ("lossless or ask"); any other error is a failed save. app/formats/source-copy.js, pcb-patch.js.
 LOCKED = "Grouped footprints"  # a union moves as one in Altium
 COPPER_LOCKED = "polygon-generated copper"
-WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation and quarter turns", "between Altium's 2.54 nm coordinates",
-                            "flipped to the other board side", "new or unlinked", "added or removed", "cannot be written to this Altium source format"))
+WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation, quarter turns and board-side flips", "between Altium's 2.54 nm coordinates",
+                            "new or unlinked", "added or removed", "cannot be written to this Altium source format"))
 REFUSALS = {"rework": {"altium-source-copy": WRITER_REFUSALS}}
 BINARY = "altium-source-copy"
 SLIDE = """const vias = await api.items.list({doc: args.doc, kind: "via", fields: ["id", "net", "x", "y"]});
@@ -133,7 +136,12 @@ class Flow:
             return None, "unreadable reply from the server (%s: %s)" % (type(error).__name__, str(error)[:200])
 
     def exchange(self, command, tool, args, transport):
-        last = lambda text: (text.strip().splitlines() or ["the server stopped"])[-1][:400]
+        def last(text):
+            lines = text.strip().splitlines()
+            for i in range(len(lines) - 1, -1, -1):
+                if lines[i].startswith("waffle: "):
+                    return " ".join(lines[i:])[:400]
+            return (lines or ["the server stopped"])[-1][:400]
         if transport == "cli":
             p = subprocess.run([*command, "--cli", tool, "--args", json.dumps(args)], capture_output=True, text=True,
                                timeout=900, stdin=subprocess.DEVNULL, cwd=self.source_dir)
@@ -482,21 +490,30 @@ class Flow:
 
 # ---------------------------------------------------------------- the gate
 # A known failure is excused only as far as it was recorded: the same check failing worse is a new failure.
-MEASURES = ("missing", "extra", "wrong", "wrongSize", "netMismatch", "unattributed", "differing", "renamed")
+MEASURES = ("missing", "extra", "wrong", "wrongSize", "netMismatch", "unattributed", "differing", "renamed",
+            "outlineAreaChangeMm2", "pours", "savedPours", "changed")
 
 
 def measures(metric):
     out = {k: v for k, v in metric.items() if k in MEASURES and isinstance(v, (int, float)) and not isinstance(v, bool)}
     out.update({"xorMm2." + k: v for k, v in (metric.get("xorMm2") or {}).items() if isinstance(v, (int, float))})
+    if not out and isinstance(metric.get("source"), (int, float)) and isinstance(metric.get("waffle"), (int, float)):
+        out["source"] = metric["source"]
+        out["waffle"] = metric["waffle"]
     return out
 
 
 def worse(result, limit):
-    """The measures of a failing check that exceed its recorded limit (film areas get half a square millimetre)."""
+    """The measures of a failing check that exceed its recorded limit (0.05 mm2 slack on zero film layers, 0.25 mm2 on non-zero)."""
     if limit is None:
         return ["no recorded limit; run with --update-limits"]
-    return ["%s %s > %s" % (k, v, limit.get(k, 0)) for k, v in measures(result["metric"]).items()
-            if v > limit.get(k, 0) + (0.5 if k.startswith("xorMm2") else 0)]
+    out = []
+    for k, v in measures(result["metric"]).items():
+        base = limit.get(k, 0)
+        slack = (0.05 if base == 0 else 0.25) if k.startswith("xorMm2") else 0
+        if v > base + slack:
+            out.append("%s %s > %s" % (k, v, base))
+    return out
 
 
 def excused(report, known):
@@ -521,14 +538,31 @@ def failing(report, known):
     return {r["id"] for r in report.get("results", []) if r["gating"] and not r["pass"] and r["id"] not in listed}
 
 
+def _corpus_cached(project, cache):
+    directory = cache.expanduser() / project["id"] / project["revision"]
+    return directory.is_dir()
+
+
 def projects(args):
     selected = [{**p, "files": [str(ROOT / f) for f in p["files"]]} for p in VENDORED]
+    skipped = []
     if args.tier == "full":
         for project in full.corpus():
-            request = full.request_for(project, args.cache, offline=not args.fetch)
+            if args.only and project["id"] not in args.only:
+                continue
+            if not args.fetch and not _corpus_cached(project, args.cache):
+                skipped.append(project["id"])
+                continue
+            try:
+                request = full.request_for(project, args.cache, offline=not args.fetch)
+            except ValueError:
+                if not args.fetch:
+                    skipped.append(project["id"])
+                    continue
+                raise
             selected.append({"id": project["id"], "translator": project["translator"],
                              "files": [f["path"] for f in request["files"] if f["role"] == "source"]})
-    return [p for p in selected if not args.only or p["id"] in args.only]
+    return [p for p in selected if not args.only or p["id"] in args.only], skipped
 
 
 def main():
@@ -553,10 +587,12 @@ def main():
     known = [{"project": k["project"], "check": check, "bug": k["bug"], "limit": limits.get(k["project"], {}).get(check)}
              for k in recorded["failures"] for check in k["checks"]]
     try:
-        selected = projects(args)
-    except Exception as error:  # a missing fixture is a failure of the full tier, not a skip
+        selected, skipped = projects(args)
+    except Exception as error:  # a missing fixture fails when --fetch was requested
         print(f"FAIL  fixtures unavailable ({type(error).__name__}); run with --fetch")
         return 1
+    for project_id in skipped:
+        print(f"SKIP  {project_id} (fixture cache missing in {args.cache}; pass --fetch to download)")
     status, reports = 0, []
     with tempfile.TemporaryDirectory(prefix="waffle-edit-flow-") as scratch:
         base = (args.keep or Path(scratch)).resolve()

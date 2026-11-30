@@ -36,7 +36,7 @@ async function run(browser){
     await page.getByRole("button",{name:"Close History",exact:true}).click();
     await page.evaluate(async()=>{
       const prefs=await AtriumLazy.need("AtriumPrefs");
-      prefs.set("butter.visualHistory",true);prefs.set("labs.notebook",true);
+      prefs.set("butter.visualHistory",true);
     });
     assert.equal(await page.evaluate(async()=>{
       const [art, captions]=await AtriumLazy.need(["AtriumHistoryArtwork","AtriumPCBNetLabels"]);

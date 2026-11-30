@@ -154,7 +154,6 @@ globalThis.AtriumTranslatorExports = (() => {
           // Native Altium polygons are emitted before their children. The later
           // item pass revisits the same polygon to check whether it was omitted.
           if (!emitted && entries.get(doc)?.has(key)) continue;
-          if (format === "KiCad" && item.kind === "track" && item.arc) notes.push("The native arc is written as straight track segments.");
           if (!emitted && item.kind === "netlabel" && item.text) notes.push("A label with the same name and anchor may already represent this net.");
           const changed = notes.length > 0;
           const status = emitted ? (changed ? "approximated" : "kept") : "dropped";
@@ -219,8 +218,9 @@ globalThis.AtriumTranslatorExports = (() => {
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"kicad");
     const defs = new Map(p.library.map(d => [d.id,d]));
     const observer = designObserver("KiCad",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.AtriumTranslatorPrecision?.forExport(p,options.provenance,"kicad"),p,options.provenance);
-    if (scope !== "project") {
-      const docs = scope === "document" ? [doc] : p.documents.filter(isDesign);
+    const singlePrimary = scope === "project" && options.primaryOnly === true && !!doc;
+    if (scope !== "project" || singlePrimary) {
+      const docs = (scope === "document" || singlePrimary) ? [doc] : p.documents.filter(isDesign);
       observer.primaryOnly = options.primaryOnly === true;
       if (scope === "documents") observer.fileStem = documentStems(docs);
       if (!docs.length) throw Error("This project has no schematic or PCB documents.");
@@ -230,7 +230,7 @@ globalThis.AtriumTranslatorExports = (() => {
         const r = kicadDocument(p,d,fidelity,defs,observer);
         files.push(...r.files); outputs.push(...r.outputs);
         for (const m of r.details.diagnostics) diagnostics.add(m);
-        if (scope === "document") details = r.details;
+        if (scope === "document" || singlePrimary) details = r.details;
       }
       const notes = [...diagnostics];
       exportNotes(fidelity,notes);
@@ -297,7 +297,7 @@ globalThis.AtriumTranslatorExports = (() => {
       if (!linked.some(f => f.sha256 === digest)) throw Error("The selected source differs from this document's recorded import digest.");
     }
     // The pour engine reads the board's rules from the editor project, as the KiCad writer's does.
-    const r = AtriumSourceCopy.prepare(doc,p.library,original.bytes,{provenance:options.provenance,project:p});
+    const r = AtriumSourceCopy.prepare(doc,p.library,original.bytes,{provenance:options.provenance,project:p,isolate:!!options.isolate});
     if (r.binding) {
       fidelity.note("Review the verified original and link the older document before creating a copy.");
       return {files:[],details:{binding:r.binding}};
@@ -443,21 +443,24 @@ globalThis.AtriumTranslatorExports = (() => {
   }
   // These project-owned lists have no storage in the four design exporters. Count
   // authored entities only. Built-in empty defaults and derived output records add no row.
-  function projectWriter(write) {
+  function projectWriter(write, {keepsVariants = false} = {}) {
     return {export(model,options,report) {
       const result = write(model,options,report);
       if (!options.usedFeatures || options.scope !== "project") return result;
       const fields = [["variants","Assembly variant"],["outputJobs","Output job"],["bomViews","BOM view"],["layoutBlocks","Reusable layout block"]];
-      const add = (feature,item) => report.add(feature,"dropped",{file:model.name || "Project",object:item.id || item.name || feature},
-        "The exported project does not include this Waffle definition.");
-      for (const [field,kind] of fields) for (const item of model[field] || []) add(kind,item);
+      const add = (feature,item,status = "dropped",reason = "The exported project does not include this Waffle definition.") =>
+        report.add(feature,status,{file:model.name || "Project",object:item.id || item.name || feature},reason);
+      for (const [field,kind] of fields) {
+        const kept = field === "variants" && keepsVariants;
+        for (const item of model[field] || []) add(kind,item,kept ? "kept" : "dropped",kept ? undefined : "The exported project does not include this Waffle definition.");
+      }
       for (const item of Object.values(model.review?.records || {})) {
         if (item.type === "thread" || item.type === "reply") add(item.type === "thread" ? "Review thread" : "Review reply",item);
       }
       return result;
     }};
   }
-  return Object.freeze({kicad:projectWriter(kicad),altium:projectWriter(altium),
+  return Object.freeze({kicad:projectWriter(kicad),altium:projectWriter(altium,{keepsVariants:true}),
     eagle:projectWriter((...args) => globalThis.AtriumEagleExport.export(...args)),
     easyeda:projectWriter((...args) => globalThis.AtriumEasyEDAExport.export(...args)),"altium-source-copy":{export:sourceCopy},
     "waffle-library":{import:importLibrary,export:exportLibrary},"netlist-kicad":netlist("kicad"),"netlist-protel":netlist("protel"),"netlist-csv":netlist("csv")});

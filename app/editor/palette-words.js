@@ -23,6 +23,8 @@ globalThis.AtriumPaletteWords = Object.freeze({
     "board-dimensions": "board size dimensions width height resize",
     "board-edit-vertices": "outline corners points vertices move corner",
     "import-dxf": "dxf import mechanical drawing",
+    "import-stackup": "import altium stackup layer stack impedance profile dk df",
+    "import-rules": "import altium design rules rul constraints width clearance impedance",
     "eco": "update pcb from schematic netlist import changes sync forward annotation f8 push to board engineering change order",
     "eco-reverse": "back annotation update schematic from board pcb to schematic sync",
     "export": "kicad export netlist save as kicad",

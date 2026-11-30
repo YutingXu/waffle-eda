@@ -42,17 +42,22 @@ async function run() {
     assert.ok(label("Rotation (°)"), "Rotation (°)"); assert.ok(label("Show comment")); assert.equal(label("Value"), null); assert.equal(label("Show value"), null);
   });
 
-  await test("locking a schematic component uses the board's guard: Delete asks first", async () => {
+  await test("locking a schematic component refuses Delete silently with padlock cue, status hint and singular unlock grammar", async () => {
     H.select([a.id]); await until(() => label("Locked"), "Locked");
     label("Locked").checked = true; label("Locked").dispatchEvent(new window.Event("change", {bubbles: true}));
     assert.equal(sheet().items.find(i => i.id === a.id).locked, true);
     H.select([a.id]);
     $('[data-action="delete"]').click();
-    const dlg = $("dialog.pcb-edit-lock[open]"); assert.ok(dlg, "the Locked objects dialog");
-    assert.match(dlg.textContent, /Delete anyway/);
-    dlg.close();
-    assert.ok(sheet().items.some(i => i.id === a.id), "Cancel keeps the locked component");
-    H.act("undo"); assert.notEqual(sheet().items.find(i => i.id === a.id).locked, true);
+    assert.equal($("dialog.pcb-edit-lock[open]"), null, "no Locked objects modal dialog opens");
+    assert.match(document.getElementById("status").textContent, /is locked — unlock in Inspector/);
+    assert.ok(sheet().items.some(i => i.id === a.id), "Delete keeps the locked component");
+    H.act("unlock");
+    assert.equal(document.getElementById("status").textContent, "1 object unlocked.");
+    assert.notEqual(sheet().items.find(i => i.id === a.id).locked, true);
+    H.act("lock");
+    assert.equal(document.getElementById("status").textContent, "1 object locked.");
+    H.act("undo"); H.act("undo"); H.act("undo");
+    assert.notEqual(sheet().items.find(i => i.id === a.id).locked, true);
   });
 
   await test("a schematic multi-selection edits shared fields with <varies>, in one undo step", async () => {

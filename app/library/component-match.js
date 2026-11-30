@@ -34,7 +34,10 @@ globalThis.AtriumComponentMatch = (() => {
     const ref = norm(p.ref);
     const prefix = norm(def?.prefix || ref.match(/^[^\d?*]+/)?.[0]);
     const terminals = def?.symbol?.pins || def?.footprint?.pads || [];
-    const pinCount = new Set(terminals.filter(t => !t.thermalVia && t.number != null && t.number !== "").map(t => String(t.number))).size;
+    const A = globalThis.Atrium;
+    const pinCount = def?.pinMap && def?.symbol?.pins && A?.padsForPin
+      ? new Set(def.symbol.pins.filter(t => t.number != null && t.number !== "").flatMap(t => A.padsForPin(def, t.number))).size
+      : new Set(terminals.filter(t => !t.thermalVia && t.number != null && t.number !== "").map(t => String(t.number))).size;
     // Older pasted selections retained the source ID after minting their own object and link.
     const detachedSource = !!(p.altiumSourceId && p.link && p.link.split("@")[0] !== p.altiumSourceId &&
       !/^a[uc]-/.test(p.id) && !p.schSource && !p.sourceRecord);
@@ -47,7 +50,10 @@ globalThis.AtriumComponentMatch = (() => {
     const functions = /^(?:U|IC)$/.test(prefix) && def?.symbol ? new Map() : null;
     if (functions) for (const pin of def.symbol.pins || []) {
       const name = norm(pin.name);
-      if (name && !/^(?:\d+|NC|N\.C\.|DNU|THERMAL PAD)$/.test(name)) functions.set(name, functions.has(name) ? "" : String(pin.number));
+      if (name && !/^(?:\d+|NC|N\.C\.|DNU|THERMAL PAD)$/.test(name)) {
+        const mapped = def.pinMap && A?.padsForPin ? A.padsForPin(def, pin.number).slice().sort().join(",") : String(pin.number);
+        functions.set(name, functions.has(name) ? "" : mapped);
+      }
     }
     return {
       key: p.id, ids: [p.id], links: p.link ? [p.link] : [], sourceIds: p.altiumSourceId ? [p.altiumSourceId] : [],

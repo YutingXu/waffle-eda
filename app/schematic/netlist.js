@@ -88,7 +88,8 @@ globalThis.AtriumNetlist = (() => {
           if (pad.kind === "via" || pad.thermalVia) continue;
           const n = String(pad.number ?? ""), had = c.pins.get(n);
           const own = i.pinNets && Object.prototype.hasOwnProperty.call(i.pinNets, n);
-          const sym = names.get(n), net = (own ? i.pinNets[n] : pad.net) || "";
+          const symPin = d && A.pinForPad ? A.pinForPad(d, n) : n;
+          const sym = symPin != null ? names.get(symPin) : undefined, net = (own ? i.pinNets[n] : pad.net) || "";
           if (!had || (!had.net && net)) c.pins.set(n, {number: n, name: sym?.name || "", type: electricalName(sym), net});
         }
       }

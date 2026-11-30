@@ -474,7 +474,10 @@ globalThis.AtriumStackup = (() => {
   function plan(doc, defs, nextLayers, opts = {}) {
     const issues = [], before = get(doc, defs), oldKeys = copperOf(before).map(l => l.key);
     let stack;
-    try {stack = normalize({version:VERSION, layers:nextLayers});}
+    try {
+      const src = opts.source !== undefined ? opts.source : before.source;
+      stack = normalize({version:VERSION, ...(src ? {source:src} : {}), layers:nextLayers});
+    }
     catch (error) {return {ok:false, problems:[error.message]};}
     const extra = problems(stack.layers);
     if (extra.length) return {ok:false, problems:extra};
@@ -866,6 +869,7 @@ globalThis.AtriumStackup = (() => {
     const byKey = key => rows.find(r => r.orig === key);
     let pairs = (start.drillPairs || []).map(p => ({a:byKey(p.from), b:byKey(p.to)})).filter(p => p.a && p.b);
     let moves = new Map(), selected = rows.find(r => isCopper(r.layer)) || rows[0], dirty = false, tab = "stackup";
+    let stackSource = start.source || null, pendingRuleLayers = undefined;
     let editingCell = null; // {uid, field} when inline-editing a cell in the flat grid
     // Substacks: their copper rows point at the main-stack row they share (ref),
     // so they follow it when the main stack is reordered or renumbered.
@@ -903,7 +907,7 @@ globalThis.AtriumStackup = (() => {
       });
       return JSON.parse(JSON.stringify(out));
     }
-    const draft = () => normalize({version:VERSION, layers:rows.map(r => ({...r.layer})), drillPairs:[], ...extras()});
+    const draft = () => normalize({version:VERSION, ...(stackSource ? {source:stackSource} : {}), layers:rows.map(r => ({...r.layer})), drillPairs:[], ...extras()});
     const draftDoc = () => ({kind:"pcb", name:doc.name, outline:doc.outline, boardShape:doc.boardShape, items:[], notes:[], stackup:draft()});
 
     const d = el("dialog", null, "ui-dialog work-dialog stk-dialog", {"aria-label":"Layer Stack Manager"});
@@ -912,10 +916,11 @@ globalThis.AtriumStackup = (() => {
     headLeft.append(el("h2", "Layer Stack Manager", "ui-dialog-title"), el("span", doc.name || "Board", "stk-doc"));
     if (start.derived) headLeft.append(el("span", "Default stack", "ui-badge", {"data-tone":"accent", title:"Default stack · not yet saved with this board"}));
     const headRight = el("div", null, "stk-head-right");
+    const importBtn = button("Import…", () => importStackupFile(), "", "Import an Altium .stackup file", {ariaLabel:"Import…"});
     const presetSelect = el("select", null, "ui-field stk-preset", {"aria-label":"Apply a preset stack"});
     presetSelect.onchange = () => {const v = presetSelect.value; presetSelect.value = ""; if (v) usePreset(v);};
     const symBadge = el("span", "Symmetric ✓", "ui-badge stk-sym", {"data-tone":"success"});
-    headRight.append(presetSelect, symBadge);
+    headRight.append(importBtn, presetSelect, symBadge);
     head.append(headLeft, headRight);
 
     const tabs = el("div", null, "stk-tabs ui-tabs", {"data-strip":"", role:"tablist", "aria-label":"Layer stack views"});
@@ -1717,8 +1722,63 @@ globalThis.AtriumStackup = (() => {
       pairs = pairs.map(pr => ({a:into.get(pr.a), b:into.get(pr.b)})).filter(pr => pr.a && pr.b);
       for (const s of subs) s.rows = s.rows.filter(r => !r.ref || into.has(r.ref)).map(r => r.ref ? {...r, ref:into.get(r.ref)} : r);
       for (const pf of profiles) pf.layers = new Map([...pf.layers].filter(([r]) => into.has(r)).map(([r, e]) => [into.get(r), {...e, ...(e.reference ? {reference:e.reference.map(x => x ? into.get(x) || null : null)} : {})}]));
+      pendingRuleLayers = null; stackSource = null;
       rows = next; selected = nextCu[0]; changed(); paintRows(); paintVias();
       say("Applied the " + PRESETS.find(v => v.id === id).label + " preset. Click OK to keep it.", "");
+    }
+    function loadImportedStack(parsed, {initial = false} = {}) {
+      const impStack = normalize(parsed?.stackup || parsed);
+      const impRuleLayers = parsed?.ruleLayers && typeof parsed.ruleLayers === "object" ? parsed.ruleLayers : null;
+      const impWarnings = Array.isArray(parsed?.warnings) ? parsed.warnings : [];
+      const next = impStack.layers.map(l => ({uid:++uid, layer:{...l}, orig:null}));
+      const nextCu = next.filter(r => isCopper(r.layer)), old = copperRows(), keep = new Map();
+      if (old.length) {keep.set(nextCu[0], old[0]); keep.set(nextCu.at(-1), old.at(-1));}
+      for (let i = 1; i < nextCu.length - 1 && i < old.length - 1; i++) keep.set(nextCu[i], old[i]);
+      const dropped = old.filter(r => ![...keep.values()].includes(r)), busy = dropped.filter(r => objectsOn(r) > 0);
+      if (busy.length) {
+        say("Importing this stackup would remove " + busy.map(r => r.layer.name + " (" + objectsOn(r) + " objects)").join(", ") + ". Move those objects first.", "error");
+        return false;
+      }
+      for (const [r, was] of keep) {r.orig = was.orig; for (const [k, t] of moves) if (t === was) moves.set(k, r);}
+      for (const [k, t] of moves) if (!next.includes(t)) moves.delete(k);
+      const nextByKey = new Map(nextCu.map((r, i) => [keyAt(i, nextCu.length), r]));
+      const nextRef = k => k ? nextByKey.get(k) || null : null;
+      pairs = (impStack.drillPairs || []).map(p => ({a:nextByKey.get(p.from), b:nextByKey.get(p.to)})).filter(p => p.a && p.b);
+      mainInfo.name = impStack.main?.name || ""; mainInfo.flex = !!impStack.main?.flex;
+      subs = (impStack.substacks || []).map(s => ({id:s.id, name:s.name, flex:!!s.flex,
+        rows:s.layers.map(l => ({uid:++uid, layer:{...l}, ref:isCopper(l) ? nextByKey.get(l.key) : null})).filter(r => !isCopper(r.layer) || r.ref)}));
+      view = null;
+      profiles = (impStack.impedanceProfiles || []).map(p => {
+        const layers = new Map();
+        for (const [k, e] of Object.entries(p.layers || {})) {
+          const r = nextByKey.get(k);
+          if (r) layers.set(r, {...e, ...(e.reference ? {reference:e.reference.map(nextRef)} : {})});
+        }
+        return {...JSON.parse(JSON.stringify(p)), layers};
+      });
+      profile = profiles[0] || null; profileRow = null;
+      stackSource = impStack.source || null;
+      pendingRuleLayers = impRuleLayers && Object.keys(impRuleLayers).length ? {...impRuleLayers} : null;
+      regionsState = JSON.parse(JSON.stringify(impStack.regions || []));
+      bendsState = JSON.parse(JSON.stringify(impStack.bends || []));
+      rows = next; selected = nextCu[0] || rows[0]; editingCell = null;
+      if (initial) dirty = true;
+      else {changed(); paintSubBar(); paintRows(); paintVias(); if (tab === "impedance") paintImpedance(); if (tab === "regions") paintRegions();}
+      const title = parsed?.summary?.name || impStack.main?.name || "stackup";
+      say("Imported " + title + " (" + nextCu.length + " copper layers" + (profiles.length ? ", " + profiles.length + " impedance profile" + (profiles.length === 1 ? "" : "s") : "") + ")." + (impWarnings.length ? " " + impWarnings[0] : "") + " Click OK to apply.", "");
+      return true;
+    }
+    async function importStackupFile() {
+      const pick = ctx.pickFile || globalThis.AtriumIO?.pickFile;
+      if (!pick) {say("File picking is unavailable in this build.", "error"); return;}
+      try {
+        const f = await pick([".stackup"]);
+        if (!f) return;
+        const parser = globalThis.AtriumAltiumStackup || (globalThis.AtriumLazy?.modules?.().includes("AtriumAltiumStackup") ? await AtriumLazy.need("AtriumAltiumStackup") : null);
+        if (!parser) throw Error("Altium stackup importer is unavailable.");
+        const data = typeof f.arrayBuffer === "function" ? new Uint8Array(await f.arrayBuffer()) : typeof f.text === "function" ? await f.text() : f.bytes || f.data || f.content || "";
+        loadImportedStack(parser.parse(data));
+      } catch (error) {say(error?.message || String(error), "error");}
     }
     // Via Types tab
     const viaTable = el("table", null, "ui-table stk-table stk-vias", {"aria-label":"Drill pairs"});
@@ -2057,10 +2117,28 @@ globalThis.AtriumStackup = (() => {
       const cu = copperRows(), drill = pairs.map(p => ({from:keyAt(cu.indexOf(p.a), cu.length), to:keyAt(cu.indexOf(p.b), cu.length)}));
       const movesByKey = {};
       for (const [k, r] of moves) if (r.orig) movesByKey[k] = r.orig;
-      const result = plan(doc, defs, layers, {moves:movesByKey, drillPairs:drill, project, extras:extras()});
+      const result = plan(doc, defs, layers, {moves:movesByKey, drillPairs:drill, project, extras:extras(), source:stackSource});
       if (!result.ok) {select("stackup"); say(result.problems.join(" "), "error"); return;}
       let moved = 0;
-      try {ctx.edit(() => {moved = apply(doc, defs, result);});}
+      try {
+        ctx.edit(() => {
+          moved = apply(doc, defs, result);
+          if (pendingRuleLayers !== undefined) {
+            if (pendingRuleLayers && Object.keys(pendingRuleLayers).length) doc.sourceRuleLayers = JSON.parse(JSON.stringify(pendingRuleLayers));
+            else delete doc.sourceRuleLayers;
+          } else if (doc.sourceRuleLayers) {
+            const keptOrig = new Set(rows.filter(r => isCopper(r.layer) && r.orig).map(r => r.orig));
+            const remapped = [...result.map].some(([a, b]) => a !== b) || Object.values(doc.sourceRuleLayers).some(v => v != null && !keptOrig.has(v));
+            if (remapped) {
+              const nextMap = {};
+              for (const [k, v] of Object.entries(doc.sourceRuleLayers)) {
+                nextMap[k] = v != null && keptOrig.has(v) ? (result.map.get(v) ?? v) : null;
+              }
+              doc.sourceRuleLayers = nextMap;
+            }
+          }
+        });
+      }
       catch (error) {say(error.message, "error"); return;}
       ctx.info?.("Layer stack saved · " + copperOf(result.stackup).length + " copper layers · " + both(total(result.stackup)) + (result.stackup.substacks ? " · " + (result.stackup.substacks.length + 1) + " substacks" : "") + (moved ? " · " + moved + " layer references updated" : ""));
       dirty = false; d.close();
@@ -2076,6 +2154,11 @@ globalThis.AtriumStackup = (() => {
     function confirmDiscard() {return typeof confirm !== "function" || confirm("Discard the layer stack changes?");}
     d.addEventListener("close", () => d.remove(), {once:true});
     document.body.append(d);
+    const preImport = ctx.importStackup || ctx.importedStack;
+    if (preImport) {
+      try {loadImportedStack(preImport, {initial:true});}
+      catch (error) {say(error?.message || String(error), "error");}
+    }
     paintSubBar(); paintRows(); select(ctx.tab && panels[ctx.tab] ? ctx.tab : "stackup"); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: () => tbody.querySelector('[aria-selected="true"]'), defaultAction: false}); d.showModal();
     tbody.querySelector('[aria-selected="true"]')?.focus();
     return d;

@@ -17,7 +17,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "sch-import",
+for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "altium-ids", "import-link", "source-file", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "variants", "zip", "bom"]) require(appFile(f + ".js"));
 const REPORTS = require("../support/altium-reports.cjs"), A = Atrium, B = AtriumBOM, V = AtriumVariants;
 const ref = REPORTS.reference(), FIX = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
@@ -48,6 +48,7 @@ for (const r of read) { p.documents.push(...(r.documents || [])); p.library.push
 const manifest = read.find(r => r.manifest)?.manifest;
 if (manifest?.parameters) p.parameters = {...manifest.parameters};
 AtriumImportLink.reconcile(p, p.documents);
+AtriumImportLink.applyVariants(p, manifest);
 A.validate(p);
 const variant = V.list(p).find(v => v.name.toLowerCase() === VARIANT.toLowerCase()) || null;
 const collected = B.collect(p, {variant: variant ? variant.id : null}), bom = B.build(collected);

@@ -7,8 +7,6 @@ globalThis.AtriumPastePlan = (() => {
   const P=AtriumPlacement;
   function prepare(project,doc,clip,defs){
     if(!clip || clip.kind!==doc.kind)throw Error("Paste into a "+(clip?.kind==="pcb"?"PCB layout":"schematic")+" document.");
-    const labs=clip.items.some(i=>A.notebookItemKind?.(i))?globalThis.AtriumLabs?.notebookSignal():null;
-    if(labs?.aborted)throw Error("Notebook items are read-only while notebook features are off.");
     const cutIds=clip.cut && clip.doc===doc.id?new Set(clip.items.map(i=>i.id)):null;
     const cutRefs=cutIds?new Set(clip.items.filter(i=>i.kind==="part").map(i=>i.ref.toUpperCase())):null;
     const restore=cutIds && !doc.items.some(i=>cutIds.has(i.id) || i.kind==="part"&&cutRefs.has(i.ref.toUpperCase()));
@@ -86,7 +84,6 @@ globalThis.AtriumPastePlan = (() => {
     const bounds=A.docBounds({...doc,outline:[],items},defsForPreview);
     const media=globalThis.AtriumClipboardMedia,transfer=media?.binding(clip);
     return {items,defs:defsForPreview,bounds,cancel(){if(transfer)media.cancel(transfer);},commit(at){
-      if(labs?.aborted)throw Error("Notebook items are read-only while notebook features are off.");
       checkImages();
       if(transfer)media.commit(clip,doc,transfer);
       for(const def of newDefs)project.library.push(def);

@@ -1,16 +1,30 @@
-/* xSignals Wizard (AtriumXSignals.open). Builds on .work-dialog / .work-form from workflows.css. */
-.xs-dialog {width:min(860px,calc(100vw - 40px));max-height:min(86vh,820px);display:flex;flex-direction:column;padding:16px 24px}
-.xs-dialog[open] {display:flex}
-.xs-head h2 {margin:0}
-.xs-note {margin:4px 0 8px;font-size:var(--fs-12);color:var(--muted)}
-.xs-form select[multiple] {min-height:72px}
-.xs-check {display:flex;align-items:center;gap:6px;font-size:var(--fs-12);color:var(--muted)}
-.xs-status {margin:8px 0 4px;font-size:var(--fs-12);color:var(--muted)}
-.xs-status.bad {color:var(--error)}
-.xs-preview {flex:1 1 auto;min-height:120px;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--line)}
-.xs-table {width:100%;border-collapse:collapse;font-size:var(--fs-12)}
-.xs-table th {position:sticky;top:0;z-index:var(--z-sticky);background:var(--panel-head);color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-medium);text-align:left;padding:4px 8px;border-bottom:1px solid var(--line)}
-.xs-table td {padding:4px 8px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* xSignals Wizard (AtriumXSignals.open). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
+.xs-dialog.ui-dialog {
+  --ui-dialog-width:min(820px,calc(100vw - 32px));
+  --ui-dialog-max-height:min(86vh,720px);
+  --ui-workspace-side:304px;
+}
+.xs-side .ui-prop-row {grid-template-columns:84px minmax(0,1fr);align-items:center;min-block-size:0}
+.xs-topo {border-radius:var(--r-md);background:var(--soft);padding:var(--s-4)}
+.xs-topo svg {display:block;width:100%;height:auto}
+.xs-loads-hd {display:flex;align-items:center;justify-content:space-between;gap:var(--s-6);margin-block-start:var(--s-2)}
+.xs-loads-label {display:inline-flex;align-items:center;gap:var(--s-6);font-size:var(--fs-12);color:var(--muted)}
+.xs-loads {
+  display:flex;flex-direction:column;gap:0;max-height:150px;overflow:auto;overscroll-behavior:contain;
+  border-block:1px solid var(--soft);
+}
+.xs-loads .ui-checkbox-row {min-block-size:var(--ctl-h);padding-inline:var(--s-2);font-size:var(--fs-12);border-block-end:1px solid var(--soft)}
+.xs-loads .ui-checkbox-row:last-child {border-block-end:0}
+.xs-side .ui-switch-row {display:flex;align-items:center;justify-content:space-between;min-block-size:var(--ctl-h);font-size:var(--fs-12)}
+.xs-main-title {display:inline-flex;align-items:center;gap:var(--s-6);font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--ink)}
+.xs-status-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.xs-preview {display:flex;flex-direction:column;min-height:180px}
+.xs-preview > .ui-empty {margin:auto}
+.xs-table th {position:sticky;top:0;z-index:var(--z-sticky);white-space:nowrap}
+.xs-table td {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .xs-table tr[data-role=other] td:first-child {color:var(--faint)}
-.xs-sub {margin:8px 0 4px;font-size:var(--fs-12);font-weight:var(--fw-semibold)}
-.xs-rules {margin:0 0 8px;padding-left:18px;font-size:var(--fs-11);color:var(--muted)}
+.xs-mono {font-family:var(--mono);font-size:var(--fs-11)}
+.xs-muted {color:var(--muted);font-size:var(--fs-11)}
+.xs-rules-box {padding:var(--s-8) var(--s-16);border-block-start:1px solid var(--line);background:var(--chrome);flex:none}
+.xs-rules-title {margin:0 0 var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.xs-rules {margin:0;padding-inline-start:var(--s-16);font-size:var(--fs-11);color:var(--muted);display:grid;gap:var(--s-2)}

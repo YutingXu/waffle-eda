@@ -76,8 +76,9 @@ expect("polygn pour", label("Polygon Pour"));              // typo
 expect("plygon", label("Polygon Pour"));                   // typo as the word is typed
 expect("zone", label("Polygon Pour"));                     // KiCad synonym
 expect("copper pour", label("Polygon Pour"));              // synonym phrase
-expect("gerber", label("Fabrication Outputs…"), 3);        // synonym
-expect("gerbr", label("Fabrication Outputs…"), 3);         // synonym with a typo
+// PR #169 added three literal "Gerber" commands (Viewer, Overlay, Compare Gerbers) that rank ahead of fab's synonym match.
+expect("gerber", label("Fabrication Outputs…"), 5);        // synonym
+expect("gerbr", label("Fabrication Outputs…"), 5);         // synonym with a typo
 expect("bom", label("Bill of Materials…"));                // initials
 expect("r12", e => e.label === "R12" && e.kind === "component"); // designator first, before R120..R129
 expect("R1", e => e.label === "R1" && e.kind === "component");

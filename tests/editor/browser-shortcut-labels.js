@@ -89,7 +89,7 @@ module.exports = async function shortcutLabels(browser) {
         AtriumKeymap.setBindings("save", ["Mod+Alt+F7"]);
         AtriumKeymap.setBindings("split-toggle", ["Mod+F9"]);
         AtriumKeymap.setBindings("measure", ["Mod+F2"]);
-        AtriumKeymap.setBindings("command-palette", ["Meta+Shift+F8"]);
+        AtriumKeymap.setBindings("search", ["Meta+Shift+F8"]);
       });
       const quickSave = page.locator('.quick-access [data-action="save"]');
       await assertTitle(quickSave, "Save", "save");
@@ -178,12 +178,12 @@ module.exports = async function shortcutLabels(browser) {
       assert.equal(await action("window", "split-right").getAttribute("data-hint"), await hintFor("split-right"));
       await page.keyboard.press("Escape");
 
-      // View › Command Palette… shows the live key before the palette loads (the app bar has no Search field).
-      const paletteItem = action("view", "command-palette");
+      // View › Quick Search… shows the live key before the palette loads (the app bar has no Search field).
+      const paletteItem = action("view", "search");
       await summary("view").click();
       await paletteItem.waitFor();
-      assert.equal(await paletteItem.getAttribute("data-hint"), await hintFor("command-palette"));
-      assert.equal(await paletteItem.getAttribute("aria-description"), await hintFor("command-palette", true));
+      assert.equal(await paletteItem.getAttribute("data-hint"), await hintFor("search"));
+      assert.equal(await paletteItem.getAttribute("aria-description"), await hintFor("search", true));
       assert.equal(await page.evaluate(() => typeof globalThis.AtriumPalette), "undefined", "the cold menu exposes live keys before the palette loads");
       await paletteItem.click();
       releasePalette();
@@ -214,7 +214,7 @@ module.exports = async function shortcutLabels(browser) {
       await assertCaps(saveRow.locator(".ui-shortcut"), "Mod+Alt+F7 U U N");
       assert.equal(await saveRow.locator(".ui-shortcut-step").count(),4,"a real palette sequence draws one group for every step");
       assert.equal(await input.inputValue(), "save");
-      assert.equal(await palette.getByRole("button", {name:"Remove Commands scope"}).isVisible(), true);
+      assert.equal(await palette.locator('.nav-palette-scopes [data-palette-filter="commands"][aria-pressed="true"]').isVisible(), true);
       await input.fill(">qzxqzxqzx");
       await assertCaps(escape.locator(".ui-shortcut"), "Escape");
       await page.keyboard.press("Escape");

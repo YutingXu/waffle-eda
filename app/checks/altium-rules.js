@@ -30,6 +30,9 @@ globalThis.AtriumAltiumRules = (() => {
     else {try {text = new TextDecoder("utf-8", {fatal:true}).decode(bytes);} catch {text = new TextDecoder("windows-1252").decode(bytes);}}
     const lines = text.replace(/^\uFEFF/,"").trimEnd().replace(/¶$/,"").split(terminator).filter(s=>s.trim());
     if (!lines.length) throw Error("No Altium design rules found in the file.");
+    if (/^DRC Rules Export File\b/i.test(lines[0].trim())) {
+      throw Error("This file is an Altium Gerber DRC summary export, which omits rule scopes and units. Export the full rules from Altium (Design \u2192 Rules \u2192 Export Rules\u2026) instead.");
+    }
     return validate(lines);
   }
   function binary(bytes, kinds) {

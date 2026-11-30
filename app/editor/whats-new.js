@@ -15,7 +15,7 @@ globalThis.AtriumWhatsNew = (() => {
     ["Live Pours", "Pours repour in the background as you edit.", "Tools › Polygon Pours", "pour-live"],
     ["Via Stitching and Fencing", "Fence tracks, stitch board edges and areas, add return-path vias.", "Tools › Via Stitching", "fence-selected"],
     ["3D Layout", "Orbit the board in 3D. Switch between planning, 2D and 3D from the View menu.", "View › 3D Layout Mode", "view-3d"],
-    ["Command Palette", "Every command, document, setting and object in one search box.", "View › Command Palette…", "command-palette"]
+    ["Quick Search", "Every command, document, setting and object in one search box.", "View › Quick Search…", "search"]
   ];
   function open(host) {
     const NC = globalThis.AtriumNavCommon, S = globalThis.AtriumShell, el = NC.el, KM = globalThis.AtriumKeymap, kind = host?.doc?.()?.kind || "pcb";
@@ -32,7 +32,7 @@ globalThis.AtriumWhatsNew = (() => {
       if (hint) li.append(AtriumShortcut.render(hint, {variant:"inline"}));
       list.append(li);
     }
-    const intro = el("p", "Recent features and where to find them. Every command is also in the Command Palette.", "side-note");
+    const intro = el("p", "Recent features and where to find them. Every command is also in Quick Search.", "side-note");
     if (!S?.dialog) {host?.info?.("What's New: " + ITEMS.map(i => i[0]).join(", ")); return null;}
     return S.dialog({title:"What’s New", body:[intro, list], className:"whats-new", actions:[
       {label:"Keyboard Shortcuts", run:() => {host?.act?.("shortcuts");}},

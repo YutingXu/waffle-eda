@@ -91,7 +91,6 @@ async function run(browser) {
     await page.evaluate(ids => AtriumNavHost.select(ids, ids[0]), ids);
     await page.waitForFunction(() => AtriumKeymap.command("butter.macros.alias.width-and-rules"));
     await page.locator("#canvas").focus();
-    await page.evaluate(() => AtriumPrefs.set("labs.notebook", true));
     const bounds = await page.locator("#canvas").boundingBox();
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     await page.keyboard.press("/");

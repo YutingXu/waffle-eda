@@ -626,7 +626,6 @@ async function verifyNativeSearch(browser,viewport,errors) {
     const body = html.replace("<head>", `<head><script>(${mockMacShortcutHost})();
 ${bridge}</script>`);
     await page.route(url, route=>route.fulfill({contentType:"text/html; charset=utf-8",body}), {times:1});
-    await require("../fixtures/notebook-labs.cjs").profile(page);
     await page.goto(url);
     const welcome = page.locator("dialog.sp-dialog[open]");
     await welcome.locator("[data-start-action=demo]").click();
@@ -725,7 +724,6 @@ module.exports = async function editorChrome(browser,{report} = {}) {
       page.on("pageerror", error=>errors.push(error.message));
       page.on("console", message=>{if (message.type()==="error") errors.push(message.text());});
       await page.addInitScript(()=>{Object.defineProperty(navigator,"platform",{value:"MacIntel"});});
-      await require("../fixtures/notebook-labs.cjs").profile(page);
       try {
         await page.goto(url);
         await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();

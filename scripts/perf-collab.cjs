@@ -191,11 +191,10 @@ async function session(browser, base, mode, relayInfo, {saveFirst = false} = {})
   const errors = [];
   for (const page of pages) {
     page.on("pageerror", e => errors.push(e.message));
-    // Notebook features (tables) are a preview preference; set it, then load the editor again.
     await page.goto(base + "/app/index.html");
     // Design insights (app/checks/insights-ui.js) run a long idle pass on this board with or without a
     // session; they are off unless --insights, so that idle and cost numbers are the session's own.
-    await page.evaluate(insights => { AtriumPref.set("labs.notebook", true); AtriumPref.set("insights.enabled", insights); }, insightsOn);
+    await page.evaluate(insights => { AtriumPref.set("insights.enabled", insights); }, insightsOn);
     await page.goto(base + "/app/index.html");
     await page.getByRole("button", {name:"Continue to editor"}).click();
     await page.evaluate(async relayOnly => {
@@ -264,8 +263,7 @@ async function setupKinds(page) {
       H.edit(() => sch.items.push({kind:"textframe", id:"pc-table", x:0, y:0, w:40, h:25, text:"Input", widget:{type:"table", state, fallback:{type:"text", text:"Input"}}}), "Add table");
       AtriumCollabLive.flush();
       const made = H.project().documents.find(d => d.id === sch.id)?.items.find(i => i.id === "pc-table");
-      table = {doc: sch.id, rows: state.rows.map(r => r.id), cols: state.columns.map(c => c.id), ok: !!made?.widget, exists: !!made, keys: made ? Object.keys(made) : null,
-        notebook: globalThis.AtriumLabs?.notebookEnabled?.() ?? null};
+      table = {doc: sch.id, rows: state.rows.map(r => r.id), cols: state.columns.map(c => c.id), ok: !!made?.widget, exists: !!made, keys: made ? Object.keys(made) : null};
       H.selectDocument(board.id);
     } catch (e) { table = {error: e.message}; }
     // Load the duplicate/paste modules once, outside the measurement.

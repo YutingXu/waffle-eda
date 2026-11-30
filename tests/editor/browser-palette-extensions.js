@@ -147,7 +147,7 @@ async function detailFallback(page, detail) {
 }
 async function themeRun(browser, theme) {
   const page = await browser.newPage({viewport: {width: 1280, height: 900}, deviceScaleFactor: 1}); page.setDefaultTimeout(12000);
-  await require("../fixtures/notebook-labs.cjs").profile(page,{"general.startPage":"never"});
+  await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs",version:1,values:{"general.startPage":"never"}})));
   const errors = [], external = [], pictures = {};
   await page.context().setOffline(true);
   page.on("pageerror", e => errors.push(e.message)); page.on("request", r => { if (!/^(file|data|blob):/.test(r.url())) external.push(r.url()); });

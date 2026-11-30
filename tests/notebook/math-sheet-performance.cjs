@@ -105,7 +105,6 @@ async function browserPan() {
   const browser = await chromium.launch({ channel: "chrome" }),
     page = await browser.newPage({ viewport: { width: 1370, height: 860 } });
   try {
-    await require("../fixtures/notebook-labs.cjs").profile(page);
     await page.addInitScript(() => {
       const measure = (window.mathPaints = { seen: [], draws: 0, cold: 0 });
       for (const key of ["AtriumCanvas", "AtriumMath"])

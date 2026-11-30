@@ -27,8 +27,7 @@ globalThis.AtriumCanvasInput = (() => {
   }
   function setModifiers(next = {}) { for (const key of Object.keys(keys)) keys[key] = !!next[key]; }
   const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  // Two-finger coasting and turning are notebook camera features; Preview keeps plain pan and pinch.
-  const cameraPref = key => globalThis.AtriumLabs?.notebookEnabled() !== false && !!globalThis.AtriumCamera?.cfg[key];
+  const cameraPref = key => !!globalThis.AtriumCamera?.cfg[key];
   const client = e => [e.clientX, e.clientY];
   function local(c, at) { const r = c.getBoundingClientRect(); return [at[0] - r.left, at[1] - r.top]; }
   function dispatch(c, type, detail) {

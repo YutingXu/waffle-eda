@@ -520,7 +520,16 @@ globalThis.AtriumFabOutputs = (() => {
     const planeLayers = new Set(doc.items.filter(i => i.kind === "polygon" && i.powerPlane).map(i => i.layer));
     const pinNames = new Map();
     function pinNameOf(defId, number) {
-      if (!pinNames.has(defId)) pinNames.set(defId, new Map((defs.get(defId)?.symbol?.pins || []).map(q => [String(q.number), String(q.name ?? "")])));
+      if (!pinNames.has(defId)) {
+        const def = defs.get(defId), m = new Map();
+        for (const q of def?.symbol?.pins || []) {
+          const pinName = String(q.name ?? "");
+          for (const padNum of A.padsForPin ? A.padsForPin(def, q.number) : [String(q.number)]) {
+            if (!m.has(padNum)) m.set(padNum, pinName);
+          }
+        }
+        pinNames.set(defId, m);
+      }
       const name = pinNames.get(defId).get(number) || "";
       return name && name !== number ? name : "";
     }
@@ -559,7 +568,7 @@ globalThis.AtriumFabOutputs = (() => {
       const sp = layer === "Multi" ? span(p) : null;
       const cu = sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : [];
       const plain = optionalLands && d > 0 && !npth && sp && isPlainThrough(p,sp);
-      const meta = {net: net || "", ref: parent?.ref, pin: p.number != null ? String(p.number) : undefined, use: "pad"};
+      const meta = {net: net || "", ref: parent?.ref, pin: p.number != null ? String(p.number) : undefined, use: "pad", ...(p.thermalVia ? {thermalVia: true} : {})};
       // Pin function for the X2 .P attribute: the schematic pin name when it says more than the number.
       const pinName = parent && meta.pin != null ? pinNameOf(parent.def, meta.pin) : "";
       if (pinName) meta.pinName = pinName;
@@ -1018,14 +1027,15 @@ globalThis.AtriumFabOutputs = (() => {
       // A partial turn whose endpoints share a plot coordinate must never become a full circle.
       if (sameXY(start, end) && Math.abs(A.arcSweep(g)) < 360) {
         const mid = out(A.arcPoint(g, g.start + A.arcSweep(g) / 2));
-        lines.push(arcCommand(g, start, mid), arcCommand(g, mid, end));
+        if (sameXY(mid, out(g.c))) lines.push("G01*", xy(end) + "D01*");
+        else lines.push(arcCommand(g, start, mid), arcCommand(g, mid, end));
       } else lines.push(arcCommand(g, start, end));
     }
     function arcStroke(g, points, width, fn) {
       const start = out(A.arcPoint(g, g.start)), end = out(A.arcPoint(g, g.end)), center = out(g.c);
       const sweep = A.arcSweep(g);
       // A zero offset is invalid. Coincident quantised endpoints mean a complete turn in Gerber.
-      if (sameXY(start, center) || sameXY(start, end) && Math.abs(sweep) < 180) {
+      if (sameXY(start, center) || sameXY(end, center) || sameXY(start, end) && Math.abs(sweep) < 180) {
         const C = AtriumGeometryCurves;
         // Keep the six-degree replay used by old Drill Drawing at coarse plot grids.
         stroke(points ?? C.project([C.arcEdge(g, sweep)], 1 / (scale * mult),
@@ -1044,9 +1054,13 @@ globalThis.AtriumFabOutputs = (() => {
       let cur = out(S.head(c[0])), linear = true;
       lines.push(xy(cur) + "D02*");
       for (const g of c) {
-        const q = out(S.tail(g));
-        if (g.kind === "arc" && !sameXY(cur, out(g.c)) && (!sameXY(cur, q) || Math.abs(A.arcSweep(g)) >= 180)) {
-          drawArc(g, cur, q); linear = false;
+        const p = out(S.head(g)), q = out(S.tail(g)), center = g.kind === "arc" ? out(g.c) : null;
+        if (g.kind === "arc" && !sameXY(p, center) && !sameXY(q, center) && (!sameXY(p, q) || Math.abs(A.arcSweep(g)) >= 180)) {
+          if (p[0] !== cur[0] || p[1] !== cur[1]) {
+            if (!linear) { lines.push("G01*"); linear = true; }
+            lines.push(xy(p) + "D01*");
+          }
+          drawArc(g, p, q); linear = false;
         } else {
           if (!linear) { lines.push("G01*"); linear = true; }
           if (q[0] !== cur[0] || q[1] !== cur[1]) lines.push(xy(q) + "D01*");
@@ -1139,7 +1153,8 @@ globalThis.AtriumFabOutputs = (() => {
         else if (f.t === "circle") {
           const s = out([f.c[0] + f.r, f.c[1]]), c = out(f.c);
           select(aperture("C," + val(f.width), f.fn));
-          lines.push(xy(s) + "D02*", "G03" + xy(s) + "I" + (c[0] - s[0]) + "J" + (c[1] - s[1]) + "D01*", "G01*");
+          if (sameXY(s, c)) lines.push(xy(c) + "D02*", xy(c) + "D01*");
+          else lines.push(xy(s) + "D02*", "G03" + xy(s) + "I" + (c[0] - s[0]) + "J" + (c[1] - s[1]) + "D01*", "G01*");
           draws++;
         } else if (f.t === "flash") {
           const g = plotPad(f, o);

@@ -5,7 +5,6 @@ module.exports=async function(browser){
     const page=await browser.newPage({viewport:{width:1250,height:900},hasTouch:true}),errors=[];
     page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(7000);
     try{
-      await require("../fixtures/notebook-labs.cjs").profile(page);
       await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
       await page.evaluate(async theme=>{

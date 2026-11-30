@@ -22,7 +22,7 @@ globalThis.AtriumLibraryDiff = (() => {
   const isCourtyard = s => /courtyard|mechanical ?15|mech15/i.test(String(s.layer || "") + " " + String(s.style || ""));
 
   // ------------------------------------------------------------------ comparison
-  function pinMap(sym) { const m = new Map(); for (const p of sym?.pins || []) m.set(String(p.number) + "|" + (p.part || 0), p); return m; }
+  function pinMap(sym) { const m = new Map(); for (const p of sym?.pins || []) m.set(String(p.number) + "|" + (p.part || 0) + "|" + (p.alt == null ? "" : p.alt ? "a" : "n"), p); return m; }
   function padMap(fp) { const m = new Map(); for (const p of fp?.pads || []) { const k = String(p.number ?? ""); if (!k || p.thermalVia) continue; if (!m.has(k)) m.set(k, p); } return m; }
   function compare(a, b) {
     const out = {fields: [], params: [], pins: {added: [], removed: [], changed: [], moved: []}, pads: {added: [], removed: [], moved: [], resized: []},
@@ -31,6 +31,10 @@ globalThis.AtriumLibraryDiff = (() => {
     out.fields.push(...L().sourceChanges(a, b));
     const previousPackage = a?.footprint?.name || a?.footprintName, nextPackage = b?.footprint?.name || b?.footprintName;
     if ((previousPackage || "") !== (nextPackage || "")) out.fields.push({key: "Package", before: previousPackage || "", after: nextPackage || ""});
+    if (stable(a?.pinMap || null) !== stable(b?.pinMap || null)) {
+      const fmt = m => m ? Object.keys(m).length + " mapped" : "1:1";
+      out.fields.push({key: "Pin map", before: fmt(a?.pinMap), after: fmt(b?.pinMap)});
+    }
     const pa = obj(a?.parameters) ? a.parameters : {}, pb = obj(b?.parameters) ? b.parameters : {};
     for (const k of [...new Set([...Object.keys(pa), ...Object.keys(pb)])].sort(natural)) if (String(pa[k] ?? "") !== String(pb[k] ?? "")) out.params.push({key: k, before: pa[k] ?? "", after: pb[k] ?? "", sourcing: MPN.test(k.trim())});
     if (!!a?.symbol !== !!b?.symbol) {
@@ -72,7 +76,7 @@ globalThis.AtriumLibraryDiff = (() => {
     const users = [], designators = new Set(), lostNets = [], routedPads = [], gates = [], joinedNets = [];
     const incoming = {...next, id: def.id}, mirror = project.library.find(x => x.mirrorOf === def.id);
     const pinsChanged = (def.symbol?.parts || 1) !== (next.symbol?.parts || 1) || !!def.symbol?.alternate !== !!next.symbol?.alternate ||
-      stable(def.symbol?.pins || []) !== stable(next.symbol?.pins || []);
+      stable(def.pinMap || null) !== stable(next.pinMap || null) || stable(def.symbol?.pins || []) !== stable(next.symbol?.pins || []);
     const keepPads = padMap(next.footprint);
     const lands = comparison?.pads || L().compareLands(def.footprint, next.footprint);
     const affectedPads = new Set([...lands.moved.map(m => m.before), ...lands.removed].map(p => String(p.number)));

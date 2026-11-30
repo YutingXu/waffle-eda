@@ -32,7 +32,7 @@ async function main(){
   try{
     // Wire before loading so the route also catches any WebSocket the app opens during startup. A route
     // added after loading would still catch the sockets the session opens later.
-    const options={prefs:{"labs.notebook":true},setup:page=>wire(page,port)};
+    const options={setup:page=>wire(page,port)};
     const alice=await editor(browser,port,"Ada",url,options),bob=await editor(browser,port,"Ben",url,options),A=alice.page,B=bob.page;
     await Promise.all([A,B].map(page=>page.evaluate(()=>{globalThis.RTCPeerConnection=undefined;})));
     const [wa,wb]=[alice.setup,bob.setup];

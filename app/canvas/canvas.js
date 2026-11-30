@@ -65,6 +65,7 @@ globalThis.AtriumCanvas = (() => {
   }
   const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const localBox=PCB.localBounds, partBox=PCB.partBounds;
+  const partGeom=(def,kind,i)=>{const g=A.geometries(def,kind);return A.gate?A.gate(g,i):g;};
   function boxCorners(b) { return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]; }
   function drawPath(ctx, points, closed = false) {
     if (!points?.length) return false;
@@ -249,7 +250,7 @@ globalThis.AtriumCanvas = (() => {
     if(stroke!==null){ctx.lineWidth=Math.max(.9/scale,stroke);ctx.stroke();}
   }
   function referencePositions(item, def, kind, scale) {
-    const b = partBox(item,A.geometries(def,kind));
+    const b = partBox(item,partGeom(def,kind,item));
     if (kind === "pcb") {
       const h = .68;
       return {ref:[(b[0]+b[2])/2,b[1]-.39],refSize:h,align:"center"};
@@ -485,7 +486,7 @@ globalThis.AtriumCanvas = (() => {
       return b&&expand(b,width/2);
     }
     if(i.kind==="part"){
-      const def=doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),geom=A.geometries(def,doc.kind);
+      const def=doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),geom=partGeom(def,doc.kind,i);
       let b=A.bounds(boxCorners(geometryPaintBox(geom,pcb)).map(p=>A.world(p,i)));
       const labels=pcb&&i.mirror?geom?.shapes:variableFootprintText.get(geom);
       for(const s of labels||[]){
@@ -510,6 +511,7 @@ globalThis.AtriumCanvas = (() => {
       }
       if(!pcb&&SCH&&!def?.sourceSymbolShapes)for(const pin of def?.schDrawing?.pins||[]){
         if(pin.part>0&&pin.part!==(i.unit||i.part||1))continue;
+        if(pin.alt!=null&&!!pin.alt!==!!i.alt)continue;
         const start=A.world(pin.start,i),end=A.world(pin.end,i),mid=[(start[0]+end[0])/2,(start[1]+end[1])/2];
         const font=def.schDrawing.pinFont;
         if(pin.name)b=union(b,discBox(...start,(font?Math.abs(pin.nameMargin??1.778):.6)+textHalo(pin.name,pin.nameFont?.size||font?.size||SCH.fontSize)));
@@ -556,12 +558,6 @@ globalThis.AtriumCanvas = (() => {
     const accent=pcb ? PCB.system.selection : SCH?.select||color.select;
     const schBox=(b)=>SCH?SCH.selection(ctx,b,scale):selectionBox(ctx,b,scale,false);
     const schObj=!pcb&&globalThis.AtriumSchObjects;
-    if(!pcb && globalThis.AtriumLabs?.notebookEnabled()===false && A.notebookItemKind(i)){
-      const compat=globalThis.AtriumNotebookCompat;
-      if(compat)compat.draw(ctx,i,doc,{...opts,scale,selected,schBox});
-      else if(!globalThis.AtriumLazy?.pending?.("AtriumNotebookCompat"))globalThis.AtriumLazy?.need?.("AtriumNotebookCompat").then(()=>globalThis.AtriumNavHost?.invalidate?.(),()=>{});
-      return;
-    }
     const markup=pcb?null:globalThis.AtriumMarkup;
     if(markup?.kind(i)){
       if(opts.notesDeferred)return;
@@ -576,7 +572,7 @@ globalThis.AtriumCanvas = (() => {
     }
     if (i.kind==="part") {
       drawPart(ctx,i,doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),doc.kind,scale,opts,substrate);
-      if (selected) pcb ? boardSelectionBox(ctx,partBox(i,A.geometries(getDef(defs,i,doc),doc.kind)),scale) : schBox(partBox(i,A.geometries(getDef(defs,i,doc),doc.kind)));
+      if (selected) pcb ? boardSelectionBox(ctx,partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)),scale) : schBox(partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)));
     } else if (i.keepout===true && pcb && i.points && globalThis.AtriumPCBDraw) {
       return AtriumPCBDraw.drawKeepout(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false),bandBounds});
     } else if (i.dimension && pcb && globalThis.AtriumPCBDraw) {
@@ -822,7 +818,7 @@ globalThis.AtriumCanvas = (() => {
   let bodyHit=false;
   function hitDistance(i, p, defs, doc, tol, scale, opts) {
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
-    if(doc.kind==="schematic" && globalThis.AtriumLabs?.notebookEnabled()!==false && globalThis.AtriumMarkup?.kind(i))return AtriumMarkup.hit(i,doc,p,tol,opts);
+    if(doc.kind==="schematic" && globalThis.AtriumMarkup?.kind(i))return AtriumMarkup.hit(i,doc,p,tol,opts);
     if(i.dimension && doc.kind==="pcb" && globalThis.AtriumPCBDraw)return AtriumPCBDraw.dimensionHit(i,p);
     if(doc.kind!=="pcb"&&globalThis.AtriumSchObjects?.KINDS.has(i.kind))return AtriumSchObjects.hit(i,p,tol);
     if (i.points) {
@@ -2057,7 +2053,7 @@ globalThis.AtriumCanvas = (() => {
       else{
         if(!area){lodUsed=false;orderUsed=null;}
         opts={...opts,imageViewport:viewport};
-        if(!opts.notesDeferred && globalThis.AtriumLabs?.notebookEnabled()!==false && globalThis.AtriumMarkup && doc.kind==="schematic"){
+        if(!opts.notesDeferred && globalThis.AtriumMarkup && doc.kind==="schematic"){
           opts={...opts,leaderDrawn:true,noteIndexes:new Map(),drawnGestures:new Set(),notesPolicy:AtriumMarkup.policy(doc,opts),notesDark:AtriumMarkup.darkPaper(opts)};
           AtriumMarkup.drawLeaders(ctx,doc,defs,opts,viewport);
         }
@@ -2264,7 +2260,7 @@ globalThis.AtriumCanvas = (() => {
       for(const i of nearby){
         if((doc.kind==="pcb"?!boardVisible(i,opts):!visible(i,opts.hidden)) || i.id===opts.exclude)continue;
         if(i.kind==="part"){
-          const def=getDef(defs,i,doc),b=partBox(i,A.geometries(def,doc.kind));
+          const def=getDef(defs,i,doc),b=partBox(i,partGeom(def,doc.kind,i));
           if(p[0]<b[0]-distance || p[0]>b[2]+distance || p[1]<b[1]-distance || p[1]>b[3]+distance)continue;
           for(const pin of A.pins(i,def,doc.kind)) {
             if(!pin.hidden && (doc.kind!=="pcb" || canContact(pin,i,opts)))consider(pin.at);
@@ -2289,7 +2285,7 @@ globalThis.AtriumCanvas = (() => {
       return best || q;
     }
     function selectable(item,doc,opts,defs){
-      const kind=doc.kind==="schematic" && globalThis.AtriumLabs?.notebookEnabled()!==false && globalThis.AtriumMarkup?.kind(item);
+      const kind=doc.kind==="schematic" && globalThis.AtriumMarkup?.kind(item);
       if(kind && !AtriumMarkup.policy(doc,opts).hit({kind,id:item.id}))return false;
       if(doc.kind!=="pcb")return visible(item,opts.hidden);
       if(item.kind!=="part")return boardVisible(item,opts) || PCB.traceOpenings(item,boardLayer(item)).some(o=>boardVisible(o,opts));

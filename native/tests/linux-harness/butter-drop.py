@@ -69,7 +69,6 @@ def main():
                 """))
                 probe.begin(editor, """(async()=>{
                   const h=AtriumNavHost;
-                  AtriumPrefs.set("labs.notebook",true);
                   await h.selectDocument(h.project().documents.find(doc=>doc.kind==="schematic").id);
                   AtriumPrefs.set("butter.drop",true);
                   AtriumPrefs.set("butter.datasheets",true);

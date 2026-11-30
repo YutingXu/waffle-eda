@@ -41,8 +41,6 @@ async function test(browser) {
     const step=s=>{if(process.env.NOTES_DEBUG)console.log(theme,s);};
     const page=await browser.newPage({viewport:{width:1460,height:900},hasTouch:true}),errors=[];
     page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(9000);
-    // Sticky notes and the / palette belong to the Notebook Experimental feature (labs.notebook); opt in.
-    await require("../fixtures/notebook-labs.cjs").profile(page);
     try{
       await page.goto(pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();

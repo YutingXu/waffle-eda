@@ -138,7 +138,7 @@ async function crossDocumentPaste() {
     return {assetRef:ref,assetToken:"verified-"+transfers.length,ownerId:options.ownerId};
   }};
   globalThis.File ||= class File {constructor(parts,name,{type}){this.type=type;}};
-  globalThis.AtriumLabs={butterEnabled:f=>f==="visualHistory",notebookEnabled:()=>true,notebookSignal:()=>null};
+  globalThis.AtriumLabs={butterEnabled:f=>f==="visualHistory"};
   globalThis.AtriumLazy={need:async()=>AtriumClipboardMedia};
   globalThis.AtriumCollabLock={guard:did=>did===target.id && locked};
   globalThis.AtriumNavHost={

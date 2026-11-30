@@ -489,6 +489,15 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 
 - **Use** for proposed edits (AI, macros), previews and compare views. `.ui-diff` contains `del.ui-diff-before`, an arrow and `ins.ui-diff-after`. `K.diff(before, after)`. Use `.ui-error-span` for a located error in query or formula text, and `.ui-code` for inline source.
 
+<a id="mention"></a>
+### Mentions
+
+Inline `@reference` chips for design objects (`<button type="button" class="ui-mention">`) and inert collaborator or unresolved handles (`<span class="ui-mention">`).
+
+![Mentions](ui-library/mention.png)
+
+- **Use** in review comments and text surfaces where `@part`, `@net`, `@sheet`, or `@person` appears inline. Resolved targets use `<button type="button" class="ui-mention">` so keyboard focus and jump actions work cleanly; unresolved handles stay a plain `<span>`.
+
 <a id="transcript"></a>
 ### Transcript
 
@@ -532,6 +541,9 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 ![Panel](ui-library/panel.png)
 
 - **Markup** `.ui-panel` contains `.ui-panel-head` (`.ui-panel-title` and actions), `.ui-panel-body` (scrolls, `overscroll-behavior:contain`) and `.ui-panel-foot`. For a list-detail view, use `.ui-split` (list, `.ui-splitter`, detail), or `.ui-split[data-orientation=vertical]` with a horizontal `.ui-splitter` when the detail sits below the list. `K.panel({title, actions, body, foot})`. Dock panels keep the dock's `.pane-heading`. An overlay pane uses `.ui-drawer` and its responsive layout sets `--ui-drawer-shadow` to `--elev-workspace-drawer` or `--elev-sheet-drawer` while it overlays the content.
+- **Standardized 2-column dialogs** Full-bleed 2-column dialogs use `.ui-split-dialog` (with `.ui-split-head` and `.ui-split-foot`, plus `data-docked=true` for a `--window-safe-top` right-docked tool sheet) and pick one of two archetypes:
+  - **Master-Detail Manager** (`.ui-split-manager`): `240 px` `--chrome` sidebar (`.ui-manager-side` containing `.ui-manager-side-list`, optional `.ui-manager-side-sep` and pinned `.ui-manager-side-foot` creation bar) beside `.ui-manager-main` (`.ui-manager-bar` header/filter row and `.ui-manager-table-wrap` holding a flush `.ui-table[data-flush]`). Used for Design Rule Sets, Component Classes and Variant Management.
+  - **Live PCB & Analysis Workspace** (`.ui-split-workspace`): strict single-rail parameter column (`.ui-workspace-controls` with hairline-separated `.ui-workspace-sec` / `.ui-workspace-sec-hd`) beside a live stage (`.ui-workspace-stage` with `.ui-workspace-stage-hd`, `.ui-cad-well` dark-CAD preview surface and `.ui-stat-grid` / `.ui-stat-cell` metric strip). Used for Via Fencing, PDN Analyzer, Thermal Analysis, Board Shape, Panelize and Signal Integrity.
 
 ## Composition guide
 
@@ -603,7 +615,7 @@ These sites still draw their own face. They differ from the settled face, so mov
 
 | Family | Sites | Difference from the library |
 | --- | --- | --- |
-| Chips | `.nav-palette-scope-chip`, `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
+| Chips | `.query-chip`, `.thp-chip` (a colour swatch, not a chip), and others | Many are pills (`--r-pill`), several use accent or tint fills when on (`--tint-accent`, `--selection` with an accent border), and heights vary from 16 to 24 px. |
 | Avatars and overlay labels | The collaboration roster and toolbar faces (`.collab-face`, `#collab-more`, 24 px with a `currentColor` border) and Clipboard History's kind label (`.clip-kind`, over the thumbnail) | Same families as `.ui-avatar` and `.ui-overlay-label`, but not named in the 2026-11-23 decisions (proposal). |
 | Icon buttons | `.dv-tool`, `.fe-tool` | Their own sizes and radii; `.ui-icon-button` is 24 px with a 6 px radius. |
 | Empty states | 14 module `*-empty` classes listed in `polish.css`, plus about 20 more (`inventory`) with their own margins | Margins and font sizes (11 or 12 px) differ. New code uses `.ui-empty`. |

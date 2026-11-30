@@ -30,7 +30,6 @@ globalThis.AtriumSchObjectTools = (() => {
     ctx.draw();
   }
   async function editNotebookObject(owner, item) {
-    if(globalThis.AtriumLabs?.notebookEnabled()===false)return;
     const doc = owner.doc(), project = owner.project(), lazy = globalThis.AtriumLazy;
     /** @type {[string, (ui: any, live: any) => any]} */
     const tasks = item.kind==="image" && item.asset ? ["AtriumNotebookImageUI",(ui,live)=>ui.edit(live)] :
@@ -41,7 +40,7 @@ globalThis.AtriumSchObjectTools = (() => {
     const [module,open] = tasks, ui = await lazy.need(module);
     if (owner.doc() !== doc || owner.project() !== project) return;
     const live = doc.items.find(row=>row.id===item.id);
-    if (live && globalThis.AtriumLabs?.notebookEnabled()!==false) return open(ui,live);
+    if (live) return open(ui,live);
   }
   async function command(a, c, target) {
     if (a === "edit-notebook-object") return editNotebookObject(c,target);
@@ -78,7 +77,7 @@ globalThis.AtriumSchObjectTools = (() => {
       case "sch-arc": begin("arc", {}, "Click the arc centre, then its start, then its end."); return;
       case "sch-image": {
         const host=globalThis.AtriumNavHost;
-        if (host?.folderProject?.() && globalThis.AtriumLabs?.notebookEnabled() !== false) {
+        if (host?.folderProject?.()) {
           const scope=globalThis.AtriumNotebookImageDrop.capture(host);
           try {
             const ui=await AtriumLazy.need("AtriumNotebookImageUI");

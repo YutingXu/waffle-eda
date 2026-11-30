@@ -223,37 +223,17 @@ async function runOne(a,loadWait){
 }
 async function runAction(a,loadWait){
   if(a!=="insert-palette")return runOne(a,loadWait);
-  const labs=globalThis.AtriumLabs,pref="labs.notebook";
-  const prefs=await AtriumLazy.need("AtriumPrefs"),before=prefs.get(pref);
-  const changed=Object.hasOwn(prefs.changed(),pref);
   const button=document.querySelector('[data-action="insert-palette"]');
   const palette=()=>document.getElementById("palette");
   const fail=(result,error)=>({...result,ok:false,skip:undefined,errors:[...(result.errors||[]),error]});
-  const optional=()=>JSON.stringify({
-    scripts:[...document.scripts].map(script=>script.src).filter(src=>/\/(?:palette-(?:view|actions|personal)|extension-palette(?:-view)?|sheet-widgets?|calculation-intent)\.js$/.test(src)),
-    workers:globalThis.AtriumExtensions?.workers.length||0,
-    calculations:globalThis.AtriumCalculations?.stats?.().jobs||0
-  });
-  try{
-    if(labs.preview){
-      prefs.set(pref,false);
-      const hidden=button && getComputedStyle(button).display==="none",work=optional();
-      const off=await runOne(a,loadWait);
-      if(!hidden||palette()?.open||off.errors?.length||off.missing?.length||optional()!==work)
-        return fail(off,"Labs off must hide Insert or Search and leave the palette and optional work idle");
-      prefs.set(pref,true);
-    }
-    const menu=button?.closest("details.work-menu");
-    if(menu)menu.open=true;
-    const available=button && !button.disabled && button.getClientRects().length>0;
-    const on=await runOne(a,loadWait);
-    const dialog=palette(),input=dialog?.querySelector("[role=combobox]");
-    if(!available||!dialog?.open||dialog.dataset.mode!=="insert"||document.activeElement!==input)
-      return fail(on,"Insert or Search must be available and focus the open insert palette");
-    return {...on,profiles:labs.preview?["off","on"]:["on"]};
-  }finally{
-    if(labs.preview){if(changed)prefs.set(pref,before);else prefs.reset([pref]);}
-  }
+  const menu=button?.closest("details.work-menu");
+  if(menu)menu.open=true;
+  const available=button && !button.disabled && button.getClientRects().length>0;
+  const on=await runOne(a,loadWait);
+  const dialog=palette(),input=dialog?.querySelector("[role=combobox]");
+  if(!available||!dialog?.open||dialog.dataset.mode!=="insert"||document.activeElement!==input)
+    return fail(on,"Insert or Search must be available and focus the open insert palette");
+  return on;
 }
 async function probe(){
   await wait(300);

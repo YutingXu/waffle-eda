@@ -33,8 +33,9 @@ globalThis.AtriumKiCad = (() => {
       HEX[((h2>>>24)&63)|128]+byte(h2,16)+"-"+byte(h2,8)+byte(h2,0)+byte(h3,24)+byte(h3,16)+byte(h3,8)+byte(h3,0);
   }
   const q=s=>'"'+String(s).replace(/\\/g,"\\\\").replace(/"/g,'\\"').replace(/[\u0000-\u001f]/g,c=>c==="\n"?"\\n":c==="\t"?"\\t":" ")+'"';
+  const KICAD_MAX=2147.483647;
   function n(x){
-    if(!Number.isFinite(x)||Math.abs(x)>2147.483647)throw Error("A coordinate or dimension exceeds KiCad's ±2147.483647 mm range.");
+    if(!Number.isFinite(x)||Math.abs(x)>KICAD_MAX)throw Error("A coordinate or dimension exceeds KiCad's ±2147.483647 mm range.");
     return String(+x.toFixed(6));
   }
   const point=p=>n(p[0])+" "+n(p[1]);
@@ -142,9 +143,14 @@ globalThis.AtriumKiCad = (() => {
       return null;
     }
     const layerName=l=>{const m=/^Inner (\d+)$/.exec(l||"");return l==="Top"?"F.Cu":l==="Bottom"?"B.Cu":m?"In"+m[1]+".Cu":null;};
-    const range=(lo,opt,hi)=>[lo!=null?"(min "+mm(lo)+")":"",opt!=null?"(opt "+mm(opt)+")":"",hi!=null?"(max "+mm(hi)+")":""].filter(Boolean).join(" ");
+    const inRange=v=>Number.isFinite(v)&&Math.abs(v)<=KICAD_MAX;
     const ZONE={direct:"solid",relief:"thermal_reliefs",none:"none"};
-    function constraints(r){
+    function constraints(r,clipped){
+      const range=(lo,opt,hi)=>[["min",lo],["opt",opt],["max",hi]].flatMap(([tag,v])=>{
+        if(v==null)return [];
+        if(inRange(v))return ["("+tag+" "+mm(v)+")"];
+        clipped.value=true;return [];
+      }).join(" ");
       const c=[],add=(kind,body)=>{if(body)c.push("(constraint "+kind+" "+body+")");};
       switch(r.type){
         case "clearance":add("clearance",range(r.gap));if(r.objects&&Object.keys(r.objects).length)notes.push("Clearance object-kind matrices export as the rule's single clearance value. Add per-type rules (A.Type == 'Via' …) in KiCad if needed.");break;
@@ -175,12 +181,20 @@ globalThis.AtriumKiCad = (() => {
       if(SKIP.has(r.type)){
         if(observer){
           const boardWide=(r.type==="solderMask"||r.type==="pasteMask")&&r===allOf(r.type);
-          observer.observed(doc,r,"Design rule",boardWide?"kept":"dropped",boardWide?"Board-wide mask setting.":"No corresponding scoped KiCad constraint.");
+          const outOfRange=boardWide&&!inRange(r.expansion??0);
+          observer.observed(doc,r,"Design rule",!boardWide||outOfRange?"dropped":"kept",
+            outOfRange?"Expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0.":
+            boardWide?"Board-wide mask setting.":"No corresponding scoped KiCad constraint.");
         }
         continue;
       }
-      const noteAt=notes.length,body=constraints(r);
-      if(!body.length){skip(r,"rule types KiCad has no constraint for ("+(R.types[r.type]?.title||r.type)+")");continue;}
+      const noteAt=notes.length,clipped={value:false},body=constraints(r,clipped);
+      if(!body.length){
+        notes.length=noteAt;
+        skip(r,clipped.value?"constraint bounds exceed KiCad's ±2147.483647 mm range":"rule types KiCad has no constraint for ("+(R.types[r.type]?.title||r.type)+")");
+        continue;
+      }
+      if(clipped.value)notes.push("Constraint bounds exceeding KiCad's ±2147.483647 mm range were omitted.");
       const viaHole=r.type==="holeSize"&&!r.scope.bindings?.length&&/^via(?=\s|$)/i.test(r.scope.source);
       const firstScope=viaHole?scopes.create(r.scope.source.replace(/^via/i,"object")):r.scope;
       const side1=scopes.toSelector(firstScope),side2=r.scope2&&scopes.toSelector(r.scope2);
@@ -254,7 +268,9 @@ globalThis.AtriumKiCad = (() => {
     const minimum=(t,key,fallback)=>{const v=byType(t).map(r=>r[key]).filter(x=>Number.isFinite(x)&&x>0);return v.length?Math.min(...v):fallback;};
     const viaBounds=byType("viaStyle").filter(r=>r.diameterMin!=null||r.diameterMax!=null);
     const viaFloor=viaBounds.some(r=>scopes.isAll(r.scope))?Math.min(...viaBounds.map(r=>r.diameterMin??0)):0;
-    const mask=rule0("solderMask")?.expansion??0,paste=rule0("pasteMask")?.expansion??0;
+    const rawMask=rule0("solderMask")?.expansion??0,rawPaste=rule0("pasteMask")?.expansion??0;
+    const mask=inRange(rawMask)?rawMask:(notes.push("Solder mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0."),0);
+    const paste=inRange(rawPaste)?rawPaste:(notes.push("Paste mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0."),0);
     out.setup="(pad_to_mask_clearance "+n(mask)+")"+(paste?" (pad_to_paste_clearance "+n(paste)+")":"");
     if(byType("solderMask").length>1||byType("pasteMask").length>1)notes.push("Scoped solder and paste mask expansion rules are not transferred; the board-wide values are.");
     const pro={board:{design_settings:{defaults:{},rules:{min_clearance:minimum("clearance","gap",0),min_track_width:minimum("width","min",0),
@@ -376,7 +392,7 @@ globalThis.AtriumKiCad = (() => {
     const FILL_CHORD=.0005,curves=globalThis.AtriumGeometryCurves;
     // A ring whose arcs cannot be followed (the curve engine's point budget, or any other refusal) keeps its stored vertices.
     const fillRing=(edges,stored,chorded)=>{
-      try{const r=curves.project(edges,FILL_CHORD);if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;}
+      try{const r=curves.project(edges,FILL_CHORD,{closed:true});if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;}
       catch{chorded.value=true;return stored;}
     };
     const pourName=region=>{const p=doc.items.find(i=>i.id===region.polygon);return p?.name||((p?.net||region.net||"No Net")+" on "+(p?.layer||region.layer||"?"));};
@@ -592,9 +608,12 @@ globalThis.AtriumKiCad = (() => {
       if(npth&&net){addNote("Mechanical holes with a net omitted. Resolve their plating in the source design.");return "";}
       const layer=o.layer||(d>0?"Multi":parent.layer||"Top"),l=standardLayer(layer);
       const type=npth?"np_thru_hole":d>0?"thru_hole":"smd";
-      if(type==="smd" && (!isCu(l)||layer==="Multi")){addNote("Surface pads on unresolved copper layers omitted.");return "";}
+      const film=type==="smd"&&["F.Paste","B.Paste","F.Mask","B.Mask"].includes(l);
+      if(type==="smd" && !film && (!isCu(l)||layer==="Multi")){addNote("Surface pads on unresolved copper layers omitted.");return "";}
       const surf=l?.startsWith("F.")?"F.":l?.startsWith("B.")?"B.":"";
-      const layers=d>0?["*.Cu","*.Mask"]:surf?[l,surf+"Paste",surf+"Mask"]:[l];
+      const maskOf=side=>o.tent?.[side]!==true;
+      const layers=film?[l]:d>0?["*.Cu",...(maskOf("top")&&maskOf("bottom")?["*.Mask"]:maskOf("top")?["F.Mask"]:maskOf("bottom")?["B.Mask"]:[])]
+        :surf?[l,...(o.noPaste===true?[]:[surf+"Paste"]),...(maskOf(surf==="F."?"top":"bottom")?[surf+"Mask"]:[])]:[l];
       if(d>0 && !npth && layer!=="Multi")addNote("Drilled pads use through plating on all copper layers. Confirm their source pad stacks.");
       const s=(o.shape||"round").toLowerCase();
       // A slot (slotLength along slotAngle from the pad's X axis) is KiCad's oval drill, sized along the

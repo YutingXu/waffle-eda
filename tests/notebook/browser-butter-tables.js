@@ -92,7 +92,6 @@ module.exports=async function(browser){
   page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(10000);
   page.on("request",r=>{if(/\/(?:table-[a-z-]+|butter-tables)\.(?:js|css)$/.test(r.url()))tableRequests.push(r.url());});
   try{
-    await require("../fixtures/notebook-labs.cjs").profile(page);
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.getByRole("button",{name:/^(Try the Demo|Load a demo)$/i}).click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();

@@ -1,10 +1,57 @@
-/* PDN Analyzer additions to ui/analysis-panels.css. AtriumPDN draws the heat-map ramp. */
-.pdn-remove::before {width:12px;height:12px;-webkit-mask-size:12px;mask-size:12px}
-[data-tool="pdn"] .ui-tool-bar .ui-tool-field {gap:6px}
-.pdn-sub {margin:4px 0 0;font-size:var(--fs-12);font-weight:var(--fw-semibold)}
-.pdn-note {margin:6px 0 0;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose)}
-.pdn-loads td input[type="number"] {width:5.5em}
-.pdn-loads td input[type="text"] {width:6em}
-.pdn-loads td select {max-width:9em}
-.pdn-loads td:nth-child(3) {display:flex;align-items:center;gap:4px}
-.pdn-results {display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:8px}
+/* PDN Analyzer dialog (analysis/pdn-view.js). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
+.pdn-dialog.ui-dialog {
+  --ui-dialog-width:min(940px,calc(100vw - 32px));
+  --ui-dialog-max-height:min(86vh,740px);
+  --ui-workspace-side:448px;
+  --ui-dock-width:440px;
+  z-index:var(--z-popover);
+}
+.pdn-strip {
+  display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);flex-wrap:wrap;flex:none;
+  padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);background:var(--soft);
+}
+.pdn-strip-left {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap;min-inline-size:0}
+.pdn-strip-left select {inline-size:172px}
+.pdn-strip-left .ui-button {min-block-size:var(--field-height)}
+.pdn-kicker {font-size:var(--fs-10);font-weight:var(--fw-semibold);text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.pdn-two {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s-8)}
+.pdn-form .ui-prop-row {grid-template-columns:72px minmax(0,1fr);align-items:center;min-block-size:var(--field-height);padding-block:0}
+.pdn-two .ui-prop-row:last-child {grid-template-columns:56px minmax(0,1fr)}
+.pdn-load-acts {display:inline-flex;align-items:center;gap:var(--s-4)}
+.pdn-tbl-frame {overflow:hidden}
+.pdn-loads {inline-size:100%;border-collapse:collapse}
+.pdn-loads th:nth-child(1) {inline-size:70px}
+.pdn-loads th:nth-child(2) {inline-size:56px}
+.pdn-loads th:nth-child(3) {inline-size:96px}
+.pdn-loads th:nth-child(4) {inline-size:86px}
+.pdn-loads th:nth-child(5) {inline-size:32px}
+.pdn-loads th,.pdn-loads td {padding:var(--s-4) var(--s-4);vertical-align:middle}
+.pdn-loads th:first-child,.pdn-loads td:first-child {padding-inline-start:0}
+.pdn-loads th:last-child,.pdn-loads td:last-child {padding-inline-end:0}
+.pdn-loads td :is(select,input) {inline-size:100%;min-inline-size:0}
+.pdn-loads-amt {grid-template-columns:minmax(0,1fr);min-block-size:0;padding-block:0}
+.pdn-more > summary {
+  display:inline-flex;align-items:center;gap:var(--s-4);font-size:var(--fs-11);font-weight:var(--fw-semibold);
+  text-transform:uppercase;letter-spacing:.04em;color:var(--muted);cursor:default;list-style:none;padding:var(--s-2) 0;
+}
+.pdn-more > summary::-webkit-details-marker {display:none}
+.pdn-lim-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s-6) var(--s-8);margin-block-start:var(--s-8)}
+.pdn-lim-grid .ui-prop-row {grid-template-columns:80px minmax(0,1fr)}
+.pdn-note {margin:var(--s-8) 0 0;font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose)}
+.pdn-stage-ctl {display:inline-flex;align-items:center;gap:var(--s-6)}
+.pdn-stage-ctl select.ui-compact-field {block-size:var(--ctl-h-sm);min-block-size:0;padding-block:0;font-size:var(--fs-11)}
+.pdn-canvas {display:block;inline-size:100%;block-size:204px}
+.pdn-stats {--ui-stat-cols:4}
+.pdn-res-tabs {padding-inline:0}
+.pdn-res-body {flex:1 1 auto;min-block-size:120px;margin-block-start:calc(-1 * var(--s-8));overflow:auto;overscroll-behavior:contain;background:var(--field)}
+.pdn-results > .ui-empty {margin:auto}
+.pdn-res-body .ui-tool-table-wrap {margin:0;border:0;border-radius:0}
+.pdn-res-body .ui-tool-table {inline-size:100%}
+.pdn-res-body .ui-tool-notes {margin:0;padding:var(--s-8) var(--s-12) var(--s-8) var(--s-24);font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose)}
+.pdn-readout {margin:0;font-size:var(--fs-11);color:var(--muted);font-variant-numeric:tabular-nums}
+.pdn-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdn-status[data-kind=error] {color:var(--error)}
+.pdn-status[data-kind=warn] {color:var(--warning)}
+.pdn-status[data-kind=ok] {color:var(--success)}
+.pdn-dialog[data-docked=true] .pdn-stats {--ui-stat-cols:2}
+.pdn-dialog[data-docked=true] .pdn-canvas {block-size:164px}

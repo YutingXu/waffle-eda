@@ -39,7 +39,7 @@ async function shellInputs(page, measure) {
   await measure("palette-close", () => page.keyboard.press("Escape"));
   await palette.waitFor({state:"hidden"});
   await menu("view").locator(":scope > summary").click();
-  await measure("quick-open", () => menu("view").locator('[data-action="quick-open"]').click());
+  await measure("quick-open", () => menu("view").locator('[data-action="search"]').click());
   await query.waitFor();
   await measure("quick-open-search", () => page.keyboard.type("Module", {delay:23}));
   await palette.getByRole("option", {name:/Module/i}).first().waitFor();

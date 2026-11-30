@@ -7,7 +7,6 @@ const {pathToFileURL} = require("node:url");
 
 async function check(browser, root) {
   const page = await browser.newPage({viewport:{width:1380, height:910}});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(6000);
@@ -372,7 +371,6 @@ async function check(browser, root) {
 
 async function checkTouch(browser, root) {
   const page = await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:400,height:820},deviceScaleFactor:2});
-  await require("../fixtures/notebook-labs.cjs").profile(page);
   page.setDefaultTimeout(6000);
   try {
     await page.goto(pathToFileURL(path.join(root,"app","index.html")).href);

@@ -29,6 +29,10 @@ const clear='RULEKIND=Clearance|ENABLED=TRUE|NETSCOPE=DifferentNets|LAYERKIND=Sa
 assert.equal(source.describe(clear).candidate.value,.15);assert.equal(source.describe(clear+'|OBJECTCLEARANCES=ClearanceObj_Track-ClearanceObj_Pad:1000').candidate,null);
 function binary(line,kind=14){const data=Buffer.from('|'+line+'\0','latin1'),head=Buffer.alloc(6);head.writeUInt16LE(kind);head.writeUInt32LE(data.length,2);return Buffer.concat([head,data]);}
 assert.deepEqual(source.binary(Buffer.concat([binary(base),binary(other)])),[base,other]);assert.throws(()=>source.binary(binary(base).subarray(0,12)));assert.throws(()=>source.read(Buffer.from('Some other file')));
+assert.throws(
+  () => source.read(Buffer.from("DRC Rules Export File for PCB: C:\\Proj\\Board.PcbDoc\r\nRuleKind=Width|RuleName=Width|Scope=Board|Minimum=4.00\r\n")),
+  /Gerber DRC summary.*Export Rules/i
+);
 const kinds=[],lines=source.binary(Buffer.concat([binary(base,2),binary(other,7)]),kinds);
 assert.deepEqual(kinds,[2,7]);
 function checkOptions(batch,online){

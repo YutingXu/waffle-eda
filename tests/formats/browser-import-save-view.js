@@ -276,19 +276,19 @@ async function firstImport(browser, theme, touch=false) {
     assert.ok(counts.totals[0]>0,"the real export keeps design features");
     const group = name => report.locator("section").filter({has:page.getByRole("heading",{name,exact:true})});
     const kept = group("Kept"), converted = group("Converted"), lost = group("Lost");
-    const omitted = "Graphic on unsupported layer Mechanical 15 omitted.";
+    const omitted = "Only the primary board file was requested.";
     const keepout = "Keepout objects became KiCad keep-out rule areas.";
-    assert.deepEqual(await lost.locator(".import-save-feature").allTextContents(),["Footprint graphic"]);
+    assert.deepEqual(await lost.locator(".import-save-feature").allTextContents(),["Rule companion"]);
     assert.deepEqual(await lost.locator(".import-save-detail").allTextContents(),[omitted]);
-    assert.equal(counts.totals[2],1);
+    assert.equal(counts.totals[2],2);
     const keepoutRow = converted.locator("li").filter({has:page.getByText("Keepout",{exact:true})});
-    assert.equal(await keepoutRow.locator(".import-save-count").textContent(),"×2");
+    assert.equal(await keepoutRow.locator(".import-save-count").textContent(),"×3");
     assert.equal(await keepoutRow.locator(".import-save-detail").textContent(),keepout);
     assert.equal(await converted.getByText(omitted,{exact:true}).count(),0);
     assert.equal(await converted.getByText("Component",{exact:true}).count(),0);
     assert.equal(await kept.locator("li").filter({has:page.getByText("Component",{exact:true})}).locator(".import-save-count").textContent(),"×3");
-    assert.deepEqual(await page.evaluate(reason=>importSaveWriterKinds.find(row=>row.kind==="Footprint graphic")
-      .references.filter(ref=>ref.reason===reason).map(({status,count})=>({status,count})),omitted),[{status:"dropped",count:1}]);
+    assert.deepEqual(await page.evaluate(reason=>importSaveWriterKinds.find(row=>row.kind==="Rule companion")
+      .references.filter(ref=>ref.reason===reason).map(({status,count})=>({status,count})),omitted),[{status:"dropped",count:1},{status:"dropped",count:1}]);
     const visibleTotals=await report.evaluate(dialog=>{
       const totals=dialog.querySelector(".import-save-totals").getBoundingClientRect();
       const details=dialog.querySelector(".import-save-report").getBoundingClientRect(),v=visualViewport;
