@@ -79,7 +79,7 @@ globalThis.AtriumLibraryEditor = (() => {
     return {id:d.id,name,prefix,value,category:"Project components",pinLayout:{version:1,bodyWidth:width},symbol,footprint:{name:footprint,pads,shapes}};
   }
   function open({library,target,commit}){
-    const el=(tag,t)=>AtriumNavCommon.el(tag, t);
+    const el=(tag,t,cls)=>AtriumNavCommon.el(tag, t, cls);
     const button=(label,fn)=>{const node=el("button",label);node.type="button";node.onclick=fn;return node;};
     const listButton=(label,fn)=>{
       const node=button(label,fn);

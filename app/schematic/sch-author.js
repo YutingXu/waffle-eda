@@ -226,7 +226,7 @@ globalThis.AtriumSchAuthor = (() => {
   // ------------------------------------------------------------------ board
   function setBoardOutline(p, a) {
     const doc = documentOf(p, a.board, "pcb");
-    const outerSpecs = (a.rect != null) + (a.points != null) + (a.contour != null);
+    const outerSpecs = (a.rect != null ? 1 : 0) + (a.points != null ? 1 : 0) + (a.contour != null ? 1 : 0);
     if (outerSpecs > 1) fail("Give at most one of rect, points or contour.");
     if (outerSpecs === 0 && a.cutouts == null) fail("Give the outline as rect [x0, y0, x1, y1], points polygon, contour, or cutouts.");
     const rectPts = r => {
