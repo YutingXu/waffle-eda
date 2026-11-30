@@ -7,12 +7,12 @@ Optional private corpus: WAFFLE_E2E_PRIVATE names a local folder whose subfolder
 project (sources plus the original tool's outputs). It is run locally only; the report names
 those projects "private-N" and prints no paths or file names.
 
-  python3 tests/e2e/run.py [--fetch] [--only ID ...] [--mutations] [--json OUT]
+  python3 tests/e2e/run.py [--tier fast|full] [--fetch] [--only ID ...] [--mutations] [--update-limits] [--json OUT]
 Prepare app assets first with python3 scripts/prepare-assets.py.
   python3 tests/e2e/run.py --write-modules     regenerate only the fidelity module manifest
 
-Exit status 1 when a gating check fails that tests/e2e/known-failures.json does not list, or a
-listed failure now passes (remove it from the list).
+Exit status 1 when a gating check fails that tests/e2e/known-failures.json does not list, when a
+listed failure exceeds its recorded limit, or when a listed failure now passes (remove it from the list).
 """
 import argparse
 import json
@@ -152,11 +152,13 @@ def scrub(text, project):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--tier", choices=("fast", "full"), default="full", help="fast runs only vendored pidp11-io-expander; full (default) runs all corpus projects")
     parser.add_argument("--cache", type=Path, default=fetch.DEFAULT_CACHE)
     parser.add_argument("--node", default=shutil.which("node"))
     parser.add_argument("--fetch", action="store_true", help="download missing pinned fixtures (default: offline)")
     parser.add_argument("--only", nargs="*", help="project IDs to run")
     parser.add_argument("--mutations", action="store_true", help="also prove each mutation turns the suite red")
+    parser.add_argument("--update-limits", action="store_true", help="record current failure metrics into tests/e2e/known-failures.json limits")
     parser.add_argument("--json", type=Path, help="write the full results here")
     parser.add_argument("--write-modules", action="store_true")
     args = parser.parse_args()
@@ -165,8 +167,14 @@ def main():
         return 0
     if not args.node:
         parser.error("Node.js 24 is required")
-    known = json.loads((HERE / "known-failures.json").read_text())["failures"]
-    projects = [p for p in corpus() + private_projects() if not args.only or p["id"] in args.only]
+    known_path = HERE / "known-failures.json"
+    known_data = json.loads(known_path.read_text())
+    known = known_data["failures"]
+    projects = corpus() + private_projects()
+    if args.only:
+        projects = [p for p in projects if p["id"] in args.only]
+    elif args.tier == "fast":
+        projects = [p for p in projects if p["id"] == "pidp11-io-expander"]
     all_mutations = json.loads((HERE / "mutations.json").read_text())["mutations"]
     mutation_applied = {m: 0 for m in all_mutations}
     non_private_ran = 0
@@ -182,6 +190,12 @@ def main():
         report = run_one(args.node, request)
         report["seconds"] = round(time.monotonic() - t0, 1)
         results.append(report)
+        if args.update_limits:
+            for r in report.get("results", []):
+                if r["gating"] and not r["pass"]:
+                    k = next((k for k in known if k["project"] == project["id"] and k["check"] == r["id"]), None)
+                    if k is not None:
+                        k["limit"] = extract_limit(r.get("metric", {}))
         status |= summarise(report, known, project)
         if args.mutations and not project.get("private"):
             non_private_ran += 1
@@ -208,12 +222,73 @@ def main():
             if count == 0:
                 print(f"FAIL  mutation {mutation}: applied on 0 projects (stale selector or refactored symbol)")
                 status = 1
+    if args.update_limits:
+        known_path.write_text(json.dumps(known_data, indent=1) + "\n")
     if args.json:
         args.json.write_text(json.dumps([r for r in results if not str(r.get("id", "")).startswith("private-")], indent=1))
     return status
 
 
-WORSE = ("xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2")
+WORSE = ("xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors")
+
+
+def extract_limit(metric):
+    """Extract regression-bound fields from a failing check's metric dict."""
+    out = {}
+    for k in WORSE:
+        v = metric.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = round(v, 3) if k.endswith("Mm2") and isinstance(v, float) else v
+        elif isinstance(v, dict):
+            sub = {sk: (round(sv, 3) if (k.endswith("Mm2") or sk.endswith("Mm2")) and isinstance(sv, float) else sv)
+                   for sk, sv in v.items() if isinstance(sv, (int, float)) and not isinstance(sv, bool)}
+            if sub:
+                out[k] = sub
+    return out
+
+
+def worse(metric, limit):
+    """Return regression descriptions when metric exceeds limit (0.05 mm2 slack on Mm2 keys)."""
+    if limit is None:
+        return ["no recorded limit; run with --update-limits"]
+    out = []
+    if "error" in metric and "error" not in limit:
+        out.append("error: " + str(metric["error"])[:120])
+    for k, bound in limit.items():
+        if isinstance(bound, dict):
+            sub = metric.get(k)
+            if not isinstance(sub, dict):
+                continue
+            for sk, sv in sub.items():
+                if isinstance(sv, (int, float)) and not isinstance(sv, bool):
+                    b = bound.get(sk, 0)
+                    slack = 0.05 if k.endswith("Mm2") or sk.endswith("Mm2") else 0
+                    if sv > b + slack:
+                        out.append(f"{k}.{sk} {sv} > {b}")
+        elif isinstance(bound, (int, float)) and not isinstance(bound, bool):
+            val = metric.get(k)
+            if val is None and "." in k:
+                parent, child = k.split(".", 1)
+                sub = metric.get(parent)
+                if isinstance(sub, dict):
+                    val = sub.get(child)
+                    slack = (0.05 if bound == 0 else 0.25) if parent.endswith("Mm2") or child.endswith("Mm2") else 0
+                    if isinstance(val, (int, float)) and not isinstance(val, bool) and val > bound + slack:
+                        out.append(f"{k} {val} > {bound}")
+                    continue
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                slack = 0.05 if k.endswith("Mm2") else 0
+                if val > bound + slack:
+                    out.append(f"{k} {val} > {bound}")
+    for k in WORSE:
+        if k in limit:
+            continue
+        val = metric.get(k)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            slack = 0.05 if k.endswith("Mm2") else 0
+            if val > slack:
+                out.append(f"{k} {val} > 0")
+    return out
 
 
 def newly_red(clean, mutated):
@@ -239,22 +314,27 @@ def summarise(report, known, project):
     lines = []
     for r in report["results"]:
         k = next((k for k in known if k["project"] in (pid, "*") and k["check"] == r["id"]), None)
+        over = worse(r.get("metric", {}), k.get("limit")) if (r["gating"] and not r["pass"] and k) else []
         if not r["gating"]:
             tag = "info"
         elif r["pass"] and k and k["project"] == pid:
             tag, status = "FIXED", 1
         elif r["pass"]:
             tag = "ok"
-        elif k:
+        elif k and not over:
             tag = "known"
         else:
             tag, status = "FAIL", 1
         metric = json.dumps(r["metric"], ensure_ascii=False)
         lines.append(f"  {tag:<5} {r['id']:<28} {scrub(metric[:220], project) if tag != 'ok' else ''}")
+        if over and not project.get("private"):
+            lines.append("          worse than limit: " + "; ".join(over[:4]))
         if tag in ("FAIL", "known") and r["detail"] and not project.get("private"):
             lines.extend("          " + d[:200] for d in r["detail"][:3])
         if tag == "known":
             lines.append("          known failure: " + k["bug"])
+        if tag == "FAIL" and k:
+            lines.append("          exceeded known-failure limit: " + k["bug"])
         if tag == "FIXED":
             lines.append("          now passes; remove it from tests/e2e/known-failures.json (" + k["bug"] + ")")
     timing = " ".join(f"{k}={v / 1000:.1f}s" for k, v in report.get("timings", {}).items())
