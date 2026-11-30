@@ -9,8 +9,8 @@
 // (drc-inspector.js) in the Properties pane. Nothing pops up over the board.
 //
 // Online DRC (Tools → Online DRC, on by default) rechecks the objects an edit touched and
-// their neighbours. The check scheduler dispatches the revision to the board worker after
-// the edit's first frame. An edit or project replacement supersedes an older result.
+// their neighbours. The check scheduler sends committed edits to the board worker before
+// the next paint. An edit or project replacement supersedes an older result.
 // Every visible board's result is published to the check store (Problems, F8, MCP check).
 //
 // Headless API (pure):
@@ -427,19 +427,17 @@ globalThis.AtriumDRCView = (() => {
       delay:() => globalThis.AtriumPower?.efficient?.() ? (globalThis.AtriumPower.delay?.(150) ?? 300) : 0,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => needsCheck(d),
       onDocument:bindProject,
-      start(d, slice) {
-        return (function* () {
-          if (hosted()) return yield check(slice,d,true);
-          const work = {};
-          try {
-            for (;;) {
-              const r = check(slice, d, true, work);
-              if (r?.mode === "connectivity") {yield r.wait ? S().WAIT : undefined; continue;}
-              if (r?.mode !== "partial") return r;
-              yield;
-            }
-          } finally {work.connections?.return();}
-        })();
+      *start(d, slice) {
+        if (hosted()) return yield check(slice,d,true);
+        const work = {};
+        try {
+          for (;;) {
+            const r = check(slice, d, true, work);
+            if (r?.mode === "connectivity") {yield r.wait ? S().WAIT : undefined; continue;}
+            if (r?.mode !== "partial") return r;
+            yield;
+          }
+        } finally {work.connections?.return();}
       }});
     // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
     // a rule change, in short steps (drc-pours.js). Outputs verify it again before they are made.
@@ -481,11 +479,11 @@ globalThis.AtriumDRCView = (() => {
     S()?.client?.({id:"drc-certs", key:d => "drc-certs:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.AtriumPower?.efficient?.() ? 3000 : 400,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual : stateFor(d).engine.wantsStore(),
-      start(d) {
+      *start(d) {
         const state = stateFor(d);
-        if (!hosted()) return state.engine.buildStore(() => certsStamp(d));
+        if (!hosted()) return yield* state.engine.buildStore(() => certsStamp(d));
         state.wantsStore = false;
-        return (function* () { return yield workerCheck(d,"certificates",{},() => enabled && current(d)).catch(() => null); })();
+        return yield workerCheck(d,"certificates",{},() => enabled && current(d)).catch(() => null);
       }});
   }
   function certsStamp(d) {
