@@ -136,16 +136,6 @@
   "app/notebook/sheet-widgets.css": [
     [".sw-body fieldset", "border-radius", "5px"]
   ],
-  "app/analysis/si.css": [
-    [".si-band", "fill", "#2fb35a"],
-    [".si-step", "stroke", "#6aa0ff"],
-    [".si-step.si-antipad", "stroke", "#7f8a99"],
-    [".si-step.si-fail", "stroke", "#ff5cf0"],
-    [".si-step.si-nomodel", "stroke", "#c04fd8"],
-    [".si-step.si-ok", "stroke", "#2fb35a"],
-    [".si-step.si-warn", "stroke", "#e6a417"],
-    [".si-target", "stroke", "#2fb35a"]
-  ],
   "app/project/split-view.css": [
     [".pane-caption i", "border-radius", "50%"]
   ],
