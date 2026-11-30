@@ -5,8 +5,9 @@
 // account() checks every source object and field against the imported Waffle schematic model,
 // the Import Report (via census-report.cjs), or declared OUTSIDE reasons.
 
-const {parse} = require("./kicad-oracle.cjs");
+const {parse, plain} = require("./kicad-oracle.cjs");
 const {references} = require("./census-report.cjs");
+const {placeWorld:world, kicadPlace} = require("./sch-shared.cjs");
 
 const FIXTURES = [
   {id:"kicad-sch-multi", files:["tests/fixtures/import/root.kicad_sch", "tests/fixtures/import/child.kicad_sch"]},
@@ -139,9 +140,6 @@ function census(files) {
 
 // ------------------------------------------------------------------ model & helpers
 
-const ESC = {dblquote:'"', quote:"'", lt:"<", gt:">", backslash:"\\", slash:"/", bar:"|", comma:",", colon:":", space:" ", dollar:"$", tab:"\t", return:"\n", brace:"{"};
-const unescape = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (_, k) => ESC[k]);
-const plain = s => unescape(String(s ?? "").replace(/~\{([^}]*)\}/g, "$1"));
 const near = (a, b, tol = 2e-3) => Number.isFinite(+a) && Number.isFinite(+b) && Math.abs(+a - +b) <= tol;
 const same = (p, q, tol = 2e-3) => !!p && !!q && near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const xy = v => (Array.isArray(v) ? [+v[0], +v[1]] : null);
@@ -156,10 +154,33 @@ const ELECTRICAL = {
 };
 const LABEL_IO = {input:"input", output:"output", bidirectional:"bidirectional", tri_state:"bidirectional", passive:"unspecified"};
 
-function world(local, part) {
-  const rad = (part.angle || 0) * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
-  const lx = part.mirror ? -local[0] : local[0], ly = local[1];
-  return [part.x + lx * c - ly * s, part.y + lx * s + ly * c];
+// A placed symbol's frame: where KiCad puts a library point (Y up) relative to the symbol's origin,
+// for the two library axes. The model holds the same frame when its part.angle and part.mirror send
+// the imported (Y-down) library axes to the same places; "mirror x" at 0° is the same frame as
+// "mirror y" at 180°, so the comparison is between frames, not between their spellings.
+function sameFrame(it, at, mirror) {
+  const angle = +(at?.[2] ?? 0) || 0, m = mirror === "x" || mirror === "y" ? mirror : null;
+  return [[1, 0], [0, 1]].every(([px, py]) => {
+    const want = kicadPlace(px, py, angle, m), got = world([px, -py], {x:0, y:0, angle:it.angle, mirror:it.mirror});
+    return near(want[0], got[0], 1e-6) && near(want[1], got[1], 1e-6);
+  });
+}
+
+// The library pins of a placed symbol's unit and body style: [{number, at:[x, y]}] (Y up).
+function placedLibPins(lib, unit, convert) {
+  const out = [];
+  if (!lib) return out;
+  for (const sub of lib.node.filter(c => isL(c) && c[0] === "symbol")) {
+    const m = /_(\d+)_(\d+)$/.exec(String(sub[1] || ""));
+    const u = m ? +m[1] : 0, style = m ? +m[2] : 0;
+    if (u && u !== unit) continue;
+    if (style && style !== (convert === 2 ? 2 : 1)) continue;
+    for (const pin of sub.filter(c => isL(c) && c[0] === "pin")) {
+      const at = pin.find(c => isL(c) && c[0] === "at"), num = pin.find(c => isL(c) && c[0] === "number");
+      if (at) out.push({number:String(num?.[1] ?? ""), at:[+at[1], +at[2]]});
+    }
+  }
+  return out;
 }
 
 function buildContext(entries, imported) {
@@ -307,7 +328,7 @@ const KINDS = {
         || def.symbol.pins.find(pin => String(pin.number ?? "") === numStr && near(pin.x, p[0]) && near(pin.y, -p[1])) || null;
     },
     fields:{
-      electrical:{held:(v, pin) => pin.electrical === (ELECTRICAL[v] ?? 7)},
+      electrical:{held:(v, pin) => pin.electrical === (ELECTRICAL[v] ?? 7), reason:/pin type/i},
       shape:{held:v => v === "line", reason:/pin-end artwork/i},
       at:{held:(v, pin) => near(pin.x, +v[0]) && near(pin.y, -(+v[1]))},
       length:{held:(v, pin, e, ctx, targetOf) => {
@@ -410,13 +431,13 @@ const KINDS = {
         return ctx.defs.get(it.def)?.name === String(v).split(":").pop();
       }},
       lib_name:{held:(v, it, e, ctx) => it.kind === "power" || ctx.defs.get(it.def)?.name === String(v).split(":").pop()},
-      at:{held:(v, it) => {
+      at:{held:(v, it, e) => {
         if (it.kind === "power") return same([it.x, it.y], xy(v), 2e-3);
-        return same([it.x, it.y], xy(v));
+        return same([it.x, it.y], xy(v)) && sameFrame(it, v, e.fields.mirror);
       }},
-      mirror:{held:(v, it) => {
+      mirror:{held:(v, it, e) => {
         if (it.kind === "power") return true;
-        return !!it.mirror === (v === "x" || v === "y");
+        return sameFrame(it, e.fields.at, v);
       }},
       unit:{held:(v, it, e, ctx) => {
         if (it.kind === "power") return true;
@@ -488,7 +509,25 @@ const KINDS = {
       const def = ctx.defs.get(it.def);
       return def?.symbol?.pins?.find(p => String(p.number ?? "") === String(e.fields.number ?? "")) || null;
     },
-    fields:{number:{held:() => true}, uuid:{outside:ID}, alternate:{outside:"KiCad pin alternate function assignment."}},
+    fields:{
+      // The placed pin lands where KiCad puts it: the library pin through the symbol's frame.
+      number:{held:(v, pin, e, ctx, targetOf) => {
+        const it = targetOf.get(e.parent);
+        if (!it || it.kind === "power") return true;
+        const f = e.parent.fields, def = ctx.defs.get(it.def), unit = Math.max(1, Math.round(Number(f.unit || 1)));
+        const lib = ctx.libSymbols.get(e.file + "\0" + (f.lib_name || f.lib_id)) || ctx.libSymbols.get(e.file + "\0" + f.lib_id);
+        const sources = placedLibPins(lib, unit, Number(f.convert ?? f.body_style ?? 1)).filter(p => p.number === String(v ?? ""));
+        if (!sources.length) return true;  // not a pin of this unit (KiCad lists every unit's pins)
+        const origin = xy(f.at), angle = +(f.at?.[2] ?? 0) || 0;
+        const placed = (def?.symbol?.pins || []).filter(p => String(p.number ?? "") === String(v ?? "") &&
+          (!def.symbol.parts || !p.part || p.part === (it.unit || 1))).map(p => world([p.x, p.y], it));
+        return sources.every(src => {
+          const d = kicadPlace(src.at[0], src.at[1], angle, f.mirror), want = [origin[0] + d[0], origin[1] + d[1]];
+          return placed.some(q => same(q, want, 5e-3));
+        });
+      }},
+      uuid:{outside:ID}, alternate:{outside:"KiCad pin alternate function assignment."},
+    },
   },
   wire:{
     locate:(e, ctx) => {
@@ -626,6 +665,10 @@ function account(entries, imported) {
   const droppedAbove = e => [...e.ancestors, e.address].some(a => refsAt(e, a).some(r => r.status === "dropped" ||
     (r.status === "approximated" && /replaced by native power ports/i.test(r.reason || ""))));
   const reasonOf = (v, e) => (typeof v === "function" ? v(e) : v);
+  // A dropped or inapplicable object explains every field it had. An approximated one explains only
+  // the fields its reason names: "hidden power pins use named wires" says nothing about a mirror.
+  const excuses = (x, f) => x.status === "dropped" || x.status === "notApplicable" ||
+    (x.status === "approximated" && !!f.reason && f.reason.test(x.reason || ""));
 
   for (const e of entries) {
     const spec = KINDS[e.kind] || {}, r = row(e.kind);
@@ -637,7 +680,7 @@ function account(entries, imported) {
       const parentLost = e.parent && !targetOf.get(e.parent) && statusOf.get(e.parent) !== "held";
       const t = !parentLost && spec.locate ? spec.locate(e, ctx, targetOf) : null;
       if (t) { targetOf.set(e, t); s = "held"; }
-      else if (droppedAbove(e) || refsAt(e, e.address).some(x => x.status !== "kept")) s = "reported";
+      else if (droppedAbove(e) || refsAt(e, e.address).some(x => excuses(x, spec))) s = "reported";
       else s = "lost";
     }
     statusOf.set(e, s);
@@ -654,8 +697,7 @@ function account(entries, imported) {
       const outside = s === "outside" ? "object" : reasonOf(f.outside, e);
       if (outside) how = "outside";
       else if (t && f.held && (() => { try { return !!f.held(value, t, e, ctx, targetOf); } catch { return false; } })()) how = "held";
-      else if (s === "reported" || droppedAbove(e) || refsAt(e, e.addr[name]).some(x => x.status !== "kept") ||
-        own.some(x => x.status !== "kept" && (!f.reason || f.reason.test(x.reason || "")))) how = "reported";
+      else if (s === "reported" || droppedAbove(e) || [...refsAt(e, e.addr[name]), ...own].some(x => excuses(x, f))) how = "reported";
       else if (s === "lost") how = "unplaced";
       else if (!Object.keys(f).length) how = "unmapped";
       else how = "lost";
