@@ -5608,12 +5608,16 @@ globalThis.AtriumPolygonPour=(()=>{
       G.AtriumDesignQuery,G.AtriumQuery,G.AtriumHierarchy,G.AtriumAltiumRules,G.AtriumPCBAppearance,
       G.AtriumComponentClasses,G.AtriumRooms,G.AtriumDFA,G.AtriumLength]:null;
     const m=stateMemo;
+    // The rule set the board reads (rules.js stored: a new object whenever the project rule book
+    // changes). A rule edit need not move the editor's revision or the board's undo version, and
+    // equal defs no longer force a miss, so the verdict is kept only for the same rules.
+    const rules=environment?pourRules(doc,options):undefined;
     const sameVersion=!!m&&m.outer===outer&&m.seq===version?.seq&&m.pourVersion===version?.pours;
     const lengthModule=environment?.length-1;
     const sameEnvironment=environment&&m?.environment&&environment.every((v,k)=>k===lengthModule||v===m.environment[k]);
     let sameInputs=sameEnvironment&&sameVersion&&m.doc===doc&&m.drawing===d&&m.pours===pours&&m.sigs===d?.pourSignatures&&
       m.unverified===unverified&&m.stamp===doc.sourcePourSignature&&m.sourceFill===d?.sourceFill&&
-      m.importedStamp===d?.importedPourSignature&&m.hatchStamp===d?.sourceHatchSignature&&m.items===doc.items&&m.n===doc.items.length&&equalDefs(m.defs,defs);
+      m.importedStamp===d?.importedPourSignature&&m.hatchStamp===d?.sourceHatchSignature&&m.items===doc.items&&m.n===doc.items.length&&m.rules===rules&&equalDefs(m.defs,defs);
     if(sameInputs&&m.environment[lengthModule]!==environment[lengthModule]){
       sameInputs=!readsNetLength(doc,defs,options);
       if(sameInputs)m.environment[lengthModule]=environment[lengthModule];
@@ -5675,7 +5679,7 @@ globalThis.AtriumPolygonPour=(()=>{
     Object.freeze(report);
     if(environment&&report.reason!=="project-members"&&(source||evaluated.size||imported))stateMemo={doc,rev,drawing:d,pours,sigs:d?.pourSignatures,unverified,stamp:doc.sourcePourSignature,
       sourceFill:d?.sourceFill,importedStamp:d?.importedPourSignature,hatchStamp:d?.sourceHatchSignature,
-      items:doc.items,n:doc.items.length,defs,report,environment,outer,seq:version?.seq,pourVersion:version?.pours};
+      items:doc.items,n:doc.items.length,rules,defs,report,environment,outer,seq:version?.seq,pourVersion:version?.pours};
     return report;
   }
   // Compatibility projection for the display and command paths.
