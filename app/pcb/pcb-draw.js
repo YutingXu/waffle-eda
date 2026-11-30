@@ -809,6 +809,7 @@ globalThis.AtriumPCBDraw = (() => {
     return [...new Set([...OTHER_LAYERS, ...extra.filter(l => l && l !== "Multi")])];
   }
   const allDrawLayers = () => [...copperLayers(), ...otherLayers()];
+  const dimLayers = extra => [...new Set([...(extra ? [extra] : []), "Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", ...otherLayers().filter(l => /^Mechanical/.test(l)), "Silk", "Bottom silk", "Drill drawing"])];
   const activeDrawLayer = () => { const l = H?.activeLayer?.(); return l && l !== "Multi" ? l : activeCopper(); };
   const lineLayer = () => prefs.line.layer || activeDrawLayer();
   const regionLayer = () => prefs.copper.layer || activeDrawLayer();
@@ -900,7 +901,8 @@ globalThis.AtriumPCBDraw = (() => {
     const it = e && H.hit?.(H.canvas(), e.clientX, e.clientY)?.item;
     if (!it || isKeepout(it) || it.holeOnly) return "";
     if (it.kind !== "part" && it.kind !== "pad") return it.net || "";
-    const q = worldOf(e), layer = activeCopper(), defs = H.defs();
+    const q = worldOf(e), layer = regionLayer(), defs = H.defs();
+    if (!isCopper(layer)) return "";
     const parent = it.kind === "part" ? it : null;
     const pads = parent ? defs.get(it.def)?.footprint?.pads || [] : [it];
     for (const p of pads) for (const f of padFeatures(p, parent, H.doc(), defs)) {
@@ -1482,8 +1484,7 @@ globalThis.AtriumPCBDraw = (() => {
         {label: "Width", value: prefs.line.width, set: v => prefs.line.width = v, type: "length", min: 0});
     } else if (g === "dimension") {
       const dp = prefs.dimension;
-      const dimLayers = [...new Set(["Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", ...otherLayers().filter(l => /^Mechanical/.test(l)), "Silk", "Bottom silk", "Drill drawing"])];
-      out.push({label: "Layer", value: dp.layer, set: v => dp.layer = v, type: "select", values: layerChoices(dimLayers)},
+      out.push({label: "Layer", value: dp.layer, set: v => dp.layer = v, type: "select", values: layerChoices(dimLayers())},
         {label: "Line width", value: dp.width, set: v => dp.width = v, type: "length", min: .001}, {label: "Text height", value: dp.textHeight, set: v => dp.textHeight = v, type: "length", min: .05},
         {label: "Units", value: dp.units, set: v => dp.units = v, type: "select", values: [["auto", "Board units"], ["mm", "mm"], ["mil", "mil"], ["in", "in"]]},
         {label: "Decimals", value: dp.precision ?? "", set: v => dp.precision = v === "" ? null : Math.max(0, Math.min(6, Math.round(+v))), type: "text"},
@@ -1568,7 +1569,7 @@ globalThis.AtriumPCBDraw = (() => {
     if (item.dimension) {
       const dim = item.dimension, g = dimensionGeometry(item, {units: displayUnits()});
       AtriumNavCommon.appendPropertyRow(sec, "Dimension", dim.type[0].toUpperCase() + dim.type.slice(1)); AtriumNavCommon.appendPropertyRow(sec, "Value", g.label);
-      add({label: "Layer", value: item.layer, set: v => edit(() => item.layer = v), type: "select", values: layerChoices(["Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", "Silk", "Bottom silk", "Drill drawing"])});
+      add({label: "Layer", value: item.layer, set: v => edit(() => item.layer = v), type: "select", values: layerChoices(dimLayers(item.layer))});
       add({label: "Text height", value: dim.textHeight || 1, set: v => edit(() => dim.textHeight = v), type: "length", min: .05});
       add({label: "Line width", value: item.width || .1, set: v => edit(() => item.width = v), type: "length", min: .001});
       if (dim.type === "linear" || dim.type === "aligned") add({label: "Offset", value: dim.offset || 0, set: v => edit(() => { dim.offset = v; }), type: "length", min: -1e6});

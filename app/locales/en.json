@@ -4411,6 +4411,7 @@
   "status.select_tracks_of_a_differential_pair": "Select tracks of a differential pair.",
   "status.select_tracks_of_a_differential_pair_to_retrace": "Select tracks of a differential pair to retrace.",
   "status.set_the_board_perimeter_first": "Set the board perimeter first.",
+  "status.show_a_copper_layer_first": "Show a copper layer first.",
   "status.show_a_copper_layer_to_route_or_place_a_via": "Show a copper layer to route or place a via.",
   "status.split_close": "Close split",
   "status.split_close_key": "Close split ({key})",

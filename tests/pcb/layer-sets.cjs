@@ -96,6 +96,17 @@ assert.notEqual(AtriumPCBLayerBar.otherLayers(firstHost), retainedNames, "replac
     assert.equal(syncBar(), "Keepout");
     assert.equal(keepTab.getAttribute("aria-current"), "true");
     assert.equal(keepTab.getAttribute("aria-pressed"), "true");
+    // While liveRoute() is active, clicking a hidden non-copper tab forwards to host.setLayer without unhiding it.
+    let refused = null;
+    barHost.liveRoute = () => true;
+    barHost.setLayer = v => { refused = v; };
+    active = "Top";
+    barHidden.add("Keepout");
+    syncBar();
+    keepTab.onclick();
+    assert.equal(refused, "Keepout");
+    assert.equal(active, "Top", "live routing stays on copper");
+    assert.ok(barHidden.has("Keepout"), "live routing refusal leaves hiddenLayers untouched");
     AtriumPCBLayerBar.release(bar);
   } finally {
     globalThis.AtriumNavCommon = savedNav;

@@ -146,14 +146,17 @@ globalThis.AtriumPCBLayerBar = (() => {
     if (doc !== renderedDoc || bar.dataset.layers !== signature) {
       renderedDoc = doc;
       bar.replaceChildren();
+      const activateTab = (key, isCopper) => {
+        if (host.liveRoute?.() && !isCopper) { host.setLayer(key); return; }
+        const hiddenSet = host.hiddenLayers();
+        const wasHidden = hiddenSet.has(key), wasActive = host.activeLayer() === key;
+        if (wasHidden) hiddenSet.delete(key);
+        host.setLayer(key);
+        if (wasHidden && wasActive) actions.visibilityChanged();
+      };
       const addTab = (key, isCopper) => {
-        const button = ui.button(null, () => {
-          const hiddenSet = host.hiddenLayers();
-          const wasHidden = hiddenSet.has(key), wasActive = host.activeLayer() === key;
-          if (wasHidden) hiddenSet.delete(key);
-          host.setLayer(key);
-          if (wasHidden && wasActive) actions.visibilityChanged();
-        }, "layer-tab ui-chrome-action ui-layer-action" + (isCopper ? " copper" : ""));
+        const button = ui.button(null, () => activateTab(key, isCopper),
+          "layer-tab ui-chrome-action ui-layer-action" + (isCopper ? " copper" : ""));
         button.dataset.layer = key;
         button.addEventListener?.("contextmenu", async event => {
           event.preventDefault();
@@ -166,9 +169,7 @@ globalThis.AtriumPCBLayerBar = (() => {
             const entries = [];
             if (host.activeLayer() !== key) {
               entries.push({label:t("pcb_layers.make_current"), run:() => {
-                if (host.doc() !== currentDoc) return;
-                hiddenSet.delete(key);
-                host.setLayer(key);
+                if (host.doc() === currentDoc) activateTab(key, isCopper);
               }});
             }
             entries.push({label:t(shown ? "pcb_layers.hide_layer" : "pcb_layers.show_layer", {layer:label}), run:() => {
