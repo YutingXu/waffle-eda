@@ -375,6 +375,40 @@ async function eco(page, cdp) {
     await h.act("undo");
     if (h.project().library.find(d => d.id === "worker-board-resistor").footprint.name === "Alternate footprint") throw Error("The footprint definition was not restored by Undo.");
   }), "Alternate footprint");
+  // Problems reuses the comparison while its inputs hold: routing on a net that already has copper
+  // asks neither the worker nor the renderer for a plan. A new copper net and a new part compare again.
+  async function copper(name, net) {
+    await page.evaluate(name => waffleWorkerProbe.begin(name), name);
+    try {
+      await page.evaluate(({name, net}) => {
+        globalThis.waffleCrossRun = AtriumChecks.scheduler.stats().last.cross;
+        const h = AtriumNavHost, board = h.project().documents.find(d => d.kind === "pcb");
+        const id = name + "-" + board.items.length;
+        h.edit(() => { board.items.push({kind:"track", id, net:net ?? board.items.find(i => i.kind === "track" && i.net).net, layer:"Top", width:0.2, points:[[1, 1], [2, 2]]}); }, "Add track");
+      }, {name, net});
+      await page.waitForFunction(() => {
+        const stats = AtriumChecks.scheduler.stats();
+        return stats.last.cross !== globalThis.waffleCrossRun && !stats.armed.includes("cross");
+      });
+      await page.evaluate(() => AtriumSyncStatus.refresh());
+      return await page.evaluate(name => ({
+        requests:waffleWorkerProbe.jobs.filter(job => job.phase === name && job.operation === "eco-compare").length,
+        renderer:waffleWorkerProbe.renderer.filter(call => call.phase === name)
+      }), name);
+    } finally { await page.evaluate(name => waffleWorkerProbe.end(name), name); }
+  }
+  for (const step of ["eco-copper-1", "eco-copper-2", "eco-copper-3"]) {
+    assert.deepEqual(await copper(step), {requests:0, renderer:[]}, step + ": routing on an existing net compared again");
+    await parity();
+  }
+  const added = await copper("eco-copper-net", "ECO_NEW_COPPER");
+  assert.ok(added.requests >= 1, "A new copper net is compared again");
+  assert.deepEqual(added.renderer, [], "The worker compared the new copper net");
+  await parity();
+  await check("eco-schematic-part", "R901", () => page.evaluate(() => {
+    const h = AtriumNavHost, sheet = h.project().documents.find(d => d.kind === "schematic");
+    h.edit(() => { sheet.items.push({...sheet.items.find(i => i.id === "s-R1"), id:"s-R901", ref:"R901", x:230, link:"link-R901"}); }, "Place part");
+  }));
   await page.evaluate(async () => {
     const h = AtriumNavHost;
     await h.replaceProject(Atrium.project("Empty replacement"), {force:true});
