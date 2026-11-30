@@ -2,24 +2,26 @@
 // Problems and the status bar compare the same committed board against the same sheets.
 globalThis.AtriumECOWorker = (() => {
   const G = globalThis;
+  const active = job => { for (const s of job.users) if (!s.aborted) return true; return false; };
   async function run(_operation, {boardId, summaryOnly}, {project, generation, signal, store, cache}) {
     const board = project.documents[store.documentIndex(boardId)];
     if (board?.kind !== "pcb") return {error:"The board is no longer loaded."};
     if (cache.eco?.generation !== generation) cache.eco = {generation, boards:new Map()};
     const {boards} = cache.eco;
     let job = boards.get(boardId);
-    if (!job) {
-      const users = new Set([signal]), E = G.AtriumECO;
-      const active = () => { for (const s of users) if (!s.aborted) return true; return false; };
-      const result = E.planAsync(project, {board:boardId, scope:"*", direction:"pcb", layout:false}, active).then(plan => {
-        if (!plan) { boards.delete(boardId); return null; }
+    // A running plan every user abandoned may already have stopped: a later request starts its own.
+    if (!job || !job.done && !active(job)) {
+      const E = G.AtriumECO, started = job = {users:new Set([signal])};
+      const forget = () => { if (boards.get(boardId) === started) boards.delete(boardId); };
+      started.result = E.planAsync(project, {board:boardId, scope:"*", direction:"pcb", layout:false}, () => active(started)).then(plan => {
+        if (!plan) { forget(); return null; }
+        started.done = true;
         return {findings:G.AtriumECOFindings.forBoard(project, board, plan, store.itemPositions), status:E.comparisonSummary(plan)};
       }).catch(error => {
-        boards.delete(boardId);
+        forget();
         return {error:String(error.message || error)};
       });
-      job = {result, users};
-      boards.set(boardId, job);
+      boards.set(boardId, started);
     }
     job.users.add(signal);
     try {
