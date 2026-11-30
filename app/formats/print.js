@@ -1019,7 +1019,7 @@ globalThis.AtriumPrint = (() => {
     if (lazy) return lazy.need("AtriumNotebookOutput").then(module=>module.prepare(project,ids,resolveAsset));
     return null;
   }
-  async function prepareDocument(project, options, providers, consume) {
+  async function withPreparedDocument(project, options, providers, run) {
     const o = settle(options), original = project;
     const host = globalThis.AtriumNavHost;
     const folder = host?.project?.() === project ? host.folderProject?.() : null;
@@ -1074,6 +1074,7 @@ globalThis.AtriumPrint = (() => {
             if (item.widget) {
               if (!widgetItems.has(doc.id)) widgetItems.set(doc.id,[]);
               widgetItems.get(doc.id).push(item);
+              modules.add("AtriumSheetWidgets");
             }
             if (item.calculation || item.kind==="calculation") calculationSheets.add(doc.id);
           }
@@ -1117,11 +1118,173 @@ globalThis.AtriumPrint = (() => {
         }
       }
       checkCancel();
-      try { return consume(build(project,o)); }
+      try { return await run(project, o); }
       finally { SCH()?.setProject?.(globalThis.AtriumNavHost?.project?.() || original); }
     } finally { try { await assets?.release?.(); } finally { await lease?.release?.(); } }
   }
+  const prepareDocument=(project, options, providers, consume)=>
+    withPreparedDocument(project, options, providers, (preparedProject, o) => consume(build(preparedProject, o)));
   const preparePDF=(project,options={},providers={})=>prepareDocument(project,options,providers,result=>result.bytes());
+
+  function extractWidgetTable(v, item) {
+    const title = String(v.title || item.text || "Table");
+    if (v.table) {
+      const {s, shown, value} = v.table;
+      const rowIndex = new Map(shown.rows.map((r, i) => [r.id, i]));
+      const colIndex = new Map(s.columns.map((c, i) => [c.id, i]));
+      const rows = shown.rows.map(r => s.columns.map(c => String(value(r.id, c.id) ?? "")));
+      const merges = [];
+      for (const m of s.merges || []) {
+        const rs = m.rows.map(id => rowIndex.get(id)).filter(n => n != null).sort((a, b) => a - b);
+        const cs = m.columns.map(id => colIndex.get(id)).filter(n => n != null).sort((a, b) => a - b);
+        if (rs.length && cs.length && (rs.length > 1 || cs.length > 1))
+          merges.push({r: rs[0], c: cs[0], rows: rs.length, columns: cs.length});
+      }
+      return {title, headerRows: Number(s.headerRows) || 0, rows, merges};
+    }
+    if (Array.isArray(v.rows) && v.rows.length) {
+      let headerRows = 0;
+      while (headerRows < v.rows.length && v.rows[headerRows]?.header) headerRows++;
+      const rows = v.rows.map(r => (r.cells || []).map(c => String(c?.text ?? "")));
+      return {title, headerRows, rows, merges: []};
+    }
+    return null;
+  }
+
+  async function renderSlideCanvas(project, job, o, options) {
+    const doc = project.documents.find(d => d.id === job.documentId);
+    if (!doc) throw Error("A presentation document is no longer available.");
+    if (!globalThis.AtriumCanvas) throw Error("Rendering slides needs the editor renderer (canvas.js).");
+    const docEl = globalThis.document;
+    const target = docEl?.createElement?.("canvas");
+    if (!target || typeof target.toBlob !== "function") throw Error("Rendering slides requires a browser canvas.");
+    const aspect43 = job.aspect === "4:3";
+    const clampDim = v => Math.max(64, Math.min(3840, Math.round(v)));
+    const W = Number.isFinite(options.width) && options.width > 0 ? clampDim(options.width) : 1920;
+    const H = Number.isFinite(options.height) && options.height > 0 ? clampDim(options.height) : clampDim(W * (aspect43 ? 3 / 4 : 9 / 16));
+    const saved = job.viewport, camera = job.camera;
+    if (!saved?.pixelWidth || !saved?.pixelHeight || !camera) throw Error("The slide has no valid viewport.");
+    const includeTitle = options.includeTitle === true;
+    const margin = Math.max(0, Number(job.margin ?? options.margin ?? 0) || 0);
+    const titleHeight = includeTitle ? Math.round(H * 0.045) : 0;
+    const zoom = Math.min((W - 2 * margin) / saved.pixelWidth, (H - titleHeight - 2 * margin) / saved.pixelHeight);
+    const rw = Math.max(1, Math.round(saved.pixelWidth * zoom)), rh = Math.max(1, Math.round(saved.pixelHeight * zoom));
+    const ox = Math.round((W - rw) / 2), oy = Math.round(titleHeight + (H - titleHeight - rh) / 2);
+    const defs = new Map(project.library.map(d => [d.id, d]));
+    const warnings = [...(o.assetNotes ?? [])];
+    const note = m => { if (!warnings.includes(m)) warnings.push(m); };
+    const calculations = globalThis.AtriumCalculationRecords?.forOutput(project, o.snapshotId ?? o.revision, o.calculationRecords);
+    const ctx = {project, doc, defs, o, models: new Map(), geometry: new Map(), calculations, note};
+    const S = SCH();
+    const sub = docEl.createElement("canvas");
+    sub.width = rw; sub.height = rh;
+    try {
+      S?.setProject?.({...project, parameters: parametersFor(project, o.parameters, o.date)});
+      const ratio = Math.min(4, Math.max(1, globalThis.devicePixelRatio || 1));
+      const surface = {
+        get width() { return sub.width; }, set width(v) { sub.width = v; },
+        get height() { return sub.height; }, set height(v) { sub.height = v; },
+        getContext: k => sub.getContext(k),
+        getBoundingClientRect: () => ({width: rw / ratio, height: rh / ratio})
+      };
+      const view = globalThis.AtriumCanvas.create(surface);
+      const pixelScale = camera.scale * (rw / saved.pixelWidth);
+      view.restoreCamera({...camera, scale: pixelScale / ratio, referenceScale: (camera.referenceScale || camera.scale) * (rw / saved.pixelWidth) / ratio});
+      const scene = doc.kind === "panel" ? globalThis.AtriumPanel?.view(doc, defs, project) : doc;
+      if (!scene) throw Error("The panel renderer is unavailable.");
+      const pcb = scene.kind === "pcb", subCtx = sub.getContext("2d");
+      if (doc.kind === "drawing") {
+        const D = globalThis.AtriumDrawing;
+        if (!D) throw Error("The drawing renderer is unavailable.");
+        subCtx.save();
+        subCtx.setTransform(1, 0, 0, 1, 0, 0);
+        subCtx.fillStyle = "#ffffff";
+        subCtx.fillRect(0, 0, rw, rh);
+        subCtx.translate(rw / 2, rh / 2);
+        subCtx.rotate(camera.rotation || 0);
+        subCtx.scale(pixelScale, pixelScale);
+        subCtx.translate(-camera.cx, -camera.cy);
+        for (const issue of D.paintPresentation(subCtx, project, doc, {...o, selection: job.selection})) note(issue);
+        subCtx.restore();
+      } else {
+        const selectedIds = new Set(job.selection ?? []);
+        const opts = {...sheetOptions(ctx, {...job, doc}), selectedIds, exactProfile: true, noReuse: true,
+          hidden: new Set(job.layers?.hidden ?? []), layer: job.layers?.active, layerMode: job.layers?.mode,
+          viaMarks: false, hideRegionGuides: true, showUnrouted: false, netNames: false, highlight: job.netHighlight || ""};
+        const notes = notebookProjection(doc, ctx, viewportBounds(job));
+        withPrintColours(pcb, {...o, selectionInk}, () => {
+          const render = () => {
+            view.render(scene, globalThis.AtriumPanel?.definitionsFor(scene, defs) || defs, opts);
+            if (notes?.length) {
+              subCtx.save();
+              try { view.internals().boardTransform(); paintNotebook(subCtx, doc, ctx, notes); }
+              finally { subCtx.restore(); }
+            }
+          };
+          render();
+          presentationFilter({ctx: subCtx, canvas: sub}, view, job, scene, defs, pixelScale / ratio, render);
+        });
+      }
+      if (o.color === "grey" || o.color === "mono") {
+        const img = subCtx.getImageData(0, 0, rw, rh), d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const L = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const v = o.color === "mono" ? (L > 230 ? 255 : 0) : Math.round(L);
+          d[i] = d[i + 1] = d[i + 2] = v;
+        }
+        subCtx.putImageData(img, 0, 0);
+      }
+      target.width = W; target.height = H;
+      const tc = target.getContext("2d");
+      tc.fillStyle = "#ffffff";
+      tc.fillRect(0, 0, W, H);
+      tc.drawImage(sub, ox, oy, rw, rh);
+      if (includeTitle && job.title) {
+        tc.fillStyle = "#000000";
+        tc.font = Math.max(12, Math.round(titleHeight * 0.45)) + "px Helvetica, Arial, sans-serif";
+        tc.textBaseline = "middle";
+        tc.fillText(job.title, Math.max(16, margin), titleHeight / 2, Math.max(1, W - Math.max(32, margin * 2)));
+      }
+      const recordLinks = [];
+      if (doc.kind === "schematic" && o.links !== false && options.recordLinks !== false) {
+        const map = pt => {
+          const [px, py] = view.worldToScreen(pt);
+          return [ox + px * ratio, oy + py * ratio];
+        };
+        for (const {href, rect: [l, t, r, b]} of pageRecordLinks(project, doc, {map, area: [ox, oy, ox + rw, oy + rh]})) {
+          const box = [Math.max(0, Math.min(1, l / W)), Math.max(0, Math.min(1, t / H)),
+            Math.max(0, Math.min(1, r / W)), Math.max(0, Math.min(1, b / H))];
+          if (box[2] > box[0] && box[3] > box[1]) recordLinks.push({href, box});
+        }
+      }
+      const tables = [];
+      if (options.includeTables && doc.kind === "schematic") {
+        const box = viewportBounds(job);
+        const visible = item => item.x + (item.w || 0) >= box[0] && item.y + (item.h || 0) >= box[1] && item.x <= box[2] && item.y <= box[3];
+        const widgets = globalThis.AtriumSheetWidgets;
+        for (const item of doc.items) {
+          if (item.widget?.type !== "table" || !visible(item)) continue;
+          const v = o.widgetViews?.get(doc.id)?.get(item.id) ||
+            widgets?.view?.(project, doc, item, {...o.widgetContext, defs, purpose: "print", revision: o.snapshotId ?? o.revision, calculation: calculations?.lookup});
+          if (!v) continue;
+          const extracted = extractWidgetTable(v, item);
+          if (extracted) tables.push(extracted);
+        }
+      }
+      const blob = await new Promise((resolve, reject) =>
+        target.toBlob(b => b ? resolve(b) : reject(Error("The slide image could not be encoded.")), "image/png"));
+      const png = new Uint8Array(await blob.arrayBuffer());
+      return {width: W, height: H, png, warnings, recordLinks, tables};
+    } finally {
+      S?.setProject?.(project);
+      sub.width = sub.height = 1;
+      target.width = target.height = 1;
+    }
+  }
+  function renderPresentationSlide(project, job, options = {}, providers = {}) {
+    return withPreparedDocument(project, {...options, presentation: [job], attachments: false, includeProject: false}, providers,
+      (preparedProject, o) => renderSlideCanvas(preparedProject, job, o, options));
+  }
   function pageRecordLinks(project, doc, page) {
     const layout = globalThis.AtriumRichTextView?.recordLinkRects;
     if (!layout) return [];
@@ -1464,5 +1627,5 @@ globalThis.AtriumPrint = (() => {
     return d;
   }
 
-  return Object.freeze({open, dialogControls, build, exportPDF, prepareDocument, preparePDF, print, output, plan, settle, PAPER, LAYER_SETS, DEFAULTS, inkFor, drawSVG, mount, unmount});
+  return Object.freeze({open, dialogControls, build, exportPDF, prepareDocument, preparePDF, renderPresentationSlide, print, output, plan, settle, PAPER, LAYER_SETS, DEFAULTS, inkFor, drawSVG, mount, unmount});
 })();

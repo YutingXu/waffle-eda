@@ -4,18 +4,54 @@
 globalThis.AtriumQueryFieldUI=(()=>{
   const G=globalThis,F=G.AtriumQueryFields;
   const states=new WeakMap();
-  let serial=0;
+  let serial=0,activeClose=null;
+  function uiButton(doc,label,{variant="secondary",size="sm",ariaLabel,run}={}) {
+    if(G.AtriumUI?.nativeButton)return G.AtriumUI.nativeButton(label,null,null,null,{variant,size,ariaLabel,run});
+    const b=doc.createElement("button");
+    b.type="button";b.className="ui-button";b.textContent=label;
+    if(variant)b.dataset.variant=variant;
+    if(size)b.dataset.size=size;
+    if(ariaLabel)b.setAttribute("aria-label",ariaLabel);
+    if(run)b.addEventListener("click",run);
+    return b;
+  }
+  function positionPopover(panel,node,doc) {
+    const rect=node.getBoundingClientRect?.(),view=doc.defaultView;
+    if(!rect||!view)return;
+    const caption=parseFloat(view.getComputedStyle(doc.documentElement).getPropertyValue("--window-caption-height")) || 0;
+    const margin=8,pr=panel.getBoundingClientRect(),vw=view.innerWidth || 1200,vh=view.innerHeight || 800;
+    const left=Math.max(margin,Math.min(rect.left,vw-pr.width-margin));
+    const below=rect.bottom+4;
+    const top=below+pr.height<=vh-margin ? Math.max(caption+margin,below) : Math.max(caption+margin,rect.top-pr.height-4);
+    panel.style.left=Math.round(left)+"px";
+    panel.style.top=Math.round(top)+"px";
+  }
   function editor(node,field,{project,host=G.AtriumNavHost,changed,edit}={}) {
+    activeClose?.(false);
     const d=node.ownerDocument,owner=typeof project==="function"?project():project;
-    const input=d.createElement("input"),label=d.createElement("label"),save=d.createElement("button"),
-      cancel=d.createElement("button"),status=d.createElement("span"),panel=d.createElement("span");
-    panel.className="query-field-declaration";
+    const panel=d.createElement("div"),row=d.createElement("label"),caption=d.createElement("span"),
+      input=d.createElement("input"),status=d.createElement("div"),actions=d.createElement("div");
+    panel.className="ui-popover query-field-declaration";
+    panel.setAttribute("role","group");
     const scope=field.owner?.scope || "project";
-    label.textContent=(scope==="library"?"Library":scope==="placement"?"Component":"Project")+" parameter "+field.label+" unit";
-    input.type="text";input.maxLength=48;input.value=field.unit || "";input.autocomplete="off";
-    label.append(input);save.type=cancel.type="button";save.textContent="Save unit";cancel.textContent="Cancel";status.setAttribute("role","status");
-    const close=()=>{panel.remove();node.focus();};
-    save.onclick=()=>{
+    const title=(scope==="library"?"Library":scope==="placement"?"Component":"Project")+" parameter "+field.label+" unit";
+    panel.setAttribute("aria-label","Declare unit");
+    row.className="ui-prop-row";row.dataset.stacked="";
+    caption.textContent=title;
+    input.type="text";input.className="ui-field";input.maxLength=48;input.value=field.unit || "";input.autocomplete="off";
+    row.append(caption,input);
+    status.className="ui-status-line query-field-declaration-status";status.dataset.tone="danger";
+    status.setAttribute("role","status");status.hidden=true;
+    actions.className="query-field-declaration-actions";
+    const ac=new AbortController();
+    const close=(restoreFocus=true)=>{
+      ac.abort();
+      if(activeClose===close)activeClose=null;
+      panel.remove();
+      if(restoreFocus && node.isConnected)node.focus();
+    };
+    activeClose=close;
+    const save=uiButton(d,"Save unit",{variant:"primary",size:"sm",run:()=>{
       try {
         if(typeof project==="function" && project()!==owner || host?.project && host.project()!==owner)throw Error("This project has changed.");
         if(owner?.readOnly || owner?.atriumCompat?.readOnly)throw Error("This parameter is read-only.");
@@ -25,12 +61,26 @@ globalThis.AtriumQueryFieldUI=(()=>{
         const write=()=>F.declare(owner,field,unit);
         const accepted=edit?edit(write,"Declare parameter unit"):host.edit(write,"Declare parameter unit");
         if(accepted===false)throw Error("This parameter is read-only.");
-        close();changed?.();
-      } catch(e) {status.textContent=e.message;input.setAttribute("aria-invalid","true");input.focus();}
-    };
-    cancel.onclick=close;
-    input.onkeydown=e=>{if(e.key==="Escape" || e.key==="Enter"){e.preventDefault();e.stopPropagation();if(e.key==="Escape")close();else save.click();}};
-    panel.append(label,save,cancel,status);node.after(panel);input.focus();return panel;
+        close(true);changed?.();
+      } catch(e) {
+        status.textContent=e.message;status.hidden=false;
+        input.setAttribute("aria-invalid","true");input.focus();
+      }
+    }});
+    const cancel=uiButton(d,"Cancel",{variant:"secondary",size:"sm",run:()=>close(true)});
+    const platform=G.navigator?.userAgentData?.platform || G.navigator?.platform || "";
+    actions.append(...(/Win/i.test(platform)?[save,cancel]:[cancel,save]));
+    input.addEventListener("input",()=>{input.removeAttribute("aria-invalid");status.textContent="";status.hidden=true;});
+    input.addEventListener("keydown",e=>{
+      if(e.key==="Escape" || e.key==="Enter"){e.preventDefault();e.stopPropagation();if(e.key==="Escape")close(true);else save.click();}
+    });
+    panel.append(row,status,actions);
+    (d.body || node.parentNode).append(panel);
+    positionPopover(panel,node,d);
+    d.addEventListener("pointerdown",e=>{if(!panel.contains(e.target) && !node.contains(e.target))close(false);},{capture:true,signal:ac.signal});
+    d.defaultView?.addEventListener("resize",()=>positionPopover(panel,node,d),{signal:ac.signal});
+    input.focus();
+    return Object.assign(panel,{close});
   }
   function attach(input,options={}) {
     if(states.has(input))return states.get(input);
@@ -38,21 +88,23 @@ globalThis.AtriumQueryFieldUI=(()=>{
       actions=doc.createElement("span");
     box.className="query-field-assist";box.hidden=true;ghost.id="query-field-hint-"+(++serial);
     ghost.className="query-field-ghost";ghost.setAttribute("role","status");ghost.setAttribute("aria-live","polite");
+    actions.className="query-field-assist-actions";
     input.setAttribute("aria-describedby",[other,ghost.id].filter(Boolean).join(" "));box.append(ghost,actions);input.after(box);
     const project=()=>typeof options.project==="function"?options.project():options.project || options.host?.project?.();
     let pane,context,latest;
     function update(compiled={},extra) {
       latest=compiled;context=extra || (typeof options.context==="function"?options.context():options.context) || {};
       if(pane?.isConnected)return;
-      const messages=[];
+      const messages=[],ownerProject=project();
       actions.replaceChildren();
       function replaceButton(label,replacement,span) {
         const original=input.value,[a,b]=span || [];
         if(typeof replacement!=="string" || replacement.length>256 || !Number.isInteger(a) || !Number.isInteger(b) || a<0 || b<a || b>original.length)return;
-        const choice=doc.createElement("button");choice.type="button";choice.textContent=label;
-        choice.onclick=()=>{if(input.value!==original)return;input.focus();input.setRangeText(replacement,a,b,"end");
-          input.dispatchEvent(new (doc.defaultView.Event)("input",{bubbles:true}));};
-        actions.append(choice);
+        actions.append(uiButton(doc,label,{variant:"secondary",size:"sm",run:()=>{
+          if(input.value!==original)return;
+          input.focus();input.setRangeText(replacement,a,b,"end");
+          input.dispatchEvent(new (doc.defaultView.Event)("input",{bubbles:true}));
+        }}));
       }
       for(const hint of (compiled.hints || []).slice(0,12)) {
         if(hint.code==="case-alternative") {
@@ -60,27 +112,30 @@ globalThis.AtriumQueryFieldUI=(()=>{
         }
         const raw=typeof hint.field==="object"?hint.field.id:hint.field;
         if(typeof raw!=="string")continue;
-        const field=F.describe(project(),{...context,...(hint.context || {}),field:raw});
+        const owner=hint.owner && typeof hint.owner==="object"?hint.owner:null;
+        const item=owner?.itemId && ownerProject?.documents?.find(d=>d.id===owner.documentId)?.items?.find(i=>i.id===owner.itemId);
+        const field=F.describe(ownerProject,{...(ownerProject?.library?{definitions:ownerProject.library}:{}),
+          ...context,...(owner || {}),...(item?{item}:{}),...(hint.context || {}),field:raw});
         if(field.type==="unavailable")continue;
         if(hint.code==="inferred-unit") {
           const u=hint.unit || field.unit;
           if(u){messages.push(field.label+" uses "+u);ghost.dataset.unit=u;}
         } else if(hint.code==="declare-unit" && field.type==="undeclared" && field.owner) {
-          const fix=doc.createElement("button");fix.type="button";fix.textContent="Declare unit…";
-          fix.setAttribute("aria-label","Declare unit for "+field.label);
-          fix.onclick=()=>{pane=editor(fix,field,{...options,project,changed:()=>{options.changed?.();update(options.result?.() || latest,context);}});};
+          const fix=uiButton(doc,"Declare unit…",{variant:"secondary",size:"sm",ariaLabel:"Declare unit for "+field.label,run:()=>{
+            pane=editor(fix,field,{...options,project,changed:()=>{options.changed?.();update(options.result?.() || latest,context);}});
+          }});
           actions.append(fix);
         }
       }
       const completion=context.completion || compiled.completion;
       if(completion?.prefix && Array.isArray(completion.span)) {
-        for(const field of F.complete(project(),{...context,prefix:completion.prefix}).slice(0,8))
+        for(const field of F.complete(ownerProject,{...context,prefix:completion.prefix}).slice(0,8))
           replaceButton(field.label+(field.unit?" ("+field.unit+")":""),field.id,completion.span);
       }
       ghost.textContent=messages.join(" · ");if(!messages.length)delete ghost.dataset.unit;
       box.hidden=!messages.length && !actions.childNodes.length;
     }
-    function dispose(){box.remove();states.delete(input);if(other)input.setAttribute("aria-describedby",other);else input.removeAttribute("aria-describedby");}
+    function dispose(){pane?.close?.(false);pane?.remove?.();box.remove();states.delete(input);if(other)input.setAttribute("aria-describedby",other);else input.removeAttribute("aria-describedby");}
     const handle={update,dispose};states.set(input,handle);if(options.result)update(options.result());return handle;
   }
   return Object.freeze({attach,editor});
