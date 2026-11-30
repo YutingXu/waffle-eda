@@ -869,7 +869,8 @@ globalThis.AtriumPCBDraw = (() => {
   function commit(items, msg) {
     const list = (Array.isArray(items) ? items : [items]).filter(Boolean);
     if (!list.length) return;
-    try { H.edit(() => { H.doc().items.push(...list); }); H.info(msg || (session?.def.title.replace(/^Place /, "") + " placed. " + prompt(session))); }
+    // The scoped journal already records list insertions. These tools only append items.
+    try { H.edit(() => { H.doc().items.push(...list); }, undefined, []); H.info(msg || (session?.def.title.replace(/^Place /, "") + " placed. " + prompt(session))); }
     catch (e) { H.info(e.message); }
   }
   // Copper fills and regions take the Net preference, else the net of the copper under the first click.
