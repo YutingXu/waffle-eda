@@ -4722,11 +4722,11 @@ globalThis.AtriumPolygonPour=(()=>{
   // behind it (worker-pool.js watchdogMs, where the pool has one: a worker that posts nothing).
   const POUR_BUDGET_MS=60000,FAIL=Symbol("failed");
   const solveVersion=()=>(globalThis.AtriumEngine?.variant||"js")+(globalThis.AtriumPourPreview?.source?":preview":":plain");
-  // A crashed solve is retried once in a fresh worker, then fails (the pour keeps its copper); only
-  // where no worker can start does a solve run here, in idle time with its budget (mainSolve).
   // Partitioned solves in progress on each pool (repourParallel run): planning is sliced, so the
   // pool looks idle until its first pieces are posted. One large pour partitions at a time.
   const PARTITIONING=new WeakMap();
+  // A crashed solve is retried once in a fresh worker, then fails (the pour keeps its copper); only
+  // where no worker can start does a solve run here, in idle time with its budget (mainSolve).
   const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return globalThis.AtriumWorkerPool?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),crash:"fail",sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
   // ---- a pour solve on the editor's thread (no worker can run it)
   // It runs only in idle time, through the cooperative check scheduler (checks.js, client "pour-solve")
