@@ -218,6 +218,8 @@ Users can stop everything with **Ctrl/⌘+Shift+Esc**, **Esc** three times while
 | [`api.settings.get`](#api-settings-get) | none |
 | [`api.files.export`](#api-files-export) | outputs:write |
 | [`api.files.pickText`](#api-files-picktext) | ui:panel or ui:command |
+| [`api.slides.list`](#api-slides-list) | read:project |
+| [`api.slides.render`](#api-slides-render) | read:project |
 | [`api.simulation.get`](#api-simulation-get) | read:project |
 | [`api.simulation.model`](#api-simulation-model) | read:project |
 | [`api.simulation.channel`](#api-simulation-channel) | read:project |
@@ -1357,6 +1359,40 @@ Mark an ArrayBuffer or typed array to be moved, not copied, in the next message.
 return {wave: api.transfer(samples)};
 ```
 
+## Slides
+
+Presentation slides in the active project.
+
+<a id="api-slides-list"></a>
+### `api.slides.list(options)`
+
+List presentation slides in the active project with metadata, full speaker notes and `waffle://` links.
+
+- **Permission:** read:project
+- **Parameters:**
+  - `options` (object): `{ids}`: optional list of slide ids to select and order.
+- **Returns:** `{projectId, projectName, slides: [{id, name, aspect, notes, source, documentId, documentName, documentKind, status, uri}]}`
+
+```js
+const {projectName, slides} = await api.slides.list();
+console.log(projectName, slides.length);
+```
+
+<a id="api-slides-render"></a>
+### `api.slides.render(id, options)`
+
+Resolve a presentation slide (loading a folder document if needed) and render it to a high-DPI PNG with optional record links and evaluated notebook tables.
+
+- **Permission:** read:project
+- **Parameters:**
+  - `id` (string): Slide id.
+  - `options` (object): `{width, height, color, includeTitle, includeTables}` (`includeTitle` defaults to `false`).
+- **Returns:** `{width, height, png (Uint8Array), warnings, recordLinks: [{href, box: [l, t, r, b]}], tables: [{title, headerRows, rows, merges}]}`
+
+```js
+const {width, height, png} = await api.slides.render(slide.id, {includeTitle: false});
+```
+
 ## Simulation
 
 Read-only signal-integrity inputs: routed copper per net, the field solver and the model files a project stores.
@@ -1774,4 +1810,4 @@ There is no `document`, `window`, `localStorage`, `indexedDB`, `importScripts`, 
 | `context.settings` | The settings' values when the extension activated (read fresh ones with `api.settings.get()`). |
 | `context.subscriptions` | Push anything with `dispose()` here; it is disposed when the extension stops, reloads or is disabled. |
 
-_97 calls._
+_99 calls._
