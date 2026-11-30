@@ -1610,17 +1610,19 @@ globalThis.AtriumLength = (() => {
       const tr = byId.get(s.trackId);
       const span = tr ? findBaselineSpan(tr.points, s.a, s.b) : null;
       if (!tr || !span) return {ok: false, reason: "Meander baseline track segment could not be located."};
+      let pTr = null, pSpan = null;
+      if (def.kind === "pair" && s.partnerTrackId && s.pa && s.pb) {
+        pTr = byId.get(s.partnerTrackId);
+        pSpan = pTr ? findBaselineSpan(pTr.points, s.pa, s.pb) : null;
+        if (!pTr || !pSpan) return {ok: false, reason: "Partner meander baseline segment could not be located."};
+      }
       const pts = tr.points.map(p => [...p]);
       const pair = span.reversed ? [[...s.b], [...s.a]] : [[...s.a], [...s.b]];
       pts.splice(span.lo, span.hi - span.lo + 1, ...pair);
       tr.points = pts;
       index?.replace(tr.id, tr, pts);
       trackers?.modify.set(tr.id, {id: tr.id, set: {points: pts}});
-      let pTr = null, pSpan = null;
-      if (def.kind === "pair" && s.partnerTrackId && s.pa && s.pb) {
-        pTr = byId.get(s.partnerTrackId);
-        pSpan = pTr ? findBaselineSpan(pTr.points, s.pa, s.pb) : null;
-        if (!pTr || !pSpan) return {ok: false, reason: "Partner meander baseline segment could not be located."};
+      if (pTr && pSpan) {
         const pPts = pTr.points.map(p => [...p]);
         const pPair = pSpan.reversed ? [[...s.pb], [...s.pa]] : [[...s.pa], [...s.pb]];
         pPts.splice(pSpan.lo, pSpan.hi - pSpan.lo + 1, ...pPair);

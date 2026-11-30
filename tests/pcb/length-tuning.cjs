@@ -733,4 +733,30 @@ test("retune failure is atomic and autoTune removes stripped waffle pair meander
   close(L.netLength(b2, defs, "CLK_N").length, 55, .15);
 });
 
+test("stripMeanderOnShadow validates partner segment before mutating primary track", () => {
+  const b = board([
+    part("P1", "pad1", 0, 0, {"1": "DP_P"}), part("P2", "pad1", 20, 0, {"1": "DP_P"}),
+    part("N1", "pad1", 0, .35, {"1": "DP_N"}), part("N2", "pad1", 20, .35, {"1": "DP_N"}),
+    part("S1", "pad1", 0, 10, {"1": "SIG"}), part("S2", "pad1", 20, 10, {"1": "SIG"}),
+    track("DP_P", "Top", [[0, 0], [20, 0]]),
+    track("DP_N", "Top", [[0, .35], [20, .35]]),
+    track("SIG", "Top", [[0, 10], [20, 10]])
+  ]);
+  b.lengthTuning = {version: 1, groups: [{name: "DP", members: ["DP_P", "DP_N"], tolerance: .1, pairTolerance: .02}], targets: {"group:DP": 24}};
+  const r = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, gap: .3});
+  assert.equal(r.failed.length, 0, JSON.stringify(r.failed));
+  L.applyPlan(b, r.plan);
+  const m = L.meanders(b).find(x => x.kind === "pair");
+  assert.ok(m);
+  const primary = b.items.find(i => i.id === m.source.trackId);
+  const primaryPts = JSON.parse(JSON.stringify(primary.points));
+  // Delete partner track so partner lookup fails during autoTune strip while another net (SIG) still tunes cleanly.
+  b.items.splice(b.items.findIndex(i => i.id === m.source.partnerTrackId), 1);
+  b.lengthTuning.targets = {"group:DP": 25, SIG: 24};
+  L.invalidate(b);
+  const res = L.autoTune(b, defs, {style: "accordion", amplitude: 1.2, gap: .3});
+  L.applyPlan(b, res.plan);
+  assert.deepEqual(b.items.find(i => i.id === primary.id).points, primaryPts);
+});
+
 console.log("PASS " + passed + " length-tuning tests");

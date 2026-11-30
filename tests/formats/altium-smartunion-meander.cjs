@@ -569,6 +569,51 @@ try {
   assert.ok(adoptedM);
   assert.ok(AtriumUUID.isV7(adoptedM.source.trackId) && adoptedDoc.items.some(i => i.id === adoptedM.source.trackId));
   assert.ok(AtriumUUID.isV7(adoptedM.source.partnerTrackId) && adoptedDoc.items.some(i => i.id === adoptedM.source.partnerTrackId));
+
+  // Deleting an unrelated free track BEFORE a SmartUnion shifts tracks6/data indices (plan.renamed);
+  // both Format-1 AtriumSourceCopy and Format-2 altium-source-copy preserve SmartUnion alignment cleanly.
+  {
+    const sTracks = [
+      makeTrack(0, 20, 15, 20, 0.2, 1, 0),
+      [[0, 0], [4, 0]], [[4, 0], [4, -1.2]], [[4, -1.2], [5, -1.2]], [[5, -1.2], [5, 0]], [[5, 0], [20, 0]]
+    ];
+    const flatTracks = [sTracks[0], ...sTracks.slice(1).map(([a, b]) => makeTrack(a[0], a[1], b[0], b[1], 0.15, 0, 5))];
+    const sPads = [makePad(0, 0, 0, 0, "1"), makePad(20, 0, 0, 1, "1"), makePad(0, 20, 1, 0, "4"), makePad(15, 20, 1, 1, "4")];
+    const shiftedBytes = buildCfb(new Map([
+      ["board6/data", propBlock("VX0=-100mil|VY0=-1000mil|VX1=1000mil|VY1=-1000mil|VX2=1000mil|VY2=1000mil|VX3=-100mil|VY3=1000mil|KIND0=0|KIND1=0|KIND2=0|KIND3=0")],
+      ["nets6/data", Buffer.concat([propBlock("NAME=SIG"), propBlock("NAME=FREE")])],
+      ["nets6/header", countHeader(2)],
+      ["components6/data", Buffer.concat([propBlock("SOURCEDESIGNATOR=U1|PATTERN=HDR|X=0mil|Y=0mil"), propBlock("SOURCEDESIGNATOR=U2|PATTERN=HDR|X=787.4016mil|Y=0mil")])],
+      ["components6/header", countHeader(2)],
+      ["pads6/data", Buffer.concat(sPads)],
+      ["pads6/header", countHeader(sPads.length)],
+      ["tracks6/data", Buffer.concat(flatTracks)],
+      ["tracks6/header", countHeader(flatTracks.length)],
+      ["smartunions/data", propBlock([
+        "SELECTION=FALSE", "LAYER=TOP", "LOCKED=FALSE", "UNIONINDEX=5", "UNIONTYPE=1", "FUNIONINDEX=5",
+        "STYLE=Accordion", "AMPLITUDE=" + ticks(1.2), "GAP=" + ticks(0.35)
+      ].join("|"))],
+      ["smartunions/header", countHeader(1)]
+    ]));
+    const f1Imp = AtriumIO.read("Shifted.PcbDoc", shiftedBytes);
+    const f1Doc = JSON.parse(JSON.stringify(f1Imp.documents[0]));
+    f1Doc.items = f1Doc.items.filter(i => i.net !== "FREE");
+    const f1Copy = AtriumSourceCopy.prepare(f1Doc, f1Imp.library, shiftedBytes);
+    const f1Re = AtriumIO.read("Shifted-edited.PcbDoc", f1Copy.bytes);
+    assert.ok(!f1Re.documents[0].items.some(i => i.net === "FREE"));
+    assert.equal(L.meanderStatus(f1Re.documents[0], new Map(f1Re.library.map(d => [d.id, d])))[0].stale, false);
+
+    const f2Shifted = T.import([{name: "Shifted.PcbDoc", bytes: shiftedBytes}], {translator: "altium"});
+    const f2Model = JSON.parse(JSON.stringify(f2Shifted.model)), f2SDoc = f2Model.documents.find(d => d.kind === "pcb");
+    f2SDoc.items = f2SDoc.items.filter(i => i.net !== "FREE");
+    const f2CopyShifted = T.export("altium-source-copy", f2Model, {
+      scope: "document", documentId: f2SDoc.id, original: {name: "Shifted.PcbDoc", bytes: shiftedBytes}, provenance: [f2Shifted.provenance]
+    });
+    const f2ReShifted = T.import([{name: f2CopyShifted.files[0].name, bytes: f2CopyShifted.files[0].bytes}], {translator: "altium"});
+    const f2ReSDoc = f2ReShifted.model.documents.find(d => d.kind === "pcb");
+    assert.ok(!f2ReSDoc.items.some(i => i.net === "FREE"));
+    assert.equal(L.meanderStatus(f2ReSDoc, new Map(f2ReShifted.model.library.map(d => [d.id, d])))[0].stale, false);
+  }
 }
 
 console.log("PASS Altium SmartUnion accordion import, parametric storage, retune, and pcb-patch/source-copy checks");

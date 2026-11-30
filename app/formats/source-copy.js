@@ -348,10 +348,10 @@ globalThis.AtriumSourceCopy = (() => {
     for(const r of source.pcbDrawing?.pours||[])if(ids.has(r.polygon))r.polygon=ids.get(r.polygon);
     return legacyRecords;
   }
-  function alignMeanders(source,doc) {
+  function alignMeanders(source,doc,renamed=null) {
     const srcMeanders=source.lengthTuning?.meanders, docMeanders=doc.lengthTuning?.meanders;
     if(!srcMeanders?.length||!docMeanders?.length)return source;
-    const docBySrc=new Map(doc.items.filter(i=>i.sourceRecord).map(i=>[i.sourceRecord,i]));
+    const docBySrc=new Map(doc.items.filter(i=>i.sourceRecord).map(i=>[renamed?.get(i.sourceRecord)||i.sourceRecord,i]));
     const srcById=new Map(source.items.filter(i=>i.sourceRecord).map(i=>[i.id,i.sourceRecord]));
     const byUnionIdx=new Map(docMeanders.filter(m=>m.source?.unionIndex!=null).map(m=>[m.source.unionIndex,m]));
     const remap=id=>{const sr=srcById.get(id);return (sr&&docBySrc.get(sr)?.id)||id;};
@@ -394,7 +394,7 @@ globalThis.AtriumSourceCopy = (() => {
     for(const [k,v] of defs)out.set(k,Atrium.clone(v));
     return out;
   }
-  function readSource(name,doc,bytes,{cache = false,digest = null} = {}) {
+  function readSource(name,doc,bytes,{cache = false,digest = null,renamed = null} = {}) {
     const opts=readOptions(doc), kind=opts.kind;
     let entry=null, cacheKey=null;
     if(cache){
@@ -426,7 +426,7 @@ globalThis.AtriumSourceCopy = (() => {
     const defs=cache?cloneDefs(entry.defs):entry.defs;
     const streams=cache?new Map(entry.streams):entry.streams;
     const legacyRecords=kind==="pcb"?alignPolygons(source,doc):null;
-    if(kind==="pcb")source=alignMeanders(source,doc);
+    if(kind==="pcb")source=alignMeanders(source,doc,renamed);
     return {file:entry.file, streams, doc:source, defs, legacyRecords};
   }
   function verifiedNativeRepours(project, id) {
@@ -905,7 +905,7 @@ globalThis.AtriumSourceCopy = (() => {
       verifyDocument(beforeDoc,activeDoc,storedRepours,flippedParts,null,removedParts);
       const bytes=base.file.write(plan.replacements);
       if(written){
-        const reopened=readSource(fileName,activeDoc,bytes);
+        const reopened=readSource(fileName,activeDoc,bytes,{renamed:plan.renamed});
         verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,beforeDoc);
         verifyFill(reopened,refill);
         if(activeDoc.kind==="pcb"){
