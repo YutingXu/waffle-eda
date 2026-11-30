@@ -24,10 +24,20 @@ module.exports = async function slidesUI(browser) {
     await page.locator('.work-menu[data-menu="view"] > summary').click();
     await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     const paletteInput = page.locator("#palette").getByRole("combobox");
+    const slideTitles = await page.evaluate(() => {
+      const specs = AtriumButterCatalog.slides.commands, needsArgs = spec => !!AtriumButter.argumentSchema(spec).required?.length;
+      return {zeroArg: specs.filter(spec => !needsArgs(spec)).map(spec => spec.title), withArgs: specs.filter(needsArgs).map(spec => spec.title)};
+    });
+    assert.ok(slideTitles.zeroArg.includes("List Slides") && slideTitles.zeroArg.includes("Start Slide Presentation"));
+    assert.ok(slideTitles.withArgs.includes("Add Slide") && slideTitles.withArgs.includes("Go to Slide"));
     await paletteInput.fill(">butter.slides.");
-    await page.waitForFunction(() => !!document.querySelector("#palette [role=listbox]"));
+    // Wait for the filtered results, not just the list: every zero-argument command is offered.
+    await page.waitForFunction(titles => {
+      const shown = new Set([...document.querySelectorAll("#palette [role=option]")].map(r => r.textContent.trim()));
+      return titles.every(t => shown.has(t));
+    }, slideTitles.zeroArg);
     const paletteRows = await page.locator("#palette [role=option]").evaluateAll(rows => rows.map(r => r.textContent.trim()));
-    assert.ok(!paletteRows.some(t => /Add Slide|Update Slide|Remove Slide/i.test(t)), "argument-only slide commands stay out of Quick Search");
+    assert.deepEqual(paletteRows.filter(t => slideTitles.withArgs.includes(t)), [], "argument-only slide commands stay out of Quick Search: " + paletteRows.join(", "));
     await page.keyboard.press("Escape");
 
     await windowPanel(page, "views");
