@@ -362,7 +362,7 @@ function altiumMutation(name, bytes, touched) {
 // ------------------------------------------------------------------ schematic oracle & mutations
 function readSchFiles(files) {
   if (!files.length) return null;
-  if (/\.schdoc$/i.test(files[0].name)) return S.readAltiumSch(files[0].bytes);
+  if (/\.schdoc$/i.test(files[0].name)) return S.readAltiumSch(files.map(f => ({name:f.name, bytes:f.bytes})));
   if (/\.sch$/i.test(files[0].name)) return S.readEagleSch(files[0].bytes);
   return S.readKicadSch(files.map(f => ({name:f.name, bytes:f.bytes})));
 }

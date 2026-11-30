@@ -194,7 +194,31 @@ function buildNets(sheets, {globalNetNames = false, sheetLinks = []} = {}) {
 
 // ------------------------------------------------------------------ Altium .SchDoc reader
 
-function readAltiumSch(bytesOrText) {
+function readAltiumSch(bytesOrFiles) {
+  const list = Array.isArray(bytesOrFiles) ? bytesOrFiles : [{name:"sheet.SchDoc", bytes:bytesOrFiles}];
+  const sheets = list.map(f => ({name:f.name || "sheet.SchDoc", ...parseOneAltiumSheet(f.bytes ?? f.text ?? f)}));
+  const sheetLinks = [];
+  sheets.forEach((sh, from) => {
+    for (const ss of sh.sheetSymbols) {
+      const to = sheets.findIndex(o => o.name === ss.file || o.name.replace(/\.schdoc$/i, "") === ss.name);
+      if (to >= 0) sheetLinks.push({from, to, symbolName:ss.name, file:ss.file});
+    }
+  });
+  const nets = buildNets(sheets, {sheetLinks});
+  return {
+    format:"altium-sch",
+    sheets,
+    components:sheets.flatMap(s => s.components),
+    wires:sheets.flatMap(s => s.wires),
+    labels:sheets.flatMap(s => s.labels),
+    powerPorts:sheets.flatMap(s => s.powerPorts),
+    junctions:sheets.flatMap(s => s.junctions),
+    nets,
+    issues:[],
+  };
+}
+
+function parseOneAltiumSheet(bytesOrText) {
   const bytes = typeof bytesOrText === "string" ? Buffer.from(bytesOrText, "latin1") : u8s(bytesOrText);
   const records = [];
   const parseProps = text => {
@@ -338,9 +362,7 @@ function readAltiumSch(bytesOrText) {
     components.push({ref:c.ref, value:val, unit:c.unit, parts:c.parts, pins:c.pins});
   }
 
-  const sheet = {components, wires, labels, powerPorts, junctions, sheetSymbols:[...sheetSymbols.values()]};
-  const nets = buildNets([sheet]);
-  return {format:"altium-sch", sheets:[sheet], components, wires, labels, powerPorts, junctions, nets, issues:[]};
+  return {components, wires, labels, powerPorts, junctions, sheetSymbols:[...sheetSymbols.values()]};
 }
 
 // ------------------------------------------------------------------ KiCad .kicad_sch reader
@@ -589,6 +611,7 @@ function readEagleSch(bytesOrText) {
             hidden:false,
             x:wx, y:wy,
             eagleNet:supplyNet.get(a.part + "\0" + a.gate + "\0" + p.attrs.name) || "",
+            _rawPinKey:a.part + "\0" + a.gate + "\0" + p.attrs.name,
           });
         }
       }
@@ -629,8 +652,8 @@ function readEagleSch(bytesOrText) {
     }
     // Strip eagleNet from wired pins so dropping a wire breaks connectivity!
     for (const c of sh.components) for (const p of c.pins) {
-      const hasWireless = [...wirelessPins].some(k => k.startsWith(c.ref + "\0") && k.endsWith("\0" + p.name));
-      if (!hasWireless) delete p.eagleNet;
+      if (!wirelessPins.has(p._rawPinKey)) delete p.eagleNet;
+      delete p._rawPinKey;
     }
   }
 

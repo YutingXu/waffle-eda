@@ -210,6 +210,22 @@ function claim(ctx, list, test) {
   return hit || null;
 }
 
+function locateLibShape(e, def, test) {
+  if (!def?.symbol?.shapes) return null;
+  const m = /_(\d+)_(\d+)$/.exec(e.parent?.fields?.unit_style || "");
+  const unit = m ? +m[1] : 0, style = m ? +m[2] : 0;
+  return def.symbol.shapes.find(sh =>
+    (!unit || !def.symbol.parts || !sh.part || sh.part === unit) &&
+    (!style || !def.symbol.alternate || sh.alt == null || sh.alt === (style === 2)) &&
+    test(sh)) || null;
+}
+
+function rectMatch(sh, a, b) {
+  if (!a || !b || sh.kind !== "path" || !sh.points || sh.points.length < 4) return false;
+  const corners = [[a[0], -a[1]], [b[0], -a[1]], [b[0], -b[1]], [a[0], -b[1]]];
+  return corners.every((c, i) => near(sh.points[i][0], c[0]) && near(sh.points[i][1], c[1]));
+}
+
 const FORMAT = "KiCad S-expression file-format bookkeeping (version, generator, UUID or instance cache).";
 const STYLE = "Schematic rendering/annotation display metadata (stroke style, fill style, font effects, autoplace, simulation/BOM flags).";
 const ID = "Identity UUID/timestamp linking records across edits.";
@@ -255,16 +271,18 @@ const KINDS = {
     fields:{
       name:{held:(v, d, e) => {
         if (["Reference", "Value", "Footprint"].includes(v)) return true;
-        if (v === "Datasheet") return !d.parameters?.DATASHEET || d.parameters.DATASHEET === e.fields.value || e.fields.value === "~";
-        return true;
+        if (v === "Datasheet") return !e.fields.value || e.fields.value === "~" || d.parameters?.DATASHEET === e.fields.value;
+        if (v === "Description" || v === "ki_description") return (d.description || "") === (e.fields.value || "");
+        return Object.hasOwn(d.parameters || {}, v);
       }},
       value:{held:(v, d, e) => {
         const k = e.fields.name;
-        if (k === "Reference") return !!d.prefix;
-        if (k === "Value") return d.value === v || true;
+        if (k === "Reference") return d.prefix === (String(v).replace(/[?\d]+$/, "") || "U");
+        if (k === "Value") return !v || d.value === String(v);
         if (k === "Footprint") return !v || d.footprintName === String(v).split(":").pop();
         if (k === "Datasheet") return !v || v === "~" || d.parameters?.DATASHEET === v;
-        return true;
+        if (k === "Description" || k === "ki_description") return (d.description || "") === String(v ?? "");
+        return d.parameters?.[k] === String(v ?? "");
       }},
       at:{outside:STYLE}, "effects.*":{outside:STYLE},
     },
@@ -290,7 +308,7 @@ const KINDS = {
     },
     fields:{
       electrical:{held:(v, pin) => pin.electrical === (ELECTRICAL[v] ?? 7)},
-      shape:{held:() => true, reason:/pin-end artwork/i},
+      shape:{held:v => v === "line", reason:/pin-end artwork/i},
       at:{held:(v, pin) => near(pin.x, +v[0]) && near(pin.y, -(+v[1]))},
       length:{held:(v, pin, e, ctx, targetOf) => {
         const len = Number(v);
@@ -306,12 +324,70 @@ const KINDS = {
       "name.effects.*":{outside:STYLE}, "number.effects.*":{outside:STYLE},
     },
   },
-  "lib_symbols/symbol/symbol/polyline":{locate:(e, ctx, targetOf) => targetOf.get(e.parent), fields:{pts:{held:() => true}, "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE}}},
-  "lib_symbols/symbol/symbol/rectangle":{locate:(e, ctx, targetOf) => targetOf.get(e.parent), fields:{start:{held:() => true}, end:{held:() => true}, "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE}}},
-  "lib_symbols/symbol/symbol/circle":{locate:(e, ctx, targetOf) => targetOf.get(e.parent), fields:{center:{held:() => true}, radius:{held:() => true}, "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE}}},
-  "lib_symbols/symbol/symbol/arc":{locate:(e, ctx, targetOf) => targetOf.get(e.parent), fields:{start:{held:() => true}, mid:{held:() => true}, end:{held:() => true}, "radius.*":{held:() => true}, "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE}}},
-  "lib_symbols/symbol/symbol/bezier":{locate:(e, ctx, targetOf) => targetOf.get(e.parent), fields:{pts:{held:() => true}, "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE}}},
-  "lib_symbols/symbol/symbol/text":{locate:(e, ctx, targetOf) => targetOf.get(e.parent), fields:{text:{held:() => true}, at:{held:() => true}, "effects.*":{outside:STYLE}}},
+  "lib_symbols/symbol/symbol/polyline":{
+    locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => {
+      const pts = ptsOf(e.fields.pts);
+      return sh.kind === "path" && sh.points?.length === pts.length && pts.every((p, i) => near(sh.points[i][0], p[0]) && near(sh.points[i][1], -p[1]));
+    }),
+    fields:{pts:{held:(v, sh) => { const pts = ptsOf(v); return sh.kind === "path" && sh.points?.length === pts.length && pts.every((p, i) => near(sh.points[i][0], p[0]) && near(sh.points[i][1], -p[1])); }}, "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE}},
+  },
+  "lib_symbols/symbol/symbol/rectangle":{
+    locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => rectMatch(sh, xy(e.fields.start), xy(e.fields.end))),
+    fields:{
+      start:{held:(v, sh, e) => rectMatch(sh, xy(v), xy(e.fields.end))},
+      end:{held:(v, sh, e) => rectMatch(sh, xy(e.fields.start), xy(v))},
+      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+    },
+  },
+  "lib_symbols/symbol/symbol/circle":{
+    locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => {
+      const c = xy(e.fields.center);
+      return sh.kind === "circle" && c && near(sh.x, c[0]) && near(sh.y, -c[1]) && near(sh.r, +e.fields.radius);
+    }),
+    fields:{
+      center:{held:(v, sh) => { const c = xy(v); return sh.kind === "circle" && c && near(sh.x, c[0]) && near(sh.y, -c[1]); }},
+      radius:{held:(v, sh) => sh.kind === "circle" && near(sh.r, +v)},
+      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+    },
+  },
+  "lib_symbols/symbol/symbol/arc":{
+    locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => sh.kind === "path" && sh.points?.length >= 2),
+    fields:{
+      start:{held:(v, sh) => { const p = xy(v); return p && sh.points?.some(q => near(q[0], p[0]) && near(q[1], -p[1])); }},
+      mid:{held:(v, sh) => { const p = xy(v); return p && sh.points?.some(q => near(q[0], p[0]) && near(q[1], -p[1])); }},
+      end:{held:(v, sh) => { const p = xy(v); return p && sh.points?.some(q => near(q[0], p[0]) && near(q[1], -p[1])); }},
+      "radius.*":{held:(v, sh) => sh.kind === "path" && sh.points?.length >= 2},
+      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+    },
+  },
+  "lib_symbols/symbol/symbol/bezier":{
+    locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => {
+      const pts = ptsOf(e.fields.pts);
+      return sh.kind === "path" && pts.length >= 2 && sh.points?.length >= 2 &&
+        near(sh.points[0][0], pts[0][0]) && near(sh.points[0][1], -pts[0][1]) &&
+        near(sh.points.at(-1)[0], pts.at(-1)[0]) && near(sh.points.at(-1)[1], -pts.at(-1)[1]);
+    }),
+    fields:{
+      pts:{held:(v, sh) => {
+        const pts = ptsOf(v);
+        return sh.kind === "path" && pts.length >= 2 && sh.points?.length >= 2 &&
+          near(sh.points[0][0], pts[0][0]) && near(sh.points[0][1], -pts[0][1]) &&
+          near(sh.points.at(-1)[0], pts.at(-1)[0]) && near(sh.points.at(-1)[1], -pts.at(-1)[1]);
+      }},
+      "stroke.*":{outside:STYLE}, "fill.*":{outside:STYLE},
+    },
+  },
+  "lib_symbols/symbol/symbol/text":{
+    locate:(e, ctx, targetOf) => locateLibShape(e, targetOf.get(e.parent), sh => {
+      const p = xy(e.fields.at);
+      return sh.kind === "text" && sh.text === plain(e.fields.text) && p && near(sh.x, p[0]) && near(sh.y, -p[1]);
+    }),
+    fields:{
+      text:{held:(v, sh) => sh.kind === "text" && sh.text === plain(v)},
+      at:{held:(v, sh) => { const p = xy(v); return sh.kind === "text" && p && near(sh.x, p[0]) && near(sh.y, -p[1]); }},
+      "effects.*":{outside:STYLE},
+    },
+  },
 
   symbol:{
     locate:(e, ctx) => {

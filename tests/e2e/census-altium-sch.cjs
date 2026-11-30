@@ -249,6 +249,52 @@ function world(local, part) {
   return [part.x + lx * c - ly * s, part.y + lx * s + ly * c];
 }
 
+function toLocal(sheetPt, part) {
+  const dx = sheetPt[0] - part.x, dy = sheetPt[1] - part.y;
+  const rad = -(part.angle || 0) * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
+  const rx = dx * c - dy * s, ry = dx * s + dy * c;
+  return [part.mirror ? -rx : rx, ry];
+}
+
+function graphicMatches(rec, f, shape, part) {
+  const mapPt = p => (part ? toLocal(p, part) : p);
+  if (rec === 4) {
+    const p = mapPt(pt(f));
+    return shape.kind === "text" && shape.text === f.TEXT && samePt([shape.x, shape.y], p);
+  }
+  if (rec === 13) {
+    const a = mapPt(pt(f)), b = mapPt(pt(f, "CORNER"));
+    return shape.kind === "path" && shape.points?.length === 2 &&
+      ((samePt(shape.points[0], a) && samePt(shape.points[1], b)) || (samePt(shape.points[0], b) && samePt(shape.points[1], a)));
+  }
+  if (rec === 14 || rec === 10) {
+    const a = pt(f), b = pt(f, "CORNER");
+    const corners = [a, [b[0], a[1]], b, [a[0], b[1]]].map(mapPt);
+    return shape.kind === "path" && shape.points?.length >= 4 && corners.every((c, k) => samePt(shape.points[k], c));
+  }
+  if (rec === 6 || rec === 7) {
+    const pts = wireVertices(f).map(mapPt);
+    return shape.kind === "path" && shape.points?.length >= pts.length && pts.every((p, k) => samePt(shape.points[k], p));
+  }
+  if (rec === 8 || rec === 11 || rec === 12) {
+    const c = mapPt(pt(f)), rx = mm(f, "RADIUS"), ry = (rec === 8 || rec === 11) ? (mm(f, "SECONDARYRADIUS") || rx) : rx;
+    if (shape.kind === "circle") return samePt([shape.x, shape.y], c) && near(shape.r, rx);
+    if (shape.arc) return samePt([shape.arc.x ?? shape.arc.c?.[0], shape.arc.y ?? shape.arc.c?.[1]], c) && near(shape.arc.r, rx);
+    if (shape.ellipse && shape.points?.length >= 4) {
+      const xs = shape.points.map(p => p[0]), ys = shape.points.map(p => p[1]);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      return samePt([cx, cy], c, 2e-2) && Math.abs((Math.max(...xs) - Math.min(...xs)) / 2 - rx) <= 0.1 && Math.abs((Math.max(...ys) - Math.min(...ys)) / 2 - ry) <= 0.1;
+    }
+    return false;
+  }
+  if (rec === 5) {
+    const pts = wireVertices(f).map(mapPt);
+    return shape.kind === "path" && pts.length >= 2 && shape.points?.length >= 2 &&
+      samePt(shape.points[0], pts[0]) && samePt(shape.points.at(-1), pts.at(-1));
+  }
+  return false;
+}
+
 function pinEndpoint(f) {
   const start = pt(f);
   const flags = num(f.PINCONGLOMERATE), rot = flags & 3, len = mm({X:f.PINLENGTH, X_FRAC:0}, "X");
@@ -418,12 +464,14 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
     if (e.extra.ownerRecord === 1) {
       const part = compByFileIdx.get(e.extra.file + "\0" + e.extra.owner);
       const def = part && M.defs.get(part.def);
-      return def ? {part, def} : null;
+      if (!def?.symbol?.shapes) return null;
+      const sh = def.symbol.shapes.find(s => graphicMatches(rec, f, s, part));
+      return sh ? {part, def, shape:sh} : null;
     }
     if (direct) return direct;
     const p = pt(f);
     if (rec === 4) return claim(M, doc.items.filter(i => i.kind === "label"), i => samePt([i.x, i.y], p) && i.text === textVal(e, "TEXT"));
-    return claim(M, doc.items.filter(i => i.kind === "graphic"), () => true);
+    return claim(M, doc.items.filter(i => i.kind === "graphic"), i => graphicMatches(rec, f, {...i, kind:"path"}, null));
   }
   if (rec === 28 || rec === 209) {
     if (direct && direct.kind === "textframe") return direct;
@@ -463,15 +511,16 @@ function checkField(M, e, target, normName) {
     }
     if ([6, 7].includes(rec)) {
       const pts = wireVertices(f);
-      if (target?.def) return {held:true};
-      if (target?.points && pts.every((p, i) => samePt(p, target.points[i]))) return {held:true};
-      return {lost:"polyline/polygon vertex differs"};
+      const shape = target?.shape || (target?.points ? {kind:"path", points:target.points} : null);
+      if (!shape) return {lost:"polyline/polygon shape missing"};
+      const mapped = target?.part ? pts.map(p => toLocal(p, target.part)) : pts;
+      return shape.points?.length >= mapped.length && mapped.every((p, i) => samePt(p, shape.points[i])) ? {held:true} : {lost:"polyline/polygon vertex differs"};
     }
   }
   if (normName === "LOCATIONCOUNT" && [6, 7, 26, 27].includes(rec)) {
-    if (target?.def) return {held:true};
+    const shape = target?.shape || (target?.points ? {kind:"path", points:target.points} : null);
     const count = num(f.LOCATIONCOUNT, 0);
-    return target?.points && (target.points.length === count || (rec === 7 && target.points.length === count + 1)) ? {held:true} : {lost:"vertex count differs"};
+    return shape?.points && (shape.points.length === count || (rec === 7 && shape.points.length === count + 1)) ? {held:true} : {lost:"vertex count differs"};
   }
 
   if (e.kind === "FileHeader") {
@@ -602,8 +651,15 @@ function checkField(M, e, target, normName) {
 
   if (rec === 18) {
     if (normName === "NAME" || normName === "TEXT") return target.text === (textVal(e, "NAME") || textVal(e, "TEXT")) ? {held:true} : {lost:"port name"};
-    if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC", "WIDTH", "HEIGHT", "STYLE", "ALIGNMENT", "TEXTCOLOR", "IOTYPE", "HARNESSTYPE"].includes(normName))
-      return {outside:"Altium port geometry/style/IO metadata (reported as Port represented by a net label)."};
+    if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC"].includes(normName)) {
+      const off = target.schPaint?.offset || [0, 0];
+      return samePt(pt(f), [target.x + off[0], target.y + off[1]]) ? {held:true} : {lost:"port location"};
+    }
+    if (normName === "WIDTH") return target.schPaint ? (near(target.schPaint.width, mm(f, "WIDTH")) ? {held:true} : {lost:"port width"}) : {reason:/Port represented by a net label/i};
+    if (normName === "HEIGHT") return target.schPaint ? (near(target.schPaint.height, mm(f, "HEIGHT") || 2.54) ? {held:true} : {lost:"port height"}) : {reason:/Port represented by a net label/i};
+    if (normName === "STYLE") return target.schPaint ? (target.schPaint.style === num(f.STYLE, 0) ? {held:true} : {lost:"port style"}) : {reason:/Port represented by a net label/i};
+    if (["ALIGNMENT", "TEXTCOLOR", "IOTYPE", "HARNESSTYPE"].includes(normName))
+      return {reason:/Port represented by a net label|Harness name retained/i};
   }
 
   if (rec === 15) {
@@ -635,7 +691,8 @@ function checkField(M, e, target, normName) {
 
   if ([5, 6, 7, 8, 10, 11, 12, 13, 14].includes(rec)) {
     if (["LOCATION.X", "LOCATION.Y", "LOCATION.X_FRAC", "LOCATION.Y_FRAC", "CORNER.X", "CORNER.Y", "CORNER.X_FRAC", "CORNER.Y_FRAC", "RADIUS", "RADIUS_FRAC", "SECONDARYRADIUS", "SECONDARYRADIUS_FRAC", "STARTANGLE", "ENDANGLE"].includes(normName)) {
-      return target ? {held:true} : {lost:"graphic geometry"};
+      const shape = target?.shape || (target?.kind === "graphic" ? {...target, kind:"path"} : null);
+      return shape && graphicMatches(rec, f, shape, target?.part || null) ? {held:true} : {lost:"graphic geometry"};
     }
   }
 
@@ -710,9 +767,10 @@ function account(entries, imported, files) {
       if (s === "outside") how = "outside";
       else {
         const res = t ? checkField(M, e, t, name) : (Object.hasOwn(COMMON_OUTSIDE, name) ? {outside:COMMON_OUTSIDE[name]} : null);
+        const repMatch = rep && (rep.status === "dropped" || rep.status === "notApplicable" || (rep.status === "approximated" && res?.reason && res.reason.test(rep.reason || "")));
         if (res?.outside) how = "outside";
         else if (res?.held) how = "held";
-        else if (s === "reported" || told(rep)) how = "reported";
+        else if (s === "reported" || repMatch) how = "reported";
         else if (s === "lost") how = "unplaced";
         else if (!res) how = "unmapped";
         else how = "lost";
