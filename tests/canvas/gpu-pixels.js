@@ -1659,9 +1659,9 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     const readsImageData = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\//.test(navigator.userAgent);
     if (!readsImageData) { okLifecycle("emptyBandPan", "skipped: empty textures are deferred on the WebKit upload path"); return; }
     const result = gpuEmptyBandPan(GPU());
-    if (result.frames !== 8 || result.allocations || result.readbacks || result.clears || !result.refilled || !result.restored || !result.clearedInk)
+    if (result.frames !== 8 || result.allocations || result.readbacks || result.clears || !result.refilled || !result.restored || !result.clearedInk || !result.validJump)
       failLifecycle("emptyBandPan", JSON.stringify({frames:result.frames,allocations:result.allocations,
-        readbacks:result.readbacks,clears:result.clears,refilled:result.refilled,restored:result.restored,clearedInk:result.clearedInk}));
+        readbacks:result.readbacks,clears:result.clears,refilled:result.refilled,restored:result.restored,clearedInk:result.clearedInk,jumpBytes:result.jumpBytes,jumpMatches:result.jumpMatches}));
     else okLifecycle("emptyBandPan", "blank strips need no writes, entering ink refills the band, and a pan clears old ink before it wraps");
   }
 
@@ -2170,7 +2170,7 @@ function gpuEmptyBandPan(GPU) {
       uploads.length=0;
       pan(-570);
       const refilled = uploads.some(({data}) => data.some((a,i) => i%4===3 && a!==0));
-      const afterRefill = GPU.composite(I)?.toDataURL();
+      const afterRefill = GPU.composite(I)?.toDataURL(), jumpBytes = GPU.resourceCounters(I).textUpload;
       view.restoreCamera(before); view.moving(); view.render(board,defs,opts);
       const restored = !!beforeRefill && beforeRefill === GPU.composite(I)?.toDataURL();
       // The Top glyph is now near x=138 CSS px. Its physical texels move
@@ -2180,7 +2180,18 @@ function gpuEmptyBandPan(GPU) {
       const wrapped = GPU.composite(I)?.toDataURL(), wroteClear = clears > priorClears;
       view.render(board,defs,{...opts,noReuse:true});
       const clearedInk = wroteClear && !!wrapped && wrapped === GPU.composite(I)?.toDataURL();
-      return {...result,refilled,restored,clearedInk,beforeRefill,afterRefill};
+      // Compare the moving frame with a full overwrite at the same camera and opacity.
+      const clear = gl.clearBufferfv;
+      try {
+        gl.clearBufferfv = undefined;
+        view.restoreCamera(before); view.render(board,defs,{...opts,noReuse:true});
+        pan(-570);
+        const jumpMatches = afterRefill === GPU.composite(I)?.toDataURL();
+        const layerBytes = canvas.width * canvas.height * 4;
+        const gtk = /^Linux\b/.test(navigator.platform) && !/Android/.test(navigator.userAgent);
+        const validJump = jumpMatches && jumpBytes > 0 && (!gtk || jumpBytes < layerBytes / 4);
+        return {...result,refilled,restored,clearedInk,beforeRefill,afterRefill,jumpBytes,jumpMatches,validJump};
+      } finally { gl.clearBufferfv = clear; }
     } finally { gl.texStorage2D = texStorage; gl.texSubImage2D = texUpload; }
   } finally { view.dispose(); canvas.remove(); }
 }
