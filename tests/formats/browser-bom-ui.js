@@ -99,6 +99,38 @@ async function columnsPanel(page) {
   console.log("PASS BOM Columns side panel: shows a column, resizes, collapses to a rail and remembers all three");
 }
 
+async function differenceOrder(page) {
+  const variantId = await page.evaluate(async () => {
+    const h = AtriumNavHost, V = await AtriumLazy.need("AtriumVariants"), project = h.project();
+    const parts = project.documents.find(doc => doc.kind === "schematic").items.filter(item => item.kind === "part");
+    const c1 = parts.find(part => part.ref === "C1"), c2 = parts.find(part => part.ref === "C2");
+    let variant;
+    h.edit(() => {
+      for (const part of parts) if (["R1", "C1", "R110"].includes(part.ref)) part.value += " changed";
+      c2.link = "variant-only-capacitor";
+      variant = V.create(project, {name:"Replace one difference"});
+      V.setParts(project, variant.id, [V.keyOf(c1)], {alternate:{value:"Same comment on both"}});
+      V.setParts(project, variant.id, [V.keyOf(c2)], {alternate:{value:"Schematic-only comment"}});
+    });
+    return variant.id;
+  });
+  const dialog = await openBom(page);
+  const details = dialog.locator('details[data-k="differences"]');
+  const entries = details.locator(".bom-mismatches button");
+  await details.locator("summary").click();
+  await entries.first().waitFor();
+  assert.deepEqual(await entries.allTextContents(), ["C1", "R1", "R110"]);
+  const variant = dialog.getByRole("combobox", {name:"Assembly variant"});
+  await variant.selectOption(variantId);
+  assert.equal(await details.evaluate(node => node.open), true);
+  assert.deepEqual(await entries.allTextContents(), ["C2", "R1", "R110"], "a same-size replacement uses the new natural order");
+  await variant.selectOption("");
+  assert.deepEqual(await entries.allTextContents(), ["C1", "R1", "R110"]);
+  await closeBom(page);
+  await page.evaluate(() => AtriumNavHost.act("undo"));
+  console.log("PASS BOM difference order refreshes when a variant replaces an entry without changing the count");
+}
+
 async function groupedEdits(page) {
   const variantId = await page.evaluate(async () => {
     const h = AtriumNavHost, V = await AtriumLazy.need("AtriumVariants"), project = h.project();
@@ -349,6 +381,7 @@ module.exports = async function bomUI(browser) {
     await bomProject(page, 200);
     await dnp(page);
     await columnsPanel(page);
+    await differenceOrder(page);
     await groupedEdits(page);
     await scrollBudget(page, 60, 8);
     await scrollBudget(page, 1000, 8);
