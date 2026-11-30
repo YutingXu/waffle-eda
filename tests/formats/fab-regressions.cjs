@@ -410,4 +410,46 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.ok(parseGerber(file(out, ".GKO"), {verifyArcs: true}).arcDrawCount > 0);
 }
 
+// ---- Silk regions that touch or cross themselves plot as valid contours ----------
+// From the e2e corpus: esp32c3-haptic's bottom-silk pixel logo, whose 1.2 x 0.6 mm hole meets
+// its outline at one corner (Gerber §4.10.3: a contour must not touch itself), and a saved
+// TrueType glyph of snes-tap that doubles back 8 µm across its own edge (a self-crossing).
+{
+  const {p, pcb} = board("Pinch");
+  const logo = [[30.3999773, -27.50001104], [30.3999773, -28.10000984], [31.5999749, -28.10000984], [31.5999749, -27.50001104], [32.1999737, -27.50001104],
+    [32.1999737, -28.70000864], [31.5999749, -28.70000864], [31.5999749, -29.30000744], [34.5999689, -29.30000744], [34.5999689, -28.70000864],
+    [33.3999713, -28.70000864], [33.3999713, -28.10000984], [32.7999725, -28.10000984], [32.7999725, -26.90001224], [33.3999713, -26.90001224],
+    [33.3999713, -27.50001104], [33.9999701, -27.50001104], [33.9999701, -26.90001224], [34.5999689, -26.90001224], [34.5999689, -27.50001104],
+    [36.9999641, -27.50001104], [36.9999641, -26.90001224], [35.7999665, -26.90001224], [35.7999665, -26.30001344], [36.9999641, -26.30001344],
+    [36.9999641, -25.70001464], [36.3999653, -25.70001464], [36.3999653, -25.10001584], [35.7999665, -25.10001584], [35.7999665, -24.50001704],
+    [35.1999677, -24.50001704], [35.1999677, -23.90001824], [33.9999701, -23.90001824], [33.9999701, -23.30001944], [34.5999689, -23.30001944],
+    [34.5999689, -22.70002064], [33.3999713, -22.70002064], [33.3999713, -24.50001704], [34.5999689, -24.50001704], [34.5999689, -25.10001584],
+    [33.3999713, -25.10001584], [33.3999713, -25.70001464], [34.5999689, -25.70001464], [34.5999689, -26.30001344], [33.3999713, -26.30001344],
+    [33.3999713, -25.70001464], [32.7999725, -25.70001464], [32.7999725, -26.30001344], [32.1999737, -26.30001344], [32.1999737, -26.90001224],
+    [31.5999749, -26.90001224], [31.5999749, -26.30001344], [30.9999761, -26.30001344], [30.9999761, -27.50001104]].map(([x, y]) => [x, y + 50]);
+  const glyph = [[82.11141973608613, -89.57690663742983], [82.13642523835253, -89.57921768222225], [82.14469877791942, -89.5806043090977],
+    [82.13624035478679, -89.58106651805618], [82.16970941584042, -89.57653687026304], [82.2, -89.2], [82.1, -89.2]].map(([x, y]) => [x - 60, y + 100]);
+  pcb.items.push({id: "logo", kind: "graphic", layer: "Bottom silk", points: logo, closed: true, fill: true, width: 0},
+    {id: "glyph", kind: "graphic", layer: "Silk", points: glyph, closed: true, fill: true, width: 0},
+    {id: "tie", kind: "graphic", layer: "Silk", points: [[40, 30], [44, 34], [44, 30], [40, 34]], closed: true, fill: true, width: 0});
+  const out = F.build(p, pcb, {date});
+  for (const ext of [".GTO", ".GBO"]) assert.deepEqual(check(file(out, ext), {x2: true}).issues, [], ext);
+  // The logo is its outline plus the hole, cleared; the glyph and the bow tie are two ink loops each.
+  const gbo = file(out, ".GBO"), gto = file(out, ".GTO");
+  assert.match(gbo, /G37\*\n%LPC\*%\nG36\*\n(?:X\d+Y\d+D0[12]\*\n){5}G37\*\n%LPD\*%/, "the corner-touching hole is cleared");
+  assert.equal(gbo.match(/G36\*/g).length, 2);
+  assert.equal(gto.match(/G36\*/g).length, 4);
+  assert.doesNotMatch(gto, /%LPC/, "crossing loops are ink, not holes");
+  // Simple contours are untouched, and cut-ins are not split.
+  assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 10], [0, 10]]), null);
+  assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 5], [7, 5], [7, 3], [3, 3], [3, 7], [7, 7], [7, 5], [10, 5], [10, 10], [0, 10]]), null);
+  const bow = F.simpleLoops([[0, 0], [4, 4], [4, 0], [0, 4]]);
+  assert.deepEqual(bow.map(l => l.hole), [false, false]);
+  assert.ok(bow.every(l => l.points.some(q => q[0] === 2 && q[1] === 2)), "both loops end at the crossing");
+  // A hole that shares a vertex with its outline gets no cut-in (it would touch there).
+  const notch = [[0, 0], [10, 0], [10, 10], [6, 10], [5, 5], [4, 10], [0, 10]], touching = [[5, 5], [7, 2], [3, 2]], apart = [[1, 6], [2, 6], [2, 7]];
+  const c = F.cutIns(notch, [touching, apart]);
+  assert.deepEqual([c.failed, c.contained.length], [[touching], 1]);
+}
+
 console.log("fab-regressions: ok");

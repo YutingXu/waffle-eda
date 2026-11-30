@@ -160,22 +160,6 @@
     "extra": 4,
     "wrongSize": 0
    }
-  },
-  {
-   "project": "esp32c3-haptic",
-   "check": "outputs.gerber-x2",
-   "bug": "Gerber X2: ESP32-C3_V1.GBO silkscreen emits a region contour that touches itself at 33399971,25700015 (a source region whose hole meets its outline at a corner)",
-   "limit": {
-    "errors": 1
-   }
-  },
-  {
-   "project": "snes-tap",
-   "check": "outputs.gerber-x2",
-   "bug": "Gerber X2: maxout_conn.GTO (15) and maxout_conn.GBO (2) silkscreen regions emit self-crossing and self-touching contours",
-   "limit": {
-    "errors": 17
-   }
   }
  ]
 }

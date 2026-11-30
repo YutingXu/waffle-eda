@@ -846,14 +846,15 @@ globalThis.AtriumFabOutputs = (() => {
   // rightmost vertex to the nearest edge to the right, which is split at the
   // hit point. Works on integer output coordinates so the cut-ins stay exactly
   // horizontal. Holes whose ray is degenerate (touching, or ending on another
-  // cut-in) are returned in `failed` for clear-polarity plotting.
+  // cut-in) or that share a vertex with the contour or an earlier hole are
+  // returned in `failed` for clear-polarity plotting.
   function cutIns(outer, holes) {
     const area = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
     const key = p => p[0] + "," + p[1];
     const closed = r => r.length > 1 && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1] ? r.slice(0, -1) : r;
     let ring = closed(outer);
     if (area(ring) < 0) ring = ring.slice().reverse();
-    const ends = new Set(), failed = [], contained = [];
+    const ends = new Set(), failed = [], contained = [], onRing = new Set(ring.map(key));
     const list = holes.map(closed).filter(h => h.length >= 3).map(h => {
       if (area(h) > 0) h = h.slice().reverse();
       let m = 0;
@@ -861,6 +862,8 @@ globalThis.AtriumFabOutputs = (() => {
       return {h, m, x: h[m][0]};
     }).sort((a, b) => b.x - a.x);
     for (const {h, m} of list) {
+      // A hole that shares a vertex with the contour so far would leave that point visited twice.
+      if (h.some(p => onRing.has(key(p)))) { failed.push(h); continue; }
       const M = h[m], n = ring.length;
       let best = Infinity, edge = -1, vertex = -1, bad = false;
       for (let i = 0; i < n; i++) {
@@ -891,6 +894,7 @@ globalThis.AtriumFabOutputs = (() => {
       ring = edge >= 0 ? [...ring.slice(0, at + 1), H, ...loop, H, ...ring.slice(at + 1)]
         : [...ring.slice(0, at + 1), ...loop, H, ...ring.slice(at + 1)];
       ends.add(key(M)); ends.add(key(H));
+      for (const p of h) onRing.add(key(p));
       contained.push(h);
     }
     return {ring, failed, contained};
@@ -925,6 +929,86 @@ globalThis.AtriumFabOutputs = (() => {
       else if (same(s.at(-1), s[0])) { s.pop(); changed = true; }
     }
     return s.length === n && out.length === n ? q : s;
+  }
+
+  // A source contour may touch itself at a vertex (a pixel logo whose hole meets its outline at a
+  // corner) or cross itself (a saved TrueType glyph that doubles back a few micrometres); Gerber
+  // §4.10.3 allows neither. On the integer output grid simpleLoops() puts a shared vertex at each
+  // crossing and at each vertex lying on another edge, splits the contour at every vertex it
+  // visits twice other than a cut-in end, and sorts the simple loops by the nonzero winding number
+  // of the whole contour just inside each: [{points, hole}], largest first, where a hole is a loop
+  // around a gap (a hole that touches its outline). Largest first draws a loop before any loop
+  // nested in it. A contour that is already simple returns null, so valid output is unchanged.
+  function simpleLoops(q) {
+    const n = q.length, key = p => p[0] + "," + p[1], same = (a, b) => a[0] === b[0] && a[1] === b[1];
+    if (n < 3) return null;
+    const orient = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+    const within = (s, p) => !same(p, s[0]) && !same(p, s[1]) && Math.min(s[0][0], s[1][0]) <= p[0] && p[0] <= Math.max(s[0][0], s[1][0]) &&
+      Math.min(s[0][1], s[1][1]) <= p[1] && p[1] <= Math.max(s[0][1], s[1][1]);
+    const segs = q.map((a, i) => [a, q[(i + 1) % n]]), extra = segs.map(() => []);
+    const order = segs.map((_, i) => i).sort((i, j) => Math.min(segs[i][0][0], segs[i][1][0]) - Math.min(segs[j][0][0], segs[j][1][0]));
+    let moved = false;
+    for (let u = 0; u < n; u++) {
+      const i = order[u], si = segs[i], [p1, p2] = si, xmax = Math.max(p1[0], p2[0]), ymin = Math.min(p1[1], p2[1]), ymax = Math.max(p1[1], p2[1]);
+      for (let v = u + 1; v < n; v++) {
+        const j = order[v], sj = segs[j], [p3, p4] = sj;
+        if (Math.min(p3[0], p4[0]) > xmax) break;
+        if (Math.max(p3[1], p4[1]) < ymin || Math.min(p3[1], p4[1]) > ymax) continue;
+        const d1 = orient(p3, p4, p1), d2 = orient(p3, p4, p2), d3 = orient(p1, p2, p3), d4 = orient(p1, p2, p4);
+        if (d1 * d2 < 0 && d3 * d4 < 0) {
+          const rx = p2[0] - p1[0], ry = p2[1] - p1[1], sx = p4[0] - p3[0], sy = p4[1] - p3[1];
+          const t = ((p3[0] - p1[0]) * sy - (p3[1] - p1[1]) * sx) / (rx * sy - ry * sx), x = [Math.round(p1[0] + t * rx), Math.round(p1[1] + t * ry)];
+          extra[i].push(x); extra[j].push(x); moved = true;
+          continue;
+        }
+        for (const [p, s, k, d] of [[p1, sj, j, d1], [p2, sj, j, d2], [p3, si, i, d3], [p4, si, i, d4]])
+          if (d === 0 && within(s, p)) { extra[k].push(p); moved = true; }
+      }
+    }
+    let ring = q;
+    if (moved) {
+      ring = [];
+      segs.forEach(([a, b], i) => {
+        const d = p => (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2;
+        ring.push(a);
+        for (const p of extra[i].sort((x, y) => d(x) - d(y))) if (!same(p, a) && !same(p, b) && !same(p, ring.at(-1))) ring.push(p);
+      });
+    }
+    // Split at each vertex visited twice that does not end a cut-in (a -> b and b -> a).
+    const cutEnds = loop => {
+      const edges = new Set(loop.map((a, i) => key(a) + ">" + key(loop[(i + 1) % loop.length]))), ends = new Set();
+      loop.forEach((a, i) => { const b = loop[(i + 1) % loop.length]; if (edges.has(key(b) + ">" + key(a))) { ends.add(key(a)); ends.add(key(b)); } });
+      return ends;
+    };
+    const area = loop => { let s = 0; for (let i = 0, m = loop.length; i < m; i++) { const a = loop[i], b = loop[(i + 1) % m]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
+    const loops = [], stack = [ring];
+    while (stack.length) {
+      const loop = stack.pop(), ends = cutEnds(loop), seen = new Map();
+      let cut = null;
+      for (let i = 0; i < loop.length && !cut; i++) {
+        const k = key(loop[i]);
+        if (seen.has(k) && !ends.has(k)) cut = [seen.get(k), i];
+        else seen.set(k, i);
+      }
+      if (!cut) { if (loop.length >= 3 && area(loop)) loops.push(loop); continue; }
+      stack.push(loop.slice(cut[0], cut[1]), [...loop.slice(cut[1]), ...loop.slice(0, cut[0])]);
+    }
+    if (!moved && loops.length === 1 && loops[0].length === ring.length) return null;
+    // Nonzero winding of the whole contour a hair inside each loop's longest edge.
+    const winding = p => {
+      let w = 0;
+      for (let i = 0, m = ring.length; i < m; i++) {
+        const a = ring[i], b = ring[(i + 1) % m], side = (b[0] - a[0]) * (p[1] - a[1]) - (p[0] - a[0]) * (b[1] - a[1]);
+        if (a[1] <= p[1]) { if (b[1] > p[1] && side > 0) w++; } else if (b[1] <= p[1] && side < 0) w--;
+      }
+      return w;
+    };
+    return loops.sort((x, y) => Math.abs(area(y)) - Math.abs(area(x))).map(loop => {
+      let best = 0, len = -1;
+      loop.forEach((a, i) => { const b = loop[(i + 1) % loop.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > len) { len = l; best = i; } });
+      const a = loop[best], b = loop[(best + 1) % loop.length], side = Math.sign(area(loop)) * 1e-3 / len;
+      return {points: loop, hole: !winding([(a[0] + b[0]) / 2 - (b[1] - a[1]) * side, (a[1] + b[1]) / 2 + (b[0] - a[0]) * side])};
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -1011,10 +1095,13 @@ globalThis.AtriumFabOutputs = (() => {
       regionFn = fn || null;
     };
     function contour(points) { return contourOf(points.map(out)); }
-    function contourOf(raw) {
-      let q = raw.filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
+    function prepared(raw) {
+      const q = raw.filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
       if (q.length > 1 && q[0][0] === q.at(-1)[0] && q[0][1] === q.at(-1)[1]) q.pop();
-      q = tidy(q);
+      return tidy(q);
+    }
+    function contourOf(raw) { return emitContour(prepared(raw)); }
+    function emitContour(q) {
       if (q.length < 3) return false;
       lines.push("G36*", xy(q[0]) + "D02*");
       for (let i = 1; i < q.length; i++) lines.push(xy(q[i]) + "D01*");
@@ -1102,6 +1189,20 @@ globalThis.AtriumFabOutputs = (() => {
         if (want !== polarity) { lines.push("%LP" + want + "*%"); polarity = want; }
       };
       const plotted = o.plottedFeature;
+      // A region contour that touches or crosses itself (simpleLoops) plots as its simple loops:
+      // ink loops in polarity `ink`, loops around a gap in polarity `gap` (a dark region's gaps are
+      // cleared, spec 2026.05 §4.10.4.6; a cleared hole's gaps are the region's ink again). A clear
+      // region's gaps cannot be drawn (gap null), so such a region stays as drawn.
+      function regionLoops(raw, ink, gap) {
+        const q = prepared(raw), loops = q.length >= 3 && simpleLoops(q);
+        if (!loops || !gap && loops.some(l => l.hole)) { if (emitContour(q)) regions++; return; }
+        for (const loop of loops) {
+          setPolarity(loop.hole ? gap : ink);
+          if (contourOf(loop.points)) regions++;
+          if (loop.hole && gap === "C") clearHoles++;
+        }
+        setPolarity(ink);
+      }
       for (const f of features) {
         if (f.t !== "pour") continue;
         const startRegions = regions;
@@ -1136,17 +1237,17 @@ globalThis.AtriumFabOutputs = (() => {
           regionAttr(f.fn);
           const ring = r => r.map(out).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
           const c = cutIns(ring(f.points), f.holes.map(ring));
-          if (contourOf(c.ring)) regions++;
+          regionLoops(c.ring, clear ? "C" : "D", clear ? null : "C");
           // Holes that cannot take a clean horizontal cut-in are cleared
           // with clear polarity instead (spec 2026.05 §4.10.4.6).
           if (c.failed.length) {
             if (clear) throw Error("A clear artwork region has a cutout that cannot be encoded in Gerber.");
             setPolarity("C");
-            for (const h of c.failed) if (contourOf(h)) regions++;
+            for (const h of c.failed) regionLoops(h, "C", "D");
             setPolarity("D");
             clearHoles += c.failed.length;
           }
-        } else if (f.t === "region") { regionAttr(f.fn); if (contour(f.points)) regions++; }
+        } else if (f.t === "region") { regionAttr(f.fn); regionLoops(f.points.map(out), clear ? "C" : "D", clear ? null : "C"); }
         else if (f.t === "stroke") {
           if (f.arc) arcStroke(f.arc, f.points, f.width, f.fn);
           else stroke(f.points, f.width, f.fn);
@@ -2124,5 +2225,5 @@ globalThis.AtriumFabOutputs = (() => {
 
   return Object.freeze({open, analyse, plan, build, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, padShape, padGeom, expandPad, padOutline, pourStatus, copperText, defaults, settle, glyphs, cutIns,
-    plotPad, stepArtwork, tidy, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
+    plotPad, stepArtwork, tidy, simpleLoops, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();
