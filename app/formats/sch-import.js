@@ -151,6 +151,15 @@ globalThis.AtriumSCH = (() => {
       zones:r.SHEETNUMBERSPACESIZE!==undefined?numeric(r.SHEETNUMBERSPACESIZE)>0:!isTrue(r.HIDEZONES),
       font:fonts,frame:[]};
   }
+  // A component's Waffle angle. Altium turns the symbol by ORIENTATION quarter turns counterclockwise
+  // (Y up) and then mirrors it left to right on the sheet. Waffle reflects local X first and then
+  // turns, and a reflection reverses the sense of a turn: an unmirrored part takes -90° per
+  // ORIENTATION step in Waffle's Y-down frame, a mirrored one +90°. Checked on real sheets, where a
+  // mirrored part at ORIENTATION 1 or 3 matches its library symbol only in this order.
+  function componentAngle(r){
+    const o=((numeric(r.ORIENTATION,0)%4)+4)%4;
+    return (isTrue(r.ISMIRRORED)?o:(4-o)%4)*90;
+  }
   function textPaint(r,fonts,fallback="#000080",relativeAngle=0){
     const font=fonts[Math.max(0,numeric(r.FONTID,1)-1)]||{family:"Arial",size:2.032};
     const just=numeric(r.JUSTIFICATION);
@@ -330,7 +339,7 @@ globalThis.AtriumSCH = (() => {
           const defName=r.LIBREFERENCE||r.DESIGNITEMID||"Symbol";
           const modeCount=numeric(r.DISPLAYMODECOUNT,1),mode=numeric(r.DISPLAYMODE),alternate=modeCount>1 || mode>0;
           const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,
-            angle:libraryStream?0:((4-numeric(r.ORIENTATION,0)%4)%4)*90,mirror:!libraryStream&&isTrue(r.ISMIRRORED),
+            angle:libraryStream?0:componentAngle(r),mirror:!libraryStream&&isTrue(r.ISMIRRORED),
             symbol:alternate?{shapes:[],pins:[],alternate:true}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
             footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:numeric(r.COMPONENTKIND,0),pinRanges:[]};
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
@@ -643,8 +652,8 @@ globalThis.AtriumSCH = (() => {
         if(value.startsWith("="))value=param(value.slice(1))||param("Part Number")||c.name;
         // Undo the placed instance rotation, and its mirror, before sharing its library geometry:
         // a SchDoc stores a component's records where they are drawn on the sheet. Waffle places a
-        // part by reflecting its local X and then turning it (part.mirror, part.angle), the frame
-        // the Altium writer gives ORIENTATION and ISMIRRORED (altium-export.js).
+        // part by reflecting its local X and then turning it (part.mirror, part.angle; see
+        // componentAngle for how that matches Altium's ORIENTATION and ISMIRRORED).
         // Rounding removes harmless binary float differences after translation.
         const round=v=>Math.round(v*1e8)/1e8,flipX=c.mirror?q=>[-q[0],q[1]]:q=>q;
         const normalize=p=>flipX(A.rotate(p,-c.angle)).map(round);

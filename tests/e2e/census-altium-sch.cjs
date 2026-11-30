@@ -412,6 +412,15 @@ function locateRecord(M, e, compByFileIdx, sheetSymByFileIdx) {
   return null;
 }
 
+// The Waffle angle (Y down) of a component's frame. Altium turns the symbol ORIENTATION quarter
+// turns counterclockwise and then mirrors it left to right, as real sheets show: a mirrored part at
+// ORIENTATION 1 or 3 lands on its library symbol (and on its wires) only in that order. Waffle
+// reflects local X first and then turns, so a mirrored part's turn runs the other way.
+function componentAngle(f) {
+  const o = ((num(f.ORIENTATION, 0) % 4) + 4) % 4;
+  return (truthy(f.ISMIRRORED) ? o : (4 - o) % 4) * 90;
+}
+
 const COMP_KINDS = [null, "mechanical", "graphical", "netTie", "netTieNoBom", "standardNoBom", "jumper"];
 const ELEC_NAMES = {0:0, 1:1, 2:2, 3:3, 4:4, 5:5, 6:6, 7:7};
 const SHEET_ENTRY_SIDES = ["left", "right", "top", "bottom"];
@@ -464,14 +473,10 @@ function checkField(M, e, target, normName) {
     // checks the frame they default to.
     if (normName === "LOCATION.X" || normName === "LOCATION.X_FRAC") {
       if (!near(target.x, mm(f, "LOCATION.X"))) return {lost:"component X"};
-      const angle = ((4 - num(f.ORIENTATION, 0) % 4) % 4) * 90;
-      return sameAngle(target.angle || 0, angle) && !!target.mirror === truthy(f.ISMIRRORED) ? {held:true} : {lost:"component frame (orientation or mirror)"};
+      return sameAngle(target.angle || 0, componentAngle(f)) && !!target.mirror === truthy(f.ISMIRRORED) ? {held:true} : {lost:"component frame (orientation or mirror)"};
     }
     if (normName === "LOCATION.Y" || normName === "LOCATION.Y_FRAC") return near(target.y, -mm(f, "LOCATION.Y")) ? {held:true} : {lost:"component Y"};
-    if (normName === "ORIENTATION") {
-      const want = ((4 - num(f.ORIENTATION, 0) % 4) % 4) * 90;
-      return sameAngle(target.angle || 0, want) ? {held:true} : {lost:"component orientation"};
-    }
+    if (normName === "ORIENTATION") return sameAngle(target.angle || 0, componentAngle(f)) ? {held:true} : {lost:"component orientation"};
     if (normName === "PARTCOUNT") {
       const pc = num(f.PARTCOUNT, 1);
       if (pc <= 2) return !def?.symbol?.parts || def.symbol.parts <= 1 ? {held:true} : {lost:"part count"};
