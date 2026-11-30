@@ -170,9 +170,12 @@ async function manualPublicationContinues() {
 
   const savedLazy = globalThis.AtriumLazy;
   globalThis.AtriumDRCMarkers = markers;
-  let releaseLength;
+  let releaseLength, lengthFails = true, manualNotes;
   globalThis.AtriumLazy = {modules:() => ["AtriumLength"], need(name) {
     assert.equal(name, "AtriumLength");
+    // Manual DRC loads the length module its rules use first. Here that load fails once: the
+    // manual check still completes and notes the missing module, and does not ask again.
+    if (lengthFails) {lengthFails = false; return Promise.reject(Error("Injected length load failure"));}
     return new Promise(resolve => {releaseLength = () => {globalThis.AtriumLength = length; resolve(length);};});
   }};
   const publish = () => ({count:K.problemReport(project).total, busy:badge["aria-busy"], status:badge.textContent,
@@ -184,7 +187,8 @@ async function manualPublicationContinues() {
     delete globalThis.AtriumLength;
     releaseLength = null;
     jobs.clear();
-    await V.run();
+    manualNotes = (await V.run()).notes;
+    assert.equal(releaseLength, null, "Manual DRC does not wait on a module that failed to load");
     const original = visible();
     const width = original.find(v => v.type === "width");
     assert.ok(width, "manual result includes the narrow track");
@@ -203,6 +207,7 @@ async function manualPublicationContinues() {
   }
   try {
     const {before, original, width} = await start();
+    assert.ok(manualNotes.some(n => /length module/.test(n)), "the manual result notes the module it ran without");
     finish();
     await Promise.resolve();
     assert.deepEqual(publish(), before, "Problems and the open inspector survive the same-stamp wait");
@@ -367,4 +372,9 @@ function checkRuleScopes() {
   } finally { globalThis.AtriumLazy=saved; globalThis.AtriumDesignQueryRecord=reader; }
   console.log("PASS rule scopes: cold validators and detached pour retain version, disabled-set and severity policy");
 }
-test().then(manualOnlineSelection).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes).then(() => { console.log("SHIM-OK"); }, e => { console.error(e); if (typeof process !== "undefined") process.exitCode = 1; });
+let completed = false;
+// A scenario waiting on a promise that never settles would otherwise end the process quietly.
+if (typeof process !== "undefined") process.on("exit", () => {
+  if (!completed && !process.exitCode) {console.error("drc-demand stopped before its last scenario"); process.exitCode = 1;}
+});
+test().then(manualOnlineSelection).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes).then(() => { completed = true; console.log("SHIM-OK"); }, e => { console.error(e); if (typeof process !== "undefined") process.exitCode = 1; });

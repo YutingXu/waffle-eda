@@ -661,10 +661,10 @@ globalThis.AtriumDRCView = (() => {
       return null;
     }
     // The optional modules these rules are checked with (the board worker has them all).
-    const ruleModules = R().modulesFor?.(rules) || [];
-    if (ruleModules.length && L?.need) {
-      if (!rulesLoad) rulesLoad = L.need(ruleModules).then(() => {rulesLoad = null; resetCheckDependencies(); schedule();},
-        e => {rulesLoad = null; reportFailure(e);});
+    if (rulesLoad) return null;
+    const ruleModules = globalThis.AtriumDRC?.prepare?.(rules);
+    if (ruleModules) {
+      rulesLoad = ruleModules.then(() => {rulesLoad = null; resetCheckDependencies(); schedule();}, e => {rulesLoad = null; reportFailure(e);});
       return null;
     }
     // An empty board still validates its rules and clears previously published findings.
