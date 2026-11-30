@@ -42,10 +42,11 @@
         });
         items.append(btn);
       }
-      if (!G.AtriumDock?.panels?.().some(p => p.id === "datasheet")) {
-        const spec = {id:"datasheet", title:"Datasheet", area:"right", action:"butter.datasheets.reader"};
-        if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
-      }
+      // Opting out leaves the panel registered with action:null, so opting in always (re)registers it with its
+      // action; otherwise Window › Panels › Datasheet would do nothing. Dock registration merges by id.
+      const spec = {id:"datasheet", title:"Datasheet", area:"right", action:"butter.datasheets.reader"};
+      if (G.AtriumDock?.register) G.AtriumDock.register(spec);
+      else if (!(G.AtriumDockPending ||= []).some(s => s?.id === "datasheet")) G.AtriumDockPending.push(spec);
       const placeRow = () => {
         const insp = G.document?.getElementById("inspector");
         if (!insp) return;
