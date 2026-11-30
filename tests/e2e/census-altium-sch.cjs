@@ -21,74 +21,7 @@ const FIXTURES = [
 
 // ------------------------------------------------------------------ independent reader
 
-const u8s = b => (b instanceof Uint8Array ? b : new Uint8Array(b));
-const dv = b => new DataView(b.buffer, b.byteOffset, b.byteLength);
-const isCfb = b => b.length >= 8 && b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0;
-
-const CP1252 = {
-  0x80:0x20ac, 0x82:0x201a, 0x83:0x0192, 0x84:0x201e, 0x85:0x2026, 0x86:0x2020, 0x87:0x2021, 0x88:0x02c6,
-  0x89:0x2030, 0x8a:0x0160, 0x8b:0x2039, 0x8c:0x0152, 0x8e:0x017d, 0x91:0x2018, 0x92:0x2019, 0x93:0x201c,
-  0x94:0x201d, 0x95:0x2022, 0x96:0x2013, 0x97:0x2014, 0x98:0x02dc, 0x99:0x2122, 0x9a:0x0161, 0x9b:0x203a,
-  0x9c:0x0153, 0x9e:0x017e, 0x9f:0x0178,
-};
-const CP1252_REV = new Map(Object.entries(CP1252).map(([b, cp]) => [cp, +b]));
-function win1252(bytes) {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(CP1252[b] ?? b);
-  return s;
-}
-function utf8FromWin1252(s) {
-  if (!/[^\x00-\x7f]/.test(s)) return s;
-  const out = [];
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c < 0x100) out.push(c);
-    else if (CP1252_REV.has(c)) out.push(CP1252_REV.get(c));
-    else return s;
-  }
-  try { return new TextDecoder("utf-8", {fatal:true}).decode(new Uint8Array(out)); }
-  catch { return s; }
-}
-
-function parseProps(text) {
-  const fields = {};
-  for (const part of text.replace(/\0+$/, "").split("|")) {
-    const eq = part.indexOf("=");
-    if (eq > 0) fields[part.slice(0, eq).trim().toUpperCase()] = part.slice(eq + 1).replace(/[\r\n]+$/, "");
-  }
-  return fields;
-}
-
-function decodeBinaryPin(bytes) {
-  const v = dv(bytes);
-  if (bytes.length < 26 || v.getInt32(0, true) !== 2) return null;
-  let p = 12;
-  const str = () => {
-    if (p >= bytes.length) return "";
-    const n = bytes[p], end = Math.min(bytes.length, p + 1 + n);
-    const out = win1252(bytes.subarray(p + 1, end));
-    p = end;
-    return out;
-  };
-  const desc = str();
-  if (p + 13 > bytes.length) return null;
-  const f = {
-    RECORD:"2",
-    OWNERPARTID:String(v.getInt16(5, true)),
-    OWNERPARTDISPLAYMODE:String(bytes[7]),
-    ELECTRICAL:String(bytes[p + 1]),
-    PINCONGLOMERATE:String(bytes[p + 2]),
-    PINLENGTH:String(v.getInt16(p + 3, true)),
-    "LOCATION.X":String(v.getInt16(p + 5, true)),
-    "LOCATION.Y":String(v.getInt16(p + 7, true)),
-    COLOR:String(v.getUint32(p + 9, true)),
-  };
-  if (desc) f.DESCRIPTION = desc;
-  p += 13;
-  f.NAME = str();
-  f.DESIGNATOR = str();
-  return f;
-}
+const {u8s, isCfb, altiumFrames, altiumProps, altiumBinaryPin, altiumOwners, placeWorld:world, placeLocal:toLocal} = require("./sch-shared.cjs");
 
 const RECORD_KIND = {
   1:"Component (RECORD=1)",
@@ -137,17 +70,15 @@ function kindOf(fields) {
   return RECORD_KIND[rec] || ("Record (RECORD=" + (fields.RECORD ?? "?") + ")");
 }
 
+// Records of one stream. A frame cut short by the end of the stream becomes a record of its own
+// kind, which nothing in the model can hold, so the census fails on it instead of stopping quietly.
 function readStreamRecords(bytes) {
-  const v = dv(bytes), out = [];
-  for (let off = 0; off + 4 <= bytes.length;) {
-    const hdr = v.getUint32(off, true), len = hdr & 0xffffff, flag = hdr >>> 24;
-    off += 4;
-    if (off + len > bytes.length) break;
-    const payload = bytes.subarray(off, off + len);
-    off += len;
-    const fields = flag === 0 ? parseProps(win1252(payload)) : (payload[0] === 2 ? decodeBinaryPin(payload) : null) || {RECORD:"binary:" + payload[0]};
-    out.push({fields, binary:flag !== 0});
+  const {frames, truncated} = altiumFrames(bytes), out = [];
+  for (const {flag, payload} of frames) {
+    if (flag === 0) { const {fields, utf8} = altiumProps(payload); out.push({fields, utf8, binary:false}); }
+    else out.push({fields:(payload[0] === 2 ? altiumBinaryPin(payload) : null) || {RECORD:"binary:" + payload[0]}, utf8:{}, binary:true});
   }
+  if (truncated) out.push({fields:{RECORD:"truncated", OFFSET:String(truncated.offset), LENGTH:String(truncated.length), AVAILABLE:String(truncated.available)}, utf8:{}, binary:false, truncated:true});
   return out;
 }
 
@@ -171,60 +102,61 @@ function census(files) {
           extra:{file:file.name, section, index:-1, recordNo:-1, owner:-1, ownerRecord:null, template:false}});
       }
     } else {
-      const text = win1252(bytes).replace(/^\uFEFF/, "");
-      for (const line of text.split(/\r\n|\r|\n/)) {
-        if (!line.trim()) continue;
-        const fields = parseProps(line);
+      for (const line of O.splitAsciiLines(O.stripBom(bytes))) {
+        const {fields, utf8} = altiumProps(line);
+        if (!Object.keys(fields).length) continue;
         if (fields.HEADER !== undefined && fields.RECORD === undefined) {
           entries.push({kind:"FileHeader", id:file.name + ":ASCII#HDR", fields,
             extra:{file:file.name, section, index:-1, recordNo:-1, owner:-1, ownerRecord:null, template:false}});
           continue;
         }
-        if (fields.RECORD !== undefined) rawRecs.push({fields, binary:false});
+        if (fields.RECORD !== undefined) rawRecs.push({fields, utf8, binary:false});
       }
     }
 
-    // Track template ancestry and owner records.
-    const records = rawRecs.map(r => r.fields);
-    const inTemplate = new Array(records.length).fill(false);
-    for (let i = 0; i < records.length; i++) {
-      const owner = records[i].OWNERINDEX != null ? Number(records[i].OWNERINDEX) : -1;
-      const recNo = Number(records[i].RECORD);
-      if (recNo === 39 || (owner >= 0 && owner < i && inTemplate[owner])) inTemplate[i] = true;
-    }
-
-    rawRecs.forEach(({fields, binary}, idx) => {
-      const recNo = Number(fields.RECORD);
-      const owner = fields.OWNERINDEX != null ? Number(fields.OWNERINDEX) : -1;
-      const ownerFields = owner >= 0 && owner < records.length ? records[owner] : null;
-      const ownerRecNo = ownerFields ? Number(ownerFields.RECORD) : null;
-      const utf8Decoded = {};
-      for (const k of Object.keys(fields)) if (k.startsWith("%UTF8%")) utf8Decoded[k.slice(6)] = utf8FromWin1252(fields[k]);
-      entries.push({
-        kind:kindOf(fields),
-        id:file.name + ":" + section + "#" + idx,
-        fields,
-        extra:{
-          file:file.name, section, index:idx, recordNo:recNo, owner, ownerFields, ownerRecord:ownerRecNo,
-          template:inTemplate[idx], binary, utf8Decoded, allRecords:records,
-        },
-      });
-    });
+    pushRecords(entries, file.name, section, rawRecs);
 
     for (const [k, data] of streams) {
       if (k === "fileheader") continue;
       if (k === "additional") {
+        // Newer Altium versions write some records here instead of in FileHeader. They are audited
+        // like FileHeader's records (owner indexes count within this stream).
         const extra = readStreamRecords(data);
-        const nonHdr = extra.filter(r => r.fields.HEADER === undefined || r.fields.RECORD !== undefined);
-        entries.push({kind:"Stream/Additional", id:file.name + ":Additional", fields:{COUNT:String(nonHdr.length)},
-          extra:{file:file.name, section:"Additional", index:-1}});
+        if (extra.length && extra[0].fields.HEADER !== undefined && extra[0].fields.RECORD === undefined) {
+          entries.push({kind:"FileHeader", id:file.name + ":Additional#HDR", fields:extra.shift().fields,
+            extra:{file:file.name, section:"Additional", index:-1, recordNo:-1, owner:-1, ownerRecord:null, template:false}});
+        }
+        pushRecords(entries, file.name, "Additional", extra);
       } else {
-        entries.push({kind:"Stream/" + (O.compoundFile ? k : k), id:file.name + ":" + k, fields:{BYTES:String(data.length)},
+        entries.push({kind:"Stream/" + k, id:file.name + ":" + k, fields:{BYTES:String(data.length)},
           extra:{file:file.name, section:k, index:-1}});
       }
     }
   }
   return entries;
+}
+
+function pushRecords(entries, file, section, rawRecs) {
+  const records = rawRecs.map(r => r.fields);
+  const owners = altiumOwners(records, rawRecs.map(r => r.binary));
+  const inTemplate = new Array(records.length).fill(false);
+  for (let i = 0; i < records.length; i++) {
+    const owner = owners[i];
+    if (Number(records[i].RECORD) === 39 || (owner >= 0 && owner < i && inTemplate[owner])) inTemplate[i] = true;
+  }
+  rawRecs.forEach(({fields, utf8, binary, truncated}, idx) => {
+    const recNo = Number(fields.RECORD), owner = owners[idx];
+    const ownerFields = owner >= 0 && owner < records.length ? records[owner] : null;
+    entries.push({
+      kind:truncated ? "Truncated frame" : kindOf(fields),
+      id:file + ":" + section + "#" + idx,
+      fields,
+      extra:{
+        file, section, index:idx, recordNo:recNo, owner, ownerFields, ownerRecord:ownerFields ? Number(ownerFields.RECORD) : null,
+        template:inTemplate[idx], binary, utf8Decoded:utf8, allRecords:records,
+      },
+    });
+  });
 }
 
 // ------------------------------------------------------------------ accounting helpers
@@ -242,19 +174,6 @@ const num = (v, d = 0) => (v != null && v !== "" && Number.isFinite(Number(v)) ?
 const textVal = (e, key) => e.extra.utf8Decoded?.[key] ?? e.fields[key] ?? "";
 const mod360 = a => ((a % 360) + 360) % 360;
 const sameAngle = (a, b, t = 1e-2) => { const d = Math.abs(mod360(a) - mod360(b)); return d < t || 360 - d < t; };
-
-function world(local, part) {
-  const rad = (part.angle || 0) * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
-  const lx = part.mirror ? -local[0] : local[0], ly = local[1];
-  return [part.x + lx * c - ly * s, part.y + lx * s + ly * c];
-}
-
-function toLocal(sheetPt, part) {
-  const dx = sheetPt[0] - part.x, dy = sheetPt[1] - part.y;
-  const rad = -(part.angle || 0) * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
-  const rx = dx * c - dy * s, ry = dx * s + dy * c;
-  return [part.mirror ? -rx : rx, ry];
-}
 
 function graphicMatches(rec, f, shape, part) {
   const mapPt = p => (part ? toLocal(p, part) : p);
@@ -527,7 +446,7 @@ function checkField(M, e, target, normName) {
     if (normName === "HEADER" || normName === "MINORVERSION" || normName === "WEIGHT") return {outside:"Altium FileHeader stream metadata."};
   }
   if (e.kind.startsWith("Stream/")) {
-    if (normName === "COUNT" || normName === "BYTES") return {outside:"Auxiliary CFB stream container; referenced image records are audited individually."};
+    if (normName === "BYTES") return {outside:"Auxiliary compound-file stream (Storage holds embedded image data); the Image records that use it are audited one by one."};
   }
 
   if (rec === 31) {
@@ -541,7 +460,13 @@ function checkField(M, e, target, normName) {
     const def = M.defs.get(target.def);
     if (normName === "LIBREFERENCE" || normName === "DESIGNITEMID") return def?.name === (f.LIBREFERENCE || f.DESIGNITEMID) ? {held:true} : {lost:"component definition name"};
     if (normName === "COMPONENTDESCRIPTION") return (def?.description || "") === (f.COMPONENTDESCRIPTION || "") ? {held:true} : {lost:"component description"};
-    if (normName === "LOCATION.X" || normName === "LOCATION.X_FRAC") return near(target.x, mm(f, "LOCATION.X")) ? {held:true} : {lost:"component X"};
+    // ORIENTATION and ISMIRRORED are left out when they are 0 and F, so the always-present X also
+    // checks the frame they default to.
+    if (normName === "LOCATION.X" || normName === "LOCATION.X_FRAC") {
+      if (!near(target.x, mm(f, "LOCATION.X"))) return {lost:"component X"};
+      const angle = ((4 - num(f.ORIENTATION, 0) % 4) % 4) * 90;
+      return sameAngle(target.angle || 0, angle) && !!target.mirror === truthy(f.ISMIRRORED) ? {held:true} : {lost:"component frame (orientation or mirror)"};
+    }
     if (normName === "LOCATION.Y" || normName === "LOCATION.Y_FRAC") return near(target.y, -mm(f, "LOCATION.Y")) ? {held:true} : {lost:"component Y"};
     if (normName === "ORIENTATION") {
       const want = ((4 - num(f.ORIENTATION, 0) % 4) % 4) * 90;
@@ -577,7 +502,7 @@ function checkField(M, e, target, normName) {
       return !!target.hidden === hidden ? {held:true} : {lost:"pin hidden flag"};
     }
     if (normName === "PINLENGTH" || normName === "LOCATION.X" || normName === "LOCATION.Y" || normName === "LOCATION.X_FRAC" || normName === "LOCATION.Y_FRAC") {
-      // Pin endpoint world position already matched in locateRecord!
+      // locateRecord already matched the pin endpoint's world position.
       return target ? {held:true} : {lost:"pin endpoint"};
     }
     if (normName === "SWAPIDPIN") {
@@ -585,9 +510,12 @@ function checkField(M, e, target, normName) {
       return (!s || s === "0") ? (!target.swapGroup ? {held:true} : {lost:"unexpected swapGroup"}) : (target.swapGroup === s ? {held:true} : {lost:"pin swapGroup"});
     }
     if (normName === "SWAPIDPART") {
-      const s = String(textVal(e, "SWAPIDPART") ?? "").trim();
-      if (!s || s === "0") return {held:true};
-      return target.swapGroup === s ? {held:true} : {lost:"SWAPIDPART=" + JSON.stringify(s) + " is not imported"};
+      // GROUP¦&¦SEQUENCE: the pin's part-swap group and its place in that group's pin order ("¦"
+      // stands in for "|", the record separator; the Windows-1252 twin of the %UTF8% text may carry
+      // another stand-in byte). An empty group ("¦&¦", "¦&¦1") puts the pin in no part swap.
+      const [group = "", sequence = ""] = String(textVal(e, "SWAPIDPART")).split(/[\u00a6\u017d]&[\u00a6\u017d]/).map(t => t.trim());
+      if (!group) return {outside:"Empty Altium part-swap group: the pin takes part in no part swap, so a sequence number orders nothing."};
+      return {lost:"part-swap group " + JSON.stringify(group) + (sequence ? " (sequence " + sequence + ")" : "") + " has no model field"};
     }
     if (["FORMALTYPE", "DESCRIPTION", "PINPROPAGATIONDELAY"].includes(normName)) return {outside:"Altium formal pin metadata/propagation delay outside Waffle symbol pin schema."};
   }
@@ -755,7 +683,7 @@ function account(entries, imported, files) {
     if (t) targetOf.set(e, t);
     statusOf.set(e, s);
     r[s]++;
-    if (s === "lost" && r.detail.length < 6) r.detail.push(e.id + " (RECORD=" + e.extra.recordNo + "): not found in model and not reported");
+    if (s === "lost" && r.detail.length < 6) r.detail.push(e.id + " (RECORD=" + e.fields.RECORD + "): not found in model and not reported");
   }
 
   for (const e of entries) {
