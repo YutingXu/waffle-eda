@@ -186,10 +186,33 @@ mod abi {
     }
 
     #[no_mangle]
-    extern "C" fn pour_solve() -> i32 {
+    extern "C" fn pour_solve() -> i32 { pour_run(0) }
+
+    // Modes 1 and 2 emit a component's [source ring, x1, y1, x2, y2, tag]
+    // records and its sweep counts. i32_in[2] supplies the exterior winding.
+    // Mode 2 forces a snap witnessed in another group. Mode 3 takes the
+    // reassembled records in i32_in[2] and finishes the original task.
+    #[no_mangle]
+    extern "C" fn pour_component(mode: u32) -> i32 {
+        if !(1..=3).contains(&mode) { return -1; }
+        pour_run(mode)
+    }
+
+    fn pour_run(mode: u32) -> i32 {
         let s = state();
         let Some(task) = pour_task(&s.u32_in[0], &s.i32_in[0], &s.f64_in[0], &s.i32_in[1]) else { return -1; };
-        let result = pour::solve(&task);
+        if mode == 1 || mode == 2 {
+            return match pour::component(&task, &s.i32_in[2], mode == 2) {
+                Ok((edges, st)) => {
+                    s.i32_out[0] = edges;
+                    s.u32_out[0] = vec![st.passes, st.edges, st.merged, st.faces.unwrap_or(0), st.rays.unwrap_or(0)];
+                    0
+                }
+                Err(pour::Error::Invalid) => -1,
+                Err(pour::Error::Fallback) => -2,
+            };
+        }
+        let result = if mode == 3 { pour::assemble(&task, &s.i32_in[2]) } else { pour::solve(&task) };
         let (out, stats) = (&mut s.i32_out[0], &mut s.u32_out[0]);
         out.clear();
         stats.clear();
