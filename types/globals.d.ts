@@ -727,6 +727,7 @@ declare var AtriumMCADPanel: AtriumGen<"AtriumMCADPanel">; // app/mcad-panel.js
 declare var AtriumMCADStep: AtriumGen<"AtriumMCADStep">; // app/mcad-step.js
 declare var AtriumMerge3: AtriumGen<"AtriumMerge3">; // app/merge3.js
 declare var AtriumMergeDriver: AtriumGen<"AtriumMergeDriver">; // app/merge3.js
+declare var AtriumMentions: AtriumGen<"AtriumMentions">; // app/notebook/mentions.js
 declare var AtriumMergeUI: AtriumGen<"AtriumMergeUI">; // app/merge-ui.js
 declare var AtriumMessages: AtriumGen<"AtriumMessages">; // app/messages.js
 declare var AtriumMinimap: AtriumGen<"AtriumMinimap">; // app/minimap.js

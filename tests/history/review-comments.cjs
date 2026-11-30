@@ -143,7 +143,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     prepend(...n) { this.children.unshift(...n); }
     replaceChildren(...n) { this.children = []; this.append(...n); }
     querySelector() { return null; } querySelectorAll() { return []; }
-    addEventListener() {} focus() {} scrollIntoView() {} remove() {} showModal() { this.open = true; } close() { this.onclose?.(); }
+    addEventListener() {} removeEventListener() {} focus() {} scrollIntoView() {} remove() {} showModal() { this.open = true; } close() { this.onclose?.(); }
     add(o) { this.children.push(o); }
     getBoundingClientRect() { return {left: 0, top: 0, width: 800, height: 600}; }
   }
@@ -153,7 +153,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     // SVG icons from the in-page icon bank (<use href="#i-…">) are not links; any other href still fails.
     createElementNS: (ns, t) => Object.assign(new Node(t), {setAttribute(k, v) { this.attributes[k] = String(v); if (/^on/i.test(k) || /href|src/i.test(k) && !/^#i-[\w-]+$/.test(v)) violations.push("attribute " + k); }}),
     createTextNode: t => new Text(t), getElementById: id => id === "navigator" ? nav : null, body: new Node("body"),
-    documentElement: new Node("html"), addEventListener() {}, querySelector: () => null};
+    documentElement: new Node("html"), addEventListener() {}, removeEventListener() {}, querySelector: () => null};
   const hp = project(), acted = [];
   for (const t of HOSTILE) C.add(hp, {doc: "board-1", anchor: {kind: "point", at: [1, 1], label: t}, text: t, author: t});
   const thread0 = C.threads(hp)[0];
@@ -163,7 +163,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     revision: () => 1, edit: fn => fn(), info() {}, invalidate() {}, canvas: () => null, selection: () => [], tool: () => "select", panes: () => [],
     registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {},
     act: a => acted.push("act " + a), executeKey: a => acted.push("key " + a)};
-  const globals = ["document", "Option", "AtriumNavCommon", "AtriumUI", "AtriumReviewComments", "__pwned"];
+  const globals = ["document", "Option", "AtriumNavCommon", "AtriumUI", "AtriumReviewComments", "AtriumNoteFields", "AtriumMentions", "__pwned"];
   const saved = globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   try {
     globalThis.document = fakeDocument;
@@ -192,6 +192,26 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     // The composer takes hostile anchor labels as option text only.
     UI.compose(hp.documents[0], [{kind: "point", at: [0, 0], label: HOSTILE[0]}]);
     assert.deepEqual(violations, []);
+
+    // With AtriumMentions loaded: resolved design @mentions render as <button class="ui-mention rc-mention">
+    // via textContent + JS .onclick only, while hostile @admin remains an inert <span>.
+    load("notebook/note-fields.js");
+    load("notebook/mentions.js");
+    const r1Item = hp.documents[0].items.find(i => i.kind === "part");
+    const tLive = C.add(hp, {doc: "board-1", anchor: {kind: "part", id: r1Item.id, at: [5, 5], label: r1Item.ref}, text: "Inspect @" + r1Item.ref + " and @admin", author: "Reviewer"});
+    const jumped = [];
+    host.select = ids => jumped.push(ids);
+    created.length = 0;
+    UI.focus(tLive.id, false);
+    const afterAll = created.filter(n => n.tagName !== "#text");
+    const r1Btn = afterAll.find(n => n.tagName === "BUTTON" && (n.className || "").includes("ui-mention") && n.textContent === "@" + r1Item.ref);
+    const adminSpan = afterAll.find(n => n.tagName === "SPAN" && (n.className || "").includes("ui-mention") && n.textContent === "@admin");
+    assert.ok(r1Btn && typeof r1Btn.onclick === "function", "resolved @mention renders interactive <button class='ui-mention'>");
+    assert.ok(adminSpan && !adminSpan.onclick, "hostile @admin renders inert <span> with no handler");
+    assert.deepEqual(violations, [], "mentions pass adds zero HTML/link/attr violations");
+    assert.ok(!afterAll.some(n => n.dataset.action || n.attributes["data-action"] || n.attributes.href || n.tagName === "A"), "no href, <a>, or data-action");
+    r1Btn.onclick();
+    assert.deepEqual(jumped, [[r1Item.id]], "clicking @mention button jumps to target part");
   } finally {
     for (const [key, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

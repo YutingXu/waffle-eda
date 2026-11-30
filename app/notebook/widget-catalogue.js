@@ -49,7 +49,7 @@ globalThis.AtriumWidgetCatalogue=(()=>{
   function fieldBinding(v) {
     if (v==null) return true;
     if (!object(v) || !["project","sheet","item","signal","net"].includes(v.scope) && !reference(v)) return false;
-    return ["docId","itemId","instanceId","signalId","parameterId"].every(k=>v[k]==null || identifier(v[k]));
+    return ["docId","itemId","instanceId","signalId","parameterId","pin"].every(k=>v[k]==null || identifier(v[k]));
   }
   function validCell(v) {
     return object(v) && (v.kind === "literal" && short(v.text,2048) || v.kind === "field" && short(v.expression,512) && fieldBinding(v.binding) ||
