@@ -172,6 +172,7 @@ class Smoke(unittest.TestCase):
         sheet = next(d for d in design["documents"] if d["kind"] == "schematic")
         design["documents"].append({"id": "smoke-child", "kind": "schematic", "name": "Child", "grid": 1.27, "outline": [], "notes": [],
                                     "items": [{"id": "smoke-port", "kind": "port", "text": "SDA", "io": "input", "x": 10, "y": 10}]})
+        design["documents"].append({"id": "smoke-extra", "kind": "schematic", "name": "Extra", "grid": 1.27, "outline": [], "notes": [], "items": []})
         sheet["items"].append({"id": "smoke-sheet", "kind": "sheetsymbol", "x": 20, "y": 20, "w": 20, "h": 15, "name": "Child", "sheet": "smoke-child", "entries": []})
         template = tempfile.TemporaryDirectory(prefix="waffle-headless-parity-")
         cls.addClassCleanup(template.cleanup)
@@ -234,7 +235,7 @@ class Smoke(unittest.TestCase):
             ("set_hop_overs", {"document_id": S, "on": True}, "plan", True),
             ("add_document", {"kind": "schematic", "name": "Power"}, "plan", True),
             ("rename_document", {"document_id": P, "name": "Main board"}, "plan", True),
-            ("delete_document", {"document_id": "smoke-child"}, "plan", True),
+            ("delete_document", {"document_id": "smoke-extra"}, "plan", True),
             ("rename_project", {"name": "Renamed Smoke"}, "plan", True),
             ("list_variants", {}, None, True),
             ("set_variant", {"variant": None}, "plan", True),

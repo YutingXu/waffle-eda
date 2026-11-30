@@ -2570,11 +2570,16 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         design = read_design(self.path)
         pcb = next(d for d in design["documents"] if d["kind"] == "pcb")
         sch = next(d for d in design["documents"] if d["kind"] == "schematic")
-        pcb["items"].append({
-            "id": "poly-pour-test", "kind": "polygon", "layer": "Top", "net": "GND",
-            "points": [[2, 2], [10, 2], [10, 10], [2, 10]],
-            "poured": [[[[3, 3], [9, 3], [9, 9], [3, 9]]]],
-        })
+        pcb["items"].extend([
+            {"id": "poly-pour-test", "kind": "polygon", "layer": "Top", "net": "GND",
+             "points": [[2, 2], [10, 2], [10, 10], [2, 10]],
+             "poured": [[[[3, 3], [9, 3], [9, 9], [3, 9]]]]},
+            {"id": "def-layer-via", "kind": "via", "x": 1, "y": 1, "diameter": 0.6, "drill": 0.3},
+            {"id": "def-layer-thpad", "kind": "pad", "x": 2, "y": 1, "w": 1.2, "h": 1.2, "drill": 0.5},
+            {"id": "def-layer-smdpad", "kind": "pad", "x": 3, "y": 1, "w": 1.0, "h": 0.6, "drill": 0},
+            {"id": "def-layer-label", "kind": "label", "x": 4, "y": 1, "text": "LBL"},
+            {"id": "def-layer-track", "kind": "track", "points": [[5, 1], [6, 1]], "width": 0.25},
+        ])
         design["library"].append({
             "id": "def-with-step", "name": "TestPart3D", "prefix": "U", "value": "3D",
             "symbol": {"pins": [{"number": "1", "name": "A", "x": -2.54, "y": 0}], "shapes": []},
@@ -2587,35 +2592,63 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         self.start_server("--read-only")
         self.initialize()
 
-        # inspect_board: omitted document_id, by ID, and by name.
+        # inspect_board: omitted document_id, by ID, by name, and Format 2.0 scoped provenance + untrusted_design_text notes.
+        listed_tools = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
+        for tname in ("inspect_board", "list_items", "inspect_item", "inspect_library_def"):
+            self.assertIn("untrusted_design_text", listed_tools[tname]["description"])
         board_default = self.tool("inspect_board")
         self.assertEqual(board_default["document_id"], pcb["id"])
+        self.assertIsNone(board_default["file_revision"])
+        self.assertTrue(board_default["version_pending"])
+        self.assertRegex(board_default["document_sha256"], r"^[0-9a-f]{64}$")
         self.assertGreater(board_default["width"], 0)
         self.assertGreater(board_default["height"], 0)
         self.assertEqual(len(board_default["bounds"]), 4)
         self.assertEqual(self.tool("inspect_board", {"document_id": pcb["name"]})["document_id"], pcb["id"])
         self.tool("inspect_board", {"document_id": sch["id"]}, error=True)
 
-        # Optional document_id and name matching on existing tools.
+        # Dual-mode read actions return untrusted_design_text=True even under --read-only.
+        self.assertTrue(self.tool("pour_polygons", {"action": "list"})["untrusted_design_text"])
+        self.assertTrue(self.tool("constraints", {"action": "list"})["untrusted_design_text"])
+        self.assertTrue(self.tool("signals", {"action": "list"})["untrusted_design_text"])
+
+        # Optional document_id and name matching on existing tools + case-insensitive run_command docOf.
         self.assertEqual(self.tool("list_components")["total"], len([i for i in pcb["items"] if i["kind"] == "part"]))
         self.assertGreater(self.tool("list_nets", {"document_id": pcb["name"]})["total"], 0)
         self.assertEqual(self.tool("board_connectivity")["document_id"], pcb["id"])
         self.assertEqual(self.tool("check_board_rules", {"document_id": pcb["name"]})["document_id"], pcb["id"])
         self.assertEqual(self.tool("list_source_rules")["document_id"], pcb["id"])
+        ci_sel = self.tool("run_command", {"command": "select", "args": {"document_id": pcb["name"].lower(), "kinds": ["part"]}, "mode": "read"})
+        self.assertEqual(ci_sel["document_id"], pcb["id"])
 
         # list_items & inspect_item strip pour geometry by default and return it when asked.
         polys = self.tool("list_items", {"kinds": ["polygon"], "net": "GND"})
+        self.assertIsNone(polys["file_revision"])
+        self.assertTrue(polys["version_pending"])
+        self.assertRegex(polys["document_sha256"], r"^[0-9a-f]{64}$")
         poly = next(i for i in polys["items"] if i["id"] == "poly-pour-test")
         self.assertNotIn("poured", poly)
         self.assertEqual(poly["island_count"], 1)
         full_poly = self.tool("inspect_item", {"item_id": "poly-pour-test", "include_pour_geometry": True})["item"]
         self.assertIn("poured", full_poly)
-        # inspect_item without document_id searches across all documents (including schematic).
+        # inspect_item with document_id uses Format 2.0 scoped provenance; omitted document_id uses full file_revision.
+        scoped_item = self.tool("inspect_item", {"item_id": "poly-pour-test", "document_id": pcb["id"]})
+        self.assertIsNone(scoped_item["file_revision"])
+        self.assertTrue(scoped_item["version_pending"])
+        self.assertRegex(scoped_item["document_sha256"], r"^[0-9a-f]{64}$")
+        # inspect_item without document_id searches across all documents (including schematic) as a full read.
         sch_part = next(i for i in sch["items"] if i["kind"] == "part")
-        self.assertEqual(self.tool("inspect_item", {"item_id": sch_part["id"]})["document_id"], sch["id"])
+        full_item = self.tool("inspect_item", {"item_id": sch_part["id"]})
+        self.assertEqual(full_item["document_id"], sch["id"])
+        self.assertRegex(full_item["file_revision"], r"^[0-9a-f]{64}$")
+        self.assertNotIn("version_pending", full_item)
 
-        # inspect_library_def accepts ID or exact case-insensitive name and strips inline STEP/zlib blobs.
-        by_id = self.tool("inspect_library_def", {"def_id": "def-with-step"})["definition"]
+        # inspect_library_def accepts ID or exact case-insensitive name, strips inline STEP/zlib, and carries scoped provenance.
+        lib_res = self.tool("inspect_library_def", {"def_id": "def-with-step"})
+        self.assertIsNone(lib_res["file_revision"])
+        self.assertTrue(lib_res["version_pending"])
+        self.assertRegex(lib_res["document_sha256"], r"^[0-9a-f]{64}$")
+        by_id = lib_res["definition"]
         by_name = self.tool("inspect_library_def", {"def_id": "testpart3d"})["definition"]
         self.assertEqual(by_id["id"], by_name["id"])
         m3 = by_id["footprint"]["model3d"]
@@ -2629,6 +2662,17 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         self.assertTrue(sel["ids"])
         self.tool("run_command", {"command": "set_locked", "args": {"locked": True}, "mode": "read"}, error=True)
         self.tool("run_command", {"command": "export_dxf", "mode": "read"}, error=True)
+
+        # list_items(layer=...) resolves PCB default layers matching pcb-appearance.js.
+        multi_ids = {i["id"] for i in self.tool("list_items", {"layer": "Multi", "limit": 200})["items"]}
+        self.assertTrue({"def-layer-via", "def-layer-thpad"} <= multi_ids)
+        self.assertFalse({"def-layer-smdpad", "def-layer-label", "def-layer-track"} & multi_ids)
+        top_ids = {i["id"] for i in self.tool("list_items", {"layer": "Top", "limit": 200})["items"]}
+        self.assertTrue({"def-layer-smdpad", "def-layer-track"} <= top_ids)
+        self.assertFalse({"def-layer-via", "def-layer-thpad", "def-layer-label"} & top_ids)
+        silk_ids = {i["id"] for i in self.tool("list_items", {"layer": "Silk", "limit": 200})["items"]}
+        self.assertIn("def-layer-label", silk_ids)
+        self.assertFalse({"def-layer-via", "def-layer-thpad", "def-layer-smdpad", "def-layer-track"} & silk_ids)
 
     def test_folder_rename_document_project_and_delete_document(self):
         self.start_server("--allow-write")
@@ -2654,10 +2698,40 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         self.assertEqual(rp["untrusted_design_text"]["name"], "New Project Name")
         self.assertEqual(self.tool("project_summary")["name"], "New Project Name")
 
-        # Add a second schematic, delete it, and verify deleting the last remaining doc is refused.
+        # Case-insensitive collision across DIFFERENT documents is refused cleanly.
+        self.tool("run_command", {"command": "add_document", "mode": "write",
+                                  "args": {"kind": "pcb", "name": "Second Board"}})
+        self.assertIn("already named", self.tool("run_command", {"command": "rename_document", "mode": "write",
+                                                                 "args": {"document_id": "Second Board", "name": "RENAMED BOARD"}}, error=True))
+
+        # Pipeline deleting a doc + renaming another to a non-colliding name, and two-step reuse of a deleted filename without (2).
+        b2 = self.tool("run_command", {"command": "add_document", "mode": "write",
+                                       "args": {"kind": "pcb", "name": "board (2)"}})
+        # Same-transaction reuse of an existing saved member's deleted path fails cleanly rather than corrupting name to (2) or recovery_pending.
+        self.assertIn("same folder transaction", self.tool("pipeline", {"mode": "write", "steps": [
+            {"tool": "run_command", "args": {"command": "delete_document", "args": {"document_id": b2["document_id"]}}},
+            {"tool": "run_command", "args": {"command": "rename_document", "args": {"document_id": pcb["id"], "name": "board (2)"}}},
+        ]}, error=True))
+        self.tool("run_command", {"command": "delete_document", "mode": "write", "args": {"document_id": b2["document_id"]}})
+        r_reused = self.tool("run_command", {"command": "rename_document", "mode": "write",
+                                             "args": {"document_id": pcb["id"], "name": "board (2)"}})
+        self.assertEqual(r_reused["untrusted_design_text"]["name"], "board (2)")
+        self.assertTrue((self.dir / "board (2).wpcb").is_file())
+        self.tool("run_command", {"command": "delete_document", "mode": "write", "args": {"document_id": "Second Board"}})
+
+        # Add a second schematic, test dangling sheetsymbol reference guard, then clean up.
         added = self.tool("run_command", {"command": "add_document", "mode": "write",
                                           "args": {"kind": "schematic", "name": "Extra Sheet"}})
         extra_id = added["document_id"]
+        sch = next(d for d in docs if d["kind"] == "schematic")
+        sym_res = self.tool("run_command", {"command": "add_items", "mode": "write",
+                                            "args": {"document_id": sch["id"], "items": [{
+                                                "kind": "sheetsymbol", "x": 10, "y": 10, "w": 20, "h": 15,
+                                                "name": "Child", "sheet": extra_id, "entries": [],
+                                            }]}})
+        self.assertIn(sch["name"], self.tool("run_command", {"command": "delete_document", "mode": "write",
+                                                             "args": {"document_id": extra_id}}, error=True))
+        self.tool("delete_items", {"ids": sym_res["untrusted_design_text"]["added"], "mode": "write"})
         deleted = self.tool("run_command", {"command": "delete_document", "mode": "write",
                                             "args": {"document_id": extra_id}})
         self.assertEqual(deleted["document_id"], extra_id)
@@ -2694,8 +2768,31 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         # Clear cutouts cleanly.
         out3 = self.tool("set_board_outline", {"cutouts": [], "replace_cutouts": True, "mode": "write"})
         self.assertEqual(out3["cutouts"], 0)
+        # Reject unclosed contour ring and cutout outside outer bounds.
+        self.assertIn("closed ring", self.tool("set_board_outline", {
+            "contour": [{"kind": "line", "a": [0, 0], "b": [10, 0]}, {"kind": "line", "a": [10, 0], "b": [10, 10]}],
+            "mode": "write",
+        }, error=True))
+        self.assertIn("outside the board outline bounds", self.tool("set_board_outline", {
+            "rect": [0, 0, 50, 40],
+            "cutouts": [{"rect": [45, 10, 60, 20]}],
+            "mode": "write",
+        }, error=True))
+        # Stale boardShape with cutouts does not block setting a fresh rect outline without replace_cutouts.
+        stale_design = read_design(self.path)
+        stale_pcb = next(d for d in stale_design["documents"] if d["kind"] == "pcb")
+        stale_pcb["boardShape"] = {
+            "version": 1,
+            "contour": [{"kind": "line", "a": [0, 0], "b": [10, 0]}, {"kind": "line", "a": [10, 0], "b": [10, 10]},
+                        {"kind": "line", "a": [10, 10], "b": [0, 10]}, {"kind": "line", "a": [0, 10], "b": [0, 0]}],
+            "cutouts": [[{"kind": "line", "a": [2, 2], "b": [4, 2]}, {"kind": "line", "a": [4, 2], "b": [4, 4]},
+                         {"kind": "line", "a": [4, 4], "b": [2, 4]}, {"kind": "line", "a": [2, 4], "b": [2, 2]}]],
+            "sig": "stale-sig",
+        }
+        write_design(self.path, stale_design)
+        self.tool("set_board_outline", {"rect": [0, 0, 50, 40], "mode": "write"})
 
-        # 2. add_items: arc track auto-derives points, and strict hints fire before model.validate.
+        # 2. add_items: arc track auto-derives points, strict hints & unknown keys fire, empty part.ref succeeds.
         pcb_id = board1["document_id"]
         arc_res = self.tool("run_command", {
             "command": "add_items", "mode": "write",
@@ -2705,6 +2802,12 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         })
         arc_item = self.tool("inspect_item", {"item_id": arc_res["untrusted_design_text"]["added"][0]})["item"]
         self.assertGreaterEqual(len(arc_item["points"]), 3)
+        any_def = next(d["def"] for d in self.tool("list_components")["items"])
+        empty_ref = self.tool("run_command", {
+            "command": "add_items", "mode": "write",
+            "args": {"document_id": pcb_id, "items": [{"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "", "value": ""}]},
+        })
+        self.assertEqual(len(empty_ref["untrusted_design_text"]["added"]), 1)
         for bad_item, needle in (
             ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "layers": ["Top", "Bottom"]}, "fromLayer"),
             ({"kind": "label", "x": 5, "y": 5, "text": "HI", "height": 1.2}, "size"),
@@ -2712,11 +2815,14 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             ({"kind": "graphic", "points": [[0, 0], [5, 0]], "isKeepout": True}, "keepout: true"),
             ({"kind": "label", "x": 5, "y": 5, "text": "HI", "layer": "Top Overlay"}, "Silk"),
             ({"kind": "via", "x": 5, "y": 5, "diameter": 0}, "diameter > 0"),
+            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "drillSize": 0.3}, "unknown key(s): drillSize"),
+            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "keepoutRestriction": 31}, "unknown key(s): keepoutRestriction"),
+            ({"kind": "part", "x": 5, "y": 5, "def": any_def, "ref": "U9", "value": "X", "pin_nets": {"1": "GND"}}, "unknown key(s): pin_nets"),
         ):
             err = self.tool("run_command", {"command": "add_items", "args": {"document_id": pcb_id, "items": [bad_item]}}, error=True)
             self.assertIn(needle, err)
 
-        # 3. create_symbol with custom shapes, pin flags, and footprint_name without cloning.
+        # 3. create_symbol with custom shapes, pin flags, footprint_name without cloning, and inferred multi-gate parts.
         sym = self.tool("create_symbol", {
             "name": "CustomGate", "prefix": "U", "footprint_name": "SOIC-8",
             "shapes": [{"kind": "path", "points": [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], "closed": True, "fill": True}],
@@ -2734,6 +2840,16 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         self.assertTrue(defn["symbol"]["pins"][0]["hideNumber"])
         self.assertTrue(defn["symbol"]["pins"][1]["inverted"])
         self.assertTrue(defn["symbol"]["pins"][1]["hideName"])
+        mg_sym = self.tool("create_symbol", {
+            "name": "MultiGateShaped", "prefix": "U",
+            "shapes": [{"kind": "path", "points": [[-2.54, -2.54], [2.54, -2.54], [2.54, 2.54], [-2.54, 2.54]], "closed": True, "fill": True}],
+            "pins": [
+                {"number": "1", "name": "A1", "side": "left", "part": 1},
+                {"number": "2", "name": "A2", "side": "left", "part": 2},
+            ],
+            "mode": "write",
+        })
+        self.assertEqual(self.tool("inspect_library_def", {"def_id": mg_sym["def_id"]})["definition"]["symbol"]["parts"], 2)
 
         # 4. propose_rule_change with camelCase scope aliases and error on unknown selector kind.
         self.tool("propose_rule_change", {"changes": [{"action": "set_net_class", "name": "Power", "nets": ["GND"]}], "mode": "write"})

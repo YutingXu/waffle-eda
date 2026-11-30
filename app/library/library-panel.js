@@ -797,7 +797,7 @@ globalThis.AtriumLibrary = (() => {
     if (!rows.length) throw Error("Give at least one pin.");
     const anyXY = rows.some(r => r.x != null), allXY = rows.every(r => r.x != null && r.y != null);
     if (anyXY && !allXY) throw Error("Give numeric x and y on every pin when using custom pin coordinates.");
-    const parts = Math.max(1, a.gates | 0 || 1);
+    const parts = Math.max(1, (a.gates | 0) || rows.reduce((m, r) => Math.max(m, r.part || 0), 1));
     let model;
     if (allXY || Array.isArray(a.shapes)) {
       const shapes = (a.shapes || []).map(s => ({...s}));

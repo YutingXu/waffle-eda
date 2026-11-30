@@ -244,8 +244,10 @@ globalThis.AtriumSchAuthor = (() => {
       if (!A.validOutline(q)) fail("The outline needs at least three points enclosing an area.");
       return q;
     };
-    const existingCutouts = doc.boardShape?.cutouts?.length || 0;
-    const replaced = doc.boardShape && a.cutouts == null ? {board_shape: true, cutouts: existingCutouts} : null;
+    const BS = globalThis.AtriumBoardShape;
+    const activeShape = BS?.fresh ? BS.fresh(doc) : doc.boardShape;
+    const existingCutouts = activeShape?.cutouts?.length || 0;
+    const replaced = activeShape && a.cutouts == null ? {board_shape: true, cutouts: existingCutouts} : null;
     if (a.contour == null && a.cutouts == null) {
       const pts = a.rect != null ? rectPts(a.rect) : polyPts(a.points);
       if (existingCutouts && !a.replaceCutouts)
@@ -253,7 +255,6 @@ globalThis.AtriumSchAuthor = (() => {
       doc.outline = pts.map(q => q.map(round));
       delete doc.boardShape;
     } else {
-      const BS = globalThis.AtriumBoardShape;
       if (!BS?.normalize || !BS?.validate || !BS?.flatten) fail("Board shape module is not loaded.");
       const parseSeg = s => {
         if (!s || typeof s !== "object") fail("Each contour segment must be a line or arc object.");
@@ -271,11 +272,16 @@ globalThis.AtriumSchAuthor = (() => {
         }
         fail("Unknown contour segment kind " + s.kind + ". Use line or arc.");
       };
-      const parseContour = segs => {
-        if (!Array.isArray(segs) || !segs.length) fail("Contour must be a non-empty array of line/arc segments.");
+      const parseContour = (segs, label = "Contour") => {
+        if (!Array.isArray(segs) || !segs.length) fail(label + " must be a non-empty array of line/arc segments.");
         const list = segs.map(parseSeg);
+        for (let i = 0; i < list.length; i++) {
+          const end = BS.tail(list[i]), next = BS.head(list[(i + 1) % list.length]);
+          if (Math.hypot(end[0] - next[0], end[1] - next[1]) > 1e-3)
+            fail(label + " segments must form a closed ring (gap at segment " + i + ").");
+        }
         const flat = BS.flattenContour(list);
-        if (!A.validOutline(flat)) fail("Contour must enclose a non-zero area.");
+        if (!A.validOutline(flat)) fail(label + " must enclose a non-zero area.");
         return list;
       };
       const parseCutout = (c, idx) => {
@@ -286,7 +292,7 @@ globalThis.AtriumSchAuthor = (() => {
         }
         if (Array.isArray(c) && c.length) {
           if (Array.isArray(c[0])) return BS.fromPolygon(polyPts(c)).contour;
-          if (c[0] && typeof c[0] === "object") return parseContour(c);
+          if (c[0] && typeof c[0] === "object") return parseContour(c, "cutouts[" + idx + "]");
         }
         fail("cutouts[" + idx + "]: expected a polygon [[x,y],...], {rect:[x0,y0,x1,y1]}, or segment contour.");
       };
@@ -305,10 +311,19 @@ globalThis.AtriumSchAuthor = (() => {
         fail("The board shape has " + existingCutouts + " cutout" + (existingCutouts === 1 ? "" : "s") + ", which a new outline removes. Pass replace_cutouts to replace them.");
       if (a.cutouts != null && !Array.isArray(a.cutouts)) fail("cutouts must be an array.");
       const cutouts = a.cutouts != null ? a.cutouts.map(parseCutout) : [];
+      const weldedContour = BS.weld(contour);
+      const weldedCutouts = cutouts.map(c => BS.weld(c));
+      const outerBounds = BS.contourBounds(weldedContour);
+      for (let idx = 0; idx < weldedCutouts.length; idx++) {
+        const cb = BS.contourBounds(weldedCutouts[idx]);
+        if (cb[0] < outerBounds[0] - 1e-3 || cb[1] < outerBounds[1] - 1e-3 ||
+            cb[2] > outerBounds[2] + 1e-3 || cb[3] > outerBounds[3] + 1e-3)
+          fail("cutouts[" + idx + "] extends outside the board outline bounds.");
+      }
       const shape = BS.normalize({
         version: 1,
-        contour: BS.weld(contour),
-        cutouts: cutouts.map(c => BS.weld(c)),
+        contour: weldedContour,
+        cutouts: weldedCutouts,
         source: "vertices"
       });
       BS.validate(shape);

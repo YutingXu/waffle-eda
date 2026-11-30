@@ -456,7 +456,7 @@ class Automation:
         tool("constraints", "Constraint Manager. list: constraints with actual values and pass/fail per row of a tab: nets, classes (net classes), pairs (differential pairs), "
              "groups (matched-length groups), physical (width and via limits per class or layer), spacing (class-to-class clearance matrix), dfa (package spacing matrix "
              "and violations) or templates (ECSets). set: write constraint cells (name = row, key = column from list; spacing and dfa take name and other); each writes "
-             "a rule scoped to the row. apply_template: add members (nets or pairs) to an ECSet template, creating it from create_from {net} or {pair} when missing. Lengths in mm.",
+             "a rule scoped to the row. apply_template: add members (nets or pairs) to an ECSet template, creating it from create_from {net} or {pair} when missing. Lengths in mm." + UNTRUSTED_NOTE,
              dict(document_id=DOC, action={"enum": ["list", "set", "apply_template"]},
                   tab={"enum": ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "dfa", "templates"]}, filter=STRING, failing_only=BOOL,
                   name=STRING, key={"type": "string", "maxLength": 64}, other=STRING, value={"type": ["number", "string", "null"], "maxLength": 128},
@@ -530,7 +530,7 @@ class Automation:
              "(Remove Necks narrower than this, mm, 0 or null: off), arc_approximation, min_prim_length, locked, shelved. action: repour (default), "
              "repour_stale (stale, unpoured and failed pours), shelve / restore (polygon_ids, else every pour; restored pours repour), move_up / move_down "
              "(pour order), list (no change). Every result lists the pours: state (current, stale, failed with its reason, shelved, unpoured, cutout), "
-             "islands, dead islands and copper area.",
+             "islands, dead islands and copper area." + UNTRUSTED_NOTE,
              dict(document_id=DOC, polygon_ids=NAMES,
                   action={"enum": ["repour", "repour_stale", "shelve", "restore", "move_up", "move_down", "list"]},
                   settings={"type": "object", "maxProperties": 16, "additionalProperties": False, "properties": {
@@ -1573,7 +1573,7 @@ class Automation:
         if preview:
             return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         if a["action"] in ("list", "get", "suggest", "legacy", "conventions", "complete"):
-            return dict(result, file_revision=self.server.digest)
+            return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         if a["action"] == "create_from_nets":
             result["untrusted_design_text"] = True
         return self.edited("signals", a, result)
@@ -1675,7 +1675,7 @@ class Automation:
     def tool_constraints(self, a):
         result = self.js("constraints", self.args(a), modules=("stackup", "impedance", "length", "dfa", "constraints"))[0]
         if a["action"] == "list":
-            return dict(result, file_revision=self.server.digest)
+            return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         return self.edited("constraints", a, result)
 
     def tool_list_rules(self, a):
@@ -2212,7 +2212,7 @@ class Automation:
     def tool_pour_polygons(self, a):
         result = self.js("pour", self.args(a), modules=("polygon-pour", "pour-manager"))[0]
         if a.get("action") == "list":
-            return dict(result, file_revision=self.server.digest)
+            return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         return self.edited("pour_polygons", a, result)
 
     def tool_panelize(self, a):

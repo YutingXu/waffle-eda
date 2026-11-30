@@ -117,7 +117,6 @@ globalThis.AtriumMCPFolderSave = (() => {
     const originalRefs = new Map(saved.manifest.members.map(ref => [ref.id, root.get(ref.id)]));
     const refs = new Map(originalRefs), plan = [], touched = new Map();
     const encoded = {payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false};
-    const pathFor = M.pathPool([manifestPath, ...saved.manifest.members.map(ref => ref.path)]);
     const oldDocs = owners(before.documents), oldLibrary = owners(before.library);
     const docs = owners(after.documents), library = owners(after.library);
     const metadataFields = new Set();
@@ -133,6 +132,15 @@ globalThis.AtriumMCPFolderSave = (() => {
       if (!touched.has(id)) touched.set(id, []);
       touched.get(id).push(op);
     }
+    const keptPaths = [manifestPath];
+    for (const ref of saved.manifest.members) {
+      const id = ref.id, prior = oldDocs.get(id) ?? oldLibrary.get(id), next = docs.get(id) ?? library.get(id);
+      const isDoc = docs.has(id) || oldDocs.has(id);
+      const removed = touched.has(id) && !next;
+      const renamed = touched.has(id) && isDoc && prior && next && next.name !== prior.name;
+      if (!removed && !renamed) keptPaths.push(ref.path);
+    }
+    const pathFor = M.pathPool(keptPaths);
     for (const [id, changes] of touched) {
       const ref = refs.get(id), old = ref && saved.files.get(ref.path);
       checkWritable(old);
@@ -182,6 +190,8 @@ globalThis.AtriumMCPFolderSave = (() => {
       if (additive && !(tableTransition && delta?.headerChanged && file.header.requires?.includes(F.tableFeature))) checkAdditive(old, delta);
       if (!old || path !== ref.path) {
         const caseOnly = Boolean(old && F.pathKey(path) === F.pathKey(ref.path));
+        if (!caseOnly && saved.manifest.members.some(m => m.id !== id && F.pathKey(m.path) === F.pathKey(path)))
+          throw Error("Cannot reuse saved document filename " + path + " in the same folder transaction where it is removed or renamed away; commit the removal or rename first.");
         if (old && caseOnly) plan.push({path: ref.path, remove: true});
         plan.push(own(file, path));
         if (old && !caseOnly) plan.push({path: ref.path, remove: true});
