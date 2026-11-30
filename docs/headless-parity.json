@@ -1385,7 +1385,7 @@
     "command-palette"
    ],
    "labels": [
-    "Show all commands (command palette)"
+    "Show all commands (Quick Search)"
    ],
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
@@ -4265,6 +4265,21 @@
    "target": "import_design"
   },
   {
+   "action": "import-rules",
+   "commands": [],
+   "labels": [
+    "Altium Design Rules (.RUL)\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "reason": "picks an external Altium .RUL file in the editor; headless rule changes use propose_rule_change.",
+   "sources": [
+    "index.html"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "import-settings",
    "commands": [
     "import-settings"
@@ -4276,6 +4291,21 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "editor/prefs.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "import-stackup",
+   "commands": [],
+   "labels": [
+    "Altium Stackup (.stackup)\u2026"
+   ],
+   "menus": [
+    "file"
+   ],
+   "reason": "picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose.",
+   "sources": [
+    "index.html"
    ],
    "status": "interactive"
   },
@@ -4342,7 +4372,9 @@
   },
   {
    "action": "insert-palette",
-   "commands": [],
+   "commands": [
+    "insert-palette"
+   ],
    "labels": [
     "Insert or Search\u2026",
     "Widgets"
@@ -4353,7 +4385,8 @@
    ],
    "reason": "Search at the editor pointer. Headless placement takes a document and coordinates through place_part and the object tools.",
    "sources": [
-    "index.html"
+    "index.html",
+    "editor/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6488,15 +6521,11 @@
     "quick-open"
    ],
    "labels": [
-    "Quick Open\u2026",
     "Quick open (documents and recent files)\u2026"
    ],
-   "menus": [
-    "view"
-   ],
+   "menus": [],
    "reason": "navigation between documents; headless tools take document_id. Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts).",
    "sources": [
-    "index.html",
     "editor/keymap.js"
    ],
    "status": "interactive"
@@ -8022,8 +8051,7 @@
     "search"
    ],
    "labels": [
-    "Search Everything\u2026",
-    "Search everything\u2026"
+    "Quick Search\u2026"
    ],
    "menus": [
     "view"
@@ -10478,6 +10506,7 @@
   "board_rule_sets",
   "compare_revisions",
   "component_classes",
+  "delete_document",
   "diffpair_gloss",
   "diffpair_retrace",
   "distribute",
@@ -10504,6 +10533,7 @@
   "related_components",
   "release_revision",
   "rename_document",
+  "rename_project",
   "rooms_fit",
   "rooms_lock",
   "rotate",
@@ -10527,9 +10557,9 @@
  "summary": {
   "command": 121,
   "headless": 281,
-  "interactive": 315,
+  "interactive": 317,
   "missing": 0,
   "tool": 160,
-  "total": 596
+  "total": 598
  }
 }

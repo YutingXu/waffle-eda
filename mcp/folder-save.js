@@ -181,8 +181,10 @@ globalThis.AtriumMCPFolderSave = (() => {
       }
       if (additive && !(tableTransition && delta?.headerChanged && file.header.requires?.includes(F.tableFeature))) checkAdditive(old, delta);
       if (!old || path !== ref.path) {
-        if (old) plan.push({path: ref.path, remove: true});
+        const caseOnly = Boolean(old && F.pathKey(path) === F.pathKey(ref.path));
+        if (old && caseOnly) plan.push({path: ref.path, remove: true});
         plan.push(own(file, path));
+        if (old && !caseOnly) plan.push({path: ref.path, remove: true});
       } else if (delta.changedRows || delta.headerChanged) plan.push(changed(path, delta));
     }
     if (metadataFields.size || membershipChanged) {

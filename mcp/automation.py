@@ -28,7 +28,7 @@ DOC = {"type": "string", "maxLength": 256, "description": "PCB document ID. Defa
 SHA = {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Refuse unless the saved file still has this SHA-256 (file_revision)."}
 OFFSET = {"type": "integer", "minimum": 0}
 LIMIT = {"type": "integer", "minimum": 1, "maximum": 200}
-OUTPUT = {"type": "string", "maxLength": 1024, "description": "Directory for the generated files, relative to the project folder. Defaults to <project>-outputs/<kind>."}
+OUTPUT = {"type": "string", "maxLength": 1024, "description": "Relative subdirectory inside <project>-outputs/ (defaults to <kind>, e.g. fabrication, bom, render). Must be a relative path with no '..' or leading '.'."}
 DATE = {"type": "string", "maxLength": 40, "description": "ISO 8601 timestamp written into the outputs, for reproducible builds. Defaults to now."}
 BOOL = {"type": "boolean"}
 NUMBER = {"type": "number"}
@@ -48,7 +48,7 @@ RULE_CHANGE = {"type": "object", "additionalProperties": False, "required": ["ac
     "rule_id": {"type": "string", "maxLength": 256, "description": "Rule ID or name, for update and remove."},
     "type": {"type": "string", "maxLength": 64, "description": "Rule type, for add (see list_rules types)."},
     "name": {"type": "string", "maxLength": 128}, "set": {"type": "object", "maxProperties": 32,
-        "description": "Rule settings in mm: name, comment, enabled, priority, scope {kind, value}, scope2 and the type's fields (get_rule)."},
+        "description": "Rule settings in mm: name, comment, enabled, priority, scope ({kind: \"all\"}, {kind: \"net\"|\"netclass\"|\"diffpair\"|\"diffpairclass\"|\"layer\"|\"component\"|\"componentclass\"|\"signal\"|\"tag\"|\"xsignal\"|\"xsignalclass\", value: \"...\"}, or native {languageVersion: 1, source: \"object in class \\\"Power\\\"\"}), scope2 and the type's fields (get_rule)."},
     "nets": {"type": "array", "items": STRING, "maxItems": 100000}, "positive": STRING, "negative": STRING}}
 STEP_TOOLS = ("run_output_job", "run_erc", "run_drc", "list_rules", "get_rule", "propose_rule_change", "generate_fabrication", "generate_bom",
               "annotate", "stackup_get", "stackup_propose", "net_lengths", "matched_length_report", "pour_polygons",
@@ -72,7 +72,8 @@ STEP_TOOLS = STEP_TOOLS + ("place_support_components",)  # sync-placement
 STEP_TOOLS = STEP_TOOLS + ("export_altium", "export_design")  # Registered translators
 STEP_TOOLS = STEP_TOOLS + ("create_symbol_from_table",)  # Symbol Wizard (app/library/symbol-wizard.js)
 STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic parts (app/library/generic-parts.js)
-STEP_TOOLS = STEP_TOOLS + ("find_parts", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
+STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
+STEP_TOOLS = STEP_TOOLS + ("dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
 SHEET = {"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name. Defaults to the first sheet."}
 PIN = {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number (or pin name)."}
 PIN_REF = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
@@ -809,9 +810,16 @@ class Automation:
         tool("add_power_port", "Place a power port (GND, +3V3, ...) at a point or on a pin. Ground-like names get the ground symbol." + ids_note,
              dict(sheet=SHEET, net={"type": "string", "minLength": 1, "maxLength": 256}, x=NUMBER, y=NUMBER, at=PIN_REF,
                   style={"enum": ["gnd", "signal", "earth", "bar", "arrow", "circle", "wave"]}, direction={"enum": [0, 1, 2, 3]}, snap=BOOL, **author), ["net"], "edit")
-        tool("set_board_outline", "Set a board's outline: a rectangle [x0, y0, x1, y1] or a polygon of [x, y] points, in mm.",
+        seg_item = {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {
+            "kind": {"enum": ["line", "arc"]}, "a": XY, "b": XY, "c": XY,
+            "r": {"type": "number", "exclusiveMinimum": 0}, "start": NUMBER, "end": NUMBER, "ccw": BOOL}}
+        contour_schema = {"type": "array", "items": seg_item, "minItems": 1, "maxItems": 5000}
+        tool("set_board_outline", "Set a board's outline and optional cutouts: outer outline as rect [x0, y0, x1, y1], polygon points [[x, y], ...], or exact line/arc contour; "
+             "cutouts as a list of polygons [[x, y], ...], {rect: [x0, y0, x1, y1]}, or line/arc contours (pass cutouts alone to keep the current outer outline).",
              dict(document_id=DOC, rect={"type": "array", "items": NUMBER, "minItems": 4, "maxItems": 4},
                   points={"type": "array", "items": XY, "minItems": 3, "maxItems": 5000},
+                  contour=contour_schema,
+                  cutouts={"type": "array", "maxItems": 200, "items": {"type": ["array", "object"], "maxProperties": 2, "maxItems": 5000}},
                   replace_cutouts={"type": "boolean", "description": "Allow replacing an exact board shape that has cutouts."}, **author), (), "edit")
         tool("update_pcb", "Engineering change order (Update PCB Document): add footprints for new schematic parts beside the board edge (grouped by sheet), "
              "change designators, comments, footprints and parameters, add, rename and remove nets, update pad nets, and create net classes and differential pairs "
@@ -897,14 +905,27 @@ class Automation:
         pin = {"type": "object", "additionalProperties": False, "required": ["number"], "properties": {
             "number": {"type": ["string", "integer"], "maxLength": 32}, "name": {"type": "string", "maxLength": 128},
             "type": {"type": "string", "maxLength": 32, "description": "input, output, io, passive, power, open collector, open emitter, hiz."},
-            "side": {"enum": ["left", "right", "top", "bottom"]}, "part": {"type": "integer", "minimum": 0, "maximum": 26}, "hidden": BOOL}}
+            "side": {"enum": ["left", "right", "top", "bottom"]}, "part": {"type": "integer", "minimum": 0, "maximum": 26},
+            "x": NUMBER, "y": NUMBER, "length": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+            "orientation": {"type": ["string", "number"], "maxLength": 16, "description": "left, right, up/top, down/bottom, or angle in degrees (0, 90, 180, 270)."},
+            "hidden": BOOL, "hideName": BOOL, "hideNumber": BOOL, "inverted": BOOL, "clock": BOOL}}
+        symbol_shape = {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {
+            "kind": {"enum": ["path", "circle", "text"]}, "points": {"type": "array", "items": XY, "minItems": 1, "maxItems": 1000},
+            "x": NUMBER, "y": NUMBER, "r": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000},
+            "width": {"type": "number", "minimum": 0, "maximum": 100}, "fill": BOOL, "closed": BOOL,
+            "text": {"type": "string", "maxLength": 1000}, "size": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+            "align": {"enum": ["left", "center", "right"]}, "angle": NUMBER,
+            "style": {"type": "string", "maxLength": 32}, "part": {"type": "integer", "minimum": 0, "maximum": 26}}}
         tool("create_symbol", "Create a schematic symbol from a pin list and add it to the project library. Pins are grouped automatically: power on top, "
-             "ground at the bottom, inputs left, outputs right, buses together. gates > 1 makes a multi-part symbol (pin part 0 is shared by every gate). "
-             "pins may be CSV/TSV text (Number, Name, Type, Side) or a list. def_id rebuilds an existing definition; footprint_def_id copies a footprint.",
+             "ground at the bottom, inputs left, outputs right, buses together; or supply explicit x, y, orientation, length, hideName, hideNumber, inverted, clock and custom shapes. "
+             "gates > 1 makes a multi-part symbol (pin part 0 is shared by every gate). "
+             "pins may be CSV/TSV text (Number, Name, Type, Side) or a list. def_id rebuilds an existing definition; footprint_def_id copies a footprint; footprint_name sets footprintName without cloning.",
              dict(name={"type": "string", "maxLength": 200}, prefix={"type": "string", "maxLength": 16}, value={"type": "string", "maxLength": 200},
                   pins={"type": ["string", "array"], "maxLength": 200000, "minItems": 1, "maxItems": 4096, "items": pin},
+                  shapes={"type": "array", "maxItems": 2000, "items": symbol_shape},
                   gates={"type": "integer", "minimum": 1, "maximum": 26}, def_id={"type": "string", "maxLength": 256},
-                  footprint_def_id={"type": "string", "maxLength": 256}, parameters=params, **edit), ["pins"], "edit")
+                  footprint_def_id={"type": "string", "maxLength": 256}, footprint_name={"type": "string", "maxLength": 200},
+                  parameters=params, **edit), ["pins"], "edit")
         roles = {k: {"type": "integer", "minimum": 0, "maximum": 255} for k in ("number", "name", "type", "alternates", "description", "side", "gate", "hidden")}
         tool("create_symbol_from_table", "Symbol Wizard: create a schematic symbol from a datasheet pin table and add it to the project library. "
              "table is text pasted from a datasheet or spreadsheet: tab, comma or semicolon separated, column-aligned, or PDF text such as "
@@ -981,16 +1002,75 @@ class Automation:
         __import__("mcad").tools(T, edit, page)  # ECAD-MCAD: mcad_status, import_mcad_changes, export_idx (mcad.py)
         return {name: (description, props, required, kind) for name, description, props, required, kind in T}
 
+    READ_ONLY_ACTIONS = {
+        "pour_polygons": (
+            ("list",),
+            {"mode", "source_sha256", "settings"},
+            lambda props, req: ({**{k: v for k, v in props.items() if k not in ("mode", "source_sha256", "settings")},
+                                 "action": {"enum": ["list"]}}, ["action"]),
+        ),
+        "constraints": (
+            ("list",),
+            {"mode", "source_sha256", "name", "key", "other", "value", "settings", "changes", "template", "members", "create_from"},
+            lambda props, req: ({**{k: v for k, v in props.items()
+                                    if k in ("document_id", "action", "tab", "filter", "failing_only", "offset", "limit")},
+                                 "action": {"enum": ["list"]}}, ["action"]),
+        ),
+        "signals": (
+            ("list", "get", "suggest", "legacy", "conventions", "complete"),
+            {"mode", "source_sha256", "key", "new_name", "names", "nets", "legs", "tags",
+             "add_tags", "remove_tags", "exclude", "through", "span", "part", "cross", "tag", "net"},
+            lambda props, req: ({**{k: v for k, v in props.items()
+                                    if k in ("document_id", "action", "kind", "filter", "name", "name_kind", "offset", "limit")},
+                                 "action": {"enum": ["list", "get", "suggest", "legacy", "conventions", "complete"]}}, ["action"]),
+        ),
+        "waivers": (
+            ("list", "stale"),
+            {"mode", "source_sha256", "ids"},
+            lambda props, req: ({**{k: v for k, v in props.items() if k in ("action", "offset", "limit")},
+                                 "action": {"enum": ["list", "stale"]}}, []),
+        ),
+    }
+
+    def butter_read_commands(self):
+        return [name for name, (_, spec) in self.butter_catalog().items() if spec["kind"] in ("read", "state")]
+
+    def read_only_allows(self, name, args):
+        if name == "import_design":
+            return args.get("mode") == "preview" and not {"output_dir", "target_format", "destination", "edition"}.intersection(args)
+        if name == "run_command":
+            cmd = args.get("command")
+            if isinstance(cmd, str) and cmd.startswith("butter."):
+                return True
+            from commands import PURE_READ_COMMANDS
+            return cmd in PURE_READ_COMMANDS and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
+        spec = self.READ_ONLY_ACTIONS.get(name)
+        if spec is None:
+            return False
+        actions, forbidden, _ = spec
+        action = args.get("action", "list" if name == "waivers" else None)
+        return action in actions and not forbidden.intersection(args)
+
     def schema(self, name):
         description, props, required, kind = self.tools[name]
-        if self.butter_enabled and name in ("run_command", "list_commands"):
-            names = list(self.butter_catalog())
-            if self.server.read_only and name == "run_command":
-                props = dict(props, command={"enum": names}, mode={"enum": ["read", "plan"]})
-            else:
-                props = dict(props, command={"enum": [*props["command"]["enum"], *names]})
-                if name == "run_command":
-                    props["mode"] = dict(props["mode"], enum=["read", *props["mode"]["enum"]])
+        if name == "run_command":
+            if self.server.read_only:
+                from commands import PURE_READ_COMMANDS
+                names = [*PURE_READ_COMMANDS, *(self.butter_read_commands() if self.butter_enabled else [])]
+                props = {k: v for k, v in props.items() if k != "source_sha256"}
+                props["command"] = {"enum": names}
+                props["mode"] = {"enum": ["read", "plan"]}
+            elif self.butter_enabled:
+                props = dict(props, command={"enum": [*props["command"]["enum"], *self.butter_catalog()]})
+        elif self.butter_enabled and name == "list_commands":
+            props = dict(props, command={"enum": [*props["command"]["enum"], *self.butter_catalog()]})
+        elif self.server.read_only and name in self.READ_ONLY_ACTIONS:
+            props, required = self.READ_ONLY_ACTIONS[name][2](props, required)
+        elif self.server.read_only and name == "import_design":
+            props = dict(props, mode={"enum": ["preview"]})
+            for key in ("destination", "target_format", "output_dir", "edition"):
+                props.pop(key, None)
+            required = [*required, "mode"]
         schema = {"type": "object", "properties": props, "required": required, "additionalProperties": False}
         if name == "calculate":
             schema["oneOf"] = [{"required": [key]} for key in ("calculator", "expression", "block_id")]
@@ -1001,20 +1081,16 @@ class Automation:
         for name, (description, props, required, kind) in self.tools.items():
             if self.server.foreign_source and name not in ("import_design", "export_design", "list_translators"):
                 continue
-            butter_read = self.server.read_only and name == "run_command" and bool(self.butter_catalog())
-            if self.server.read_only and kind != "read" and name != "import_design" and not butter_read:
+            read_only_exposed = self.server.read_only and name in ("import_design", "run_command", *self.READ_ONLY_ACTIONS)
+            if self.server.read_only and kind != "read" and not read_only_exposed:
                 continue
             schema = self.schema(name)
-            readonly = kind == "read" or butter_read
+            readonly = kind == "read" or read_only_exposed
             if self.server.read_only and name == "import_design":
-                props = dict(schema["properties"], mode={"enum": ["preview"]})
-                for key in ("destination", "target_format", "output_dir", "edition"):
-                    del props[key]
-                schema = dict(schema, properties=props, required=[*required, "mode"])
-                description, readonly = "Preview selected inputs and return the import fidelity report. Use mode preview.", True
+                description = "Preview selected inputs and return the import fidelity report. Use mode preview."
             out.append({"name": name, "description": description, "inputSchema": schema,
-                        "annotations": {"readOnlyHint": readonly, "destructiveHint": kind == "edit" and self.allow_write,
-                                        "idempotentHint": kind != "edit" and (name != "import_design" or readonly), "openWorldHint": False}})
+                        "annotations": {"readOnlyHint": readonly, "destructiveHint": kind == "edit" and self.allow_write and not readonly,
+                                        "idempotentHint": kind != "edit" and name != "import_design" or readonly, "openWorldHint": False}})
         return out
 
     # ------------------------------------------------------------ engine
@@ -1088,10 +1164,11 @@ class Automation:
             raise ToolError("Unknown tool or invalid arguments.", "invalid_arguments")
         if args.get("mode") == "write" and not self.allow_write:
             raise ToolError("Writing the project needs the server to run with --allow-write.", "write_not_allowed")
-        preview = name == "import_design" and args.get("mode") == "preview" and not {"output_dir", "target_format", "destination", "edition"}.intersection(args)
         butter = name == "run_command" and isinstance(args.get("command"), str) and args["command"].startswith("butter.")
         butter_binding = __import__("butter_commands").preflight(self, args) if butter else None
-        if self.server.read_only and self.tools[name][3] != "read" and not preview and not butter:
+        if self.server.read_only and butter_binding is not None and butter_binding[1]["kind"] not in ("read", "state"):
+            raise ToolError("This connection has read-only access to the saved project.", "read_only")
+        if self.server.read_only and self.tools[name][3] != "read" and not self.read_only_allows(name, args):
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
         validate(self.schema(name), args)
         if name == "list_commands":
@@ -2293,7 +2370,8 @@ class Automation:
         mode = self.author_mode(a)
         if mode == "write":
             self.check_source(dict(a, mode=mode))
-        result = self.js(op, self.args(a), modules=("sch-author",))[0]
+        modules = ("sch-author", "board-shape") if name == "set_board_outline" else ("sch-author",)
+        result = self.js(op, self.args(a), modules=modules)[0]
         return self.edited(name, dict(a, mode=mode), result)
 
     def tool_place_part(self, a):
@@ -2302,6 +2380,9 @@ class Automation:
     # Authoring v2, netlists and multi-routing (authoring.py, authoring.js).
     def tool_find_parts(self, a):
         return __import__("authoring").run(self, "find_parts", a)
+
+    def tool_add_library_part(self, a):
+        return __import__("authoring").run(self, "add_library_part", a)
 
     def tool_connect(self, a):
         return __import__("authoring").run(self, "connect", a)
@@ -2346,8 +2427,11 @@ class Automation:
         return self.authored("add_power_port", "add_power_port", a)
 
     def tool_set_board_outline(self, a):
-        if ("rect" in a) == ("points" in a):
-            raise ValueError("Give either rect or points.")
+        outer_specs = ("rect" in a) + ("points" in a) + ("contour" in a)
+        if outer_specs > 1:
+            raise ValueError("Give at most one of rect, points or contour.")
+        if outer_specs == 0 and "cutouts" not in a:
+            raise ValueError("Give rect, points, contour or cutouts.")
         return self.authored("set_board_outline", "set_board_outline", a)
 
     def tool_update_pcb(self, a):

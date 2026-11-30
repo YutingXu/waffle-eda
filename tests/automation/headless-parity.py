@@ -234,6 +234,8 @@ class Smoke(unittest.TestCase):
             ("set_hop_overs", {"document_id": S, "on": True}, "plan", True),
             ("add_document", {"kind": "schematic", "name": "Power"}, "plan", True),
             ("rename_document", {"document_id": P, "name": "Main board"}, "plan", True),
+            ("delete_document", {"document_id": "smoke-child"}, "plan", True),
+            ("rename_project", {"name": "Renamed Smoke"}, "plan", True),
             ("list_variants", {}, None, True),
             ("set_variant", {"variant": None}, "plan", True),
             ("activate_rule_set", {"document_id": P, "name": "JLC 2-layer"}, "plan", True),

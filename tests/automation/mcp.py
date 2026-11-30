@@ -48,7 +48,7 @@ HEADLESS_TOOLS |= {"place_support_components"}  # schematic <-> PCB sync, suppor
 HEADLESS_TOOLS |= {"drc_waivers"}  # DRC waivers saved with the board
 HEADLESS_TOOLS |= {"impedance_plan"}  # impedance-directives §10 (read-only)
 HEADLESS_TOOLS |= {"export_altium"}  # Altium ASCII project export (preview)
-HEADLESS_TOOLS |= {"find_parts", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus"}  # authoring v2, netlists, multi-route
+HEADLESS_TOOLS |= {"find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus"}  # authoring v2, netlists, multi-route
 HEADLESS_TOOLS |= {"list_comments", "add_comment", "resolve_comment"}  # design review comments (mcp/review.py)
 HEADLESS_TOOLS |= {"diff_designs"}  # design diff (mcp/diff_designs.py)
 HEADLESS_TOOLS |= {"create_symbol_from_table"}  # Symbol Wizard
@@ -99,7 +99,8 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(self.request("tools/list", {})["error"]["code"], -32002)
         self.initialize()
         tools = {tool["name"]: tool for tool in self.request("tools/list", {})["result"]["tools"]}
-        self.assertEqual(set(tools), {"list_documents", "project_summary", "list_components", "list_library", "list_nets",
+        self.assertEqual(set(tools), {"list_documents", "project_summary", "inspect_board", "list_items", "inspect_item",
+                                     "inspect_library_def", "list_components", "list_library", "list_nets",
                                      "inspect_component", "propose_component_edits", "board_connectivity", "check_board_rules",
                                      "list_source_rules", "compare_git_head", "project_history", "list_notebook", "git_commit_plan"} | HEADLESS_TOOLS)
         self.assertNotIn("git_commit", tools, "a connection without write permission only sees the plan")
@@ -1612,14 +1613,36 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(preview["inputSchema"]["properties"]["mode"]["enum"], ["preview"])
         with self.assertRaisesRegex(ValueError, "read-only"):
             server.call("import_design", {"paths":[self.path.name], "mode":"save-as"})
-        # Graduated Butter features (links) are on by default, so run_command is advertised with
-        # only their inspection commands and modes. Ordinary commands are still refused.
+        # Graduated Butter features (links) and pure read commands are on by default, so run_command
+        # advertises PURE_READ_COMMANDS + Butter read/state commands, while edit commands and export_dxf are refused.
+        from commands import PURE_READ_COMMANDS
         run = next(t for t in server.tool_list() if t["name"] == "run_command")
         self.assertTrue(run["annotations"]["readOnlyHint"])
-        self.assertTrue(all(c.startswith("butter.links.") for c in run["inputSchema"]["properties"]["command"]["enum"]))
+        cmd_enum = run["inputSchema"]["properties"]["command"]["enum"]
+        self.assertTrue(set(PURE_READ_COMMANDS).issubset(cmd_enum))
+        self.assertTrue(all(c in PURE_READ_COMMANDS or c.startswith("butter.links.") for c in cmd_enum))
+        self.assertNotIn("export_dxf", cmd_enum)
         self.assertEqual(run["inputSchema"]["properties"]["mode"]["enum"], ["read", "plan"])
-        with self.assertRaisesRegex(ValueError, "read-only"):
-            server.call("run_command", {"command":"set_locked"})
+        self.assertGreaterEqual(server.call("run_command", {"command": "select", "args": {"kinds": ["part"]}, "mode": "read"})["total"], 1)
+        self.assertIn("variants", server.call("run_command", {"command": "list_variants"})["untrusted_design_text"])
+        for bad_cmd in ({"command": "set_locked"}, {"command": "add_items"}, {"command": "export_dxf"}):
+            with self.assertRaisesRegex(ValueError, "read-only") as denied:
+                server.call("run_command", bad_cmd)
+            self.assertEqual(denied.exception.code, "read_only")
+        # Dual-mode inspection tools are narrowed to their read-only actions under --read-only.
+        for dual_name in ("pour_polygons", "constraints", "signals", "waivers"):
+            tool_spec = next(t for t in server.tool_list() if t["name"] == dual_name)
+            self.assertTrue(tool_spec["annotations"]["readOnlyHint"], dual_name)
+            self.assertNotIn("mode", tool_spec["inputSchema"]["properties"])
+        self.assertEqual(server.call("constraints", {"action": "list"})["tab"], "nets")
+        self.assertIn("pours", server.call("pour_polygons", {"action": "list"}))
+        self.assertIn("items", server.call("signals", {"action": "list"}))
+        self.assertIn("items", server.call("waivers", {"action": "list"}))
+        for bad_dual in (("pour_polygons", {"action": "repour"}), ("constraints", {"action": "set"}),
+                         ("signals", {"action": "create_from_nets"}), ("waivers", {"action": "remove", "ids": ["w1"]})):
+            with self.assertRaisesRegex(ValueError, "read-only") as denied:
+                server.call(*bad_dual)
+            self.assertEqual(denied.exception.code, "read_only")
         for name, args in [("apply_proposal", {"file":"review.waffle-ai"}), ("propose_component_edits", {}),
                            ("generate_bom", {}), ("export_design", {"translator":"excellon"})]:
             self.assertNotIn(name, names)
@@ -2510,6 +2533,237 @@ class ProposalPublishTests(unittest.TestCase):
         finally:
             automation.Automation.write_fd = saved
 
+
+
+class UsabilityAndInspectionTests(Client, unittest.TestCase):
+    """Verify Round 1 MCP usability and inspection improvements end-to-end."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name) / "proj"
+        self.path = make_sample(self.dir, "Sensor.waffle")
+
+    def start_server(self, *flags):
+        if hasattr(self, "proc"):
+            self.stop_server()
+        self.proc = subprocess.Popen(
+            [sys.executable, "-B", str(SERVER), "--project", str(self.path), *flags],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, bufsize=1,
+        )
+        self.addCleanup(self.stop_server)
+        self.seq = 0
+
+    def test_protocol_instructions_and_initialized_with_id(self):
+        self.start_server()
+        init = self.request("initialize", {"protocolVersion": "2025-11-25"})
+        inst = init["result"].get("instructions", "")
+        for token in ("NDJSON", "notifications/initialized", "mm", "inspect_board", "list_items", "output_dir", "pipeline"):
+            self.assertIn(token, inst)
+        # Sending notifications/initialized WITH an id after initialize returns {} cleanly instead of -32601.
+        reply = self.request("notifications/initialized", {})
+        self.assertEqual(reply["result"], {})
+
+    def test_pure_read_inspection_and_optional_document_id(self):
+        # Add a polygon with poured geometry and a library def with model3d stepText to verify stripping.
+        design = read_design(self.path)
+        pcb = next(d for d in design["documents"] if d["kind"] == "pcb")
+        sch = next(d for d in design["documents"] if d["kind"] == "schematic")
+        pcb["items"].append({
+            "id": "poly-pour-test", "kind": "polygon", "layer": "Top", "net": "GND",
+            "points": [[2, 2], [10, 2], [10, 10], [2, 10]],
+            "poured": [[[[3, 3], [9, 3], [9, 9], [3, 9]]]],
+        })
+        design["library"].append({
+            "id": "def-with-step", "name": "TestPart3D", "prefix": "U", "value": "3D",
+            "symbol": {"pins": [{"number": "1", "name": "A", "x": -2.54, "y": 0}], "shapes": []},
+            "footprint": {
+                "name": "FP3D", "pads": [{"number": "1", "x": 0, "y": 0, "w": 1, "h": 1}], "shapes": [],
+                "model3d": {"file": "part.step", "stepText": "ISO-10303-21;\nEND-ISO-10303-21;\n"},
+            },
+        })
+        write_design(self.path, design)
+        self.start_server("--read-only")
+        self.initialize()
+
+        # inspect_board: omitted document_id, by ID, and by name.
+        board_default = self.tool("inspect_board")
+        self.assertEqual(board_default["document_id"], pcb["id"])
+        self.assertGreater(board_default["width"], 0)
+        self.assertGreater(board_default["height"], 0)
+        self.assertEqual(len(board_default["bounds"]), 4)
+        self.assertEqual(self.tool("inspect_board", {"document_id": pcb["name"]})["document_id"], pcb["id"])
+        self.tool("inspect_board", {"document_id": sch["id"]}, error=True)
+
+        # Optional document_id and name matching on existing tools.
+        self.assertEqual(self.tool("list_components")["total"], len([i for i in pcb["items"] if i["kind"] == "part"]))
+        self.assertGreater(self.tool("list_nets", {"document_id": pcb["name"]})["total"], 0)
+        self.assertEqual(self.tool("board_connectivity")["document_id"], pcb["id"])
+        self.assertEqual(self.tool("check_board_rules", {"document_id": pcb["name"]})["document_id"], pcb["id"])
+        self.assertEqual(self.tool("list_source_rules")["document_id"], pcb["id"])
+
+        # list_items & inspect_item strip pour geometry by default and return it when asked.
+        polys = self.tool("list_items", {"kinds": ["polygon"], "net": "GND"})
+        poly = next(i for i in polys["items"] if i["id"] == "poly-pour-test")
+        self.assertNotIn("poured", poly)
+        self.assertEqual(poly["island_count"], 1)
+        full_poly = self.tool("inspect_item", {"item_id": "poly-pour-test", "include_pour_geometry": True})["item"]
+        self.assertIn("poured", full_poly)
+        # inspect_item without document_id searches across all documents (including schematic).
+        sch_part = next(i for i in sch["items"] if i["kind"] == "part")
+        self.assertEqual(self.tool("inspect_item", {"item_id": sch_part["id"]})["document_id"], sch["id"])
+
+        # inspect_library_def accepts ID or exact case-insensitive name and strips inline STEP/zlib blobs.
+        by_id = self.tool("inspect_library_def", {"def_id": "def-with-step"})["definition"]
+        by_name = self.tool("inspect_library_def", {"def_id": "testpart3d"})["definition"]
+        self.assertEqual(by_id["id"], by_name["id"])
+        m3 = by_id["footprint"]["model3d"]
+        self.assertTrue(m3["has_model"])
+        self.assertNotIn("stepText", m3)
+        self.assertGreater(m3["byteLength"], 0)
+        self.assertEqual(len(m3["sha256"]), 64)
+
+        # run_command mode: "read" works on pure read commands and fails on edit commands / export_dxf.
+        sel = self.tool("run_command", {"command": "select", "args": {"kinds": ["part"]}, "mode": "read"})
+        self.assertTrue(sel["ids"])
+        self.tool("run_command", {"command": "set_locked", "args": {"locked": True}, "mode": "read"}, error=True)
+        self.tool("run_command", {"command": "export_dxf", "mode": "read"}, error=True)
+
+    def test_folder_rename_document_project_and_delete_document(self):
+        self.start_server("--allow-write")
+        self.initialize()
+        docs = self.tool("list_documents")["documents"]
+        pcb = next(d for d in docs if d["kind"] == "pcb")
+
+        # Non-case-only rename on Format 2.0 folder.
+        r1 = self.tool("run_command", {"command": "rename_document", "mode": "write",
+                                       "args": {"document_id": pcb["id"], "name": "Renamed Board"}})
+        self.assertEqual(r1["untrusted_design_text"]["name"], "Renamed Board")
+        self.assertTrue((self.dir / "Renamed Board.wpcb").is_file())
+        self.assertFalse((self.dir / pcb["path"]).exists())
+
+        # Case-only rename on Format 2.0 folder.
+        r2 = self.tool("run_command", {"command": "rename_document", "mode": "write",
+                                       "args": {"document_id": pcb["id"], "name": "renamed board"}})
+        self.assertEqual(r2["untrusted_design_text"]["name"], "renamed board")
+        self.assertIn("renamed board.wpcb", [p.name for p in self.dir.iterdir()])
+
+        # rename_project
+        rp = self.tool("run_command", {"command": "rename_project", "mode": "write", "args": {"name": "New Project Name"}})
+        self.assertEqual(rp["untrusted_design_text"]["name"], "New Project Name")
+        self.assertEqual(self.tool("project_summary")["name"], "New Project Name")
+
+        # Add a second schematic, delete it, and verify deleting the last remaining doc is refused.
+        added = self.tool("run_command", {"command": "add_document", "mode": "write",
+                                          "args": {"kind": "schematic", "name": "Extra Sheet"}})
+        extra_id = added["document_id"]
+        deleted = self.tool("run_command", {"command": "delete_document", "mode": "write",
+                                            "args": {"document_id": extra_id}})
+        self.assertEqual(deleted["document_id"], extra_id)
+        remaining = [d["id"] for d in self.tool("list_documents")["documents"]]
+        self.assertNotIn(extra_id, remaining)
+        for doc_id in remaining[:-1]:
+            self.tool("run_command", {"command": "delete_document", "mode": "write", "args": {"document_id": doc_id}})
+        self.assertIn("last remaining", self.tool("run_command", {"command": "delete_document", "mode": "write",
+                                                                  "args": {"document_id": remaining[-1]}}, error=True))
+
+    def test_board_cutouts_arc_tracks_symbol_rules_and_pipeline(self):
+        self.start_server("--allow-write")
+        self.initialize()
+
+        # 1. set_board_outline with cutouts, preserved outer outline, and clearing cutouts.
+        out1 = self.tool("set_board_outline", {
+            "rect": [0, 0, 50, 40],
+            "cutouts": [{"rect": [10, 10, 20, 20]}, [[25, 10], [35, 10], [30, 20]]],
+            "mode": "write",
+        })
+        self.assertEqual(out1["cutouts"], 2)
+        board1 = self.tool("inspect_board")
+        self.assertEqual(len(board1["board_shape"]["cutout_polygons"]), 2)
+        # Update cutouts while preserving existing outer outline.
+        out2 = self.tool("set_board_outline", {
+            "cutouts": [[{"kind": "arc", "c": [25, 20], "r": 3, "start": 0, "end": 180, "ccw": True},
+                         {"kind": "arc", "c": [25, 20], "r": 3, "start": 180, "end": 360, "ccw": True}]],
+            "mode": "write",
+        })
+        self.assertEqual(out2["cutouts"], 1)
+        self.assertEqual((out2["width"], out2["height"]), (50, 40))
+        board2 = self.tool("inspect_board")
+        self.assertGreater(len(board2["board_shape"]["cutout_polygons"][0]), 8)
+        # Clear cutouts cleanly.
+        out3 = self.tool("set_board_outline", {"cutouts": [], "replace_cutouts": True, "mode": "write"})
+        self.assertEqual(out3["cutouts"], 0)
+
+        # 2. add_items: arc track auto-derives points, and strict hints fire before model.validate.
+        pcb_id = board1["document_id"]
+        arc_res = self.tool("run_command", {
+            "command": "add_items", "mode": "write",
+            "args": {"document_id": pcb_id,
+                     "items": [{"kind": "track", "layer": "Top", "width": 0.25, "net": "GND",
+                                "arc": {"kind": "arc", "c": [15, 15], "r": 5, "start": 0, "end": 90, "ccw": True}}]},
+        })
+        arc_item = self.tool("inspect_item", {"item_id": arc_res["untrusted_design_text"]["added"][0]})["item"]
+        self.assertGreaterEqual(len(arc_item["points"]), 3)
+        for bad_item, needle in (
+            ({"kind": "via", "x": 5, "y": 5, "diameter": 0.6, "layers": ["Top", "Bottom"]}, "fromLayer"),
+            ({"kind": "label", "x": 5, "y": 5, "text": "HI", "height": 1.2}, "size"),
+            ({"kind": "track", "points": [[0, 0], [5, 0]], "bulge": 0.5}, "arc:"),
+            ({"kind": "graphic", "points": [[0, 0], [5, 0]], "isKeepout": True}, "keepout: true"),
+            ({"kind": "label", "x": 5, "y": 5, "text": "HI", "layer": "Top Overlay"}, "Silk"),
+            ({"kind": "via", "x": 5, "y": 5, "diameter": 0}, "diameter > 0"),
+        ):
+            err = self.tool("run_command", {"command": "add_items", "args": {"document_id": pcb_id, "items": [bad_item]}}, error=True)
+            self.assertIn(needle, err)
+
+        # 3. create_symbol with custom shapes, pin flags, and footprint_name without cloning.
+        sym = self.tool("create_symbol", {
+            "name": "CustomGate", "prefix": "U", "footprint_name": "SOIC-8",
+            "shapes": [{"kind": "path", "points": [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], "closed": True, "fill": True}],
+            "pins": [
+                {"number": "1", "name": "CLK", "type": "input", "x": -10.16, "y": 0, "orientation": "left", "length": 5.08, "clock": True, "hideNumber": True},
+                {"number": "2", "name": "nQ", "type": "output", "x": 10.16, "y": 0, "orientation": 0, "length": 5.08, "inverted": True, "hideName": True},
+            ],
+            "mode": "write",
+        })
+        self.assertEqual(sym["footprint_name"], "SOIC-8")
+        defn = self.tool("inspect_library_def", {"def_id": sym["def_id"]})["definition"]
+        self.assertEqual(defn["footprintName"], "SOIC-8")
+        self.assertNotIn("footprint", defn)
+        self.assertTrue(defn["symbol"]["pins"][0]["clock"])
+        self.assertTrue(defn["symbol"]["pins"][0]["hideNumber"])
+        self.assertTrue(defn["symbol"]["pins"][1]["inverted"])
+        self.assertTrue(defn["symbol"]["pins"][1]["hideName"])
+
+        # 4. propose_rule_change with camelCase scope aliases and error on unknown selector kind.
+        self.tool("propose_rule_change", {"changes": [{"action": "set_net_class", "name": "Power", "nets": ["GND"]}], "mode": "write"})
+        rc = self.tool("propose_rule_change", {
+            "changes": [{"action": "add", "type": "width", "name": "PowerWidth",
+                         "set": {"scope": {"kind": "netClass", "value": "Power"}, "min": 0.4, "preferred": 0.5, "max": 1.0}}],
+            "mode": "write",
+        })
+        self.assertEqual(rc["changes"], 1)
+        rules = self.tool("list_rules", {"type": "width", "query": "PowerWidth"})["items"]
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]["scope"]["source"], 'object in class "Power"')
+        bad_scope = self.tool("propose_rule_change", {
+            "changes": [{"action": "add", "type": "width", "set": {"scope": {"kind": "bogusKind", "value": "X"}}}],
+        }, error=True)
+        self.assertIn("Valid selector kinds", bad_scope)
+
+        # 5. pipeline with newly registered STEP_TOOLS.
+        pipe = self.tool("pipeline", {"steps": [
+            {"tool": "dfm_check", "args": {}},
+            {"tool": "check", "args": {"limit": 5}},
+            {"tool": "list_insights", "args": {}},
+            {"tool": "constraints", "args": {"action": "list"}},
+            {"tool": "signals", "args": {"action": "list"}},
+            {"tool": "waivers", "args": {"action": "list"}},
+            {"tool": "mcad_status", "args": {}},
+            {"tool": "add_library_part", "args": {"def": "starter-led-0603"}},
+        ]})
+        self.assertEqual(len(pipe["steps"]), 8)
+        self.assertTrue(pipe["steps"][-1]["result"]["added"])
 
 
 if __name__ == "__main__":
