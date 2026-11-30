@@ -43,9 +43,9 @@
 globalThis.AtriumPourPreview=(()=>{
   function PourPreview(){
     const now=()=>globalThis.performance?.now?.()??Date.now();
-    function boxOf(r){
+    function boxOf(r,from=0,end=r.length){
       let a=Infinity,b=Infinity,c=-Infinity,d=-Infinity;
-      for(let i=0;i<r.length;i+=2){const x=r[i],y=r[i+1];if(x<a)a=x;if(x>c)c=x;if(y<b)b=y;if(y>d)d=y;}
+      for(let i=from;i<end;i+=2){const x=r[i],y=r[i+1];if(x<a)a=x;if(x>c)c=x;if(y<b)b=y;if(y>d)d=y;}
       return [a,b,c,d];
     }
     function area2(r){
@@ -162,9 +162,20 @@ globalThis.AtriumPourPreview=(()=>{
       }
       return q.length>=6?q:null;
     }
-    function outlineBox(task){
+    // The rasterizer only reads coordinates. Walk the transferred spans in place (the core's
+    // spans(), which owns the packed layout) so a whole-board preview needs no per-ring objects
+    // or copied points. visit(ring, from, end, cls, sign, k).
+    function eachShape(task,visit,core){
+      if(task.packed){coreOf({core}).spans(task,visit);return;}
+      task.shapes.forEach((s,i)=>visit(s.ring,0,s.ring.length,s.cls,s.sign,i));
+    }
+    function outlineBox(task,core){
       let box=null;
-      for(const s of task.shapes)if(s.cls===0){const b=boxOf(s.ring);box=box?[Math.min(box[0],b[0]),Math.min(box[1],b[1]),Math.max(box[2],b[2]),Math.max(box[3],b[3])]:b;}
+      eachShape(task,(r,from,end,cls)=>{
+        if(cls!==0)return;
+        const b=boxOf(r,from,end);
+        box=box?[Math.min(box[0],b[0]),Math.min(box[1],b[1]),Math.max(box[2],b[2]),Math.max(box[3],b[3])]:b;
+      },core);
       return box;
     }
     // Default reduction for a pixel of `pixel` frame units: the deviation stays
@@ -173,7 +184,7 @@ globalThis.AtriumPourPreview=(()=>{
       let pixel=+opts.pixel;
       if(!(pixel>0)){
         // Fit-to-board default: the pour outline's larger side over 1400 px.
-        const b=outlineBox(task)||[0,0,1400,1400];
+        const b=outlineBox(task,opts.core)||[0,0,1400,1400];
         pixel=Math.max(b[2]-b[0],b[3]-b[1],1)/1400;
       }
       const tol=opts.tol!=null?+opts.tol:pixel*(opts.tolPx!=null?+opts.tolPx:.25);
@@ -186,7 +197,7 @@ globalThis.AtriumPourPreview=(()=>{
     function reduce(task,opts={}){
       const p=params(task,opts),g=p.grid;
       // Copper needs a non-zero winding of class 0 (the pour outline): its box bounds the copper.
-      let box=p.clip?outlineBox(task):null;
+      let box=p.clip?outlineBox(task,opts.core):null;
       if(box){const m=Math.max(64,4*g,2*p.tol);box=[box[0]-m,box[1]-m,box[2]+m,box[3]+m];}
       const shapes=[];let vertsIn=0,vertsOut=0,culled=0,dropped=0,collapsed=0;
       for(const s of task.shapes){
@@ -236,26 +247,28 @@ globalThis.AtriumPourPreview=(()=>{
     // row's centre line adds its class's winding change). Cost: the edges plus
     // the pixels (bounded by opts.view), not the crossings of the arrangement.
     // Copper pixels are 4-connected (an island never joins at a corner).
-    function rasterise(task,inside,X0,Y0,p,W,H){
-      const K=task.K,M=2*K,img=new Uint8Array(W*H),cnt=new Int32Array(H+1),X1=X0+W*p,Y1=Y0+H*p;
+    function rasterise(task,inside,X0,Y0,p,W,H,core){
+      const K=task.K,M=2*K,img=new Uint8Array(W*H),cnt=new Int32Array(H+2),X1=X0+W*p,Y1=Y0+H*p;
       // Rings wholly right of, above or below the grid cross no row left of a pixel centre.
-      const live=[];
-      for(const s of task.shapes){const b=boxOf(s.ring);if(b[0]<X1&&b[1]<Y1&&b[3]>Y0)live.push(s);}
+      const live=new Uint8Array(task.packed?task.nShapes:task.shapes.length);
       // Rows whose centre line an edge crosses: centres in [min y, max y).
-      for(const s of live){
-        const r=s.ring,n=r.length>>1;
-        for(let i=0,j=n-1;i<n;j=i++){
-          const ya=r[2*j+1],yb=r[2*i+1];if(ya===yb)continue;
+      eachShape(task,(r,from,end,cls,sign,k)=>{
+        const b=boxOf(r,from,end);if(!(b[0]<X1&&b[1]<Y1&&b[3]>Y0))return;
+        live[k]=1;
+        for(let i=from,j=end-2;i<end;j=i,i+=2){
+          const ya=r[j+1],yb=r[i+1];if(ya===yb)continue;
           const lo=Math.max(0,Math.ceil(((ya<yb?ya:yb)-Y0)/p-.5)),hi=Math.min(H-1,Math.ceil(((ya<yb?yb:ya)-Y0)/p-.5)-1);
-          for(let y=lo;y<=hi;y++)cnt[y+1]++;
+          if(lo<=hi){cnt[lo+1]++;cnt[hi+2]--;}
         }
-      }
-      for(let y=0;y<H;y++)cnt[y+1]+=cnt[y];
-      const keys=new Float64Array(cnt[H]),fill=cnt.slice(0,H);
-      for(const s of live){
-        const r=s.ring,n=r.length>>1,cls2=s.cls*2,sign=s.sign;
-        for(let i=0,j=n-1;i<n;j=i++){
-          const xa=r[2*j],ya=r[2*j+1],xb=r[2*i],yb=r[2*i+1];if(ya===yb)continue;
+      },core);
+      let liveEdges=0,maxRow=0;
+      for(let y=0;y<H;y++){liveEdges+=cnt[y+1];maxRow=Math.max(maxRow,liveEdges);cnt[y+1]=cnt[y]+liveEdges;}
+      const Keys=(W+1)*M<=0x100000000?Uint32Array:Float64Array,keys=new Keys(cnt[H]),fill=cnt.slice(0,H);
+      eachShape(task,(r,from,end,cls,sign,k)=>{
+        if(!live[k])return;
+        const cls2=cls*2;
+        for(let i=from,j=end-2;i<end;j=i,i+=2){
+          const xa=r[j],ya=r[j+1],xb=r[i],yb=r[i+1];if(ya===yb)continue;
           const lo=Math.max(0,Math.ceil(((ya<yb?ya:yb)-Y0)/p-.5)),hi=Math.min(H-1,Math.ceil(((ya<yb?yb:ya)-Y0)/p-.5)-1);
           if(lo>hi)continue;
           // Winding seen from the left: a downward edge of a +1 ring adds 1.
@@ -263,22 +276,26 @@ globalThis.AtriumPourPreview=(()=>{
           for(let y=lo;y<=hi;y++){
             let x=(xa+(Y0+(y+.5)*p-ya)*slope-X0)/p;
             if(x>=W)x=W;else if(x<0)x=-1;
-            keys[fill[y]++]=(Math.floor(x*256)+512)*M+code;
+            // All crossings before the same pixel centre affect that sample together.
+            const col=Math.max(0,Math.ceil(Math.floor(x*256)/256-.5));
+            keys[fill[y]++]=col*M+code;
           }
         }
-      }
-      const w=new Int32Array(K);
+      },core);
+      const w=new Int32Array(K),head=new Int32Array(W+1),next=new Int32Array(maxRow);
       for(let y=0;y<H;y++){
         const a=cnt[y],b=cnt[y+1];if(a===b)continue;
-        const row=keys.subarray(a,b).sort();w.fill(0);
-        for(let k=0;k<row.length;k++){
-          const key=row[k],code=key%M;w[code>>1]+=code&1?1:-1;
-          if(k+1===row.length)break;
-          const ka=Math.floor(key/M),kb=Math.floor(row[k+1]/M);
-          if(kb>ka&&inside(w)){
-            const i0=Math.max(0,Math.ceil((ka-512)/256-.5)),i1=Math.min(W-1,Math.ceil((kb-512)/256-.5)-1),o=y*W;
-            for(let i=i0;i<=i1;i++)img[o+i]=1;
-          }
+        let first=W,last=0;
+        for(let k=a;k<b;k++){
+          const x=Math.floor(keys[k]/M);
+          next[k-a]=head[x];head[x]=k-a+1;first=Math.min(first,x);last=Math.max(last,x);
+        }
+        w.fill(0);let from=first;
+        for(let x=first;x<=last;x++){
+          let link=head[x];if(!link)continue;
+          if(x>from&&inside(w))img.fill(1,y*W+from,y*W+x);
+          do{const i=link-1,code=keys[a+i]%M;w[code>>1]+=code&1?1:-1;link=next[i];}while(link);
+          head[x]=0;from=x;
         }
       }
       return img;
@@ -356,7 +373,7 @@ globalThis.AtriumPourPreview=(()=>{
     function solveRaster(task,opts={}){
       const t0=now(),core=coreOf(opts),inside=core.pourInside(task.K,task.hasBoard);
       const p=params(task,opts),px=p.pixel;
-      let box=outlineBox(task);
+      let box=outlineBox(task,core);
       const empty={islands:[],stats:{preview:true,method:"raster",pixel:px,tSolve:now()-t0}};
       if(!box)return empty;
       if(opts.view){const v=opts.view;box=[Math.max(box[0],v[0]),Math.max(box[1],v[1]),Math.min(box[2],v[2]),Math.min(box[3],v[3])];}
@@ -366,7 +383,7 @@ globalThis.AtriumPourPreview=(()=>{
       const ox=opts.origin?+opts.origin[0]||0:0,oy=opts.origin?+opts.origin[1]||0:0;
       const X0=ox+Math.floor((box[0]-ox)/px)*px,Y0=oy+Math.floor((box[1]-oy)/px)*px,W=Math.max(1,Math.ceil((box[2]-X0)/px)),H=Math.max(1,Math.ceil((box[3]-Y0)/px));
       if(W*H>(opts.maxPixels||16e6))throw Error("AtriumPourPreview: "+W+" x "+H+" pixels; pass a coarser pixel or a view");
-      const img=rasterise(task,inside,X0,Y0,px,W,H),t1=now();
+      const img=rasterise(task,inside,X0,Y0,px,W,H,core),t1=now();
       const lab=label(img,W,H),t2=now();
       const traced=traceRings(img,W,H),t3=now();
       const smooth=opts.smooth!=null?+opts.smooth:.5;
@@ -380,12 +397,14 @@ globalThis.AtriumPourPreview=(()=>{
         if(a>0)c.outer=t.ring;else c.holes.push(t.ring);
       }
       // Anchors link the components their vertices (or centre) land in.
-      task.anchors.forEach((a,k)=>{
+      const link=(a,k)=>{
         const seen=new Set(),n=a.length>>1;let cx=0,cy=0;
         const hit=(x,y)=>{const i=Math.floor((x-X0)/px),j=Math.floor((y-Y0)/px);if(i<0||j<0||i>=W||j>=H)return;const l=lab.at(i,j);if(l>=0&&!seen.has(l)){seen.add(l);comp.get(l).links.push(k);}};
         for(let i=0;i<n;i++){hit(a[2*i],a[2*i+1]);cx+=a[2*i];cy+=a[2*i+1];}
         if(n)hit(cx/n,cy/n);
-      });
+      };
+      if(task.packed)core.spans(task,null,(d,from,end,k)=>link(d.subarray(from,end),k));
+      else task.anchors.forEach(link);
       const islands=[];let verts=0,dead=0;
       const pack=r=>{const ring=toFrame(smoothRing(r,smooth));verts+=ring.length>>1;return {ring,tags:new Int32Array(ring.length>>1).fill(-1)};};
       for(const c of comp.values()){
@@ -405,7 +424,7 @@ globalThis.AtriumPourPreview=(()=>{
     // raster: view [x0, y0, x1, y1] (frame units) limits the work to the visible part,
     // smooth (pixels, default 0.5) straightens the pixel staircase;
     // reduce: tolPx / gridPx / dropPx (fractions of a pixel) or tol / grid / drop, clip, centre.
-    function solve(task,opts={}){return opts.method==="reduce"?solveReduced(task,opts):solveRaster(task,opts);}
+    function solve(task,opts={}){return opts.method==="reduce"?solveReduced(task.packed?coreOf(opts).unpack(task):task,opts):solveRaster(task,opts);}
     // Guidance: is a raster preview worth showing before the exact solve? Cost
     // model fitted on the dense board (25.6k objects, ten pours; Chrome and JSC):
     // exact ~0.5 us per input vertex with the WebAssembly core (~1.2 us in JS);
@@ -414,7 +433,7 @@ globalThis.AtriumPourPreview=(()=>{
     // (default 50 ms: about three frames) and the preview at most a third of it.
     function worthIt(task,opts={}){
       let verts=0;for(const s of task.shapes)verts+=s.ring.length>>1;
-      const p=params(task,opts);let box=outlineBox(task),pixels=0;
+      const p=params(task,opts);let box=outlineBox(task,opts.core),pixels=0;
       if(box&&opts.view){const v=opts.view;box=[Math.max(box[0],v[0]),Math.max(box[1],v[1]),Math.min(box[2],v[2]),Math.min(box[3],v[3])];}
       if(box&&box[0]<box[2]&&box[1]<box[3])pixels=Math.ceil((box[2]-box[0])/p.pixel+1)*Math.ceil((box[3]-box[1])/p.pixel+1);
       const perVertex=opts.perVertex!=null?+opts.perVertex:opts.engine==="js"?1.2e-3:.5e-3;

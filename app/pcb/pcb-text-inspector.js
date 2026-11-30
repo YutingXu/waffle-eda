@@ -73,7 +73,13 @@ globalThis.AtriumPCBTextInspector = (() => {
       kinds.append(b);
     }
     row("Font type", kinds, "", "div");
-    if (o.layers !== false) select("Layer", o.layers || DEFAULT_LAYERS.map(([v, t]) => [v, globalThis.AtriumPCBAppearance?.name?.(v) || t]), item.layer || "Silk", (it, v) => { it.layer = v; });
+    if (o.layers !== false) {
+      const layerName = v => globalThis.AtriumPCBAppearance?.name?.(v) || v;
+      const base = o.layers || DEFAULT_LAYERS.map(([v, t]) => [v, globalThis.AtriumPCBAppearance?.name?.(v) || t]);
+      const cur = item.layer || "Silk";
+      const list = base.some(([v]) => v === cur) ? base : [...base, [cur, layerName(cur)]];
+      select("Layer", list, cur, (it, v) => { it.layer = v; });
+    }
     if (p.font === "stroke") {
       const fonts = [["default", "Default"], ["sans", "Sans Serif"], ["serif", "Serif"], ["kicad", "KiCad Newstroke"]];
       const strokeFont = select("Stroke font", fonts, p.strokeFont, (it, v) => {

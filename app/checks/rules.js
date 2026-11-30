@@ -873,6 +873,23 @@ globalThis.AtriumRules = (() => {
     const source=stored(board,options.project),rules=options.rules??source;
     return compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
   }
+  // The optional modules that check a rule type: without one, drc() notes "… need the … module".
+  // An editor-thread caller loads the ones its rules use (AtriumDRC.prepare); the worker has them all.
+  const RULE_MODULES={viaStub:"AtriumViaStubs",dfaSpacing:"AtriumDFA",length:"AtriumLength",matchedLengths:"AtriumLength",
+    delay:"AtriumTiming",matchedDelays:"AtriumTiming",componentClearance:"AtriumCollision3D",routingTopology:"AtriumTopology",
+    parallelSegment:"AtriumParallelSegment",returnPath:"AtriumReturnPath",currentCapacity:"AtriumIPC2152",returnPathVia:"AtriumViaFence",
+    zClearance:"AtriumZClearance",flexRouting:"AtriumFlexDRC",flexBuild:"AtriumFlexDRC",width:"AtriumImpedanceChecks",diffPairsRouting:"AtriumImpedanceChecks"};
+  function modulesFor(rules){
+    const lazy=new Set(globalThis.AtriumLazy?.modules?.()||[]),out=new Set();
+    const add=name=>{if(!globalThis[name]&&lazy.has(name))out.add(name);};
+    for(const r of rules?.list||[]){
+      if(r.enabled===false)continue;
+      if(own(RULE_MODULES,r.type))add(RULE_MODULES[r.type]);
+      // An xSignal scope (XS_SCOPE) is checked by the xSignals module.
+      if(/xsignal/i.test(JSON.stringify([r.scope,r.scope2])))add("AtriumXSignals");
+    }
+    return [...out];
+  }
   // One raw physical DRC for the release gate and the Output Jobs report.
   // The gate counts active findings and the report retains the waived findings separately.
   function reportInput(doc,options={}){
@@ -956,7 +973,7 @@ globalThis.AtriumRules = (() => {
   // (highest-priority) rule that scopes it.
   const XS_SCOPE=r=>!!r?.scopePlan?.dependencies?.some(k=>k==="relation:xsignal"||k==="relation:xsignalclass");
   function matchedGroups(board,options={}){
-    const R=compile(migrate(options.rules??stored(board,options.project)),{doc:board,project:options.project,explicit:options.rules!=null});
+    const R=options.compiled??compile(migrate(options.rules??stored(board,options.project)),{doc:board,project:options.project,explicit:options.rules!=null});
     if(!R.byType.matchedLengths.length)return [];
     const nets=options.nets?[...options.nets]:boardNets(board,R.set,options.boardNames);
     const groups=R.byType.matchedLengths.map(r=>({ruleId:r.id,ruleName:r.name,priority:r.priority,tolerance:r.tolerance,withinPair:r.withinPair,pairTolerance:r.pairTolerance,nets:[],pairs:[]}));
@@ -1984,6 +2001,11 @@ globalThis.AtriumRules = (() => {
         }
       }
     }
+    // All matched paths in this pass use the same per-net copper and pad graphs.
+    const xsActive=Object.entries(xsBy).some(([type,rules])=>(!only||only.has(type))&&rules.length);
+    const L=globalThis.AtriumLength;
+    const timing=xsActive||active("matchedLengths")||active("delay")||active("matchedDelays");
+    const routingIndex=timing&&L ? L.routingIndex(doc,defs,{project:options.project}) : undefined;
     if(active("length")||active("matchedLengths")){
       const lengths=globalThis.AtriumLength?.netLengths?netLengths(doc,defs,{viaHeights:options.viaHeights}):null;
       if(!lengths)notes.push("Length checks need the length module (length-tuning.js).");
@@ -1993,9 +2015,9 @@ globalThis.AtriumRules = (() => {
         if(e.length+EPS<r.min)flag(r,{id:e.id,title:"Net "+e.net,what:"Length",actual:e.length,required:r.min,limit:"min",at:e.first});
         else if(r.max!=null&&e.length-EPS>r.max)flag(r,{id:e.id,title:"Net "+e.net,what:"Length",actual:e.length,required:r.max,limit:"max",at:e.first});
       }
-      if(lengths&&active("matchedLengths"))for(const g of matchedGroups(doc,{rules:set,nets:[...lengths.keys()]})){
+      if(lengths&&active("matchedLengths"))for(const g of matchedGroups(doc,{compiled:R,nets:lengths.keys()})){
         // hs-series: a net through a series part (or in a stored xSignal) is matched source pin → part → load pin (AtriumLength.matchLength).
-        const ML=globalThis.AtriumLength?.matchLength,xl=new Map(),mx=n=>{if(!ML)return null;if(!xl.has(n)){let x=null;try{x=ML(doc,defs,n);}catch{x=null;}xl.set(n,x&&x.xSignal&&!x.unrouted?x:null);}return xl.get(n);};
+        const ML=globalThis.AtriumLength?.matchLength,xl=new Map(),mx=n=>{if(!ML)return null;if(!xl.has(n)){let x=null;try{x=ML(doc,defs,n,{routingIndex});}catch{x=null;}xl.set(n,x&&x.xSignal&&!x.unrouted?x:null);}return xl.get(n);};
         const r=R.byType.matchedLengths.find(x=>x.id===g.ruleId),len=n=>(mx(n)?.length??lengths.get(n)?.length)||0,seenXs=new Set();
         const target=Math.max(...g.nets.map(len));
         for(const n of g.nets){const e=lengths.get(n),xs=mx(n);if(xs){if(seenXs.has(xs.xSignal))continue;seenXs.add(xs.xSignal);}if(target-len(n)>r.tolerance+EPS)
@@ -2006,8 +2028,8 @@ globalThis.AtriumRules = (() => {
       }
     }
     // Propagation Delay and Matched Delays (timing-vision.js): delays from the layer stack.
-    if(active("delay")||active("matchedDelays")){const T=globalThis.AtriumTiming;if(T)T.drc(doc,defs,{R,active,flag,notes});else notes.push("Delay checks need the timing module (timing-vision.js).");}
-    if(Object.values(xsBy).some(l=>l.length)){const X=globalThis.AtriumXSignals;if(X)X.drc(doc,defs,{R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
+    if(active("delay")||active("matchedDelays")){const T=globalThis.AtriumTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex});else notes.push("Delay checks need the timing module (timing-vision.js).");}
+    if(xsActive){const X=globalThis.AtriumXSignals;if(X)X.drc(doc,defs,{routingIndex,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
     // hs-rules: routing topology (topology.js), parallel segments (parallel-segment.js), return path (return-path.js).
     if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.AtriumTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
     if(active("parallelSegment")){const P=globalThis.AtriumParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
@@ -3583,7 +3605,7 @@ globalThis.AtriumRules = (() => {
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,reportInput,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,fromAltium,sourceReport,replaceWithSource,adoptSourcePours,sourceCheckSelection,checkSelected,checkMode,OPT_IN,describe,constraintText,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],DEFAULT_RULE_SET,ruleSetOf,ruleActive,

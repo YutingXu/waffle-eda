@@ -20,6 +20,24 @@ setClearance(project,.2);
 P.apply(board,defs,{project,reuse:false});
 const oldGap = A.clone(project);
 
+// Detached boards can be edited in place without an undo journal. A sparse
+// signature entry must notice added and removed fields and nested edits.
+{
+  const copy = A.clone(board), row = copy.items[0];
+  const signature = doc => P.polygonSignatures(doc,defs,{project}).copper;
+  const original = signature(copy);
+  let previous = original;
+  for (const edit of [() => {row.keepout = true;}, () => {row.keepout = {tracks:true};},
+    () => {row.keepout.tracks = false;}, () => {delete row.keepout;}]) {
+    edit();
+    const current = signature(copy);
+    assert.equal(current,signature(A.clone(copy)),"cached and fresh fingerprints agree");
+    assert.notEqual(current,previous);
+    previous = current;
+  }
+  assert.equal(previous,original);
+}
+
 const points = track.points;
 let geometryReads = 0;
 Object.defineProperty(track,"points",{enumerable:true,get() { geometryReads++; return points; }});

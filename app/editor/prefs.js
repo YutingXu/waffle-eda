@@ -35,18 +35,21 @@ globalThis.AtriumPrefs = (() => {
     "pcb.designatorsFollow": false, "pcb.trackWidth": .25, "pcb.viaDiameter": .6, "pcb.viaDrill": .3, "pcb.importRules": "use",
     "pcb.livePours": "live", "pcb.livePourDrag": "live",
     "routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
-    "routing.cornerStyle": "last", "routing.neckDown": true, "routing.jitterTolerance": 100,
+    "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
+    "routing.neckDown": true, "routing.jitterTolerance": 100,
     "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
   });
   // Butter features ("butter.<feature>") start in beta, off by default. A feature comes out of beta by
   // joining this list: its key then defaults to true, and a stored false still turns it off. AtriumLabs
   // reads through get() once bound, and the MCP server mirrors the list (GRADUATED_BUTTER in mcp/server.py).
-  const GRADUATED = Object.freeze(["links", "datasheets"]);
+  const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
     "schematic.titleBlock": ["standard", "ansi", "none"], "schematic.afterUpdatePcb": ["show", "stay"],
     "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],
-    "routing.cornerStyle": ["last", "45", "45arc", "90", "90arc", "any"]};
+    "routing.cornerStyle": ["last", "45", "45arc", "90", "90arc", "any"],
+    "routing.conflictMode": ["last", "walkaround", "hug", "push", "stop", "ignore"],
+    "routing.glossEffort": ["weak", "strong", "off"]};
   const RANGES = {"general.autosaveMinutes": [1, 120], "schematic.grid": [.0254, 25.4], "pcb.grid": [.001, 10], "pcb.snapRadius": [2, 40],
     "pcb.trackWidth": [.01, 20], "pcb.viaDiameter": [.05, 20], "pcb.viaDrill": [.02, 10], "routing.dragRerouteCap": [0, 256], "routing.dragRerouteDepth": [.1, 50], "routing.jitterTolerance": [0, 300]};
   const storage = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
@@ -198,7 +201,7 @@ globalThis.AtriumPrefs = (() => {
     "pcb.trackWidth": ["pcb/router.js", "editor/editor.js"], "pcb.viaDiameter": ["pcb/router.js"], "pcb.viaDrill": ["pcb/router.js"], "pcb.importRules": ["formats/import-rules.js"],
     "pcb.livePours": ["pcb/polygon-pour.js"], "pcb.livePourDrag": ["pcb/polygon-pour.js"],
     "routing.spaceCyclesCorner": ["pcb/route-feel.js"], "routing.padEntry": ["pcb/route-feel.js"], "routing.snapLabels": ["pcb/route-feel.js"], "routing.cornerGlyph": ["pcb/route-feel.js"],
-    "routing.cornerStyle": ["pcb/route-feel.js"], "routing.neckDown": ["pcb/route-feel.js"], "routing.jitterTolerance": ["pcb/route-feel.js"],
+    "routing.cornerStyle": ["pcb/route-feel.js"], "routing.conflictMode": ["pcb/route-feel.js"], "routing.glossEffort": ["pcb/route-feel.js"], "routing.pushVias": ["pcb/route-feel.js"], "routing.neckDown": ["pcb/route-feel.js"], "routing.jitterTolerance": ["pcb/route-feel.js"],
     "routing.dragReroute": ["pcb/drag-reroute.js"], "routing.dragRerouteCap": ["pcb/drag-reroute.js"], "routing.dragRerouteDepth": ["pcb/drag-reroute.js"],
     "checks.courtyard": ["checks/rules.js"], "library.starterInNewProjects": ["editor/start-page.js"], "general.layoutByKind": ["editor/dock.js"], "keyboard.peekCheatsheet": ["editor/vscode-keys.js"]
   });

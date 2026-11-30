@@ -58,7 +58,7 @@
   --window-safe-top:max(var(--chrome-menu-height),var(--window-caption-height));--dialog-margin:var(--s-24);
   --dialog-safe-top:calc(var(--window-safe-top) + var(--dialog-margin));
   --dialog-avail-w:calc(100vw - 2 * var(--dialog-margin));--dialog-avail-h:calc(100dvh - var(--dialog-safe-top) - var(--dialog-margin));
-  --chrome-chip-height:var(--chrome-row-height);--chrome-layer-height:var(--chrome-menu-height);--chrome-pill-height:22px;--chrome-layer-swatch:9px;
+  --chrome-chip-height:var(--chrome-row-height);--chrome-layer-height:var(--chrome-menu-height);--chrome-pill-height:22px;--chrome-layer-swatch:10px;
   --focus-w:2px;--focus-edge-light:#ffffff;--focus-edge-dark:#000000;--focus-ring:0 0 0 var(--focus-w) var(--focus);--sel-bar:inset 2px 0 0 var(--accent);
   --icon-close:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='m6 6 12 12m-12 0L18 6'/%3E%3C/svg%3E");
   /* Glyphs painted as backgrounds where a control cannot hold an icon element (inputs paint no pseudo-element in WebKit). */
@@ -303,11 +303,6 @@ body[data-kind="drawing"] #tools .tool[data-hide-kind~="drawing"] {display:none}
 .layer-menu-arrow {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted)}
 .layer-swatch {display:block;inline-size:var(--chrome-layer-swatch);block-size:var(--chrome-layer-swatch);
   flex:none;border-radius:var(--r-sm);border:1px solid var(--swatch-edge)}
-@supports (margin-top:round(nearest,1px,1px)) {
-  .layer-swatch {
-    align-self:start;margin-block-start:round(nearest,calc((var(--chrome-pill-height) - var(--chrome-layer-swatch) - 2px)/2),1px)
-  }
-}
 @media (pointer:coarse) {
   .layer-menu-button,.layer-tab {position:relative;min-width:var(--ctl-h-touch)}
   /* Include the spare strip padding in the hit target without reaching the canvas. */

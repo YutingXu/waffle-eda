@@ -1222,7 +1222,10 @@ globalThis.AtriumPalette = (() => {
     query.sourceVersion = indexChanges;
     const timing = globalThis.AtriumDiagnostics?.performance?.begin("search", "search");
     const narrow = entryScope();
-    const isEmptyBrowse = !q && !mode && !narrow && session.mode === "search" && !session.surface;
+    // Opened at a dangling wire end, inside a note or on a net, the ranked list leads with what fits that spot
+    // (Port, Net Label, a note block…); Recent and Suggested are for a search opened with no such context.
+    const pointed = session.dangling || session.notebook || session.net;
+    const isEmptyBrowse = !q && !mode && !narrow && session.mode === "search" && !session.surface && !pointed;
     let next;
     try {
       if (isEmptyBrowse) next = emptyBrowse();

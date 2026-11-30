@@ -9,7 +9,7 @@ globalThis.AtriumIntelUI = (() => {
   const G = globalThis, D = G.document, L = G.AtriumLazy;
   const FEATURES = {ai:"AtriumAskUI", query:"AtriumQueryUI", macros:"AtriumMacrosUI", links:"AtriumLinksUI"};
   const SCRIPTS = {ai:"automation/ai-ui.js", query:"checks/query-ui.js", macros:"automation/macros-ui.js", links:"project/links-ui.js"};
-  for (const [feature, name] of Object.entries(FEATURES)) L.register(name, {scripts:[SCRIPTS[feature]], deps:["AtriumIntelUI"]});
+  for (const [feature, name] of Object.entries(FEATURES)) L.register(name, {scripts:[SCRIPTS[feature]], deps:["AtriumIntelUI", ...(feature === "query" ? ["AtriumUIKit"] : [])]}, feature === "query" ? ["design-query-panel"] : []);
   const enabled = feature => G.AtriumButter?.state(feature).enabled === true;
   const host = () => G.AtriumNavHost;
   let K = G.AtriumUIKit;
@@ -257,6 +257,7 @@ globalThis.AtriumIntelUI = (() => {
     G.addEventListener?.("waffle-palette-ready", registerPalette);
     if (feature === "macros") recordingIndicator();
     if (feature === "links") inspectorWatch();
+    if (feature === "query") G.AtriumNavCommon?.ready?.(h => h.registerAction("design-query-panel", () => open("query")));
     const loaded = G[FEATURES[feature]];
     if (loaded?.sync) loaded.sync(on);
     else if (!on) panels.get(feature === "ai" ? "ask" : feature === "query" ? "design-query" : feature)?.dispose();

@@ -130,7 +130,8 @@ Two complete installable samples live under `extensions/examples`:
 | Background CPU | 5 s of processor time per 10 s outside a running command, and a heartbeat every 1 s (silence for 20 s stops the worker). |
 | Idle | An active extension with nothing open or pending stops after 10 min and restarts on demand. |
 | API calls | 2,000 per second per extension. |
-| Message size | 16 MB per message. |
+| Message size | 16 MB per message (text counts one per character). A binary `files.export` payload is limited separately. |
+| Exported file | 128 MB for a binary `files.export` payload (Uint8Array or ArrayBuffer); text passed to `files.export` stays within the message size. |
 | Objects per read | 20,000; page with `limit` and `offset`, or narrow the filter. |
 | Operations per transaction | 200,000. |
 | Operations per proposal | 500,000. |
@@ -218,6 +219,8 @@ Users can stop everything with **Ctrl/⌘+Shift+Esc**, **Esc** three times while
 | [`api.settings.get`](#api-settings-get) | none |
 | [`api.files.export`](#api-files-export) | outputs:write |
 | [`api.files.pickText`](#api-files-picktext) | ui:panel or ui:command |
+| [`api.slides.list`](#api-slides-list) | read:project |
+| [`api.slides.render`](#api-slides-render) | read:project |
 | [`api.simulation.get`](#api-simulation-get) | read:project |
 | [`api.simulation.model`](#api-simulation-model) | read:project |
 | [`api.simulation.channel`](#api-simulation-channel) | read:project |
@@ -1306,11 +1309,13 @@ Save text or bytes through the system save dialog. The user picks the place; not
 - **Permission:** outputs:write
 - **Parameters:**
   - `name` (string): Suggested file name.
-  - `data` (string | Uint8Array)
+  - `data` (string | Uint8Array | ArrayBuffer): Text (within the message size) or bytes. Pass large bytes through `api.transfer` and send its return value.
 - **Returns:** `true` when saved.
+- **Limit:** Exported file: 128 MB for a binary `files.export` payload (Uint8Array or ArrayBuffer); text passed to `files.export` stays within the message size.
 
 ```js
 await api.files.export("net-lengths.csv", csv);
+await api.files.export("deck.pptx", api.transfer(bytes));
 ```
 
 <a id="api-files-picktext"></a>
@@ -1351,10 +1356,49 @@ Mark an ArrayBuffer or typed array to be moved, not copied, in the next message.
 - **Permission:** none (runs in the worker)
 - **Parameters:**
   - `value` (ArrayBuffer | TypedArray)
-- **Returns:** The same value.
+- **Returns:** The value to send. An ArrayBuffer, or a typed array that spans its whole buffer, comes back unchanged and is moved. A typed array that covers only part of its buffer (a `subarray`) comes back as a compact copy, and the copy is moved, so the rest of the buffer stays yours. Always send the returned value, not the argument.
+
+Throws for a SharedArrayBuffer, a detached buffer or a resizable buffer, and for views on them; the host refuses such buffers in API calls too. After the message is sent, a moved buffer is detached in the worker.
 
 ```js
 return {wave: api.transfer(samples)};
+// A subarray comes back as a compact copy: send what transfer returns.
+const part = api.transfer(bytes.subarray(0, used));
+await api.files.export("deck.pptx", part);
+```
+
+## Slides
+
+Presentation slides in the active project.
+
+<a id="api-slides-list"></a>
+### `api.slides.list(options)`
+
+List presentation slides in the active project with metadata, full speaker notes and `waffle://` links.
+
+- **Permission:** read:project
+- **Parameters:**
+  - `options` (object): `{ids}`: optional list of slide ids to select and order.
+- **Returns:** `{projectId, projectName, slides: [{id, name, aspect, notes, source, documentId, documentName, documentKind, status, uri}]}`
+
+```js
+const {projectName, slides} = await api.slides.list();
+console.log(projectName, slides.length);
+```
+
+<a id="api-slides-render"></a>
+### `api.slides.render(id, options)`
+
+Resolve a presentation slide (loading a folder document if needed) and render it to a high-DPI PNG with optional record links and evaluated notebook tables.
+
+- **Permission:** read:project
+- **Parameters:**
+  - `id` (string): Slide id.
+  - `options` (object): `{width, height, color, includeTitle, includeTables, recordLinks}`: `width` and `height` in pixels from 64 to 3840 (default 1920 wide at the slide's aspect), `color` `"color"`, `"grey"` or `"mono"`, the rest booleans (`includeTitle` and `includeTables` default to `false`). Any other option is refused.
+- **Returns:** `{width, height, png (Uint8Array), warnings, recordLinks: [{href, box: [l, t, r, b]}], tables: [{title, headerRows, rows, merges}]}`
+
+```js
+const {width, height, png} = await api.slides.render(slide.id, {includeTitle: false});
 ```
 
 ## Simulation
@@ -1774,4 +1818,4 @@ There is no `document`, `window`, `localStorage`, `indexedDB`, `importScripts`, 
 | `context.settings` | The settings' values when the extension activated (read fresh ones with `api.settings.get()`). |
 | `context.subscriptions` | Push anything with `dispose()` here; it is disposed when the extension stops, reloads or is disabled. |
 
-_97 calls._
+_99 calls._

@@ -11,7 +11,15 @@ globalThis.AtriumCanvas = (() => {
     ink: "#25353b", wire: "#406f60", note: "#64716b", select: "#087d82", lightSelect: "#a0efe2"
   };
   const labelFont = 'system-ui, -apple-system, BlinkMacSystemFont, "DejaVu Sans", sans-serif';
-  const monoFont = 'ui-monospace, "SFMono-Regular", Menlo, "DejaVu Sans Mono", monospace';
+  // WebKitGTK: WebKit on desktop Linux, in the native Linux host or a browser such as GNOME Web.
+  // canvas-gpu.js (loaded after this file) shares it to choose its texture uploads.
+  function webKitGTK(nav = globalThis.navigator) {
+    const ua = nav?.userAgent || "";
+    return /AppleWebKit/.test(ua) && !/Chrome\/|Chromium\//.test(ua) && /^Linux\b/.test(nav?.platform || "") && !/Android/.test(ua);
+  }
+  const systemMono = 'ui-monospace, "SFMono-Regular", Menlo', dejavu = '"DejaVu Sans Mono"';
+  // WebKitGTK repeats font fallback when drawing each new pad-caption size.
+  const monoFont = (webKitGTK() ? dejavu + ", " + systemMono : systemMono + ", " + dejavu) + ", monospace";
   const bounded = (x, low, high) => Math.max(low, Math.min(high, x));
   const getDef = (defs, item, doc) => doc?.kind==="pcb" ? PCB.readDefinition(defs,item.def,doc) : defs.get(item.def);
   const layerOf = PCB.padLayer;
@@ -1480,9 +1488,12 @@ globalThis.AtriumCanvas = (() => {
       const c=sync(doc,defs),b=c.bounds;
       // A view that holds the whole design skips the grid walk and the sort.
       if(b && box[0]<=b[0] && box[1]<=b[1] && box[2]>=b[2] && box[3]>=b[3])return keep?c.all.filter(keep):c.all.slice();
-      // While the grid is being built, query every exact cached bound in document order.
-      // Selection, snapping and the frame never consume a partial grid.
-      if(c.preparation)return c.all.filter(item=>(!keep||keep(item))&&AtriumSpatial.overlaps(c.boxes.get(item),box));
+      // Outside the cached scene there are no hits. Inside it, query every exact
+      // bound in document order until the grid is complete.
+      if(c.preparation){
+        if(!b || !AtriumSpatial.overlaps(b,box))return [];
+        return c.all.filter(item=>(!keep||keep(item))&&AtriumSpatial.overlaps(c.boxes.get(item),box));
+      }
       return spatial(c).query(box,c.all,keep);
     }
     function paintLayers(doc,defs,i){
@@ -2353,7 +2364,7 @@ globalThis.AtriumCanvas = (() => {
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
-  return {create,preview,resizeBacking,referencePositions,partBox,partTextDistance,boardText,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
+  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
     editEpoch++;
     if(libraryPossible && globalThis.AtriumUndoStore?.unrecorded?.())pendingGeometry++;
   }};

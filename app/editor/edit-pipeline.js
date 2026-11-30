@@ -13,10 +13,14 @@ globalThis.AtriumEditPipeline = (() => {
       idle.cancel(waitingIdle.id);
       waitingIdle = null;
     }
-    function next() {
-      let first;
+    function firstHeld() {
       let before = Infinity;
       for (const rank of holds.values()) before = Math.min(before, rank);
+      return before;
+    }
+    function next() {
+      let first;
+      const before = firstHeld();
       for (const job of pending.values()) if (job.phase < before && (!first || job.phase < first.phase)) first = job;
       return first;
     }
@@ -64,7 +68,7 @@ globalThis.AtriumEditPipeline = (() => {
       // Wait for pixels once. Later phases yield to input without reserving another frame.
       if (painted) nextTask(deliver); else idle.afterFrame(deliver);
     }
-    function stage(phase, key, callback, {short = false} = {}) {
+    function stage(phase, key, callback, {short = false, dispatchWorker = false} = {}) {
       const rank = phases[phase];
       if (typeof rank !== "number") throw new RangeError("Unknown edit phase: " + phase);
       const token = {};
@@ -75,6 +79,11 @@ globalThis.AtriumEditPipeline = (() => {
       newest.set(key, token);
       pending.set(key, job);
       if (rank < phases.idle) cancelIdle();
+      // A warm worker may start independently of the first paint and connectivity.
+      // The frame never waits for it. A save, hidden view or newer edit takes priority.
+      if (dispatchWorker && visible() && rank < firstHeld()) nextTask(() => {
+        if (pending.get(key) === job && visible() && rank < firstHeld()) run(job);
+      });
       resume();
       return {current, cancel() {
         if (!current()) return;

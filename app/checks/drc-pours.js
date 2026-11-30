@@ -314,11 +314,12 @@ globalThis.AtriumDRCPours = (() => {
         else if (l) { l.delete(rec); if (!l.size) grid.delete(k); }
       }
     }
-    // Rule scopes that read other objects (anchors, names, parts, geometry) are re-checked in full.
+    // Only Clearance rules, including the rules their predicates depend on, can change a pour finding.
     function local(C) {
-      const dep = C.recheckBoardItems;
+      const dep = C.recheckFor?.(["clearance"]) ?? C.recheckBoardItems;
+      const dependencies = dep?.dependencies ?? C.dependencies;
       return !C.diagnostics?.length && !C.measurementIssues?.size && !!dep && !dep.length && !dep.bound && !dep.usesParts &&
-        !dep.anchors?.size && !dep.names?.size && !C.dependencies?.has("geometry:body") && !C.dependencies?.has("geometry:origin");
+        !dep.anchors?.size && !dep.names?.size && !dependencies?.has("geometry:body") && !dependencies?.has("geometry:origin");
     }
     function byPolygon(list) {
       const m = new Map();

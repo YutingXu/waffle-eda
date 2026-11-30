@@ -87,8 +87,41 @@
     });
   }
 
+  function syncViewsPanel() {
+    const on = enabled("slides") || enabled("savedViews"), label = enabled("savedViews") ? "Views" : "Slides";
+    if (typeof document !== "undefined") {
+      const menu = document.querySelector("#sub-window-panels .submenu-items");
+      if (menu) {
+        let item = menu.querySelector('[data-dock-target="views"]');
+        if (!on) item?.remove();
+        else {
+          if (!item) {
+            item = document.createElement("button");
+            item.type = "button";
+            item.setAttribute("role", "menuitemcheckbox");
+            item.dataset.action = "views-panel";
+            item.dataset.dockTarget = "views";
+            item.dataset.checkable = "true";
+            item.setAttribute("aria-checked", "false");
+            item.dataset.checked = "false";
+            menu.append(item);
+          }
+          delete item.dataset.label;
+          item.textContent = label;
+        }
+      }
+    }
+    const spec = {id: "views", title: label, area: "right", action: on ? "views-panel" : null};
+    if (G.AtriumDock?.register) {
+      if (on || G.AtriumDock.panels().some(p => p.id === "views")) G.AtriumDock.register(spec);
+    } else {
+      if (Array.isArray(G.AtriumDockPending)) G.AtriumDockPending = G.AtriumDockPending.filter(s => s?.id !== "views");
+      if (on) (G.AtriumDockPending ||= []).push(spec);
+    }
+  }
   function sync(feature) {
     intelSurfaces(feature);
+    if (feature === "slides" || feature === "savedViews") syncViewsPanel();
     if (feature === "datasheets") syncDatasheets(enabled(feature));
     for (const handle of commands.get(feature) ?? []) handle.dispose();
     commands.delete(feature);
@@ -129,7 +162,7 @@
   };
   function surfaces({feature, title, editorActions}, handles) {
     if (!editorActions?.length) return;
-    L.register("AtriumViewsPanel", {scripts:["project/views-panel.js"], deps:["AtriumDocsFamily"]});
+    L.register("AtriumViewsPanel", {scripts:["project/views-panel.js"], deps:["AtriumDocsFamily", "AtriumUIKit"]}, ["views-panel"]);
     for (const action of editorActions) {
       const id = key(feature) + "." + action.id, handle = editorActionHandlers[id];
       if (!handle) unsupported("No editor handler for " + id + ".");

@@ -7,11 +7,13 @@ globalThis.AtriumDesignWorker = (() => {
   const tick = () => new Promise(resolve => setTimeout(resolve,0));
   const now = () => G.performance?.now?.() ?? Date.now();
   const journal = () => G.AtriumUndoStore;
+  // A journal record committed without an editor revision (Undo store sync, disk or peer) moves the mirror too.
   function position(host, epoch) {
-    return {project:host.project(), revision:host.revision(), disk:journal()?.reconciledVersion?.(), epoch};
+    const store = journal();
+    return {project:host.project(), revision:host.revision(), disk:store?.reconciledVersion?.(), recorded:store?.recordedVersion?.(), epoch};
   }
   function same(a,b) {
-    return a && a.project === b.project && a.revision === b.revision && a.disk === b.disk && a.epoch === b.epoch;
+    return a && a.project === b.project && a.revision === b.revision && a.disk === b.disk && a.recorded === b.recorded && a.epoch === b.epoch;
   }
   function* rows(type, values, index) {
     for (let at=0; at<values.length; at+=batchSize) yield {type,index,rows:values.slice(at,at+batchSize)};

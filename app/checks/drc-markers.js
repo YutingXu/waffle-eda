@@ -23,9 +23,7 @@ if (!globalThis.AtriumLandContours && typeof require === "function") require("..
 // Markers follow layer visibility (a violation whose objects are all on hidden layers is
 // not drawn) and the selection filter (filtered-out objects draw dimmed and ignore the
 // pointer). View → DRC Markers hides them all. Choosing a violation in Messages zooms to it.
-//
-// Online DRC (drc-view.js) uses pick(): a spatial index over item boxes, updated per edit,
-// so only the changed region is collected for re-checking.
+
 globalThis.AtriumDRCMarkers = (() => {
   const C = () => globalThis.AtriumNavCommon, A = () => globalThis.Atrium, R = () => globalThis.AtriumRules;
   // Canvas palette (problem-marks.js BOARD: the board canvas is dark in every theme). Severity first;
@@ -950,27 +948,6 @@ globalThis.AtriumDRCMarkers = (() => {
     return true;
   }
 
-  // ------------------------------------------------------------------ online DRC: spatial pick
-  // Items whose boxes overlap any region. A grid follows the current map of item boxes. A full
-  // check replaces it after dependency changes; ordinary journal edits update only dirty ids.
-  const picks = new WeakMap();
-  function pick(doc, boxes, regions, dirty) {
-    const Sp = globalThis.AtriumSpatial;
-    if (!Sp) return doc.items.filter(i => { const b = boxes.get(i.id); return b && regions.some(q => C().overlaps(b, q)); });
-    let st = picks.get(boxes);
-    const build = () => { st = {ids: new Set(boxes.keys()), extra: new Set()}; st.index = Sp.create([...st.ids], id => boxes.get(id) || null, 2); picks.set(boxes, st); };
-    if (!st || !dirty) build();
-    else {
-      // The grid inserts only on creation: new ids are tested one by one until there are many.
-      for (const id of dirty) if (st.ids.has(id)) { st.index.update(id); if (!boxes.has(id)) st.ids.delete(id); } else if (boxes.has(id)) st.extra.add(id); else st.extra.delete(id);
-      if (st.extra.size > 256) build();
-    }
-    const want = new Set();
-    for (const q of regions) for (const id of st.index.query(q)) want.add(id);
-    for (const id of st.extra) { const b = boxes.get(id); if (b && b.every(Number.isFinite) && regions.some(q => Sp.overlaps(b, q))) want.add(id); }
-    return doc.items.filter(i => want.has(i.id));
-  }
-
   // ------------------------------------------------------------------ host
   function setVisible(on, host) {
     visible = !!on; save(); C()?.setChecked("drc-markers", visible); host?.invalidate?.();
@@ -983,6 +960,6 @@ globalThis.AtriumDRCMarkers = (() => {
   }
   globalThis.AtriumNavCommon?.ready?.(attach);
 
-  return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick,
+  return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.AtriumDRCView.pick(...args),
     hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, attach});
 })();

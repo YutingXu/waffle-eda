@@ -427,7 +427,7 @@ globalThis.AtriumBusRoute = (() => {
       via: o.viaStyle && finite(o.viaStyle.diameter) ? {...o.viaStyle} : (() => { const v = rules.via(nets); return {diameter: v.diameter, drill: v.drill}; })(),
       order: null, manualOrder: Array.isArray(o.order) ? o.order.slice() : null,
       legs: [], vias: [], undo: [], base: new Map(), last: null, cursor: null, done: false, swaps: [], dests: null, visited: [], hop: 0, arrivals: [], clicks: [],
-      pushMs: finite(o.pushBudgetMs) ? o.pushBudgetMs : 6, moveMs: finite(o.moveBudgetMs) ? o.moveBudgetMs : 8, maxShoves: o.maxShoves || 64, locked: new Set(o.locked || [])
+      pushMs: finite(o.pushBudgetMs) ? o.pushBudgetMs : 6, moveMs: finite(o.moveBudgetMs) ? o.moveBudgetMs : 8, maxShoves: o.maxShoves || 64, locked: new Set(o.locked || []), pushVias: o.pushVias !== false
     };
     // Lane configuration for an order: widths, offsets (centred) and the ribbon half width.
     function cfgFor(order, neck, lay) {
@@ -635,7 +635,7 @@ globalThis.AtriumBusRoute = (() => {
         const lines = memberLines(L, sp.spine, cfg);
         const c0 = memberCtx(lay, 0, cfg.widths[0]); c0.deadline = now() + st.moveMs;
         const heads = [...lines.flatMap(m => [{pts: m.pts, hw: m.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}, ...m.pre ? [{pts: m.pre.pts, hw: m.pre.width / 2, net: netId(m.net), net2: -99, lo: li, hi: li}] : []]), ...anchoredLines(li)];
-        const r = C.shove(null, c0, heads, {ms: st.pushMs, shoves: st.maxShoves, locked: st.locked});
+        const r = C.shove(null, c0, heads, {ms: st.pushMs, shoves: st.maxShoves, locked: st.locked, pushVias: st.pushVias});
         if (r.ok) return lines;
         restoreScene(); return null;
       };
@@ -647,7 +647,7 @@ globalThis.AtriumBusRoute = (() => {
         res.hit = test(res.lines);
         // Both 45° elbows have the same shortest length. Keep the last legal bend;
         // when it hits copper, test the other before taking a detour or moving a neighbour.
-        if (res.hit && !st.fixedBend && (st.mode === "walkaround" || st.mode === "hug")) {
+        if (res.hit && !st.fixedBend && (st.mode === "walkaround" || st.mode === "hug" || st.mode === "push")) {
           const alternate = computeSpine(L, p, null, !bend);
           if (alternate.head.length > 2 && (alternate.head.length !== direct.head.length || dist(alternate.head.at(-2), direct.head.at(-2)) > EPS)) {
             const lines = memberLines(L, alternate.spine, cfg);
@@ -664,7 +664,7 @@ globalThis.AtriumBusRoute = (() => {
             if (!pushed) res = walk(); else delete res.hit;
           } else {
             res = walk();
-            if (st.mode === "hug" && (res.sp.status !== "ok" || plen(res.sp.head) > 1.4 * plen(direct.head) + 0.5 || test(res.lines))) {
+            if (st.mode === "hug" && (res.sp.status !== "ok" || plen(res.sp.head) > Math.max(plen(direct.head) + 2.0, 1.8 * plen(direct.head)) || test(res.lines))) {
               pushed = !!tryPush(direct);
               if (pushed) res = {sp: direct, lines: memberLines(L, direct.spine, cfg)};
             }
@@ -1562,9 +1562,10 @@ globalThis.AtriumBusRoute = (() => {
   // editor needs no bus-specific code: pin swaps join the plan as pad-net changes (same undo step), the schematic is
   // back-annotated right after, the status line gets the bus's own message, and the bus is remembered for Re-route Bus.
   let current = null;
+  const copperActive = () => { const l = host.activeLayer?.(); return !globalThis.AtriumPCBAppearance?.index || AtriumPCBAppearance.index(l) >= 0 ? l : undefined; };
   function startSession(d, members, o = {}) {
     const defs = host.defs();
-    const s = begin(d, defs, {members, layer: host.activeLayer?.() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), ...o.opts});
+    const s = begin(d, defs, {members, layer: copperActive() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), ...o.opts});
     lastNets = members.map(m => m.net);
     ensureRenderer();
     if (!host.startRoute) return false;
@@ -1677,22 +1678,23 @@ globalThis.AtriumBusRoute = (() => {
   }
   function recordOf(d, id) { return (routes.get(d) || []).find(r => r.ids.includes(id)) || null; }
   function owns(id) { const d = host?.doc?.(); return !!(d && id && recordOf(d, id)); }
-  function padNow(d, defs, m) {
+  function padNow(m, ends) {
     if (!m.part) return m.at;
-    const e = endpoints(d, defs, m.net).find(x => x.part === m.part && String(x.pad) === String(m.pad));
+    const e = ends?.find(x => x.part === m.part && String(x.pad) === String(m.pad));
     return e ? e.at : m.at;
   }
   // Where the bus's pads are now: its start pads and every pad of its nets on the loads it reached.
-  function padSig(d, rec) {
-    const defs = host?.defs?.(), parts = new Set([...rec.members.map(m => m.part), ...rec.loadParts || []].filter(Boolean)), out = [];
+  function padSig(rec, ends) {
+    const parts = new Set([...rec.members.map(m => m.part), ...rec.loadParts || []].filter(Boolean)), out = [];
     for (const m of rec.members) {
-      out.push(padNow(d, defs, m).map(v => v.toFixed(3)).join(","));
-      for (const e of endpoints(d, defs, m.net)) if (e.part && parts.has(e.part) && e.part !== m.part) out.push(e.at.map(v => v.toFixed(3)).join(","));
+      const lane = ends.get(m.net) || [];
+      out.push(padNow(m, lane).map(v => v.toFixed(3)).join(","));
+      for (const e of lane) if (e.part && parts.has(e.part) && e.part !== m.part) out.push(e.at.map(v => v.toFixed(3)).join(","));
     }
     return out.join(";");
   }
   function reroutePlan(d, defs, rec) {
-    const members = rec.members.map(m => ({...m, at: padNow(d, defs, m)}));
+    const members = rec.members.map(m => ({...m, at: padNow(m, m.part ? endpoints(d, defs, m.net) : null)}));
     const wps = [], layers = [], visits = [], neckAt = [];
     let finish = null;
     const visitSteps = rec.clicks.filter(c => c.kind === "visit");
@@ -1714,7 +1716,8 @@ globalThis.AtriumBusRoute = (() => {
     try { out = reroutePlan(d, host.defs(), rec); } catch (e) { host.info("Re-route bus: " + e.message + " The bus is unchanged."); return; }
     const plan = {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify};
     host.edit(() => RT().apply(d, plan)); RT().invalidate?.(d);
-    rec.ids = plan.add.map(i => i.id); rec.hops = out.r.hops; rec.sig = padSig(d, rec);
+    rec.ids = plan.add.map(i => i.id); rec.hops = out.r.hops;
+    rec.sig = padSig(rec, laneInventory(d, host.defs(), rec.nets, {project: host.project?.()}).ends);
     host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + (out.r.done ? "." : " (unfinished, as before).") + " Tune Bus Group matches the lengths again.");
   }
   // After an edit, a bus whose pads moved offers Re-route Bus in the status bar (and on its tracks' right-click menu).
@@ -1722,9 +1725,15 @@ globalThis.AtriumBusRoute = (() => {
   function watchMoves() {
     const d = host?.doc?.(), list = d && routes.get(d);
     if (!list?.length || typeof document === "undefined") return;
-    for (const rec of list) {
-      if (!rec.ids.some(id => d.items.some(i => i.id === id))) continue;
-      const sig = padSig(d, rec);
+    const project = host.project?.();
+    const byId = globalThis.AtriumUndoStore?.documentItems?.(d, project)?.byId ?? new Set(d.items.map(i => i.id));
+    // An undone route can be restored with Redo. Keep its record and check it on later edits.
+    const present = list.filter(rec => rec.ids.some(id => byId.has(id)));
+    if (!present.length) return;
+    const nets = [...new Set(present.flatMap(rec => rec.nets))];
+    const {ends} = laneInventory(d, host.defs?.(), nets, {project});
+    for (const rec of present) {
+      const sig = padSig(rec, ends);
       // The first look after the commit (whose pin swaps change pad nets) sets the reference.
       if (rec.sig == null) { rec.sig = sig; continue; }
       if (sig === rec.sig || offered === sig) continue;
@@ -1761,7 +1770,7 @@ globalThis.AtriumBusRoute = (() => {
     const at = await host.pickPoint?.("Bus " + pick.nets.length + " nets: click near the source end (the pads or fanout to start from). Escape cancels.");
     if (!at) return;
     if (host.doc?.() !== d) { host.info("The board changed. Run Interactive Bus Routing again."); return; }
-    const members = membersNear(d, host.defs(), pick.nets, at, {...options, layer:host.activeLayer?.()});
+    const members = membersNear(d, host.defs(), pick.nets, at, {...options, layer:copperActive()});
     if (members.length < 2) { host.info("Fewer than two of these nets have copper near there."); return; }
     try { startSession(d, members, {at, opts: {order: pick.order}}); } catch (e) { host.info(e.message); }
   }
@@ -1820,7 +1829,7 @@ globalThis.AtriumBusRoute = (() => {
   function restart(p) {
     if (!host || !lastNets) { host?.info?.("Run Route › Interactive Bus Routing to pick a bus."); return; }
     const d = host.doc?.(); if (d?.kind !== "pcb") return;
-    const members = membersNear(d, host.defs(), lastNets, p, {project:host.project(), revision:host.revision?.(), layer:host.activeLayer?.()});
+    const members = membersNear(d, host.defs(), lastNets, p, {project:host.project(), revision:host.revision?.(), layer:copperActive()});
     if (members.length < 2) { host.info("No copper of the last bus near there."); return; }
     try { startSession(d, members, {at: p}); } catch (e) { host.info(e.message); }
   }
