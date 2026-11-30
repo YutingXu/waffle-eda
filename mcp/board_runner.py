@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -176,6 +177,14 @@ MODULES = {
     "widget-fallback": _app("notebook/widget-fallback"),
     "widget-catalogue": _app("notebook/widget-catalogue", "widget-fallback"),
     "sheet-widgets": _app("notebook/sheet-widgets", "widget-catalogue"),
+    "extension-widget-declarations": _app("extension-host/extension-widget-declarations", "widget-fallback"),
+    "extension-widgets": _app("extension-host/extension-widgets", "extension-widget-declarations", "sheet-widgets"),
+    "extension-host-worker": _app("workers/extension-host-worker"),
+    "extension-palette-declarations": _app("extension-host/extension-palette-declarations"),
+    "extension-notebook-host": _app("extension-host/extension-notebook-host", "extension-palette-declarations", "extension-widget-declarations"),
+    "extensions": _app("extension-host/extensions", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
+    "extension-manifests": _app("extensions/manifests", optional=True),
+    "extension-bundled": _app("extensions/bundled", optional=True),
     "table-data": _app("notebook/table-data", "source-file"),
     "table-format": _app("notebook/table-format", "table-data", "format-2-codec", "notebook"),
     "table-exchange": _app("notebook/table-exchange", "table-data"),
@@ -633,22 +642,36 @@ def jsc_cli_path():
 
     ATRIUM_MCP_ENGINE=inprocess keeps every call in the server's own JavaScriptCore context;
     ATRIUM_JSC_CLI names another jsc binary."""
-    if os.environ.get("ATRIUM_MCP_ENGINE", "").lower() in ("inprocess", "in-process", "jsc", "node"):
+    if os.environ.get("ATRIUM_MCP_ENGINE", "").strip().lower() in ("inprocess", "in-process", "jsc", "node"):
         return None
     path = os.environ.get("ATRIUM_JSC_CLI") or (JSC_HELPER if sys.platform == "darwin" else None)
     return path if path and os.path.isfile(path) and os.access(path, os.X_OK) else None
 
 
 def _resident(pid):
-    """Resident bytes of process `pid` (macOS proc_pid_rusage), or None."""
-    try:
-        lib = _resident.lib = getattr(_resident, "lib", None) or c.CDLL("/usr/lib/libproc.dylib")
-        info = (c.c_uint64 * 32)()
-        if lib.proc_pid_rusage(int(pid), 0, info) != 0:
+    """Resident bytes of process `pid` (macOS proc_pid_rusage, Linux /proc, or ps fallback), or None."""
+    if sys.platform == "darwin":
+        try:
+            lib = _resident.lib = getattr(_resident, "lib", None) or c.CDLL("/usr/lib/libproc.dylib")
+            info = (c.c_uint64 * 32)()
+            if lib.proc_pid_rusage(int(pid), 0, info) != 0:
+                return None
+            return int(info[8])  # rusage_info_v0: uuid (2 words), user, system, idle wakeups, interrupt wakeups, pageins, wired, resident
+        except (OSError, AttributeError):
             return None
-        return int(info[8])  # rusage_info_v0: uuid (2 words), user, system, idle wakeups, interrupt wakeups, pageins, wired, resident
-    except (OSError, AttributeError):
-        return None
+    if sys.platform.startswith("linux"):
+        try:
+            pages = int(Path("/proc/%d/statm" % int(pid)).read_text().split()[1])
+            return pages * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError):
+            pass
+    if os.name != "nt":
+        try:
+            out = subprocess.run(["ps", "-o", "rss=", "-p", str(int(pid))], capture_output=True, text=True, timeout=2).stdout.strip()
+            return int(out) * 1024 if out else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    return None
 
 
 class CliWorker:
@@ -752,10 +775,14 @@ def safe_which(name):
 
 class BoardRunner:
     def __init__(self, backend=None):
-        lib = load_jsc() if backend != "node" else None
+        env_engine = os.environ.get("ATRIUM_MCP_ENGINE", "").strip().lower()
+        want_node_only = backend == "node" or (backend is None and env_engine == "node")
+        want_jsc_only = backend == "jsc" or (backend is None and env_engine in ("inprocess", "in-process", "jsc"))
+        lib = load_jsc() if not want_node_only else None
         self.lib = lib
         self.jsc = JavaScriptCore(lib, ()) if lib else None
-        self.node = safe_which("node") if not self.jsc and backend != "jsc" else None
+        # Keep Node available for JIT _translate unless in-process JSC was explicitly chosen.
+        self.node = safe_which("node") if backend != "jsc" and (not self.jsc or not want_jsc_only) else None
         # Board calls run in the jsc helper when it is available (JIT); scripts keep their sandbox.
         self.cli = jsc_cli_path() if backend in (None, "jsc-cli") else None
         self.cli_worker = None
@@ -1043,15 +1070,16 @@ class BoardRunner:
 
     def _translate(self, request, modules, body, timeout, memory, companion, output, cancel_event=None):
         request["streamOutput"] = output is not None
-        if self.jsc:
-            request.update(modules=modules, timeoutS=timeout, memory=memory)
-            command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
-        else:
+        if self.node:
             request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
             command = [self.node, *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
+        else:
+            request.update(modules=modules, timeoutS=timeout, memory=memory)
+            command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
         head = json.dumps(request, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
         parts = (head, body) if companion is None else (head, body, companion)
-        response, data = _split(_run_child(command, parts, timeout, task="translation", output=output, cancel_event=cancel_event))
+        response, data = _split(_run_child(command, parts, timeout, task="translation", output=output,
+                                           cancel_event=cancel_event, memory=memory if self.node else None))
         if output is None:
             return response, data
         for file in response["files"]:
@@ -1089,28 +1117,49 @@ class TranslationCancelled(ValueError):
     code = "cancelled"
 
 
-def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None):
-    """Run with a hard deadline. Return stdout text, or just its header if files are spooled."""
+def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None, memory=None, env=None):
+    """Run with a hard deadline (and optional RSS limit). Return stdout text, or just its header if files are spooled."""
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE if output is None else output, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
+                               start_new_session=True, env=env)
+
+    def kill_tree():
+        try:
+            if hasattr(os, "killpg") and process.pid and process.pid > 0:
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except (ProcessLookupError, PermissionError):
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+
     finished = None
-    if cancel_event is not None:
+    oom = None
+    if cancel_event is not None or memory is not None:
         from threading import Event, Thread
         finished = Event()
+        oom = Event()
         def monitor():
-            while not finished.wait(0.05):
-                if cancel_event.is_set():
-                    process.kill()
+            while not finished.wait(0.02):
+                if cancel_event is not None and cancel_event.is_set():
+                    kill_tree()
                     return
+                if memory is not None:
+                    rss = _resident(process.pid)
+                    if rss is not None and rss > memory:
+                        oom.set()
+                        kill_tree()
+                        return
         Thread(target=monitor, daemon=True).start()
     try:
         out, _ = process.communicate(_frames(parts), timeout=timeout + SCRIPT_GRACE)
     except subprocess.TimeoutExpired:
-        process.kill()
+        kill_tree()
         process.communicate()
         raise ValueError("The %s exceeded its time limit of %g s and its process was stopped." % (task, timeout)) from None
     except BaseException:
-        process.kill()
+        kill_tree()
         process.communicate()
         raise
     finally:
@@ -1118,6 +1167,8 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
             finished.set()
     if cancel_event is not None and cancel_event.is_set():
         raise TranslationCancelled("Import cancelled before the destination was published.")
+    if oom is not None and oom.is_set():
+        raise ValueError("The %s used more than %d MB of memory and was stopped." % (task, memory >> 20))
     if output is not None:
         output.seek(0)
         out = output.readline()
@@ -1133,15 +1184,22 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
 
 
 @lru_cache(maxsize=8)
-def _node_sandbox_flags(node, memory=SCRIPT_MEMORY):
-    """Node's permission model: no child processes, workers, native addons or writes; reads only the app."""
-    flags = ["--max-old-space-size=%d" % (memory >> 20)]
+def _node_major(node):
     try:
-        major = int(subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True, timeout=10).stdout.split(".")[0])
+        return int(subprocess.run([node, "-p", "process.versions.node"], capture_output=True, text=True, timeout=10).stdout.split(".")[0])
     except (OSError, ValueError, subprocess.SubprocessError):
-        return flags
-    if major >= 20:
+        return None
+
+
+@lru_cache(maxsize=16)
+def _node_sandbox_flags(node, memory=SCRIPT_MEMORY, allow_child_process=False):
+    """Node's permission model: no child processes (unless opted in), workers, native addons or writes; reads only the app."""
+    flags = ["--max-old-space-size=%d" % (memory >> 20)]
+    major = _node_major(node)
+    if major is not None and major >= 20:
         flags += ["--permission" if major >= 22 else "--experimental-permission", "--allow-fs-read=" + str(APP), "--allow-fs-read=" + str(HERE)]
+        if allow_child_process:
+            flags.append("--allow-child-process")
     return flags
 
 

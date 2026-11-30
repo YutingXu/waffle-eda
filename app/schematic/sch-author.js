@@ -85,14 +85,24 @@ globalThis.AtriumSchAuthor = (() => {
     const at = snapPt(doc, a.x, a.y, a.snap);
     const item = A.instantiate(p, def, at, angleOf(a.rotation));
     item.ref = ref;
+    if (a.mirror) item.mirror = true;
     if (a.value != null) item.value = String(a.value);
     if (package_) { item.link = package_.link || item.link; item.value = a.value != null ? String(a.value) : package_.value; }
+    if (typeof a.link === "string" && a.link.trim()) item.link = a.link.trim();
+    if (a.refAt != null) {
+      if (!Array.isArray(a.refAt) || a.refAt.length !== 2 || !num(a.refAt[0]) || !num(a.refAt[1])) fail("ref_at must be [dx, dy] in mm.");
+      item.refAt = [Number(a.refAt[0]), Number(a.refAt[1])];
+    }
+    if (a.valueAt != null) {
+      if (!Array.isArray(a.valueAt) || a.valueAt.length !== 2 || !num(a.valueAt[0]) || !num(a.valueAt[1])) fail("value_at must be [dx, dy] in mm.");
+      item.valueAt = [Number(a.valueAt[0]), Number(a.valueAt[1])];
+    }
     if (unit != null && gates > 1) item.unit = unit;
     if (a.parameters && typeof a.parameters === "object") item.parameters = Object.fromEntries(Object.entries(a.parameters).map(([k, v]) => [String(k), String(v)]));
     delete item.pinNets;
     doc.items.push(item);
     return {id: item.id, document_id: doc.id, ref: item.ref, unit: item.unit || null, label: A.gateLabel ? A.gateLabel(item, def).ref : item.ref,
-      def: def.id, def_name: def.name, value: item.value, link: item.link, at: [round(item.x), round(item.y)], rotation: item.angle, pins: pinList(item, def)};
+      def: def.id, def_name: def.name, value: item.value, link: item.link, mirror: !!item.mirror, at: [round(item.x), round(item.y)], rotation: item.angle, pins: pinList(item, def)};
   }
   // Where a pin of a placed part is. A multi-gate part looks in the gate that owns the pin.
   function pinAt(p, doc, designator, pin) {
@@ -186,8 +196,14 @@ globalThis.AtriumSchAuthor = (() => {
       if (hit.length) fail("The wire would connect to " + hit.slice(0, 12).join("; ") + (hit.length > 12 ? " and " + (hit.length - 12) + " more" : "") + ". Pass allow_join to connect them.");
     }
     const wire = {id: A.id(), kind: "wire", points: pts};
+    if (a.width != null) {
+      if (!num(a.width) || a.width <= 0 || a.width > 100) fail("Wire width must be a positive number in mm.");
+      wire.width = Number(a.width);
+    }
+    const net = typeof a.net === "string" ? a.net.trim() : "";
+    if (net) wire.net = net;
     doc.items.push(wire);
-    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire)};
+    return {id: wire.id, document_id: doc.id, points: pts.map(q => q.map(round)), junctions: junctions(doc, wire), ...(wire.net ? {net: wire.net} : {}), ...(wire.width != null ? {width: wire.width} : {})};
   }
   const dedupe = pts => pts.filter((q, i) => !i || !A.same(q, pts[i - 1]));
   function placeAt(p, doc, a) {
@@ -226,22 +242,116 @@ globalThis.AtriumSchAuthor = (() => {
   // ------------------------------------------------------------------ board
   function setBoardOutline(p, a) {
     const doc = documentOf(p, a.board, "pcb");
-    let pts;
-    if (Array.isArray(a.rect)) {
-      const [x0, y0, x1, y1] = a.rect;
-      if (![x0, y0, x1, y1].every(num) || x1 <= x0 || y1 <= y0) fail("rect is [x0, y0, x1, y1] in mm with x1 > x0 and y1 > y0.");
-      pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-    } else if (Array.isArray(a.points)) pts = a.points.map(q => [Number(q?.[0]), Number(q?.[1])]);
-    else fail("Give the outline as rect [x0, y0, x1, y1] or a points polygon.");
-    if (!pts.every(q => num(q[0]) && num(q[1])) || !A.validOutline(pts)) fail("The outline needs at least three points enclosing an area.");
-    // The exact board shape (arcs and cutouts, board-shape.js) is replaced only when asked.
-    const cutouts = doc.boardShape?.cutouts?.length || 0;
-    if (cutouts && !a.replaceCutouts) fail("The board shape has " + cutouts + " cutout" + (cutouts === 1 ? "" : "s") + ", which a new outline removes. Pass replace_cutouts to replace them.");
-    const replaced = doc.boardShape ? {board_shape: true, cutouts} : null;
-    doc.outline = pts.map(q => q.map(round));
-    delete doc.boardShape;
+    const outerSpecs = (a.rect != null ? 1 : 0) + (a.points != null ? 1 : 0) + (a.contour != null ? 1 : 0);
+    if (outerSpecs > 1) fail("Give at most one of rect, points or contour.");
+    if (outerSpecs === 0 && a.cutouts == null) fail("Give the outline as rect [x0, y0, x1, y1], points polygon, contour, or cutouts.");
+    const rectPts = r => {
+      const [x0, y0, x1, y1] = r;
+      if (!Array.isArray(r) || r.length !== 4 || ![x0, y0, x1, y1].every(num) || x1 <= x0 || y1 <= y0)
+        fail("rect is [x0, y0, x1, y1] in mm with x1 > x0 and y1 > y0.");
+      return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    };
+    const polyPts = raw => {
+      if (!Array.isArray(raw) || raw.length < 3) fail("A polygon needs at least three [x, y] points.");
+      const q = raw.map(pt => {
+        if (!Array.isArray(pt) || pt.length !== 2 || !num(pt[0]) || !num(pt[1])) fail("Polygon points must be [x, y] numbers in mm.");
+        return [Number(pt[0]), Number(pt[1])];
+      });
+      if (!A.validOutline(q)) fail("The outline needs at least three points enclosing an area.");
+      return q;
+    };
+    const BS = globalThis.AtriumBoardShape;
+    const activeShape = BS?.fresh ? BS.fresh(doc) : doc.boardShape;
+    const existingCutouts = activeShape?.cutouts?.length || 0;
+    const replaced = activeShape && a.cutouts == null ? {board_shape: true, cutouts: existingCutouts} : null;
+    if (a.contour == null && a.cutouts == null) {
+      const pts = a.rect != null ? rectPts(a.rect) : polyPts(a.points);
+      if (existingCutouts && !a.replaceCutouts)
+        fail("The board shape has " + existingCutouts + " cutout" + (existingCutouts === 1 ? "" : "s") + ", which a new outline removes. Pass replace_cutouts to replace them.");
+      doc.outline = pts.map(q => q.map(round));
+      delete doc.boardShape;
+    } else {
+      if (!BS?.normalize || !BS?.validate || !BS?.flatten) fail("Board shape module is not loaded.");
+      const parseSeg = s => {
+        if (!s || typeof s !== "object") fail("Each contour segment must be a line or arc object.");
+        if (s.kind === "line") {
+          if (!Array.isArray(s.a) || s.a.length !== 2 || !Array.isArray(s.b) || s.b.length !== 2 ||
+              !num(s.a[0]) || !num(s.a[1]) || !num(s.b[0]) || !num(s.b[1]))
+            fail("Line contour segment requires finite a: [x, y] and b: [x, y].");
+          return BS.line(s.a, s.b);
+        }
+        if (s.kind === "arc") {
+          if (!Array.isArray(s.c) || s.c.length !== 2 || !num(s.c[0]) || !num(s.c[1]) ||
+              !num(s.r) || s.r <= 0 || !num(s.start) || !num(s.end) || typeof s.ccw !== "boolean")
+            fail("Arc contour segment requires c: [cx, cy], r > 0, start, end, and ccw: boolean.");
+          return BS.arc(s.c, s.r, s.start, s.end, s.ccw);
+        }
+        fail("Unknown contour segment kind " + s.kind + ". Use line or arc.");
+      };
+      const parseContour = (segs, label = "Contour") => {
+        if (!Array.isArray(segs) || !segs.length) fail(label + " must be a non-empty array of line/arc segments.");
+        const list = segs.map(parseSeg);
+        for (let i = 0; i < list.length; i++) {
+          const end = BS.tail(list[i]), next = BS.head(list[(i + 1) % list.length]);
+          if (Math.hypot(end[0] - next[0], end[1] - next[1]) > 1e-3)
+            fail(label + " segments must form a closed ring (gap at segment " + i + ").");
+        }
+        const flat = BS.flattenContour(list);
+        if (!A.validOutline(flat)) fail(label + " must enclose a non-zero area.");
+        return list;
+      };
+      const parseCutout = (c, idx) => {
+        if (c && typeof c === "object" && !Array.isArray(c)) {
+          if (Object.keys(c).length !== 1 || !Array.isArray(c.rect))
+            fail("cutouts[" + idx + "]: object cutout must be {rect: [x0, y0, x1, y1]}.");
+          return BS.fromPolygon(rectPts(c.rect)).contour;
+        }
+        if (Array.isArray(c) && c.length) {
+          if (Array.isArray(c[0])) return BS.fromPolygon(polyPts(c)).contour;
+          if (c[0] && typeof c[0] === "object") return parseContour(c, "cutouts[" + idx + "]");
+        }
+        fail("cutouts[" + idx + "]: expected a polygon [[x,y],...], {rect:[x0,y0,x1,y1]}, or segment contour.");
+      };
+      let contour;
+      if (a.rect != null) contour = BS.fromPolygon(rectPts(a.rect)).contour;
+      else if (a.points != null) contour = BS.fromPolygon(polyPts(a.points)).contour;
+      else if (a.contour != null) contour = parseContour(a.contour);
+      else {
+        const cur = BS.fresh(doc);
+        if (cur) contour = cur.contour.map(s => ({...s}));
+        else if (Array.isArray(doc.outline) && doc.outline.length >= 3 && A.validOutline(doc.outline))
+          contour = BS.fromPolygon(doc.outline).contour;
+        else fail("The board has no outline yet. Pass rect, points or contour along with cutouts.");
+      }
+      if (a.cutouts == null && existingCutouts && !a.replaceCutouts)
+        fail("The board shape has " + existingCutouts + " cutout" + (existingCutouts === 1 ? "" : "s") + ", which a new outline removes. Pass replace_cutouts to replace them.");
+      if (a.cutouts != null && !Array.isArray(a.cutouts)) fail("cutouts must be an array.");
+      const cutouts = a.cutouts != null ? a.cutouts.map(parseCutout) : [];
+      const weldedContour = BS.weld(contour);
+      const weldedCutouts = cutouts.map(c => BS.weld(c));
+      const outerBounds = BS.contourBounds(weldedContour);
+      for (let idx = 0; idx < weldedCutouts.length; idx++) {
+        const cb = BS.contourBounds(weldedCutouts[idx]);
+        if (cb[0] < outerBounds[0] - 1e-3 || cb[1] < outerBounds[1] - 1e-3 ||
+            cb[2] > outerBounds[2] + 1e-3 || cb[3] > outerBounds[3] + 1e-3)
+          fail("cutouts[" + idx + "] extends outside the board outline bounds.");
+      }
+      const shape = BS.normalize({
+        version: 1,
+        contour: weldedContour,
+        cutouts: weldedCutouts,
+        source: "vertices"
+      });
+      BS.validate(shape);
+      const flat = BS.flatten(shape).outline.map(q => q.map(round));
+      if (!A.validOutline(flat)) fail("The outline needs at least three points enclosing an area.");
+      shape.sig = BS.signature(flat);
+      doc.outline = flat;
+      doc.boardShape = shape;
+    }
     const b = A.bounds(doc.outline);
-    return {document_id: doc.id, points: doc.outline, width: round(b[2] - b[0]), height: round(b[3] - b[1]), ...(replaced ? {replaced} : {})};
+    return {document_id: doc.id, points: doc.outline, width: round(b[2] - b[0]), height: round(b[3] - b[1]),
+      cutouts: doc.boardShape?.cutouts?.length || 0, ...(replaced ? {replaced} : {})};
   }
   function findPart(doc, ref) {
     const list = doc.items.filter(i => i.kind === "part" && (i.id === ref || up(i.ref) === up(ref)));

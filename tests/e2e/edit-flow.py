@@ -136,7 +136,12 @@ class Flow:
             return None, "unreadable reply from the server (%s: %s)" % (type(error).__name__, str(error)[:200])
 
     def exchange(self, command, tool, args, transport):
-        last = lambda text: (text.strip().splitlines() or ["the server stopped"])[-1][:400]
+        def last(text):
+            lines = text.strip().splitlines()
+            for i in range(len(lines) - 1, -1, -1):
+                if lines[i].startswith("waffle: "):
+                    return " ".join(lines[i:])[:400]
+            return (lines or ["the server stopped"])[-1][:400]
         if transport == "cli":
             p = subprocess.run([*command, "--cli", tool, "--args", json.dumps(args)], capture_output=True, text=True,
                                timeout=900, stdin=subprocess.DEVNULL, cwd=self.source_dir)
@@ -485,21 +490,30 @@ class Flow:
 
 # ---------------------------------------------------------------- the gate
 # A known failure is excused only as far as it was recorded: the same check failing worse is a new failure.
-MEASURES = ("missing", "extra", "wrong", "wrongSize", "netMismatch", "unattributed", "differing", "renamed")
+MEASURES = ("missing", "extra", "wrong", "wrongSize", "netMismatch", "unattributed", "differing", "renamed",
+            "outlineAreaChangeMm2", "pours", "savedPours", "changed")
 
 
 def measures(metric):
     out = {k: v for k, v in metric.items() if k in MEASURES and isinstance(v, (int, float)) and not isinstance(v, bool)}
     out.update({"xorMm2." + k: v for k, v in (metric.get("xorMm2") or {}).items() if isinstance(v, (int, float))})
+    if not out and isinstance(metric.get("source"), (int, float)) and isinstance(metric.get("waffle"), (int, float)):
+        out["source"] = metric["source"]
+        out["waffle"] = metric["waffle"]
     return out
 
 
 def worse(result, limit):
-    """The measures of a failing check that exceed its recorded limit (film areas get half a square millimetre)."""
+    """The measures of a failing check that exceed its recorded limit (0.05 mm2 slack on zero film layers, 0.25 mm2 on non-zero)."""
     if limit is None:
         return ["no recorded limit; run with --update-limits"]
-    return ["%s %s > %s" % (k, v, limit.get(k, 0)) for k, v in measures(result["metric"]).items()
-            if v > limit.get(k, 0) + (0.5 if k.startswith("xorMm2") else 0)]
+    out = []
+    for k, v in measures(result["metric"]).items():
+        base = limit.get(k, 0)
+        slack = (0.05 if base == 0 else 0.25) if k.startswith("xorMm2") else 0
+        if v > base + slack:
+            out.append("%s %s > %s" % (k, v, base))
+    return out
 
 
 def excused(report, known):

@@ -54,12 +54,13 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
 
   // Size caps (the module checks them again): beyond these the JS fallback runs.
   const EMPTY = new Int32Array(0);
-  const REFUSED_POUR_MAX_RETAINED = 256 * 1024 * 1024;
+  const LARGE_POUR_MAX_RETAINED = 256 * 1024 * 1024;
 
-  // Releasing an oversized backing leaves room for the JS fallback on a refused solve.
-  // An instance cannot shrink its linear memory, but its compiled module can start a fresh one.
+  // Releasing an oversized backing avoids pinning hundreds of MB after heavy pours (both
+  // refused and completed) and leaves room for the JS fallback. An instance cannot shrink
+  // its linear memory, but its compiled module can start a fresh one.
   function retireLargePour() {
-    if (memory.buffer.byteLength < REFUSED_POUR_MAX_RETAINED) return;
+    if (memory.buffer.byteLength < LARGE_POUR_MAX_RETAINED) return;
     api = memory = null;
     try { accept(new WebAssembly.Instance(compiled, {}), compiled); }
     catch (error) {
@@ -165,7 +166,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
       for (const a of anchors) { if (!(a instanceof Int32Array)) return refuse(); header.push(a.length); values += a.length; }
       if (values > MAX_POUR_VALUES || !Number.isInteger(task.K) || task.K < 0) return refuse();
       const pHeader = api.in_u32(0, header.length), pData = api.in_i32(0, values), pParams = api.in_f64(0, 2);
-      if (!pHeader || !pData || !pParams) return refuse();
+      if (!pHeader || !pData || !pParams) { retireLargePour(); return refuse(); }
       u32(pHeader, header.length).set(header);
       const data = i32(pData, values);
       let o = 0;
@@ -182,10 +183,10 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
         const u = mo.u || EMPTY, keep = mo.keep || [];
         if (!(mo.t instanceof Int32Array) || !(u instanceof Int32Array) || !keep.every(r => r instanceof Int32Array)) return refuse();
         nm = 4 + mo.t.length + u.length; for (const r of keep) nm += 1 + r.length;
-        if (nm > MAX_POUR_VALUES) return refuse();
+        if (nm > MAX_POUR_VALUES) { retireLargePour(); return refuse(); }
       }
       const pMorph = api.in_i32(1, nm);
-      if (!pMorph) return refuse();
+      if (!pMorph) { retireLargePour(); return refuse(); }
       const mv = i32(pMorph, nm);
       if (!on) mv[0] = 0;
       else {
@@ -194,8 +195,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
         for (const r of mo.keep) { mv[o++] = r.length; mv.set(r, o); o += r.length; }
       }
       const status = api.pour_solve();
-      if (status === -2) retireLargePour();
-      if (status !== 0) return refuse();
+      if (status !== 0) { retireLargePour(); return refuse(); }
       const out = i32(api.out_i32(0), api.out_i32_len(0)), st = u32(api.out_u32(0), 9);
       let at = 0;
       const ints = () => { const n = out[at++], r = out.slice(at, at + n); at += n; return r; };
@@ -216,6 +216,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
       if (st[7]) result.brokenRings = st[7];
       Object.assign(result, {tTrace: 0, tIslands: 0, deadIslands: st[8], tDead: 0});
       result.tSolve = (typeof performance === "object" && performance.now ? performance.now() : Date.now()) - started;
+      retireLargePour();
       return {islands, stats: result};
     } catch (error) {
       return refuse(error);

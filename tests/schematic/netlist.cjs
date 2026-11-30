@@ -130,4 +130,19 @@ assert.ok(twice.issues.some(s => /is on A and B/.test(s)));
 assert.deepEqual(netSet(twice), {A: ["R1-1", "R2-1"], B: ["R2-2"]});
 assert.throws(() => N.importInto(p, kp, {board: "nope"}), /No board/);
 
+// Pipeline protelGroups handles both hyphenated refs (U1-A-1) and '-' prefixed pins (BAT--, J1--1).
+{
+  const {protelGroups} = require("../e2e/pipeline.cjs");
+  const withParts = [
+    "[", "BAT", "BATT", "CR2032", "", "", "", "]",
+    "[", "J1", "HDR", "HDR2", "", "", "", "]",
+    "[", "U1-A", "QFP", "MCU", "", "", "", "]",
+    "[", "R1", "0603", "10k", "", "", "", "]",
+    "(", "GND", "BAT--", "J1--1", "U1-A-1", "R1-1", ")"
+  ].join("\n");
+  assert.deepEqual([...protelGroups(withParts).get("GND")].sort(), ["BAT.-", "J1.-1", "R1.1", "U1-A.1"]);
+  const bodyOnly = "(\nGND\nBAT--\nJ1--1\nU1-A-1\nR1-1\n)\n";
+  assert.deepEqual([...protelGroups(bodyOnly).get("GND")].sort(), ["BAT.-", "J1.-1", "R1.1", "U1-A.1"]);
+}
+
 console.log("SHIM-OK netlist");

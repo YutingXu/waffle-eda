@@ -119,6 +119,7 @@ class FolderProject:
                         raise FolderError("A required attachment failed verification: " + asset["path"])
                     visited.add(asset["path"])
             head, body = self.run("project")
+            head["scoped_members"] = {row["id"]: row["path"] for row in manifest["documents"] + manifest["libraries"]}
             if source_rules:
                 for ref in manifest["imports"]:
                     found = self.run("read_rules", read(ref["path"]), path=ref["path"], documentId=document_id)[0]

@@ -22,11 +22,88 @@
     "commands": [
       {
         "command": "calculators.show",
-        "title": "Engineering Calculators"
+        "title": "Engineering Calculators",
+        "description": "Open the Engineering Calculators panel in the editor."
       },
       {
         "command": "calculators.compute",
-        "title": "Compute (calculators)"
+        "title": "Compute (calculators)",
+        "description": "Run an engineering calculator with positional [kind, values] arguments (kind is \"track\", \"via\", \"eseries\", or \"divider\").",
+        "argsSchema": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "prefixItems": [
+            {"type": "string", "enum": ["track", "via", "eseries", "divider"], "description": "Calculator kind."},
+            {"type": "object", "description": "Calculator-specific inputs object."}
+          ],
+          "oneOf": [
+            {
+              "prefixItems": [
+                {"const": "track"},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["current"],
+                  "properties": {
+                    "current": {"type": "number", "exclusiveMinimum": 0, "description": "Current in A."},
+                    "rise": {"type": "number", "exclusiveMinimum": 0, "default": 10, "description": "Temperature rise in C."},
+                    "copper": {"type": "number", "exclusiveMinimum": 0, "default": 1, "description": "Copper weight in oz/ft^2."},
+                    "layer": {"enum": ["external", "internal"], "default": "external"}
+                  }
+                }
+              ]
+            },
+            {
+              "prefixItems": [
+                {"const": "via"},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["drill"],
+                  "properties": {
+                    "drill": {"type": "number", "exclusiveMinimum": 0, "description": "Via drill diameter in mm."},
+                    "plating": {"type": "number", "exclusiveMinimum": 0, "default": 25, "description": "Plating thickness in um."},
+                    "rise": {"type": "number", "exclusiveMinimum": 0, "default": 10, "description": "Temperature rise in C."}
+                  }
+                }
+              ]
+            },
+            {
+              "prefixItems": [
+                {"const": "eseries"},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["value"],
+                  "properties": {
+                    "value": {"type": ["number", "string"], "description": "Target value (number or engineering string such as \"4k7\")."},
+                    "series": {"enum": ["E3", "E6", "E12", "E24", "E48", "E96", "E192"], "default": "E24"}
+                  }
+                }
+              ]
+            },
+            {
+              "prefixItems": [
+                {"const": "divider"},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["vout"],
+                  "properties": {
+                    "vout": {"type": "number", "exclusiveMinimum": 0, "description": "Target output voltage in V."},
+                    "vref": {"type": "number", "exclusiveMinimum": 0, "default": 0.8, "description": "Reference voltage in V."},
+                    "series": {"enum": ["E3", "E6", "E12", "E24", "E48", "E96", "E192"], "default": "E96"},
+                    "prefer": {"type": "number", "exclusiveMinimum": 0, "default": 10000, "description": "Preferred bottom resistor R2 in ohms."}
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "examples": [
+          ["track", {"current": 2, "rise": 10, "copper": 1, "layer": "external"}]
+        ]
       }
     ]
   }

@@ -100,6 +100,22 @@ async function sheetSyncRegression() {
   }
 }
 
+// delete_document refuses dangling sheetsymbol, panel, and drawing references.
+{
+  const project = A.project("Delete guard");
+  const [sch, pcb] = project.documents;
+  const child = A.sheet("schematic", "Child");
+  const panel = {...A.sheet("panel", "Panel1"), panel: {board: pcb.id}};
+  const drawing = {...A.sheet("drawing", "Drawing1"), drawing: {board: pcb.id}};
+  project.documents.push(child, panel, drawing);
+  sch.items.push(AtriumSchObjects.make("sheetsymbol", [0, 0], {w: 10, h: 10, name: "U_CHILD", sheet: child.id, entries: []}));
+  assert.throws(() => H.run(project, "delete_document", {document_id: child.id}), /Schematic/);
+  assert.throws(() => H.run(project, "delete_document", {document_id: pcb.id}), /panel Panel1/);
+  H.run(project, "delete_document", {document_id: panel.id});
+  assert.throws(() => H.run(project, "delete_document", {document_id: pcb.id}), /drawing Drawing1/);
+  H.run(project, "delete_document", {document_id: "drawing1"});
+}
+
 sheetSyncRegression().then(() => console.log("headless edits: ok")).catch(error => {
   console.error(error);
   process.exitCode = 1;

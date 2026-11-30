@@ -844,7 +844,7 @@ const mechKind = (M, k, v, enabled) => (!(k >= 1 && k <= 32) || !truthy(enabled)
 
 // ------------------------------------------------------------------ per-kind specs
 // locate(e, M) -> located model object or null; fields: rule table; recordReport: whether a
-// record-level "approximated" status covers its fields (false where the reason is generic).
+// record-level "approximated" status covers its fields (false by default; opt in with true).
 const KIND_SPECS = [
   [/^(Tracks6|Arcs6|Vias6|Pads6|Fills6|Texts6)$/, k => ({locate:(e, M, strict) => LOCATE[k](M, e, strict), fields:PRIMITIVE_FIELDS[k]})],
   [/^(Regions6|ShapeBasedRegions6)$/, k => ({locate:(e, M) => LOCATE[k](M, e), fields:REGION_FIELDS})],
@@ -855,6 +855,14 @@ const KIND_SPECS = [
   [/^(Pin Swap Options6|Advanced Placer Options6)$/, () => ({outside:WHY.tool})],
   [/^Simbe(?:or|rian)CacheSection$/, () => ({outside:WHY.solver})],
   [/^DrillManager$/, () => ({locate:(e, M) => (M.drillTable() ? {obj:{}} : null)})],
+  // Stream-level approximated reports cover the fields of these four auxiliary Altium tables:
+  // EmbeddedFonts6 projects glyph geometry for used faces (altium-typefaces.js);
+  // UniqueIDPrimitiveInformation projects pad UniqueIDs and PrimitiveGuids projects primitive GUIDs (altium-ids.js);
+  // Design Rule Checker Options6 projects batch/online rule enables while leaving report/UI options in the original document.
+  [/^EmbeddedFonts6$/, () => ({recordReport:true})],
+  [/^UniqueIDPrimitiveInformation$/, () => ({recordReport:true})],
+  [/^PrimitiveGuids$/, () => ({recordReport:true})],
+  [/^Design Rule Checker Options6$/, () => ({recordReport:true})],
   [/^(PadViaLibrary|PadViaLibraryCache)$/, () => ({outside:WHY.padViaLibrary})],
   [/\/Header$/, () => ({outside:WHY.file})],
   [/\/Data \(empty\)$/, () => ({outside:"An empty stream: it holds no record, so there is nothing to carry."})],
@@ -1046,7 +1054,7 @@ function account(entries, imported, files) {
       else if (spec.outside) objMetric.outside++;
       else if (!spec.locate) { objMetric.unmapped++; if (objDetail.length < 6) objDetail.push(e.id + ": unmapped: the census has no rule for this kind of record"); }
       else { objMetric.lost++; if (objDetail.length < 6) objDetail.push(e.id + (rep ? " (report: " + rep.status + ")" : "") + " not found in the model"); }
-      const recordTold = told(rep) && (rep.status !== "approximated" || spec.recordReport !== false);
+      const recordTold = told(rep) && (rep.status !== "approximated" || spec.recordReport === true);
       for (let [f, v] of Object.entries(e.fields)) {
         const nf = norm(f);
         if (!fieldRows.has(nf)) fieldRows.set(nf, {metric:{source:0, held:0, reported:0, outside:0, lost:0, unmapped:0, unplaced:0}, detail:[]});

@@ -164,4 +164,13 @@ const target = {id:"shared-draft",defs:[]}, nativeDef = imported.model.library[0
 AtriumLibrary.saveToLibrary(target,nativeDef,imported.model,P.toLegacy(imported.model,imported.provenance).library[0]);
 assert.equal(target.defs[0].source.attribution.author,"Fixture author");
 assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.library,"shared-draft");
+{
+  const withVariant = A.clone(project);
+  withVariant.variants = [{id:"v-lite",name:"Lite",parts:{}}];
+  const altiumProject = run("altium","export",withVariant,{scope:"project",usedFeatures:true});
+  assert.ok(altiumProject.rows.some(r => r.kind === "Assembly variant" && r.status === "kept"));
+  assert.ok(!altiumProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
+  const kicadProject = run("kicad","export",withVariant,{scope:"project",usedFeatures:true});
+  assert.ok(kicadProject.rows.some(r => r.kind === "Assembly variant" && r.status === "dropped"));
+}
 console.log("PASS design translators: public PiDP-11 exact source copies, ASCII bytes/STEP files, KiCad UUIDs and scopes, three netlists, and attributed portable library.");

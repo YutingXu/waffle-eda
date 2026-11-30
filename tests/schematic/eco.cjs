@@ -352,4 +352,30 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   },"ECO validation took",1000);
   console.log("perf: plan "+planned.toFixed(1)+" ms, validate "+validated.toFixed(1)+" ms for "+plan.changes.length+" changes");
 }
+// Footprint-owned vias (kind: "via") and thermal vias (thermalVia: true) are excluded from ECO pad matching.
+{
+  const p=A.project("FootprintVias",AtriumParts.catalogue),[sch,pcb]=p.documents;
+  pcb.outline=[[0,0],[30,0],[30,20],[0,20]];
+  p.library.push({
+    id:"fp-via-part",name:"FPViaPart",prefix:"U",value:"FPVia",
+    symbol:{pins:[{number:"1",name:"A",x:-2.54,y:0},{number:"2",name:"B",x:2.54,y:0}],shapes:[]},
+    footprint:{name:"FP_VIA",shapes:[],pads:[
+      {number:"1",x:-2,y:0,w:.8,h:.8,shape:"rect",angle:0},
+      {number:"2",x:2,y:0,w:.8,h:.8,shape:"rect",angle:0},
+      {kind:"via",number:"9",x:0,y:0,w:.6,h:.6,diameter:.6,drill:.3,shape:"round",layer:"Multi",net:"GND"},
+      {number:"2",x:0,y:1,w:.6,h:.6,drill:.3,shape:"circle",layer:"Multi",thermalVia:true,net:"OTHER"}
+    ]}
+  });
+  const u=W.placePart(p,{def:"fp-via-part",x:0,y:0});
+  W.addNetLabel(p,{text:"SIG_A",at:{designator:u.ref,pin:"1"}});
+  W.addNetLabel(p,{text:"SIG_B",at:{designator:u.ref,pin:"2"}});
+  const plan=E.plan(p,{board:pcb.id});
+  assert.deepEqual([...plan.issues],[]);
+  const res=E.execute(p,plan);
+  assert.equal(res.failed,0,JSON.stringify(res.rows.filter(x=>x.state==="failed")));
+  assert.deepEqual(parts(pcb)[0].pinNets,{"1":"SIG_A","2":"SIG_B"});
+  assert.equal(E.plan(p,{board:pcb.id}).changes.length,0);
+  assert.deepEqual(E.preview(p,"*",pcb.id).issues,[]);
+  void sch;
+}
 console.log("PASS review fixes: scoped ECO keeps other nets (H1), wires refuse unintended joins (H2), bottom-side footprints mirror, pad rows wait for footprints, renames keep disconnected pads, rooms, gate designators, net classes follow renames, variants re-keyed, cutouts kept");
