@@ -68,6 +68,8 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
       failure = String(error.message || error);
     }
   }
+  // MAX_POUR_VALUES also bounds the reassembled component records (componentWords; pour.rs
+  // MAX_COMPONENT_WORDS): polygon-pour.js stops a partitioned solve as soon as it passes it.
   const MAX_POUR_VALUES = 64 * 1024 * 1024, MAX_ANCHORS = 4_000_000, MAX_KEY_UNITS = 16 * 1024 * 1024;
 
   // Airwires of every net (connectivity.js airwireEdges) in one call. `nets` holds each net's
@@ -256,6 +258,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
   return Object.freeze({
     get available() { return !!api; },
     get components() { return !!api?.pour_component; },
+    componentWords: MAX_POUR_VALUES,
     get failure() { return failure ? String(failure.message || failure) : null; },
     get variant() { return api ? kind : null; }, mode, ready, stats, airwires, pourSolve, gridPairs, workerSource
   });

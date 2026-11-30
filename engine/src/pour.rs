@@ -17,6 +17,9 @@ pub const MAX_EDGES: usize = 8_000_000;
 const SCRATCH_BYTES: usize = 512 << 20;
 const MAX_FRAGMENTS: usize = SCRATCH_BYTES / (3 * std::mem::size_of::<u32>());
 pub const MAX_CLASSES: usize = 4096;
+/// Words of reassembled component records `assemble` takes: engine/bridge.js MAX_POUR_VALUES
+/// (its `componentWords`), which polygon-pour.js checks before it reassembles.
+pub const MAX_COMPONENT_WORDS: usize = 64 << 20;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -1554,7 +1557,7 @@ pub fn component(task: &Task, exterior: &[i32], snap_only: bool) -> Result<(Vec<
 pub fn assemble(task: &Task, words: &[i32]) -> Result<(Vec<Island>, Stats), Error> {
     validate(task)?;
     let (rows, tail) = words.as_chunks::<6>();
-    if !tail.is_empty() || rows.len() > MAX_FRAGMENTS ||
+    if !tail.is_empty() || words.len() > MAX_COMPONENT_WORDS ||
         rows.iter().any(|row| row[1..5].iter().any(|v| v.unsigned_abs() > MAX_COORD as u32)) { return Err(Error::Invalid); }
     finish(task, rows, Stats::default(), BLOCKED)
 }

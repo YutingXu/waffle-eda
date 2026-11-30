@@ -83,7 +83,7 @@
     return kernel(kind, payloads.get(kind), mode);
   }
   const engine = G.AtriumEngine = Object.freeze({
-    get available() { return current.available; }, get components() { return current.components; }, get variant() { return current.variant; },
+    get available() { return current.available; }, get components() { return current.components; }, get componentWords() { return current.componentWords; }, get variant() { return current.variant; },
     get failure() { return current.available ? null : current.failure || error; }, get stats() { return current.stats; },
     get settled() { return settled; }, mode, create, install, activate, loadBrowser, finish,
     candidates: Object.freeze(candidates),

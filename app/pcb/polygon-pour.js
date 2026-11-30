@@ -906,11 +906,14 @@ globalThis.AtriumPolygonPour=(()=>{
       if(initial)binsOut.unshift(initial);
       return binsOut.filter(b=>b.groups.length).map(b=>({first:b===initial,groups:b.groups,shapes:b.shapes,K:task.K,hasBoard:task.hasBoard,anchors:[],minArea:0,minSize:0}));
     }
+    // The most words of component records the engine reassembles (bridge.js componentWords). A
+    // partitioned solve that passes it stops at once; the whole task then solves in one call.
+    const componentWords=()=>globalThis.AtriumEngine?.componentWords||Infinity;
     // A batch first tests the ordinary split. Once any group witnesses a
     // crossing, all groups must use the same snap round, including earlier ones.
     function componentBatch(task,cache){
-      const {groups,shapes,K,hasBoard}=task,results=[];
-      let snap=!!task.snap;
+      const {groups,shapes,K,hasBoard}=task,results=[],cap=componentWords();
+      let snap=!!task.snap,words=0;
       let offset=0;
       const parts=groups.map(g=>{
         const n=g.indices.length,base={K,hasBoard,minArea:0,minSize:0};
@@ -943,7 +946,7 @@ globalThis.AtriumPolygonPour=(()=>{
         return result;
       };
       for(let i=0;i<groups.length;i++){
-        const result=run(i,snap);if(!result)return null;
+        const result=run(i,snap);if(!result||(words+=result.edges.length)>cap)return null;
         snap ||= result.metrics[0]===13;results.push(result);
       }
       const metrics=new Uint32Array(5);
@@ -977,11 +980,12 @@ globalThis.AtriumPolygonPour=(()=>{
       return globalThis.AtriumEngine?.pourSolve?.(task);
     }
     function* componentSteps(task,batches){
-      const start=now(),first=batches[0].first?yield [batches[0]]:[];
-      if(first.length&&!first[0])return null;
+      const start=now(),first=batches[0].first?yield [batches[0]]:[],cap=componentWords();
+      const words=list=>list.reduce((n,r)=>n+r.edges.length,0);
+      if(first.length&&(!first[0]||words(first)>cap))return null;
       const snap=first[0]?.metrics[0]===13,rest=batches.slice(first.length);
       const results=first.concat(yield snap?rest.map(b=>({...b,snap:true})):rest);
-      if(results.some(r=>!r))return null;
+      if(results.some(r=>!r)||words(results)>cap)return null;
       const passes=Math.max(...results.map(r=>r.metrics[0]));
       if(passes===13){
         const rerun=[];results.forEach((r,i)=>{if(r.metrics[0]<13)rerun.push(i);});
@@ -989,6 +993,7 @@ globalThis.AtriumPolygonPour=(()=>{
           const forced=yield rerun.map(i=>({...batches[i],snap:true}));
           if(forced.some(r=>!r))return null;
           rerun.forEach((i,k)=>{results[i]=forced[k];});
+          if(words(results)>cap)return null;
         }
       }
       // Scatter back into original ring and path order. The trace, arc tags, holes,
