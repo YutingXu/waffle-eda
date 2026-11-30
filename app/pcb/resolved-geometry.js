@@ -379,14 +379,11 @@ globalThis.AtriumResolvedGeometry = (() => {
     } else group = binding.groups.get(occurrenceKey(key));
     return key.kind === "item" ? group?.rows.get(key.id) : key.kind === "board" ? group?.board : undefined;
   }
-  // Preview overlays use serialized owner keys. The committed view reads the
-  // same per-occurrence rows directly and keeps their authored order.
+  // Preview overlays iterate serialized owner keys and look owners up by key object. The
+  // committed view reads the same per-occurrence rows directly and keeps their authored order.
   function keyedRows(binding) {
     return {
-      get(key) {
-        const [documentId, instancePath, kind, id] = JSON.parse(key);
-        return lookupOwner(binding, {documentId, instancePath, kind, id});
-      },
+      owner: key => lookupOwner(binding, key),
       *[Symbol.iterator]() { for (const row of orderedRows(binding.groups)) yield [ownerKey(row.owner), row]; }
     };
   }
@@ -693,7 +690,7 @@ globalThis.AtriumResolvedGeometry = (() => {
   }
 
   function makeView(binding, token, assertCurrent, changes, overlay) {
-    const lookup = overlay ? key => overlay.get(ownerKey(key)) : key => lookupOwner(binding, key);
+    const lookup = overlay ? key => overlay.owner(key) : key => lookupOwner(binding, key);
     const rows = overlay ? () => overlay.values() : () => orderedRows(binding.groups);
     const deltas = new WeakMap();
     const iterable = build => ({
@@ -874,7 +871,7 @@ globalThis.AtriumResolvedGeometry = (() => {
 
   function overlayRows(base, entries) {
     return {
-      get(key) { return entries.has(key) ? entries.get(key) : base.get(key); },
+      owner(key) { const k = ownerKey(key); return entries.has(k) ? entries.get(k) : base.owner(key); },
       *[Symbol.iterator]() {
         const appended = new Map(entries);
         for (const [key, row] of base) {
@@ -892,7 +889,9 @@ globalThis.AtriumResolvedGeometry = (() => {
     if (!parent) throw TypeError("Unknown resolved geometry view");
     parent.assertCurrent();
     const {binding: original} = parent, binding = {...original, detached: false};
-    const beforeRows = parent.rows, replace = new Map(), definitions = new Set();
+    // replace: owner key -> preview row (undefined removes it); owners: the same keys' owner objects.
+    const beforeRows = parent.rows, replace = new Map(), owners = new Map(), definitions = new Set();
+    const put = (key, owner, row) => { replace.set(key, row); owners.set(key, owner); };
     let fromRows = beforeRows;
     for (const edit of edits) {
       if (edit.kind !== "definition") continue;
@@ -914,32 +913,32 @@ globalThis.AtriumResolvedGeometry = (() => {
         binding.project = boardProject;
         cold(binding, pathPlan(binding));
         fromRows = keyedRows(binding);
-        for (const [key] of beforeRows) replace.set(key, undefined);
-        for (const [key, row] of fromRows) replace.set(key, row);
+        for (const [key, row] of beforeRows) put(key, row.owner, undefined);
+        for (const [key, row] of fromRows) put(key, row.owner, row);
       } else {
         const {input} = group, layers = binding.layers;
         const stage = {...binding, project: boardProject};
         cold(stage, [{...input, doc: incoming}]);
         const replacement = stage.groups.get(occurrence);
-        for (const row of [group.board, ...group.rows.values()]) replace.set(ownerKey(row.owner), undefined);
-        for (const [key, row] of keyedRows(stage)) replace.set(key, row);
+        for (const row of [group.board, ...group.rows.values()]) put(ownerKey(row.owner), row.owner, undefined);
+        for (const [key, row] of keyedRows(stage)) put(key, row.owner, row);
         binding.groups = new Map(binding.groups).set(occurrence, replacement);
         binding.layers = layers;
       }
     }
     const rows = overlayRows(fromRows, replace);
     if (definitions.size) for (const [key, row] of rows) if (definitions.has(row.item?.def))
-      replace.set(key, rowFor({...row.geometry, defs: binding.defs}, row.item));
+      put(key, row.owner, rowFor({...row.geometry, defs: binding.defs}, row.item));
     for (const edit of edits) {
       if (edit.kind !== "item") continue;
       const group = binding.groups.get(occurrenceKey(edit.owner));
       if (!group || edit.owner.kind !== "item" || edit.value && edit.value.id !== edit.owner.id)
         throw TypeError("Invalid preview item owner");
-      replace.set(ownerKey(edit.owner), edit.value ? rowFor({...group.geometry, defs: binding.defs}, edit.value) : undefined);
+      put(ownerKey(edit.owner), edit.owner, edit.value ? rowFor({...group.geometry, defs: binding.defs}, edit.value) : undefined);
     }
     const changed = [];
     for (const [key, row] of replace) {
-      const before = beforeRows.get(key);
+      const before = beforeRows.owner(owners.get(key));
       if (before) changed.push(before);
       if (row) changed.push(row);
     }

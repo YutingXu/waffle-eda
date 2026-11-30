@@ -61,13 +61,23 @@ try {
   assert.equal(redone.owner(key(left.id)), first);
   snapshotsAgree(redone);
 
-  const previewTrack = track("preview", 8), preview = G.preview(redone, [
-    {kind:"item", owner:key(middle.id), value:null},
-    {kind:"item", owner:key(previewTrack.id), value:previewTrack}
-  ]);
+  // Preview overlays find the replaced and unchanged owners without decoding serialized owner keys.
+  const parse = JSON.parse;
+  let parsed = 0, preview;
+  const previewTrack = track("preview", 8);
+  // Serialized owner keys are arrays; rowFor still clones each new authored item (an object).
+  JSON.parse = (text, ...rest) => { if (typeof text === "string" && text.startsWith("[")) parsed++; return parse(text, ...rest); };
+  try {
+    preview = G.preview(redone, [
+      {kind:"item", owner:key(middle.id), value:null},
+      {kind:"item", owner:key(previewTrack.id), value:previewTrack}
+    ]);
+    assert.equal(preview.owner(key(left.id)), first);
+    assert.equal(preview.owner(key(middle.id)), undefined);
+  } finally { JSON.parse = parse; }
+  assert.equal(parsed, 0, "preview lookups decode no owner keys");
+  assert.deepEqual(preview.changes(redone.revision).owners.map(owner => owner.id), [middle.id, previewTrack.id]);
   assert.deepEqual(order(preview), ["first", "second", "tail", "board", "preview"]);
-  assert.equal(preview.owner(key(left.id)), first);
-  assert.equal(preview.owner(key(middle.id)), undefined);
   assert.equal(preview.owner(key(previewTrack.id)).features[0].key.owner.id, previewTrack.id);
   assert.deepEqual(order(redone), ["first", "middle", "second", "tail", "board"]);
 
