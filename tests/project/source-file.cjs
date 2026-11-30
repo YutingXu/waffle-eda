@@ -84,6 +84,23 @@ const freeDifat=Buffer.from(big);
   for(let i=1;i<difCount;i++)difId=freeDifat.readUInt32LE((difId+1)*size+size-4);
   freeDifat.writeUInt32LE(FREE,(difId+1)*size+size-4);
   assert.deepEqual(Buffer.from(open(freeDifat).write(new Map())),freeDifat,"accepts FREE-terminated last DIFAT sector");
+  const extraDifCount=Buffer.from(freeDifat);
+  extraDifCount.writeUInt32LE(difCount+1,72);
+  assert.deepEqual(Buffer.from(open(extraDifCount).write(new Map())),extraDifCount,"accepts FREE-terminated DIFAT chain when difCount exceeds sectors");
+  const trailingSentinel=Buffer.from(freeDifat);
+  const words=size/4, fatCount=trailingSentinel.readUInt32LE(44), usedInLast=fatCount-109-(difCount-1)*(words-1);
+  if(usedInLast+1<words-1)trailingSentinel.writeUInt32LE(1,(difId+1)*size+(usedInLast+1)*4);
+  assert.deepEqual(Buffer.from(open(trailingSentinel).read('Empty')),Buffer.alloc(0),"ignores trailing DIFAT slots after FREESECT terminator");
+}
+{
+  const inlineFreeDif=Buffer.from(source);
+  inlineFreeDif.writeUInt32LE(1,72);
+  inlineFreeDif.writeUInt32LE(FREE,68);
+  assert.deepEqual(Buffer.from(open(inlineFreeDif).write(new Map())),inlineFreeDif,"accepts FREE DIFAT head when all FAT sectors fit inline");
+  const incomplete=Buffer.from(big);
+  const size=2**incomplete.readUInt16LE(30);
+  incomplete.writeUInt32LE(FREE,(incomplete.readUInt32LE(68)+1)*size);
+  assert.throws(()=>open(incomplete),/incomplete FAT/i);
 }
 const bigger=checkChange(freeDifat,new Map([['Other',new Uint8Array(8_000_000)]]));assert.ok(bigger.readUInt32LE(72)>1,"extended DIFAT chain");
 console.log('PASS CFB byte-exact no-op and same-length edits, preserved directory metadata, small/large stream migration, mini/FAT/DIFAT growth, v4 sectors and SHA-256');

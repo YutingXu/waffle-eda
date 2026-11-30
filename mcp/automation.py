@@ -713,7 +713,7 @@ class Automation:
              "For Altium, KiCad, Eagle and EasyEDA choose mode preview, save-as or export. Preview returns the import report. Save-as (also target_format 2.0) creates a new native sibling with retained originals. "
              "Export requires a fresh destination and uses the source format unless target_format explicitly selects another design writer. "
              "Returns per-document counts, a fidelity report with object references, and source identities. For standalone mechanical exchange with no Waffle design, path is null. "
-             "Runs in a separate process with a time limit (time_limit_s, default 120) and a 1 GiB memory limit. "
+             "Runs in a separate process with a time limit (time_limit_s, default 120) and the configured worker memory limit (default 2 GiB). "
              "An Altium board keeps its design rules as source records unless source_rules is \"use\"." + UNTRUSTED_NOTE,
              {"paths": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1024}, "minItems": 1, "maxItems": 200, "uniqueItems": True},
               "translator": TRANSLATOR_ID,
@@ -1054,7 +1054,8 @@ class Automation:
     # cap on how much the server's peak memory may grow. Heavy geometry gets longer; both are
     # capped and configurable (ATRIUM_MCP_TIMEOUT_S, ATRIUM_MCP_MEMORY_MB).
     SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
-                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120}
+                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120,
+                "export": 180, "folder_project": 180}
 
     def limits(self, op):
         def env(name, default, top):
@@ -1641,16 +1642,17 @@ class Automation:
                 "export_design", {"translator": translator, "options": options}):
             body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
         design_export = translator in ("altium", "kicad", "eagle", "easyeda")
+        need_originals = translator in ("eagle", "easyeda")
         if self.server.folder and (manufacturing or design_export or translator == "altium-source-copy"):
             document = options.get("documentId") if options.get("scope") == "document" or translator == "altium-source-copy" else None
             if manufacturing:
                 # A saved job can name a panel with several different source boards.
                 document = options.get("documentId") if translator and not options.get("panelId") else None
-            proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=design_export)
+            proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=need_originals)
             if proof["source_sha256"] != self.loaded[0]:
                 raise ToolError("The saved import data changed during export. Read again and retry.", "stale_source")
             options = {**options, "provenance": json.loads(grouped)}
-            if design_export:
+            if need_originals and companion is None:
                 companion = self.server.folder.export_originals(proof["originals"])
         timeout, memory = self.limits(limit)
         runner = self.runner()
@@ -1761,9 +1763,10 @@ class Automation:
         options = {k: a[k] for k in ("name", "source_rules") if k in a}
         if self.server.foreign_source:
             options["boundSource"] = True
+        _, memory = self.limits("import")
         head, body = self.runner().translate("import", a.get("translator"), options,
                                              json.dumps(files, ensure_ascii=True, separators=(",", ":")).encode("ascii"),
-                                             a.get("time_limit_s", 120), 1 << 30,
+                                             a.get("time_limit_s", 120), memory,
                                              cancel_event=self.server.import_cancellation)
         self.check_import_cancellation()
         provenance = head.pop("folder_provenance")
