@@ -54,12 +54,13 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
 
   // Size caps (the module checks them again): beyond these the JS fallback runs.
   const EMPTY = new Int32Array(0);
-  const REFUSED_POUR_MAX_RETAINED = 256 * 1024 * 1024;
+  const LARGE_POUR_MAX_RETAINED = 256 * 1024 * 1024;
 
-  // Releasing an oversized backing leaves room for the JS fallback on a refused solve.
-  // An instance cannot shrink its linear memory, but its compiled module can start a fresh one.
+  // Releasing an oversized backing avoids pinning hundreds of MB after heavy pours (both
+  // refused and completed) and leaves room for the JS fallback. An instance cannot shrink
+  // its linear memory, but its compiled module can start a fresh one.
   function retireLargePour() {
-    if (memory.buffer.byteLength < REFUSED_POUR_MAX_RETAINED) return;
+    if (memory.buffer.byteLength < LARGE_POUR_MAX_RETAINED) return;
     api = memory = null;
     try { accept(new WebAssembly.Instance(compiled, {}), compiled); }
     catch (error) {
@@ -216,6 +217,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
       if (st[7]) result.brokenRings = st[7];
       Object.assign(result, {tTrace: 0, tIslands: 0, deadIslands: st[8], tDead: 0});
       result.tSolve = (typeof performance === "object" && performance.now ? performance.now() : Date.now()) - started;
+      retireLargePour();
       return {islands, stats: result};
     } catch (error) {
       return refuse(error);

@@ -108,24 +108,30 @@ async function testTrappedEngineMemory(root) {
   await retry.ready;
   assert(retry.available);
   globalThis.AtriumEngine = retry;
+  action = "solve";
+  assert.deepEqual(retry.pourSolve(task).islands, exact);
+  assert.equal(instances.length, 1, "small status 0 reuses its instance");
   action = "refuse";
   assert.deepEqual(core.solve(task).islands, exact);
   assert.equal(instances.length, 1, "small status -2 reuses its instance");
-  action = "grow";
-  assert.deepEqual(retry.pourSolve(task).islands, exact);
-  assert.equal(instances.length, 1, "a successful grown solve remains available");
   action = "invalid";
   assert.equal(retry.pourSolve(task), null);
-  assert.equal(instances.length, 1, "status -1 reuses even a grown instance");
-  action = "refuse"; // Reuse an already-grown backing without growing again.
-  assert.deepEqual(core.solve(task).islands, exact);
-  assert.equal(instances.length, 2, "status -2 retires the already-grown instance");
+  assert.equal(instances.length, 1, "small status -1 reuses its instance");
+  action = "grow";
+  assert.deepEqual(retry.pourSolve(task).islands, exact);
+  assert.equal(instances.length, 2, "a successful oversized solve retires its grown instance");
   assert.equal(instances[0].module, instances[1].module);
   assert.equal(instances[0].initial, instances[1].initial);
   await collect();
   assert.equal(instances[0].memory.deref(), undefined);
   action = "solve";
   assert.deepEqual(retry.pourSolve(task).islands, exact);
+  assert.equal(instances.length, 2, "fresh instance stays cached for small solves");
+  action = "grow-refuse";
+  assert.deepEqual(core.solve(task).islands, exact);
+  assert.equal(instances.length, 3, "status -2 retires the grown instance");
+  await collect();
+  assert.equal(instances[1].memory.deref(), undefined);
   action = "grow-refuse";
   shouldFailRestart = true;
   assert.deepEqual(core.solve(task).islands, exact);
@@ -133,7 +139,7 @@ async function testTrappedEngineMemory(root) {
   assert.equal(retry.workerSource(), "");
   assert.match(retry.failure, /injected restart failure/);
   await collect();
-  assert.equal(instances[1].memory.deref(), undefined);
+  assert.equal(instances[2].memory.deref(), undefined);
   assert.deepEqual(core.solve(task).islands, exact);
 }
 if (process.versions?.node) {

@@ -351,6 +351,66 @@ class BoardRunnerTests(unittest.TestCase):
                 self.assertEqual(server.call("compare_git_head", {}), first)
             self.assertNotEqual(worker.worker.pid, initial_pid)
 
+    @unittest.skipUnless(shutil.which("node"), "Node is required for engine selection")
+    def test_translate_engine_selection_and_import_limits(self):
+        with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": "node"}):
+            self.assertIsNone(jsc_cli_path())
+            runner = BoardRunner()
+            self.addCleanup(runner.close)
+            self.assertEqual(runner.backend, "node")
+            self.assertIsNone(runner.jsc)
+            self.assertIsNotNone(runner.node)
+            with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
+                runner._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
+            self.assertEqual(run_child.call_args.args[0][0], runner.node)
+
+        if load_jsc():
+            with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": "jsc"}):
+                runner = BoardRunner()
+                self.addCleanup(runner.close)
+                self.assertEqual(runner.backend, "jsc")
+                self.assertIsNotNone(runner.jsc)
+                self.assertIsNone(runner.node)
+                with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
+                    runner._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
+                self.assertEqual(run_child.call_args.args[0][0], sys.executable)
+
+            explicit = BoardRunner("jsc")
+            self.addCleanup(explicit.close)
+            self.assertEqual(explicit.backend, "jsc")
+            self.assertIsNone(explicit.node)
+            with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
+                explicit._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
+            self.assertEqual(run_child.call_args.args[0][0], sys.executable)
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Signals.PcbDoc"
+            shutil.copy2(ROOT / "tests/fixtures/altium/signals-ascii/Signals.PcbDoc", path)
+            server = Server(path)
+            self.addCleanup(server.close)
+            self.assertIn("export", server.automation.SLOW_OPS)
+            self.assertIn("folder_project", server.automation.SLOW_OPS)
+            with patch.dict(os.environ, {"ATRIUM_MCP_MEMORY_MB": "3072"}):
+                self.assertEqual(server.automation.limits("import")[1], 3072 << 20)
+            with patch.object(server.automation.runner(), "translate", return_value=({"folder_provenance": {}}, None)) as tr:
+                server.automation.tool_import_design({"paths": [path.name], "translator": "altium", "mode": "preview"})
+                self.assertEqual(tr.call_args.args[5], 2048 << 20)
+
+            class FakeFolder:
+                def run(self, *args, **kwargs): return ({"source_sha256": server.digest}, "[]")
+                def export_originals(self, *args, **kwargs): raise AssertionError("export_originals must not run")
+
+            server.folder = FakeFolder()
+            with patch.object(server.folder, "run", wraps=server.folder.run) as frun, \
+                 patch.object(server.folder, "export_originals") as f_orig, \
+                 patch.object(server.automation, "js", side_effect=[({"modules": []}, None), ({"working": False}, "{}")]), \
+                 patch.object(server.automation.runner(), "translate", return_value=({"files": []}, None)):
+                server.automation.loaded = (server.digest, server.automation.runner().generation)
+                with server.automation.translated_output("kicad", {}):
+                    pass
+                self.assertFalse(frun.call_args.kwargs["originals"])
+                f_orig.assert_not_called()
+
 class ScriptSandboxTests(unittest.TestCase):
     """MCP run_script: filesystem, process and network access must stay confined."""
     def setUp(self):

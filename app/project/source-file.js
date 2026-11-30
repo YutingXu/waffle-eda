@@ -38,15 +38,17 @@ globalThis.AtriumSourceFile = (() => {
       owners[id]=1;
     }
     function fatReference(at) {
-      const id=u32(at);if(id===FREE)return;
+      const id=u32(at);if(id===FREE || (id===END && fatIds.length===fatCount))return false;
       if(fatIds.length===fatCount)invalid("extra FAT reference");
       claim(id,claimed);needSector(id);fatIds.push(id);
+      return true;
     }
-    for(let slot=0;slot<109;slot++)fatReference(76+slot*4);
+    for(let slot=0;slot<109;slot++)if(!fatReference(76+slot*4))break;
     let next=u32(68);
     for(let n=0;n<difCount;n++){
+      if(next===FREE || next===END)break;
       claim(next,claimed);needSector(next);difIds.push(next);const at=offset(next);
-      for(let j=0;j<words-1;j++)fatReference(at+j*4);
+      for(let j=0;j<words-1;j++)if(!fatReference(at+j*4))break;
       next=u32(at+size-4);
     }
     if((next!==END && next!==FREE) || fatIds.length!==fatCount || fatCount*words<sectors)invalid("incomplete FAT");

@@ -752,10 +752,14 @@ def safe_which(name):
 
 class BoardRunner:
     def __init__(self, backend=None):
-        lib = load_jsc() if backend != "node" else None
+        env_engine = os.environ.get("ATRIUM_MCP_ENGINE", "").strip().lower()
+        want_node_only = backend == "node" or (backend is None and env_engine == "node")
+        want_jsc_only = backend == "jsc" or (backend is None and env_engine in ("inprocess", "in-process", "jsc"))
+        lib = load_jsc() if not want_node_only else None
         self.lib = lib
         self.jsc = JavaScriptCore(lib, ()) if lib else None
-        self.node = safe_which("node") if not self.jsc and backend != "jsc" else None
+        # Keep Node available for JIT _translate unless in-process JSC was explicitly chosen.
+        self.node = safe_which("node") if backend != "jsc" and (not self.jsc or not want_jsc_only) else None
         # Board calls run in the jsc helper when it is available (JIT); scripts keep their sandbox.
         self.cli = jsc_cli_path() if backend in (None, "jsc-cli") else None
         self.cli_worker = None
@@ -1043,12 +1047,12 @@ class BoardRunner:
 
     def _translate(self, request, modules, body, timeout, memory, companion, output, cancel_event=None):
         request["streamOutput"] = output is not None
-        if self.jsc:
-            request.update(modules=modules, timeoutS=timeout, memory=memory)
-            command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
-        else:
+        if self.node:
             request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
             command = [self.node, *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
+        else:
+            request.update(modules=modules, timeoutS=timeout, memory=memory)
+            command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
         head = json.dumps(request, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
         parts = (head, body) if companion is None else (head, body, companion)
         response, data = _split(_run_child(command, parts, timeout, task="translation", output=output, cancel_event=cancel_event))
