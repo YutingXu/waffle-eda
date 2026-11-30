@@ -548,6 +548,8 @@ COVERAGE.update({"quick-open": I(NAV + " Quick open searches documents, recent f
 # Butter commands, which are not in COMMANDS: run_command offers them only when the server starts with --enable-butter savedViews / slides.
 BUTTER_LIST = "acts on the row focused in the Views panel; headless, with --enable-butter %s, run_command %s takes %s."
 COVERAGE.update({
+    "views-panel": I(VIEW + " Window › Panels › Views (or Slides) opens the Saved views and Slides panel; headless, run_command "
+                   "butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents."),
     "views-rename": I(BUTTER_LIST % ("savedViews", "butter.savedViews.rename", "the view id and the new name")),
     "views-remove": I(BUTTER_LIST % ("savedViews", "butter.savedViews.remove", "one view id per call")),
     "views-copy-link": I("copies the focused saved view's waffle:// link to the system clipboard; headless, with --enable-butter savedViews, "
