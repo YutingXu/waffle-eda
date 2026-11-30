@@ -16,8 +16,38 @@
     L.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"], deps:["AtriumQueryPresentation"]});
     L.need("AtriumIntelUI").then(ui => G.AtriumNavCommon?.ready(() => ui.install(feature)), error => G.AtriumNavHost?.info(error.message));
   }
+  function syncViewsPanel() {
+    const on = enabled("slides") || enabled("savedViews"), label = enabled("savedViews") ? "Views" : "Slides";
+    if (typeof document !== "undefined") {
+      const menu = document.querySelector("#sub-window-panels .submenu-items");
+      if (menu) {
+        let item = menu.querySelector('[data-dock-target="views"]');
+        if (!on) item?.remove();
+        else {
+          if (!item) {
+            item = document.createElement("button");
+            item.type = "button";
+            item.setAttribute("role", "menuitemcheckbox");
+            item.dataset.action = "views-panel";
+            item.dataset.dockTarget = "views";
+            item.dataset.checkable = "true";
+            item.setAttribute("aria-checked", "false");
+            item.dataset.checked = "false";
+            menu.append(item);
+          }
+          delete item.dataset.label;
+          item.textContent = label;
+        }
+      }
+    }
+    const spec = {id: "views", title: label, area: "right", action: on ? "views-panel" : null};
+    if (G.AtriumDock?.register) {
+      if (on || G.AtriumDock.panels().some(p => p.id === "views")) G.AtriumDock.register(spec);
+    } else if (on) (G.AtriumDockPending ||= []).push(spec);
+  }
   function sync(feature) {
     intelSurfaces(feature);
+    if (feature === "slides" || feature === "savedViews") syncViewsPanel();
     for (const handle of commands.get(feature) ?? []) handle.dispose();
     commands.delete(feature);
     if (!enabled(feature) || !Object.hasOwn(G.AtriumButterCatalog, feature)) return;
@@ -28,7 +58,8 @@
     for (const spec of descriptor.commands) {
       if (!B.eligible(spec, "editor")) continue;
       const id = key(feature) + "." + spec.id;
-      handles.push(G.AtriumKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title, run() {
+      handles.push(G.AtriumKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title,
+        palette:!B.argumentSchema(spec).required?.length, run() {
         if (!enabled(feature)) return;
         const host = G.AtriumNavHost;
         if (B.argumentSchema(spec).required?.length) {host?.info("This command requires arguments."); return;}
@@ -57,7 +88,7 @@
   function surfaces({feature, title, editorActions}, handles) {
     if (!editorActions?.length) return;
     L.register("AtriumDocsFamily", {scripts:["project/docs-family.js"], css:["project/docs-family.css"], deps:["AtriumHistoryArtwork"]});
-    L.register("AtriumViewsPanel", {scripts:["project/views-panel.js"], deps:["AtriumDocsFamily"]});
+    L.register("AtriumViewsPanel", {scripts:["project/views-panel.js"], deps:["AtriumDocsFamily", "AtriumUIKit"]}, ["views-panel"]);
     L.register("AtriumDatasheetReader", {scripts:["notebook/datasheet-reader.js"], deps:["AtriumDocsFamily","AtriumDatasheets"]});
     for (const action of editorActions) {
       const id = key(feature) + "." + action.id, handle = editorActionHandlers[id];

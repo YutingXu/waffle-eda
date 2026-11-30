@@ -86,27 +86,80 @@ async function checkGuardedConfigure(page) {
   assert.equal(result.restored, true);
 }
 
-const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
+const assert=require("node:assert/strict"),{pathToFileURL}=require("node:url"),{appFile}=require("../support/app-source-paths.cjs");
 module.exports=async function(browser){
   const page=await browser.newPage({viewport:{width:1250,height:900},hasTouch:true});const errors=[],tableRequests=[];
   page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(10000);
   page.on("request",r=>{if(/\/(?:table-[a-z-]+|butter-tables)\.(?:js|css)$/.test(r.url()))tableRequests.push(r.url());});
   try{
-    await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
+    await page.goto(pathToFileURL(appFile("index.html")).href);
     await page.getByRole("button",{name:/^(Try the Demo|Load a demo)$/i}).click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     assert.deepEqual(await page.evaluate(()=>[AtriumPrefs.get("butter.tables")===true,!!globalThis.AtriumTableData,
-      !!globalThis.AtriumTableVisual,!!globalThis.AtriumTableEditor]),[false,false,false,false]);
-    await page.evaluate(async()=>{
-      const h=AtriumNavHost;h.selectDocument(h.project().documents.find(d=>d.kind==="schematic").id);
-      const editor=await AtriumLazy.need("AtriumSheetWidgetEditor"),i=AtriumSheetWidgets.make("table",[12,20]);
-      h.edit(()=>{h.doc().items.push(i);},"Place table",[i]);h.select([i.id],i.id);editor.open(i.id,h);
+      !!globalThis.AtriumTableVisual,!!globalThis.AtriumTableEditor]),[true,false,false,false]);
+    // Quick Search hides argument-only butter.tables.* commands while AtriumKeymap.commands() keeps them all.
+    const paletteCheck=await page.evaluate(async()=>{
+      await AtriumLazy.need("AtriumPalette");
+      const all=AtriumKeymap.commands().filter(c=>c.id.startsWith("butter.tables.")).map(c=>c.id);
+      return {all, zeroArg:all.filter(id=>!AtriumButter.argumentSchema(AtriumButterCatalog.tables.commands.find(s=>"butter.tables."+s.id===id)).required?.length)};
     });
+    assert.ok(paletteCheck.all.includes("butter.tables.list") && paletteCheck.all.includes("butter.tables.edit-cells"));
+    await page.locator('.work-menu[data-menu="view"] > summary').click();
+    await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
+    const paletteInput=page.locator("#palette").getByRole("combobox");
+    await paletteInput.fill(">butter.tables.");
+    await page.waitForFunction(()=>!!document.querySelector("#palette [role=listbox]"));
+    const paletteIds=await page.locator("#palette [role=option]").evaluateAll(rows=>rows.map(r=>r.textContent.trim()));
+    assert.ok(!paletteIds.some(t=>/Edit Table Cells|Describe Table/i.test(t)),"argument-only table commands stay out of Quick Search: "+paletteIds.join(", "));
+    await page.keyboard.press("Escape");
+
+    // Direct v1 table placement via Quick Search /table and Active Bar Widgets when butter.tables is true.
+    await page.evaluate(()=>{AtriumNavHost.selectDocument(AtriumNavHost.project().documents.find(d=>d.kind==="schematic").id);});
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("/");
+    await paletteInput.fill("table");
+    const tableOption=page.locator("#palette").getByRole("option",{name:/^Table\b/}).first();
+    await tableOption.waitFor();
+    await tableOption.click();
+    await page.waitForFunction(()=>AtriumNavHost.doc().items.some(i=>i.widget?.type==="table" && i.widget.state?.tableVersion===1));
+    const directInfo=await page.evaluate(async()=>{
+      const h=AtriumNavHost,d=h.doc(),placed=d.items.find(i=>i.widget?.type==="table" && i.widget.state?.tableVersion===1);
+      await AtriumLazy.need("AtriumButterEditor");
+      const listed=(await AtriumButter.run("butter.tables.list",{documentId:d.id})).result.tables;
+      h.act("undo");
+      const afterUndo=d.items.some(i=>i.id===placed.id);
+      h.act("redo");
+      const afterRedo=d.items.some(i=>i.id===placed.id && i.widget.state?.tableVersion===1);
+      const fromBar=(await AtriumWidgetCatalogue.toolGroups.widgets()).find(row=>row.id==="widget:table");
+      const barItem=await fromBar.run();
+      return {
+        placedV1:placed.widget.state.tableVersion===1,
+        columns:placed.widget.state.columns.map(c=>c.title),
+        listed:listed.some(t=>t.itemId===placed.id && t.full===true),
+        afterUndo, afterRedo,
+        barV1:barItem?.widget?.state?.tableVersion===1,
+        barColumns:barItem?.widget?.state?.columns?.map(c=>c.title)
+      };
+    });
+    assert.deepEqual(directInfo,{placedV1:true,columns:["Item","Value"],listed:true,afterUndo:false,afterRedo:true,barV1:true,barColumns:["Item","Value"]});
+
+    // Explicit opt-out disables tables cleanly and falls back to legacy table placement.
+    tableRequests.length=0;
+    await page.evaluate(async()=>{
+      const h=AtriumNavHost;
+      await AtriumPrefs.set("butter.tables",false);
+      const runtime=await AtriumLazy.need("AtriumSheetWidgetRuntime");
+      const entry=runtime.entries({host:h,docId:h.currentId(),kind:"schematic",selection:[],point:[15,15]}).find(e=>e.key==="widget:table");
+      const legacy=await entry.run({context:{host:h,docId:h.currentId(),kind:"schematic",selection:[],point:[15,15]},values:{},argument:""});
+      const editor=await AtriumLazy.need("AtriumSheetWidgetEditor");
+      h.select([legacy.id],legacy.id);editor.open(legacy.id,h);
+    });
+    assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.filter(i=>i.widget?.type==="table" && !i.widget.state?.tableVersion).length),1);
     assert.equal(await page.getByRole("button",{name:"Upgrade to full table"}).count(),0);
     assert.deepEqual(tableRequests,[]);
     await page.getByRole("dialog").last().getByRole("button",{name:"Done",exact:true}).click();
     await page.evaluate(async()=>{
-      const h=AtriumNavHost, item=h.doc().items.find(entry=>entry.widget?.type==="table");
+      const h=AtriumNavHost, item=h.doc().items.find(entry=>entry.widget?.type==="table" && !entry.widget.state?.tableVersion);
       await AtriumPrefs.set("butter.tables",true);
       AtriumSheetWidgetEditor.open(item.id,h);
     });

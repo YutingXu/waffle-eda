@@ -3,16 +3,56 @@
 // reorder, a removed frame, the presentation bar with notes, return on End, and the empty deck.
 const assert = require("node:assert/strict");
 const S = require("../support/docs-family-ui.cjs");
+const {openPanelsMenu, windowPanel} = require("../support/window-panels.cjs");
 
 module.exports = async function slidesUI(browser) {
   const page = await S.editor(browser);
   try {
     await S.slidesProject(page);
-    assert.deepEqual(await S.commands(page, "butter.slides."), [], "flag off registers nothing");
-    await S.enable(page, ["savedViews", "slides"]);
-    await S.run(page, "butter.slides.panel");
+    await page.waitForFunction(() => globalThis.AtriumPrefs?.get("butter.slides") === true &&
+      AtriumKeymap.commands().some(c => c.id.startsWith("butter.slides.")));
+    assert.ok(!page.scripts.includes("views-panel.js"), "the panel loads only when opened");
+
+    // Window › Panels shows "Slides" when butter.savedViews is off; clicking it opens the standalone Slides panel.
+    const sub = await openPanelsMenu(page);
+    const panelEntry = sub.locator('[data-dock-target="views"]');
+    await panelEntry.waitFor();
+    assert.equal(await panelEntry.textContent(), "Slides");
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+
+    // Quick Search hides argument-only butter.slides.* commands while AtriumKeymap.commands() keeps them all.
+    await page.locator('.work-menu[data-menu="view"] > summary').click();
+    await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
+    const paletteInput = page.locator("#palette").getByRole("combobox");
+    await paletteInput.fill(">butter.slides.");
+    await page.waitForFunction(() => !!document.querySelector("#palette [role=listbox]"));
+    const paletteRows = await page.locator("#palette [role=option]").evaluateAll(rows => rows.map(r => r.textContent.trim()));
+    assert.ok(!paletteRows.some(t => /Add Slide|Update Slide|Remove Slide/i.test(t)), "argument-only slide commands stay out of Quick Search");
+    await page.keyboard.press("Escape");
+
+    await windowPanel(page, "views");
     const panel = page.locator(".panel-views"), pane = panel.locator("[data-pane=slides]");
     const tiles = pane.locator(".docs-strip .ui-thumb");
+    await tiles.first().waitFor();
+    assert.equal(await panel.locator("#views-heading").textContent(), "Slides");
+    assert.equal(await panel.locator(".ui-tabs").isHidden(), true, "standalone Slides hides the tab strip");
+
+    // Toggling butter.savedViews updates the Window › Panels item and panel heading to "Views", and back to "Slides".
+    await S.enable(page, ["savedViews"]);
+    assert.equal(await panel.locator("#views-heading").textContent(), "Views");
+    assert.equal(await panel.locator(".ui-tabs").isHidden(), false);
+    assert.equal(await panel.getByRole("tab", {name:"Slides"}).getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').textContent(), "Views");
+
+    // Explicit opt-out disables Slides cleanly and removes the Window › Panels entry when Saved Views is also off.
+    await page.evaluate(() => { AtriumPrefs.set("butter.savedViews", false); AtriumPrefs.set("butter.slides", false); });
+    await panel.waitFor({state:"hidden"});
+    assert.deepEqual(await S.commands(page, "butter.slides."), [], "explicit false unregisters slides commands");
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').count(), 0);
+    await S.enable(page, ["slides"]);
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').textContent(), "Slides");
+    await S.enable(page, ["savedViews"]);
+    await S.run(page, "butter.slides.panel");
     await tiles.first().waitFor();
     assert.equal(await panel.getByRole("tab", {name:"Slides"}).getAttribute("aria-selected"), "true");
     assert.equal(await tiles.count(), 3);
@@ -140,6 +180,9 @@ module.exports = async function slidesUI(browser) {
     await pane.locator(".ui-empty", {hasText:"No slides"}).waitFor();
     assert.equal(await pane.getByRole("button", {name:"Present", exact:true}).isDisabled(), true);
     assert.equal(await pane.getByRole("button", {name:"Export PDF…"}).isDisabled(), true);
+    await page.evaluate(() => AtriumPrefs.set("butter.savedViews", false));
+    await page.waitForFunction(() => document.querySelector(".panel-views #views-heading")?.textContent === "Slides");
+    assert.doesNotMatch(await pane.locator(".ui-empty").textContent(), /save a view|saved view/i);
     await pane.getByRole("button", {name:"Add current frame"}).click();
     await page.waitForFunction(() => AtriumNavHost.project().slides.length === 1);
     assert.deepEqual(page.errors, []);

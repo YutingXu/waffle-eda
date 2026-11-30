@@ -176,7 +176,7 @@ globalThis.AtriumNavCommon = (() => {
   }
   function openPaletteAction(action, continuation, at) {
     const entrance = globalThis.AtriumKeymap?.command?.(action)?.palette;
-    if (entrance === undefined) return false;
+    if (typeof entrance !== "string") return false;
     openPalette(entrance,continuation,at);
     return true;
   }

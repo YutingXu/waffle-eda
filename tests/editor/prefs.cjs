@@ -118,25 +118,29 @@ assert.deepEqual(JSON.parse(P.exportJSON()).values, optIns);
 P.reset();
 // A graduated Butter feature (AtriumPrefs.GRADUATED) is on by default in prefs and labs alike.
 // A stored false still turns it off; Reset brings the default back. Beta features stay off.
-assert.deepEqual(P.GRADUATED, ["links"]);
+assert.deepEqual(P.GRADUATED, ["links", "tables", "slides"]);
 assert.ok(Object.isFrozen(P.GRADUATED));
-assert.equal(P.get("butter.links"), true);
-assert.equal(labs.butterEnabled("links"), true);
+for (const feature of P.GRADUATED) {
+  assert.equal(P.get("butter." + feature), true);
+  assert.equal(labs.butterEnabled(feature), true);
+}
 assert.equal(P.get("butter.query"), false);
 assert.equal(labs.butterEnabled("query"), false);
-const graduatedEvents = [], offGraduated = P.on("butter.links", event => graduatedEvents.push(event.value));
-P.set("butter.links", true);
-assert.equal(JSON.parse(store.get(P.STORE) ?? "{\"values\":{}}").values["butter.links"], undefined, "the default is not stored");
-P.set("butter.links", false);
-assert.equal(P.get("butter.links"), false);
-assert.equal(labs.butterEnabled("links"), false);
-assert.equal(JSON.parse(store.get(P.STORE)).values["butter.links"], false);
-P.reload();
-assert.equal(P.get("butter.links"), false, "an explicit off switch survives a reload");
-P.reset(["butter.links"]);
-assert.equal(P.get("butter.links"), true);
-assert.deepEqual(graduatedEvents, [false, true]);
-offGraduated();
+for (const feature of P.GRADUATED) {
+  const events = [], off = P.on("butter." + feature, event => events.push(event.value));
+  P.set("butter." + feature, true);
+  assert.equal(JSON.parse(store.get(P.STORE) ?? "{\"values\":{}}").values["butter." + feature], undefined, "the default is not stored");
+  P.set("butter." + feature, false);
+  assert.equal(P.get("butter." + feature), false);
+  assert.equal(labs.butterEnabled(feature), false);
+  assert.equal(JSON.parse(store.get(P.STORE)).values["butter." + feature], false);
+  P.reload();
+  assert.equal(P.get("butter." + feature), false, "an explicit off switch survives a reload");
+  P.reset(["butter." + feature]);
+  assert.equal(P.get("butter." + feature), true);
+  assert.deepEqual(events, [false, true]);
+  off();
+}
 store.set(P.STORE, JSON.stringify({format:P.FORMAT, version:P.VERSION, values:{"butter.links":"false"}}));
 P.reload();
 assert.equal(P.get("butter.links"), true, "only a stored boolean false turns a graduated feature off");
@@ -144,7 +148,7 @@ P.reset();
 const page=P.registerPage({id:"demo",title:"Demo",order:50,render(){}});
 assert.ok(P.pages().some(p=>p.id==="demo"));page.dispose();assert.ok(!P.pages().some(p=>p.id==="demo"));
 // Lazy-loaded and small.
-const size=require("node:fs").readFileSync(require("node:path").join(__dirname,"../..","app","editor","prefs.js")).length;
+const size=require("node:fs").readFileSync(require("../support/app-source-paths.cjs").appFile("prefs.js")).length;
 // Raised from 40,000 on 2026-11-19 after four features added settings. New feature pages should
 // self-register from their own lazy module with AtriumPrefs.registerPage (as camera.js does) rather than grow prefs.js.
 // 50,500 on 2026-11-19: the extend() hook that lets prefs-storage.js add tools' own keys to export and reset.

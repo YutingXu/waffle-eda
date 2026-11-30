@@ -11,6 +11,7 @@ module.exports = async function savedViewsUI(browser) {
     assert.deepEqual(await S.commands(page, "butter.savedViews."), [], "flag off registers nothing");
     assert.ok(!page.scripts.some(n => ["views-panel.js", "docs-family.js"].includes(n)), "flag off loads no family UI");
     await S.enable(page, ["savedViews"]);
+    await page.evaluate(() => AtriumPrefs.set("butter.slides", false));
     const ids = await S.commands(page, "butter.savedViews.");
     assert.ok(ids.includes("butter.savedViews.panel") && ids.includes("butter.savedViews.capture-current"));
     assert.ok(!page.scripts.includes("views-panel.js"), "the panel loads only when opened");
