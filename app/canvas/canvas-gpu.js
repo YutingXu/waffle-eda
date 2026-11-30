@@ -2638,10 +2638,11 @@ void main(){
     } else if (owner) owner.captionBoxes = null;
     // One band's content for its pass (in g's current transform), from these objects: also how a pan draws
     // the strips it uncovers (scrollText), with the objects there.
+    const copperBand = next => orderedBands.has(next) || !!observeLayers && exact.size > 0;
     function paintBand(g, next, items, all, details, entries, viewport, painted, bounds, layers) {
       const bandBounds = bounds?.include;
       const mine = next === last ? l => !own.has(nextOf(l)) : l => nextOf(l) === next;
-      if (orderedBands.has(next) || observeLayers && exact.size) I.drawBoard(g, all, doc, defs, scale, {...V.o2, skipPartBoxes: true, hidden: new Hide(opts.hidden || [], l => exact.has(l) && mine(l))}, bandPours, viewport, lod, painted, bandBounds);
+      if (copperBand(next)) I.drawBoard(g, all, doc, defs, scale, {...V.o2, skipPartBoxes: true, hidden: new Hide(opts.hidden || [], l => exact.has(l) && mine(l))}, bandPours, viewport, lod, painted, bandBounds);
       for (const [layer, list] of details || []) if (!exact.has(layer) && mine(layer)) {
         const captions = entries(list);
         if (painted) for (const {parent,p} of captions) painted(parent || p);
@@ -2654,7 +2655,9 @@ void main(){
     }
     // A pan can extend these bands only while they hold just text and pad captions drawn for this camera.
     T.valid = [0, 0];
-    T.strip = planning ? null : {paintBand, need: need.slice(), exact, lod: !!lod, cam: cam.slice(), padDetails: V.padDetails, o2: V.o2, gone: goneIds(opts)};
+    // drawBoard reports unknown bounds for copper drawn with level of detail, so a pan uploads each piece of those bands whole.
+    T.strip = planning ? null : {paintBand, need: need.slice(), exact, lod: !!lod, wholeBands: lod ? need.map(copperBand) : null,
+      cam: cam.slice(), padDetails: V.padDetails, o2: V.o2, gone: goneIds(opts)};
     // A raster callback can be interrupted by a foreground paint. Attribute
     // its transfers to the job that started it.
     const uploadCounter = area && T === st.wideText?.T ? "wideSliceUploadBytes" :
@@ -3143,7 +3146,9 @@ void main(){
     }
     const gone = P.gone?.length ? new Set(P.gone) : null, t = now();
     const all = e => e, boxes = st.scene.cache.boxes;
-    const cleared = fullPan && webKitGTK && gl.clearBufferfv && clearPanTextures(gl, T.bands);
+    // A band uploaded whole in every piece gains nothing from the clear.
+    const crop = fullPan && webKitGTK && gl.clearBufferfv ? T.bands.map((band, n) => !P.wholeBands?.[n]) : null;
+    const cleared = !!crop?.includes(true) && clearPanTextures(gl, T.bands.filter((band, n) => crop[n]));
     let blank = st.emptyStrip;
     for (const [sx, sy, tx, ty, w, h] of pieces) {
       const g = w >= h ? horizontal : vertical;
@@ -3158,7 +3163,7 @@ void main(){
       // until the exact frame at rest: a pan never stops to redraw whole bands for them.
       if (P.padDetails) details = padDetails(found, defs, scale, P.o2, doc, P.exact);
       P.need.forEach((next, n) => {
-        const band = T.bands[n], bounds = cleared ? bandRectangle(w, h, true) : null;
+        const band = T.bands[n], bounds = cleared && crop[n] ? bandRectangle(w, h, true) : null;
         let ink = P.lod;
         if (found.length || T.pours || ink) {
           g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h);
