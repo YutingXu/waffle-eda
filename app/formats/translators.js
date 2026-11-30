@@ -171,7 +171,7 @@ globalThis.AtriumTranslators = (() => {
     const selectedDbLib=files.some(f=>/\.(dblib|svndblib)$/i.test(f.name)) || options.translator==="altium-dblib";
     const detected = files.map(file => {
       if(selectedSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name))return format("altium","import");
-      if(selectedDbLib && /\.(csv|xlsx)$/i.test(file.name))return format("altium-dblib","import");
+      if(selectedDbLib && /\.(csv|tsv|txt|xlsx)$/i.test(file.name))return format("altium-dblib","import");
       const descriptor = R.detect(file.name, file.bytes);
       if (descriptor) return descriptor;
       const named = R.forName(file.name, null);

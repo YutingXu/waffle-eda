@@ -41,10 +41,12 @@ globalThis.AtriumLibraryImportDbLib = (() => {
   ]);
 
   function parseIni(text) {
+    const decoded = decodeText(text);
+    if (decoded.includes("\0")) throw Error("This .DbLib file is not valid text.");
     const sections = [];
     let current = {name: "", entries: {}};
     sections.push(current);
-    for (const raw of decodeText(text).split(/\r\n|\r|\n/)) {
+    for (const raw of decoded.split(/\r\n|\r|\n/)) {
       const line = raw.trim();
       if (!line || line.startsWith(";") || line.startsWith("#")) continue;
       if (line.startsWith("[") && line.endsWith("]")) {
@@ -156,9 +158,11 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     return {headers, rows};
   }
 
-  function parseCsv(input) {
+  function parseCsv(input, fileName = "") {
     const text = decodeText(input);
-    const grid = globalThis.AtriumReleasePreview?.csvRows?.(text, Infinity);
+    const firstLine = text.split(/\r\n|\r|\n/).find(l => l.trim()) || "";
+    const sep = /\.tsv$/i.test(fileName) || (firstLine.includes("\t") && !firstLine.includes(",")) ? "\t" : ",";
+    const grid = globalThis.AtriumReleasePreview?.csvRows?.(text, Infinity, sep);
     if (!grid) throw Error("CSV parser is unavailable in this build.");
     return tableFromGrid(grid);
   }
@@ -180,13 +184,25 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     return out;
   }
 
+  function resolveZipTarget(baseDir, target) {
+    const raw = String(target || "").replace(/\\/g, "/").trim();
+    if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw)) return "";
+    const parts = raw.startsWith("/") ? [] : baseDir.split("/").filter(Boolean);
+    for (const seg of raw.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") { if (parts.length) parts.pop(); }
+      else parts.push(seg);
+    }
+    return parts.join("/");
+  }
+
   function parseXlsx(bytes, opts = {}) {
     const unzip = globalThis.AtriumImportFormats?.unzip;
     const XML = globalThis.AtriumXML;
     if (!unzip || !XML) throw Error("XLSX parsing requires AtriumImportFormats and AtriumXML.");
     const entries = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0));
     const entryMap = new Map();
-    for (const [k, v] of entries) entryMap.set(k.replace(/\\/g, "/"), v);
+    for (const [k, v] of entries) entryMap.set(resolveZipTarget("", k), v);
     const xmlOf = path => {
       const raw = entryMap.get(path);
       return raw ? XML.parse(new TextDecoder("utf-8").decode(raw)) : null;
@@ -203,8 +219,10 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     if (relsDoc) {
       for (const rel of relsDoc.children || []) {
         if (rel.local === "Relationship" && rel.attrs.Id && rel.attrs.Target) {
-          const t = String(rel.attrs.Target).replace(/^\//, "");
-          rels.set(rel.attrs.Id, t.startsWith("xl/") ? t : "xl/" + t);
+          const resolved = resolveZipTarget("xl", rel.attrs.Target);
+          const target = resolved && !entryMap.has(resolved) && resolved.startsWith("xl/xl/") && entryMap.has(resolved.slice(3))
+            ? resolved.slice(3) : resolved;
+          if (target) rels.set(rel.attrs.Id, target);
         }
       }
     }
@@ -218,7 +236,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
       if (entryMap.has(target)) sheetSpecs.push({name: sh.attrs.name || `Sheet${sheetSpecs.length + 1}`, path: target});
     }
     if (!sheetSpecs.length) {
-      for (const path of [...entryMap.keys()].filter(k => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k)).sort()) {
+      for (const path of [...entryMap.keys()].filter(k => /^(?:xl\/)?worksheets\/sheet\d+\.xml$/i.test(k)).sort()) {
         sheetSpecs.push({name: path.split("/").pop().replace(/\.xml$/i, ""), path});
       }
     }
@@ -300,16 +318,45 @@ globalThis.AtriumLibraryImportDbLib = (() => {
       const p = parseSourceFile(f);
       const filePath = relNorm(f.path || f.name), fileBase = baseName(f.name).toLowerCase();
       for (const d of p.library || []) {
-        entries.push({def: d, file: f.name, sha256: f.sha256 || null, filePath, fileBase, sourceKind: p.sourceKind || d.source?.kind});
+        entries.push({
+          def: d, file: f.name, sha256: f.sha256 || null, filePath, fileBase,
+          fpFile: f.name, fpSha256: f.sha256 || null, fpPath: filePath, fpBase: fileBase,
+          sourceKind: p.sourceKind || d.source?.kind
+        });
       }
     }
     for (const lib of libraries) {
       for (const d of lib.defs || []) {
-        const srcFile = d.source?.file || "";
-        entries.push({def: d, file: srcFile || lib.name, sha256: d.source?.sha256 || null, filePath: relNorm(srcFile), fileBase: baseName(srcFile).toLowerCase(), sourceKind: d.source?.kind});
+        const srcFile = d.source?.file || d.stub?.files?.[0] || d.stub?.footprint || "";
+        const fpSrcFile = d.source?.footprint?.file || d.stub?.footprint || srcFile;
+        const sha256 = d.source?.sha256 || (srcFile && lib.digests?.[srcFile]) || null;
+        const fpSha256 = d.source?.footprint?.sha256 || (fpSrcFile && lib.digests?.[fpSrcFile]) || sha256;
+        entries.push({
+          def: d, lib, file: srcFile || lib.name, sha256,
+          filePath: relNorm(srcFile), fileBase: baseName(srcFile).toLowerCase(),
+          fpFile: fpSrcFile || lib.name, fpSha256,
+          fpPath: relNorm(fpSrcFile), fpBase: baseName(fpSrcFile).toLowerCase(),
+          sourceKind: d.source?.kind || d.stub?.kind
+        });
       }
     }
     return entries;
+  }
+
+  function applyMaterialized(entry, full) {
+    if (!full) return;
+    entry.def = full;
+    const srcFile = full.source?.file || entry.file;
+    const fpFile = full.source?.footprint?.file || full.source?.file || entry.fpFile;
+    entry.file = srcFile;
+    entry.sha256 = full.source?.sha256 || entry.sha256;
+    entry.filePath = relNorm(srcFile);
+    entry.fileBase = baseName(srcFile).toLowerCase();
+    entry.fpFile = fpFile;
+    entry.fpSha256 = full.source?.footprint?.sha256 || full.source?.sha256 || entry.fpSha256;
+    entry.fpPath = relNorm(fpFile);
+    entry.fpBase = baseName(fpFile).toLowerCase();
+    entry.sourceKind = full.source?.kind || entry.sourceKind;
   }
 
   function findMatch(entries, ref, pathHint, kind) {
@@ -321,15 +368,18 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     if (!candidates.length) return null;
     if (pathHint) {
       const wantRel = relNorm(pathHint), wantBase = baseName(pathHint).toLowerCase();
-      const byPath = candidates.filter(e => (e.filePath && (e.filePath === wantRel || e.filePath.endsWith("/" + wantRel))) || (wantBase && e.fileBase === wantBase));
+      const pathOf = e => kind === "footprint" ? (e.fpPath ?? e.filePath) : e.filePath;
+      const baseOf = e => kind === "footprint" ? (e.fpBase ?? e.fileBase) : e.fileBase;
+      const byPath = candidates.filter(e => {
+        const ep = pathOf(e), eb = baseOf(e);
+        return (ep && (ep === wantRel || ep.endsWith("/" + wantRel))) || (wantBase && eb === wantBase);
+      });
       if (byPath.length) return byPath[0];
     }
     return candidates[0];
   }
 
-  function buildDefinitions({config, rows = [], headers = [], mapping, sourceFiles = [], libraries = [], existing = [], fileName = "", sha256 = null, tableName = ""}) {
-    const map = mapping || autoMapping(config, headers);
-    const entries = collectPools(sourceFiles, libraries);
+  function buildFromEntries({config, rows = [], headers = [], existing = [], fileName = "", sha256 = null, tableName = ""}, entries, map) {
     const existingKeys = new Set((existing || []).filter(d => d.source?.kind === "altium-dblib").map(d => norm(d.source.file) + "\0" + norm(d.source.entry)));
     const controlCols = new Set([map.keyField, map.symbolRefField, map.symbolPathField, map.footprintRefField, map.footprintPathField, map.descriptionField, map.commentField].filter(Boolean).map(norm));
     const configuredParams = new Map((config?.parameters || []).map(p => [norm(p.field), p.name]));
@@ -393,7 +443,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
         ...(tableName ? {table: tableName} : {}),
         date: today(),
         ...(symHit ? {symbol: {file: symHit.file, ...(symHit.sha256 ? {sha256: symHit.sha256} : {}), entry: symDef.name}} : {}),
-        ...(fpHit ? {footprint: {file: fpHit.file, ...(fpHit.sha256 ? {sha256: fpHit.sha256} : {}), entry: fpDef.footprint.name || fpDef.name}} : {})
+        ...(fpHit ? {footprint: {file: fpHit.fpFile || fpHit.file, ...(fpHit.fpSha256 || fpHit.sha256 ? {sha256: fpHit.fpSha256 || fpHit.sha256} : {}), entry: fpDef.footprint.name || fpDef.name}} : {})
       };
 
       const def = {
@@ -441,12 +491,56 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     return {library, report, previews};
   }
 
+  function buildDefinitions(opts = {}) {
+    const map = opts.mapping || autoMapping(opts.config, opts.headers || []);
+    const entries = collectPools(opts.sourceFiles, opts.libraries);
+    return buildFromEntries(opts, entries, map);
+  }
+
+  async function buildDefinitionsAsync(opts = {}) {
+    const S = globalThis.AtriumLibrarySources;
+    let libraries = opts.libraries || [];
+    if (S?.openMetadata && libraries.some(l => l.unopened)) {
+      await Promise.all(libraries.map(l => l.unopened ? S.openMetadata(l.id)?.catch(() => null) : null));
+      if (S.libraries) libraries = S.libraries();
+    }
+    const map = opts.mapping || autoMapping(opts.config, opts.headers || []);
+    const entries = collectPools(opts.sourceFiles, libraries);
+    const rows = opts.rows || [];
+    const matchedStubs = new Set();
+    for (const row of rows) {
+      const symRef = map.symbolRefField ? String(row[map.symbolRefField] ?? "").trim() : "";
+      const fpRef = map.footprintRefField ? String(row[map.footprintRefField] ?? "").trim() : "";
+      const symPath = map.symbolPathField ? String(row[map.symbolPathField] ?? "").trim() : "";
+      const fpPath = map.footprintPathField ? String(row[map.footprintPathField] ?? "").trim() : "";
+      for (const hit of [symRef && findMatch(entries, symRef, symPath, "symbol"), fpRef && findMatch(entries, fpRef, fpPath, "footprint")]) {
+        if (hit?.def?.stub && hit.lib) matchedStubs.add(hit);
+      }
+    }
+    if (matchedStubs.size && S?.load) {
+      const pending = new Map();
+      for (const entry of matchedStubs) {
+        let byId = pending.get(entry.lib);
+        if (!byId) pending.set(entry.lib, byId = new Map());
+        if (!byId.has(entry.def.id)) byId.set(entry.def.id, S.load(entry.lib, entry.def.id));
+        applyMaterialized(entry, await byId.get(entry.def.id));
+      }
+    }
+    return buildFromEntries(opts, entries, map);
+  }
+
   // ------------------------------------------------------------------ UI Dialog (AtriumShell.dialog + AtriumUIKit)
-  function pickFilesInput(accept, onPick) {
+  function pickFilesInput(accept, onPick, onError) {
     const input = document.createElement("input");
     input.type = "file"; input.multiple = true; if (accept) input.accept = accept;
     input.hidden = true;
-    input.onchange = () => { const list = [...(input.files || [])]; input.remove(); if (list.length) onPick(list); };
+    input.onchange = async () => {
+      const list = [...(input.files || [])];
+      input.remove();
+      if (!list.length) return;
+      try { await onPick(list); }
+      catch (err) { onError?.(err); }
+    };
     input.addEventListener("cancel", () => input.remove());
     document.body.append(input); input.click();
   }
@@ -469,6 +563,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
       rows: [],
       sourceFiles: [],
       mapping: null,
+      errorMessage: "",
       built: {library: [], report: {total: 0, paired: 0, unmatched: [], mismatches: []}, previews: []}
     };
 
@@ -508,33 +603,54 @@ globalThis.AtriumLibraryImportDbLib = (() => {
 
     const previewSlot = k.el("div");
     const summaryStatus = k.statusLine("Select a CSV or XLSX table (and optional .DbLib/.SVNDbLib) to preview.");
-    const importAction = {
-      label: "Import components",
-      primary: true,
-      run: async () => {
-        if (!state.built.library.length) return false;
-        const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
-        if (!project) return false;
-        ctx.edit(() => {
-          for (const def of state.built.library) {
-            project.library.push(def);
-            globalThis.AtriumLibraryStore?.hoist(project, def);
-          }
-        });
-        ctx.info?.(`Imported ${state.built.library.length} database library component${state.built.library.length === 1 ? "" : "s"} as drafts.`);
-        opts.done?.("project");
-        return true;
-      }
+    const setStatus = (text, toneName) => {
+      const target = summaryStatus.querySelector(".ui-status-text") || summaryStatus;
+      target.textContent = text;
+      if (toneName) summaryStatus.dataset.tone = toneName;
+      else delete summaryStatus.dataset.tone;
     };
 
     function syncNotice() {
       noticeSlot.textContent = "";
-      if (state.config?.needsExternalExport) {
+      if (state.errorMessage) {
+        noticeSlot.append(k.notice({tone: "danger", live: true, title: "Couldn’t read file", text: state.errorMessage}));
+      } else if (state.config?.needsExternalExport) {
         noticeSlot.append(k.notice({tone: "warn", title: "External database connection detected",
           text: `${state.config.databaseType || "Database"} (${state.config.dataSourceHint || "ODBC/OLEDB"}) cannot be queried directly in the browser. Export the component table to CSV or XLSX and load it below.`}));
       } else {
         noticeSlot.append(k.notice({tone: "info", text: "Load an optional .DbLib/.SVNDbLib INI manifest, a CSV or XLSX component table, and referenced .SchLib/.PcbLib/.IntLib files."}));
       }
+    }
+
+    const importAction = {
+      label: "Import components",
+      primary: true,
+      run: async () => {
+        try {
+          if (!state.built.library.length) return false;
+          const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+          if (!project) return false;
+          ctx.edit(() => {
+            for (const def of state.built.library) {
+              project.library.push(def);
+              globalThis.AtriumLibraryStore?.hoist(project, def);
+            }
+          });
+          ctx.info?.(`Imported ${state.built.library.length} database library component${state.built.library.length === 1 ? "" : "s"} as drafts.`);
+          opts.done?.("project");
+          return true;
+        } catch (err) {
+          reportError(err);
+          return false;
+        }
+      }
+    };
+
+    function reportError(err) {
+      state.errorMessage = err?.message || String(err || "Could not read selected file.");
+      syncNotice();
+      setStatus(state.errorMessage, "danger");
+      if (importAction.button) importAction.button.disabled = true;
     }
 
     function syncMappingOptions() {
@@ -552,84 +668,106 @@ globalThis.AtriumLibraryImportDbLib = (() => {
       }
     }
 
-    function recompute() {
+    let recomputeSeq = 0;
+    async function recompute() {
+      const seq = ++recomputeSeq;
       syncNotice();
       previewSlot.textContent = "";
       if (!state.rows.length) {
         previewSlot.append(k.empty({text: "No component rows loaded yet."}));
-        summaryStatus.textContent = "Select a CSV or XLSX table (and optional .DbLib/.SVNDbLib) to preview.";
+        setStatus(state.errorMessage || "Select a CSV or XLSX table (and optional .DbLib/.SVNDbLib) to preview.", state.errorMessage ? "danger" : null);
         if (importAction.button) { importAction.button.disabled = true; importAction.button.textContent = "Import components"; }
         return;
       }
-      const libraries = globalThis.AtriumLibrarySources?.libraries?.() || [];
-      const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
-      state.built = buildDefinitions({
-        config: state.config, rows: state.rows, headers: state.headers, mapping: state.mapping,
-        sourceFiles: state.sourceFiles, libraries, existing: project?.library || [],
-        fileName: state.configFile || state.tableFile || "", tableName: state.sheetName || state.config?.tableName || ""
-      });
-      const shown = state.built.previews.slice(0, 50);
-      previewSlot.append(k.analysisTable(["Key", "Symbol", "Footprint", "Status"], shown, row => {
-        const tr = k.el("tr");
-        const stCell = k.el("td"); stCell.append(k.badge(row.status, row.tone));
-        tr.append(k.el("td", null, row.key), k.el("td", null, row.symbol), k.el("td", null, row.footprint), stCell);
-        return tr;
-      }));
-      const count = state.built.library.length;
-      summaryStatus.textContent = `${state.rows.length} rows · ${state.built.report.paired} paired · ${count} ready to import`;
-      if (importAction.button) {
-        importAction.button.disabled = !count;
-        importAction.button.textContent = count ? `Import ${count} component${count === 1 ? "" : "s"}` : "Import components";
+      if (importAction.button) importAction.button.disabled = true;
+      setStatus("Resolving component references…");
+      try {
+        const libraries = globalThis.AtriumLibrarySources?.libraries?.() || [];
+        const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+        const built = await buildDefinitionsAsync({
+          config: state.config, rows: state.rows, headers: state.headers, mapping: state.mapping,
+          sourceFiles: state.sourceFiles, libraries, existing: project?.library || [],
+          fileName: state.configFile || state.tableFile || "", tableName: state.sheetName || state.config?.tableName || ""
+        });
+        if (seq !== recomputeSeq) return;
+        state.built = built;
+        const shown = built.previews.slice(0, 50);
+        previewSlot.append(k.analysisTable(["Key", "Symbol", "Footprint", "Status"], shown, row => {
+          const tr = k.el("tr");
+          const stCell = k.el("td"); stCell.append(k.badge(row.status, row.tone));
+          tr.append(k.el("td", null, row.key), k.el("td", null, row.symbol), k.el("td", null, row.footprint), stCell);
+          return tr;
+        }));
+        const count = built.library.length;
+        setStatus(`${state.rows.length} rows · ${built.report.paired} paired · ${count} ready to import`);
+        if (importAction.button) {
+          importAction.button.disabled = !count;
+          importAction.button.textContent = count ? `Import ${count} component${count === 1 ? "" : "s"}` : "Import components";
+        }
+      } catch (err) {
+        if (seq === recomputeSeq) reportError(err);
       }
     }
 
     async function ingestFiles(files) {
-      for (const file of files) {
-        const bytes = await readFileBytes(file), lower = file.name.toLowerCase();
-        if (/\.(?:dblib|svndblib)$/.test(lower)) {
-          state.configFile = file.name;
-          state.config = parseDbLib(bytes, file.name);
-          dbBadge.textContent = file.name;
-          if (state.headers.length) state.mapping = autoMapping(state.config, state.headers);
-        } else if (/\.(?:csv|tsv|txt)$/.test(lower)) {
-          state.tableFile = file.name; state.tableBytes = bytes; state.tableExt = "csv";
-          state.xlsx = null; state.sheetName = "";
-          const parsed = parseCsv(bytes);
-          state.headers = parsed.headers; state.rows = parsed.rows;
-          sheetSelect.textContent = ""; sheetSelect.disabled = true;
-          tableBadge.textContent = `${file.name} (${parsed.rows.length} rows)`;
-          state.mapping = autoMapping(state.config, state.headers);
-        } else if (/\.xlsx$/.test(lower)) {
-          state.tableFile = file.name; state.tableBytes = bytes; state.tableExt = "xlsx";
-          state.xlsx = parseXlsx(bytes, {sheet: state.config?.tableName});
-          state.sheetName = state.xlsx.sheetName;
-          state.headers = state.xlsx.headers; state.rows = state.xlsx.rows;
-          sheetSelect.textContent = "";
-          for (const sh of state.xlsx.sheets) {
-            const opt = document.createElement("option");
-            opt.value = sh.name; opt.textContent = sh.name;
-            sheetSelect.append(opt);
+      try {
+        state.errorMessage = "";
+        for (const file of files) {
+          const bytes = await readFileBytes(file), lower = file.name.toLowerCase();
+          if (/\.(?:dblib|svndblib)$/.test(lower)) {
+            const config = parseDbLib(bytes, file.name);
+            state.configFile = file.name;
+            state.config = config;
+            dbBadge.textContent = file.name;
+            if (state.headers.length) state.mapping = autoMapping(state.config, state.headers);
+          } else if (/\.(?:csv|tsv|txt)$/.test(lower)) {
+            const parsed = parseCsv(bytes, file.name);
+            state.tableFile = file.name; state.tableBytes = bytes; state.tableExt = "csv";
+            state.xlsx = null; state.sheetName = "";
+            state.headers = parsed.headers; state.rows = parsed.rows;
+            sheetSelect.textContent = ""; sheetSelect.disabled = true;
+            tableBadge.textContent = `${file.name} (${parsed.rows.length} rows)`;
+            state.mapping = autoMapping(state.config, state.headers);
+          } else if (/\.xlsx$/.test(lower)) {
+            const xlsx = parseXlsx(bytes, {sheet: state.config?.tableName});
+            state.tableFile = file.name; state.tableBytes = bytes; state.tableExt = "xlsx";
+            state.xlsx = xlsx;
+            state.sheetName = xlsx.sheetName;
+            state.headers = xlsx.headers; state.rows = xlsx.rows;
+            sheetSelect.textContent = "";
+            for (const sh of xlsx.sheets) {
+              const opt = document.createElement("option");
+              opt.value = sh.name; opt.textContent = sh.name;
+              sheetSelect.append(opt);
+            }
+            sheetSelect.value = state.sheetName;
+            sheetSelect.disabled = xlsx.sheets.length <= 1;
+            tableBadge.textContent = `${file.name} (${state.rows.length} rows)`;
+            state.mapping = autoMapping(state.config, state.headers);
+          } else if (/\.(?:schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/.test(lower)) {
+            const sha = globalThis.AtriumSourceFile?.sha256 ? AtriumSourceFile.sha256(bytes) : null;
+            const entry = {name: file.name, path: file.webkitRelativePath || file.name, bytes, sha256: sha};
+            parseSourceFile(entry);
+            state.sourceFiles = state.sourceFiles.filter(f => f.name !== file.name);
+            state.sourceFiles.push(entry);
+            libBadge.textContent = `${state.sourceFiles.length} library file${state.sourceFiles.length === 1 ? "" : "s"}`;
           }
-          sheetSelect.value = state.sheetName;
-          sheetSelect.disabled = state.xlsx.sheets.length <= 1;
-          tableBadge.textContent = `${file.name} (${state.rows.length} rows)`;
-          state.mapping = autoMapping(state.config, state.headers);
-        } else if (/\.(?:schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/.test(lower)) {
-          const sha = globalThis.AtriumSourceFile?.sha256 ? AtriumSourceFile.sha256(bytes) : null;
-          state.sourceFiles = state.sourceFiles.filter(f => f.name !== file.name);
-          state.sourceFiles.push({name: file.name, path: file.webkitRelativePath || file.name, bytes, sha256: sha});
-          libBadge.textContent = `${state.sourceFiles.length} library file${state.sourceFiles.length === 1 ? "" : "s"}`;
         }
+        syncMappingOptions();
+        await recompute();
+      } catch (err) {
+        reportError(err);
       }
-      syncMappingOptions();
-      recompute();
     }
 
     const filesSec = k.section("Source files");
-    const dbRow = k.el("div", "ui-row"); dbRow.append(k.button("Choose .DbLib…", {size: "sm", run: () => pickFilesInput(".dblib,.svndblib", ingestFiles)}), dbBadge);
-    const tblRow = k.el("div", "ui-row"); tblRow.append(k.button("Choose CSV / XLSX…", {size: "sm", run: () => pickFilesInput(".csv,.xlsx", ingestFiles)}), tableBadge, sheetSelect);
-    const libRow = k.el("div", "ui-row"); libRow.append(k.button("Add .SchLib / .PcbLib…", {size: "sm", run: () => pickFilesInput(".schlib,.pcblib,.intlib,.lbr,.kicad_sym,.kicad_mod", ingestFiles)}), libBadge);
-    filesSec.append(k.propRow("Manifest", dbRow), k.propRow("Table", tblRow), k.propRow("Libraries", libRow));
+    const inline = (...items) => { const row = k.el("div", "lib-prop-inline"); row.append(...items); return row; };
+    filesSec.append(
+      k.propRow("Manifest", inline(k.button("Choose .DbLib…", {size: "sm", run: () => pickFilesInput(".dblib,.svndblib", ingestFiles, reportError)}), dbBadge)),
+      k.propRow("Table", inline(k.button("Choose CSV / XLSX…", {size: "sm", run: () => pickFilesInput(".csv,.tsv,.txt,.xlsx", ingestFiles, reportError)}), tableBadge)),
+      k.propRow("Excel sheet", sheetSelect),
+      k.propRow("Libraries", inline(k.button("Add .SchLib / .PcbLib…", {size: "sm", run: () => pickFilesInput(".schlib,.pcblib,.intlib,.lbr,.kicad_sym,.kicad_mod", ingestFiles, reportError)}), libBadge))
+    );
 
     const prevSec = k.section("Components");
     prevSec.append(previewSlot, summaryStatus);
@@ -637,7 +775,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     syncMappingOptions();
     recompute();
     const dlg = dialogHost.dialog({
-      title: "Import Altium DbLib…",
+      title: "Import Altium DbLib",
       label: "Import Altium DbLib",
       body: [noticeSlot, filesSec, mappingSection, prevSec],
       actions: [{label: "Cancel"}, importAction]
@@ -646,5 +784,5 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     return dlg;
   }
 
-  return Object.freeze({parseDbLib, parseCsv, parseXlsx, autoMapping, buildDefinitions, openDialog});
+  return Object.freeze({parseDbLib, parseCsv, parseXlsx, autoMapping, buildDefinitions, buildDefinitionsAsync, openDialog});
 })();

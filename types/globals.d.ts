@@ -712,6 +712,7 @@ declare var AtriumLibraryDiff: AtriumGen<"AtriumLibraryDiff">; // app/library-di
 declare var AtriumLibraryEditor: AtriumGen<"AtriumLibraryEditor">; // app/library-editor.js
 declare var AtriumLibraryFamiliesUI: AtriumGen<"AtriumLibraryFamiliesUI">; // app/library-families-ui.js
 declare var AtriumLibraryImportAltium: AtriumGen<"AtriumLibraryImportAltium">; // app/library-import-altium.js
+declare var AtriumLibraryImportDbLib: AtriumGen<"AtriumLibraryImportDbLib">; // app/library/library-import-dblib.js
 declare var AtriumLibraryImportKiCad: AtriumGen<"AtriumLibraryImportKiCad">; // app/library-import-kicad.js
 declare var AtriumLibrarySources: AtriumGen<"AtriumLibrarySources">; // app/library-sources.js
 declare var AtriumLibrarySourcesUI: AtriumGen<"AtriumLibrarySourcesUI">; // app/library-sources-ui.js

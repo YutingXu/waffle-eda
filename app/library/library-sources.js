@@ -1192,7 +1192,8 @@ globalThis.AtriumLibrarySources = (() => {
       const provider = entry.provider || state.providers.get(lib.folder) || await providerFor(folders().find(f => f.id === lib.folder) || {});
       if (!provider) throw Error("Rescan " + lib.name + " to read its files again.");
       entry.provider = provider;
-      if (stub.stub.kind === "altium" && !globalThis.AtriumLibraryImportAltium && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImport");
+      if ((stub.stub.kind === "altium" || stub.stub.kind === "intlib") && (!globalThis.AtriumLibraryImportAltium || !globalThis.AtriumIO?.read) && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImport");
+      if (stub.stub.kind === "lbr" && !globalThis.AtriumEagleImport?.readLibrary && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImportFormats");
       const parsed = new Map();
       for (const path of needs(stub)) parsed.set(path, await fileFor(entry, lib, provider, path));
       const def = buildDefinition(stub, parsed, lib.attribution, lib);

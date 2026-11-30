@@ -358,7 +358,7 @@ globalThis.AtriumSCH = (() => {
             const count=numeric(r.DESIMPCOUNT,-1);
             let pads=[];
             if(count>=0||r.DESIMP0!=null){
-              const limit=count>=0?count:16;
+              const limit=Math.min(count>=0?count:16,4096);
               for(let k=0;k<limit;k++){
                 const v=r["DESIMP"+k];
                 if(v!=null&&String(v).trim()!=="")pads.push(String(v).trim());
@@ -379,7 +379,7 @@ globalThis.AtriumSCH = (() => {
         if(t===45){
           const type=(r.MODELTYPE||"PCBLIB").toUpperCase(),dataFiles=[];
           const dfCount=numeric(r.DATAFILECOUNT,-1);
-          for(let k=0;k<(dfCount>=0?dfCount:16);k++){
+          for(let k=0;k<Math.min(dfCount>=0?dfCount:16,256);k++){
             const ent=r["MODELDATAFILEENTITY"+k],kind=r["MODELDATAFILEKIND"+k];
             if(ent==null&&kind==null){if(dfCount<0)break;continue;}
             dataFiles.push({entity:ent||"",kind:kind||""});

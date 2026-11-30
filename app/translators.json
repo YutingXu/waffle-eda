@@ -10,7 +10,7 @@
   {
     "id": "altium-dblib", "label": "Altium Database Library", "import": true, "export": false,
     "adapter": {"import": "design"},
-    "extensions": [".dblib", ".svndblib"], "libraryExtensions": [".dblib", ".svndblib"],
+    "extensions": [".dblib", ".svndblib", ".xlsx", ".tsv"], "libraryExtensions": [".dblib", ".svndblib", ".xlsx", ".tsv"],
     "group": "design",
     "modules": {"import": ["import-formats", "library-import-dblib"]}
   },

@@ -200,7 +200,7 @@ MODULES = {
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).
     "library-import-kicad": _app("library/library-import-kicad", "import-kicad", "library-store"),
     "catalogue": _app("library/catalogue", "model", "component-families"),
-    "library-sources": _app("library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io"),
+    "library-sources": _app("library/library-sources", "library", "catalogue", "library-import-kicad", "altium-io", "import-eagle"),
     "import-eagle": _app("formats/import-eagle", "sexpr", "component-families"),
     "import-easyeda": _app("formats/import-easyeda", "sexpr"),
     "export-eagle": _app("formats/export-eagle", "model", "erc", "board-shape", "import-eagle", "source-file", "translator-provenance"),

@@ -256,10 +256,10 @@ globalThis.AtriumTranslatorAdapters = (() => {
     const D = globalThis.AtriumLibraryImportDbLib;
     if (!D) throw Error("Database library importer is unavailable in this build.");
     const manifest = files.find(f => /\.(dblib|svndblib)$/i.test(f.name));
-    const table = files.find(f => /\.(csv|xlsx)$/i.test(f.name));
+    const table = files.find(f => /\.(csv|tsv|txt|xlsx)$/i.test(f.name));
     if (!table) throw Error("Select the .DbLib/.SVNDbLib together with its CSV or XLSX component table.");
     const config = manifest ? D.parseDbLib(manifest.bytes, manifest.name) : null;
-    const parsedTable = /\.xlsx$/i.test(table.name) ? D.parseXlsx(table.bytes, {sheet: config?.tableName}) : D.parseCsv(table.bytes);
+    const parsedTable = /\.xlsx$/i.test(table.name) ? D.parseXlsx(table.bytes, {sheet: config?.tableName}) : D.parseCsv(table.bytes, table.name);
     const sourceFiles = files.filter(f => /\.(schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/i.test(f.name))
       .map(f => ({name: f.name, path: f.path || f.name, bytes: f.bytes, sha256: AtriumSourceFile.sha256(f.bytes)}));
     const built = D.buildDefinitions({config, rows: parsedTable.rows, headers: parsedTable.headers, sourceFiles,

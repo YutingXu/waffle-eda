@@ -19,6 +19,7 @@ for (const m of [
   "catalogue", "library-sources",
   "resolved-geometry-curves", "resolved-geometry", "geometry-material",
   "land-contours", "mask-openings", "viastack", "fab-outputs", "bom", "variants",
+  "sch-appearance", "canvas", "netlist", "kicad-export", "kicad-schematic", "design-reader",
   "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators"
 ]) {
   try { require(appFile(m + ".js")); }
@@ -590,6 +591,241 @@ async function run() {
     assert.ok(topGerber, "generated top copper Gerber");
     assert.ok(topGerber.content.includes("KATHODE"), "Gerber X2 pin attribute resolves mapped pad 1 & 2 to KATHODE");
     console.log("PASS 5: Downstream pinMap across model, pairing, store, families, diff, match, ECO v1/v2, pinSwap, fabOutputs");
+  }
+
+  // ------------------------------------------------------------------
+  // 6. P1/P2 fixes: lazy load, folder stubs, XLSX rels, File>Open, De Morgan render/box/KiCad, PCB netlist pinMap, safety caps
+  // ------------------------------------------------------------------
+  {
+    const S = AtriumLibrarySources, D = AtriumLibraryImportDbLib;
+
+    // 6a. Browser folder load() lazy-load for .intlib and .lbr stubs
+    const schLibInt = altiumBinary([
+      ["FileHeader", recordStream(["|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|COMPCOUNT=1|LIBREF0=LZ_PART"])],
+      ["LZ_PART/Data", recordStream([
+        "|RECORD=1|LIBREFERENCE=LZ_PART|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
+        binaryPinFrame({part: 1, mode: 0, x: -20, y: 0, name: "A", number: "1"})
+      ])]
+    ]);
+    const intBytes = altiumBinary([["Version.Txt", enc("\x00\x02\x00\x00\x00")], ["SchLib/0.schlib", zlib02(schLibInt)]]);
+    const lbrXml = '<?xml version="1.0"?><eagle version="9.6"><drawing><library><packages><package name="P1"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages><symbols><symbol name="S1"><pin name="A" x="0" y="0" length="middle"/></symbol></symbols><devicesets><deviceset name="D1" prefix="U"><gates><gate name="G$1" symbol="S1" x="0" y="0"/></gates><devices><device name="" package="P1"><connects><connect gate="G$1" pin="A" pad="1"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>';
+    const prov = S.providers.memory(new Map([["Lazy.IntLib", {data: intBytes, mtime: 1}], ["Lazy.lbr", {data: enc(lbrXml), mtime: 1}]]));
+    S.addFolder({id: "lazy-test-folder", name: "LazyFolder"});
+    try {
+      const scanRes = await S.scan({id: "lazy-test-folder", name: "LazyFolder"}, {provider: prov});
+      const intStub = scanRes.library.defs.find(d => d.stub?.kind === "intlib");
+      const lbrStub = scanRes.library.defs.find(d => d.stub?.kind === "lbr");
+      assert.ok(intStub && lbrStub);
+      const savedAltium = globalThis.AtriumLibraryImportAltium, savedIORead = globalThis.AtriumIO.read;
+      const savedEagle = globalThis.AtriumEagleImport, savedLazy = globalThis.AtriumLazy;
+      const lazyCalls = [];
+      try {
+        globalThis.AtriumLibraryImportAltium = undefined;
+        globalThis.AtriumIO.read = undefined;
+        globalThis.AtriumEagleImport = undefined;
+        globalThis.AtriumLazy = {
+          async need(name) {
+            lazyCalls.push(name);
+            if (name === "AtriumImport") { globalThis.AtriumLibraryImportAltium = savedAltium; globalThis.AtriumIO.read = savedIORead; return savedAltium; }
+            if (name === "AtriumImportFormats") { globalThis.AtriumEagleImport = savedEagle; return globalThis.AtriumImportFormats; }
+            throw Error("Unexpected lazy request: " + name);
+          }
+        };
+        const intLoaded = await S.load(scanRes.library, intStub.id);
+        const lbrLoaded = await S.load(scanRes.library, lbrStub.id);
+        assert.deepEqual(lazyCalls, ["AtriumImport", "AtriumImportFormats"]);
+        assert.ok(intLoaded.symbol.shapes.length > 0);
+        assert.ok(lbrLoaded.footprint.pads.length === 1);
+      } finally {
+        globalThis.AtriumLibraryImportAltium = savedAltium;
+        globalThis.AtriumIO.read = savedIORead;
+        globalThis.AtriumEagleImport = savedEagle;
+        globalThis.AtriumLazy = savedLazy;
+      }
+    } finally {
+      await S.removeFolder("lazy-test-folder");
+    }
+
+    // 6b. DbLib folder-stub materialization via AtriumLibrarySources.load()
+    const schText = [
+      "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
+      "|RECORD=1|LIBREFERENCE=STUB_RES|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
+      "|RECORD=14|OWNERPARTID=1|LOCATION.X=-10|LOCATION.Y=-10|CORNER.X=10|CORNER.Y=10",
+      "|RECORD=2|OWNERPARTID=1|PINCONGLOMERATE=24|PINLENGTH=20|LOCATION.X=-10|LOCATION.Y=0|NAME=1|DESIGNATOR=1",
+      "|RECORD=2|OWNERPARTID=1|PINCONGLOMERATE=24|PINLENGTH=20|LOCATION.X=10|LOCATION.Y=0|NAME=2|DESIGNATOR=2"
+    ].join("\r\n");
+    const pcbText = [
+      "|HEADER=Protel for Windows - PCB Library ASCII File Version 1.0",
+      "|RECORD=Component|PATTERN=STUB_FP",
+      "|RECORD=Pad|COMPONENT=0|NAME=1|LAYER=Top|SHAPE=Rectangle|X=-30mil|Y=0mil|XSIZE=30mil|YSIZE=30mil",
+      "|RECORD=Pad|COMPONENT=0|NAME=2|LAYER=Top|SHAPE=Rectangle|X=30mil|Y=0mil|XSIZE=30mil|YSIZE=30mil"
+    ].join("\r\n");
+    const folderProv = S.providers.memory(new Map([
+      ["Libs/Passives.SchLib", {data: enc(schText), mtime: 2}],
+      ["Libs/Passives.PcbLib", {data: enc(pcbText), mtime: 2}]
+    ]));
+    S.addFolder({id: "dblib-stub-folder", name: "DbStubFolder"});
+    try {
+      const scanRes = await S.scan({id: "dblib-stub-folder", name: "DbStubFolder"}, {provider: folderProv});
+      const stubDef = scanRes.library.defs.find(d => d.name === "STUB_RES");
+      const stubFpDef = scanRes.library.defs.find(d => d.name === "STUB_FP");
+      assert.ok(stubDef?.stub && stubFpDef?.stub, "folder entries start as stubs");
+      assert.equal(stubDef.symbol.shapes.length, 0, "stub symbol shapes are initially empty");
+      assert.equal(stubFpDef.footprint.pads[0].x, 0, "stub pad coordinates are initially zeroed");
+      const csvRows = D.parseCsv("Part Number,Library Ref,Library Path,Footprint Ref,Footprint Path,Comment\nR_STUB,STUB_RES,Passives.SchLib,STUB_FP,Passives.PcbLib,4k7\n");
+      const built = await D.buildDefinitionsAsync({rows: csvRows.rows, headers: csvRows.headers, libraries: [scanRes.library], fileName: "Stub.DbLib"});
+      assert.equal(built.library.length, 1);
+      const matDef = built.library[0];
+      assert.ok(matDef.symbol.shapes.length > 0, "materialized DbLib symbol preserves real shapes");
+      assert.ok(Math.abs(matDef.footprint.pads[0].x) > 0.5, "materialized DbLib footprint preserves real pad coordinates");
+      assert.equal(matDef.source.symbol.file, "Passives.SchLib");
+      assert.equal(matDef.source.footprint.file, "Passives.PcbLib");
+    } finally {
+      await S.removeFolder("dblib-stub-folder");
+    }
+
+    // 6c. XLSX relative relationship targets (./worksheets/sheet1.xml, /xl/..., ../worksheets/...)
+    const xlsxRelBytes = zipFiles([
+      ["xl/workbook.xml", '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="DotRel" sheetId="1" r:id="rId1"/><sheet name="RootRel" sheetId="2" r:id="rId2"/><sheet name="UpRel" sheetId="3" r:id="rId3"/></sheets></workbook>'],
+      ["xl/_rels/workbook.xml.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="t" Target="./worksheets/sheet1.xml"/><Relationship Id="rId2" Type="t" Target="/xl/worksheets/sheet2.xml"/><Relationship Id="rId3" Type="t" Target="../worksheets/sheet3.xml"/></Relationships>'],
+      ["xl/worksheets/sheet1.xml", '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Part Number</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>DOT_OK</t></is></c></row></sheetData></worksheet>'],
+      ["xl/worksheets/sheet2.xml", '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Part Number</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>ROOT_OK</t></is></c></row></sheetData></worksheet>'],
+      ["worksheets/sheet3.xml", '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Part Number</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>UP_OK</t></is></c></row></sheetData></worksheet>']
+    ]);
+    assert.deepEqual(D.parseXlsx(xlsxRelBytes, {sheet: "DotRel"}).rows, [{"Part Number": "DOT_OK"}]);
+    assert.deepEqual(D.parseXlsx(xlsxRelBytes, {sheet: "RootRel"}).rows, [{"Part Number": "ROOT_OK"}]);
+    assert.deepEqual(D.parseXlsx(xlsxRelBytes, {sheet: "UpRel"}).rows, [{"Part Number": "UP_OK"}]);
+
+    // 6d. File > Open selection (AtriumDesignReader.read + AtriumTranslatorRegistry.detect)
+    const makeFile = (name, bytes) => ({
+      name, size: bytes.length,
+      slice: (start = 0, end = bytes.length) => ({async arrayBuffer() { return bytes.slice(start, end).buffer; }}),
+      async arrayBuffer() { return bytes.slice().buffer; }
+    });
+    const prevClient = globalThis.AtriumTranslatorClient;
+    globalThis.AtriumTranslatorClient = {
+      pathOf: f => f.name,
+      detect: async (name, bytes) => AtriumTranslatorRegistry.detect(name, bytes),
+      import: async (input, opts) => AtriumTranslators.import(input, opts)
+    };
+    try {
+      const work = {check() {}, cancelled: false};
+      const ini = "[DatabaseLinks]\r\nKey=Part Number\r\n[FieldMappings]\r\nSymRef=[Library Ref]\r\nFpRef=[Footprint Ref]\r\n";
+      const csvFile = makeFile("Parts.csv", enc("Part Number,SymRef,FpRef\r\nR_OPEN,STUB_RES,STUB_FP\r\n"));
+      const tsvFile = makeFile("Parts.tsv", enc("Part Number\tSymRef\tFpRef\r\nR_TSV\tSTUB_RES\tSTUB_FP\r\n"));
+      const dbFile = makeFile("Parts.DbLib", enc(ini));
+      const schFile = makeFile("Passives.SchLib", enc(schText));
+      const pcbFile = makeFile("Passives.PcbLib", enc(pcbText));
+      const xlsxOpen = zipFiles([
+        ["xl/workbook.xml", '<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+        ["xl/_rels/workbook.xml.rels", '<?xml version="1.0"?><Relationships><Relationship Id="rId1" Target="./worksheets/sheet1.xml"/></Relationships>'],
+        ["xl/worksheets/sheet1.xml", '<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Part Number</t></is></c><c r="B1" t="inlineStr"><is><t>SymRef</t></is></c><c r="C1" t="inlineStr"><is><t>FpRef</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>R_XLSX</t></is></c><c r="B2" t="inlineStr"><is><t>STUB_RES</t></is></c><c r="C2" t="inlineStr"><is><t>STUB_FP</t></is></c></row></sheetData></worksheet>']
+      ]);
+      const xlsxFile = makeFile("Parts.xlsx", xlsxOpen);
+
+      const resCsv = await AtriumDesignReader.read([csvFile, dbFile, schFile, pcbFile], work, () => {});
+      assert.equal(resCsv.model.library[0].name, "R_OPEN");
+      const resXlsx = await AtriumDesignReader.read([xlsxFile, dbFile, schFile, pcbFile], work, () => {});
+      assert.equal(resXlsx.model.library[0].name, "R_XLSX");
+      const resTsv = await AtriumDesignReader.read([tsvFile, dbFile, schFile, pcbFile], work, () => {});
+      assert.equal(resTsv.model.library[0].name, "R_TSV");
+      assert.equal(AtriumTranslatorRegistry.detect("Parts.xlsx", xlsxOpen)?.id, "altium-dblib");
+      assert.equal(AtriumTranslatorRegistry.detect("bad.xlsx", enc("not-a-zip")), null);
+      await assert.rejects(AtriumDesignReader.read([makeFile("rates.csv", enc("Date,Rate\n2026-01-01,1\n"))], work, () => {}), /Choose a Waffle project/);
+    } finally {
+      globalThis.AtriumTranslatorClient = prevClient;
+    }
+
+    // 6e. De Morgan pin.alt filtering in pinText(), canvas objectBox(), and KiCad schematic export
+    const dmMovedLib = altiumBinary([
+      ["FileHeader", recordStream(["|HEADER=Protel for Windows - Schematic Library Editor Binary File Version 5.0|COMPCOUNT=1|LIBREF0=DM_MOVED"])],
+      ["DM_MOVED/Data", recordStream([
+        "|RECORD=1|LIBREFERENCE=DM_MOVED|PARTCOUNT=2|DISPLAYMODECOUNT=2|OWNERPARTID=-1|CURRENTPARTID=1",
+        binaryPinFrame({part: 1, mode: 0, x: -30, y: 0, name: "PIN_N", number: "1"}),
+        binaryPinFrame({part: 1, mode: 1, x: -30, y: 200, name: "PIN_ALT", number: "1"}),
+        "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|LOCATION.X=-20|LOCATION.Y=-20|CORNER.X=20|CORNER.Y=20",
+        "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=1|LOCATION.X=-20|LOCATION.Y=180|CORNER.X=20|CORNER.Y=220"
+      ])]
+    ]);
+    const dmDef = AtriumAltiumIO.read("DM_Moved.SchLib", dmMovedLib).library[0];
+    const dmProj = A.project("DMRender", [dmDef]);
+    const dmSch = A.sheet("schematic", "Main");
+    const normItem = {...A.instantiate(dmProj, dmDef, [0, 0]), alt: false};
+    const altItem = {...A.instantiate(dmProj, dmDef, [100, 0]), alt: true};
+    dmSch.items.push(normItem, altItem);
+    const drawnText = [];
+    const mockCtx = {
+      save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {}, fill() {},
+      fillText(t) { drawnText.push(t); }, strokeStyle: "", fillStyle: "", lineWidth: 1, font: "", textAlign: "left", textBaseline: "bottom"
+    };
+    AtriumSchAppearance.pinText(mockCtx, normItem, dmDef, 4, false);
+    assert.ok(drawnText.includes("PIN_N") && !drawnText.includes("PIN_ALT"), "normal view draws only normal pin text: " + drawnText);
+    drawnText.length = 0;
+    AtriumSchAppearance.pinText(mockCtx, altItem, dmDef, 4, false);
+    assert.ok(drawnText.includes("PIN_ALT") && !drawnText.includes("PIN_N"), "De Morgan view draws only alt pin text: " + drawnText);
+    const defsMap = new Map([[dmDef.id, dmDef]]);
+    const normBox = AtriumCanvas.schematicArtwork.box(normItem, dmSch, defsMap);
+    const altBox = AtriumCanvas.schematicArtwork.box(altItem, dmSch, defsMap);
+    assert.ok(normBox[1] > -30 && normBox[3] < 25, "normal objectBox does not expand to moved alt pin (normBox=" + JSON.stringify(normBox) + ")");
+    assert.ok(altBox[1] < -50 && normBox[1] > altBox[1] + 25, "alt objectBox covers moved alt pin (altBox=" + JSON.stringify(altBox) + ")");
+    const kSchText = AtriumKiCadSchematic.exportSheet({...dmProj, documents: [dmSch]}, dmSch).content;
+    assert.ok(/_0_1/.test(kSchText) && /_0_2/.test(kSchText), "KiCad symbol splits moved pin.alt into _1 and _2 body styles");
+    assert.match(kSchText, /\(convert 2\)/, "placed De Morgan instance emits (convert 2)");
+    const c2At = kSchText.indexOf("(convert 2)");
+    const altSymBlock = kSchText.slice(c2At, kSchText.indexOf("(instances", c2At));
+    assert.equal((altSymBlock.match(/\(pin "1"/g) || []).length, 1, "placed De Morgan instance emits one pin entry per active view");
+
+    // 6f. PCB AtriumNetlist.extract resolves pinMap via A.pinForPad
+    const netDef = {
+      id: "def-net-map",
+      name: "MAPPED_DIODE",
+      prefix: "D",
+      value: "DIODE",
+      pinMap: {K: ["1", "2"]},
+      symbol: {
+        pins: [
+          {number: "K", name: "KATHODE", x: -5.08, y: 0, electrical: 2},
+          {number: "A", name: "ANODE", x: 5.08, y: 0, electrical: 0}
+        ],
+        shapes: []
+      },
+      footprint: {
+        name: "PKG_MAP",
+        pads: [
+          {number: "1", x: -2, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"},
+          {number: "2", x: -2, y: 1.5, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"},
+          {number: "A", x: 2, y: 0, w: 1, h: 1, drill: 0, layer: "Top", shape: "rect"}
+        ],
+        shapes: []
+      }
+    };
+    const netProj = A.project("NetMapProj", [netDef]);
+    const netPcb = netProj.documents.find(d => d.kind === "pcb");
+    const netPart = A.instantiate(netProj, netDef, [0, 0]);
+    netPart.pinNets = {"1": "VCC", "2": "VCC", A: "GND"};
+    netPcb.items.push(netPart);
+    const extracted = AtriumNetlist.extract(netProj, {source: "pcb"});
+    assert.deepEqual(extracted.components[0].pins, [
+      {number: "1", name: "KATHODE", type: "output", net: "VCC"},
+      {number: "2", name: "KATHODE", type: "output", net: "VCC"},
+      {number: "A", name: "ANODE", type: "input", net: "GND"}
+    ]);
+
+    // 6g. Safety cap on DESIMPCOUNT / DATAFILECOUNT
+    const cappedSchLib = [
+      "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
+      "|RECORD=1|LIBREFERENCE=CAPPED|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
+      "|RECORD=2|OWNERPARTID=1|PINCONGLOMERATE=24|PINLENGTH=20|LOCATION.X=0|LOCATION.Y=0|NAME=1|DESIGNATOR=1",
+      "|RECORD=44",
+      "|RECORD=45|OWNERINDEX=3|MODELNAME=CAP_FP|MODELTYPE=PCBLIB|ISCURRENT=T|DATAFILECOUNT=1000000000|MODELDATAFILEENTITY0=m.ckt|MODELDATAFILEKIND0=SIM",
+      "|RECORD=46|OWNERINDEX=4",
+      "|RECORD=47|OWNERINDEX=5|DESINTF=1|DESIMPCOUNT=1000000000|DESIMP0=2"
+    ].join("\r\n");
+    const cappedRes = AtriumAltiumIO.read("Capped.SchLib", enc(cappedSchLib));
+    assert.deepEqual(cappedRes.library[0].pinMap, {"1": ["2"]});
+
+    console.log("PASS 6: P1/P2 fixes (lazy-load, folder stubs, XLSX rels, File>Open, De Morgan render/box/KiCad, PCB netlist pinMap, DESIMPCOUNT cap)");
   }
 }
 
