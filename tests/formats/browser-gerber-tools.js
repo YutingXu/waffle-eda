@@ -192,6 +192,77 @@ module.exports = async function gerberTools(browser) {
       assert.deepEqual(macroCheck.centerHole, macroCheck.bg, "Moire center hole stays background in GPU");
       assert.notDeepEqual(macroCheck.hairline, macroCheck.bg, "Subpixel hairline circle remains visible in GPU");
 
+      // Context restore + AtriumCanvasGPU.reset() before draw must recover cleanly without null.ownerDocument throw
+      const restoreResetOk = await page.evaluate(async () => {
+        const v = AtriumGerberViewer.current();
+        const glEl = v.canvas.parentElement?.querySelector(".atrium-gpu-board");
+        if (!glEl) return {ok: false, reason: "missing .atrium-gpu-board"};
+        glEl.dispatchEvent(new Event("webglcontextlost", {cancelable: true}));
+        glEl.dispatchEvent(new Event("webglcontextrestored"));
+        AtriumCanvasGPU.reset();
+        const c = v.composite();
+        return {ok: !!c && v.renderer() === "gpu", w: c?.width || 0};
+      });
+      assert.ok(restoreResetOk.ok && restoreResetOk.w > 0, "context restore followed by AtriumCanvasGPU.reset() recovers cleanly");
+
+      // Bounded LRU cache eviction in glCamCaches frees old GPU buffers when budget is exceeded
+      const cacheEvicted = await page.evaluate(async () => {
+        const v = AtriumGerberViewer.current();
+        const proto = WebGL2RenderingContext.prototype;
+        const origDelete = proto.deleteBuffer;
+        let deleted = 0;
+        proto.deleteBuffer = function(...args) { deleted++; return origDelete.apply(this, args); };
+        const prevBudget = globalThis.__atriumCamCacheMB;
+        globalThis.__atriumCamCacheMB = 0.002; // 2 KiB cap to force LRU eviction across loads
+        try {
+          const makePoly = off => {
+            const lines = ["%FSLAX36Y36*%", "%MOMM*%", "%LPD*%"];
+            for (let i = 0; i < 60; i++) {
+              const x0 = (off + i * 2) * 1e6, x1 = x0 + 1e6;
+              lines.push("G36*", `X${x0}Y0D02*`, `X${x1}Y0D01*`, `X${x1}Y1000000D01*`, `X${x0}Y1000000D01*`, `X${x0}Y0D01*`, "D02*", "G37*");
+            }
+            lines.push("M02*");
+            return lines.join("\n");
+          };
+          await v.loadFiles([{name: "CacheA.GTL", data: makePoly(0)}]);
+          v.composite();
+          const delBefore = deleted;
+          await v.loadFiles([{name: "CacheB.GTL", data: makePoly(40)}]);
+          v.composite();
+          return {evicted: deleted > delBefore};
+        } finally {
+          proto.deleteBuffer = origDelete;
+          if (prevBudget === undefined) delete globalThis.__atriumCamCacheMB;
+          else globalThis.__atriumCamCacheMB = prevBudget;
+        }
+      });
+      assert.ok(cacheEvicted.evicted, "glCamCaches LRU eviction deletes old GPU buffers under budget pressure");
+
+      // Initial initSurfGl() failure falls back cleanly to 2D without throwing or leaving an orphan canvas
+      const initFallbackOk = await page.evaluate(ag => {
+        const host = document.createElement("div");
+        host.style.cssText = "position:fixed;left:-1000px;top:0;width:120px;height:120px";
+        const cv = document.createElement("canvas");
+        cv.width = 120; cv.height = 120;
+        host.append(cv);
+        document.body.append(host);
+        const origCreateProgram = WebGL2RenderingContext.prototype.createProgram;
+        WebGL2RenderingContext.prototype.createProgram = () => { throw Error("simulated shader failure"); };
+        try {
+          const surf = AtriumCanvasGPU.createCamSurface(cv);
+          const ok = surf.render([{visible: true, shapes: [{k: "circle", x: 0, y: 0, r: 1, dark: true}], color: "#fff", opacity: 1}], {cx: 0, cy: 0, scale: 10, dpr: 1});
+          const orphans = host.querySelectorAll(".atrium-gpu-board").length;
+          surf.dispose();
+          return {ok, orphans};
+        } finally {
+          WebGL2RenderingContext.prototype.createProgram = origCreateProgram;
+          host.remove();
+          AtriumCanvasGPU.enable(ag ? null : true);
+        }
+      }, autoGpu);
+      assert.equal(initFallbackOk.ok, false, "initSurfGl failure returns false for clean 2D fallback");
+      assert.equal(initFallbackOk.orphans, 0, "initSurfGl failure removes orphaned .atrium-gpu-board canvas");
+
       // Reload original ZIP so click-to-inspect & measure checks below see the 2-layer ZIP
       await page.evaluate(async ([topGbr, drlTxt]) => {
         const zip = AtriumZip.create([{name: "Board_Top.GTL", data: topGbr}, {name: "Board_Plated.TXT", data: drlTxt}]);
@@ -303,11 +374,13 @@ module.exports = async function gerberTools(browser) {
     await page.locator(".go-panel").getByRole("button", {name: "Auto-Align"}).click();
     assert.ok(Math.abs(await page.evaluate(() => AtriumGerberOverlay.state().dx)) < 0.05, "Auto-Align recenters offset back onto board outline");
 
-    // Verify Tint mode renders cleanly in GPU mode
+    // Verify Tint mode renders cleanly in GPU mode and projected panel docs stay excluded like 2D
     await page.locator(".go-panel").getByRole("button", {name: "Tint"}).click();
     await page.waitForTimeout(80);
     const overlayRendered = await sampleOverlayStage();
     assert.ok(overlayRendered.nonZeroAlpha, "PCB canvas renders Gerber overlay artwork");
+    const panelExcluded = await page.evaluate(() => AtriumCanvasGPU.hasActiveCamOverlay({id: "panel-1:view", kind: "pcb", panelView: "panel-1"}));
+    assert.equal(panelExcluded, false, "projected panel documents do not receive GPU Gerber Overlay");
     await page.locator(".go-panel button.ui-close").click();
 
     // 4. Release / Output Jobs "Inspect in Viewer..." action

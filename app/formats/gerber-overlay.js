@@ -125,7 +125,9 @@ globalThis.AtriumGerberOverlay = (() => {
   }
 
   function camOverlayProvider(doc) {
-    if (!state.active || !state.layers.length || doc?.kind !== "pcb") return null;
+    if (!state.active || !state.layers.length || doc?.kind !== "pcb" || doc.panelView != null) return null;
+    const host = hostRef || G.AtriumNavHost, hd = host?.doc?.();
+    if (hd && hd.kind !== "pcb" && doc.id === hd.id + ":view") return null;
     const mc = ensureModelCache(state.blend === "mismatch", doc);
     const model = mc?.model;
     const [ox, oy] = datumFor(model);

@@ -3904,24 +3904,56 @@ void main(){
     }
     return out;
   }
+  function freeCamEntry(gl, cache, entry) {
+    if (!cache.entries.delete(entry)) return;
+    for (const run of entry.runs) {
+      free(gl, run.seg);
+      free(gl, run.blob);
+      for (const f of run.fans) freeFan(gl, f);
+    }
+    const shapes = entry.ref?.deref();
+    if (shapes) cache.map.delete(shapes);
+    cache.bytes = Math.max(0, cache.bytes - entry.bytes);
+  }
+  function beginCamFrame(gl) {
+    const cache = glCamCaches.get(gl);
+    if (cache) cache.frameTick = cache.tick + 1;
+  }
+  function pruneCamCache(gl, cache, protectTick = 0) {
+    if (!cache) return;
+    for (const entry of [...cache.entries]) {
+      if (entry.ref && entry.ref.deref() === undefined) freeCamEntry(gl, cache, entry);
+    }
+    const budget = (G.__atriumCamCacheMB ?? 64) * 1048576;
+    if (cache.bytes <= budget) return;
+    const candidates = [...cache.entries]
+      .filter(e => !protectTick || e.lastUsed < protectTick)
+      .sort((a, b) => a.lastUsed - b.lastUsed);
+    for (const entry of candidates) {
+      if (cache.bytes <= budget) break;
+      freeCamEntry(gl, cache, entry);
+    }
+  }
+  function endCamFrame(gl) {
+    const cache = glCamCaches.get(gl);
+    if (!cache) return;
+    pruneCamCache(gl, cache, cache.frameTick);
+    cache.frameTick = 0;
+  }
   function freeCamCache(gl) {
     const cache = glCamCaches.get(gl);
     if (!cache) return;
-    for (const entry of cache.list) {
-      for (const run of entry.runs) {
-        free(gl, run.seg);
-        free(gl, run.blob);
-        for (const f of run.fans) freeFan(gl, f);
-      }
-    }
-    cache.list.clear();
+    for (const entry of [...cache.entries]) freeCamEntry(gl, cache, entry);
     glCamCaches.delete(gl);
   }
   function compileCamEntry(gl, shapes) {
     let cache = glCamCaches.get(gl);
-    if (!cache) glCamCaches.set(gl, cache = {map: new WeakMap(), list: new Set(), bytes: 0});
+    if (!cache) glCamCaches.set(gl, cache = {map: new WeakMap(), entries: new Set(), bytes: 0, tick: 0, frameTick: 0});
     const cached = cache.map.get(shapes);
-    if (cached) return cached;
+    if (cached && cache.entries.has(cached)) {
+      cached.lastUsed = ++cache.tick;
+      return cached;
+    }
     const runs = [];
     let cur = null, batchRings = [], batchVerts = 0, bytes = 0;
     const flushBatch = () => {
@@ -3972,10 +4004,16 @@ void main(){
       }
     }
     finishRun();
-    const entry = {runs, bytes};
+    const entry = {
+      runs,
+      bytes,
+      ref: typeof G.WeakRef === "function" ? new G.WeakRef(shapes) : null,
+      lastUsed: ++cache.tick
+    };
     cache.map.set(shapes, entry);
-    cache.list.add(entry);
+    cache.entries.add(entry);
     cache.bytes += bytes;
+    pruneCamCache(gl, cache, cache.frameTick || entry.lastUsed);
     return entry;
   }
   function freeOneCamFbo(gl, f) {
@@ -4006,7 +4044,18 @@ void main(){
     store.blankTex = tex;
     return tex;
   }
+  function camGlError(gl) {
+    let oom = false, other = false;
+    for (let i = 0; i < 8; i++) {
+      const err = gl.getError();
+      if (err === gl.OUT_OF_MEMORY) oom = true;
+      else if (err === gl.NO_ERROR || err === gl.CONTEXT_LOST_WEBGL) break;
+      else other = true;
+    }
+    return {oom, other};
+  }
   function ensureCamFbo(store, gl, key, w, h) {
+    store.oom = false;
     const prev = store.map.get(key);
     if (prev && prev.w === w && prev.h === h) return prev;
     if (prev) {
@@ -4022,6 +4071,12 @@ void main(){
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.bindTexture(gl.TEXTURE_2D, null);
+    const texErr = camGlError(gl);
+    if (texErr.oom) {
+      gl.deleteTexture(tex);
+      store.oom = true;
+      return null;
+    }
     const resolveFb = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, resolveFb);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
@@ -4030,7 +4085,6 @@ void main(){
     const maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
     if (maxSamples >= 2) {
       samples = Math.min(4, maxSamples);
-      while (gl.getError() !== gl.NO_ERROR) {}
       msaaFb = gl.createFramebuffer();
       colorRb = gl.createRenderbuffer();
       stencilRb = gl.createRenderbuffer();
@@ -4041,9 +4095,18 @@ void main(){
       gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFb);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colorRb);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.STENCIL_ATTACHMENT, gl.RENDERBUFFER, stencilRb);
-      if (gl.getError() !== gl.NO_ERROR || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      const msaaStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      const msaaErr = camGlError(gl);
+      if (msaaErr.oom || msaaErr.other || msaaStatus !== gl.FRAMEBUFFER_COMPLETE) {
         gl.deleteFramebuffer(msaaFb); gl.deleteRenderbuffer(colorRb); gl.deleteRenderbuffer(stencilRb);
         msaaFb = colorRb = stencilRb = null; samples = 0;
+        if (msaaErr.oom) {
+          gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.deleteFramebuffer(resolveFb); gl.deleteTexture(tex);
+          store.oom = true;
+          return null;
+        }
       }
     }
     if (!msaaFb) {
@@ -4052,6 +4115,16 @@ void main(){
       gl.renderbufferStorage(gl.RENDERBUFFER, gl.STENCIL_INDEX8, w, h);
       gl.bindFramebuffer(gl.FRAMEBUFFER, resolveFb);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.STENCIL_ATTACHMENT, gl.RENDERBUFFER, stencilRb);
+      const fbStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      const fbErr = camGlError(gl);
+      if (fbErr.oom || fbErr.other || fbStatus !== gl.FRAMEBUFFER_COMPLETE) {
+        gl.deleteRenderbuffer(stencilRb);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.deleteFramebuffer(resolveFb); gl.deleteTexture(tex);
+        if (fbErr.oom) store.oom = true;
+        return null;
+      }
     }
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -4180,58 +4253,73 @@ void main(){
   function renderCamOverlay(st, overlay, camX, camY, scalePx, xSign, W, H) {
     const gl = st.gl;
     if (!overlay?.layers?.length || W <= 0 || H <= 0 || W > st.maxW || H > st.maxH) return;
-    const fbos = st.camFbos ||= {map: new Map(), bytes: 0, blankTex: null};
+    const fbos = st.camFbos ||= {map: new Map(), bytes: 0, blankTex: null, oom: false};
     const prevBytes = fbos.bytes + (glCamCaches.get(gl)?.bytes || 0);
     const [ox, oy] = overlay.offset || [0, 0];
     const [rox, roy] = overlay.refOffset || [ox, oy];
     const camG = [camX - ox, camY - oy, scalePx, xSign];
     const camP = [camX - rox, camY - roy, scalePx, xSign];
-    if (overlay.mode === "mismatch") {
-      const fboA = ensureCamFbo(fbos, gl, "diffFboA", W, H);
-      const fboB = ensureCamFbo(fbos, gl, "diffFboB", W, H);
-      for (const layer of overlay.layers) {
-        if (!layer.shapes?.length) continue;
-        const entryG = compileCamEntry(gl, layer.shapes);
-        const texA = rasterizeCamLayer(gl, st.prog, fboA, entryG, camG, scalePx, W, H);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, W, H);
-        if (!layer.refShapes?.length) {
-          drawCamLayerCopy(gl, st.prog, st.empty, texA, overlay.colors?.gerberOnly, overlay.opacity * layer.opacity, W, H);
-          continue;
+    beginCamFrame(gl);
+    try {
+      if (overlay.mode === "mismatch") {
+        const fboA = ensureCamFbo(fbos, gl, "diffFboA", W, H);
+        const fboB = fboA ? ensureCamFbo(fbos, gl, "diffFboB", W, H) : null;
+        if (!fboA || !fboB) {
+          if (fbos.oom) { st.driverOutOfMemory = true; st.checkMemory = true; }
+          return;
         }
-        const entryP = compileCamEntry(gl, layer.refShapes);
-        const texB = rasterizeCamLayer(gl, st.prog, fboB, entryP, camP, scalePx, W, H);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, W, H);
-        drawCamDiffComposite(gl, st.prog, st.empty, texA, texB,
-          overlay.colors?.match, overlay.colors?.gerberOnly, overlay.colors?.pcbOnly,
-          overlay.opacity * layer.opacity * 0.25, Math.min(1, overlay.opacity * 1.15), W, H);
+        for (const layer of overlay.layers) {
+          if (!layer.shapes?.length) continue;
+          const entryG = compileCamEntry(gl, layer.shapes);
+          const texA = rasterizeCamLayer(gl, st.prog, fboA, entryG, camG, scalePx, W, H);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, W, H);
+          if (!layer.refShapes?.length) {
+            drawCamLayerCopy(gl, st.prog, st.empty, texA, overlay.colors?.gerberOnly, overlay.opacity * layer.opacity, W, H);
+            continue;
+          }
+          const entryP = compileCamEntry(gl, layer.refShapes);
+          const texB = rasterizeCamLayer(gl, st.prog, fboB, entryP, camP, scalePx, W, H);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, W, H);
+          drawCamDiffComposite(gl, st.prog, st.empty, texA, texB,
+            overlay.colors?.match, overlay.colors?.gerberOnly, overlay.colors?.pcbOnly,
+            overlay.opacity * layer.opacity * 0.25, Math.min(1, overlay.opacity * 1.15), W, H);
+        }
+      } else {
+        const fbo = ensureCamFbo(fbos, gl, "layerFbo", W, H);
+        if (!fbo) {
+          if (fbos.oom) { st.driverOutOfMemory = true; st.checkMemory = true; }
+          return;
+        }
+        for (const layer of overlay.layers) {
+          if (!layer.shapes?.length) continue;
+          const alpha = overlay.opacity * layer.opacity;
+          if (alpha <= 0) continue;
+          const entry = compileCamEntry(gl, layer.shapes);
+          const tex = rasterizeCamLayer(gl, st.prog, fbo, entry, camG, scalePx, W, H);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, W, H);
+          drawCamLayerCopy(gl, st.prog, st.empty, tex, layer.color, alpha, W, H);
+        }
       }
-    } else {
-      const fbo = ensureCamFbo(fbos, gl, "layerFbo", W, H);
-      for (const layer of overlay.layers) {
-        if (!layer.shapes?.length) continue;
-        const alpha = overlay.opacity * layer.opacity;
-        if (alpha <= 0) continue;
-        const entry = compileCamEntry(gl, layer.shapes);
-        const tex = rasterizeCamLayer(gl, st.prog, fbo, entry, camG, scalePx, W, H);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, W, H);
-        drawCamLayerCopy(gl, st.prog, st.empty, tex, layer.color, alpha, W, H);
-      }
+    } finally {
+      endCamFrame(gl);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindVertexArray(null);
+      for (const k of ["seg", "blob", "fan", "copy", "camDiff"]) if (st.prog[k]) st.prog[k].frame = -1;
+      if (fbos.bytes + (glCamCaches.get(gl)?.bytes || 0) !== prevBytes) st.checkMemory = true;
     }
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.bindVertexArray(null);
-    for (const k of ["seg", "blob", "fan", "copy", "camDiff"]) if (st.prog[k]) st.prog[k].frame = -1;
-    if (fbos.bytes + (glCamCaches.get(gl)?.bytes || 0) !== prevBytes) st.checkMemory = true;
   }
   function setCamOverlay(provider) {
     camOverlayProvider = typeof provider === "function" ? provider : null;
   }
   function hasActiveCamOverlay(doc) {
-    if (!camOverlayProvider || !wanted() || doc?.kind !== "pcb") return false;
+    if (!camOverlayProvider || !wanted() || doc?.kind !== "pcb" || doc.panelView != null) return false;
+    const hd = G.AtriumNavHost?.doc?.();
+    if (hd && hd.kind !== "pcb" && doc.id === hd.id + ":view") return false;
     const activeView = [...views.values()].some(s => s.shown && !s.lost && !s.off && s.scene?.cache?.doc === doc);
     return activeView && !!camOverlayProvider(doc);
   }
@@ -4248,18 +4336,21 @@ void main(){
   }
   function destroyCamSurfaceGl(surf) {
     hideCamSurface(surf);
-    if (!surf.gl) return;
-    const gl = surf.gl;
-    freeCamFbos(gl, surf.fbos);
-    freeCamCache(gl);
-    for (const p of Object.values(surf.prog || {})) gl.deleteProgram(p.p);
-    if (surf.empty) gl.deleteVertexArray(surf.empty);
+    surf.restoring = false;
+    surf.lost = false;
+    if (surf.gl) {
+      const gl = surf.gl;
+      freeCamFbos(gl, surf.fbos);
+      freeCamCache(gl);
+      for (const p of Object.values(surf.prog || {})) gl.deleteProgram(p.p);
+      if (surf.empty) gl.deleteVertexArray(surf.empty);
+      try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
+    }
     surf.prog = null; surf.empty = null; surf.fbos = null;
     if (surf.glCanvas) {
       surf.glCanvas.remove();
       resizeCamBacking(surf.glCanvas, 1, 1);
     }
-    try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
     surf.gl = null; surf.glCanvas = null;
   }
   function createCamSurface(canvas, opts = {}) {
@@ -4289,7 +4380,7 @@ void main(){
         camDiff: program(gl, SRC.camDiff)
       };
       surf.empty = gl.createVertexArray();
-      surf.fbos = {map: new Map(), bytes: 0, blankTex: null};
+      surf.fbos = {map: new Map(), bytes: 0, blankTex: null, oom: false};
     };
     const attachListeners = glEl => {
       glEl.addEventListener("webglcontextlost", e => {
@@ -4315,22 +4406,27 @@ void main(){
       const powerPreference = choice?.powerPreference || "low-power";
       if (surf.gl && (surf.powerPreference !== powerPreference || surf.strict !== strict)) destroyCamSurfaceGl(surf);
       if (surf.restoring) {
-        try {
-          const old = surf.glCanvas, made = glCanvas(old.ownerDocument, powerPreference, strict, surf.alpha);
-          if (!made) throw Error("no WebGL2 context");
-          freeCamFbos(surf.gl, surf.fbos); freeCamCache(surf.gl);
-          try { surf.gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
-          made.canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none";
-          old.replaceWith(made.canvas);
-          resizeCamBacking(old, 1, 1);
-          surf.glCanvas = made.canvas; surf.gl = made.gl; surf.shown = false;
-          surf.powerPreference = powerPreference; surf.strict = strict;
-          initSurfGl(); attachListeners(made.canvas);
-          surf.restoring = false;
-        } catch (e) {
-          surf.off = "restoring the WebGL context failed: " + (e?.message || e);
-          surf.restoring = false;
-          return null;
+        const old = surf.glCanvas, doc = old?.ownerDocument || surf.canvas?.ownerDocument || G.document;
+        if (!old || !surf.gl || !doc) {
+          destroyCamSurfaceGl(surf);
+        } else {
+          try {
+            const made = glCanvas(doc, powerPreference, strict, surf.alpha);
+            if (!made) throw Error("no WebGL2 context");
+            freeCamFbos(surf.gl, surf.fbos); freeCamCache(surf.gl);
+            try { surf.gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
+            made.canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none";
+            old.replaceWith(made.canvas);
+            resizeCamBacking(old, 1, 1);
+            surf.glCanvas = made.canvas; surf.gl = made.gl; surf.shown = false;
+            surf.powerPreference = powerPreference; surf.strict = strict;
+            initSurfGl(); attachListeners(made.canvas);
+            surf.restoring = false;
+          } catch (e) {
+            destroyCamSurfaceGl(surf);
+            surf.off = "restoring the WebGL context failed: " + (e?.message || e);
+            return null;
+          }
         }
       }
       if (surf.gl) return surf.gl;
@@ -4338,15 +4434,21 @@ void main(){
       if (!doc || !host || typeof G.WebGL2RenderingContext !== "function") return null;
       for (const V of [...views.keys()]) if (!V.canvas?.isConnected) destroy(V);
       for (const S of [...camSurfaces]) if (S !== surf && !S.canvas?.isConnected) S.dispose();
-      const made = glCanvas(doc, powerPreference, strict, surf.alpha);
-      if (!made) { failed = true; failReason = "no hardware-accelerated WebGL2 context"; return null; }
-      made.canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none";
-      host.insertBefore(made.canvas, canvas);
-      surf.glCanvas = made.canvas; surf.gl = made.gl;
-      surf.powerPreference = powerPreference; surf.strict = strict;
-      surf.position = canvas.style.position;
-      initSurfGl(); attachListeners(made.canvas);
-      return surf.gl;
+      try {
+        const made = glCanvas(doc, powerPreference, strict, surf.alpha);
+        if (!made) { failed = true; failReason = "no hardware-accelerated WebGL2 context"; return null; }
+        made.canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none";
+        host.insertBefore(made.canvas, canvas);
+        surf.glCanvas = made.canvas; surf.gl = made.gl;
+        surf.powerPreference = powerPreference; surf.strict = strict;
+        surf.position = canvas.style.position;
+        initSurfGl(); attachListeners(made.canvas);
+        return surf.gl;
+      } catch (e) {
+        failed = true; failReason = "the GPU renderer could not start: " + (e?.message || e);
+        destroyCamSurfaceGl(surf);
+        return null;
+      }
     };
     const syncBacking = (w, h) => {
       const g = surf.glCanvas, gl = surf.gl;
@@ -4361,14 +4463,17 @@ void main(){
     };
     const render = (layers, cam, options = {}) => {
       if (!canvas || !(canvas.width > 0) || !(canvas.height > 0) || !cam) return false;
-      const gl = ensureContext();
-      if (!gl) return false;
-      const w = canvas.width, h = canvas.height;
-      if (w > surf.maxW || h > surf.maxH || !syncBacking(w, h)) { hideCamSurface(surf); return false; }
+      let gl = null, framed = false;
       try {
+        gl = ensureContext();
+        if (!gl) return false;
+        const w = canvas.width, h = canvas.height;
+        if (w > surf.maxW || h > surf.maxH || !syncBacking(w, h)) { hideCamSurface(surf); return false; }
         surf.lastDraw = {kind: "render", layers, cam, options};
         const dpr = cam.dpr || 1, k = cam.scale * dpr, uCam = [cam.cx, -cam.cy, k, 1];
         const fbo = ensureCamFbo(surf.fbos, gl, "layerFbo", w, h);
+        if (!fbo) { hideCamSurface(surf); return false; }
+        beginCamFrame(gl); framed = true;
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, w, h);
         gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.STENCIL_TEST);
@@ -4393,34 +4498,42 @@ void main(){
         gl.bindVertexArray(null);
         return !gl.isContextLost();
       } catch (e) {
-        if (!gl.isContextLost()) G.console?.warn?.("GPU CAM renderer fallback:", e);
+        if (!gl?.isContextLost?.()) G.console?.warn?.("GPU CAM renderer fallback:", e);
         hideCamSurface(surf);
         return false;
+      } finally {
+        if (framed) endCamFrame(gl);
       }
     };
     const renderDiff = (pair, cam, options = {}) => {
       if (!canvas || !(canvas.width > 0) || !(canvas.height > 0) || !cam) return false;
-      const gl = ensureContext();
-      if (!gl) return false;
-      const w = canvas.width, h = canvas.height;
-      if (w > surf.maxW || h > surf.maxH || !syncBacking(w, h)) { hideCamSurface(surf); return false; }
+      let gl = null, framed = false;
       try {
+        gl = ensureContext();
+        if (!gl) return false;
+        const w = canvas.width, h = canvas.height;
+        if (w > surf.maxW || h > surf.maxH || !syncBacking(w, h)) { hideCamSurface(surf); return false; }
         surf.lastDraw = {kind: "diff", pair, cam, options};
         const dpr = cam.dpr || 1, k = cam.scale * dpr, uCam = [cam.cx, -cam.cy, k, 1];
         const bg = rgb(options.bg || "#000000");
+        const shapesA = pair?.a?.shapes, shapesB = pair?.b?.shapes;
+        const fboA = shapesA?.length ? ensureCamFbo(surf.fbos, gl, "diffFboA", w, h) : null;
+        if (shapesA?.length && !fboA) { hideCamSurface(surf); return false; }
+        const fboB = shapesB?.length ? ensureCamFbo(surf.fbos, gl, "diffFboB", w, h) : null;
+        if (shapesB?.length && !fboB) { hideCamSurface(surf); return false; }
+        beginCamFrame(gl); framed = true;
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, w, h);
         gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.STENCIL_TEST);
         gl.colorMask(true, true, true, true);
         gl.clearColor(bg[0], bg[1], bg[2], 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        const shapesA = pair?.a?.shapes, shapesB = pair?.b?.shapes;
         if (shapesA?.length || shapesB?.length) {
-          const texA = shapesA?.length
-            ? rasterizeCamLayer(gl, surf.prog, ensureCamFbo(surf.fbos, gl, "diffFboA", w, h), compileCamEntry(gl, shapesA), uCam, k, w, h)
+          const texA = fboA
+            ? rasterizeCamLayer(gl, surf.prog, fboA, compileCamEntry(gl, shapesA), uCam, k, w, h)
             : camBlankTex(gl, surf.fbos);
-          const texB = shapesB?.length
-            ? rasterizeCamLayer(gl, surf.prog, ensureCamFbo(surf.fbos, gl, "diffFboB", w, h), compileCamEntry(gl, shapesB), uCam, k, w, h)
+          const texB = fboB
+            ? rasterizeCamLayer(gl, surf.prog, fboB, compileCamEntry(gl, shapesB), uCam, k, w, h)
             : camBlankTex(gl, surf.fbos);
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
           gl.viewport(0, 0, w, h);
@@ -4432,9 +4545,11 @@ void main(){
         gl.bindVertexArray(null);
         return !gl.isContextLost();
       } catch (e) {
-        if (!gl.isContextLost()) G.console?.warn?.("GPU CAM diff fallback:", e);
+        if (!gl?.isContextLost?.()) G.console?.warn?.("GPU CAM diff fallback:", e);
         hideCamSurface(surf);
         return false;
+      } finally {
+        if (framed) endCamFrame(gl);
       }
     };
     const composite = () => {
