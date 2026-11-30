@@ -2,24 +2,32 @@
    Tokens only (docs/design-system.md). The .thp-* page controls live in theme.css. */
 
 /* Quick pick: a VS Code-style list at the top of the window. */
-.thq-dialog {width:min(560px,calc(100vw - 32px));margin:56px auto auto;padding:0;overflow:hidden}
-.thq-dialog[open] {display:flex;flex-direction:column;max-height:min(70vh,560px)}
+.thq-dialog.ui-dialog {--ui-dialog-width:min(540px,calc(100vw - 32px));--ui-dialog-padding:0;margin:calc(var(--window-safe-top,0px) + var(--s-24)) auto auto;overflow:hidden}
+.thq-dialog[open] {display:flex;flex-direction:column;max-height:min(76vh,580px)}
 .thq-dialog::backdrop {background:transparent}
-.thq-input {margin:var(--s-6)}
-.thq-list {flex:1;min-height:0;padding-bottom:var(--s-4);overflow:auto}
-.thq-group {padding:var(--s-6) var(--s-12) var(--s-2);font-size:var(--fs-11);color:var(--muted);text-align:right;border-top:1px solid var(--line)}
-.thq-group:first-child {border-top:0}
-.thq-item {gap:var(--s-8);min-height:calc(24px + var(--d-row));padding:0 var(--s-12);font-size:var(--fs-12)}
+.thq-top {display:flex;align-items:center;gap:var(--s-8);padding:var(--s-8) var(--s-12);border-block-end:1px solid var(--line);flex:none}
+.thq-search {flex:1 1 auto;min-inline-size:0}
+.thq-list {flex:1 1 auto;min-height:0;padding-block-end:var(--s-6);overflow:auto;overscroll-behavior:contain}
+.thq-group {
+  padding:var(--s-8) var(--s-12) var(--s-2);font-size:var(--fs-10);font-weight:var(--fw-semibold);
+  text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-block-start:1px solid var(--soft);
+}
+.thq-group:first-child {border-block-start:0}
+.thq-item {gap:var(--s-8);min-height:calc(28px + var(--d-row));padding:0 var(--s-12);font-size:var(--fs-12)}
 .thq-name {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.thq-detail,.thq-current {font-size:var(--fs-11);color:var(--muted)}
-.thq-item[aria-selected=true] :is(.thq-detail,.thq-current) {color:inherit}
-.thq-current {padding:0 var(--s-6);border-radius:var(--r-pill);box-shadow:inset 0 0 0 1px currentColor}
-.thq-empty {padding:var(--s-8) var(--s-12);color:var(--muted);font-size:var(--fs-12)}
+.thq-detail {font-size:var(--fs-11);color:var(--muted)}
+.thq-item[aria-selected=true] .thq-detail {color:inherit}
+.thq-current {text-transform:capitalize}
+.thq-empty {padding:var(--s-12);color:var(--muted);font-size:var(--fs-12)}
 .thq-strip {display:inline-flex;flex:none;border-radius:var(--r-sm);overflow:hidden;box-shadow:inset 0 0 0 1px var(--swatch-edge)}
 .thq-strip i {display:block;width:9px;height:14px}
-.thq-foot {display:flex;flex-wrap:wrap;justify-content:normal;margin-block-start:0;gap:var(--s-4);padding:var(--s-4) var(--s-6);border-top:1px solid var(--line);background:var(--chrome)}
-.thq-link {min-height:var(--ctl-h-sm);padding:0 var(--s-8);border:0;border-radius:var(--r-sm);background:none;color:var(--muted);font-size:var(--fs-11);cursor:default}
-.thq-link:hover {background:var(--hover);color:var(--ink)}
+.thq-foot {
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-8);flex:none;
+  margin-block-start:0;padding:var(--s-8) var(--s-12);border-block-start:1px solid var(--line);background:var(--panel);
+}
+.thq-foot-links {display:flex;align-items:center;gap:var(--s-2);flex-wrap:wrap;margin-inline-start:calc(-1 * var(--s-8))}
+.thq-hints {display:inline-flex;align-items:center;gap:var(--s-12);color:var(--muted);font-size:var(--fs-11)}
+.thq-hint {display:inline-flex;align-items:center;gap:var(--s-4)}
 
 /* Gallery cards: the theme's own board and sheet, a copper layer strip, the name. */
 .thp-group.thg-group {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--s-8)}

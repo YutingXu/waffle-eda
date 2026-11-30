@@ -171,7 +171,6 @@
   "app/editor/theme-ui.css": [
     [".the-pairs i", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thg-thumb", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
-    [".thq-current", "box-shadow", "inset 0 0 0 1px currentColor"],
     [".thq-strip", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],
   "app/editor/theme.css": [
