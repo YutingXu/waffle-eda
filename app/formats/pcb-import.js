@@ -791,17 +791,21 @@ globalThis.AtriumPCB = (() => {
       p.TARGETLENGTH!=null||p.CLIPSTYLE!=null||p.MITTERRADIUSRATIO!=null;
   }
   function hashSmartItems(items){
-    let h1=2166136261,h2=5381;
     const r6=v=>Math.round(v*1e6)/1e6+0;
-    const text=s=>{for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,16777619);h2=Math.imul(h2,33)^c;}};
-    const val=v=>{
-      if(Array.isArray(v)){text("[");for(const x of v)val(x);text("]");}
-      else if(v&&typeof v==="object"){text("{");for(const k of Object.keys(v).sort())if(v[k]!==undefined){text(k);text(":");val(v[k]);text(",");}text("}");}
-      else if(typeof v==="number")text(Number.isFinite(v)?String(r6(v)):"nan");
-      else text(String(v));
+    const hashVal=v=>{
+      let h1=2166136261,h2=5381;
+      const text=s=>{for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,16777619);h2=Math.imul(h2,33)^c;}};
+      const val=x=>{
+        if(Array.isArray(x)){text("[");for(const e of x)val(e);text("]");}
+        else if(x&&typeof x==="object"){text("{");for(const k of Object.keys(x).sort())if(x[k]!==undefined){text(k);text(":");val(x[k]);text(",");}text("}");}
+        else if(typeof x==="number")text(Number.isFinite(x)?String(r6(x)):"nan");
+        else text(String(x));
+      };
+      val(v);
+      return (h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0");
     };
-    for(const it of [...items].sort((a,b)=>String(a.id)<String(b.id)?-1:1))val([it.kind,it.net||"",it.layer||"",it.width??null,it.points||null,it.arc||null]);
-    return (h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0");
+    const itemHashes=items.map(it=>hashVal([it.kind,it.net||"",it.layer||"",it.width??null,it.points||null,it.arc||null])).sort();
+    return hashVal(itemHashes);
   }
   function chainEndpoints(items){
     const key=p=>Math.round(p[0]*1e4)+","+Math.round(p[1]*1e4),deg=new Map(),pts=new Map();

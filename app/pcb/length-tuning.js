@@ -1519,10 +1519,13 @@ globalThis.AtriumLength = (() => {
     return out;
   }
   function meanderItemHash(board, def) {
-    const h = hasher();
-    for (const it of meanderItems(board, def).sort((a, b) => String(a.id) < String(b.id) ? -1 : 1)) {
+    const itemHashes = meanderItems(board, def).map(it => {
+      const h = hasher();
       h.value([it.kind, it.net || "", it.layer || "", it.width ?? null, it.points || null, it.arc || null]);
-    }
+      return h.hex();
+    }).sort();
+    const h = hasher();
+    h.value(itemHashes);
     return h.hex();
   }
   function meanderSignature(board, defs, def) {

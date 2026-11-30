@@ -258,7 +258,7 @@ assert.throws(
 );
 assert.throws(
   () => AtriumPCBPatch.plan(streams, [{before: unionTrack, after: {...JSON.parse(JSON.stringify(unionTrack)), unionId: undefined}}], {beforeDoc: doc, afterDoc: doc}),
-  /Removing a source object from its union requires editing in Altium/
+  /Members of a SmartUnion require editing in Altium|Removing a source object from its union requires editing in Altium/
 );
 
 // 4. Retune imported SmartUnion accordions cleanly in Waffle's length engine
@@ -506,6 +506,69 @@ try {
   assert.equal(rExp.failed.length, 0, JSON.stringify(rExp.failed));
   L.applyPlan(dExplicit, rExp);
   close(L.netLength(dExplicit, realDefs, "SIG").length, 26.0, 0.05);
+
+  // Format-2 boundary (translator-provenance + baseCache): imported SmartUnion itemIds/trackIds rebind to UUIDv7,
+  // repeated altium-source-copy exports stay byte-identical across separate imports hitting baseCache, and retune works.
+  require("../e2e/modules.cjs").load(require("node:path").resolve(__dirname, "../.."));
+  const T = globalThis.AtriumTranslators, P = globalThis.AtriumTranslatorProvenance;
+  const f2One = T.import([{name: "SensorHubLike.PcbDoc", bytes: realBytes}], {translator: "altium"});
+  const f2Doc = f2One.model.documents.find(d => d.kind === "pcb");
+  const f2Defs = new Map(f2One.model.library.map(d => [d.id, d]));
+  const f2ItemIds = new Set(f2Doc.items.map(i => i.id));
+  const f2Meander = L.meanders(f2Doc)[0];
+  assert.ok(f2Meander?.source?.itemIds?.length > 0);
+  assert.ok(f2Meander.source.itemIds.every(id => f2ItemIds.has(id) && AtriumUUID.isV7(id)),
+    "Format-2 provenance must rebind meander.source.itemIds to UUIDv7 doc items");
+  assert.equal(L.meanderStatus(f2Doc, f2Defs)[0].stale, false, "Format-2 imported meander stays non-stale");
+  const f2Copy1 = T.export("altium-source-copy", f2One.model, {
+    scope: "document", documentId: f2Doc.id, original: {name: "SensorHubLike.PcbDoc", bytes: realBytes}, provenance: [f2One.provenance]
+  });
+  assert.equal(Buffer.compare(Buffer.from(f2Copy1.files[0].bytes), Buffer.from(realBytes)), 0);
+
+  // Second independent Format-2 import (new UUIDv7s, same original bytes -> hits baseCache).
+  const f2Two = T.import([{name: "SensorHubLike.PcbDoc", bytes: realBytes}], {translator: "altium"});
+  const f2Doc2 = f2Two.model.documents.find(d => d.kind === "pcb");
+  assert.notEqual(f2Doc2.items[0].id, f2Doc.items[0].id);
+  const f2Copy2 = T.export("altium-source-copy", f2Two.model, {
+    scope: "document", documentId: f2Doc2.id, original: {name: "SensorHubLike.PcbDoc", bytes: realBytes}, provenance: [f2Two.provenance]
+  });
+  assert.equal(Buffer.compare(Buffer.from(f2Copy2.files[0].bytes), Buffer.from(realBytes)), 0);
+
+  // Format-2 meander retune succeeds, stays non-stale, is safely refused by altium-source-copy, and exports/reopens via KiCad.
+  const f2Retuned = JSON.parse(JSON.stringify(f2One.model));
+  const f2RDoc = f2Retuned.documents.find(d => d.kind === "pcb");
+  const f2RDefs = new Map(f2Retuned.library.map(d => [d.id, d]));
+  const f2RPlan = L.retune(f2RDoc, f2RDefs, [f2Meander.id], {target: 26.0});
+  assert.equal(f2RPlan.failed.length, 0, JSON.stringify(f2RPlan.failed));
+  L.applyPlan(f2RDoc, f2RPlan);
+  assert.equal(L.meanderStatus(f2RDoc, f2RDefs)[0].stale, false);
+  assert.throws(() => T.export("altium-source-copy", f2Retuned, {
+    scope: "document", documentId: f2RDoc.id, original: {name: "SensorHubLike.PcbDoc", bytes: realBytes}, provenance: [f2One.provenance]
+  }), /Removing a member of an Altium union|lengthTuning field changed|No free source track matches/);
+  const f2Kicad = T.export("kicad", f2Retuned, {scope: "document", documentId: f2RDoc.id});
+  const f2Reopened = T.import(f2Kicad.files.map(f => ({name: f.name, bytes: f.bytes || Buffer.from(f.text)})), {translator: "kicad"});
+  const f2ReDoc = f2Reopened.model.documents.find(d => d.kind === "pcb");
+  const f2ReDefs = new Map(f2Reopened.model.library.map(d => [d.id, d]));
+  close(L.netLength(f2ReDoc, f2ReDefs, "SIG").length, 26.0, 0.05);
+
+  // Waffle-created meander source.trackId / partnerTrackId also rebind under Format-2 adoptIdentities.
+  const wDoc = JSON.parse(JSON.stringify(realDoc));
+  const trA = wDoc.items.find(i => i.kind === "track" && !i.sourcePour);
+  const trB = wDoc.items.find(i => i.kind === "track" && !i.sourcePour && i.id !== trA.id) || trA;
+  (wDoc.lengthTuning ||= {version: 1, groups: [], targets: {}}).meanders = [{
+    id: "m-waffle", kind: "pair", name: "Pair", net: trA.net || "SIG", layer: trA.layer,
+    source: {origin: "waffle", trackId: trA.id, a: [0, 0], b: [5, 0], partnerTrackId: trB.id, pa: [0, 1], pb: [5, 1]},
+    params: {style: "trombone", amplitude: 1, spacing: 0.5, miter: 0.25}, added: 1
+  }];
+  const wProj = A.project("WaffleMeander", realImp.library); wProj.documents = [wDoc];
+  const wProv = {version: 1, files: [{path: "b.PcbDoc", sha256: "a".repeat(64), documents: [wDoc.id], library: wProj.library.map(d => d.id)}]};
+  const wSep = P.separate(JSON.parse(JSON.stringify(wProj)), wProv);
+  P.adoptIdentities(wSep, wProv);
+  const adoptedDoc = wSep.documents[0];
+  const adoptedM = adoptedDoc.lengthTuning.meanders.find(m => m.id === "m-waffle");
+  assert.ok(adoptedM);
+  assert.ok(AtriumUUID.isV7(adoptedM.source.trackId) && adoptedDoc.items.some(i => i.id === adoptedM.source.trackId));
+  assert.ok(AtriumUUID.isV7(adoptedM.source.partnerTrackId) && adoptedDoc.items.some(i => i.id === adoptedM.source.partnerTrackId));
 }
 
 console.log("PASS Altium SmartUnion accordion import, parametric storage, retune, and pcb-patch/source-copy checks");

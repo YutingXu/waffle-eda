@@ -113,9 +113,12 @@ globalThis.AtriumSourceCopy = (() => {
     target = {...target,items:target.items.map(item=>targetItems.get(item.id))};
     if (review && (target.items.length !== base.doc.items.length || target.items.some(sourceKey)))
       throw Error("This older import differs from the original. Link an unedited revision or reimport the original.");
+    let alignedBase = base.doc;
     if (target.kind === "pcb") {
       const polygons = review ? target.items.map((item,i)=>({...item,sourceRecord:base.doc.items[i].sourceRecord})) : target.items;
-      alignPolygons(base.doc,{...target,items:polygons});
+      const alignedDoc = {...target,items:polygons};
+      alignPolygons(base.doc,alignedDoc);
+      alignedBase = alignMeanders(base.doc,alignedDoc);
     }
     const definitions = new Map(), flippedIds = new Set(), flippedKeys = new Set();
     const origDefFor = item => {
@@ -145,7 +148,7 @@ globalThis.AtriumSourceCopy = (() => {
     });
     if (blockers?.length) return {doc:target,library,blockers};
     if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed. Restore the original component definition, or export as KiCad / Save as Waffle Project.");
-    const original = {...base.doc,id:target.id,items};
+    const original = {...alignedBase,id:target.id,items};
     const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));
     const source = {...Atrium.project("Source",defs),documents:[original],signals:{signals:[],tags:[]}};
     const provenance = {version:1}, separated = P.separate(Atrium.clone(source),provenance);

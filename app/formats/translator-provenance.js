@@ -11,8 +11,8 @@ globalThis.AtriumTranslatorProvenance = (() => {
   const clone = value => JSON.parse(JSON.stringify(value));
   const referenceFields = new Set(["id", "def", "defId", "sheet", "sheetId", "docId", "documentId", "document_id",
     "entryDocument", "projectId", "itemId", "objectId", "partId", "entityId", "signalId", "parameterId", "blockId",
-    "board", "part", "room", "polygon", "sourcePour", "sourceTrack", "targetId", "parentId"]);
-  const referenceLists = new Set(["boards", "exceptBoards", "links", "members", "objectIds", "partIds", "sourceIds"]);
+    "board", "part", "room", "polygon", "sourcePour", "sourceTrack", "trackId", "partnerTrackId", "targetId", "parentId"]);
+  const referenceLists = new Set(["boards", "exceptBoards", "links", "members", "objectIds", "partIds", "sourceIds", "itemIds"]);
   const referenceTables = new Set(["instanceRefs", "pourSignatures", "items", "definitions", "parts"]);
   const vendorFields = new Set(["source", "schSource", "sourceRules", "sourceRuleChecks", "sourceClasses", "sourceDrillPlots", "kicadPaths",
     "kicadInstances", "kicadInstanceList"]);
@@ -44,7 +44,9 @@ globalThis.AtriumTranslatorProvenance = (() => {
         for (const [, key, child] of changes) node[key] = child;
       }
       for (const [name, child] of Object.entries(node)) {
-        if (vendorFields.has(name)) continue;
+        const isMeanderSource = name === "source" && child && typeof child === "object" && !Array.isArray(child) &&
+          (Array.isArray(child.itemIds) || typeof child.trackId === "string" || typeof child.partnerTrackId === "string");
+        if (vendorFields.has(name) && !isMeanderSource) continue;
         if (typeof child !== "string") visit(child, name);
         else if (referenceFields.has(name)) node[name] = replace(child);
         else if (name === "instanceId" || name === "channel") node[name] = instance(child);
