@@ -248,8 +248,10 @@ globalThis.AtriumODB = (() => {
     if (!same(prev,first)) rows.push("OS "+pos(first));
     return rows.length>1 ? [...rows,"OE"] : [];
   }
-  function routeOnlyProfileRings(profile,xy) {
-    const S=G.AtriumBoardShape, {orient}=G.AtriumGeometry, edges=[], routeOnly=new Set(), intersecting=new Set();
+  function inspectProfileRings(profile,xy) {
+    const S=G.AtriumBoardShape, {orient}=G.AtriumGeometry;
+    const edges=[], outlineCutouts=new Set(), routeOnly=new Set(), intersecting=new Set();
+    let outlineSelfCross=false;
     const pair=(i,j)=>Math.min(i,j)+":"+Math.max(i,j);
     for (const [ring,segments] of profile.entries()) {
       // Check the plotted topology using fine chords. The output keeps the original arcs.
@@ -268,32 +270,135 @@ globalThis.AtriumODB = (() => {
         if (b.y0>e.y1 || e.y0>b.y1 || intersecting.has(key) ||
             (e.ring===b.ring && (delta===1 || delta===e.count-1))) continue;
         if (orient(e.a,e.b,b.a)*orient(e.a,e.b,b.b)>0 || orient(b.a,b.b,e.a)*orient(b.a,b.b,e.b)>0) continue;
-        if (!e.ring && !b.ring) throw Error("The ODB++ board outline crosses or touches itself. Check the board shape.");
-        if (!e.ring || !b.ring) throw Error("An ODB++ profile cutout meets the board outline. Incorporate that cut into the outline before exporting.");
         intersecting.add(key);
-        routeOnly.add(e.ring);
-        routeOnly.add(b.ring);
+        if (!e.ring && !b.ring) outlineSelfCross=true;
+        else if (!e.ring || !b.ring) outlineCutouts.add(e.ring || b.ring);
+        else {
+          routeOnly.add(e.ring);
+          routeOnly.add(b.ring);
+        }
       }
       active.push(e);
     }
-    return {routeOnly,intersecting:(i,j)=>intersecting.has(pair(i,j))};
+    return {outlineSelfCross,outlineCutouts,routeOnly,intersecting:(i,j)=>intersecting.has(pair(i,j))};
   }
-  function stepProfile(t,model,xy) {
+  function profileEncloses(rings) {
+    const S=G.AtriumBoardShape, bounds=rings.map(ring=>S.contourBounds(ring));
+    return (i,j)=>bounds[i][0]<=bounds[j][0] && bounds[i][1]<=bounds[j][1] &&
+      bounds[i][2]>=bounds[j][2] && bounds[i][3]>=bounds[j][3] &&
+      rings[j].length>0 && S.crossings(rings[i],S.head(rings[j][0]));
+  }
+  function cleanProfileRing(points,xy) {
+    const {orient}=G.AtriumGeometry;
+    let pts=points.slice(), changed=true;
+    while (changed && pts.length>=3) {
+      changed=false;
+      const next=[];
+      for (let i=0; i<pts.length; i++) {
+        const a=next.length?next[next.length-1]:pts[pts.length-1];
+        const b=pts[i], c=pts[(i+1)%pts.length];
+        const qa=xy.raw(a), qb=xy.raw(b), qc=xy.raw(c);
+        if (same(qa,qb) || same(qb,qc) || orient(qa,qb,qc)===0) {changed=true; continue;}
+        next.push(b);
+      }
+      pts=next;
+    }
+    return pts;
+  }
+  function addCutoutCluster(cluster,seeds,count,intersecting) {
+    const queue=[];
+    for (const i of seeds) if (!cluster.has(i)) {cluster.add(i); queue.push(i);}
+    while (queue.length) {
+      const i=queue.pop();
+      for (let j=1; j<count; j++) {
+        if (!cluster.has(j) && intersecting(i,j)) {cluster.add(j); queue.push(j);}
+      }
+    }
+  }
+  function normalizeStepProfile(profile,xy,info,encloses,islandError) {
+    const S=G.AtriumBoardShape, P=G.AtriumPolygonPour;
+    const selfCrossError="The ODB++ board outline crosses or touches itself. Check the board shape.";
+    const meetError="An ODB++ profile cutout meets the board outline. Incorporate that cut into the outline before exporting.";
+    const outsideError="An ODB++ profile cutout must be inside the board outline. Check the board shape.";
+    if (!P) {
+      if (info.outlineSelfCross) throw Error(selfCrossError);
+      if (info.outlineCutouts.size) throw Error(meetError);
+      throw Error(outsideError);
+    }
+    const flattenPts=(ring,selfCross)=>{
+      const pts=S.flattenContour(ring,.001).filter((p,i,q)=>!same(xy.raw(p),xy.raw(q[(i+q.length-1)%q.length])));
+      if (pts.length<3 || (!selfCross && Math.abs(S.signedArea(ring))<1e-12)) throw Error("The ODB++ board shape is degenerate.");
+      return pts;
+    };
+    const nonSliver=islands=>islands.filter(isl=>Math.abs(S.polyArea(isl.outline))>=1e-4);
+    const outerPts=flattenPts(profile[0],info.outlineSelfCross);
+    const cutPts=new Map();
+    for (let i=1; i<profile.length; i++) cutPts.set(i,flattenPts(profile[i],info.intersecting(i,i)));
+
+    if (info.outlineSelfCross) {
+      const onlyOutline=nonSliver(P.union([outerPts]));
+      if (!onlyOutline.length) throw Error("The ODB++ board shape is degenerate.");
+      if (onlyOutline.length!==1 || onlyOutline[0].holes.length>0 ||
+          Math.abs(Math.abs(S.polyArea(onlyOutline[0].outline))-Math.abs(S.polyArea(outerPts)))>0.05)
+        throw Error(selfCrossError);
+    }
+
+    const initialSeeds=[];
+    for (let i=1; i<profile.length; i++) {
+      if (!encloses(0,i)) {
+        if (!nonSliver(P.intersection([outerPts],[cutPts.get(i)])).length) throw Error(outsideError);
+        initialSeeds.push(i);
+      } else if (info.outlineCutouts.has(i)) initialSeeds.push(i);
+    }
+    const edgeCutouts=new Set();
+    addCutoutCluster(edgeCutouts,initialSeeds,profile.length,info.intersecting);
+
+    for (let iter=0; iter<=profile.length; iter++) {
+      const islands=nonSliver(edgeCutouts.size
+        ? P.difference([outerPts],[...edgeCutouts].map(i=>cutPts.get(i)))
+        : P.union([outerPts]));
+      if (!islands.length) throw Error("The ODB++ board shape is degenerate.");
+      if (islands.length>1) throw Error(edgeCutouts.size?islandError:selfCrossError);
+      const isl=islands[0];
+      if (info.outlineSelfCross && !edgeCutouts.size &&
+          (isl.holes.length>0 || Math.abs(Math.abs(S.polyArea(isl.outline))-Math.abs(S.polyArea(outerPts)))>0.05))
+        throw Error(selfCrossError);
+
+      const cleanOuter=cleanProfileRing(isl.outline,xy);
+      if (cleanOuter.length<3) throw Error("The ODB++ board shape is degenerate.");
+      const islandHoles=isl.holes.filter(h=>Math.abs(S.polyArea(h))>=1e-4).map(h=>cleanProfileRing(h,xy));
+      if (islandHoles.some(h=>h.length<3)) throw Error("The ODB++ board shape is degenerate.");
+      const remainingIndices=[];
+      for (let i=1; i<profile.length; i++) if (!edgeCutouts.has(i)) remainingIndices.push(i);
+      const effectiveProfile=[linear(cleanOuter),...islandHoles.map(linear),...remainingIndices.map(i=>profile[i])];
+      const effInfo=inspectProfileRings(effectiveProfile,xy), effEncloses=profileEncloses(effectiveProfile);
+
+      const extra=[], holeOffset=1+islandHoles.length;
+      for (let k=holeOffset; k<effectiveProfile.length; k++) {
+        const origIdx=remainingIndices[k-holeOffset];
+        if (effInfo.outlineCutouts.has(k) || !effEncloses(0,k)) {
+          if (!nonSliver(P.intersection([cleanOuter],[cutPts.get(origIdx)])).length) throw Error(outsideError);
+          extra.push(origIdx);
+        }
+      }
+      if (extra.length) {
+        addCutoutCluster(edgeCutouts,extra,profile.length,info.intersecting);
+        continue;
+      }
+      if (effInfo.outlineSelfCross) throw Error(selfCrossError);
+      if (effInfo.outlineCutouts.size) throw Error(meetError);
+      return {effectiveProfile,effInfo,effEncloses};
+    }
+    throw Error(meetError);
+  }
+  function emitProfileRings(t,rings,xy,info,encloses,islandError) {
     const S=G.AtriumBoardShape;
-    const profile=model.boardShape ? S.profileContours(model.boardShape) : [linear(model.outline)];
-    if (!profile[0].length) throw Error("Define a closed board shape before exporting ODB++.");
-    const islandError="The board shape contains a material island inside a cutout. Export Gerber for this shape, or revise the board to have one connected outline for ODB++.";
-    if (model.boardShape?.cutouts?.some((_,i)=>S.cutoutRegion(model.boardShape,i)?.cutouts.length)) throw Error(islandError);
-    const {routeOnly,intersecting}=routeOnlyProfileRings(profile,xy);
-    const bounds=profile.map(ring=>S.contourBounds(ring));
-    const encloses=(i,j)=>bounds[i][0]<=bounds[j][0] && bounds[i][1]<=bounds[j][1] &&
-      bounds[i][2]>=bounds[j][2] && bounds[i][3]>=bounds[j][3] && S.crossings(profile[i],S.head(profile[j][0]));
-    const polygons=profile.flatMap((ring,i)=>{
+    const polygons=rings.flatMap((ring,i)=>{
       if (i && !encloses(0,i)) throw Error("An ODB++ profile cutout must be inside the board outline. Check the board shape.");
       // A step profile permits only one material island (ODB++ Design 8.1, p. 138).
-      if (i && profile.some((_,j)=>j>0 && i!==j && !intersecting(i,j) && encloses(j,i))) throw Error(islandError);
+      if (i && rings.some((_,j)=>j>0 && i!==j && !info.intersecting(i,j) && encloses(j,i))) throw Error(islandError);
       // Keep intersecting cuts on the ROUT layer so the step profile holes are disjoint.
-      if (routeOnly.has(i)) return [];
+      if (info.routeOnly.has(i)) return [];
       const type=i?"H":"I", oriented=S.orient(ring,i>0);
       // Model Y points down. After plotting, the island is clockwise and holes are counterclockwise.
       let rows=contour(oriented,xy.raw,type);
@@ -309,7 +414,22 @@ globalThis.AtriumODB = (() => {
       return [rows];
     });
     surface(t,polygons[0],polygons.slice(1));
-    return {profile,routedCutouts:routeOnly.size};
+  }
+  function stepProfile(t,model,xy) {
+    const S=G.AtriumBoardShape;
+    const profile=model.boardShape ? S.profileContours(model.boardShape) : [linear(model.outline)];
+    if (!profile[0].length) throw Error("Define a closed board shape before exporting ODB++.");
+    const islandError="The board shape contains a material island inside a cutout. Export Gerber for this shape, or revise the board to have one connected outline for ODB++.";
+    if (model.boardShape?.cutouts?.some((_,i)=>S.cutoutRegion(model.boardShape,i)?.cutouts.length)) throw Error(islandError);
+    const info=inspectProfileRings(profile,xy), encloses=profileEncloses(profile);
+    const needsNormalization=info.outlineSelfCross || info.outlineCutouts.size>0 || profile.some((_,i)=>i>0 && !encloses(0,i));
+    if (!needsNormalization) {
+      emitProfileRings(t,profile,xy,info,encloses,islandError);
+      return {profile,routedCutouts:info.routeOnly.size};
+    }
+    const {effectiveProfile,effInfo,effEncloses}=normalizeStepProfile(profile,xy,info,encloses,islandError);
+    emitProfileRings(t,effectiveProfile,xy,effInfo,effEncloses,islandError);
+    return {profile,routedCutouts:effInfo.routeOnly.size};
   }
   function pointRing(points, map, type="I") {
     const q=points.map(map);
