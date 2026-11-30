@@ -23,6 +23,9 @@ needs no account and sends nothing anywhere unless you turn a feature on.
 - **Schematic to fabrication.** Hierarchy and multichannel, variants, an interactive router with
   push-and-shove, differential pairs and length tuning, a stackup manager with rigid-flex, and
   Gerber X2, Excellon, ODB++, IPC-2581, STEP, pick-and-place, BOM and PDF outputs.
+- **Notes directly on schematics.** Write rich formatted notes, live `{field}` values, LaTeX
+  equations, unit-aware calculations, `@mentions`, images, markup and interactive widgets right
+  alongside your circuits.
 - **Bring your designs.** Open Altium, KiCad 6–9, EAGLE and EasyEDA projects. An import report
   lists what was converted and what was left out.
 - **History you can see.** Visual undo history, object and file history, and side-by-side visual
@@ -36,7 +39,31 @@ needs no account and sends nothing anywhere unless you turn a feature on.
 | | |
 | --- | --- |
 | ![Schematic sheet](docs/images/schematic.png) | ![3D view of the sample board](docs/images/3d-view.png) |
-| ![Schematic and board side by side](docs/images/split-light.png) | ![Command palette](docs/images/command-palette.png) |
+| ![Schematic and board side by side](docs/images/split-light.png) | ![Quick Search](docs/images/quick-search.png) |
+
+## Notes directly on schematics
+
+Schematic sheets double as a live notebook. Everything below is built in, stays non-electrical,
+and exports cleanly to vector Smart PDF and visual comparison:
+
+| | |
+| --- | --- |
+| ![Rich formatted notes with live component fields and LaTeX math](docs/images/notes-rich-fields.png) | ![Live unit-aware calculation block with tolerances and design assertions](docs/images/notes-calculations.png) |
+| ![Interactive to-do list and auto-populated pin-map table widgets](docs/images/notes-widgets.png) | ![Review callout, sticky note, @mentions and highlighter markup](docs/images/notes-markup.png) |
+
+- **Rich notes and live fields.** Formatted text boxes with headings, lists, links, inline code,
+  checklists and `{Part.Field}` expressions that update automatically as component values change.
+- **Math and live calculations.** LaTeX equations and unit-aware calculation blocks that read
+  component values, compute formulas with SI units, propagate tolerances and flag failed design
+  assertions right on the sheet.
+- **Sheet widgets.** Interactive to-do lists, auto-populated pin-map tables and reusable sheet
+  templates placed directly on the schematic.
+- **Review markup and `@mentions`.** Callouts, leaders, highlights, stamps, redline clouds,
+  sticky notes and clickable `@ref` / `@net` mentions that cross-probe to the part or net.
+- **Images and media.** Drop in reference photos, scope captures, block diagrams and PDF pages
+  with crop, opacity and aspect lock.
+- **Sheet overview and touch/pen input.** A collapsible sheet outline for jumping between notes,
+  widgets and markup, plus ink and highlighter tools for pen and touch screens.
 
 ## Install
 
