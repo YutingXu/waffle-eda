@@ -167,10 +167,8 @@
       const doc = sheet(context.project,args.documentId,true);
       const item = G.AtriumSheetWidgets.make("table",[args.x,args.y]);
       item.widget.state = T.create(args.rows,args.columns,id);
-      if (args.title) {
-        item.text = args.title;
-        item.widget.fallback = {type:"text",text:args.title};
-      }
+      if (args.title) item.text = args.title;
+      item.widget.fallback = T.fallback(item.text);
       return {result:{itemId:item.id},ops:[{op:"add",target:"item",document:doc.id,value:item}]};
     },
     upgrade(args, context) {

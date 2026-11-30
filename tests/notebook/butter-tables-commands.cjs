@@ -85,6 +85,22 @@ async function main() {
     cell(row1,a,{kind:"literal",text:"2"}), cell(row1,b,{kind:"literal",text:"3"}),
     cell(row2,a,{kind:"literal",text:"5"}), cell(row2,b,{kind:"literal",text:"7"}),
     cell(row1,c,{kind:"formula",source:"=A1*B1"},{bold:true,fill:"#aaa"})]});
+  // A profile with Tables turned off draws the filled table's authored cells read-only. The saved
+  // fallback, for an older Waffle, only names the table, so a cell edit stays one saved record.
+  const exported = JSON.parse(AtriumHeadless(JSON.stringify({op:"export"})).split("\n")[1]);
+  const exportedSheet = exported.documents.find(d => d.id === doc.id), filled = exportedSheet.items.find(i => i.id === creation);
+  assert.deepEqual(filled.widget.fallback,T.fallback());
+  assert.match(T.upgrade({...old,text:"Pin budget"}).widget.fallback.text,/^Pin budget: .*newer Waffle/);
+  require(appFile("sheet-widget-runtime.js"));
+  globalThis.AtriumPrefs = {get:key => key === "butter.tables" ? false : undefined};
+  try {
+    const optedOut = await AtriumSheetWidgetRuntime.prepare(exported,exportedSheet,filled);
+    assert.equal(optedOut.useFallback,true);
+    assert.deepEqual(optedOut.rows.map(r => r.cells.map(cell => cell.text)),[["2","3","=A1*B1"],["5","7",""]]);
+    assert.equal(optedOut.fallback.text,"2\t3\t=A1*B1\n5\t7");
+    const empty = await AtriumSheetWidgetRuntime.prepare(exported,exportedSheet,T.upgrade(old));
+    assert.deepEqual([empty.title,empty.rows],["Table",[]]);
+  } finally { delete globalThis.AtriumPrefs; }
   await run("fill",{...full,rowId:row1,columnId:c,endRowId:row2});
   const results = (await run("evaluate",{...full,rowId:row1,columnId:c,endRowId:row2})).result;
   assert.deepEqual(results.cells.map(row => row.value.value),[6,35]);
