@@ -264,18 +264,30 @@ globalThis.AtriumDRCView = (() => {
   const batchCurrent = d => last?.doc === d && last.stamp === stamp(d);
   const needsPourCheck = d => R()?.checkSelected(d,"clearance",onlineMode) &&
     (d.pcbDrawing?.pours?.length || d.items.some(i => i.kind === "polygon"));
+  // A board whose check is on its way keeps its previous findings until the new result publishes;
+  // the check store marks them pending. Without a coming check they are withdrawn.
+  const checkComing = d => manual?.doc === d || enabled && !homeOpen() && visibleBoards().includes(d);
+  const showing = d => current(d) || !!d && checks.get(d)?.pendingAt === stamp(d) && checks.get(d).errorAt !== stamp(d);
   function pending(d) {
     const state = stateFor(d), key = stamp(d);
     if (state.pendingAt === key) return;
     state.readyAt = state.errorAt = state.heldBatch = null;
     state.pendingAt = key;
+    if (checkComing(d)) release(d); else withdraw(d);
+    publish(d, true);
+  }
+  // Markers are not interactive until the board's result is current.
+  function release(d) {
     const active = shown.get(d.id) || EMPTY, waived = waivedShown.get(d.id) || EMPTY;
-    shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id);
     if (active.includes(focused) || waived.includes(focused)) focused = null;
     if (active.includes(hover) || waived.includes(hover)) hover = null;
     if (host.doc() === d && (active.length || waived.length)) globalThis.AtriumDRCMarkers?.clickedEmpty?.(host);
-    publish(d, true);
-    if (active.length || waived.length) redrawBoard(d);
+    return active.length || waived.length;
+  }
+  function withdraw(d) {
+    const had = release(d);
+    shown.delete(d.id); waivedShown.delete(d.id); markerPublications.delete(d.id);
+    if (had) redrawBoard(d);
   }
   function status() {
     if (!host || homeOpen()) return null;
@@ -287,6 +299,7 @@ globalThis.AtriumDRCView = (() => {
   function unavailable(d, error) {
     const state = stateFor(d);
     state.errorAt = stamp(d);
+    if (state.pendingAt === state.errorAt) withdraw(d);
     host.info?.(error.message);
     publish(d, true, String(error.message));
   }
@@ -881,7 +894,7 @@ globalThis.AtriumDRCView = (() => {
       if (d.kind !== "pcb") return null;
       bindProject();
       const publication = markerPublications.get(d.id);
-      if (!publication || !current(d) || homeOpen()) return null;
+      if (!publication || !showing(d) || homeOpen()) return null;
       return markerModule(d)?.renderFor(host, d, shown.get(d.id), {focused, hover, waived:waivedShown.get(d.id), publication}) || null;
     });
     client(host);
@@ -919,6 +932,11 @@ globalThis.AtriumDRCView = (() => {
     // the last batch result no longer answers for the board.
     retype,
     violations:docId => findCurrent(docId) ? shown.get(docId) || EMPTY : EMPTY,
+    // The last published findings, current or not (the PCB HUD): nothing is checked for them.
+    published(docId) {
+      const d = host?.docById?.(docId) || visibleBoards().find(x => x.id === docId);
+      return shown.get(docId) || (d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY);
+    },
     waived:docId => findCurrent(docId) ? waivedShown.get(docId) || EMPTY : EMPTY, focused:() => focused,
     focus(v) {focused = v || null; host?.invalidate();}, markerAt, groupAt, status, NET_WIDE, attach};
 })();

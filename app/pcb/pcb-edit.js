@@ -561,7 +561,8 @@ globalThis.AtriumPCBEdit = (() => {
         }
       }
     }
-    const violations = () => globalThis.AtriumDRCView?.violations(ctx.doc().id) || [];
+    // The last published findings: Online DRC's, or with it off the last Manual DRC's.
+    const violations = () => globalThis.AtriumDRCView?.published?.(ctx.doc().id) || [];
 
     // ---------- snapping (editor snapAt hook)
     function snap(p, o = {}) {

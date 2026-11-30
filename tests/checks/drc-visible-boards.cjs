@@ -149,6 +149,7 @@ try {
   U.touch(project); U.sync(project); V.check();
   const count = () => V.violations(dense.id).filter(v => v.type === "clearance").length;
   assert.equal(count(), 2);
+  const published = AtriumChecks.violations({scope:dense.id, source:"drc"}).length;
   for (const item of moved) item.y = 4;
   U.touch(project); U.sync(project);
   const partial = V.check({timeRemaining:() => 0}, dense);
@@ -156,7 +157,9 @@ try {
   V.refresh();
   assert.equal(V.status(), "Checking…", "an incomplete revision has a neutral status");
   assert.equal(count(), 0, "a waiver refresh cannot republish findings from a prior revision");
-  assert.equal(AtriumChecks.violations({scope:dense.id, source:"drc"}).length, 0);
+  // The check store keeps the previous findings, marked pending, until the new result publishes.
+  assert.equal(AtriumChecks.violations({scope:dense.id, source:"drc"}).length, published);
+  assert.equal(AtriumChecks.meta(dense.id, "drc")?.pending, true);
   finish(); same(dense); assert.equal(count(), 0); assert.equal(V.status(), null);
   edit(()=>rules.store(dense,project,rules.create()));
   V.check(undefined,dense);finish();
