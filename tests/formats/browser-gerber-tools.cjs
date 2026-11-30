@@ -159,14 +159,36 @@ module.exports = async function gerberTools(browser) {
     assert.ok(ovState.layers >= 3, "PCB CAM layers loaded into overlay");
     assert.equal(ovState.menuChecked, "true", "View > Overlays menu checkmark reflects overlay state");
 
-    // Test Mismatch (XOR) mode + Datum nudge
+    // Test Mismatch (XOR) mode + Datum nudge moves Gerber against fixed PCB reference
     await page.locator(".go-panel").getByRole("button", {name: "Mismatch (XOR)"}).click();
+    await page.waitForTimeout(120);
+    const mismatchSig = () => page.evaluate(() => {
+      AtriumNavHost.redraw?.();
+      const stage = document.getElementById("canvas-stage");
+      let hash = 0, redCount = 0;
+      for (const c of stage?.querySelectorAll("canvas") || []) {
+        const ctx = c.getContext("2d");
+        if (!ctx || c.width < 10 || c.height < 10) continue;
+        const d = ctx.getImageData(0, 0, c.width, c.height).data;
+        for (let i = 0; i < d.length; i += 64) {
+          hash = (hash * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7 + d[i + 3] * 11) >>> 0;
+          if (d[i] > d[i + 1] + 40 && d[i] > d[i + 2] + 40 && d[i + 3] > 30) redCount++;
+        }
+      }
+      return {hash, redCount};
+    });
+    const xorAligned = await mismatchSig();
     await page.evaluate(() => {
       const dxInput = document.querySelector(".go-panel input[aria-label='Datum X offset']");
       dxInput.value = "1.5";
       dxInput.dispatchEvent(new Event("change", {bubbles: true}));
     });
     assert.equal(await page.evaluate(() => AtriumGerberOverlay.state().dx), 1.5);
+    await page.waitForTimeout(120);
+    const xorNudged = await mismatchSig();
+    assert.notEqual(xorNudged.hash, xorAligned.hash, "nudging dx in Mismatch mode changes XOR difference pixels against anchored PCB");
+    assert.ok(xorNudged.redCount > xorAligned.redCount || xorNudged.redCount > 0, "nudging dx produces visible Gerber-only mismatch pixels");
+
     await page.locator(".go-panel").getByRole("button", {name: "Auto-Align"}).click();
     assert.ok(Math.abs(await page.evaluate(() => AtriumGerberOverlay.state().dx)) < 0.05, "Auto-Align recenters offset back onto board outline");
 
@@ -228,9 +250,26 @@ module.exports = async function gerberTools(browser) {
     assert.match(diffMetrics, /Hausdorff maxDev/, "displays Hausdorff maxDev");
     assert.match(diffMetrics, /XOR area/, "displays XOR area");
 
-    // Cycle all 5 view modes
+    // Cycle all 5 view modes and confirm Baseline (A) canvas stays visible & painted in non-XOR modes
     for (const label of ["Side by side", "Onion skin", "Swipe", "Blink", "XOR Diff"]) {
       await page.locator(".gd-root").getByRole("button", {name: label}).click();
+      await page.waitForTimeout(80);
+      if (label !== "XOR Diff") {
+        const beforeState = await page.evaluate(() => {
+          const d = AtriumGerberDiff.current();
+          const c = d.canvasBefore, ctx = c.getContext("2d");
+          const cs = getComputedStyle(c);
+          const data = ctx.getImageData(0, 0, Math.min(c.width, 500), Math.min(c.height, 500)).data;
+          let nonEmpty = 0;
+          const r0 = data[0], g0 = data[1], b0 = data[2], a0 = data[3];
+          for (let i = 0; i < data.length; i += 16) {
+            if (data[i] !== r0 || data[i + 1] !== g0 || data[i + 2] !== b0 || data[i + 3] !== a0) nonEmpty++;
+          }
+          return {display: cs.display, width: c.width, height: c.height, nonEmpty};
+        });
+        assert.notEqual(beforeState.display, "none", `Baseline A canvas visible in ${label}`);
+        assert.ok(beforeState.nonEmpty > 0, `Baseline A renders pixels in ${label}`);
+      }
     }
 
     // Click first discrepancy cluster and verify synchronized cameras fly near it
@@ -243,6 +282,16 @@ module.exports = async function gerberTools(browser) {
     }));
     assert.notDeepEqual(camAfter.b.cx, camBefore.cx, "clicking cluster flies camera to discrepancy");
     assert.ok(Math.abs(camAfter.a.cx - camAfter.b.cx) < 1e-6 && Math.abs(camAfter.a.cy - camAfter.b.cy) < 1e-6, "viewA and viewB cameras remain synchronized");
+
+    // 6. Lifecycle check: replacing project resets active PCB Overlay cleanly
+    await page.evaluate(async () => {
+      await AtriumGerberDiff.close();
+      await AtriumGerberOverlay.open({fromPcb: true});
+      const p2 = AtriumParts.example();
+      await AtriumNavHost.replaceProject(p2, {force: true, dirty: false});
+    });
+    await page.waitForFunction(() => AtriumGerberOverlay.state().active === false);
+    assert.equal(await page.evaluate(() => AtriumGerberOverlay.state().layers.length), 0, "replacing project resets Gerber overlay layers");
 
     assert.deepEqual(errors, [], "zero pageerrors across Viewer, Overlay, Release, and Visual Diff");
     console.log("PASS browser-gerber-tools: lazy startup, Viewer (ZIP/LPC/X2/Measure), PCB Overlay (2D/nudge/Auto-Align/XOR), Release Inspect, Diff (5 modes/Hausdorff/cluster fly)");

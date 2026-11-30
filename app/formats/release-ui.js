@@ -477,18 +477,27 @@ globalThis.AtriumReleaseUI = (() => {
         entry.file.textContent = "";
       }
     }
-    function camPayload(files) {
+    function camPayload(files, isCamJob) {
       const list = files instanceof Map ? [...files.entries()].map(([name, data]) => ({name, data})) :
         Array.isArray(files) ? files.map(f => ({name: f.name || f.path || "", data: f.data ?? f.content ?? f.text})) : [];
-      return list.filter(f => /\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd|txt|zip)$/i.test(f.name));
+      return list.filter(f => {
+        const base = String(f.name || "").split("/").pop();
+        if (!base || base.startsWith(".") || /__MACOSX/.test(f.name)) return false;
+        if (/\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i.test(base)) return true;
+        if (isCamJob && /\.zip$/i.test(base)) return true;
+        if (/(?:report|readme|notes|summary|manifest)/i.test(base)) return false;
+        return /(?:^|[-_])(?:roundholes|slotholes|rectholes|plated|non[-_]?plated)\.txt$/i.test(base)
+          || /(?:round|slot|rect)holes\.txt$/i.test(base)
+          || /^drill(?:[-_]?(?:pth|npth|plated|non[-_]?plated))?\.txt$/i.test(base);
+      });
     }
 
     function fillInspector(entry, out, row, files) {
       entry.thumb.replaceChildren(P().thumb(out.kind, files, row, {project: live(), out}));
-      const camFiles = camPayload(files);
-      const isCamJob = out.kind === "gerbers" || out.kind === "drill" || out.kind === "fabrication" || camFiles.length > 0;
+      const isCamJob = out.kind === "gerber" || out.kind === "gerbers" || out.kind === "drill" || out.kind === "fabrication";
+      const camFiles = camPayload(files, isCamJob);
       if (entry.filesActions) {
-        if (isCamJob && camFiles.length) {
+        if (camFiles.length) {
           const launch = async (modName, fn) => {
             const proj = live();
             const board = proj?.documents?.find(doc => doc.kind === "pcb") || null;

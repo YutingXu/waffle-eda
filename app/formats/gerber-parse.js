@@ -340,9 +340,10 @@
           for (const d of dr) c.draws.push({...d, points: d.points.map(p => [p[0] + dx, p[1] + dy])});
           for (const r of rg) c.regions.push({...r, ring: r.ring.map(p => [p[0] + dx, p[1] + dy])});
         }
+        const flashCmds = fl.filter(f => !f.fromBlock).length;
         c.regionCount += (sr.x * sr.y - 1) * rg.length;
         c.drawCount += (sr.x * sr.y - 1) * dr.length;
-        c.flashCount += (sr.x * sr.y - 1) * fl.length;
+        c.flashCount += (sr.x * sr.y - 1) * flashCmds;
       }
       function flushAllSR(c) {
         while (c.srStack.length) endSR(c);
@@ -410,7 +411,8 @@
             else if (head.startsWith("SR")) {
               const m = /^SR(?:X(\d+)Y(\d+)I([\d.+-]+)J([\d.+-]+))?$/.exec(head);
               if (!m || !m[1]) endSR(c);
-              else if (+m[1] <= 1 && +m[2] <= 1) endSR(c);
+              else if (+m[1] < 1 || +m[2] < 1) warnings.push("bad SR repeat " + head);
+              else if (+m[1] === 1 && +m[2] === 1) endSR(c);
               else c.srStack.push({x: +m[1], y: +m[2], i: +m[3] * (toMM || 1), j: +m[4] * (toMM || 1), start: c.shapes.length, flashStart: c.flashes.length, drawStart: c.draws.length, regionStart: c.regions.length});
             } else if (head.startsWith("TF")) { const [k, ...v] = head.slice(2).split(","); attributes.file[k] = v.join(","); }
             else if (head.startsWith("TA")) {
@@ -522,7 +524,7 @@
               const p = transformPt([bf.x, bf.y], to[0], to[1], c.lm, c.lr, c.ls);
               const fAttrs = mergeAttrs(bf.attrs, attrs);
               const fShapes = bf.shapes.map(bs => transformShape(bs, to[0], to[1], c.lm, c.lr, c.ls, c.dark ? bs.dark : !bs.dark, fAttrs));
-              c.flashes.push({x: p[0], y: p[1], ap: bf.ap, shapes: fShapes, dark: c.dark ? bf.dark : !bf.dark, fn: bf.fn, ...(fAttrs ? {attrs: fAttrs} : {})});
+              c.flashes.push({x: p[0], y: p[1], ap: bf.ap, shapes: fShapes, dark: c.dark ? bf.dark : !bf.dark, fn: bf.fn, fromBlock: true, ...(fAttrs ? {attrs: fAttrs} : {})});
             }
             for (const bd of b.draws) {
               const dAttrs = mergeAttrs(bd.attrs, attrs);
@@ -602,7 +604,7 @@
         if (l === "G91") { incremental = true; continue; }
         if (l === "ICI,ON") { incremental = true; continue; }
         if (l === "ICI,OFF") { incremental = false; continue; }
-        if (/^(G05|G01|M30|M00|FMAT,\d|VER,\d|DETECT,ON|ATC,ON)$/.test(l)) { if (l === "G05") routeStart = null; continue; }
+        if (/^(G05|G01|M30|M00|FMAT,\d|VER,\d|DETECT,ON|ATC,ON)$/.test(l)) { if (l === "G05") { routeStart = null; route = false; } continue; }
         if (l === "G00" || /^G00X|^G00Y/.test(l)) { route = true; l = l.replace(/^G00/, ""); if (!l) continue; }
         if (l === "M15") { routeStart = cur.slice(); continue; }
         if (l === "M16" || l === "M17") { routeStart = null; continue; }
@@ -1057,7 +1059,10 @@
       const base = String(name || "").split("/").pop();
       if (!base || base.startsWith(".") || /__MACOSX/.test(name)) return false;
       if (/\.(?:gbr|gtl|gbl|gto|gbo|gts|gbs|gtp|gbp|gko|gm\d+|gml|gd\d+|gp\d+|g\d+|drl|xln|ncd)$/i.test(base)) return true;
-      return /(?:holes|plated|drill)[^/]*\.txt$/i.test(base);
+      if (/(?:report|readme|notes|summary|manifest)/i.test(base)) return false;
+      return /(?:^|[-_])(?:roundholes|slotholes|rectholes|plated|non[-_]?plated)\.txt$/i.test(base)
+        || /(?:round|slot|rect)holes\.txt$/i.test(base)
+        || /^drill(?:[-_]?(?:pth|npth|plated|non[-_]?plated))?\.txt$/i.test(base);
     }
     function parseFile(name, content, options = {}) {
       const text = decodeText(content);

@@ -61,7 +61,7 @@ SESSION = re.compile(r"^(route-(arc|autoshrink|back|bend|conflict|layer-next|lay
 TOGGLES = {"grid", "smart-guides", "sch-hop-overs", "hud", "snap-object", "drc-markers", "timing-vision", "timing-vision-live", "drc-online", "cross-select",
            "dfa-live", "pour-live", "z-clearance-overlay", "rooms-show", "net-colours", "unrouted", "drag-reroute-toggle", "designators-follow",
            "sch-auto-increment", "messages", "toggle-left", "toggle-right", "nets-panel", "pcb-list", "scripting-console", "library-panel", "query-panel",
-           "navigator-panel", "calculators"}
+           "navigator-panel", "calculators", "gerber-overlay"}
 # Altium default shortcuts for actions that have one in Altium (PCB and schematic editors).
 # Ctrl+P (Print in Altium) is Quick open since 2026-11-23 (user decision); Print stays on File › Print….
 ALTIUM_KEYS = {"drc": "T D", "rules": "D R", "stackup": "D K", "eco": "D U", "component-classes": "D C", "annotate": "T A A", "cross-probe": "T C",

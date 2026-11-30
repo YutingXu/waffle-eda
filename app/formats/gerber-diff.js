@@ -171,6 +171,7 @@ globalThis.AtriumGerberDiff = (() => {
     const swapBtn = kit.button("⇄", { size: "sm", run: () => swapSets() });
     swapBtn.classList.add("dv-swap");
     swapBtn.title = "Swap Baseline and Target";
+    swapBtn.setAttribute("aria-label", "Swap Baseline and Target");
     const badgeB = kit.el("span", "dv-rev dv-rev-after ui-badge", state.afterLabel);
     rangeWrap.append(badgeA, swapBtn, badgeB);
 
@@ -224,12 +225,12 @@ globalThis.AtriumGerberDiff = (() => {
     const stage = kit.el("div", "dv-stage");
     const panes = kit.el("div", "dv-panes");
     const paneBefore = kit.el("div", "dv-pane dv-before");
-    const canvasBefore = kit.el("canvas", "dv-base dv-cross");
+    const canvasBefore = kit.el("canvas", "dv-base gd-canvas");
     const captionBefore = kit.el("span", "dv-caption", state.beforeLabel);
     paneBefore.append(canvasBefore, captionBefore);
 
     const paneAfter = kit.el("div", "dv-pane dv-after");
-    const canvasAfter = kit.el("canvas", "dv-base dv-cross");
+    const canvasAfter = kit.el("canvas", "dv-base gd-canvas");
     canvasAfter.tabIndex = 0;
     const captionAfter = kit.el("span", "dv-caption", state.afterLabel);
     paneAfter.append(canvasAfter, captionAfter);
@@ -329,6 +330,9 @@ globalThis.AtriumGerberDiff = (() => {
     function applyModeUi() {
       for (const [m] of MODES) root.classList.remove("mode-" + m);
       root.classList.add("mode-" + state.mode);
+      [...modeSeg.children].forEach((b, i) => {
+        b.setAttribute("aria-pressed", String(MODES[i]?.[0] === state.mode));
+      });
       handle.hidden = state.mode !== "swipe";
       onionWrap.hidden = state.mode !== "overlay";
       xorKey.hidden = state.mode !== "xor";
@@ -367,15 +371,21 @@ globalThis.AtriumGerberDiff = (() => {
       }
     }
 
+    function boundedSize(canvas) {
+      const MAX_BACKING = 4096;
+      const cw = Math.max(1, Math.round(canvas.clientWidth || paneAfter.clientWidth || 600));
+      const ch = Math.max(1, Math.round(canvas.clientHeight || paneAfter.clientHeight || 400));
+      const dpr = Math.min(G.devicePixelRatio || 1, MAX_BACKING / Math.max(cw, ch));
+      const bw = Math.max(1, Math.round(cw * dpr)), bh = Math.max(1, Math.round(ch * dpr));
+      if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
+      syncOffscreens(bw, bh);
+      return { bw, bh, dpr };
+    }
+
     function paintSingleCanvas(canvas, entry, cam, { transparent = false, color = null, clusterBox = null } = {}) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      const dpr = G.devicePixelRatio || 1;
-      const cw = Math.max(1, Math.round(canvas.clientWidth || paneAfter.clientWidth || 600));
-      const ch = Math.max(1, Math.round(canvas.clientHeight || paneAfter.clientHeight || 400));
-      const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
-      if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
-      syncOffscreens(bw, bh);
+      const { bw, bh, dpr } = boundedSize(canvas);
 
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -416,12 +426,7 @@ globalThis.AtriumGerberDiff = (() => {
     function paintXorCanvas(canvas, pair, cam, clusterBox) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      const dpr = G.devicePixelRatio || 1;
-      const cw = Math.max(1, Math.round(canvas.clientWidth || paneAfter.clientWidth || 600));
-      const ch = Math.max(1, Math.round(canvas.clientHeight || paneAfter.clientHeight || 400));
-      const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
-      if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
-      syncOffscreens(bw, bh);
+      const { bw, bh, dpr } = boundedSize(canvas);
 
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -735,6 +740,7 @@ globalThis.AtriumGerberDiff = (() => {
 
     async function loadPcbAs(sideKey = "before", opts = {}) {
       const fab = FAB() || await G.AtriumLazy?.need?.("AtriumFabOutputs");
+      if (state.disposed) return [];
       const host = G.AtriumNavHost;
       const project = opts.project || state.project || host?.project?.();
       const doc = opts.doc || state.pcbDoc || (host?.doc?.()?.kind === "pcb" ? host.doc() : project?.documents?.find?.(d => d.kind === "pcb"));
@@ -747,6 +753,7 @@ globalThis.AtriumGerberDiff = (() => {
       const pkg = fab.build(project, doc, opts.fabOptions);
       const cam = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
       const parsed = await Promise.all(cam.map(f => parser.parseFileAsync(f.name, f.content)));
+      if (state.disposed) return [];
       if (sideKey === "before") {
         state.beforeEntries = parsed;
         state.beforeLabel = doc.name + " (PCB)";
@@ -770,6 +777,7 @@ globalThis.AtriumGerberDiff = (() => {
         const data = item.data ?? item.content ?? item.text ?? item;
         if (/\.zip$/i.test(name)) {
           await G.AtriumLazy?.need?.("AtriumImportFormats");
+          if (state.disposed) return [];
           const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
           for (const zf of parser.extractArchive(bytes)) raw.push(zf);
         } else {
@@ -779,6 +787,7 @@ globalThis.AtriumGerberDiff = (() => {
       const parsed = await Promise.all(raw.map(item =>
         item.preParsed ? Promise.resolve(item.preParsed) : parser.parseFileAsync(item.name, item.data)
       ));
+      if (state.disposed) return [];
       if (sideKey === "before") {
         state.beforeEntries = parsed;
         state.beforeLabel = label || (parsed.length + " files (A)");
@@ -797,8 +806,9 @@ globalThis.AtriumGerberDiff = (() => {
         name: f.name,
         data: new Uint8Array(await f.arrayBuffer())
       })));
-      await loadFilesFor(sideKey, loaded, list[0].name + (list.length > 1 ? ` +${list.length - 1}` : ""));
       input.value = "";
+      if (state.disposed) return;
+      await loadFilesFor(sideKey, loaded, list[0].name + (list.length > 1 ? ` +${list.length - 1}` : ""));
     }
 
     fileInputA.addEventListener("change", () => void handleInput(fileInputA, "before"));
@@ -902,13 +912,16 @@ globalThis.AtriumGerberDiff = (() => {
       if (opts.project) state.project = opts.project;
       if (opts.doc) state.pcbDoc = opts.doc;
       if (opts.mode) setMode(opts.mode);
-      if (opts.beforeEntries?.length) await loadFilesFor("before", opts.beforeEntries, opts.beforeLabel);
-      else if (opts.vsPcb !== false && !state.beforeEntries.length && (state.pcbDoc || G.AtriumNavHost?.doc?.()?.kind === "pcb")) {
+      if (opts.beforeEntries?.length) {
+        await loadFilesFor("before", opts.beforeEntries, opts.beforeLabel);
+      } else if (opts.beforeFiles?.length) {
+        await loadFilesFor("before", opts.beforeFiles, opts.beforeLabel);
+      } else if ((opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && (state.pcbDoc || G.AtriumNavHost?.doc?.()?.kind === "pcb")) {
         await loadPcbAs("before", opts);
       }
+      if (state.disposed) return;
       if (opts.afterEntries?.length) await loadFilesFor("after", opts.afterEntries, opts.afterLabel);
-      if (opts.beforeFiles?.length) await loadFilesFor("before", opts.beforeFiles, opts.beforeLabel);
-      if (opts.afterFiles?.length) await loadFilesFor("after", opts.afterFiles, opts.afterLabel);
+      else if (opts.afterFiles?.length) await loadFilesFor("after", opts.afterFiles, opts.afterLabel);
     }
 
     function dispose() {

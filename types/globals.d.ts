@@ -648,6 +648,10 @@ declare var AtriumFrameConversion: AtriumGen<"AtriumFrameConversion">; // app/fr
 declare var AtriumGenericParts: AtriumGen<"AtriumGenericParts">; // app/generic-parts.js
 declare var AtriumGenericPartsUI: AtriumGen<"AtriumGenericPartsUI">; // app/generic-parts-ui.js
 declare var AtriumGeometry: AtriumGen<"AtriumGeometry">; // app/geometry.js
+declare var AtriumGerberDiff: AtriumGen<"AtriumGerberDiff">; // app/formats/gerber-diff.js
+declare var AtriumGerberOverlay: AtriumGen<"AtriumGerberOverlay">; // app/formats/gerber-overlay.js
+declare var AtriumGerberParser: AtriumGen<"AtriumGerberParser">; // app/formats/gerber-parse.js
+declare var AtriumGerberViewer: AtriumGen<"AtriumGerberViewer">; // app/formats/gerber-view.js
 declare var AtriumGit: AtriumGen<"AtriumGit">; // app/git-picker.js
 declare var AtriumGitPicker: AtriumGen<"AtriumGitPicker">; // app/git-picker.js
 declare var AtriumGroupLibrary: AtriumGen<"AtriumGroupLibrary">; // app/group-library.js

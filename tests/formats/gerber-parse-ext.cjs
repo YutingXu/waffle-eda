@@ -133,18 +133,42 @@ assert.equal(P.classifyLayer("Board_Copper_Signal_1.gbr", { attributes: { file: 
 assert.equal(P.classifyLayer("Board-F_Mask.gbr", null, "gerber").pcbLayer, "Top mask");
 assert.equal(P.classifyLayer("Board-NPTH_Drill.drl", null, "excellon").pcbLayer, "Drill drawing");
 
-// 4. ZIP extraction via AtriumImportFormats.unzip (sexpr.js)
+// 4. Edge-case guards: %SRX0 validation, %AB inside %SR flashCount, Excellon G05 reset, non-CAM .txt filtering
+const srZero = P.parseGerber("%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,0.5*%\n%SRX0Y2I1J1*%\nD10*\nX0Y0D03*\n%SR*%\nM02*\n");
+assert.ok(srZero.warnings.some(w => /bad SR/.test(w)), "%SRX0 triggers warning without corrupting flashCount");
+assert.equal(srZero.flashCount, 1);
+
+const srAb = P.parseGerber([
+  "%FSLAX36Y36*%", "%MOMM*%", "%ADD10C,0.4*%",
+  "%ABD20*%", "D10*", "X-500000Y0D03*", "X500000Y0D03*", "%AB*%",
+  "%SRX2Y2I5J5*%", "D20*", "X0Y0D03*", "%SR*%", "M02*"
+].join("\n"));
+assert.equal(srAb.flashCount, 4, "%AB block flashed inside 2x2 %SR counts 4 block flashes cleanly");
+assert.equal(srAb.flashes.filter(f => f.fromBlock).length, 8, "all 8 expanded child flashes exist for hitInspect");
+
+const drlG05 = P.parseExcellon("M48\nMETRIC,TZ\nT01C0.6\n%\nT01\nG00X001000Y001000\nM15\nG01X002000Y001000\nM16\nG05\nX005000Y005000\nM30\n");
+assert.equal(drlG05.hits.length, 1, "first hole after G05 exits route mode cleanly");
+assert.equal(drlG05.hits[0].x, 5);
+
+assert.equal(P.isCamFilename("Board-DrillReport.txt"), false, "DrillReport.txt is excluded from CAM files");
+assert.equal(P.isCamFilename("Fabrication-Readme.txt"), false, "Readme.txt is excluded from CAM files");
+assert.equal(P.isCamFilename("notes.txt"), false, "generic notes.txt is excluded from CAM files");
+assert.equal(P.isCamFilename("Board-Plated.TXT"), true, "Plated.TXT recognized as CAM drill file");
+assert.equal(P.isCamFilename("Board-NonPlated.TXT"), true, "NonPlated.TXT recognized as CAM drill file");
+
+// 5. ZIP extraction via AtriumImportFormats.unzip (sexpr.js)
 const zipBytes = globalThis.AtriumZip.create([
   { name: "Copper_Top.GTL", data: extGerber },
   { name: "Plated.TXT", data: drlText },
+  { name: "Board-DrillReport.txt", data: "Tool Report" },
   { name: "README.md", data: "ignore non-CAM" }
 ]);
 const extracted = P.extractArchive(zipBytes);
-assert.equal(extracted.length, 2, "extracts CAM files and skips README.md");
+assert.equal(extracted.length, 2, "extracts CAM files and skips DrillReport.txt and README.md");
 assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.TXT"]);
 
-// 5. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters
-(async () => {
+// 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters (__testDone for JSC compatibility)
+globalThis.__testDone = (async () => {
   const refG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX5000000Y5000000D03*\nM02*\n";
   const outG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX8000000Y5000000D03*\nM02*\n";
   const parsedAsync = await P.parseFileAsync("Top.GTL", refG);
@@ -153,5 +177,8 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   assert.ok(cmp.raw.xorArea > 1.0, "shifted pad produces non-zero XOR area");
   assert.ok(cmp.raw.maxDev >= 2.8, "Hausdorff maxDev ~3.0mm for 3mm shift");
   assert.ok(cmp.raw.components.largest.length >= 2, "clusters emitted for A and B discrepancies");
-  console.log("PASS gerber-parse-ext: %AB, nested %SR, %LM/%LR/%LS, %AM 2/22/6, G91, X2, hitInspect, ZIP, worker compare");
+  console.log("PASS gerber-parse-ext: %AB, nested %SR, %LM/%LR/%LS, %AM 2/22/6, G91, G05, X2, hitInspect, ZIP, worker compare");
 })();
+if (typeof require !== "undefined" && require.main === module) {
+  globalThis.__testDone.catch(e => { console.error(e); process.exitCode = 1; });
+}

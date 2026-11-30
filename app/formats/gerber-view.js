@@ -371,10 +371,11 @@ globalThis.AtriumGerberViewer = (() => {
     }
 
     function resizeCanvas() {
-      const dpr = G.devicePixelRatio || 1;
+      const MAX_BACKING = 4096;
       const cw = Math.max(1, Math.round(canvas.clientWidth || stage.clientWidth || 800));
       const ch = Math.max(1, Math.round(canvas.clientHeight || stage.clientHeight || 600));
-      const bw = Math.round(cw * dpr), bh = Math.round(ch * dpr);
+      const dpr = Math.min(G.devicePixelRatio || 1, MAX_BACKING / Math.max(cw, ch));
+      const bw = Math.max(1, Math.round(cw * dpr)), bh = Math.max(1, Math.round(ch * dpr));
       if (canvas.width !== bw || canvas.height !== bh) {
         canvas.width = bw;
         canvas.height = bh;
@@ -503,6 +504,7 @@ globalThis.AtriumGerberViewer = (() => {
         const data = item.data ?? item.content ?? item.text ?? item;
         if (/\.zip$/i.test(name)) {
           await G.AtriumLazy?.need?.("AtriumImportFormats");
+          if (state.disposed) return [];
           const buf = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(0);
           for (const zf of parser.extractArchive(buf)) toParse.push(zf);
         } else if (item.parsed && Array.isArray(item.shapes)) {
@@ -514,7 +516,8 @@ globalThis.AtriumGerberViewer = (() => {
       const parsed = await Promise.all(toParse.map(item =>
         item.preParsed ? Promise.resolve(item.preParsed) : parser.parseFileAsync(item.name, item.data)
       ));
-      if (!state.disposed && parsed.length) {
+      if (state.disposed) return [];
+      if (parsed.length) {
         setEntries(parsed, { source: opts.source || (parsed.length + " files"), append: !!opts.append });
       }
       return parsed;
@@ -527,11 +530,13 @@ globalThis.AtriumGerberViewer = (() => {
         name: file.name,
         data: new Uint8Array(await file.arrayBuffer())
       })));
+      if (state.disposed) return;
       await loadRawFiles(loaded, { source: list.map(f => f.name).join(", "), append });
     }
 
     async function loadFromPCB(opts = {}) {
       const fab = G.AtriumFabOutputs || await G.AtriumLazy?.need?.("AtriumFabOutputs");
+      if (state.disposed) return [];
       const host = G.AtriumNavHost;
       const project = opts.project || state.project || host?.project?.();
       const doc = opts.doc || state.pcbDoc || (host?.doc?.()?.kind === "pcb" ? host.doc() : project?.documents?.find?.(d => d.kind === "pcb"));
@@ -748,7 +753,9 @@ globalThis.AtriumGerberViewer = (() => {
   }
 
   G.AtriumNavCommon?.ready?.(host => {
-    host.registerAction?.("gerber-viewer", () => { void open({ fromPcb: !!host.doc?.()?.kind && host.doc().kind === "pcb" }); });
+    host.registerAction?.("gerber-viewer", () => {
+      void open({ fromPcb: !instance?.layers?.()?.length && host.doc?.()?.kind === "pcb" });
+    });
   });
 
   return Object.freeze({
