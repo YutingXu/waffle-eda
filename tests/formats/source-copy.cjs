@@ -350,8 +350,8 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     assert.deepEqual(diff(bytes,fBack.bytes).filter(s=>!fillStream.test(s)),[]);
     // When layer flips without a mirrored def, it is still safely refused.
     const sideOnly=clone(pristine);sideOnly.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1").layer="Bottom";
-    assert.throws(()=>prepare(persisted(sideOnly),bytes),/library definition for U1 differs/);
-    assert.throws(()=>AtriumSourceCopy.prepare(sideOnly.documents[0],sideOnly.library,bytes),/library definition for U1 differs/);
+    assert.throws(()=>prepare(persisted(sideOnly),bytes),/library definition for Component U1 .* differs/);
+    assert.throws(()=>AtriumSourceCopy.prepare(sideOnly.documents[0],sideOnly.library,bytes),/library definition for Component U1 .* differs/);
   }
 
   // Removing a footprint deletes its owned primitives and renumbers WideStrings6, Parameters and IDs; adding/duplicating a footprint stays refused.

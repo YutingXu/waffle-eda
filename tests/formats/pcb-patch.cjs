@@ -260,6 +260,12 @@ function check(streams,real=false){
       assert.throws(()=>AtriumPCBPatch.plan(um,[{before:uVia,after:{...clone(uVia),unionId:'union-new'}}],{beforeDoc:uDoc,afterDoc:uDoc}),/Adding a source object to a union/);
       const sm=new Map(um);sm.set('tracks6/data',Buffer.from(freeTrack));sm.get('tracks6/data').writeUInt32LE(9,5+36);
       assert.throws(()=>AtriumPCBPatch.plan(sm,[{before:{...uTrack,unionId:'u9'},after:{...clone(uTrack),unionId:undefined}}],{beforeDoc:uDoc,afterDoc:uDoc}),/SmartUnion/);
+      // SmartUnions/Data records may repeat UNIONINDEX/FUNIONINDEX inside embedded sub-object property blocks.
+      const suMulti=new Map(um);
+      suMulti.set('smartunions/data',Buffer.concat([props('|UNIONINDEX=7|OBJECTKIND=LengthTuning|UNIONINDEX=42'),props('|FUNIONINDEX=99|UNIONINDEX=15')]));
+      const upMulti=AtriumPCBPatch.plan(suMulti,[{before:clone(uTrack),after:{...clone(uTrack),unionId:'new-u'}},{before:clone(uArc),after:{...clone(uArc),unionId:'new-u'}}],{beforeDoc:uDoc,afterDoc:uDoc});
+      const unMulti=Buffer.from(upMulti.replacements.get('unionnames/data'));
+      assert.equal(unMulti.readUInt32LE(4),100);
     }
     // Footprint deletion removes owned primitives and renumbers WideStrings6, LettersGeometry, PrimitiveParameters, DrillManager, Guid and Info streams.
     {
@@ -346,6 +352,28 @@ function check(streams,real=false){
       const pvDel=AtriumPCBPatch.plan(pvMeta,[],{beforeDoc:original,afterDoc:original,removals:[via],additions:[{...tracks[0],id:'meta-t',sourceRecord:undefined,points:[[1,1],[2,1]]}]});
       assert.ok(pvDel.records.some(r=>r.startsWith('vias6/data#')));
       assert.ok(pvDel.records.some(r=>r.startsWith('tracks6/data#')));
+      // 186-byte Pads6 geometry records (185-byte layout + trailing byte) support move, quarter turn, and board-side flip.
+      const mkPad186=owner=>{
+        const name=Buffer.from('\x011','latin1'),z=Buffer.alloc(1),main=Buffer.alloc(186,0);
+        main[0]=1;main[1]=12;main.writeUInt16LE(0xffff,3);main.writeUInt16LE(0xffff,5);main.writeUInt16LE(owner,7);
+        main.writeInt32LE(200000,32);main.writeInt32LE(200000,36);main.writeInt32LE(400000,40);main.writeInt32LE(400000,44);
+        main.writeUInt32LE(0x01000001,114);
+        return Buffer.concat([Buffer.from([2]),mkSub(name),mkSub(z),mkSub(z),mkSub(z),mkSub(main),mkSub(Buffer.alloc(275,0))]);
+      };
+      const mkText186=(owner,wsIdx,txt)=>{
+        const g=Buffer.alloc(240,0);g[0]=33;g[1]=12;g.writeUInt16LE(0xffff,3);g.writeUInt16LE(0xffff,5);g.writeUInt16LE(owner,7);g.writeUInt32LE(wsIdx,115);g.writeUInt32LE(0x01030006,226);
+        return Buffer.concat([Buffer.from([5]),mkSub(g),mkSub(Buffer.from(String.fromCharCode(txt.length)+txt,'latin1'))]);
+      };
+      const dm186=new Map(dm);
+      dm186.set('components6/data',Buffer.concat([props('X=10mil|Y=20mil|LAYER=TOP|ROTATION= 0.00000000000000E+0000|SOURCEDESIGNATOR=U1|PATTERN=P'),props('X=30mil|Y=40mil|LAYER=TOP|ROTATION= 0.00000000000000E+0000|SOURCEDESIGNATOR=U2|PATTERN=P')]));
+      dm186.set('pads6/data',Buffer.concat([mkPad186(0),mkPad186(1)]));
+      dm186.set('texts6/data',Buffer.concat([mkText186(0,0,'U1'),mkText186(1,1,'U2')]));
+      const d186=read(dm186),p186=d186.items.find(i=>i.kind==='part'&&i.ref==='U1');
+      const moved186=AtriumPCBPatch.plan(dm186,[{before:p186,after:{...clone(p186),x:p186.x+.254,y:p186.y-.508,angle:((p186.angle||0)+90)%360,layer:'Bottom'}}],{beforeDoc:d186,afterDoc:d186});
+      const out186=new Map([...dm186,...moved186.replacements]),r186=read(out186).items.find(i=>i.sourceRecord===p186.sourceRecord);
+      assert.ok(Math.abs(r186.x-(p186.x+.254))<1e-6 && Math.abs(r186.y-(p186.y-.508))<1e-6);
+      assert.equal(((r186.angle%360)+360)%360,90);
+      assert.equal(r186.layer,'Bottom');
     }
   }
   return {tracks:tracks.length,vias:original.items.filter(i=>i.kind==='via').length,changed:plan.changes.length};

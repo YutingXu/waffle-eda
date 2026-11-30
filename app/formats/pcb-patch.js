@@ -228,7 +228,7 @@ globalThis.AtriumPCBPatch = (() => {
   // designator. Refuse an unfamiliar primitive layout before emitting a copy.
   /** @type {Map<string, [number, number[], number[]]>} */
   const sections=new Map([
-    ["arcs6",[1,[56,60],[13]]],["pads6",[2,[120,180,185,202,236],[13]]],
+    ["arcs6",[1,[56,60],[13]]],["pads6",[2,[120,180,185,186,202,236],[13]]],
     ["vias6",[3,[316],[13]]],["tracks6",[4,[49],[13,21]]],
     ["texts6",[5,[230,240,252],[13]]],["fills6",[6,[50],[13,21]]],
     ["texts",[5,[],[]]],["regions6",[11,[],[]]],["shapebasedregions6",[11,[],[]]],
@@ -237,7 +237,7 @@ globalThis.AtriumPCBPatch = (() => {
   const ancillary=new Set(("board6|components6|nets6|rules6|classes6|signalclasses|differentialpairs6|boardoutline|" +
     "connections6|fileversioninfo|layerkindmapping|models|modelsembedded|modelsnoembed|textures|widestrings6|" +
     "advanced placer options6|constraintmanager|design rule checker options6|pin swap options6|" +
-    "primitiveparameters|uniqueidprimitiveinformation|widestrings6|embeddedfonts6|lettersgeometry|layerkindmapping|constraintmanager|tracks6|arcs6|vias6|" +
+    "primitiveparameters|uniqueidprimitiveinformation|embeddedfonts6|lettersgeometry|" +
     "padvialibrary|padvialibrarycache|unionnames|unionfeatures|smartunions|sharedunion|primitiveguids|" +
     "simbeorcachesection|simberiancachesection|drillmanager|mechanicalpairs|extendedprimitiveinformation|waivedviolations").split("|"));
   function blockAt(bytes,pos,path){
@@ -1105,9 +1105,9 @@ globalThis.AtriumPCBPatch = (() => {
     const bytes=streams.get("smartunions/data"),ids=new Set();
     if(!bytes?.length)return ids;
     for(const r of propBlocks(bytes,"smartunions/data")){
-      for(const k of ["UNIONINDEX","FUNIONINDEX"]){
-        const n=Number(prop(r.raw,k,"smartunions/data")||0);
-        if(n>0)ids.add(n);
+      // Real Altium SmartUnions/Data records can embed sub-object blocks that repeat UNIONINDEX/FUNIONINDEX.
+      for(const m of r.raw.matchAll(/(?:^|\|)(?:UNIONINDEX|FUNIONINDEX)=([1-9]\d{0,9})(?=\||\0|$)/gi)){
+        ids.add(Number(m[1]));
       }
     }
     return ids;
@@ -1115,7 +1115,11 @@ globalThis.AtriumPCBPatch = (() => {
   function unions(streams,edits,context){
     const unionEdits=edits.filter(e=>(e.before.unionId??null)!==(e.after?.unionId??null));
     if(!unionEdits.length)return {replacements:new Map(),records:[],changes:[],newUnions:new Map(),edits};
-    const refuse=(key,was,now)=>fail(key,(was==null?"Adding a source object to a union":now==null?"Removing a source object from its union":"Moving a source object to another union")+" requires editing in Altium.");
+    const labels=new Map();
+    for(const item of context.beforeDoc?.items||[])if(item?.sourceRecord)labels.set(item.sourceRecord,describeItem(item));
+    for(const {before} of unionEdits)if(before?.sourceRecord)labels.set(before.sourceRecord,describeItem(before));
+    const labelOf=key=>labels.get(key)||key;
+    const refuse=(key,was,now)=>fail(labelOf(key),(was==null?"Adding a source object to a union":now==null?"Removing a source object from its union":"Moving a source object to another union")+" requires editing in Altium.");
     if(!context.afterDoc?.sourceUnionVersion){
       const e=unionEdits[0];refuse(e.before.sourceRecord,e.before.unionId??null,e.after?.unionId??null);
     }
@@ -1201,16 +1205,16 @@ globalThis.AtriumPCBPatch = (() => {
       if(next!==raw)g.rebuilt.set(row.at,{end:row.end,record:rebuildContourRecord(11,g.bytes,g.bytes,row.at,row.end,row.geom,propEnd,raw,next,path+"#"+idx)});
     };
     for(const {before,after} of unionEdits){
-      const key=before.sourceRecord,was=before.unionId??null,now=after?.unionId??null;
+      const key=before.sourceRecord,label=labelOf(key),was=before.unionId??null,now=after?.unionId??null;
       const oldN=readUnion(key,was,now);
-      if(was!=null&&beforeMap.has(was)&&beforeMap.get(was)!==oldN)fail(key,"Source union differs from the source import.");
-      if(oldN&&smart.has(oldN))fail(key,"Members of a SmartUnion require editing in Altium.");
+      if(was!=null&&beforeMap.has(was)&&beforeMap.get(was)!==oldN)fail(label,"Source union differs from the source import.");
+      if(oldN&&smart.has(oldN))fail(label,"Members of a SmartUnion require editing in Altium.");
       let nextN=0;
       if(now!=null){
         if(beforeMap.has(now))nextN=beforeMap.get(now);
         else if(newUnions.has(now))nextN=newUnions.get(now);
         else{nextN=++maxId;newUnions.set(now,nextN);}
-        if(smart.has(nextN))fail(key,"Adding a source object to a SmartUnion requires editing in Altium.");
+        if(smart.has(nextN))fail(label,"Adding a source object to a SmartUnion requires editing in Altium.");
       }
       const [path,idxStr]=key.split("#"),sec=path.split("/")[0],idx=Number(idxStr);
       if(sec==="components6"||sec==="polygons6")setPropAt(path,idx,nextN);
@@ -1220,12 +1224,12 @@ globalThis.AtriumPCBPatch = (() => {
       }else{
         twins??=AtriumPCB.regionTwins(streams);
         const flat=sec==="regions6",pair=twins?.find(t=>(flat?t.flat:t.shape)===idx);
-        if(!pair)fail(key,"The paired region records are ambiguous.");
+        if(!pair)fail(label,"The paired region records are ambiguous.");
         setRegionUnion(path,idx,nextN);
         const other=flat?pair.shape:pair.flat;
         if(other!=null)setRegionUnion(flat?"shapebasedregions6/data":"regions6/data",other,nextN);
       }
-      records.push(key);changes.push({record:key,field:"unionId",before:before.unionId,after:after.unionId});
+      records.push(key);changes.push({record:key,object:label,field:"unionId",before:before.unionId,after:after.unionId});
     }
     for(const [path,g] of propGroups)if(g.rows.some(r=>r.output!==undefined))replacements.set(path,writeProps(g.source,g.rows));
     for(const [path,g] of groups){
