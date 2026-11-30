@@ -27,7 +27,14 @@ globalThis.AtriumDatasheetReader = (() => {
     return true;
   }
   async function toggle() { if (panel && !panel.hidden) close(); else { await ensure(); paint(); } }
-  function close() { cancelSnip(); setRailOpen(false, {remember: false}); if (panel) panel.hidden = true; release(); }
+  // Closing only folds the narrow-dock drawer; a wide dock keeps its rail state for the next open.
+  function close() {
+    cancelSnip();
+    if (narrowMode) setRailOpen(false, {remember: false});
+    if (panel) panel.hidden = true;
+    release();
+    if (ui.search) ui.search.input.value = "";
+  }
 
   function build() {
     panel = K.el("section", "panel panel-datasheet docs-panel"); panel.hidden = true;
@@ -114,6 +121,8 @@ globalThis.AtriumDatasheetReader = (() => {
     pages.addEventListener("pointerdown", onPagesPointerDown);
     panel.addEventListener("keydown", onPanelKeyDown);
     new ResizeObserver(() => {
+      // Hidden by close or by another dock tab coming to the front: drop an armed snip with it.
+      if (!panel.getClientRects().length) cancelSnip();
       syncNarrow();
       if (open_) { relayout(); if (open_.pending && sized()) goTo(open_.pending); else schedule(); }
     }).observe(panel);
@@ -182,7 +191,10 @@ globalThis.AtriumDatasheetReader = (() => {
     drawerClose?.(); drawerClose = null;
     if (railOpen && narrowMode) {
       const onDown = e => { if (!ui.rail.contains(e.target) && !ui.railBtn.contains(e.target)) setRailOpen(false); };
-      const onKey = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRailOpen(false); ui.railBtn.focus(); } };
+      const onKey = e => {
+        if (e.key !== "Escape" || e.defaultPrevented || !panel.contains(e.target)) return;
+        e.preventDefault(); e.stopPropagation(); setRailOpen(false); ui.railBtn.focus();
+      };
       document.addEventListener("pointerdown", onDown, true);
       document.addEventListener("keydown", onKey, true);
       drawerClose = () => {
@@ -365,7 +377,6 @@ globalThis.AtriumDatasheetReader = (() => {
     clearTimeout(wheelTimer); wheelTimer = 0;
     if (!open_) return;
     clearMatches(open_);
-    ui.search.input.value = "";
     open_.pagesReader.close(); open_.thumbsReader.close();
     for (const p of open_.cache.values()) URL.revokeObjectURL(p.url);
     open_ = null;
@@ -641,7 +652,7 @@ globalThis.AtriumDatasheetReader = (() => {
   function onPanelKeyDown(e) {
     if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === "f") { e.preventDefault(); toggleFind(true); }
+    if (k === "f") { e.preventDefault(); if (open_) toggleFind(true); }
     else if (open_ && (e.key === "=" || e.key === "+")) { e.preventDefault(); stepZoom(1); }
     else if (open_ && e.key === "-") { e.preventDefault(); stepZoom(-1); }
     else if (open_ && e.key === "0") { e.preventDefault(); setZoom("fit"); }
@@ -788,8 +799,9 @@ globalThis.AtriumDatasheetReader = (() => {
     if (ui.snip) ui.snip.setAttribute("aria-pressed", String(next !== "idle"));
     if (ui.pages) ui.pages.dataset.snip = next === "idle" ? "" : "true";
   }
+  // Escape cancels a snip only from inside the reader, so the canvas and dialogs keep their own Escape.
   function onSnipEscape(e) {
-    if (snipState === "idle" || e.key !== "Escape") return;
+    if (snipState === "idle" || e.key !== "Escape" || e.defaultPrevented || !panel?.contains(e.target)) return;
     e.preventDefault(); e.stopPropagation();
     cancelSnip();
     if (panel && !panel.hidden && enabled()) (ui.snip?.offsetParent ? ui.snip : ui.pages)?.focus({preventScroll: true});
@@ -806,6 +818,7 @@ globalThis.AtriumDatasheetReader = (() => {
     if (!on) { cancelSnip(); return; }
     if (snipState !== "idle") cancelSnip();
     setSnipState("armed");
+    if (!panel.contains(document.activeElement)) ui.pages.focus({preventScroll: true});
     addEventListener("keydown", onSnipEscape, true);
     snipCleanup = ({disarm = true} = {}) => {
       if (!disarm) return;
@@ -820,6 +833,7 @@ globalThis.AtriumDatasheetReader = (() => {
     if (snipState !== "armed" || e.button) return;
     const page = e.target.closest(".docs-page"); if (!page || page.dataset.state) return;
     e.preventDefault();
+    ui.pages.focus({preventScroll: true});
     setSnipState("dragging");
     const box = page.getBoundingClientRect(), x0 = e.clientX - box.left, y0 = e.clientY - box.top;
     const mark = K.el("div", "docs-snip-mark"); page.append(mark);

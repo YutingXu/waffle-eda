@@ -12,6 +12,13 @@ const {fixture} = require("../support/datasheet-pdf.cjs");
 
 module.exports = async function datasheetsUI(browser) {
   const page = await S.editor(browser);
+  // Dock relayouts (tab switches, reopening a panel) re-apply the dock's saved sizes and drop this test's
+  // wide right dock, so put it back and wait for the reader to settle in wide mode.
+  const wideDock = () => page.waitForFunction(() => {
+    document.documentElement.style.setProperty("--properties", "480px");
+    return document.querySelector(".panel-datasheet").getBoundingClientRect().width > 400 &&
+      !document.querySelector(".panel-datasheet .docs-reader").hasAttribute("data-rail");
+  }, null, {polling: 100});
   try {
     await S.savedViewsProject(page);
 
@@ -235,6 +242,39 @@ module.exports = async function datasheetsUI(browser) {
     await page.keyboard.press("Escape");
     assert.equal(await snipBtn.getAttribute("aria-pressed"), "false");
 
+    // Escape outside the reader reaches its own target while Snip is armed (the canvas and dialogs keep
+    // their Escape), and bringing another dock tab to the front disarms Snip.
+    await snipBtn.click();
+    assert.equal(await snipBtn.getAttribute("aria-pressed"), "true");
+    assert.ok(await page.evaluate(() => {
+      const probe = Object.assign(document.createElement("input"), {id: "outside-escape-probe"});
+      document.body.append(probe);
+      probe.addEventListener("keydown", e => { if (e.key === "Escape") probe.dataset.escape = e.defaultPrevented ? "blocked" : "reached"; });
+      probe.focus();
+      return document.activeElement === probe;
+    }));
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => document.getElementById("outside-escape-probe").dataset.escape), "reached");
+    assert.equal(await snipBtn.getAttribute("aria-pressed"), "true", "Escape outside the reader leaves Snip armed");
+    await page.evaluate(() => document.getElementById("outside-escape-probe").remove());
+    await page.evaluate(() => AtriumDock.reveal("properties"));
+    await panel.waitFor({state:"hidden"});
+    await page.waitForFunction(() => !document.querySelector(".panel-datasheet .docs-pages")?.dataset.snip);
+    await page.evaluate(() => AtriumDock.reveal("datasheet"));
+    await panel.waitFor();
+    await wideDock();
+    // Back to the first page once the width relayout (which keeps the view's centre in place) has settled:
+    // the snip drags below start there. Require three steady polls in a row.
+    await page.evaluate(() => { globalThis.__datasheetSteady = 0; });
+    await page.waitForFunction(() => {
+      const pages = document.querySelector(".panel-datasheet .docs-pages"), first = pages.querySelector('.docs-page[data-page="1"]');
+      const top = Math.abs(first.getBoundingClientRect().top - pages.getBoundingClientRect().top) < 40;
+      if (!top) pages.scrollTop = 0;
+      globalThis.__datasheetSteady = top && first.querySelector("img") ? globalThis.__datasheetSteady + 1 : 0;
+      return globalThis.__datasheetSteady >= 3;
+    }, null, {polling: 200});
+    assert.equal(await snipBtn.getAttribute("aria-pressed"), "false", "hiding the reader behind a dock tab disarms Snip");
+
     const dragSnip = async () => {
       await snipBtn.click();
       const box = await page.evaluate(() => {
@@ -345,12 +385,23 @@ module.exports = async function datasheetsUI(browser) {
         if (checkHover) await checkHover();
         await cdp.send("Input.dispatchDragEvent", {type: "drop", ...pt, data: {items: [], files: [file], dragOperationsMask: 1}});
       };
+      // An open Find query re-runs on each newly opened document.
+      const findCount = () => page.evaluate(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent);
+      await panel.getByRole("button", {name:"Find in datasheet"}).click();
+      await panel.getByRole("searchbox").fill("Datasheet page");
+      await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 23");
       await dropAt(await panel.boundingBox(), pdfA, () => page.waitForFunction(() => document.querySelector(".panel-datasheet")?.dataset.drop === "over"));
       await page.waitForFunction(() => AtriumDatasheetReader.current()?.pages === 4 &&
         document.querySelector("#datasheet-heading")?.textContent === "DroppedReader");
+      await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 3");
+      assert.equal(await panel.getByRole("searchbox").inputValue(), "Datasheet page");
       await dropAt(await page.locator("#canvas").boundingBox(), pdfB);
       await page.waitForFunction(() => AtriumDatasheetReader.current()?.pages === 5 &&
         document.querySelector("#datasheet-heading")?.textContent === "DroppedSheet");
+      await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 4", null, {timeout: 5000})
+        .catch(async e => { throw Error("find did not re-run on the dropped sheet: " + await findCount() + "\n" + e.message); });
+      await panel.getByRole("button", {name:"Find in datasheet"}).click();
+      await panel.locator(".docs-find").waitFor({state: "hidden"});
     } finally { fs.rmSync(tmpDir, {recursive: true, force: true}); }
     await page.evaluate(() => AtriumPrefs.set("butter.drop", false));
 
@@ -365,14 +416,42 @@ module.exports = async function datasheetsUI(browser) {
     await panel.getByRole("button", {name:"Select PDF…"}).waitFor();
     await panel.getByRole("button", {name:"Download"}).waitFor();
 
+    // With no document open, Mod+F does not open a Find row over the library list.
+    await panel.getByRole("button", {name:"All datasheets"}).click();
+    await panel.locator(".ui-row", {hasText:"LMV321 datasheet"}).focus();
+    await page.keyboard.press("ControlOrMeta+f");
+    assert.equal(await panel.locator(".docs-find").isHidden(), true, "Mod+F is a no-op without a document");
+
+    // Close and reopen in a wide dock: the rail keeps its remembered open state.
+    // The toolbar is hidden over the library list, so read the rail toggle's state from the DOM.
+    const railPressed = () => page.evaluate(() => document.querySelector('.panel-datasheet button[aria-label="Toggle pages and outline"]').getAttribute("aria-pressed"));
+    await wideDock();
+    assert.equal(await railPressed(), "true");
+    await page.evaluate(() => AtriumNavHost.act("butter.datasheets.reader"));
+    await panel.waitFor({state:"hidden"});
+    await page.evaluate(() => AtriumNavHost.act("butter.datasheets.reader"));
+    await panel.waitFor();
+    await wideDock();
+    assert.equal(await railPressed(), "true", "reopening keeps the wide rail open");
+
     // 14. Explicit false opt-out turns off datasheets cleanly.
     await page.evaluate(() => AtriumPrefs.set("butter.datasheets", false));
     await panel.waitFor({state:"hidden"});
     assert.equal(await page.locator('#sub-window-panels [data-dock-target="datasheet"]').count(), 0);
     assert.equal(await page.locator('#inspector [data-butter-datasheet]').count(), 0);
     assert.deepEqual(await S.commands(page, "butter.datasheets."), []);
+
+    // 15. Opting back in restores Window › Panels › Datasheet, and clicking it opens the panel.
+    await page.evaluate(() => AtriumPrefs.set("butter.datasheets", true));
+    await page.waitForFunction(() => AtriumKeymap.command("butter.datasheets.reader"));
+    await windowMenu.locator(":scope > summary").click();
+    await windowMenu.locator("#sub-window-panels > .submenu-trigger").hover();
+    await panelMenuItem.waitFor();
+    await panelMenuItem.click();
+    await panel.waitFor();
+    await panel.locator(".ui-row", {hasText:"LMV321 datasheet"}).waitFor();
     assert.deepEqual(page.errors, []);
-    console.log("PASS datasheet reader: graduated default-on, Window › Panels, editable pager, outline, zoom/pan, multi-match find, snip Place on sheet & reopen, pin-table, part integration, opt-out");
+    console.log("PASS datasheet reader: graduated default-on, Window › Panels, editable pager, outline, zoom/pan, multi-match find, snip Place on sheet & reopen, pin-table, part integration, opt-out and back in");
   } finally { await page.close(); }
 };
 
