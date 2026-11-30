@@ -456,6 +456,7 @@ globalThis.AtriumComponentClasses = (() => {
     function paint() {
       const board = host.doc(), rows = list(board, host.project()), boardParts = parts(board);
       headMeta.textContent = rows.length + " class" + (rows.length === 1 ? "" : "es") + " · " + boardParts.length + " board component" + (boardParts.length === 1 ? "" : "s");
+      const hadSideFocus = sideList.contains(document.activeElement);
       sideList.replaceChildren();
       if (current && !rows.some(r => r.name === current.name && r.source === current.source)) current = null;
       current = current || rows[0] || null;
@@ -465,12 +466,23 @@ globalThis.AtriumComponentClasses = (() => {
         b.setAttribute("role", "option");
         const isSel = activeClass === c;
         b.setAttribute("aria-selected", String(isSel));
+        b.tabIndex = isSel ? 0 : -1;
         b.onclick = () => { current = c; selectedRef = null; pickerOpen = false; paint(); };
         const badge = el("span", SOURCE[c.source] || c.source, "ui-badge");
         if (c.source === "user") badge.dataset.tone = "accent";
         b.append(el("span", c.name, "cc-row-name"), badge, el("span", String(c.members.length), "ui-row-meta"));
         sideList.append(b);
       }
+      sideList.onkeydown = e => {
+        const step = {ArrowDown: 1, ArrowUp: -1}[e.key];
+        const edge = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;
+        if (!step && edge < 0 || !rows.length) return;
+        e.preventDefault();
+        const idx = rows.indexOf(activeClass);
+        const next = edge >= 0 ? edge : Math.max(0, Math.min(rows.length - 1, idx + step));
+        if (rows[next]) { current = rows[next]; selectedRef = null; pickerOpen = false; paint(); sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true}); }
+      };
+      if (hadSideFocus) sideList.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
       if (!rows.length) {
         const emp = el("div", null, "ui-empty"); emp.dataset.centred = "";
         emp.append(el("p", "No classes yet", "ui-empty-title"), el("p", "Create a user class below."));
@@ -497,7 +509,7 @@ globalThis.AtriumComponentClasses = (() => {
       const barLeft = el("div", null, "cc-bar-left");
       const srcBadge = el("span", SOURCE[c.source] || c.source, "ui-badge");
       if (user) srcBadge.dataset.tone = "accent";
-      barLeft.append(el("span", c.name, "cc-detail-title"), srcBadge, el("code", "InComponentClass('" + c.name + "')", "cc-code"));
+      barLeft.append(el("span", c.name, "cc-detail-title"), srcBadge, el("code", "InComponentClass('" + c.name + "')", "ui-code"));
       const barActs = el("div", null, "cc-bar-acts");
       if (user) {
         barActs.append(
@@ -538,6 +550,7 @@ globalThis.AtriumComponentClasses = (() => {
       searchIn.placeholder = "Filter components…";
       searchIn.setAttribute("aria-label", "Filter class members");
       const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(searchIn, {cls: "cc-search"}) : searchIn;
+      globalThis.AtriumUIKit?.adoptSearch?.(searchIn);
       toolBar.append(searchWrap);
       if (user) {
         const addBtn = button(pickerOpen ? "Done adding" : "+ Add components…", () => { pickerOpen = !pickerOpen; paintMain(c); });
@@ -604,7 +617,8 @@ globalThis.AtriumComponentClasses = (() => {
         }
         const tbl = el("table", null, "ui-table cc-table"); tbl.dataset.flush = "";
         const thead = el("thead"), htr = el("tr");
-        for (const h of ["Designator", "Value", "Footprint", "Layer", ""]) htr.append(el("th", h));
+        const cols = user ? ["Designator", "Value", "Footprint", "Layer", ""] : ["Designator", "Value", "Footprint", "Layer"];
+        for (const h of cols) htr.append(el("th", h));
         thead.append(htr); tbl.append(thead);
         const tbody = el("tbody");
         for (const ref of shown) {
@@ -617,19 +631,19 @@ globalThis.AtriumComponentClasses = (() => {
             for (const row of tbody.children) row.setAttribute("aria-selected", String(row === tr));
             if (info.part) { host.select([info.part.id]); host.redraw?.(); }
             paintMap();
-      globalThis.requestAnimationFrame?.(() => paintMap());
           };
           const refTd = el("td", null, "cc-mono"); refTd.append(el("strong", ref));
-          const actTd = el("td");
+          tr.append(refTd, el("td", info.val), el("td", info.fp, "cc-mono cc-muted"), el("td", info.layer));
           if (user) {
+            const actTd = el("td");
             const rm = el("button", null, "ui-icon-button"); rm.type = "button"; rm.dataset.size = "sm";
             rm.setAttribute("aria-label", "Remove " + ref); rm.title = "Remove from class";
             if (globalThis.AtriumNavCommon?.icon) rm.append(AtriumNavCommon.icon("delete"));
             else rm.textContent = "×";
             rm.onclick = safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref])); if (selectedRef === ref) selectedRef = null; paint(); });
             actTd.append(rm);
+            tr.append(actTd);
           }
-          tr.append(refTd, el("td", info.val), el("td", info.fp, "cc-mono cc-muted"), el("td", info.layer), actTd);
           tbody.append(tr);
         }
         tbl.append(tbody); wrap.append(tbl);

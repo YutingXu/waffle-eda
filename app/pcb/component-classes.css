@@ -4,31 +4,30 @@
   --ui-dialog-max-height:min(86vh,680px);
   --ui-manager-side:240px;
   --ui-dock-width:440px;
-  position:fixed;inset:0;margin:auto;z-index:var(--z-popover);box-shadow:var(--elev-3);
+  z-index:var(--z-popover);
 }
+.cc-dialog.ui-dialog:not([data-docked=true]) {position:fixed;inset:0;margin:auto;box-shadow:var(--elev-3)}
 .cc-row {display:flex;align-items:center;gap:var(--s-6);min-inline-size:0}
 .cc-row-name {flex:1 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--fw-medium)}
 .cc-row .ui-badge,.cc-row .ui-row-meta {flex:none}
 .cc-bar-left {display:flex;align-items:center;gap:var(--s-8);flex-wrap:wrap;min-inline-size:0}
 .cc-bar-acts {display:flex;align-items:center;gap:var(--s-4);flex:none}
 .cc-detail-title {font-size:var(--fs-13);font-weight:var(--fw-semibold);color:var(--ink)}
-.cc-code {font-family:var(--mono);font-size:var(--fs-11);color:var(--muted)}
 .cc-map-band {padding:var(--s-12) var(--s-16) 0;flex:none}
 .cc-canvas {display:block;inline-size:100%;block-size:118px}
 .cc-filter-bar {gap:var(--s-8)}
-.cc-search {flex:1 1 200px;min-inline-size:0}
+.cc-search {flex:0 1 260px;min-inline-size:0}
 .cc-picker {
   display:flex;flex-direction:column;gap:var(--s-6);flex:none;
   padding:var(--s-8) var(--s-16);border-block-end:1px solid var(--line);background:var(--soft);
 }
 .cc-picker-hd {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted)}
 .cc-picker-list {display:flex;flex-wrap:wrap;gap:var(--s-6);max-block-size:96px;overflow:auto}
-.cc-ro-note {font-size:var(--fs-11);color:var(--muted);flex:1 1 auto;min-inline-size:0}
+.cc-ro-note {font-size:var(--fs-11);color:var(--muted);flex:0 1 auto;min-inline-size:0;text-align:end}
 .cc-table td {vertical-align:middle;white-space:nowrap}
 .cc-mono {font-family:var(--mono);font-size:var(--fs-11)}
 .cc-muted {color:var(--muted)}
 .cc-table tr[aria-selected=true] td {background:color-mix(in srgb,var(--selection) 42%,var(--field));color:var(--ink)}
-.cc-table tr[aria-selected=true] td:first-child {border-inline-start:2px solid var(--accent);padding-inline-start:calc(var(--s-16) - 2px)}
 .cc-status {font-size:var(--fs-11);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cc-dialog[data-docked=true] .cc-map-band {display:none}
 .cc-dialog[data-docked=true] .ui-manager-side {max-block-size:180px}
