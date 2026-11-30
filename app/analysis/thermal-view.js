@@ -35,12 +35,6 @@ globalThis.AtriumThermalView = (() => {
   }
 
   let docked = false;
-  function svgIcon(id, cls) {
-    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    s.setAttribute("class", cls || "icon"); s.setAttribute("aria-hidden", "true");
-    const u = document.createElementNS("http://www.w3.org/2000/svg", "use");
-    u.setAttribute("href", "#" + id); s.append(u); return s;
-  }
   function syncDock() {
     if (!dlg) return;
     if (docked) dlg.dataset.docked = "true"; else delete dlg.dataset.docked;
@@ -61,9 +55,9 @@ globalThis.AtriumThermalView = (() => {
       H.selectDocument(b.id); doc = H.doc();
     }
     if (tab) view.tab = tab;
-    if (dlg?.open) { paint(); dlg.querySelector("button, select, input")?.focus(); return dlg; }
+    if (dlg?.open) { paint(); return dlg; }
     load(doc);
-    const d = el("dialog", null, "work-dialog ui-dialog ui-split-dialog thm-dialog", {"aria-labelledby": "thm-heading", "data-tool": "thermal"});
+    const d = el("dialog", null, "ui-dialog ui-split-dialog thm-dialog", {"aria-labelledby": "thm-heading", "data-tool": "thermal"});
     dlg = d;
     const head = el("div", null, "ui-split-head");
     const headMain = el("div", null, "ui-split-head-main");
@@ -72,7 +66,7 @@ globalThis.AtriumThermalView = (() => {
     headMain.append(title, badge);
     const headAct = el("div", null, "ui-split-head-actions");
     const dockBtn = button("", () => { docked = !docked; syncDock(); requestAnimationFrame(() => ui?.redrawMap?.()); }, "ui-icon-button", "Dock to side");
-    dockBtn.append(svgIcon("i-right"));
+    if (globalThis.AtriumNavCommon?.icon) dockBtn.append(AtriumNavCommon.icon("right"));
     dockBtn.setAttribute("aria-label", "Dock to side");
     dockBtn.setAttribute("aria-pressed", String(docked));
     const close = button("", () => d.close(), "ui-close", "Close thermal analysis");
@@ -82,11 +76,12 @@ globalThis.AtriumThermalView = (() => {
 
     const tabs = el("div", null, "thm-seg ui-tabs", {role: "tablist", "aria-label": "Thermal check", "data-strip": ""});
     const body = el("div", null, "ui-split-workspace", {id: "thm-mode-panel", role: "tabpanel"});
-    const foot = el("div", null, "ui-split-foot");
+    const foot = el("footer", null, "ui-split-foot");
     const footStart = el("div", null, "ui-split-foot-start");
+    const msgBtn = button("Send to Messages", () => { if (view.tab === "current") currentMessages(true); else mapMessages(true); }, "ui-button", "List thermal findings in Messages");
     const status = el("span", "Steady-state thermal estimate", "thm-status", {role: "status", "aria-live": "polite"});
-    footStart.append(status);
-    const footEnd = el("div", null, "ui-split-foot-end work-actions ui-dialog-actions");
+    footStart.append(msgBtn, status);
+    const footEnd = el("div", null, "ui-split-foot-end");
     foot.append(footStart, footEnd);
 
     d.append(head, tabs, body, foot);
@@ -96,13 +91,12 @@ globalThis.AtriumThermalView = (() => {
       e.stopPropagation();
     });
     d.addEventListener("close", () => { job?.cancel(); job = null; save(); if (dlg === d) { dlg = null; ui = null; } d.remove(); H.invalidate(); });
-    ui = {d, badge, dockBtn, tabs, status, body, footEnd, readout: null, redrawMap: null};
+    ui = {d, badge, dockBtn, tabs, status, msgBtn, body, footEnd, readout: null, redrawMap: null};
     syncDock();
     paint();
-    globalThis.AtriumShell.adoptDialog(d, {title, body, defaultAction: false});
+    globalThis.AtriumShell.adoptDialog(d, {title, body, actions: footEnd, order: "provided", defaultAction: false});
     document.body.append(d); d.show();
     requestAnimationFrame(() => ui?.redrawMap?.());
-    body.querySelector("button, select, input")?.focus({preventScroll: true});
     return d;
   }
   function load(doc) { setup = TH().read(doc); docId = doc.id; }
@@ -147,8 +141,12 @@ globalThis.AtriumThermalView = (() => {
     if (overlay) ui.body.querySelector('.thm-seg [aria-checked="true"]')?.focus({preventScroll: true});
   }
   function propRow(label, input, unit) {
-    const row = el("div", null, "ui-prop-row");
-    row.append(el("span", label, "ui-prop-label"));
+    if (input.matches?.("input,select,textarea")) {
+      input.classList.add("ui-field");
+      if (unit) input.classList.add("ui-field-number");
+    }
+    const row = el("label", null, "ui-prop-row");
+    row.append(el("span", label));
     if (unit) {
       const m = el("span", null, "ui-field-measure");
       m.append(input, el("span", unit, "ui-field-unit"));
@@ -376,7 +374,7 @@ globalThis.AtriumThermalView = (() => {
     ruleRow.append(button("Current Capacity Rule…", () => rulesEditor(), "ui-button", "Design › Rules › Current Capacity"));
     left.append(ruleRow);
 
-    const right = el("div", null, "ui-workspace-stage");
+    const right = el("div", null, "ui-workspace-stage thm-stage");
     const stHd = el("div", null, "ui-workspace-stage-hd");
     stHd.append(el("span", "Conductor Capacity"), el("span", R ? R.res.summary.nets + " net" + (R.res.summary.nets === 1 ? "" : "s") : "Ready", "ui-badge"));
     right.append(stHd);
@@ -389,13 +387,13 @@ globalThis.AtriumThermalView = (() => {
       statCell("Worst rise", s ? fmtT(s.worstRise) : "—"));
     right.append(stats);
 
-    const resBox = el("div", null, "thm-res-body");
     if (!R) {
       const emp = el("div", null, "ui-empty", {"data-centred": ""});
       emp.append(el("p", "No capacity check run yet", "ui-empty-title"),
         el("p", "Click Check to evaluate every track, pad and via carrying a net or PDN current against IPC-2152."));
-      resBox.append(emp);
+      right.append(emp);
     } else {
+      const resBox = el("div", null, "thm-res-body");
       resBox.append(table(["Object", "Net", "Size", "Current", "Allowed", "Rise", ""], R.res.rows.slice(0, 500).map(x => ({id: x.id, at: x.at, status: x.ok ? "ok" : "fail",
         cells: [x.kind === "via" ? "Via" : x.kind === "pad" ? x.label.replace(/ \S+$/, "") : "Track " + x.layer, x.net, x.kind === "via" ? r2(x.drill) + " mm hole" : r2(x.width) + " mm",
           fmtA(x.current) + (x.basis === "pdn" ? " PDN" : ""), fmtA(x.allowed), fmtT(x.rise), x.ok ? "OK" : "Over"]})), "No net has a current. Set one in a Current Capacity rule, or analyse power nets in Tools › PDN Analyzer."));
@@ -403,13 +401,14 @@ globalThis.AtriumThermalView = (() => {
       for (const n of R.res.notes) notes.append(el("li", n));
       notes.append(el("li", "Each conductor is treated as isolated in still air (IPC-2152). Neighbouring heat adds to the rise: see Temperature Rise Map."));
       resBox.append(notes);
+      right.append(resBox);
     }
-    right.append(resBox);
 
     ui.body.append(left, right);
-    const msgBtn = button("Send to Messages", () => currentMessages(true), "ui-button", "List failing conductors in Messages");
-    msgBtn.disabled = !R;
-    ui.footEnd.append(msgBtn, button("Close", () => dlg?.close(), "ui-button"), button("Check", () => runCheck(), "ui-button is-primary", "Check every track, pad and via of nets with a current"));
+    ui.msgBtn.disabled = !R;
+    const checkBtn = button("Check", () => runCheck(), "ui-button", "Check every track, pad and via of nets with a current");
+    checkBtn.dataset.variant = "primary";
+    ui.footEnd.append(button("Close", () => dlg?.close(), "ui-button"), checkBtn);
   }
   function runCheck() {
     const doc = board();
@@ -533,12 +532,15 @@ globalThis.AtriumThermalView = (() => {
     const hbody = el("div", null, "thm-more-body");
     S.sinks.forEach((s, i) => {
       const row = el("div", null, "thm-sink-row");
-      const valInput = s.mode === "fixed"
-        ? propRow("", numInput(s.rise, v => { s.rise = v ?? 0; }, {unit: "Δ°C", label: "Rise held (°C above ambient)"}), "°C")
-        : propRow("", numInput(s.h, v => { s.h = v ?? 1000; }, {min: "0", label: "Heatsink h (W/m²·K)"}), "W/m²K");
+      const valMeasure = el("span", null, "ui-field-measure");
+      const valNum = s.mode === "fixed"
+        ? numInput(s.rise, v => { s.rise = v ?? 0; }, {unit: "Δ°C", label: "Rise held (°C above ambient)"})
+        : numInput(s.h, v => { s.h = v ?? 1000; }, {min: "0", label: "Heatsink h (W/m²·K)"});
+      valNum.classList.add("ui-field", "ui-field-number");
+      valMeasure.append(valNum, el("span", s.mode === "fixed" ? "°C" : "W/m²K", "ui-field-unit"));
       row.append(el("span", (s.name || "Heatsink " + (i + 1)) + " · " + s.side, "thm-note"),
         select([["h", "h"], ["fixed", "Held at"]], s.mode, v => { s.mode = v; paint(); }, "Heatsink kind"),
-        valInput,
+        valMeasure,
         button("Remove", () => { S.sinks.splice(i, 1); paint(); }, "ui-button", "Remove this heatsink"));
       hbody.append(row);
     });
@@ -575,7 +577,7 @@ globalThis.AtriumThermalView = (() => {
     left.append(srcSec);
 
     // ---- Right live PCB stage
-    const right = el("div", null, "ui-workspace-stage");
+    const right = el("div", null, "ui-workspace-stage thm-stage");
     const stHd = el("div", null, "ui-workspace-stage-hd");
     stHd.append(el("span", R ? "Temperature Rise Map" : "Live PCB Thermal Map"));
     const stCtl = el("div", null, "thm-stage-ctl");
@@ -625,39 +627,35 @@ globalThis.AtriumThermalView = (() => {
       statCell("Total power", (rs ? rs.power : totalPower) + " W"));
     right.append(stats);
 
-    // Results tabs & table
-    const rKeys = ["hotspots", "parts", "model"];
-    const rTabs = el("div", null, "thm-tabs thm-res-tabs ui-tabs", {role: "tablist", "aria-label": "Temperature results", "data-underline": ""});
-    for (const [k, t] of [
-      ["hotspots", "Hotspots" + (R ? " (" + R.report.hotspots.length + ")" : "")],
-      ["parts", "Parts (" + (R ? R.report.parts.length : list.length) + ")"],
-      ["model", "Model"]
-    ]) {
-      const b = button(t, () => { view.sub = k; paint(); }, "thm-tab ui-tab");
-      b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(view.sub === k));
-      b.id = "thm-results-tab-" + k; b.tabIndex = view.sub === k ? 0 : -1;
-      if (view.sub === k) b.setAttribute("aria-controls", "thm-results-panel");
-      rTabs.append(b);
-    }
-    rTabs.onkeydown = e => {
-      const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key];
-      const end = e.key === "Home" ? 0 : e.key === "End" ? rKeys.length - 1 : -1;
-      if (!step && end < 0) return;
-      e.preventDefault();
-      view.sub = rKeys[end >= 0 ? end : (rKeys.indexOf(view.sub) + step + rKeys.length) % rKeys.length];
-      paint();
-    };
-    const rBody = el("div", null, "thm-res-body", {id: "thm-results-panel", role: "tabpanel", "aria-labelledby": "thm-results-tab-" + view.sub});
+    // Results tabs & table (or clean centered empty state before solve)
     if (!R) {
-      if (view.sub === "parts" && list.length) {
-        rBody.append(table(["Part", "Power", "Source"], list.map(p => ({id: p.id, at: p.at, cells: [p.ref, r2(p.power) + " W", p.source]}))));
-      } else {
-        const emp = el("div", null, "ui-empty", {"data-centred": ""});
-        emp.append(el("p", "Ready to solve thermal field", "ui-empty-title"),
-          el("p", "Click Solve to compute steady-state board temperatures, hotspot locations and copper heat spreading."));
-        rBody.append(emp);
-      }
+      const emp = el("div", null, "ui-empty", {"data-centred": ""});
+      emp.append(el("p", "Ready to solve thermal field", "ui-empty-title"),
+        el("p", "Click Solve to compute steady-state board temperatures, hotspot locations and copper heat spreading."));
+      right.append(emp);
     } else {
+      const rKeys = ["hotspots", "parts", "model"];
+      const rTabs = el("div", null, "thm-tabs thm-res-tabs ui-tabs", {role: "tablist", "aria-label": "Temperature results", "data-underline": ""});
+      for (const [k, t] of [
+        ["hotspots", "Hotspots (" + R.report.hotspots.length + ")"],
+        ["parts", "Parts (" + R.report.parts.length + ")"],
+        ["model", "Model"]
+      ]) {
+        const b = button(t, () => { view.sub = k; paint(); }, "thm-tab ui-tab");
+        b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(view.sub === k));
+        b.id = "thm-results-tab-" + k; b.tabIndex = view.sub === k ? 0 : -1;
+        if (view.sub === k) b.setAttribute("aria-controls", "thm-results-panel");
+        rTabs.append(b);
+      }
+      rTabs.onkeydown = e => {
+        const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key];
+        const end = e.key === "Home" ? 0 : e.key === "End" ? rKeys.length - 1 : -1;
+        if (!step && end < 0) return;
+        e.preventDefault();
+        view.sub = rKeys[end >= 0 ? end : (rKeys.indexOf(view.sub) + step + rKeys.length) % rKeys.length];
+        paint();
+      };
+      const rBody = el("div", null, "thm-res-body", {id: "thm-results-panel", role: "tabpanel", "aria-labelledby": "thm-results-tab-" + view.sub});
       const rep = R.report, s = rep.summary;
       if (view.sub === "hotspots") rBody.append(table(["Where", "Layer", "Rise", "Temp"], rep.hotspots.map(h => ({id: h.id, at: h.at, status: h.temperature >= WARN_C ? "fail" : "",
         cells: [(h.ref ? h.ref + " · " : "") + h.at[0].toFixed(1) + ", " + h.at[1].toFixed(1), h.layer, "+" + h.rise.toFixed(1) + " °C", h.temperature.toFixed(1) + " °C"]}))));
@@ -671,14 +669,14 @@ globalThis.AtriumThermalView = (() => {
         for (const n of rep.notes) notes.append(el("li", n));
         rBody.append(notes);
       }
+      right.append(rTabs, rBody);
     }
-    right.append(rTabs, rBody);
 
     ui.body.append(left, right);
-    const msgBtn = button("Send to Messages", () => mapMessages(true), "ui-button", "List hotspots in Messages");
-    msgBtn.disabled = !R;
-    ui.run = button("Solve", () => solveMap(), "ui-button is-primary", "Solve the temperature rise");
-    ui.footEnd.append(msgBtn, button("Close", () => dlg?.close(), "ui-button"), ui.run);
+    ui.msgBtn.disabled = !R;
+    ui.run = button("Solve", () => solveMap(), "ui-button", "Solve the temperature rise");
+    ui.run.dataset.variant = "primary";
+    ui.footEnd.append(button("Close", () => dlg?.close(), "ui-button"), ui.run);
   }
   function current() {
     const doc = board(), R = state.map;
