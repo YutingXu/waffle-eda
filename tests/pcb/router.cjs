@@ -220,8 +220,29 @@ test("push shoves a crossing track and a via while keeping every clearance", () 
   const plan = s.commit();
   assert.equal(plan.add.filter(i => i.kind === "track").length, 1);
   assert.deepEqual(plan.modify.map(m => m.id).sort(), ids);
-  const after = R.apply(JSON.parse(JSON.stringify(board)), plan);
+  const copy = JSON.parse(JSON.stringify(board)), touched = [];
+  copy.items.reverse();
+  const after = R.apply(copy, plan, touched);
+  assert.equal(after, copy);
+  assert.deepEqual(touched.map(i => i.id).sort(), ids);
+  for (const it of touched) assert.equal(it, copy.items.find(i => i.id === it.id));
+  assert.equal(board.items.find(i => i.id === "t").points[1][1], .6);
   assert.ok(audit(after.items).worst >= -1e-6, "applied plan is clean");
+});
+
+test("applying a plan reports only destination items modified in place", () => {
+  const track = {id:"track",kind:"track",points:[[0,0],[2,0]],width:.2};
+  const duplicate = {...track,width:.3}, removed = {...track,id:"loop"};
+  const added = {...track,id:"new"}, board = {kind:"pcb",items:[track,removed,duplicate]};
+  const points = [[0,0],[2,1]], touched = [];
+  R.apply(board, {modify:[{id:"track",points},{id:"new",width:.1}],remove:["loop"],add:[added]}, touched);
+  assert.deepEqual(board.items, [track,duplicate,added]);
+  assert.equal(touched.length, 1);
+  assert.equal(touched[0], duplicate);
+  assert.deepEqual(track.points, [[0,0],[2,0]]);
+  assert.deepEqual(duplicate.points, points);
+  assert.notEqual(duplicate.points[0], points[0]);
+  assert.equal(added.width, .2);
 });
 
 test("an unresolved via span still guards the interactive route", () => {
@@ -286,16 +307,20 @@ test("the live router preserves variable via lands when it shoves the owner", ()
     U.mark(project); U.prime();
     const before=U.mark(project);
     assert.deepEqual(Object.keys(plan.modify[0]).sort(),["id","x","y"],"the plan moves the via without rewriting its dimensions");
-    R.apply(board,plan); U.checkpoint(history,future,before,"Route");
-    U.record(project,{doc:board,items:[via.id,...plan.add]});
+    const touched=[];
+    R.apply(board,plan,touched); U.checkpoint(history,future,before,"Route");
+    U.record(project,{doc:board,items:touched});
     const native=board.items.find(p=>p.id===via.id);
     assert.deepEqual(native.padStack,original.padStack);
     assert.equal(native.diameter,original.diameter);
     const rebuilt=R.core.buildWorld(board,defs,false);
     assert.equal(clears(rebuilt,"Inner 1",.4),true,"committed inner row");
     assert.equal(clears(rebuilt,"Top",.4),false,"committed Top row");
+    const routed = Atrium.clone(board.items);
     assert.ok(U.jump(history,future,U.mark(project),-1)); U.record(project);
     assert.deepEqual(board.items,[original],"Undo restores the original layered via and removes the trace");
+    assert.ok(U.jump(history,future,U.mark(project),1)); U.record(project);
+    assert.deepEqual(board.items,routed,"Redo restores the trace and displaced via");
   } finally { U.reset(); }
 });
 

@@ -1360,7 +1360,12 @@
     const s=routeSession;if(!s)return;const pre=routePreview;routeSession=null;routePreview=null;
     const st=s.state||{};if(st.mode)routePrefs.mode=st.mode;if(st.corner)routePrefs.corner=st.corner;
     const plan=s.commit();
-    if(plan&&(plan.add?.length||plan.modify?.length||plan.remove?.length)){let accepted=false;edit(()=>{AtriumRouter.apply(doc(),plan);accepted=true;},undefined,()=>planItems(plan));if(!accepted)return;globalThis.AtriumRouteFeel?.committed(plan,pre);info((tool==="route-diffpair"?"Differential pair placed":"Track placed")+(plan.length?" · "+len(plan.length):""));}
+    if(plan&&(plan.add?.length||plan.modify?.length||plan.remove?.length)){
+      const touched=[];
+      if(!edit(()=>AtriumRouter.apply(doc(),plan,touched),undefined,touched))return;
+      globalThis.AtriumRouteFeel?.committed(plan,pre);
+      info((tool==="route-diffpair"?"Differential pair placed":"Track placed")+(plan.length?" · "+len(plan.length):""));
+    }
     else draw();
   }
   function routerLayer(v){
@@ -2034,10 +2039,10 @@
       useRouter()||lengthSession||pickFrom||blockOverlay()||tool==="sch-place"||tool==="label"&&!pcb();
   }
   // Include earlier mirror positions and their attached wires, even after the translation was restarted.
-  function dragHint(plan,follow,r,d=drag){
+  function dragHint(routed,follow,r,d=drag){
     if(pcbEdit&&!r||!d?.resize&&!d?.segment&&!d?.translation)return;
     const items=d.resize?d.resize.affected||[d.item]:d.segment?[d.item,...(d.segment.followers||[]).map(f=>f.wire)]:[...d.translation.affected];
-    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...planItems(plan),...follow],library:!!(d.flipLibrary||r?.mirrors?.length)};
+    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:!!(d.flipLibrary||r?.mirrors?.length)};
   }
   function planItems(plan){const ids=new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])]);return ids.size?doc().items.filter(i=>ids.has(i.id)):[];}
   function sameCopperLayer(term,trackLayer){
@@ -2083,26 +2088,28 @@
         }
       }
     }finally{d.translation?.apply(...delta);}
-    const modify=[];
     for(const {tr,e0,e1} of edits){
       tr.points=e0&&e1?tr.points.map(p=>[p[0]+dx,p[1]+dy]):tr.points.map((p,idx)=>((idx===0&&e0)||(idx===tr.points.length-1&&e1))?[p[0]+dx,p[1]+dy]:[p[0],p[1]]);
-      modify.push({id:tr.id});
     }
-    return modify.length?{modify,add:[],remove:[],message:"Moved; tracks stretched (router unavailable)"}:null;
+    return edits.map(({tr})=>tr);
   }
   function commitDragReroute(d){
     if(d.reroute){
       try{
         const plan=d.reroute.commit();
-        if(plan.modify.length||plan.add.length||plan.remove.length){AtriumRouter.apply(doc(),plan);if(plan.message)info(plan.message);return plan;}
+        const touched=[];
+        if(plan.modify.length||plan.add.length||plan.remove.length)AtriumRouter.apply(doc(),plan,touched);
         if(plan.message)info(plan.message);
-        return null;
+        return touched;
       }catch(error){info(error.message);return false;}
     }
     if(!globalThis.AtriumRouter?.dragSession&&needsDragReroute(d)){
-      const plan=stretchAttachedTracks(d);
-      if(plan?.modify?.length){invalidateViews(doc(),planItems(plan));if(plan.message)info(plan.message);}
-      return plan;
+      const touched=stretchAttachedTracks(d);
+      if(touched?.length){
+        const message="Moved; tracks stretched (router unavailable)";
+        invalidateViews(doc(),touched);info(message);
+      }
+      return touched;
     }
     return null;
   }

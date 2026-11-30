@@ -1452,13 +1452,27 @@ globalThis.AtriumRouter = (() => {
     else persistFeatures(W, from);
     W.hullEpoch = (W.hullEpoch || 0) + 1;
   }
-  // Applies an edit plan to the board items (call inside one undoable edit).
-  function apply(board, plan) {
-    const byId = plan.modify?.length ? new Map(board.items.map((it, i) => [it.id, i])) : null;
-    for (const m of plan.modify || []) {
-      const i = byId.get(m.id); if (i == null) continue;
-      const it = board.items[i];
-      for (const k of Object.keys(m)) if (k !== "id") it[k] = Array.isArray(m[k]) ? m[k].map(p => Array.isArray(p) ? [...p] : p) : m[k];
+  // Applies an edit plan to the board items. The undo hint can collect in-place changes here;
+  // the journal records insertions and removals from the array itself.
+  function apply(board, plan, touched) {
+    const modify = plan.modify || [];
+    if (modify.length) {
+      const byId = new Map();
+      for (const m of modify) byId.set(m.id, null);
+      // Resolve only the requested IDs against the destination array, preserving the
+      // last match when a board contains repeated IDs.
+      let pending = byId.size;
+      for (let i = board.items.length - 1; i >= 0 && pending; i--) {
+        const it = board.items[i];
+        if (byId.get(it.id) !== null) continue;
+        byId.set(it.id, it);
+        pending--;
+      }
+      for (const m of modify) {
+        const it = byId.get(m.id); if (!it) continue;
+        for (const k of Object.keys(m)) if (k !== "id") it[k] = Array.isArray(m[k]) ? m[k].map(p => Array.isArray(p) ? [...p] : p) : m[k];
+        touched?.push(it);
+      }
     }
     if (plan.remove?.length) { const gone = new Set(plan.remove); board.items = board.items.filter(it => !gone.has(it.id)); }
     for (const it of plan.add || []) board.items.push(it);
