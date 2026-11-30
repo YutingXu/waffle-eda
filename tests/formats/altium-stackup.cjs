@@ -309,7 +309,43 @@ const sample6L = [
   close(cpw.layers.Top.ground, 0.15, 1e-6);
 }
 
-// 3. Error handling.
+// 3. Pre-LSM2.0 V8 stackup without TYPEID, including Paste, Mechanical 1..28, Component/Solder Side, and Internal Planes.
+{
+  const preLsm = [
+    "STACKUPVERSION=1",
+    "LAYER_V8_0NAME=Top Paste|LAYER_V8_0LAYERID=16973832|LAYER_V8_0USEDBYPRIMS=TRUE",
+    "LAYER_V8_1NAME=Top Overlay|LAYER_V8_1LAYERID=16973830|LAYER_V8_1USEDBYPRIMS=TRUE",
+    "LAYER_V8_2NAME=Top Solder|LAYER_V8_2LAYERID=16973834|LAYER_V8_2DIELTYPE=3|LAYER_V8_2DIELCONST=3.5|LAYER_V8_2DIELHEIGHT=0.01016mm|LAYER_V8_2DIELMATERIAL=Solder Resist",
+    "LAYER_V8_3NAME=Component Side|LAYER_V8_3LAYERID=16777217|LAYER_V8_3COPTHICK=0.035mm|LAYER_V8_3COMPONENTPLACEMENT=1",
+    "LAYER_V8_4NAME=Dielectric 1|LAYER_V8_4LAYERID=17039361|LAYER_V8_4DIELTYPE=1|LAYER_V8_4DIELCONST=4.5|LAYER_V8_4DIELHEIGHT=0.2mm|LAYER_V8_4DIELMATERIAL=FR-4",
+    "LAYER_V8_5NAME=Ground Plane|LAYER_V8_5LAYERID=16842753|LAYER_V8_5COPTHICK=0.018mm|LAYER_V8_5PULLBACKDISTANCE=0.508mm",
+    "LAYER_V8_6NAME=Dielectric 3|LAYER_V8_6LAYERID=17039362|LAYER_V8_6DIELTYPE=2|LAYER_V8_6DIELCONST=4.5|LAYER_V8_6DIELHEIGHT=1.1mm|LAYER_V8_6DIELMATERIAL=FR-4",
+    "LAYER_V8_7NAME=Power Plane|LAYER_V8_7LAYERID=16842754|LAYER_V8_7COPTHICK=0.018mm|LAYER_V8_7PULLBACKDISTANCE=0.508mm",
+    "LAYER_V8_8NAME=Dielectric 4|LAYER_V8_8LAYERID=17039363|LAYER_V8_8DIELTYPE=1|LAYER_V8_8DIELCONST=4.5|LAYER_V8_8DIELHEIGHT=0.2mm|LAYER_V8_8DIELMATERIAL=FR-4",
+    "LAYER_V8_9NAME=Solder Side|LAYER_V8_9LAYERID=16842751|LAYER_V8_9COPTHICK=0.035mm|LAYER_V8_9COMPONENTPLACEMENT=2",
+    "LAYER_V8_10NAME=Bottom Solder|LAYER_V8_10LAYERID=16973835|LAYER_V8_10DIELTYPE=3|LAYER_V8_10DIELCONST=3.5|LAYER_V8_10DIELHEIGHT=0.01016mm|LAYER_V8_10DIELMATERIAL=Solder Resist",
+    "LAYER_V8_11NAME=Bottom Overlay|LAYER_V8_11LAYERID=16973831|LAYER_V8_11USEDBYPRIMS=TRUE",
+    "LAYER_V8_12NAME=Bottom Paste|LAYER_V8_12LAYERID=16973833|LAYER_V8_12USEDBYPRIMS=TRUE"
+  ];
+  for (let m = 1; m <= 28; m++) {
+    preLsm.push(`LAYER_V8_${12 + m}NAME=Mechanical ${m}|LAYER_V8_${12 + m}LAYERID=${16908288 + m}|LAYER_V8_${12 + m}MECHENABLED=${m === 1 ? "True" : "False"}`);
+  }
+  const parsed = P.parse(preLsm.join("|"));
+  assert.equal(parsed.summary.copperCount, 4);
+  assert.deepEqual(
+    parsed.stackup.layers.filter(l => l.type === "Signal" || l.type === "Plane").map(l => ({key: l.key, type: l.type, name: l.name})),
+    [
+      {key: "Top", type: "Signal", name: "Component Side"},
+      {key: "Inner 1", type: "Plane", name: "Ground Plane"},
+      {key: "Inner 2", type: "Plane", name: "Power Plane"},
+      {key: "Bottom", type: "Signal", name: "Solder Side"}
+    ]
+  );
+  assert.deepEqual(parsed.ruleLayers, {"Inner 1": null, "Inner 2": null});
+  close(parsed.summary.totalThicknessMm, 0.01016 * 2 + 0.035 * 2 + 0.018 * 2 + 0.2 * 2 + 1.1, 1e-6);
+}
+
+// 4. Error handling.
 assert.throws(() => P.parse(""), /No Altium V8 stackup records/);
 assert.throws(() => P.parse("STACKUPVERSION=1|LAYERMASTERSTACK_V8NAME=Empty"), /No layers found/);
 assert.throws(() => P.parse("STACKUPVERSION=1|LAYER_V8_0NAME=Top|LAYER_V8_0LAYERID=16777217|LAYER_V8_0COPTHICK=1.4mil"), /at least two copper/);

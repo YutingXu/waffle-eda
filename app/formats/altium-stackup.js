@@ -104,6 +104,26 @@ globalThis.AtriumAltiumStackup = (() => {
     return null;
   }
 
+  function isNonStackupLayer(raw) {
+    const typeId = (raw.TYPEID || "").toUpperCase();
+    if (typeId && Object.hasOwn(TYPE_GUIDS, typeId)) return false;
+    // Preserve records that carry physical stackup thickness or dielectric classification.
+    if (raw.COPTHICK != null || raw.DIELHEIGHT != null || raw.DIELTYPE != null) return false;
+    const lid = Number(raw.LAYERID);
+    if (Number.isInteger(lid)) {
+      // Mechanical layers (0x0102xxxx), Paste/Drill/KeepOut/MultiLayer/System (0x0103xxxx), and legacy IDs.
+      if (lid >= 0x01020000 && lid <= 0x0102ffff) return true;
+      if (lid === 0x01030008 || lid === 0x01030009 || (lid >= 0x0103000c && lid <= 0x0103ffff)) return true;
+      if (lid === 35 || lid === 36 || (lid >= 55 && lid <= 82)) return true;
+    }
+    const name = (raw.NAME || "").trim();
+    return /^(?:top|bottom)\s*paste$/i.test(name) ||
+      /^mechanical\s*\d*$/i.test(name) ||
+      /^keep[\s-]*out(?:\s*layer)?$/i.test(name) ||
+      /^drill\s*(?:guide|drawing)$/i.test(name) ||
+      /^multi[\s-]*layer$/i.test(name);
+  }
+
   function mapLayerType(layer, warnings) {
     const typeId = (layer.TYPEID || "").toUpperCase();
     if (typeId && Object.hasOwn(TYPE_GUIDS, typeId)) return {...TYPE_GUIDS[typeId]};
@@ -183,7 +203,7 @@ globalThis.AtriumAltiumStackup = (() => {
     if (!hasV8) throw Error("No Altium V8 stackup records found in the file.");
 
     const warnings = [];
-    const rawLayers = collectIndexed(fields, /^LAYER_V8_(\d+)(.+)$/);
+    const rawLayers = collectIndexed(fields, /^LAYER_V8_(\d+)(.+)$/).filter(l => !isNonStackupLayer(l));
     if (!rawLayers.length) throw Error("No layers found in the Altium stackup file.");
 
     const rawSubstacks = collectIndexed(fields, /^LAYERSUBSTACK_V8_(\d+)(.+)$/)
