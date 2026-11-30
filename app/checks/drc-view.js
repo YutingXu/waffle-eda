@@ -349,6 +349,10 @@ globalThis.AtriumDRCView = (() => {
     const options = {checkMode:ctx.checkMode, project};
     function complete() {
       if (!active()) return finish();
+      // Record a just-opened or just-edited board first, as the check scheduler does: its stamp then
+      // keeps one form for the whole run instead of changing from the editor revision to the journal version.
+      const U = globalThis.AtriumUndoStore;
+      if (!boardVersion(d)) U?.sync?.();
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
         return workerCheck(d,"batch",{checkMode:ctx.checkMode},active).then(publishResult, e => finish(e.cancelled ? null : e));
@@ -356,7 +360,7 @@ globalThis.AtriumDRCView = (() => {
       }
       const rules = rulesOf(d, project), api = globalThis.AtriumDRC, prepared = api.prepare(rules);
       if (prepared) return later(prepared, complete);
-      const U = globalThis.AtriumUndoStore, entry = U?.changed?.(d), defs = owner.defs();
+      const entry = U?.changed?.(d), defs = owner.defs();
       try {
         let pours;
         const result = api.batch(d,defs,rules,{...options,connections:() => owner.connections(),onPours:rows => {pours=rows;}});
