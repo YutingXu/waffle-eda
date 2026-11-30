@@ -136,6 +136,43 @@ globalThis.AtriumDesignQueryGeometry = (() => {
       return item ? {target:{...saved, id:item.id, docId:doc.id, occurrenceId:occurrence, name:item.ref || item.name || name}} : unavailable();
     }
 
+    function padLandBox(land, box) {
+      const L = globalThis.AtriumResolvedLand, g = L?.geometry?.(land);
+      if (g) {
+        const {core, r} = L.core(g, [g.x || 0, g.y || 0], g.angle || 0, false);
+        for (const p of core) {
+          box[0] = Math.min(box[0], p[0] - r); box[1] = Math.min(box[1], p[1] - r);
+          box[2] = Math.max(box[2], p[0] + r); box[3] = Math.max(box[3], p[1] + r);
+        }
+        return;
+      }
+      const w = land.w || land.diameter || (land.holeOnly || land.drill > 0 ? land.drill : 0) || 0;
+      const h = land.h || land.diameter || (land.holeOnly || land.drill > 0 ? land.drill : 0) || 0;
+      if (!(w > 0 && h > 0)) return;
+      const a = (land.angle || 0) * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+      const hx = (w * c + h * s) / 2, hy = (w * s + h * c) / 2, x = land.x || 0, y = land.y || 0;
+      box[0] = Math.min(box[0], x - hx); box[1] = Math.min(box[1], y - hy);
+      box[2] = Math.max(box[2], x + hx); box[3] = Math.max(box[3], y + hy);
+    }
+
+    function padBounds(def) {
+      const box = [Infinity, Infinity, -Infinity, -Infinity], L = globalThis.AtriumResolvedLand;
+      for (const p of def.footprint?.pads || []) {
+        padLandBox(p, box);
+        if (p.padStack && p.stackMode && p.stackMode !== "simple") {
+          for (const layer of Object.keys(p.padStack)) {
+            const row = p.padStack[layer];
+            if (!row || typeof row !== "object") continue;
+            const land = L?.effective ? L.effective(p, layer === "Mid" ? "Inner 1" : layer) :
+              {...p, w:row.w ?? p.w ?? p.diameter, h:row.h ?? p.h ?? p.diameter,
+               shape:row.shape ?? p.shape, x:row.x ?? p.x, y:row.y ?? p.y, angle:row.angle ?? p.angle, poly:row.poly ?? p.poly};
+            padLandBox(land, box);
+          }
+        }
+      }
+      return finiteBox(box) && box[2] > box[0] && box[3] > box[1] ? box : null;
+    }
+
     function partExtent(item) {
       const D = globalThis.AtriumDFA;
       const def = currentDefs()?.get(item.def);
@@ -145,6 +182,15 @@ globalThis.AtriumDesignQueryGeometry = (() => {
       if (!definitions.has(def)) definitions.set(def, new Map([[item.def, {...def}]]));
       const map = definitions.get(def), evidence = D.outlineEvidence(map.get(item.def));
       const hasCourt = evidence.courtyardSource === "courtyard" || evidence.courtyardSource === "courtyard-shapes";
+      if (!hasCourt && evidence.bodySource !== "body") {
+        const box = padBounds(def);
+        if (box) {
+          const a = (item.angle || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), m = item.mirror ? -1 : 1;
+          const poly = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(
+            ([x, y]) => [x * m * c - y * s + item.x, x * m * s + y * c + item.y]);
+          if (poly.every(finitePoint)) return {basis:"pad-bounds", features:[K().feature({}, poly, 0)]};
+        }
+      }
       const basis = hasCourt ? evidence.courtyardSource : evidence.bodySource;
       if (!basis) return null;
       const record = D.record(item, map, {measure:hasCourt ? "courtyard" : "body"});
@@ -182,6 +228,87 @@ globalThis.AtriumDesignQueryGeometry = (() => {
       return record.copper ??= K().extract(doc, currentDefs(), {items:[record.item], physical:true, planeHoles:true, stackKeys});
     }
 
+    function spanOf(item) {
+      if (item.keepout || /keep-?out/i.test(item.layer || "") || item.kind === "keepout") {
+        const idx = item.layer ? K().copperIndex(item.layer) : null;
+        return idx != null ? [idx, idx] : [0, 127];
+      }
+      if (item.layer === "Multi") return [0, 127];
+      if (!item.layer) return undefined;
+      const idx = K().copperIndex(item.layer);
+      if (idx != null) return [idx, idx];
+      if (item.layer === "Silk") return [0, 0];
+      if (item.layer === "Bottom silk") return [127, 127];
+      return undefined;
+    }
+
+    function strokeFeatures(item) {
+      const C = globalThis.AtriumGeometryCurves, A = globalThis.Atrium;
+      let pts = item.points;
+      if (item.arc && typeof item.arc === "object" && (!Array.isArray(pts) || pts.length < 2) && A?.arcProjection) {
+        pts = A.arcProjection(item.arc, 5);
+      } else if (Number.isFinite(item.r) && item.r > 0 && Number.isFinite(item.start) && Number.isFinite(item.end) && (!Array.isArray(pts) || pts.length < 2) && A?.arcProjection) {
+        pts = A.arcProjection({kind:"arc", c:item.c || [item.x || 0, item.y || 0], r:item.r, start:item.start, end:item.end, ccw:!!item.ccw}, 5);
+      } else if (C?.pathPoints && (item.points || item.arc)) {
+        pts = C.pathPoints(item, .001);
+      }
+      if (!Array.isArray(pts) || pts.length < 2 || !pts.every(finitePoint)) return null;
+      const r = Math.max(0, (item.width || 0) / 2), span = spanOf(item), features = [];
+      for (let n = 1; n < pts.length; n++) features.push(K().feature({span}, [pts[n - 1], pts[n]], r));
+      if (item.closed && pts.length > 2 && !(pts[0][0] === pts.at(-1)[0] && pts[0][1] === pts.at(-1)[1]))
+        features.push(K().feature({span}, [pts.at(-1), pts[0]], r));
+      return features.length ? {basis:"clearance", features} : null;
+    }
+
+    function regionFeatures(item) {
+      const S = globalThis.AtriumBoardShape, exact = item.regionShape && S?.regionOf?.(item);
+      const span = spanOf(item), r = Math.max(0, (item.width || 0) / 2);
+      if (exact?.contour) {
+        const outer = S.flattenContour(exact.contour, .001), holes = (exact.cutouts || []).map(loop => S.flattenContour(loop, .001));
+        if (!holes.length) {
+          const pieces = globalThis.AtriumRules?.fillPieces?.(outer);
+          if (pieces?.length) return {basis:"clearance", features:pieces.map(piece => K().feature({span}, piece, r))};
+        }
+        const features = [];
+        for (const ring of [outer, ...holes]) {
+          for (let i = 0; i < ring.length; i++) features.push(K().feature({span}, [ring[i], ring[(i + 1) % ring.length]], i === 0 || ring === outer ? r : 0));
+        }
+        return features.length ? {basis:"clearance", features} : null;
+      }
+      let pts = item.points || item.outline;
+      if (!pts && (item.fillRect || item.kind === "keepout" || item.kind === "fill") &&
+          Number.isFinite(item.x) && Number.isFinite(item.y) && Number.isFinite(item.w) && Number.isFinite(item.h)) {
+        pts = [[item.x, item.y], [item.x + item.w, item.y], [item.x + item.w, item.y + item.h], [item.x, item.y + item.h]];
+      }
+      if (!pts && finiteBox(item.bounds)) {
+        const [l, b, right, t] = item.bounds;
+        pts = [[l, b], [right, b], [right, t], [l, t]];
+      }
+      if (!Array.isArray(pts) || pts.length < 3 || !pts.every(finitePoint)) return null;
+      const pieces = globalThis.AtriumRules?.fillPieces?.(pts);
+      if (pieces?.length) return {basis:"clearance", features:pieces.map(piece => K().feature({span}, piece, r))};
+      const features = [];
+      for (let i = 0; i < pts.length; i++) features.push(K().feature({span}, [pts[i], pts[(i + 1) % pts.length]], r));
+      return features.length ? {basis:"clearance", features} : null;
+    }
+
+    function shapeFeatures(item) {
+      const keepout = item.keepout === true || /keep-?out/i.test(item.layer || "") || item.kind === "keepout";
+      if (item.kind === "polygon") return regionFeatures(item);
+      if (keepout) {
+        if (item.fill || item.fillRect || item.regionShape || (!item.points && !item.arc && (finiteBox(item.bounds) || Number.isFinite(item.w) && Number.isFinite(item.h))))
+          return regionFeatures(item);
+        return strokeFeatures(item);
+      }
+      if (item.kind === "fill" || item.kind === "region") return regionFeatures(item);
+      if (item.kind === "arc" || item.arc) return strokeFeatures(item);
+      if (item.kind === "graphic") {
+        if (item.fill || item.fillRect || item.regionShape) return regionFeatures(item);
+        return strokeFeatures(item);
+      }
+      return null;
+    }
+
     function boundsFor(item, unmeasured) {
       const existing = projected.get(item.id);
       const record = existing?.item === item ? existing : {item};
@@ -189,9 +316,12 @@ globalThis.AtriumDesignQueryGeometry = (() => {
       if (item.kind === "part" && record.part === undefined) record.part = partExtent(item);
       const holes = geo.holes.map(f => f.planeHole || f);
       if (item.cutout && record.cutout === undefined) record.cutout = boundary([item.points], "cutout");
-      const all = [...geo.copper, ...holes, ...(record.part?.features || []), ...(record.cutout?.features || [])];
+      if (!geo.copper.length && !geo.holes.length && item.kind !== "part" && !item.cutout && record.shape === undefined)
+        record.shape = shapeFeatures(item);
+      const all = [...geo.copper, ...holes, ...(record.part?.features || []), ...(record.cutout?.features || []), ...(record.shape?.features || [])];
       const valid = all.filter(isFeature);
-      if (!valid.length || valid.length !== all.length || geo.excluded || item.kind === "part" && !record.part) unmeasured.add(item.id);
+      const excluded = geo.excluded && !record.shape?.features?.length;
+      if (!valid.length || valid.length !== all.length || excluded || item.kind === "part" && !record.part) unmeasured.add(item.id);
       return featureBounds(valid);
     }
 
@@ -257,7 +387,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
       let features;
       if (subject.ck === "hole" || kind === "hole") features = geo.holes.map(f => f.planeHole ? {...f, ...f.planeHole} : f);
       else if (kind === "pad") features = geo.pads.filter(f => !f.maskOnly);
-      else features = geo.copper;
+      else features = geo.copper.length ? geo.copper : (record.shape ??= shapeFeatures(item))?.features || [];
       const terminal = subject.sub ? subject.item || subject : subject;
       const pin = subject.pin ?? terminal.pin, slot = subject.padIndex ?? terminal.padIndex;
       const padId = subject.padId ?? terminal.padId ?? (!subject.sub && item.kind === "part" && kind === "pad" ? subject.item?.id : undefined);

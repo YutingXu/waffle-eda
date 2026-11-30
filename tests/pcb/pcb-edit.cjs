@@ -118,7 +118,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   if (vias.length) assert.equal(E.findSimilar(d, defs, vias[0], {diameter: "same"}).length, vias.filter(v => v.diameter === vias[0].diameter).length);
   assert.ok(E.similarProps(d, defs, d.items.find(i => i.kind === "part")).some(p => p.key === "footprint"));
   // Selection filter.
-  assert.equal(E.kindOf(gnd), "tracks"); assert.equal(E.kindOf({kind: "graphic", fill: true, layer: "Top"}), "regions"); assert.equal(E.kindOf({kind: "track", layer: "Keep-Out"}), "keepouts"); assert.equal(E.kindOf({kind: "power"}, "schematic"), "power"); assert.equal(E.kindOf({kind: "wire"}, "schematic"), "wires"); assert.equal(E.kindOf({kind: "label"}), "text");
+  assert.equal(E.kindOf(gnd), "tracks"); assert.equal(E.kindOf({kind: "graphic", fill: true, layer: "Top"}), "regions"); assert.equal(E.kindOf({kind: "graphic", fill: true, fillRect: true, layer: "Mechanical"}), "fills"); assert.equal(E.kindOf({kind: "graphic", fill: true, layer: "Mechanical"}), "regions"); assert.equal(E.kindOf({kind: "track", layer: "Keep-Out"}), "keepouts"); assert.equal(E.kindOf({kind: "power"}, "schematic"), "power"); assert.equal(E.kindOf({kind: "wire"}, "schematic"), "wires"); assert.equal(E.kindOf({kind: "label"}), "text");
   E.setFilter("tracks", false); assert.equal(E.allows(gnd), false); E.setFilter("tracks", true); assert.equal(E.allows(gnd), true);
 }
 

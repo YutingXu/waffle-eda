@@ -208,6 +208,11 @@ async function measure(page,{peers = 0} = {}) {
         divider:layerDivider && {box:box(layerDivider),previous:box(layerDivider.previousElementSibling),next:box(layerDivider.nextElementSibling),
           hidden:layerDivider.getAttribute("aria-hidden")},
         swatches:all(".layer-bar .layer-swatch",node=>box(node)),
+        swatchAlignment:all(".layer-bar .layer-tab",node=>{
+          const sw=node.querySelector(".layer-swatch"),sp=node.querySelector("span"),tb=box(node),sb=box(sw),lb=box(sp);
+          if(!tb||!sb||!lb)return null;
+          return {layer:node.dataset.layer,tabMid:tb.y+tb.h/2,swatchMid:sb.y+sb.h/2,labelMid:lb.y+lb.h/2};
+        }).filter(Boolean),
         active:styles(activeLayer,["outline-width","outline-color","border-top-width","border-top-color","box-shadow"])},
       insert:box(one(".palette-insert-launch"))
     };
@@ -416,7 +421,11 @@ function geometryProblems(m) {
       else dimension(gap,4,"ordinary layer pill gap");
     }
     for (const pill of layer?.pills || []) rect(pill,null,22,"layer pill");
-    for (const swatch of layer?.swatches || []) rect(swatch,9,9,"layer swatch");
+    for (const swatch of layer?.swatches || []) rect(swatch,10,10,"layer swatch");
+    for (const item of layer?.swatchAlignment || []) {
+      dimension(item.swatchMid,item.tabMid,item.layer+" swatch centered in tab");
+      dimension(item.swatchMid,item.labelMid,item.layer+" swatch centered with label");
+    }
     check(layer?.active && (parseFloat(layer.active["outline-width"])===1 ||
       parseFloat(layer.active["border-top-width"])===1 || /\b1px\b/.test(layer.active["box-shadow"])),
     "active layer has a one-pixel outline",layer?.active);

@@ -203,6 +203,178 @@ async function read() {
   assert.equal(Q.countSnapshot("resistor where value < 1k",{...opts,revision:"r2"}).complete,false);
   assert.equal((await Q.count("track",{...opts,signal:{aborted:true}})).diagnostic.code,"cancelled");
   assert.equal((await Q.count("track",{...opts,authority:{readProject:false}})).diagnostic.code,"denied");
+  await coreSecurityAndFieldsRegressions();
   console.log("Native query records, field units, Boolean plans, bindings, geometry, read streaming and counts passed.");
+}
+async function coreSecurityAndFieldsRegressions() {
+  // P0-1: Prototype-property lookups never throw TypeError.
+  const protoBoard = {id:"pb",kind:"pcb",name:"Power Supply",items:[
+    {id:"t1",kind:"track",net:"VCC",layer:"Top",width:.25,points:[[0,0],[3,4],[3,8]]},
+    {id:"a1",kind:"graphic",net:"VCC",layer:"Top",width:.2,arc:{kind:"arc",c:[0,0],r:2,start:0,end:90,ccw:true}},
+    {id:"v1",kind:"via",x:1,y:1,diameter:.6,drill:.3,fromLayer:"Top",toLayer:"Bottom"},
+    {id:"v2",kind:"via",x:2,y:2,diameter:.5,layer:"Multi"},
+    {id:"p1",kind:"part",ref:"U1",def:"ic",x:0,y:0,layer:"Bottom",locked:true,dnp:true,value:"LM358",parameters:{Manufacturer:"Yageo"}},
+    {id:"p2",kind:"part",ref:"U2",def:"ic",x:5,y:5,layer:"Top",value:"TL072",parameters:{Manufacturer:"Murata"}},
+    {id:"r1",kind:"part",ref:"R1",def:"res",x:10,y:0,generic:{family:"resistor"},value:"10k"}
+  ]};
+  const icDef = {id:"ic",footprint:{pads:[{id:"pad1",number:"1",x:0,y:0,w:1.2,h:.8,layer:"Top"},{id:"pad2",number:"2",x:1,y:0,w:1,h:1,drill:.4,layer:"Multi"}]}};
+  const resDef = {id:"res",generic:{family:"resistor"},footprint:{pads:[{id:"rp1",number:"1",x:0,y:0,w:.5,h:.5}]}};
+  const protoProject = {id:"pp",documents:[protoBoard],library:[icDef,resDef]};
+  const pCtx = Q.context(protoProject,protoBoard);
+  for (const src of ['track in pair class "toString"','track in tag "toString"','track in tag "constructor"']) {
+    const plan = ok(src,pCtx).plan;
+    assert.strictEqual(plan.matches(protoBoard.items[0]),false);
+  }
+  const padPart = {id:"ppart",kind:"part",ref:"U9",def:"ic",pinNets:{"1":"VCC"}};
+  const term = AtriumDesignQueryContext.terminalSubjects({docId:"pb",docKind:"pcb",item:padPart,definition:icDef,component:"U9"});
+  assert.equal(term[0].net,"VCC");
+  const protoPinDef = {id:"icp",footprint:{pads:[{id:"pt",number:"toString",x:0,y:0,w:1,h:1}]}};
+  const protoTerm = AtriumDesignQueryContext.terminalSubjects({docId:"pb",docKind:"pcb",item:{id:"px",kind:"part",ref:"UX",def:"icp",pinNets:{"1":"GND"}},definition:protoPinDef,component:"UX"});
+  assert.equal(protoTerm[0].net,undefined);
+
+  // P0-2: Field-authority checks across canonical aliases, relations, kind=net, and target.id anchors.
+  const denyNet = Q.context(protoProject,protoBoard,{authority:{canReadField:f => f !== "net"}});
+  assert.equal(Q.compile("net",denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track where net.name = "VCC"',denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track where NET.NAME = "VCC"',denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile("track where hasNet",denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track in net "VCC"',denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track in class "HighSpeed"',denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track in signal "CLK"',denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track in pair "DP"',denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track in xSignal "XS"',denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile("track where paired",denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track where signal.name = "CLK"',denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track where polarity = "+"',denyNet).diagnostics[0].code,"denied");
+  assert.equal(Q.compile("track where width < rule(MinWidth)",denyNet).diagnostics[0].code,"denied");
+  const denyDes = Q.context(protoProject,protoBoard,{authority:{canReadField:f => f !== "component.designator"}});
+  assert.equal(Q.compile('part where designator = "U1"',denyDes).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('part where ref = "U1"',denyDes).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('pad in component "U1"',denyDes).diagnostics[0].code,"denied");
+  assert.equal(Q.compile("track where width < rule(MinWidth)",denyDes).diagnostics[0].code,"denied");
+  const denyLayer = Q.context(protoProject,protoBoard,{authority:{canReadField:f => f !== "layer.name"}});
+  assert.equal(Q.compile("track on layer Top",denyLayer).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track where layer = "Top"',denyLayer).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track where side = "Top"',denyLayer).diagnostics[0].code,"denied");
+  for (const lf of ["signalLayer","innerLayer","outerLayer","multilayer"])
+    assert.equal(Q.compile("track where " + lf,denyLayer).diagnostics[0].code,"denied",lf);
+  assert.equal(Q.compile("track where width < rule(MinWidth)",denyLayer).diagnostics[0].code,"denied");
+  const allowWidthOnly = Q.context(protoProject,protoBoard,{authority:{fields:new Set(["width"])}});
+  assert.ok(Q.compile("track where width < 1 mm",allowWidthOnly).ok);
+  assert.equal(Q.compile("net",allowWidthOnly).diagnostics[0].code,"denied");
+  assert.equal(Q.compile('track in net "VCC"',allowWidthOnly).diagnostics[0].code,"denied");
+  const anchorAuth = {canReadItem:id => id !== "p1",version:1};
+  const anchorGeoCtx = Q.context(protoProject,protoBoard,{authority:anchorAuth,
+    resolveRef:({family,name}) => family === "anchor" ? {target:{id:"p1",docId:"pb",name}} : {target:{name}},
+    geometry:{prepareNear:() => ({ok:true,bounds:[0,0,1,1],matches:() => true})}});
+  assert.equal(Q.compile("pad near U1 within 1 mm",anchorGeoCtx).diagnostics[0].code,"denied");
+  const anchorDynamic = {canReadItem:id => anchorAllowed,version:1};
+  let anchorAllowed = true;
+  const anchorDynCtx = Q.context(protoProject,protoBoard,{authority:anchorDynamic,
+    resolveRef:({family,name}) => family === "anchor" ? {target:{id:"p1",docId:"pb",name}} : {target:{name}},
+    geometry:{prepareNear:() => ({ok:true,bounds:[0,0,1,1],matches:() => true})}});
+  const anchorPlan = ok("pad near U1 within 1 mm",anchorDynCtx).plan;
+  assert.equal(anchorPlan.authorized(),true);
+  anchorAllowed = false;
+  assert.equal(anchorPlan.authorized(),false);
+
+  // P0-3: Documented built-in fields and 3-valued null preservation.
+  assert.equal(ok('track where layer.name = "Top"',pCtx).plan.matches(protoBoard.items[0]),true);
+  assert.equal(ok('part where sheet.name = "Power Supply"',pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok('part where side = "Bottom"',pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok('part where side = "Top"',pCtx).plan.matches(protoBoard.items[5]),true);
+  assert.equal(ok("part where locked",pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok("part where not locked",pCtx).plan.matches(protoBoard.items[5]),true);
+  assert.equal(ok("part where dnp and not fitted",pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok("part where fitted and not dnp",pCtx).plan.matches(protoBoard.items[5]),true);
+  assert.equal(ok("via where throughHole",pCtx).plan.matches(protoBoard.items[2]),true);
+  assert.equal(ok("via where not throughHole",pCtx).plan.matches(protoBoard.items[3]),true);
+  assert.equal(ok("via where drill = 0.3 mm",pCtx).plan.matches(protoBoard.items[2]),true);
+  assert.equal(ok("via where diameter = 0.6 mm",pCtx).plan.matches(protoBoard.items[2]),true);
+  assert.equal(ok("track where length = 9 mm",pCtx).plan.matches(protoBoard.items[0]),true);
+  assert.ok(ok("arc where length > 3.1 mm and length < 3.2 mm",pCtx).plan.matches(protoBoard.items[1]));
+  assert.equal(ok('part where ref = "U1"',pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.strictEqual(ok("track where hole = 0 mm",pCtx).plan.test(protoBoard.items[0]),null);
+  assert.strictEqual(ok("via where length = 0 mm",pCtx).plan.test(protoBoard.items[2]),null);
+  const padRow = AtriumDesignQueryContext.terminalSubjects({docId:"pb",docKind:"pcb",item:protoBoard.items[4],definition:icDef,component:"U1"})[0];
+  assert.equal(ok("pad where not throughHole and smd",pCtx).plan.matches(padRow),true);
+  assert.equal(ok("pad where width = 1.2 mm and height = 0.8 mm",pCtx).plan.matches(padRow),true);
+  assert.equal(ok('pad where ref = "U1"',pCtx).plan.matches(padRow),true);
+  const projTrack = ok("track",pCtx).plan.projectRow(protoBoard.items[0],["layer.name","sheet.name","side","locked","length","hole"]);
+  assert.equal(projTrack.fields["layer.name"],"Top");
+  assert.equal(projTrack.fields["sheet.name"],"Power Supply");
+  assert.equal(projTrack.fields.side,"Top");
+  assert.equal(projTrack.fields.locked,false);
+  assert.equal(projTrack.fields.length.magnitude,9);
+  assert.equal(projTrack.fields.hole,null);
+
+  // P0-4 & P1-B & P2: Quoted references, sheet like display name, polymorphic/undeclared text comparisons.
+  assert.equal(ok('part where sheet = "Power Supply"',pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok('part where sheet like "Power*"',pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok('via where layer = "Top"',pCtx).plan.matches(protoBoard.items[2]),true);
+  assert.equal(ok("pad where pin = 1",pCtx).plan.matches(padRow),true);
+  assert.equal(ok('part where side = "Bottom"',pCtx).plan.matches({...protoBoard.items[5],layer:"Bottom"}),true);
+  assert.equal(ok('part where value = "LM358"',pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok('part where value != "LM358"',pCtx).plan.matches(protoBoard.items[5]),true);
+  assert.equal(ok('part where value != "LM358"',pCtx).plan.matches(protoBoard.items[6]),true);
+  assert.strictEqual(ok('part where value != "LM358"',pCtx).plan.test({id:"p-none",kind:"part",ref:"U9"}),null);
+  assert.equal(ok('part where value = "10k"',pCtx).plan.matches(protoBoard.items[6]),true);
+  assert.equal(ok('part where value like "10k*"',pCtx).plan.matches(protoBoard.items[6]),true);
+  assert.equal(ok('part where value like "lm*"',pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok('part where Manufacturer = "Yageo"',pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok('part where Manufacturer like "Yag*"',pCtx).plan.matches(protoBoard.items[4]),true);
+  assert.equal(ok('part where Manufacturer like case "yag*"',pCtx).plan.matches(protoBoard.items[4]),false);
+  const numPart = {id:"pn",kind:"part",ref:"U8",parameters:{NumLike:"10"}};
+  assert.equal(ok('part where NumLike = "10"',pCtx).plan.matches(numPart),true);
+  assert.equal(ok('part where NumLike like "1*"',pCtx).plan.matches(numPart),true);
+  assert.strictEqual(ok('part where NumLike = "10"',pCtx).plan.test(protoBoard.items[4]),null);
+  assert.strictEqual(Q.compile("part where value < 1k",pCtx).diagnostics[0].code,"unit-required");
+  const projPart = ok("part",pCtx).plan.projectRow(protoBoard.items[4],["value","Manufacturer"]);
+  assert.equal(projPart.fields.value,"LM358");
+  assert.equal(projPart.fields.Manufacturer,"Yageo");
+
+  // P1-1: Exponential ReDoS fix in AtriumNoteFields.resolve (parse).
+  const t0 = performance.now();
+  const redos = AtriumNoteFields.resolve(protoProject,protoBoard,"net '" + "\\\\".repeat(30) + "x");
+  assert.ok(performance.now() - t0 < 50);
+  assert.equal(redos.field,"value");
+
+  // P1-3: Parser & count() & case-insensitive rule() & nativeInput.
+  assert.ok(Q.parse("track near U3 within 2 mm in differential pair DP1").ok);
+  const notMultiRel = Q.parse("pad where not on layer Top near U3 within 2 mm");
+  assert.ok(notMultiRel.ok);
+  assert.equal(notMultiRel.ast.type,"not");
+  assert.equal(notMultiRel.ast.arg.type,"and");
+  assert.equal(Q.compile("track where count(via) > 0",pCtx).diagnostics[0].code,"query-incomplete");
+  assert.equal(Q.compile("track where width + count(via) * 1 mm < 2 mm",pCtx).diagnostics[0].code,"query-incomplete");
+  const ciRule = ok("track where width < rule(minwidth)",Q.context(protoProject,protoBoard,{ruleValue:()=>({value:.3,unit:"mm"})}));
+  assert.ok(ciRule.plan.dependencies.includes("rule:MinWidth"));
+  assert.equal(ciRule.plan.matches(protoBoard.items[0]),true);
+
+  // P1-4: documentIndex without options.
+  const noOptsIndex = await AtriumDesignQueryIndex.documentIndex(protoProject,protoBoard,pCtx,ok("track",pCtx).plan);
+  assert.equal(noOptsIndex.lookup(AtriumDesignQueryIndex.idOf({docId:"pb",id:"t1"})).id,"t1");
+
+  // P0-5 & P1-3: prepare loads AtriumRules even when AtriumDFA is already defined; nativeInput covers all parser kinds.
+  require(require("../support/app-source-paths.cjs").appFile("checks/query-exchange.js"));
+  for (const k of ["inductor","led","hole","layer","offsheet","powerport","graphic","room","tag","note","footprint","widget"]) {
+    assert.equal(AtriumQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
+  }
+  const savedRules = globalThis.AtriumRules, savedDFA = globalThis.AtriumDFA, savedLazy = globalThis.AtriumLazy;
+  const loadedModules = [];
+  globalThis.AtriumDFA = {outlineEvidence:()=>({}),record:()=>null};
+  delete globalThis.AtriumRules;
+  globalThis.AtriumLazy = {async need(name){ loadedModules.push(name); if (name === "AtriumRules") globalThis.AtriumRules = savedRules; }};
+  try {
+    await Q.prepare("pad near U1 within 1 mm",{project:protoProject,doc:protoBoard,
+      geometry:{prepareNear:()=>({ok:true,bounds:[0,0,1,1],matches:()=>true})}});
+    assert.deepEqual(loadedModules,[]);
+    await Q.prepare("pad near U1 within 1 mm",Q.context(protoProject,protoBoard));
+    assert.ok(loadedModules.includes("AtriumRules"));
+  } finally {
+    if (savedRules !== undefined) globalThis.AtriumRules = savedRules; else delete globalThis.AtriumRules;
+    if (savedDFA !== undefined) globalThis.AtriumDFA = savedDFA; else delete globalThis.AtriumDFA;
+    if (savedLazy !== undefined) globalThis.AtriumLazy = savedLazy; else delete globalThis.AtriumLazy;
+  }
 }
 read().catch(e=>{ console.error(e);process.exitCode=1;});

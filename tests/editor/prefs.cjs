@@ -156,5 +156,6 @@ const size=require("node:fs").readFileSync(require("../support/app-source-paths.
 // 51,000 on 2026-11-20: Schematic › General › Single "\" negation (a row on an existing page; the redraw lives in sch-appearance.js).
 // The Settings sidebar, responsive page picker and per-setting reset share the same lazy Preferences module.
 // 57,500 on 2026-11-29: the list of Butter features out of beta (GRADUATED), which get() and startup read before any lazy module loads.
-assert.ok(size<57500,"prefs.js "+size+" bytes");
+// 58,000 on 2026-11-30: Routing › Interactive routing defaults (conflictMode, glossEffort, pushVias) in DEFAULTS, CHOICES and READERS.
+assert.ok(size<58000,"prefs.js "+size+" bytes");
 console.log("SHIM-OK prefs");
