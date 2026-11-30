@@ -746,11 +746,13 @@ KINDS.arc = {...KINDS.segment, fields:{...KINDS.segment.fields,
 // .kicad_pro: net classes become rules and tags; the rest is reported or outside.
 const UI = "Editor state: remembered folders, view presets and library-browser favourites.";
 const PROJECT = {
-  kicad_pro:{fields:{sheets:{outside:"The project's list of schematic sheets, a cache KiCad rebuilds from the sheet files."},
+  kicad_pro:{locate:() => ({}), fields:{sheets:{outside:"The project's list of schematic sheets, a cache KiCad rebuilds from the sheet files."},
     boards:{outside:"KiCad's list of board files in the project; the selection of files carries it."}}},
   "kicad_pro/meta":{outside:FORMAT}, "kicad_pro/board/design_settings/meta":{outside:FORMAT}, "kicad_pro/net_settings/meta":{outside:FORMAT},
   "kicad_pro/pcbnew/last_paths":{outside:UI}, "kicad_pro/libraries":{outside:UI},
-  "kicad_pro/board":{fields:{layer_presets:{outside:UI}, viewports:{outside:UI}}},
+  "kicad_pro/board":{locate:() => ({}), fields:{layer_presets:{outside:UI}, viewports:{outside:UI}}},
+  "kicad_pro/board/design_settings":{locate:() => ({})},
+  "kicad_pro/net_settings":{locate:() => ({})},
   "kicad_pro/net_settings/classes":{
     locate:(e, ctx) => ({members:classMembers(e.fields.name, ctx), name:e.fields.name}),
     fields:{
@@ -813,7 +815,6 @@ function account(entries, imported) {
       if (t) { ctx.target.set(e, t); s = "held"; }
       else if (droppedAbove(e) || refsAt(e, e.address).some(x => x.status !== "kept") ||
         spec.reason && e.parent && refsAt(e, e.parent.address).some(x => x.status === "approximated" && matches(reasonOf(spec.reason, e), x.reason))) s = "reported";
-      else if (e.kind.startsWith("kicad_pro") && !spec.locate) s = "held";
       else s = "lost";
     }
     status.set(e, s);

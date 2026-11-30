@@ -65,7 +65,7 @@ def private_projects():
     for i, folder in enumerate(folders or [base], 1):
         files = [p for p in folder.rglob("*") if p.is_file() and not any(part.startswith(".") for part in p.relative_to(folder).parts)]
         out.append({"id": f"private-{i}", "private": True, "origin": "auto", "dir": str(folder),
-                    "files": [{"name": p.name, "path": str(p), "role": classify(p.name)} for p in files]})
+                    "files": [{"name": p.name, "path": str(p), "role": classify(p.name, p)} for p in files]})
     return out
 
 
@@ -73,13 +73,26 @@ GERBER_KEYS = {"F_Cu": "GTL", "B_Cu": "GBL", "F_Mask": "GTS", "B_Mask": "GBS", "
                "F_Silkscreen": "GTO", "B_Silkscreen": "GBO", "F_SilkS": "GTO", "B_SilkS": "GBO", "Edge_Cuts": "profile"}
 
 
-def classify(name):
-    """Role of a file in an unlabelled (private) project folder, from its name only."""
+def _is_excellon_text(path):
+    try:
+        head = Path(path).read_bytes()[:4096].decode("latin1", "ignore")
+    except OSError:
+        return False
+    if re.search(r"^(?:%FS|%MO(?:MM|IN)\*%)|%TF\.FileFunction", head, re.M):
+        return False
+    return bool(re.search(r"^\s*M48\b|^\s*(?:METRIC|INCH)(?:,(?:LZ|TZ))?|^T\d+.*C[\d.]+", head, re.M))
+
+
+def classify(name, path=None):
+    """Role of a file in an unlabelled (private) project folder, from its name (and header for .txt)."""
     low = name.lower()
     ext = Path(name).suffix.upper().lstrip(".")
     if low.endswith((".pcbdoc", ".schdoc", ".prjpcb", ".pcblib", ".schlib", ".kicad_pcb", ".kicad_sch", ".kicad_pro")):
         return "source"
-    if re.fullmatch(r"G(TL|BL|TS|BS|TP|BP|TO|BO|\d+|P\d+)", ext):
+    gp = re.fullmatch(r"GP(\d+)", ext)
+    if gp:
+        return "gerber:G" + gp.group(1)
+    if re.fullmatch(r"G(TL|BL|TS|BS|TP|BP|TO|BO|\d+)", ext):
         return "gerber:" + ext
     if ext in ("GKO", "GM1", "GM"):
         return "gerber:profile"
@@ -88,9 +101,12 @@ def classify(name):
         key = m.group(1)
         inner = re.fullmatch(r"In(\d+)_Cu", key)
         return "gerber:" + ("G" + inner.group(1) if inner else GERBER_KEYS[key])
-    if ext in ("DRL", "XLN") or (ext == "TXT" and re.search(r"drill|\.txt$", low) and "pick" not in low and "bom" not in low):
+    if ext in ("DRL", "XLN", "NCD"):
         return "drill"
-    if re.search(r"pick.?place|-pos\.csv$|\.pos$|cpl", low):
+    if ext == "TXT" and not re.search(r"report|readme|license|notes|summary|manifest|pick|bom|netlist", low):
+        if (path and _is_excellon_text(path)) or re.search(r"(?:^|[-_.\s])(?:drill|roundholes|slotholes|rectholes|plated|non[-_]?plated|pth|npth)(?:$|[-_.\s])", low):
+            return "drill"
+    if ext in ("CSV", "TXT", "POS", "MNT", "MNB", "XLSX") and re.search(r"pick.?place|-pos\.csv$|\.pos$|(?<![a-z])cpl(?![a-z])", low):
         return "pnp"
     if re.search(r"bom|bill.of.materials", low) and ext in ("CSV", "XLSX"):
         return "bom"
@@ -151,6 +167,9 @@ def main():
         parser.error("Node.js 24 is required")
     known = json.loads((HERE / "known-failures.json").read_text())["failures"]
     projects = [p for p in corpus() + private_projects() if not args.only or p["id"] in args.only]
+    all_mutations = json.loads((HERE / "mutations.json").read_text())["mutations"]
+    mutation_applied = {m: 0 for m in all_mutations}
+    non_private_ran = 0
     status, results = 0, []
     for project in projects:
         t0 = time.monotonic()
@@ -165,9 +184,12 @@ def main():
         results.append(report)
         status |= summarise(report, known, project)
         if args.mutations and not project.get("private"):
-            for mutation in json.loads((HERE / "mutations.json").read_text())["mutations"]:
+            non_private_ran += 1
+            for mutation in all_mutations:
                 mutated = run_one(args.node, request, mutation)
                 applied = mutated.get("mutationApplied")
+                if applied is True:
+                    mutation_applied[mutation] += 1
                 red = newly_red(report, mutated)
                 if applied is None:
                     verdict = "FAIL: could not evaluate mutation"
@@ -181,6 +203,11 @@ def main():
                 if mutated.get("crash"):
                     print("          " + mutated["crash"])
                 results.append({"id": project["id"], "mutation": mutation, "applied": applied, "newFailures": red})
+    if args.mutations and non_private_ran and not args.only:
+        for mutation, count in mutation_applied.items():
+            if count == 0:
+                print(f"FAIL  mutation {mutation}: applied on 0 projects (stale selector or refactored symbol)")
+                status = 1
     if args.json:
         args.json.write_text(json.dumps([r for r in results if not str(r.get("id", "")).startswith("private-")], indent=1))
     return status
