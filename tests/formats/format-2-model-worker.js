@@ -17,7 +17,7 @@ globalThis.verifyFormat2ModelWorker = async function verifyFormat2ModelWorker(wo
     worker.postMessage({id: next, op, bytes, options});
   });
   const step = new TextEncoder().encode("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n");
-  const example = "1f8b08000000000002fff30cf6d73534303630d63532b4e6f2707574710db2e672f573097675b6e672710c7144f080a2ba9e28ea01ff45e3cd3e000000";
+  const example = "1f8b08000000000002fff30cf6d73534303630d63532b4e6f2707574710db2e672f573097675b6e672710c7144f080b4ae278a7a00ff45e3cd3e000000";
   const mixed = new Uint8Array(65537);
   let seed = 0x27892ae3;
   for (let i = 0; i < mixed.length; i++) {
@@ -26,7 +26,7 @@ globalThis.verifyFormat2ModelWorker = async function verifyFormat2ModelWorker(wo
   }
   for (const raw of [step, mixed]) {
     const gzip = await ask("encodeModel", raw), sha256 = await hash(raw), ref = {sha256, byteLength: raw.length};
-    const matches = raw === step ? hex(gzip) === example : await hash(gzip) === "469a7cf1eaed76b5a64398a207d6af7fa892c6bc884ad205918ed56ae23efde2";
+    const matches = raw === step ? hex(gzip) === example : await hash(gzip) === "498db70c1fadfb4cdba050f36a55c793a26c6f6d5dfccea2a5e1cfefd47ebdcf";
     if (!matches) throw Error("The worker did not return the stock gzip bytes.");
     const result = await ask("decodeModel", gzip, ref);
     const stream = new Blob([gzip]).stream().pipeThrough(new DecompressionStream("gzip"));

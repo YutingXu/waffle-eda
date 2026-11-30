@@ -20,7 +20,7 @@ globalThis.AtriumFormat2Models = (() => {
     check(signal);
     const raw = bytes(input);
     if (raw.length > maxBytes) throw Error("The model exceeds the STEP byte limit.");
-    const writer = new globalThis.AtriumZipDeflate({level: 1});
+    const writer = new globalThis.AtriumZipDeflate({level: 9});
     const first = writer.append(raw, signal && (() => check(signal)));
     const last = writer.flush();
     const stored = new Uint8Array(header.length + (first?.length || 0) + last.length + 8);

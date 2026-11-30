@@ -168,14 +168,21 @@ function decodeCp1252(u8) {
 }
 
 function asBytes(input) {
-  if (typeof input === "string") return Uint8Array.from(input, c => c.charCodeAt(0) & 0xff);
+  if (typeof input === "string") {
+    const s = input.startsWith("\ufeff") ? input.slice(1) : input;
+    return Uint8Array.from(s, c => c.charCodeAt(0) & 0xff);
+  }
   if (input instanceof ArrayBuffer) return new Uint8Array(input);
   if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   return new Uint8Array(input);
 }
 
+function stripBom(u8) {
+  return u8.length >= 3 && u8[0] === 0xef && u8[1] === 0xbb && u8[2] === 0xbf ? u8.subarray(3) : u8;
+}
+
 function isAsciiPcbDoc(bytes) {
-  const u8 = asBytes(bytes);
+  const u8 = stripBom(asBytes(bytes));
   if (u8.length >= 8 && OLE_SIG.every((b, i) => u8[i] === b)) return false;
   const head = latin1(u8.subarray(0, Math.min(u8.length, 4096)));
   return /^\s*(?:\|?\s*(?:RECORD|HEADER)\s*=|PCB\s+[56]\.0)/i.test(head) ||
@@ -244,11 +251,11 @@ function boardLayerStack(boardProps) {
 }
 
 function readAsciiBoard(bytes) {
-  const u8 = asBytes(bytes);
+  const u8 = stripBom(asBytes(bytes));
   const yes = s => /^(true|t|1)$/i.test(String(s || "").trim());
   const records = [];
   const boardProps = Object.create(null);
-  const nets = [], netsById = new Map();
+  const netEntries = [], netsById = new Map();
   const components = [], componentsById = new Map();
   let netSeq = 0, compSeq = 0;
 
@@ -263,8 +270,7 @@ function readAsciiBoard(bytes) {
       netSeq++;
       const name = p.NAME || "";
       netsById.set(id, name);
-      if (Number.isInteger(id) && id >= 0 && id < 1e6) nets[id] = name;
-      else nets.push(name);
+      netEntries.push([id, name]);
     } else if (kind === "component") {
       const id = p.ID != null && p.ID !== "" ? Number(p.ID) : compSeq;
       compSeq++;
@@ -282,6 +288,7 @@ function readAsciiBoard(bytes) {
     }
   }
 
+  const nets = netEntries.sort((a, b) => a[0] - b[0]).map(([, name]) => name);
   const outline = [];
   for (let i = 0; boardProps["VX" + i] != null; i++) {
     outline.push({x:mil(boardProps["VX" + i]), y:mil(boardProps["VY" + i]), arc:Number(boardProps["KIND" + i] || 0) === 1,
@@ -361,15 +368,14 @@ function readAsciiBoard(bytes) {
       const topShape = asciiPadShape(p.TOPSHAPE || p.SHAPE);
       const midShape = asciiPadShape(p.MIDSHAPE || p.SHAPE);
       const botShape = asciiPadShape(p.BOTSHAPE || p.SHAPE);
-      const stack = {
-        top: {w:mil(p.XSIZE ?? p.TOPXSIZE), h:mil(p.YSIZE ?? p.TOPYSIZE), shape:topShape, cornerPct:cornerFor(topShape, "TOPLAYERCRPCT", "CRPERCENTAGE")},
+      const stack = mode === 0 ? (() => {
+        const simple = {w:mil(p.XSIZE ?? p.TOPXSIZE), h:mil(p.YSIZE ?? p.TOPYSIZE), shape:baseShape, cornerPct:cornerFor(baseShape, "CRPERCENTAGE", "TOPLAYERCRPCT")};
+        return {top:{...simple}, mid:{...simple}, bottom:{...simple}};
+      })() : {
+        top: {w:mil(p.TOPXSIZE ?? p.XSIZE), h:mil(p.TOPYSIZE ?? p.YSIZE), shape:topShape, cornerPct:cornerFor(topShape, "TOPLAYERCRPCT", "CRPERCENTAGE")},
         mid: {w:mil(p.MIDXSIZE ?? p.XSIZE ?? p.TOPXSIZE), h:mil(p.MIDYSIZE ?? p.YSIZE ?? p.TOPYSIZE), shape:midShape, cornerPct:cornerFor(midShape, "MIDLAYER1CRPCT", "CRPERCENTAGE")},
         bottom: {w:mil(p.BOTXSIZE ?? p.XSIZE ?? p.TOPXSIZE), h:mil(p.BOTYSIZE ?? p.YSIZE ?? p.TOPYSIZE), shape:botShape, cornerPct:cornerFor(botShape, "BOTTOMLAYERCRPCT", "CRPERCENTAGE")}
       };
-      if (mode === 0) {
-        const simple = {w:mil(p.XSIZE ?? p.TOPXSIZE), h:mil(p.YSIZE ?? p.TOPYSIZE), shape:baseShape, cornerPct:cornerFor(baseShape, "CRPERCENTAGE", "TOPLAYERCRPCT")};
-        stack.top = {...simple}; stack.mid = {...simple}; stack.bottom = {...simple};
-      }
       const cx = mil(p.X), cy = mil(p.Y), rotation = Number(p.ROTATION || 0);
       let drill = mil(p.HOLESIZE), slot = null;
       const holeType = String(p.HOLETYPE || "").trim().toLowerCase().replace(/\s+hole$/, "");

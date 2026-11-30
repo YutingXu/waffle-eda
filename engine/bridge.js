@@ -166,7 +166,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
       for (const a of anchors) { if (!(a instanceof Int32Array)) return refuse(); header.push(a.length); values += a.length; }
       if (values > MAX_POUR_VALUES || !Number.isInteger(task.K) || task.K < 0) return refuse();
       const pHeader = api.in_u32(0, header.length), pData = api.in_i32(0, values), pParams = api.in_f64(0, 2);
-      if (!pHeader || !pData || !pParams) return refuse();
+      if (!pHeader || !pData || !pParams) { retireLargePour(); return refuse(); }
       u32(pHeader, header.length).set(header);
       const data = i32(pData, values);
       let o = 0;
@@ -183,10 +183,10 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
         const u = mo.u || EMPTY, keep = mo.keep || [];
         if (!(mo.t instanceof Int32Array) || !(u instanceof Int32Array) || !keep.every(r => r instanceof Int32Array)) return refuse();
         nm = 4 + mo.t.length + u.length; for (const r of keep) nm += 1 + r.length;
-        if (nm > MAX_POUR_VALUES) return refuse();
+        if (nm > MAX_POUR_VALUES) { retireLargePour(); return refuse(); }
       }
       const pMorph = api.in_i32(1, nm);
-      if (!pMorph) return refuse();
+      if (!pMorph) { retireLargePour(); return refuse(); }
       const mv = i32(pMorph, nm);
       if (!on) mv[0] = 0;
       else {
@@ -195,8 +195,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
         for (const r of mo.keep) { mv[o++] = r.length; mv.set(r, o); o += r.length; }
       }
       const status = api.pour_solve();
-      if (status === -2) retireLargePour();
-      if (status !== 0) return refuse();
+      if (status !== 0) { retireLargePour(); return refuse(); }
       const out = i32(api.out_i32(0), api.out_i32_len(0)), st = u32(api.out_u32(0), 9);
       let at = 0;
       const ints = () => { const n = out[at++], r = out.slice(at, at + n); at += n; return r; };

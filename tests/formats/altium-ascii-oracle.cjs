@@ -50,7 +50,7 @@ const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} !== 
     "|RECORD=Net|ID=5|NAME=VCC",
     "|RECORD=Net|ID=0|NAME=GND",
     "|RECORD=Pad|COMPONENT=0|NET=0|LAYER=BOTTOM|NAME=2|X=1000mil|Y=500mil|XSIZE=0mil|YSIZE=0mil|HOLESIZE=0mil|SHAPE=ROUND|ROTATION=90",
-    "|RECORD=Pad|COMPONENT=2|NET=5|LAYER=MULTI|NAME=1|X=500mil|Y=500mil|XSIZE=60mil|YSIZE=40mil|HOLESIZE=20mil|HOLETYPE=2|HOLELENGTH=35mil|HOLEROTATION=0|SHAPE=RECTANGLE|ROTATION=0",
+    "|RECORD=Pad|COMPONENT=2|NET=5|LAYER=MULTI|NAME=1|X=500mil|Y=500mil|PADMODE=1|XSIZE=10mil|YSIZE=10mil|TOPXSIZE=60mil|TOPYSIZE=40mil|MIDXSIZE=50mil|MIDYSIZE=30mil|BOTXSIZE=70mil|BOTYSIZE=45mil|HOLESIZE=20mil|HOLETYPE=2|HOLELENGTH=35mil|HOLEROTATION=0|SHAPE=RECTANGLE|ROTATION=0",
     "|RECORD=Track|COMPONENT=0|NET=0|LAYER=MID1|X1=100mil|Y1=100mil|X2=400mil|Y2=100mil|WIDTH=10mil",
     "|RECORD=Arc|NET=5|LAYER=MID2|LOCATION.X=500mil|LOCATION.Y=500mil|RADIUS=100mil|STARTANGLE=0|ENDANGLE=180|WIDTH=8mil",
     "|RECORD=Via|NET=0|X=300mil|Y=300mil|DIAMETER=28mil|HOLESIZE=12mil|STARTLAYER=TOP|ENDLAYER=BOTTOM|LOCKED=FALSE",
@@ -68,6 +68,7 @@ const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} !== 
 
   close(board.origin.x, 2.54);
   close(board.origin.y, 5.08);
+  assert.deepEqual(board.nets, ["GND", "VCC"]);
   assert.equal(board.outline.length, 5);
   assert.equal(board.components.length, 2);
   assert.deepEqual(board.components.map(c => [c.designator, c.footprint, c.layer]), [
@@ -82,6 +83,10 @@ const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} !== 
   assert.equal(board.pads[0].stack.top.h, 0);
   assert.equal(board.pads[1].component, "J1");
   assert.equal(board.pads[1].net, "VCC");
+  close(board.pads[1].stack.top.w, 60 * 0.0254);
+  close(board.pads[1].stack.top.h, 40 * 0.0254);
+  close(board.pads[1].stack.mid.w, 50 * 0.0254);
+  close(board.pads[1].stack.bottom.w, 70 * 0.0254);
   assert.ok(board.pads[1].slot, "slotted hole decoded");
   close(board.pads[1].slot.length, 35 * 0.0254);
 
@@ -104,6 +109,19 @@ const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} !== 
   assert.equal(board.regions[0].rings[1].length, 3);
   close(board.regions[0].rings[1][0][0], 9500000 * O.MM);
   close(board.regions[0].rings[1][0][1], 4500000 * O.MM);
+}
+
+// 4. Leading UTF-8 BOM on a long (> 5 KB) single-line board record
+{
+  const extraFields = Array.from({length: 250}, (_, i) => `LAYER${i + 100}NAME=Pad${i}`).join("|");
+  const bomLine = `|RECORD=Board|${extraFields}|VX0=0mil|VY0=0mil|VX1=1000mil|VY1=0mil|VX2=1000mil|VY2=1000mil|VX3=0mil|VY3=1000mil\n|RECORD=Net|ID=3|NAME=SIG\n|RECORD=Track|LAYER=TOP|NET=3|X1=0mil|Y1=0mil|X2=100mil|Y2=0mil|WIDTH=5mil`;
+  const bomBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(bomLine, "utf8")]);
+  assert.equal(O.isAsciiPcbDoc(bomBytes), true);
+  const bomBoard = O.readBoard(bomBytes);
+  assert.equal(bomBoard.outline.length, 4);
+  assert.deepEqual(bomBoard.nets, ["SIG"]);
+  assert.equal(bomBoard.tracks[0].net, "SIG");
+  assert.equal(O.isAsciiPcbDoc("\ufeff" + bomLine), true);
 }
 
 assert.throws(() => O.readBoard(Buffer.from("not a compound or ascii pcb")), /not a compound file/);

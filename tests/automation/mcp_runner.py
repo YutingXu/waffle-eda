@@ -353,27 +353,64 @@ class BoardRunnerTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node is required for engine selection")
     def test_translate_engine_selection_and_import_limits(self):
-        with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": "node"}):
-            self.assertIsNone(jsc_cli_path())
-            runner = BoardRunner()
-            self.addCleanup(runner.close)
-            self.assertEqual(runner.backend, "node")
-            self.assertIsNone(runner.jsc)
-            self.assertIsNotNone(runner.node)
-            with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
-                runner._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
-            self.assertEqual(run_child.call_args.args[0][0], runner.node)
-
-        if load_jsc():
-            with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": "jsc"}):
+        import base64
+        from board_runner import _run_child
+        for engine in ("node", " node "):
+            with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": engine}):
+                self.assertIsNone(jsc_cli_path())
                 runner = BoardRunner()
                 self.addCleanup(runner.close)
-                self.assertEqual(runner.backend, "jsc")
-                self.assertIsNotNone(runner.jsc)
-                self.assertIsNone(runner.node)
+                self.assertEqual(runner.backend, "node")
+                self.assertIsNone(runner.jsc)
+                self.assertIsNotNone(runner.node)
                 with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
                     runner._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
+                self.assertEqual(run_child.call_args.args[0][0], runner.node)
+
+        # Real non-mocked Node translate("import", "altium", ...) on Signals.PcbDoc
+        with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": " node "}):
+            runner = BoardRunner()
+            self.addCleanup(runner.close)
+            signals = ROOT / "tests/fixtures/altium/signals-ascii/Signals.PcbDoc"
+            payload = json.dumps([{"name": "Signals.PcbDoc", "path": "Signals.PcbDoc",
+                                   "data": base64.b64encode(signals.read_bytes()).decode("ascii")}],
+                                 separators=(",", ":")).encode("ascii")
+            head, body = runner.translate("import", "altium", {}, payload, 30, 512 << 20)
+            self.assertEqual(head["report"]["translator"], "altium")
+            project = json.loads(body)
+            pcb = next(d for d in project["documents"] if d["kind"] == "pcb")
+            self.assertEqual(len(pcb["outline"]), 4)
+            self.assertEqual(sum(1 for item in pcb["items"] if item["kind"] == "track"), 3)
+
+        # Real Node RSS limit enforcement via _run_child
+        node_bin = shutil.which("node")
+        with self.assertRaisesRegex(ValueError, "used more than 32 MB of memory and was stopped"):
+            _run_child([node_bin, "-e", "const a=[]; for(;;) a.push(Buffer.alloc(4<<20, 1));"],
+                       (), 10, task="translation", memory=32 << 20)
+
+        if load_jsc():
+            for engine in ("jsc", "inprocess"):
+                with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": engine}):
+                    self.assertIsNone(jsc_cli_path())
+                    runner = BoardRunner()
+                    self.addCleanup(runner.close)
+                    self.assertEqual(runner.backend, "jsc")
+                    self.assertIsNotNone(runner.jsc)
+                    self.assertIsNone(runner.node)
+                    with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
+                        runner._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
+                    self.assertEqual(run_child.call_args.args[0][0], sys.executable)
+
+            with patch("board_runner.safe_which", return_value=None), patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": ""}):
+                fallback = BoardRunner()
+                self.addCleanup(fallback.close)
+                self.assertIsNone(fallback.node)
+                self.assertIsNotNone(fallback.jsc)
+                with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
+                    fallback._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
                 self.assertEqual(run_child.call_args.args[0][0], sys.executable)
+                with patch.dict(os.environ, {"ATRIUM_MCP_ENGINE": "node"}):
+                    self.assertRaises(ValueError, BoardRunner)
 
             explicit = BoardRunner("jsc")
             self.addCleanup(explicit.close)

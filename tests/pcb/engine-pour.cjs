@@ -93,17 +93,22 @@ async function testTrappedEngineMemory(root) {
   assert.equal(memory.deref(), undefined, "the trapped engine must release its linear memory");
   assert.equal(buffer.deref(), undefined, "the trapped engine must release its ArrayBuffer");
   assert.match(bridge.failure, /unreachable/);
-  let action = "solve", shouldFailRestart = false;
+  let action = "solve", shouldFailRestart = false, failMorph = false;
   const instances = [];
   const retry = factory((exports, module) => {
     const own = exports.memory;
     instances.push({module, memory:new WeakRef(own), initial:own.buffer.byteLength});
-    return {...exports, pour_solve() {
-      if (action === "grow" || action === "grow-refuse") own.grow(4096); // Logical pages without writing the backing.
-      if (action === "refuse" || action === "grow-refuse") return -2;
-      if (action === "invalid") return -1;
-      return exports.pour_solve();
-    }};
+    return {...exports,
+      in_i32(slot, len) {
+        if (failMorph && slot === 1) { own.grow(4096); return 0; }
+        return exports.in_i32(slot, len);
+      },
+      pour_solve() {
+        if (action === "grow" || action === "grow-refuse" || action === "grow-invalid") own.grow(4096); // Logical pages without writing the backing.
+        if (action === "refuse" || action === "grow-refuse") return -2;
+        if (action === "invalid" || action === "grow-invalid") return -1;
+        return exports.pour_solve();
+      }};
   }, () => shouldFailRestart)("mvp", payload, "wasm", true);
   await retry.ready;
   assert(retry.available);
@@ -124,22 +129,31 @@ async function testTrappedEngineMemory(root) {
   assert.equal(instances[0].initial, instances[1].initial);
   await collect();
   assert.equal(instances[0].memory.deref(), undefined);
-  action = "solve";
-  assert.deepEqual(retry.pourSolve(task).islands, exact);
-  assert.equal(instances.length, 2, "fresh instance stays cached for small solves");
-  action = "grow-refuse";
-  assert.deepEqual(core.solve(task).islands, exact);
-  assert.equal(instances.length, 3, "status -2 retires the grown instance");
+  action = "grow-invalid";
+  assert.equal(retry.pourSolve(task), null);
+  assert.equal(instances.length, 3, "status -1 after oversized growth retires its grown instance");
   await collect();
   assert.equal(instances[1].memory.deref(), undefined);
+  failMorph = true;
+  action = "solve";
+  assert.equal(retry.pourSolve(task), null);
+  assert.equal(instances.length, 4, "!pMorph after oversized growth retires its grown instance");
+  failMorph = false;
+  await collect();
+  assert.equal(instances[2].memory.deref(), undefined);
   action = "grow-refuse";
-  shouldFailRestart = true;
   assert.deepEqual(core.solve(task).islands, exact);
+  assert.equal(instances.length, 5, "status -2 retires the grown instance");
+  await collect();
+  assert.equal(instances[3].memory.deref(), undefined);
+  action = "grow";
+  shouldFailRestart = true;
+  assert.deepEqual(retry.pourSolve(task).islands, exact, "restart failure after status 0 still returns the solved islands");
   assert.equal(retry.available, false);
   assert.equal(retry.workerSource(), "");
   assert.match(retry.failure, /injected restart failure/);
   await collect();
-  assert.equal(instances[2].memory.deref(), undefined);
+  assert.equal(instances[4].memory.deref(), undefined);
   assert.deepEqual(core.solve(task).islands, exact);
 }
 if (process.versions?.node) {
