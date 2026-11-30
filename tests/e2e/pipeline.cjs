@@ -254,7 +254,10 @@ function primitiveChecks(source, actual, label) {
     for (const r of extra) inc(byCat, "extra " + r.cat);
     let nets = 0;
     const netDetail = [];
-    for (const [s, w] of pairs) if (s.net && w.net !== undefined && w.net !== "" && s.net !== w.net) { nets++; netDetail.push(describe(s) + " net " + s.net + " -> " + w.net); }
+    for (const [s, w] of pairs) {
+      const sn = s.net || "", wn = w.net || "";
+      if (sn !== wn) { nets++; netDetail.push(describe(s) + " net " + (sn || "(none)") + " -> " + (wn || "(none)")); }
+    }
     out.push(check("model." + kind, !missing.length && !extra.length && !nets,
       {source:source.rows[kind].length, waffle:actual.rows[kind].length, matched:pairs.length, approximated:(approximated[kind] || []).length,
         missing:missing.length, extra:extra.length, netMismatch:nets, byCategory:byCat},
@@ -464,10 +467,16 @@ function pnpCheck(gen, referenceText) {
   const file = gen.fab.files.find(f => f.kind === "pnp");
   const ref = placementTable(referenceText), out = new Map(placementTable(file.content).map(r => [r.ref, r]));
   const pairs = ref.filter(r => out.has(r.ref)).map(r => [r, out.get(r.ref)]);
+  const finite = (r, o) => [r.x, r.y, r.rot, o.x, o.y, o.rot].every(Number.isFinite);
+  const validPairs = pairs.filter(([r, o]) => finite(r, o));
   const median = xs => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
-  const dx = median(pairs.map(([r, o]) => r.x - o.x)), dy = median(pairs.map(([r, o]) => r.y - o.y));
+  const dx = median(validPairs.map(([r, o]) => r.x - o.x)), dy = median(validPairs.map(([r, o]) => r.y - o.y));
   const bad = [];
   for (const [r, o] of pairs) {
+    if (!finite(r, o)) {
+      bad.push(r.ref + " non-finite PnP value (ref=" + r.x + "," + r.y + "," + r.rot + " out=" + o.x + "," + o.y + "," + o.rot + ")");
+      continue;
+    }
     const d = Math.hypot(o.x + dx - r.x, o.y + dy - r.y), rot = Math.abs(mod(o.rot - r.rot + 180, 360) - 180);
     if (d > TOL.placeMm || rot > TOL.rotDeg || o.side !== r.side) bad.push(r.ref + " " + round(d, 3) + " mm " + round(rot, 2) + " deg " + r.side + "/" + o.side);
   }
@@ -636,7 +645,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
     const na = a.match(num) || [], nb = b.match(num) || [];
     return na.every((x, i) => {
       const places = Math.max((x.split(".")[1] || "").length, (nb[i].split(".")[1] || "").length);
-      return Math.abs(+x - +nb[i]) <= 2 * 10 ** -places + 1e-12;
+      return Math.abs(+x - +nb[i]) <= (places === 0 ? 0 : 2 * 10 ** -places + 1e-12);
     });
   };
   const keys = Object.keys({...first, ...second});
@@ -666,7 +675,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
     check("roundtrip.reopen-no-rewrite", rewritten.length === 0, {members:saved.members.size, resaved:manifest.members.length + 1, rewritten:rewritten.length}, rewritten),
     // The working copy, its legacy view and the reopened project agree on the stored copper: none
     // of them may judge it stale while another does (a background repour would replace it).
-    check("roundtrip.pours-current", pours.reopened === pours.imported && pours.imported === pours.legacy, pours),
+    check("roundtrip.pours-current", (pours.imported === "none" || pours.reopened !== "stale") && pours.reopened === pours.imported && pours.imported === pours.legacy, pours),
     check("roundtrip.outputs-identical", !changed.length, {files:keys.length, byteIdentical:keys.length - changed.length - rounded.length - reordered.length, lastDigitRounding:rounded.length, sameImageReordered:reordered.length, changed:changed.length}, changed.map(k => {
       const xor = /\.(G[A-Z0-9]+|gbr)$/i.test(k) ? (() => { try { return R.compare(C.parseGerber(first[k]), C.parseGerber(second[k])).xorMm2; } catch { return null; } })() : null;
       return describeChange(k) + (xor != null ? ", image XOR " + xor + " mm²" : "");

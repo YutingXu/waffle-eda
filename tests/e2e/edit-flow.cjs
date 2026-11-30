@@ -215,6 +215,10 @@ function outputChecks(prefix, model, saved, sameFormat) {
   for (const [ref, r] of want) {
     const o = have.get(ref);
     if (!o) { wrong.push("missing " + ref); continue; }
+    if (![r.x, r.y, r.rot, o.x, o.y, o.rot].every(Number.isFinite)) {
+      wrong.push(ref + " non-finite PnP value (ref=" + r.x + "," + r.y + "," + r.rot + " out=" + o.x + "," + o.y + "," + o.rot + ")");
+      continue;
+    }
     const dist = Math.hypot(o.x - r.x, o.y - r.y), rot = Math.abs(P.mod(o.rot - r.rot + 180, 360) - 180);
     if (dist > TOL.placeMm || rot > TOL.rotDeg || o.side !== r.side) wrong.push(ref + " " + dist.toFixed(3) + " mm " + rot.toFixed(2) + " deg " + r.side + "/" + o.side);
   }
