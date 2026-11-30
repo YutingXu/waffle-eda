@@ -162,19 +162,11 @@
    }
   },
   {
-   "project": "ds4-type-c-001",
-   "check": "outputs.gerber-x2",
-   "bug": "Gerber X2: app/formats/fab-outputs.js:571 sets meta.pin = String(p.number) even when p.number === \"\", emitting %TO.P,J2,*% without a pin name on 001-v2.GTL",
-   "limit": {
-    "errors": 1
-   }
-  },
-  {
    "project": "esp32c3-haptic",
    "check": "outputs.gerber-x2",
-   "bug": "Gerber X2: app/formats/fab-outputs.js:571 emits %TO.P,U1,*% without a pin name on ESP32-C3_V1.GTL, and ESP32-C3_V1.GBO silkscreen emits a self-touching region contour at 33399971,25700015",
+   "bug": "Gerber X2: ESP32-C3_V1.GBO silkscreen emits a region contour that touches itself at 33399971,25700015 (a source region whose hole meets its outline at a corner)",
    "limit": {
-    "errors": 2
+    "errors": 1
    }
   },
   {

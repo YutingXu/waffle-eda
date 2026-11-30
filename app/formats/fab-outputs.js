@@ -568,7 +568,9 @@ globalThis.AtriumFabOutputs = (() => {
       const sp = layer === "Multi" ? span(p) : null;
       const cu = sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : [];
       const plain = optionalLands && d > 0 && !npth && sp && isPlainThrough(p,sp);
-      const meta = {net: net || "", ref: parent?.ref, pin: p.number != null ? String(p.number) : undefined, use: "pad", ...(p.thermalVia ? {thermalVia: true} : {})};
+      // An unnumbered pad (a mechanical or shield tab) has no pin: X2 .P needs one, so it gets only .C.
+      const number = p.number != null ? String(p.number).trim() : "";
+      const meta = {net: net || "", ref: parent?.ref, pin: number || undefined, use: "pad", ...(p.thermalVia ? {thermalVia: true} : {})};
       // Pin function for the X2 .P attribute: the schematic pin name when it says more than the number.
       const pinName = parent && meta.pin != null ? pinNameOf(parent.def, meta.pin) : "";
       if (pinName) meta.pinName = pinName;
@@ -992,7 +994,7 @@ globalThis.AtriumFabOutputs = (() => {
       if (!x2Objects) return;
       const pad = f?.use === "pad";
       const want = {N: !f || f.net == null || f.fn === "NonConductor" ? null : f.net === "" ? (pad ? "N/C" : "") : x2Field(f.net),
-        P: pad && f.ref && f.pin != null ? x2Field(f.ref) + "," + x2Field(f.pin) + (f.pinName ? "," + x2Field(f.pinName) : "") : null,
+        P: pad && f.ref && f.pin != null && f.pin !== "" ? x2Field(f.ref) + "," + x2Field(f.pin) + (f.pinName ? "," + x2Field(f.pinName) : "") : null,
         C: pad && f.ref ? x2Field(f.ref) : null};
       for (const k of ["N", "P", "C"]) {
         if (want[k] === objAttr[k]) continue;
