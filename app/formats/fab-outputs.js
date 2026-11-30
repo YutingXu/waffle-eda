@@ -520,7 +520,16 @@ globalThis.AtriumFabOutputs = (() => {
     const planeLayers = new Set(doc.items.filter(i => i.kind === "polygon" && i.powerPlane).map(i => i.layer));
     const pinNames = new Map();
     function pinNameOf(defId, number) {
-      if (!pinNames.has(defId)) pinNames.set(defId, new Map((defs.get(defId)?.symbol?.pins || []).map(q => [String(q.number), String(q.name ?? "")])));
+      if (!pinNames.has(defId)) {
+        const def = defs.get(defId), m = new Map();
+        for (const q of def?.symbol?.pins || []) {
+          const pinName = String(q.name ?? "");
+          for (const padNum of A.padsForPin ? A.padsForPin(def, q.number) : [String(q.number)]) {
+            if (!m.has(padNum)) m.set(padNum, pinName);
+          }
+        }
+        pinNames.set(defId, m);
+      }
       const name = pinNames.get(defId).get(number) || "";
       return name && name !== number ? name : "";
     }

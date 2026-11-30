@@ -89,6 +89,8 @@ globalThis.AtriumTranslatorRegistry = (() => {
       const header = head.split(/[\r\n]/, 1)[0].split(",").map(c => c.trim().replace(/^"|"$/g, "").toLowerCase());
       return header.includes("net") && header.some(c => ["designator", "ref", "reference", "component"].includes(c)) ? get("netlist-csv") : null;
     }
+    if (ext === ".tsv") return null;
+    if (ext === ".xlsx") return bytes[0] === 0x50 && bytes[1] === 0x4b ? get("altium-dblib") : null;
     if (ext === ".xml") return null;
     return named;
   }

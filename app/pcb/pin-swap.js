@@ -31,6 +31,8 @@ globalThis.AtriumPinSwap = (() => {
   const letter = u => u <= 26 ? String.fromCharCode(64 + u) : "#" + u;
   const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const fail = m => { throw Error(m); };
+  const padsOfPin = (def, n) => A().padsForPin ? A().padsForPin(def, n) : [String(n)];
+  const pinOfPad = (def, n) => A().pinForPad ? A().pinForPad(def, n) : String(n);
 
   // ------------------------------------------------------------------ library equivalence
   const infos = new WeakMap();
@@ -40,7 +42,8 @@ globalThis.AtriumPinSwap = (() => {
     let I = infos.get(sym);
     if (I && I.n === sym.pins?.length) return I;
     const pins = new Map();
-    for (const p of sym.pins || []) if (p.number != null && p.number !== "") pins.set(String(p.number), {number: String(p.number), name: p.name || "", part: p.part > 0 ? p.part : 0, group: groupOf(p), x: p.x, y: p.y, electrical: p.electrical});
+    for (const p of sym.pins || []) if (p.number != null && p.number !== "" && !(p.alt === true && (sym.pins || []).some(q => q !== p && !q.alt && String(q.number) === String(p.number) && (q.part || 0) === (p.part || 0))))
+      pins.set(String(p.number), {number: String(p.number), name: p.name || "", part: p.part > 0 ? p.part : 0, group: groupOf(p), x: p.x, y: p.y, electrical: p.electrical});
     const groups = new Map();
     for (const p of pins.values()) if (p.group) { const k = p.part + "|" + p.group; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p.number); }
     for (const [k, v] of groups) if (v.length < 2) groups.delete(k);
@@ -68,12 +71,26 @@ globalThis.AtriumPinSwap = (() => {
     return I;
   }
   function peers(def, n) {
-    const I = info(def), p = I.pins.get(String(n));
+    const I = info(def), s = String(n), pin = def?.pinMap ? pinOfPad(def, s) : s, p = pin != null ? I.pins.get(pin) : null;
     if (!p?.group) return [];
-    return (I.groups.get(p.part + "|" + p.group) || []).filter(x => x !== p.number);
+    const sameGroup = (I.groups.get(p.part + "|" + p.group) || []).filter(x => x !== p.number);
+    if (!def?.pinMap) return sameGroup;
+    const myPads = padsOfPin(def, pin), idx = myPads.indexOf(s);
+    if (idx < 0) return [];
+    return sameGroup.map(other => { const ps = padsOfPin(def, other); return ps.length === myPads.length ? ps[idx] : null; }).filter(Boolean);
   }
-  const gatePairs = (def, u1, u2) => info(def).pairs(u1, u2);
-  const gateOf = (def, n) => info(def).pins.get(String(n))?.part || 0;
+  function gatePairs(def, u1, u2) {
+    const raw = info(def).pairs(u1, u2);
+    if (!def?.pinMap) return raw;
+    return raw.flatMap(([a, b]) => {
+      const as = padsOfPin(def, a), bs = padsOfPin(def, b);
+      return as.length === bs.length ? as.map((x, k) => [x, bs[k]]) : [];
+    });
+  }
+  const gateOf = (def, n) => {
+    const pin = def?.pinMap ? pinOfPad(def, n) : String(n);
+    return pin != null ? info(def).pins.get(pin)?.part || 0 : 0;
+  };
   // The library definition behind a board part (bottom-side parts use a mirrored copy).
   function libDef(defs, part) { const d = defs.get(part.def); return d?.mirrorOf && !d.symbol ? defs.get(d.mirrorOf) || d : d; }
 
@@ -85,7 +102,12 @@ globalThis.AtriumPinSwap = (() => {
     if (a === b) fail("Choose two different pads.");
     if (!peers(def, a).includes(b)) fail("Pins " + a + " and " + b + " of " + part.ref + " are not swap-equivalent. Give them the same Swap group in the symbol's pin table.");
     if (netOf(part, a) === netOf(part, b)) fail("Pins " + a + " and " + b + " of " + part.ref + " are on the same net.");
-    return {kind: "pin", partId, ref: part.ref, pairs: [[a, b]], label: part.ref + " pins " + a + " ↔ " + b};
+    let pairs = [[a, b]];
+    if (def?.pinMap) {
+      const pa = pinOfPad(def, a), pb = pinOfPad(def, b), as = pa && padsOfPin(def, pa), bs = pb && padsOfPin(def, pb);
+      if (as?.length > 1 && as.length === bs?.length) pairs = as.map((x, k) => [x, bs[k]]);
+    }
+    return {kind: "pin", partId, ref: part.ref, pairs, label: part.ref + " pins " + a + " ↔ " + b};
   }
   function planGate(board, defs, partId, u1, u2) {
     const part = board.items.find(i => i.id === partId && i.kind === "part") || fail("Choose a component on the board.");
@@ -212,12 +234,12 @@ globalThis.AtriumPinSwap = (() => {
       if (!I.swappable) continue;
       const fixed = o.includeRouted ? new Set() : routedPads(board, defs, part);
       const at = new Map();
-      for (const n of I.pins.keys()) { const p = padOf(defs, part, n); if (p) at.set(n, p.at); }
+      for (const n of I.pins.keys()) for (const padNum of padsOfPin(def, n)) { const p = padOf(defs, part, padNum); if (p) at.set(padNum, p.at); }
       const lineFor = (n, net) => { const t = net && at.has(n) ? target(terms, net, at.get(n), part.id) : null; return t ? [at.get(n), t] : null; };
       const linesOf = (list, nets) => list.map(n => lineFor(n, nets.get(n))).filter(Boolean);
       // Gates first: each pair of equivalent gates, swapped or not.
       for (const g of I.gateGroups) for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) {
-        const pairs = I.pairs(g[i], g[j]);
+        const pairs = gatePairs(def, g[i], g[j]);
         if (!pairs.length || pairs.some(([x, y]) => fixed.has(x) || fixed.has(y))) continue;
         const pins = pairs.flat(), now = new Map(pins.map(n => [n, netOf(part, n)]));
         if (!pins.some(n => now.get(n))) continue;
@@ -228,7 +250,8 @@ globalThis.AtriumPinSwap = (() => {
       }
       // Pin groups: the assignment of the group's nets to its pins with the lowest cost.
       for (const list of I.groups.values()) {
-        const free = list.filter(n => !fixed.has(n) && at.has(n));
+        const groupPads = def?.pinMap ? list.flatMap(n => { const ps = padsOfPin(def, n); return ps.length === 1 ? ps : []; }) : list;
+        const free = groupPads.filter(n => !fixed.has(n) && at.has(n));
         if (free.length < 2) continue;
         const now = new Map(free.map(n => [n, netOf(part, n)])), nets = free.map(n => now.get(n));
         if (new Set(nets).size < 2) continue;
@@ -311,13 +334,14 @@ globalThis.AtriumPinSwap = (() => {
       if (!bp || !c.sd?.symbol) continue;
       const I = info(c.sd);
       if (!I.swappable) continue;
-      const board = n => bp.pinNets?.[n] ?? "";
+      const board = n => { const ps = padsOfPin(c.sd, n), ns = ps.map(p => bp.pinNets?.[p] ?? ""); return ns.length && new Set(ns).size === 1 ? ns[0] : ""; };
+      const agree = n => { const ps = padsOfPin(c.sd, n); return ps.length > 0 && new Set(ps.map(p => bp.pinNets?.[p] ?? "")).size === 1; };
       const cur = new Map([...I.pins.keys()].map(n => [n, c.net(n).net || ""]));
       const t = {sheet: c.sheet.id, sheetName: c.sheet.name, component: c.ref, targetId: bp.id, document: c.sheet.name};
       const placed = new Map(c.gates.map(g => [unitOf(g.p), g]));
       for (const g of I.gateGroups) for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) {
         const u1 = g[i], u2 = g[j], pairs = I.pairs(u1, u2), g1 = placed.get(u1), g2 = placed.get(u2);
-        if (!pairs.length || !g1 || !g2) continue;
+        if (!pairs.length || !g1 || !g2 || pairs.some(([x, y]) => !agree(x) || !agree(y))) continue;
         const differs = pairs.some(([x, y]) => board(x) !== cur.get(x) || board(y) !== cur.get(y));
         const crossed = pairs.every(([x, y]) => board(x) === cur.get(y) && board(y) === cur.get(x));
         if (!differs || !crossed) continue;
@@ -327,8 +351,10 @@ globalThis.AtriumPinSwap = (() => {
         placed.set(u1, g2); placed.set(u2, g1);
       }
       for (const list of I.groups.values()) {
-        const want = new Map(list.map(n => [n, board(n)]));
-        for (const [x, y] of transpositions(list, cur, want)) {
+        const valid = list.filter(agree);
+        if (valid.length < 2) continue;
+        const want = new Map(valid.map(n => [n, board(n)]));
+        for (const [x, y] of transpositions(valid, cur, want)) {
           const unit = I.pins.get(x).part, owner = (unit ? placed.get(unit) : c.gates[0]) || c.gates[0];
           add({...t, action: "pinSwap", id: changeId("pinSwap", c.key, x + "/" + y), object: c.ref + " pins " + x + " ↔ " + y, pins: [x, y],
             sourceIds: [owner.p.id], before: [x + " " + (cur.get(x) || "—"), y + " " + (cur.get(y) || "—")], after: [x + " " + (cur.get(y) || "—"), y + " " + (cur.get(x) || "—")]});
@@ -472,7 +498,7 @@ globalThis.AtriumPinSwap = (() => {
   }
   function candidates(a) {
     const def = libDef(host.defs(), a.part), out = new Set(tool.kind === "gate" ? [] : peers(def, a.number)), u = gateOf(def, a.number);
-    if (u) for (const g of info(def).gateGroups) if (g.includes(u)) for (const v of g) if (v !== u) for (const [x, y] of info(def).pairs(u, v)) if (x === a.number) out.add(y);
+    if (u) for (const g of info(def).gateGroups) if (g.includes(u)) for (const v of g) if (v !== u) for (const [x, y] of gatePairs(def, u, v)) if (x === a.number) out.add(y);
     return out;
   }
   function onDown(e) {

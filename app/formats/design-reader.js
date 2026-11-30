@@ -46,12 +46,13 @@ globalThis.AtriumDesignReader = (() => {
     if (files.length > limits.files || files.some(f => f.size > limits.fileBytes) || files.reduce((sum, f) => sum + (f.size || 0), 0) > limits.totalBytes)
       throw Error("The selected files exceed the translator size or file count limit.");
     const altiumSheet = files.some(file => /\.schdoc$/i.test(file.name));
+    const dbLib = files.some(file => /\.(?:dblib|svndblib)$/i.test(file.name));
     for (const file of files) {
       work.check();
       if (!file.slice || inspected.has(file)) continue;
       const bytes = new Uint8Array(await file.slice(0,limits.sniffBytes).arrayBuffer());
       work.check();
-      if (!R.detect(file.name,bytes) && !(altiumSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name))) {
+      if (!R.detect(file.name,bytes) && !(altiumSheet && /^notebook-[0-9a-f]{64}\.png$/.test(file.name)) && !(dbLib && /\.(?:csv|tsv|txt|xlsx)$/i.test(file.name))) {
         const named = R.forName(file.name,null);
         if (named && !named.import) throw Error(named.label + " has no import translator.");
         throw Error("Choose a Waffle project or a supported design, library, netlist or mechanical file. Unrecognised input: " + file.name);
@@ -85,11 +86,12 @@ globalThis.AtriumDesignReader = (() => {
       input.push({name: file.name, ...(path !== file.name || file.altiumPath ? {path} : {}), bytes});
     }
     const first = input[0], hint = registry().forName(first.name);
+    const hasDbLib = input.some(f => /\.(?:dblib|svndblib)$/i.test(f.name));
     // Netlists and portable components open their own review workflows. Only those or
     // ambiguous/renamed files need a separate worker look at their header before import.
-    const alternate = !hint || hint.id.startsWith("netlist-") || hint.id === "waffle-library" || /\.(json|xml)$/i.test(first.name);
+    const alternate = !hasDbLib && (!hint || hint.id.startsWith("netlist-") || hint.id === "waffle-library" || /\.(json|xml)$/i.test(first.name));
     const primary = alternate ? (await client.detect(first.name, first.bytes, {signal:work.signal}))?.id : hint.id;
-    if (primary === "waffle-library" || primary?.startsWith("netlist-")) return {files, input, specialized: primary};
+    if (!hasDbLib && (primary === "waffle-library" || primary?.startsWith("netlist-"))) return {files, input, specialized: primary};
     const result = await client.import(input, {...options, transferInput: true, signal: work.signal, onProgress(p) {
       if (work.cancelled) return;
       if (work.bar) work.bar.update(p);

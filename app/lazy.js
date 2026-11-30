@@ -139,10 +139,12 @@ globalThis.AtriumLazy = (() => {
     AtriumSourceFile: {scripts:["project/source-file.js"],deps:["AtriumSHA256"]},
     AtriumImport: {scripts: ["vendor/cfb.min.js", "formats/altium-records.js", "formats/altium-ids.js", "formats/sch-import.js", "formats/sexpr.js", "formats/pdf-fonts.js", "formats/altium-typefaces.js", "formats/pcb-import.js", "formats/sch-patch.js", "formats/pcb-patch.js",
       "formats/source-copy.js", "library/library-import-altium.js"], deps: ["AtriumBase64", "AtriumTranslatorClient", "AtriumImportLink", "AtriumAltiumRules", "AtriumBoardShapeSources", "AtriumSourceFile", "AtriumPCBPours", "AtriumPourMarker", "AtriumLibraryPairing"]},
-    AtriumImportFormats: {scripts: ["formats/sexpr.js", "formats/import-kicad.js", "formats/import-eagle.js", "formats/import-easyeda.js", "library/library-import-kicad.js"], deps:["AtriumBase64", "AtriumBoardShapeSources", "AtriumPCBPours", "AtriumLibraryPairing"]},
+    AtriumImportFormats: {scripts: ["formats/sexpr.js", "formats/import-kicad.js", "formats/import-eagle.js", "formats/import-easyeda.js", "library/library-import-kicad.js"], deps:["AtriumBase64", "AtriumBoardShapeSources", "AtriumPCBPours", "AtriumLibraryPairing", "AtriumComponentFamilies"]},
     // Folder libraries and library import (Library panel).
     AtriumKiCadModels: {scripts: ["formats/kicad-models.js"]},
     AtriumCatalogue: {scripts: ["library/catalogue.js"], css: ["library/catalogue.css"], deps: ["AtriumComponentFamilies", "AtriumPCBText"]},
+    AtriumReleasePreview: {scripts: ["formats/release-preview.js"]},
+    AtriumLibraryImportDbLib: {scripts: ["library/library-import-dblib.js"], deps: ["AtriumLibrary", "AtriumImport", "AtriumImportFormats", "AtriumReleasePreview", "AtriumXML", "AtriumUIKit"]},
     AtriumLibrarySourcesUI: {scripts: ["library/library-sources.js", "library/library-sources-ui.js"], deps: ["AtriumLibrary", "AtriumImportFormats", "AtriumCatalogue", "AtriumWorkerPool"]},
     AtriumSymbols: {scripts: ["library/symbols.js"]},
     AtriumBlocks: {scripts: ["schematic/blocks.js"], deps:["AtriumPlacement"]},

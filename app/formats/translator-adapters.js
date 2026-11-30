@@ -118,21 +118,25 @@ globalThis.AtriumTranslatorAdapters = (() => {
     if (designs.filter(f=>/\.prjpcb$/i.test(f.name)).length > 1 || designs.filter(f=>/\.kicad_pro$/i.test(f.name)).length > 1)
       throw Error("Choose one project manifest of each format at a time.");
     const libraryOrigins = new Map();
-    const onlyAltium = designs.every(f => formats.get(f) === "altium" || !formats.get(f) && /\.(schdoc|pcbdoc|schlib|pcblib|prjpcb)$/i.test(f.name));
+    const onlyAltium = designs.every(f => formats.get(f) === "altium" || !formats.get(f) && /\.(schdoc|pcbdoc|schlib|pcblib|intlib|prjpcb)$/i.test(f.name));
     // Altium reads file by file here. KiCad and the others report from readSet.
     const altiumRead = (f,i) => {
       options.progress?.({done:i,total:designs.length,name:fileName(f)});
-      return AtriumIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic});
+      return AtriumIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing});
     };
     const results = onlyAltium ? designs.map(altiumRead) :
       AtriumImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,progress:options.progress});
     if (onlyAltium) options.progress?.({done:designs.length,total:designs.length,name:""});
     let all = results;
-    if (onlyAltium && designs.every(f=>/\.(schlib|pcblib)$/i.test(f.name))) {
-      const inputs = designs.map((f,i)=>({name:fileName(f),sha256:entry.get(f).sha256,library:results[i].library}));
-      const paired = AtriumLibraryImportAltium.pair(inputs,{existing:options.existing});
-      all = results.map((r,i)=>({...r,library:i?[]:paired.library,
-        ...(i ? {} : {pairing:paired.report,notes:[...r.notes,...paired.report.notes]})}));
+    if (onlyAltium && designs.every(f=>/\.(schlib|pcblib|intlib)$/i.test(f.name))) {
+      const loose = [], looseIdx = [];
+      designs.forEach((f, i) => { if (!/\.intlib$/i.test(f.name)) { loose.push({name:fileName(f),sha256:entry.get(f).sha256,library:results[i].library}); looseIdx.push(i); } });
+      if (loose.length) {
+        const paired = AtriumLibraryImportAltium.pair(loose,{existing:options.existing});
+        const first = looseIdx[0];
+        all = results.map((r,i)=>looseIdx.includes(i) ? ({...r,library:i===first?paired.library:[],
+          ...(i===first ? {pairing:paired.report,notes:[...r.notes,...paired.report.notes]} : {})}) : r);
+      }
     }
     const unscoped = all;
     all = AtriumAltiumIds.distinct(unscoped);
@@ -153,6 +157,8 @@ globalThis.AtriumTranslatorAdapters = (() => {
     if (!docs.length && !libs.length && !all.some(r => r.pairing?.skipped)) throw Error(manifest ? "Select the project together with its referenced documents: " + manifest.paths.join(", ") : "No supported documents or library entries were found.");
     const p = A().project(String(options.name || manifest?.name || AtriumImportFormats.stem(designs[0].name)));
     p.documents = docs; p.library = libs;
+    const families = all.flatMap(r => r.componentFamilies || []);
+    if (families.length) p.componentFamilies = families;
     if (manifest) {
       provenance.manifest = manifest;
       for (const d of docs) d.sourceProject = manifest.name;
@@ -227,6 +233,16 @@ globalThis.AtriumTranslatorAdapters = (() => {
       }
     }
     provenance.sourceRules = rules(p, options.source_rules === "use", all, designs, sink);
+    if (!provenance.pairing && options.role === "library") {
+      const P = globalThis.AtriumLibraryPairing, mismatches = [];
+      for (const d of libs) if (d.symbol && d.footprint && P) {
+        const {noPad, noPin} = P.difference(P.pinsOf(d), P.padsOf(d.footprint), d.pinMap);
+        if (noPad.length || noPin.length) mismatches.push({name: d.name, noPad, noPin});
+      }
+      provenance.pairing = {components: libs.length, paired: libs.filter(d => d.symbol && d.footprint).length,
+        symbolOnly: libs.filter(d => d.symbol && !d.footprint).length, footprintOnly: libs.filter(d => !d.symbol && d.footprint).length,
+        identical: [], ambiguous: [], unmatched: [], unused: [], mismatches, skipped: 0, notes: [...new Set(notes)]};
+    }
     p.importNotes = provenance.notes = [...new Set(notes)];
     validate(p);
     sink.finish();
@@ -236,6 +252,29 @@ globalThis.AtriumTranslatorAdapters = (() => {
     P().separate(p,provenance);
     return {model:p,provenance};
   }
+  function dbLibImport(files, options, fidelity) {
+    const D = globalThis.AtriumLibraryImportDbLib;
+    if (!D) throw Error("Database library importer is unavailable in this build.");
+    const manifest = files.find(f => /\.(dblib|svndblib)$/i.test(f.name));
+    const table = files.find(f => /\.(csv|tsv|txt|xlsx)$/i.test(f.name));
+    if (!table) throw Error("Select the .DbLib/.SVNDbLib together with its CSV or XLSX component table.");
+    const config = manifest ? D.parseDbLib(manifest.bytes, manifest.name) : null;
+    const parsedTable = /\.xlsx$/i.test(table.name) ? D.parseXlsx(table.bytes, {sheet: config?.tableName}) : D.parseCsv(table.bytes, table.name);
+    const sourceFiles = files.filter(f => /\.(schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/i.test(f.name))
+      .map(f => ({name: f.name, path: f.path || f.name, bytes: f.bytes, sha256: AtriumSourceFile.sha256(f.bytes)}));
+    const built = D.buildDefinitions({config, rows: parsedTable.rows, headers: parsedTable.headers, sourceFiles,
+      existing: options.existing, fileName: (manifest || table).name, sha256: AtriumSourceFile.sha256((manifest || table).bytes),
+      tableName: parsedTable.sheetName || config?.tableName || ""});
+    const p = A().project(String(options.name || AtriumImportFormats.stem((manifest || table).name)));
+    p.library = built.library;
+    p.importNotes = built.report.notes;
+    const provenance = {version: 1, files: files.map(original), pairing: built.report, notes: built.report.notes};
+    fidelity.note(built.report.notes.join(" "));
+    validate(p);
+    P().adoptIdentities(p, provenance, options.identityBindings);
+    P().separate(p, provenance);
+    return {model: p, provenance};
+  }
   const design = {import:designImport};
-  return Object.freeze({altium:design,kicad:design,eagle:design,easyeda:design});
+  return Object.freeze({altium:design,"altium-dblib":{import:dbLibImport},kicad:design,eagle:design,easyeda:design});
 })();

@@ -110,14 +110,14 @@ globalThis.AtriumReleasePreview = (() => {
   }
 
   // ---------------------------------------------------------------- CSV and ZIP
-  function csvRows(source, max = 8) {
+  function csvRows(source, max = 8, sep = ",") {
     const s = text(source).replace(/^﻿/, ""), rows = [];
     let row = [], cell = "", q = false;
     for (let i = 0; i < s.length && rows.length < max; i++) {
       const ch = s[i];
       if (q) { if (ch === "\"") { if (s[i + 1] === "\"") { cell += "\""; i++; } else q = false; } else cell += ch; continue; }
       if (ch === "\"") q = true;
-      else if (ch === ",") { row.push(cell); cell = ""; }
+      else if (ch === sep) { row.push(cell); cell = ""; }
       else if (ch === "\n" || ch === "\r") { if (ch === "\r" && s[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
       else cell += ch;
     }

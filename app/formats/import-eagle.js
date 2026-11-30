@@ -551,6 +551,108 @@ globalThis.AtriumEagleImport = (() => {
     if (out.fillMode === "hatched") { const w = num(a.width, .254), sp = length(a.spacing); out.hatchWidth = w; out.hatchPitch = Math.max(w * 1.5, sp > 0 ? sp : 1.27); out.hatchAngle = 90; }
     return out;
   }
+  const defaultLayerOf = n => n === 1 ? "Top" : n === 16 ? "Bottom" : n >= 2 && n <= 15 ? "Inner " + (n - 1) : Object.hasOwn(TECH, n) ? TECH[n] : null;
+  function packageFootprint(pkg, options = {}) {
+    const mirror = !!options.mirror, spin = !!options.spin, mx = mirror ? -1 : 1;
+    const map = p => [r4(mx * p[0]), r4(-p[1])];
+    const baseLayer = options.layerOf || defaultLayerOf;
+    const L = n => baseLayer(mirror && Object.hasOwn(SWAP, n) ? SWAP[n] : n);
+    const ring = options.ring || ((drill, k) => Math.min(.508, Math.max(k.startsWith("Via") ? .2032 : .254, drill * .25)));
+    const ratio = options.ratio || ((k, d) => d);
+    const padAngle = r => r4(norm(mirror ? r : -r));
+    const textAngle = t => padAngle(t.mirror ? -t.angle : t.angle);
+    const vector = !!options.vector, item = options.item, labels = options.labels, edges = options.edges, outlineRecords = options.outlineRecords, world = options.world;
+    const notes = options.notes, evidence = options.evidence;
+    const pads = [], shapes = [];
+    const label = (field, at, t, layer, angle, mirrored) => {
+      if (!layer) return null;
+      const style = textStyle(t, vector, 1.27);
+      return {field, at, angle, size: num(t.size, 1.27), layer, ...style, mirrored, upright: style.upright && !spin};
+    };
+    for (const e of pkg.children) {
+      const p = e.attrs, padStart = pads.length, shapeStart = shapes.length;
+      if (e.name === "smd") {
+        const c = map([num(p.x), num(p.y)]), round = num(p.roundness), w = dimension(p.dx), h = dimension(p.dy), layer = L(+p.layer || 1);
+        /** @type {Record<string, any>} */
+        const pad = {number: p.name, x: c[0], y: c[1], w, h, drill: 0, layer,
+          shape: round >= 100 ? (Math.abs(w - h) < 1e-6 ? "round" : "oval") : round > 0 ? "roundrect" : "rect", angle: padAngle(rotOf(p.rot).angle)};
+        // Eagle's roundness is the corner radius as a percentage of half the shorter side.
+        if (round > 0 && round < 100) pad.roundrectRadiusRatio = r4(round / 200);
+        // stop="no": no solder-mask opening (the pad is tented); cream="no": no paste.
+        if (p.stop === "no") pad.tent = {[layer === "Bottom" ? "bottom" : "top"]: true};
+        if (p.cream === "no") pad.noPaste = true;
+        pads.push(pad);
+      } else if (e.name === "pad") {
+        const c = map([num(p.x), num(p.y)]), drill = num(p.drill, .8), d = num(p.diameter, 0);
+        // Eagle's restring sets each land from the drill; a larger library diameter wins.
+        const land = k => r4(Math.max(d, drill + 2 * ring(drill, k))), top = land("PadTop"), mid = land("PadInner"), bottom = land("PadBottom");
+        const shape = p.shape || "round", long = shape === "long" || shape === "offset";
+        // A long or offset pad is longer than wide by the elongation design rule (100 % by default).
+        const grow = long ? 1 + ratio(shape === "long" ? "psElongationLong" : "psElongationOffset", 100) / 100 : 1;
+        const row = v => ({w: r4(v * grow), h: v});
+        /** @type {Record<string, any>} */
+        const pad = {number: p.name, x: c[0], y: c[1], ...row(top), drill, layer: "Multi",
+          shape: shape === "square" ? "rect" : shape === "octagon" ? "octagon" : long ? "oval" : "round", angle: padAngle(rotOf(p.rot).angle)};
+        if (mid !== top || bottom !== top) { pad.stackMode = "tmb"; pad.padStack = {Top: row(top), Mid: row(mid), Bottom: row(bottom)}; }
+        if (p.stop === "no") pad.tent = {top: true, bottom: true};
+        pads.push(pad);
+        if (shape === "offset") notes?.add?.("Offset pads import as centred oblong pads");
+      } else if (e.name === "hole") {
+        const c = map([num(p.x), num(p.y)]), drill = num(p.drill, 1);
+        pads.push({number: "", x: c[0], y: c[1], w: drill, h: drill, drill, layer: "Multi", shape: "round", plated: false, angle: 0});
+      } else if (e.name === "wire" || e.name === "circle" || e.name === "rectangle" || e.name === "polygon") {
+        const ln = +p.layer, l = L(ln);
+        if (ln === 20 || ln === 46) {
+          if (edges && world) {
+            if (e.name === "wire") {
+              const edge = F().guard(notes, () => edgeOf(p, q => world(map(q))));
+              if (!edge) continue;
+              edges.push(edge);
+            } else if (e.name === "circle") edges.push({kind: "circle", c: world(map([num(p.x), num(p.y)])), r: num(p.radius)});
+            if (e.name === "wire" || e.name === "circle") outlineRecords?.push(e);
+          }
+          continue;
+        }
+        if (!l) { notes?.add?.("Package graphics on unsupported Eagle layer " + ln + " omitted"); continue; }
+        const keep = KEEPOUT[mirror && Object.hasOwn(SWAP, ln) ? SWAP[ln] : ln];
+        const style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body", layer = keep ? {...keep} : style === "package" ? {} : {layer: l};
+        if (e.name === "wire") F().guard(notes, () =>
+          shapes.push({kind: "path", points: wirePoints(p, map), style, width: dimension(p.width, .127), ...layer, closed: false, fill: false}));
+        else if (e.name === "circle") { const c = map([num(p.x), num(p.y)]); shapes.push({kind: "circle", x: c[0], y: c[1], ...circleSize(p, .127), style, ...layer}); }
+        else if (e.name === "rectangle") {
+          const x1 = num(p.x1), y1 = num(p.y1), x2 = num(p.x2), y2 = num(p.y2);
+          shapes.push({kind: "path", points: [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]].map(map), style, width: 0, ...layer, closed: true, fill: true});
+        } else { const q = polygonPoints(e, map); if (q.length >= 3) shapes.push({kind: "path", points: [...q, q[0]], style, width: num(p.width, .127), ...layer, closed: true, fill: true}); }
+      } else if (e.name === "text") {
+        const t = e.text.trim(), c = map([num(p.x), num(p.y)]), turn = rotOf(p.rot), field = /^>NAME$/i.test(t) ? "ref" : /^>VALUE$/i.test(t) ? "value" : null;
+        if (field) {
+          if (item && labels) {
+            item[field + "At"] = c;
+            const placed = label(field, c, p, L(+p.layer), textAngle(turn), turn.mirror !== mirror);
+            if (placed) labels.set(field, placed);
+          }
+        } else if (t && L(+p.layer)) shapes.push({kind: "text", x: c[0], y: c[1], text: t, size: num(p.size, 1.27), angle: textAngle(turn), layer: L(+p.layer), style: "silk",
+          ...textStyle(p, vector, 1.27), mirrored: turn.mirror !== mirror});
+      }
+      if (evidence) {
+        const target = pads[padStart] || shapes[shapeStart];
+        if (target) {
+          const reasons = [p.shape === "offset" ? "Offset pad centred on its drill." : graphicApprox(e),
+            (e.name === "smd" || e.name === "pad") && p.thermals === "no" ? REASON_BOARD.thermals : undefined, e.name === "text" ? fontApprox(p, vector) : undefined];
+          evidence.use(e, target, reasons.filter(Boolean).join(" ") || undefined);
+          if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, target);
+        } else if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e, item, fontApprox(p, vector));
+      }
+    }
+    const ties = copperTies(pkg, options.contacts || new Set(pads.map(p => p.number).filter(Boolean)));
+    for (const n of ties.bridgePads) {
+      const k = pads.findIndex(q => q.number === n && !q.drill);
+      if (k < 0) continue;
+      const q = pads.splice(k, 1)[0], c = [[-q.w / 2, -q.h / 2], [q.w / 2, -q.h / 2], [q.w / 2, q.h / 2], [-q.w / 2, q.h / 2]].map(v => A.rotate(v, q.angle || 0)).map(v => [r4(v[0] + q.x), r4(v[1] + q.y)]);
+      shapes.push({kind: "path", points: [...c, c[0]], style: "body", width: 0, layer: q.layer, closed: true, fill: true});
+    }
+    return {footprint: {name: pkg.attrs.name, pads, shapes}, pads, shapes, ties, label};
+  }
   function readBoard(name, root, evidence) {
     const notes = F().notebook(), defs = F().definitions(), drawing = path(root, "eagle", "drawing"), brd = kid(drawing, "board");
     if (!brd) throw Error("This Eagle file contains no board.");
@@ -593,95 +695,17 @@ globalThis.AtriumEagleImport = (() => {
       const a = el.attrs, library = lib(a.library, a.library_urn), pkg = library?.packages.get(a.package);
       if (!pkg) { evidence?.drop(el, "The placed footprint refers to a missing package."); notes.add("Elements whose package is missing omitted"); return; }
       // Eagle rotates an element by θ, then mirrors it to the bottom (see the schematic note).
-      const rot = rotOf(a.rot), mx = rot.mirror ? -1 : 1, angle = r4(norm(rot.mirror ? rot.angle : -rot.angle)), x = r4(num(a.x)), y = r4(-num(a.y));
-      const map = p => [r4(mx * p[0]), r4(-p[1])], L = n => layerOf(rot.mirror && Object.hasOwn(SWAP, n) ? SWAP[n] : n);
+      const rot = rotOf(a.rot), angle = r4(norm(rot.mirror ? rot.angle : -rot.angle)), x = r4(num(a.x)), y = r4(-num(a.y));
       const ref = String(a.name || "U?");
       const item = {id: A.id(), kind: "part", def: "", ref, value: a.value || "", x, y, angle, layer: rot.mirror ? "Bottom" : "Top", link: "eagle-" + ref, pinNets: {}};
       // A locked element is a locked part: the editor's lock (AtriumPCBEdit.isLocked), as Altium imports it.
       if (yesno(a.locked)) item.locked = true;
       if (a.populate === "no") item.dnp = true;
-      const pads = [], shapes = [], labels = new Map();
-      const padAngle = r => r4(norm(rot.mirror ? r : -r));
-      // A mirrored text turns the other way (Waffle reflects its glyphs before turning it).
-      const textAngle = t => padAngle(t.mirror ? -t.angle : t.angle);
-      // A >NAME or >VALUE text places the part's board label: its anchor, angle, layer and text style.
-      const label = (field, at, t, layer, angle, mirrored) => {
-        if (!layer) return null;
-        const style = textStyle(t, vector, 1.27);
-        return {field, at, angle, size: num(t.size, 1.27), layer, ...style, mirrored, upright: style.upright && !rot.spin};
-      };
-      for (const e of pkg.children) {
-        const p = e.attrs, padStart = pads.length, shapeStart = shapes.length;
-        if (e.name === "smd") {
-          const c = map([num(p.x), num(p.y)]), round = num(p.roundness), w = dimension(p.dx), h = dimension(p.dy), layer = L(+p.layer || 1);
-          /** @type {Record<string, any>} */
-          const pad = {number: p.name, x: c[0], y: c[1], w, h, drill: 0, layer,
-            shape: round >= 100 ? (Math.abs(w - h) < 1e-6 ? "round" : "oval") : round > 0 ? "roundrect" : "rect", angle: padAngle(rotOf(p.rot).angle)};
-          // Eagle's roundness is the corner radius as a percentage of half the shorter side.
-          if (round > 0 && round < 100) pad.roundrectRadiusRatio = r4(round / 200);
-          // stop="no": no solder-mask opening (the pad is tented); cream="no": no paste.
-          if (p.stop === "no") pad.tent = {[layer === "Bottom" ? "bottom" : "top"]: true};
-          if (p.cream === "no") pad.noPaste = true;
-          pads.push(pad);
-        } else if (e.name === "pad") {
-          const c = map([num(p.x), num(p.y)]), drill = num(p.drill, .8), d = num(p.diameter, 0);
-          // Eagle's restring sets each land from the drill; a larger library diameter wins.
-          const land = k => r4(Math.max(d, drill + 2 * ring(drill, k))), top = land("PadTop"), mid = land("PadInner"), bottom = land("PadBottom");
-          const shape = p.shape || "round", long = shape === "long" || shape === "offset";
-          // A long or offset pad is longer than wide by the elongation design rule (100 % by default).
-          const grow = long ? 1 + ratio(shape === "long" ? "psElongationLong" : "psElongationOffset", 100) / 100 : 1;
-          const row = v => ({w: r4(v * grow), h: v});
-          /** @type {Record<string, any>} */
-          const pad = {number: p.name, x: c[0], y: c[1], ...row(top), drill, layer: "Multi",
-            shape: shape === "square" ? "rect" : shape === "octagon" ? "octagon" : long ? "oval" : "round", angle: padAngle(rotOf(p.rot).angle)};
-          if (mid !== top || bottom !== top) { pad.stackMode = "tmb"; pad.padStack = {Top: row(top), Mid: row(mid), Bottom: row(bottom)}; }
-          if (p.stop === "no") pad.tent = {top: true, bottom: true};
-          pads.push(pad);
-          if (shape === "offset") notes.add("Offset pads import as centred oblong pads");
-        } else if (e.name === "hole") {
-          const c = map([num(p.x), num(p.y)]), drill = num(p.drill, 1);
-          pads.push({number: "", x: c[0], y: c[1], w: drill, h: drill, drill, layer: "Multi", shape: "round", plated: false, angle: 0});
-        } else if (e.name === "wire" || e.name === "circle" || e.name === "rectangle" || e.name === "polygon") {
-          const ln = +p.layer, l = L(ln), world = pt => A.world(pt, item);
-          if (ln === 20 || ln === 46) {
-            if (e.name === "wire") {
-              const edge = F().guard(notes, () => edgeOf(p, q => world(map(q))));
-              if (!edge) continue;
-              edges.push(edge);
-            }
-            else if (e.name === "circle") edges.push({kind: "circle", c: world(map([num(p.x), num(p.y)])), r: num(p.radius)});
-            if (e.name === "wire" || e.name === "circle") outlineRecords?.push(e);
-            continue;
-          }
-          if (!l) { notes.add("Package graphics on unsupported Eagle layer " + ln + " omitted"); continue; }
-          const keep = KEEPOUT[rot.mirror && Object.hasOwn(SWAP, ln) ? SWAP[ln] : ln];
-          const style = /^Mechanical 1[34]$/.test(l) ? "package" : l === "Silk" || l === "Bottom silk" ? "silk" : "body", layer = keep ? {...keep} : style === "package" ? {} : {layer: l};
-          if (e.name === "wire") F().guard(notes, () =>
-            shapes.push({kind: "path", points: wirePoints(p, map), style, width: dimension(p.width, .127), ...layer, closed: false, fill: false}));
-          else if (e.name === "circle") { const c = map([num(p.x), num(p.y)]); shapes.push({kind: "circle", x: c[0], y: c[1], ...circleSize(p, .127), style, ...layer}); }
-          else if (e.name === "rectangle") {
-            const x1 = num(p.x1), y1 = num(p.y1), x2 = num(p.x2), y2 = num(p.y2);
-            shapes.push({kind: "path", points: [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]].map(map), style, width: 0, ...layer, closed: true, fill: true});
-          } else { const q = polygonPoints(e, map); if (q.length >= 3) shapes.push({kind: "path", points: [...q, q[0]], style, width: num(p.width, .127), ...layer, closed: true, fill: true}); }
-        } else if (e.name === "text") {
-          const t = e.text.trim(), c = map([num(p.x), num(p.y)]), turn = rotOf(p.rot), field = /^>NAME$/i.test(t) ? "ref" : /^>VALUE$/i.test(t) ? "value" : null;
-          if (field) {
-            item[field + "At"] = c;
-            const placed = label(field, c, p, L(+p.layer), textAngle(turn), turn.mirror !== rot.mirror);
-            if (placed) labels.set(field, placed);
-          } else if (t && L(+p.layer)) shapes.push({kind: "text", x: c[0], y: c[1], text: t, size: num(p.size, 1.27), angle: textAngle(turn), layer: L(+p.layer), style: "silk",
-            ...textStyle(p, vector, 1.27), mirrored: turn.mirror !== rot.mirror});
-        }
-        if (evidence) {
-          const target = pads[padStart] || shapes[shapeStart];
-          if (target) {
-            const reasons = [p.shape === "offset" ? "Offset pad centred on its drill." : graphicApprox(e),
-              (e.name === "smd" || e.name === "pad") && p.thermals === "no" ? REASON_BOARD.thermals : undefined, e.name === "text" ? fontApprox(p, vector) : undefined];
-            evidence.use(e, target, reasons.filter(Boolean).join(" ") || undefined);
-            if (e.name === "polygon") for (const v of kids(e, "vertex")) evidence.use(v, target);
-          } else if (e.name === "text" && /^>(NAME|VALUE)$/i.test(e.text.trim())) evidence.use(e, item, fontApprox(p, vector));
-        }
-      }
+      const labels = new Map();
+      const {pads, shapes, ties, label} = packageFootprint(pkg, {
+        mirror: rot.mirror, spin: rot.spin, layerOf, ring, ratio, vector, notes, evidence,
+        contacts: contacts.get(a.name) || new Set(), item, labels, edges, outlineRecords, world: pt => A.world(pt, item)
+      });
       // A smashed element's NAME and VALUE attributes hold the label's own place, layer and style
       // (absolute, not mirrored with the element).
       for (const at of kids(el, "attribute")) {
@@ -699,14 +723,6 @@ globalThis.AtriumEagleImport = (() => {
         (hidden ? item.hiddenBoardLabels ||= [] : item.boardLabels ||= []).push(row);
       }
       if (item.hiddenBoardLabels && !item.boardLabels) item.boardLabels = [];
-      // A closed jumper's bridge pad (no signal) is tie copper, not a pad.
-      const ties = copperTies(pkg, contacts.get(a.name) || new Set());
-      for (const n of ties.bridgePads) {
-        const k = pads.findIndex(q => q.number === n && !q.drill);
-        if (k < 0) continue;
-        const q = pads.splice(k, 1)[0], c = [[-q.w / 2, -q.h / 2], [q.w / 2, -q.h / 2], [q.w / 2, q.h / 2], [-q.w / 2, q.h / 2]].map(v => A.rotate(v, q.angle || 0)).map(v => [r4(v[0] + q.x), r4(v[1] + q.y)]);
-        shapes.push({kind: "path", points: [...c, c[0]], style: "body", width: 0, layer: q.layer, closed: true, fill: true});
-      }
       const def = defs.add({id: A.id(), name: a.package, category: "Eagle footprints", prefix: (ref.match(/^[A-Za-z]+/) || ["U"])[0], value: String(a.package || "Package"),
         footprint: {name: a.package, pads, shapes}, sourceName: name}, JSON.stringify([a.package, pads, shapes]));
       if (ties.length && !def.footprint.netTie) { def.footprint.netTie = true; def.footprint.netTieGroups = ties.map(g => g.slice()); notes.add("Normally closed solder jumpers import as net ties"); }
@@ -860,19 +876,121 @@ globalThis.AtriumEagleImport = (() => {
     return {documents: [doc], library: defs.list, notes: doc.notes.slice()};
   }
 
+  function readLibraryRoot(name, bytes, root, options = {}, evidence) {
+    const notes = F().notebook(), defs = F().definitions(), lbr = path(root, "eagle", "drawing", "library");
+    if (!lbr) throw Error("This Eagle file contains no library.");
+    const vector = vectorAlways(root);
+    const sha256 = options.sha256 || (bytes instanceof Uint8Array ? globalThis.AtriumSourceFile?.sha256?.(bytes) : null) || null;
+    const sourceOf = entry => ({kind: "eagle-lbr", file: name, ...(sha256 ? {sha256} : {}), entry: String(entry || "")});
+    const packages = new Map(kids(kid(lbr, "packages"), "package").map(p => [p.attrs.name, p]));
+    const symbols = new Map(kids(kid(lbr, "symbols"), "symbol").map(s => [s.attrs.name, s]));
+    const fpCache = new Map(), usedPackages = new Set();
+    const footprintFor = pkgName => {
+      if (!pkgName || !packages.has(pkgName)) return null;
+      if (!fpCache.has(pkgName)) fpCache.set(pkgName, packageFootprint(packages.get(pkgName), {vector, notes, evidence}));
+      return fpCache.get(pkgName);
+    };
+    const rawFamilies = [], outOwner = {library: defs.list};
+    for (const set of kids(kid(lbr, "devicesets"), "deviceset")) F().guard(notes, () => {
+      const dsName = set.attrs.name || "Device", prefix = set.attrs.prefix || "U";
+      const desc = kid(set, "description")?.text?.trim() || "";
+      const gateList = kids(kid(set, "gates"), "gate"), gates = gateList.length;
+      if (!gates) return;
+      const devList = kids(kid(set, "devices"), "device");
+      const devices = devList.length ? devList : [{attrs: {name: "", package: ""}, children: []}];
+      const familyEntries = [];
+      for (const device of devices) {
+        const pkgName = device.attrs.package || "", devSuffix = device.attrs.name || "";
+        const fp = footprintFor(pkgName);
+        if (pkgName && !fp) notes.add("Missing package " + pkgName + " referenced by " + dsName);
+        if (fp) usedPackages.add(pkgName);
+        const pkgNode = pkgName ? packages.get(pkgName) : null;
+        const padLists = new Map(kids(kid(device, "connects"), "connect").map(c => [c.attrs.gate + "\u001f" + c.attrs.pin, String(c.attrs.pad || "").trim().split(/\s+/).filter(Boolean)]));
+        const symbol = {shapes: [], pins: []}, pinMap = Object.create(null);
+        let hasPinMap = false;
+        const connectSources = evidence && new Map(kids(kid(device, "connects"), "connect").map(c => [c.attrs.gate + "\u001f" + c.attrs.pin, c]));
+        gateList.forEach((g, i) => {
+          const gs = symbols.get(g.attrs.symbol);
+          if (!gs) { notes.add("Missing symbol " + g.attrs.symbol + " referenced by " + dsName); return; }
+          const pinNumber = n => {
+            const k = g.attrs.name + "\u001f" + n, pads = padLists.get(k);
+            if (connectSources && pads) evidence.use(connectSources.get(k), null, connectSources.get(k).attrs.route === "any" ? REASON_SCH.route : undefined);
+            const num = (pads && pads[0]) || pinLabel(n);
+            if (pads && (pads.length !== 1 || pads[0] !== num)) { pinMap[num] = pads; hasPinMap = true; }
+            return num;
+          };
+          const geo = symbolGeometry(gs, false, pinNumber, notes, () => [], evidence, vector), tag = gates > 1 ? {part: i + 1} : {};
+          for (const sh of geo.shapes) symbol.shapes.push(Object.assign(sh, tag));
+          for (const pin of geo.pins) symbol.pins.push(Object.assign(pin, tag));
+          evidence?.use(g, null, [g.attrs.addlevel && g.attrs.addlevel !== "next" ? REASON_SCH.addlevel : undefined, g.attrs.swaplevel && g.attrs.swaplevel !== "0" ? REASON_SCH.gateSwap : undefined].filter(Boolean).join(" ") || undefined);
+          evidence?.use(gs);
+        });
+        if (!symbol.pins.length && !symbol.shapes.length) return;
+        if (gates > 1) symbol.parts = gates;
+        const ties = copperTies(pkgNode, new Set([...padLists.values()].flat()), [dsName], [...padLists.values()]);
+        if (ties.length && !symbol.netTie) { symbol.netTie = true; symbol.netTieGroups = ties.map(g => g.slice()); notes.add("Normally closed solder jumpers import as net ties"); }
+        const techNodes = kids(kid(device, "technologies"), "technology");
+        const techs = techNodes.length ? techNodes : [null];
+        for (const techNode of techs) {
+          const tech = techNode?.attrs.name || "";
+          const base = tech && dsName.includes("*") ? dsName.replace("*", tech) : dsName;
+          const defName = base + devSuffix + (tech && base === dsName ? " " + tech : "");
+          const parameters = techNode ? Object.fromEntries(kids(techNode, "attribute").filter(at => at.attrs.name && at.attrs.value != null && !PLACEHOLDERS.has(at.attrs.name.toUpperCase())).map(at => [at.attrs.name, at.attrs.value])) : {};
+          const value = parameters.VALUE ?? parameters.Value ?? (yesno(set.attrs.uservalue) ? "" : defName);
+          const src = {...sourceOf(defName), ...(pkgName && fp ? {footprint: sourceOf(pkgName)} : {})};
+          const footprint = fp ? JSON.parse(JSON.stringify(fp.footprint)) : null;
+          if (footprint && fp.ties.length && !footprint.netTie) { footprint.netTie = true; footprint.netTieGroups = fp.ties.map(g => g.slice()); }
+          const defObj = {id: A.id(), name: defName, description: desc, category: footprint ? "Imported components" : "Imported symbols",
+            prefix, value, symbol: JSON.parse(JSON.stringify(symbol)), footprintName: pkgName, ...(footprint ? {footprint} : {}),
+            ...(hasPinMap ? {pinMap: Object.assign({}, pinMap)} : {}), parameters, sourceName: name, state: "draft", source: src};
+          const key = JSON.stringify([dsName, devSuffix, tech, pkgName, symbol, hasPinMap ? pinMap : null, parameters]);
+          const def = defs.add(defObj, key);
+          evidence?.use(set, def);
+          const partLabel = (tech ? base + (base === dsName ? " " + tech : "") : dsName) + (!pkgName && devSuffix ? devSuffix : "");
+          familyEntries.push({defId: def.id, part: partLabel});
+        }
+      }
+      if (familyEntries.length > 1) {
+        if (globalThis.AtriumComponentFamilies?.create) AtriumComponentFamilies.create(outOwner, dsName, familyEntries);
+        else rawFamilies.push({id: A.id(), name: dsName, members: familyEntries});
+      }
+    });
+    for (const [pkgName] of packages) {
+      if (usedPackages.has(pkgName)) continue;
+      const fp = footprintFor(pkgName);
+      if (!fp) continue;
+      const footprint = JSON.parse(JSON.stringify(fp.footprint));
+      if (fp.ties.length && !footprint.netTie) { footprint.netTie = true; footprint.netTieGroups = fp.ties.map(g => g.slice()); }
+      const def = defs.add({id: A.id(), name: pkgName, description: kid(packages.get(pkgName), "description")?.text?.trim() || "",
+        category: "Imported footprints", prefix: "U", value: pkgName, footprint, sourceName: name, state: "draft", source: sourceOf(pkgName)}, JSON.stringify(["pkg", pkgName, footprint]));
+      evidence?.use(packages.get(pkgName), def);
+    }
+    const families = outOwner.componentFamilies || rawFamilies;
+    return {documents: [], library: defs.list, ...(families.length ? {componentFamilies: families} : {}), notes: notes.list()};
+  }
+  function readLibrary(name, bytes, options = {}) {
+    const io = options.utf8 ? options : {utf8: b => typeof b === "string" ? b : new TextDecoder("utf-8").decode(b), ...options};
+    const evidence = io.fidelity && sourceEvidence(name, io.fidelity);
+    const text = io.utf8(bytes), root = parseXML(text, evidence), eagle = kid(root, "eagle");
+    if (!eagle) throw Error("This is not an Eagle XML file.");
+    const result = readLibraryRoot(name, bytes, root, io, evidence);
+    evidence?.finish();
+    return result;
+  }
   function read(name, bytes, io) {
     const evidence = io.fidelity && sourceEvidence(name, io.fidelity);
     const text = io.utf8(bytes), root = parseXML(text, evidence), eagle = kid(root, "eagle");
     if (!eagle) throw Error("This is not an Eagle XML file.");
     const drawing = kid(eagle, "drawing");
-    if (kid(drawing, "board") || kid(drawing, "schematic")) {
-      const result = kid(drawing, "board") ? readBoard(name, root, evidence) : readSchematic(name, root, evidence);
+    if (kid(drawing, "board") || kid(drawing, "schematic") || kid(drawing, "library")) {
+      const result = kid(drawing, "board") ? readBoard(name, root, evidence)
+        : kid(drawing, "schematic") ? readSchematic(name, root, evidence)
+        : readLibraryRoot(name, bytes, root, io, evidence);
       evidence?.finish();
       io.fidelity?.note?.("Eagle counts source elements once across placements. XML grouping elements and individual attribute values have no separate rows.");
       return result;
     }
-    if (kid(drawing, "library")) throw Error("Eagle libraries (.lbr) are not imported. Open a schematic or board.");
-    throw Error("This Eagle file contains neither a schematic nor a board.");
+    throw Error("This Eagle file contains neither a schematic, a board nor a library.");
   }
-  return {read, parseXML};
+  return {read, readLibrary, parseXML};
 })();
