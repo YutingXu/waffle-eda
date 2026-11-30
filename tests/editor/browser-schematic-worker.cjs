@@ -318,6 +318,73 @@ async function schematic(page, cdp) {
   });
 }
 
+async function eco(page, cdp) {
+  await page.evaluate(() => AtriumLazy.need(["AtriumECO", "AtriumSyncStatus", "AtriumChecks", "AtriumDesignWorker"]));
+  await rendererProbes(cdp, ["AtriumECO.plan", "AtriumECO.planAsync"]);
+  const ready = (text, previousCount) => page.waitForFunction(({text, previousCount}) => {
+    const status = AtriumSyncStatus.state();
+    return status.checked && status.count !== previousCount &&
+      AtriumChecks.violations({source:"cross"}).some(v => v.check === "cross.sync" && v.text.includes(text));
+  }, {text, previousCount});
+  async function parity() {
+    const result = await page.evaluate(() => {
+      const p = AtriumNavHost.project(), board = p.documents.find(d => d.kind === "pcb");
+      const plan = AtriumECO.plan(p, {board:board.id, scope:"*", direction:"pcb"});
+      const expected = AtriumECOFindings.forBoard(p, board, plan).map(AtriumChecksCross.fromCross);
+      const actual = AtriumChecks.violations({source:"cross"}).filter(v => v.check === "cross.sync");
+      const {positionEvidence, ...summary} = AtriumECO.comparisonSummary(plan);
+      const status = AtriumSyncStatus.state();
+      return {expected, actual, summary, counts:Object.fromEntries(Object.keys(summary).map(key => [key, status[key]]))};
+    });
+    assert.deepEqual(result.actual, result.expected, "The online findings equal the full plan, including their locations");
+    assert.deepEqual(result.counts, result.summary, "The status counts equal the full plan");
+  }
+  async function check(name, text, action) {
+    const previousCount = await page.evaluate(() => AtriumSyncStatus.state().count);
+    await observed(page, name, {operations:["eco-compare"]}, async () => {
+      await action();
+      await ready(text, previousCount);
+    });
+    await parity();
+  }
+  await check("eco-project-open", "R900", () => page.evaluate(async () => {
+    const p = AtriumParts.example(), [sheet, board] = p.documents;
+    const resistor = {...Atrium.clone(p.library.find(d => d.id === "std-r")), id:"worker-board-resistor"};
+    p.library.push(resistor);
+    board.items.find(i => i.id === "b-R1").def = resistor.id;
+    sheet.items.push({...sheet.items.find(i => i.id === "s-R1"), id:"s-R900", ref:"R900", x:210, link:"link-R900"});
+    await AtriumNavHost.replaceProject(p, {force:true});
+    globalThis.AtriumStartPage?.close();
+  }));
+  await check("eco-schematic-edit", "Schematic comment edit", () => page.evaluate(() => {
+    const h = AtriumNavHost, sheet = h.project().documents.find(d => d.kind === "schematic");
+    h.edit(() => { sheet.items.find(i => i.id === "s-R2").value = "Schematic comment edit"; }, "Change schematic comment");
+  }));
+  await check("eco-board-edit", "Board comment edit", () => page.evaluate(() => {
+    const h = AtriumNavHost, board = h.project().documents.find(d => d.kind === "pcb");
+    h.edit(() => { board.items.find(i => i.id === "b-R1").value = "Board comment edit"; }, "Change board comment");
+  }));
+  await check("eco-library-edit", "Alternate footprint", () => page.evaluate(async () => {
+    const h = AtriumNavHost, p = h.project(), board = p.documents.find(d => d.kind === "pcb");
+    const request = AtriumDesignWorker.run(h, "eco-compare", {boardId:board.id});
+    h.edit(() => { p.library.find(d => d.id === "worker-board-resistor").footprint.name = "Alternate footprint"; }, "Change footprint definition");
+    if (await request.then(() => "", error => error.name) !== "AbortError") throw Error("The previous mirror request was still current.");
+  }));
+  await check("eco-library-undo", "Board comment edit", () => page.evaluate(async () => {
+    const h = AtriumNavHost;
+    await h.act("undo");
+    AtriumChecks.scheduler.plan("cross", {now:true});
+    await AtriumSyncStatus.refresh();
+    if (h.project().library.find(d => d.id === "worker-board-resistor").footprint.name === "Alternate footprint") throw Error("The footprint definition was not restored by Undo.");
+  }));
+  await page.evaluate(async () => {
+    const h = AtriumNavHost;
+    await h.replaceProject(Atrium.project("Empty replacement"), {force:true});
+  });
+  await page.waitForFunction(() => !AtriumChecks.violations({source:"cross"}).length &&
+    AtriumSyncStatus.state().checked && AtriumSyncStatus.state().count === 0);
+}
+
 async function busyGitSearch(page) {
   const older = "Revision fixture 027", newest = "Revision fixture 081";
   const input = page.locator("dialog.gp-dialog[open] .gp-search");
@@ -412,8 +479,8 @@ async function gitSearch(page, cdp) {
   }
 }
 
-module.exports = async function run(browser, {suite = "search,schematic,git", trace:directory} = {}) {
-  const suites = {search, schematic, git:gitSearch}, names = suite.split(",");
+module.exports = async function run(browser, {suite = "search,schematic,eco,git", trace:directory} = {}) {
+  const suites = {search, schematic, eco, git:gitSearch}, names = suite.split(",");
   assert.ok(names.every(name => Object.hasOwn(suites,name)), "Unknown worker verification suite");
   const trace = directory && path.resolve(directory);
   if (trace) await fs.mkdir(trace, {recursive:true});

@@ -161,6 +161,11 @@
       "checks/rules.js","checks/project-rules.js","checks/dfa.js");
   }
   function handler(operation,args) {
+    if (operation==="eco-compare") {
+      loadModel();
+      load("checks/net-intent.js","core/signals.js","library/component-match.js","schematic/eco.js","checks/eco-findings.js","schematic/eco-worker.js");
+      return G.AtriumECOWorker;
+    }
     if (operation.startsWith("find-")) {
       load("editor/find-replace.js","editor/find-worker.js");
       return G.AtriumFindWorker;

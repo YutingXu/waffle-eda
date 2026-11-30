@@ -309,7 +309,7 @@ globalThis.AtriumLazy = (() => {
     AtriumFabOutputs: {scripts: ["formats/fab-outputs.js"], css: ["formats/fab-outputs.css"], deps: ["AtriumBoardShapeSources", "AtriumZip", "AtriumVariants", "AtriumBOM", "AtriumRigidFlex", "AtriumSTEP", "AtriumResolvedGeometry"]},
     AtriumLogo: {scripts: ["editor/logo-creator.js"], deps: ["AtriumVectorize"]},
     AtriumMessages: {scripts: ["editor/messages.js"], css: ["checks/erc.css"], deps: ["AtriumSpatialMotion"]},
-    AtriumChecks: {scripts: ["checks/problem-marks.js", "checks/checks.js", "schematic/sch-markers.js", "checks/checks-cross.js", "checks/problem-hover.js"], deps: ["AtriumCanvasHover"]},
+    AtriumChecks: {scripts: ["checks/problem-marks.js", "checks/checks.js", "schematic/sch-markers.js", "checks/eco-findings.js", "checks/checks-cross.js", "checks/problem-hover.js"], deps: ["AtriumCanvasHover"]},
     AtriumERC: {scripts: ["checks/erc.js"], deps: ["AtriumMessages", "AtriumMultichannel"]},
     AtriumNoteFields: {scripts: ["notebook/note-fields.js"]},
     AtriumMentions: {scripts: ["notebook/mentions.js"], css: ["notebook/mentions.css"], deps: ["AtriumNoteFields", "AtriumLinkRecord"]},

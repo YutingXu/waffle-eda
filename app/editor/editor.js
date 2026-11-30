@@ -403,9 +403,10 @@
       pending:setFolderPending,
       saving:setFolderSaving,
       updated(detail){refreshDefs();refresh();
-        if(detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library"){
-          AtriumHierarchy.invalidatePublished(project);navEmit("folder-owner",detail);
-        }
+        const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
+        if(schematic)AtriumHierarchy.invalidatePublished(project);
+        // A board reloaded from disk can change the ECO without an editor edit or navigation.
+        if(schematic||detail?.kind==="pcb"&&detail.purpose==="disk")navEmit("folder-owner",detail);
       },explorer:renderExplorer,
       // fromSave: the project just saved, reopened from its folder; its editor tabs stay (doc-views.js).
       adopt(session,close,{fromSave=false}={}){closeSplit(true,false);leaveFolder();setFileSession({folder:session,close});resetHistory(session.dirty?null:session.project);

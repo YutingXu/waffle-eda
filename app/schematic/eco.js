@@ -756,6 +756,21 @@ globalThis.AtriumECO = (() => {
 
   const plan=(project,opts)=>globalThis.AtriumComponentMatch.finish(planSteps(project,{...opts,background:false}));
   const planAsync=(project,opts,active)=>globalThis.AtriumComponentMatch.inSlices(planSteps(project,{...opts,background:true}),active);
+  function comparisonSummary(plan){
+    const reviews=plan.review?.pending||0;
+    let count=reviews,forward=0,reverse=0,conflicts=0,ignored=0;
+    for(const c of plan.changes){
+      if(c.ignored)ignored++;
+      if(!(c.selected||c.conflict))continue;
+      count++;
+      if(c.conflict)conflicts++;
+      if(c.use==="reverse")reverse++;
+      else if(!c.conflict)forward++;
+    }
+    return {count,reviews,forward,reverse,conflicts,ignored,
+      extras:plan.issues.filter(i=>/has no schematic component/.test(i)).length,
+      positionEvidence:reviews>0||plan.matches?.some(m=>m.confidence<1)||plan.changes.some(c=>c.action==="addComponent")};
+  }
 
   // ------------------------------------------------------------------ execution
   const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
@@ -1709,6 +1724,6 @@ globalThis.AtriumECO = (() => {
   const workflows={"eco-reverse":{open:c=>open(c,{reverse:true})}};
   // Design › Sync Settings… (the dialog's settings page).
   if(typeof document!=="undefined"&&globalThis.AtriumNavCommon?.ready)AtriumNavCommon.ready(h=>h.registerAction("sync-settings",()=>open(hostCtx(h),{settings:true})));
-  return {extendSch,open,serialize,preview,apply,resolve,plan,planAsync,decide,cachedLocal,validate:validateChanges,execute,update,reopen,describe,report:reportText,workflows,GROUPS,ACTIONS:ACTION_LABEL,
+  return {extendSch,open,serialize,preview,apply,resolve,plan,planAsync,comparisonSummary,decide,cachedLocal,validate:validateChanges,execute,update,reopen,describe,report:reportText,workflows,GROUPS,ACTIONS:ACTION_LABEL,
     warnings,neverSync,syncAgain,forgetBase,ignores:ignoresOf,ruleOf,rebase,KINDS,kindOf};
 })();
