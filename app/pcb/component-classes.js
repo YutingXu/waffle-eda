@@ -402,12 +402,15 @@ globalThis.AtriumComponentClasses = (() => {
         g.fillStyle = "#1c232c"; g.fill();
         g.strokeStyle = "#475569"; g.lineWidth = 1.1 * px; g.stroke();
       }
-      g.strokeStyle = "rgba(148,163,184,0.16)"; g.lineWidth = 1.2 * px; g.lineCap = "round";
+      g.strokeStyle = "rgba(148,163,184,0.22)"; g.lineWidth = 1.2 * px; g.lineCap = "round"; g.lineJoin = "round";
       for (const it of board.items || []) {
         if (it.kind !== "track") continue;
-        const x1 = it.x1 ?? it.a?.[0], y1 = it.y1 ?? it.a?.[1], x2 = it.x2 ?? it.b?.[0], y2 = it.y2 ?? it.b?.[1];
-        if (!Number.isFinite(x1) || !Number.isFinite(x2)) continue;
-        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+        const pts = Array.isArray(it.points) && it.points.length >= 2 ? it.points
+          : (Number.isFinite(it.x1) && Number.isFinite(it.x2) ? [[it.x1, it.y1], [it.x2, it.y2]] : null);
+        if (!pts) continue;
+        g.beginPath();
+        pts.forEach((pt, i) => i ? g.lineTo(pt[0], pt[1]) : g.moveTo(pt[0], pt[1]));
+        g.stroke();
       }
       for (const p of boardParts) {
         const def = defs?.get?.(p.def), fp = def?.footprint;
