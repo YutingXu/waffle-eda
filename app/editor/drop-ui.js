@@ -125,7 +125,8 @@ globalThis.AtriumDropUI = (() => {
       if (!enabled() || transfer?.busy) return;
       offer ??= offerOf(event.dataTransfer);
       if (!offer) return;
-      const p = preview(offer, event), onReader = offer.some?.(o => o.kind === "pdf"),
+      const p = preview(offer, event),
+        onReader = offer.files && offer.count === 1 && fileKind(offer.mimes?.[0] ?? "") === "pdf" && G.AtriumPrefs?.get("butter.datasheets") === true,
         stage = event.target?.closest?.(onReader ? "#editor-panes .split-pane, .panel-datasheet" : "#editor-panes .split-pane") ?? null;
       light(stage, stage ? p.state : null);
       if (p.state === "denied") { event.preventDefault(); event.dataTransfer.dropEffect = "none"; }

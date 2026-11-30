@@ -338,13 +338,14 @@ module.exports = async function datasheetsUI(browser) {
       const pdfA = path.join(tmpDir, "DroppedReader.pdf"), pdfB = path.join(tmpDir, "DroppedSheet.pdf");
       fs.writeFileSync(pdfA, fixture(4));
       fs.writeFileSync(pdfB, fixture(5));
-      const dropAt = async (box, file) => {
+      const dropAt = async (box, file, checkHover) => {
         const pt = {x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2)};
         await cdp.send("Input.dispatchDragEvent", {type: "dragEnter", ...pt, data: {items: [], files: [file], dragOperationsMask: 1}});
         await cdp.send("Input.dispatchDragEvent", {type: "dragOver", ...pt, data: {items: [], files: [file], dragOperationsMask: 1}});
+        if (checkHover) await checkHover();
         await cdp.send("Input.dispatchDragEvent", {type: "drop", ...pt, data: {items: [], files: [file], dragOperationsMask: 1}});
       };
-      await dropAt(await panel.boundingBox(), pdfA);
+      await dropAt(await panel.boundingBox(), pdfA, () => page.waitForFunction(() => document.querySelector(".panel-datasheet")?.dataset.drop === "over"));
       await page.waitForFunction(() => AtriumDatasheetReader.current()?.pages === 4 &&
         document.querySelector("#datasheet-heading")?.textContent === "DroppedReader");
       await dropAt(await page.locator("#canvas").boundingBox(), pdfB);
