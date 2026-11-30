@@ -14,11 +14,74 @@
   "timeoutMs": 120000,
   "contributes": {
     "commands": [
-      {"command": "si.simulateNet", "title": "Signal Integrity: Simulate Net…", "when": "pcb"},
-      {"command": "si.show", "title": "Signal Integrity"},
-      {"command": "si.importIbis", "title": "Signal Integrity: Import IBIS Model…"},
-      {"command": "si.assignModel", "title": "Signal Integrity: Assign IBIS Model to Part…", "when": "pcb"},
-      {"command": "si.simulate", "title": "Simulate Net (Signal Integrity, programmatic)"}
+      {
+        "command": "si.simulateNet",
+        "title": "Signal Integrity: Simulate Net…",
+        "when": "pcb",
+        "description": "Open the Signal Integrity panel and simulate a routed PCB net.",
+        "argsSchema": {
+          "type": "array",
+          "maxItems": 1,
+          "prefixItems": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "net": {"type": "string", "description": "Routed PCB net name."},
+                "driver": {"type": "string", "description": "Optional driver pin/part."}
+              }
+            }
+          ]
+        }
+      },
+      {"command": "si.show", "title": "Signal Integrity", "description": "Open the Signal Integrity panel in the editor."},
+      {"command": "si.importIbis", "title": "Signal Integrity: Import IBIS Model…", "description": "Open a file picker to import an IBIS model into the project."},
+      {
+        "command": "si.assignModel",
+        "title": "Signal Integrity: Assign IBIS Model to Part…",
+        "when": "pcb",
+        "description": "Assign an imported IBIS model to a PCB component.",
+        "argsSchema": {
+          "type": "array",
+          "maxItems": 2,
+          "prefixItems": [
+            {"type": "string", "description": "Component item ID."},
+            {"type": "object", "description": "Optional preset model selection."}
+          ]
+        }
+      },
+      {
+        "command": "si.simulate",
+        "title": "Simulate Net (Signal Integrity, programmatic)",
+        "description": "Run programmatic IBIS reflection and crosstalk simulation for a routed PCB net.",
+        "argsSchema": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "prefixItems": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["net"],
+              "properties": {
+                "net": {"type": "string", "description": "Routed PCB net name."},
+                "driver": {"type": "string"},
+                "corners": {"type": "array", "items": {"enum": ["typ", "min", "max"]}},
+                "stimulus": {"enum": ["rise", "fall", "pulse", "clock"]},
+                "freq": {"type": ["number", "string"]},
+                "loss": {"type": "boolean"},
+                "crosstalk": {"type": "boolean"},
+                "gap": {"type": "number", "exclusiveMinimum": 0},
+                "sweep": {"enum": ["series", "parallel"]},
+                "waves": {"type": "boolean"}
+              }
+            }
+          ]
+        },
+        "examples": [
+          [{"net": "CLK", "corners": ["typ"], "loss": true}]
+        ]
+      }
     ],
     "menus": {
       "tools": [{"command": "si.simulateNet", "when": "pcb", "group": "Signal Integrity"}]

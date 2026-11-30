@@ -145,6 +145,42 @@ function collectManifestSurfaces(manifests, idsOut, cmdsOut, widgetsOut) {
   }
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+function cloneSafeJson(x, depth = 0, budget = {n: 0}) {
+  if (depth > 12 || ++budget.n > 1000) return undefined;
+  if (x === null || typeof x === "boolean" || (typeof x === "number" && Number.isFinite(x))) return x;
+  if (typeof x === "string") return x.length <= 4096 ? x : undefined;
+  if (Array.isArray(x)) {
+    if (x.length > 64) return undefined;
+    const out = [];
+    for (const item of x) {
+      const c = cloneSafeJson(item, depth + 1, budget);
+      if (c === undefined) return undefined;
+      out.push(c);
+    }
+    return out;
+  }
+  if (typeof x !== "object") return undefined;
+  const proto = Object.getPrototypeOf(x);
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  const out = {};
+  for (const k of Object.getOwnPropertyNames(x)) {
+    if (FORBIDDEN_JSON_KEYS.has(k) || k.length > 256) return undefined;
+    const c = cloneSafeJson(x[k], depth + 1, budget);
+    if (c === undefined) return undefined;
+    Object.defineProperty(out, k, {value: c, enumerable: true, writable: true, configurable: true});
+  }
+  return out;
+}
+
+function boundedSafeJson(x) {
+  const c = cloneSafeJson(x);
+  if (c === undefined) return undefined;
+  const raw = JSON.stringify(c);
+  if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > 16384) return undefined;
+  return c;
+}
+
 function formatManifestMeta(manifest, {origin, hash, trusted, conflicted, enabled, status}) {
   const c = manifest.contributes || {};
   return {
@@ -159,7 +195,18 @@ function formatManifestMeta(manifest, {origin, hash, trusted, conflicted, enable
     status: status || (trusted ? "inactive" : "blocked"),
     description: manifest.description || "",
     permissions: [...(manifest.permissions || [])],
-    commands: (c.commands || []).map(x => ({command: x.command, title: x.title, ...(x.when ? {when: x.when} : {})})),
+    commands: (Array.isArray(c.commands) ? c.commands.slice(0, 128) : []).map(x => {
+      const argsSchema = x.argsSchema && typeof x.argsSchema === "object" && !Array.isArray(x.argsSchema) ? boundedSafeJson(x.argsSchema) : undefined;
+      const examples = Array.isArray(x.examples) && x.examples.length <= 16 ? boundedSafeJson(x.examples) : undefined;
+      return {
+        command: x.command,
+        title: x.title,
+        ...(x.when ? {when: x.when} : {}),
+        ...(typeof x.description === "string" && x.description.length <= 2000 ? {description: x.description} : {}),
+        ...(argsSchema ? {args_schema: argsSchema} : {}),
+        ...(examples ? {examples} : {}),
+      };
+    }),
     widgets: (c.widgets || []).map(w => ({
       type: "ext." + manifest.id + "." + w.id,
       id: w.id,
