@@ -622,6 +622,13 @@ globalThis.AtriumDRCView = (() => {
       if (!rulesLoad) rulesLoad=L.need("AtriumDesignQuery").then(()=>{rulesLoad=null;schedule();},e=>{rulesLoad=null;reportFailure(e);});
       return null;
     }
+    // The optional modules these rules are checked with (the board worker has them all).
+    const ruleModules = R().modulesFor?.(rules) || [];
+    if (ruleModules.length && L?.need) {
+      if (!rulesLoad) rulesLoad = L.need(ruleModules).then(() => {rulesLoad = null; resetCheckDependencies(); schedule();},
+        e => {rulesLoad = null; reportFailure(e);});
+      return null;
+    }
     // An empty board still validates its rules and clears previously published findings.
     const readsGeometry = host.hasBoardArtwork?.(d) !== false;
     const wantsLegend = readsGeometry && (!rules.list || rules.list.some(r => r.enabled !== false &&

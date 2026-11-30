@@ -8,10 +8,14 @@ globalThis.AtriumDRC = (() => {
   // AtriumDRC.run(board, defs, rules?, options?) — same as AtriumRules.drc.
   const run=(doc,defs,rules,options)=>R().drc(doc,defs,rules,options);
 
+  // The modules an editor-thread check of these rules needs: the rule query compiler and the
+  // optional rule modules (AtriumRules.modulesFor). Undefined when everything is loaded.
   function prepare(rules) {
     const lazy = globalThis.AtriumLazy;
-    if (!globalThis.AtriumDesignQuery && lazy?.needsRuleQuery?.(rules, "pcb"))
-      return lazy.need("AtriumDesignQuery");
+    if (!lazy?.need) return;
+    const names = [...(!globalThis.AtriumDesignQuery && lazy.needsRuleQuery?.(rules, "pcb") ? ["AtriumDesignQuery"] : []),
+      ...(R()?.modulesFor?.(rules) || [])];
+    if (names.length) return lazy.need(names);
   }
 
   function batch(doc, defs, rules, options) {
