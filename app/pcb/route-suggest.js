@@ -200,7 +200,8 @@ globalThis.AtriumRouteSuggest = (() => {
       const w = airwireAt(p, tol);
       if (w) {
         const near = dist(p, w.from) <= dist(p, w.to);
-        const from = near ? w.from : w.to, to = near ? w.to : w.from, layer = H.activeLayer?.();
+        const rawLayer = H.activeLayer?.(), from = near ? w.from : w.to, to = near ? w.to : w.from;
+        const layer = !globalThis.AtriumPCBAppearance?.index || AtriumPCBAppearance.index(rawLayer) >= 0 ? rawLayer : H.copperLayers?.()?.[0] || "Top";
         want = {key: "a|" + w.net + "|" + from.map(x => x.toFixed(4)) + "|" + to.map(x => x.toFixed(4)) + "|" + layer, net: w.net, from, to, fromLayer: layer};
       }
     }
@@ -492,7 +493,9 @@ globalThis.AtriumRouteSuggest = (() => {
     if (!best) { host()?.info?.("No unrouted connection nearby."); return; }
     if (connKey({net: best.w.net, from: best.from, to: best.to}) === S.dismissed) return;
     S.key = "n|" + best.w.net + "|" + best.from.map(x => x.toFixed(4)); S.pinned = true; S.trigger = now();
-    S.query = {...boardStamp(), key: S.key, net: best.w.net, from: best.from, to: best.to, fromLayer: host().activeLayer?.()};
+    const rawLayer = host().activeLayer?.();
+    const fromLayer = !globalThis.AtriumPCBAppearance?.index || AtriumPCBAppearance.index(rawLayer) >= 0 ? rawLayer : host().copperLayers?.()?.[0] || "Top";
+    S.query = {...boardStamp(), key: S.key, net: best.w.net, from: best.from, to: best.to, fromLayer};
     S.result = null; S.index = 0; request();
   }
   function cycle(step = 1) {

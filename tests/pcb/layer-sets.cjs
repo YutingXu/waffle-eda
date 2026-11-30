@@ -24,7 +24,7 @@ const items = Array.from({length:200}, (_, i) => ({kind:"part", def:i % 2 ? "a" 
 items.push({kind:"track",layer:"Inner 9"}, {kind:"line",layer:"Bottom silk"});
 const layersHost = {doc:() => ({items}), defs:() => layerDefs, revision:() => revision};
 const names = AtriumPCBLayerBar.otherLayers(layersHost);
-assert.deepEqual(names, ["Mechanical","Mechanical 3","Silk","Bottom silk","Bottom mask","Multi"]);
+assert.deepEqual(names, ["Mechanical","Mechanical 3","Silk","Bottom silk","Bottom mask","Keepout","Multi"]);
 assert.equal(shapeReads, 1);
 assert.equal(AtriumPCBLayerBar.otherLayers(layersHost), names, "reuse the same result between edits");
 assert.equal(shapeReads, 1);
@@ -44,6 +44,63 @@ AtriumPCBLayerBar.release(tabs);
 assert.deepEqual(tabs.children, [], "replacement releases the previous tab handlers");
 assert.equal(tabs.dataset.layers, undefined);
 assert.notEqual(AtriumPCBLayerBar.otherLayers(firstHost), retainedNames, "replacement releases the layer discovery cache");
+// Non-copper layer tabs can be activated as the current drawing layer and stay active across sync().
+{
+  const savedNav = globalThis.AtriumNavCommon;
+  const makeNode = (tag, text, cls) => {
+    const attrs = {};
+    const node = {
+      tagName: tag.toUpperCase(),
+      textContent: text || "",
+      className: cls || "",
+      dataset: {},
+      style: { setProperty(k, v) { this[k] = v; } },
+      children: [],
+      classList: { contains: c => node.className.split(/\s+/).includes(c) },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return Object.hasOwn(attrs, k) ? attrs[k] : null; },
+      removeAttribute(k) { delete attrs[k]; },
+      append(...kids) { node.children.push(...kids); },
+      replaceChildren(...kids) { node.children.length = 0; node.children.push(...kids); }
+    };
+    return node;
+  };
+  globalThis.AtriumNavCommon = {
+    el: (tag, text, cls) => makeNode(tag, text, cls),
+    button: (text, fn, cls) => { const b = makeNode("button", text, cls); b.onclick = fn; return b; },
+    shortcutTitle() {}
+  };
+  try {
+    let active = "Top";
+    const barHidden = new Set(["Keepout"]), bar = makeNode("div", "", "layer-tabs");
+    bar.closest = () => null;
+    const barHost = {
+      doc: () => board, defs: () => defs, revision: () => 1,
+      activeLayer: () => active, setLayer: v => { active = v; },
+      hiddenLayers: () => barHidden
+    };
+    const syncBar = () => AtriumPCBLayerBar.sync(bar, barHost, ["Top", "Bottom"], "all", {visibilityChanged() {}});
+    assert.equal(syncBar(), "Top");
+    const mechTab = bar.children.find(b => b.dataset.layer === "Mechanical");
+    const keepTab = bar.children.find(b => b.dataset.layer === "Keepout");
+    assert.ok(mechTab && keepTab, "Mechanical and Keepout tabs are rendered");
+    assert.equal(keepTab.getAttribute("aria-pressed"), "false");
+    mechTab.onclick();
+    assert.equal(active, "Mechanical");
+    assert.equal(syncBar(), "Mechanical", "sync preserves active non-copper layer");
+    assert.equal(mechTab.getAttribute("aria-current"), "true");
+    assert.equal(bar.children.find(b => b.dataset.layer === "Top").getAttribute("aria-pressed"), "false");
+    keepTab.onclick();
+    assert.equal(active, "Keepout");
+    assert.ok(!barHidden.has("Keepout"), "activating a hidden non-copper layer shows it");
+    assert.equal(syncBar(), "Keepout");
+    assert.equal(keepTab.getAttribute("aria-current"), "true");
+    assert.equal(keepTab.getAttribute("aria-pressed"), "true");
+    AtriumPCBLayerBar.release(bar);
+  } finally {
+    globalThis.AtriumNavCommon = savedNav;
+  }
+}
 // Host flow: apply a set, save the current visibility, rename and delete it (undoable edits).
 const hidden = new Set(); let edits = 0, info = "";
 const host = {doc:() => board, defs:() => defs, project:() => p, hiddenLayers:() => hidden, copperLayers:() => lay.copper.map(c => c.key), activeLayer:() => "Top",

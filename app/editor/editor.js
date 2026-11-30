@@ -1221,11 +1221,22 @@
       syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();
     });
   });
+  const isCopperLayer=k=>AtriumPCBAppearance.index(k)>=0;
+  const firstCopper=()=>currentLayers().find(k=>!hidden.has(k))||currentLayers()[0]||"";
   function setActiveLayer(v){
-    if(v===layer)return;
-    if(routeSession){routerLayer(v);return;}
+    if(v===layer&&!hidden.has(v))return;
+    if(routeSession){
+      if(!isCopperLayer(v)){info("Routing stays on copper layers.");return;}
+      routerLayer(v);return;
+    }
     if(chain.length){chain=[];routeStops=[];routeNet="";info("Layer changed. Click to start a new route.");}
-    layer=v;pruneSelection();inspect();syncTools();draw();
+    layer=v;navEmit("layer",layer);
+    if(!isCopperLayer(v)&&tool==="route"){
+      if(v&&v!=="Multi"){setTool("select");dispatchAction("pcb-line");return;}
+      setTool("select");
+    }
+    if(!isCopperLayer(v)&&(tool==="route-diffpair"||tool==="via"))setTool("select");
+    pruneSelection();inspect();syncTools();draw();
   }
   let loadingLayerBar=false;
   function syncLayerControl(){
@@ -1235,7 +1246,7 @@
       layer=ui.sync(bar,navHost,copper,layerMode,{refresh:syncLayerControl,setMode:viewConfigCtx.setLayerMode,visibilityChanged:viewConfigCtx.redraw});
       return;
     }
-    if(!copper.includes(layer))layer=(ui?ui.copperTabs(copper,doc(),layer):copper)[0]||"";
+    if(!copper.includes(layer)&&(isCopperLayer(layer)||hidden.has(layer)))layer=(ui?ui.copperTabs(copper,doc(),layer):copper)[0]||"";
     if(viewportVisible&&!loadingLayerBar&&globalThis.AtriumLazy){
       loadingLayerBar=true;
       AtriumLazy.need("AtriumPCBLayerBar").then(()=>{loadingLayerBar=false;syncLayerControl();},e=>{loadingLayerBar=false;if(pcb()&&viewportVisible)info(e.message);});
@@ -1330,7 +1341,8 @@
       const prompt=()=>{
         if(project!==owner||doc()!==target||tool!=="label")return;
         promptValue(board?"Board text":"Net name",board?"Text":"SIGNAL",text=>{
-          if(project===owner&&doc()===target)edit(()=>target.items.push({id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:"Silk",size:1}:{})}));
+          const textLayer=board?(layer&&layer!=="Multi"&&!isCopperLayer(layer)?layer:"Silk"):undefined;
+          if(project===owner&&doc()===target)edit(()=>target.items.push({id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:textLayer,size:1}:{})}));
         });
       };
       if(!board||!lazyRetry("place-board-text","AtriumPCBText",prompt))prompt();
@@ -1716,7 +1728,7 @@
     case "layer-controls":if(!pcb()){info("Layer controls are for board layouts.");break;}executeKey(a);break;
     case "view-config":case "view-2d":case "view-3d":case "view-planning":case "grid-picker":case "grid-custom":case "grid-next":/* integ-grid */executeKey(a);break;
     case "polygon-pour":case "repour":
-      boardCommand(a,"AtriumPolygonPour",(p,ctx)=>p.command(a,ctx,active(),layer));break;
+      boardCommand(a,"AtriumPolygonPour",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()));break;
     case "via-fence":case "fence-selected":case "fence-edge":case "fence-area":case "fence-return":case "fence-regenerate":case "fence-remove":
       boardCommand(a,"AtriumViaFence",(f,ctx)=>f.command(a,{...ctx,revision:()=>revision,units:unit(),
         selection:()=>[...selectedIds],preview:p=>{fencePreview=p;draw();}}));break;
@@ -1752,10 +1764,17 @@
       setTool("route");wireAtCursor=true;canvas.focus();
       if(at)clickTool(at);
       break;}
-    case "select":case "pan":case "route":case "label":setTool(a);if(a==="route"&&pcb())armRouter();break;
+    case "select":case "pan":case "label":setTool(a);break;
+    case "route":
+      if(pcb()&&layer&&!isCopperLayer(layer)){
+        if(layer!=="Multi"){dispatchAction("pcb-line");break;}
+        layer=firstCopper();
+      }
+      setTool(a);if(pcb())armRouter();break;
     case "route-diffpair":
       if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
-      setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":if(pcb())setTool(a);break;
+      if(!isCopperLayer(layer))layer=firstCopper();
+      setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":if(pcb()){if(!isCopperLayer(layer))layer=firstCopper();setTool(a);}break;
     case "rotate":if(pending){ghostAngle=(ghostAngle+90)%360;draw();}else if(i?.kind==="part"&&(!pcbEdit||pcbEdit.guardLocked([i.id],"Rotate",()=>act(a))))editTransform(i,{angle:((i.angle||0)+90)%360},true);break;
     case "align-left":case "align-right":case "align-top":case "align-bottom":case "align-hcenter":case "align-vcenter":
     case "distribute-h":case "distribute-v":case "align-grid":case "make-row":case "make-column":alignCommand(a);break;
@@ -2735,7 +2754,7 @@
     // search: place a library part from the palette's search box (palette.js).
     placeDef:(def,kind)=>placeDefinition(def,kind),
     // Paste Special / rubber stamp (paste-special.js): the clipboard and a ready paste plan on the cursor.
-    clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend
+    clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend,inspect
   };
   globalThis.AtriumNavHost=navHost;
   globalThis.__waffleCopyNativeDocuments=rows=>fileUI().then(ui=>importFiles(ui.nativeFiles(rows),{into:true})).catch(error=>{info(error.message);return false;});

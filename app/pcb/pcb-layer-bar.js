@@ -18,7 +18,10 @@ globalThis.AtriumPCBLayerBar = (() => {
     "pcb_layers.manage_sets": "Manage Layer Sets…",
     "pcb_layers.select_layer": "Select layer",
     "pcb_layers.copper_tabs": "Copper tabs",
-    "pcb_layers.controls": "Layer Controls"
+    "pcb_layers.controls": "Layer Controls",
+    "pcb_layers.make_current": "Make Current Layer",
+    "pcb_layers.show_layer": "Show {layer}",
+    "pcb_layers.hide_layer": "Hide {layer}"
   });
   const t = (key, params) => globalThis.AtriumI18n.t(key, params);
   const modes = () => [[t("pcb_layers.all"), "all"], [t("pcb_layers.dim"), "dim"], [t("pcb_layers.single"), "single"]];
@@ -31,7 +34,7 @@ globalThis.AtriumPCBLayerBar = (() => {
     const doc = host.doc(), defs = host.defs(), revision = host.revision();
     if (cachedLayers?.items === doc.items && cachedLayers.length === doc.items.length &&
         cachedLayers.defs === defs && cachedLayers.revision === revision) return cachedLayers.names;
-    const names = new Set(["Silk", "Multi", "Mechanical"]), footprints = new Set();
+    const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), footprints = new Set();
     const add = layer => { if (layer && AtriumPCBAppearance.index(layer) < 0) names.add(layer); };
     for (const item of doc.items) {
       add(item.layer);
@@ -85,7 +88,9 @@ globalThis.AtriumPCBLayerBar = (() => {
         const [menu, manager] = await AtriumLazy.need(["AtriumContextMenu", "AtriumLayerSets"]);
         if (host.doc() !== doc || !trigger.isConnected) return;
         const mode = bar.closest(".layer-bar").dataset.mode, copper = host.copperLayers();
-        const activeSet = manager.active(doc.id), visible = copper.filter(layer => !host.hiddenLayers().has(layer));
+        const activeSet = manager.active(doc.id), hidden = host.hiddenLayers();
+        const visible = copper.filter(layer => !hidden.has(layer));
+        const visibleOther = otherLayers(host).filter(layer => !hidden.has(layer));
         const command = (label, run, checked) => ({label, enabled:true, checked, radio:checked != null,
           run:() => { if (host.doc() === doc) run(); }});
         const modeItems = modes().map(([label, value]) => command(label, () => actions.setMode(value), mode === value));
@@ -96,8 +101,12 @@ globalThis.AtriumPCBLayerBar = (() => {
           "-", command(t("pcb_layers.save_set"), () => manager.choose("save")),
           command(t("pcb_layers.manage_sets"), () => manager.choose("manage"))
         ]}];
-        if (visible.length) entries.push({sub:t("pcb_layers.select_layer"), items:visible.map(key =>
-          command(nameOf(doc, key), () => host.setLayer(key), host.activeLayer() === key))});
+        if (visible.length || visibleOther.length) {
+          const selectItems = visible.map(key => command(nameOf(doc, key), () => host.setLayer(key), host.activeLayer() === key));
+          if (visible.length && visibleOther.length) selectItems.push("-");
+          selectItems.push(...visibleOther.map(key => command(nameOf(doc, key), () => host.setLayer(key), host.activeLayer() === key)));
+          entries.push({sub:t("pcb_layers.select_layer"), items:selectItems});
+        }
         if (copper.length > groupSize) entries.push({sub:t("pcb_layers.copper_tabs"), items:tabGroups(copper).map(([label, value]) =>
           command(label, () => { group = value; actions.refresh(); }, group === value))});
         entries.push(command(t("pcb_layers.controls"), controls));
@@ -128,8 +137,10 @@ globalThis.AtriumPCBLayerBar = (() => {
   globalThis.AtriumKeymap?.onChange(() => layerModeShortcut(globalThis.document?.querySelector(".layer-bar")));
 
   function sync(bar, host, copper, mode, actions) {
-    const doc = host.doc(), tabs = copperTabs(copper, doc, host.activeLayer()), others = otherLayers(host);
-    const layer = tabs.includes(host.activeLayer()) ? host.activeLayer() : tabs[0] || "";
+    const doc = host.doc(), active = host.activeLayer();
+    const tabs = copperTabs(copper, doc, active), others = otherLayers(host), hidden = host.hiddenLayers();
+    const layer = tabs.includes(active) || (others.includes(active) && !hidden.has(active))
+      ? active : tabs[0] || others.find(k => !hidden.has(k)) || "";
     const signature = group + "#" + tabs.join("|") + "/" + others.join("|") + "/" + JSON.stringify(doc.layerNames || null);
     const appearance = AtriumPCBAppearance, ui = AtriumNavCommon;
     if (doc !== renderedDoc || bar.dataset.layers !== signature) {
@@ -137,14 +148,42 @@ globalThis.AtriumPCBLayerBar = (() => {
       bar.replaceChildren();
       const addTab = (key, isCopper) => {
         const button = ui.button(null, () => {
-          if (isCopper) host.setLayer(key);
-          else {
-            const hidden = host.hiddenLayers();
-            if (hidden.has(key)) hidden.delete(key); else hidden.add(key);
-            actions.visibilityChanged();
-          }
+          const hiddenSet = host.hiddenLayers();
+          const wasHidden = hiddenSet.has(key), wasActive = host.activeLayer() === key;
+          if (wasHidden) hiddenSet.delete(key);
+          host.setLayer(key);
+          if (wasHidden && wasActive) actions.visibilityChanged();
         }, "layer-tab ui-chrome-action ui-layer-action" + (isCopper ? " copper" : ""));
         button.dataset.layer = key;
+        button.addEventListener?.("contextmenu", async event => {
+          event.preventDefault();
+          event.stopPropagation();
+          const currentDoc = host.doc();
+          try {
+            const menu = await AtriumLazy.need("AtriumContextMenu");
+            if (host.doc() !== currentDoc || !button.isConnected) return;
+            const hiddenSet = host.hiddenLayers(), shown = !hiddenSet.has(key), label = nameOf(currentDoc, key);
+            const entries = [];
+            if (host.activeLayer() !== key) {
+              entries.push({label:t("pcb_layers.make_current"), run:() => {
+                if (host.doc() !== currentDoc) return;
+                hiddenSet.delete(key);
+                host.setLayer(key);
+              }});
+            }
+            entries.push({label:t(shown ? "pcb_layers.hide_layer" : "pcb_layers.show_layer", {layer:label}), run:() => {
+              if (host.doc() !== currentDoc) return;
+              if (hiddenSet.has(key)) hiddenSet.delete(key); else hiddenSet.add(key);
+              actions.visibilityChanged();
+            }});
+            entries.push("-", {label:t("pcb_layers.controls"), run:() => { if (host.doc() === currentDoc) controls(); }});
+            const box = button.getBoundingClientRect();
+            const pointer = event.button === 2 || event.pointerType === "touch";
+            menu.popup({host, doc:currentDoc}, entries, label, event.clientX || box.left, event.clientY || box.top, button, {pointer});
+          } catch (error) {
+            if (host.doc() === currentDoc) host.info?.(error.message);
+          }
+        });
         const swatch = ui.el("i", null, "layer-swatch");
         swatch.style.setProperty("--swatch", appearance.color(key));
         button.append(swatch, ui.el("span", nameOf(doc, key)));
@@ -165,11 +204,14 @@ globalThis.AtriumPCBLayerBar = (() => {
       const name = nameOf(doc, key);
       if (button.classList.contains("copper")) {
         button.setAttribute("aria-pressed", String(key === layer));
+        button.removeAttribute("aria-current");
         button.title = key === layer ? name + " (current layer)" : "Make " + name + " the current layer";
       } else {
-        const shown = !host.hiddenLayers().has(key);
+        const shown = !hidden.has(key), current = key === layer;
         button.setAttribute("aria-pressed", String(shown));
-        button.title = (shown ? "Hide " : "Show ") + name;
+        if (current) button.setAttribute("aria-current", "true");
+        else button.removeAttribute("aria-current");
+        button.title = current ? name + " (current layer)" : (shown ? "Make " : "Show and make ") + name + " the current layer";
       }
     }
     const parent = bar.closest(".layer-bar");
@@ -191,7 +233,7 @@ globalThis.AtriumPCBLayerBar = (() => {
       details.dispatchEvent(new Event("toggle"));
       details.querySelector("summary").focus();
     } else {
-      const active = document.querySelector('#layer-tabs button[aria-pressed="true"]');
+      const active = document.querySelector('#layer-tabs button[aria-current="true"], #layer-tabs button.copper[aria-pressed="true"]');
       if (active instanceof HTMLElement) active.focus();
     }
   }

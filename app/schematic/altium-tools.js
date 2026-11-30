@@ -183,7 +183,7 @@ globalThis.AtriumAltiumTools = (() => {
   }
 
   // ------------------------------------------------------------------ editor wiring
-  let host = null, drawLayer = null, linePick = null;
+  let host = null, linePick = null;
   const info = t => host.info(t);
   const plural = (n, w) => globalThis.AtriumI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
   const raw = p => host.pointer?.() || p;
@@ -292,35 +292,23 @@ globalThis.AtriumAltiumTools = (() => {
 
   // + / −: copper and non-copper layers. Routing never leaves copper.
   function shownOthers() {
-    if (typeof document === "undefined") return [];
-    return [...document.querySelectorAll("#layer-tabs .layer-tab:not(.copper)[aria-pressed=true]")].map(b => b.dataset.layer).filter(l => l && l !== "Multi");
+    if (typeof document !== "undefined") {
+      const dom = [...document.querySelectorAll("#layer-tabs .layer-tab:not(.copper)[aria-pressed=true]")].map(b => b.dataset.layer).filter(l => l && l !== "Multi");
+      if (dom.length) return dom;
+    }
+    return (globalThis.AtriumPCBLayerBar?.otherLayers?.(host) || []).filter(l => l && l !== "Multi");
   }
-  async function stepLayer(action) {
+  function stepLayer(action) {
     const d = host.doc(); if (d.kind !== "pcb") return;
     const hidden = host.hiddenLayers(), name = l => globalThis.AtriumPCBAppearance?.name?.(l) || l;
     const copper = host.copperLayers().filter(l => !hidden.has(l)), others = host.liveRoute() ? [] : shownOthers().filter(l => !hidden.has(l));
-    const cur = drawLayer && others.includes(drawLayer) ? drawLayer : host.activeLayer();
+    const cur = host.activeLayer();
     const next = layerCycle(copper, others, cur, action === "layer-prev" ? -1 : 1);
     if (!next) {info("Show a layer first."); return;}
     if (next === cur) {info("Only one layer is shown: " + name(next)); return;}
-    if (copper.includes(next)) {
-      drawLayer = null; const P = globalThis.AtriumPCBDraw; if (P?.prefs?.line && P.prefs.line.layer && !copper.includes(P.prefs.line.layer)) P.prefs.line.layer = null;
-      host.setLayer(next); markDrawing(); if (!host.liveRoute()) info("Current layer: " + name(next)); return;
-    }
-    const L = globalThis.AtriumLazy; if (!globalThis.AtriumPCBDraw && L) await L.need("AtriumPCBDraw").catch(() => {});
-    drawLayer = next; const P = globalThis.AtriumPCBDraw; if (P?.prefs?.line) P.prefs.line.layer = next;
-    markDrawing(); host.redraw();
-    info("Drawing layer: " + name(next) + ". Lines and arcs go on it; routing stays on " + name(host.activeLayer()) + ".");
+    host.setLayer(next);
+    if (!host.liveRoute()) info("Current layer: " + name(next));
   }
-  function markDrawing() {
-    if (typeof document === "undefined") return;
-    const on = host.doc().kind === "pcb" && drawLayer && !host.hiddenLayers().has(drawLayer) ? drawLayer : null;
-    for (const b of document.querySelectorAll("#layer-tabs .layer-tab")) {
-      const mine = !!on && b.dataset.layer === on;
-      if (mine) {b.setAttribute("aria-current", "true"); b.title = name0(on) + " (current drawing layer)";} else if (b.getAttribute("aria-current") === "true" && !b.classList.contains("copper")) b.removeAttribute("aria-current");
-    }
-  }
-  const name0 = l => globalThis.AtriumPCBAppearance?.name?.(l) || l;
 
   // Shift+Space and Tab while moving (M S, M D or a held drag).
   function cornerMode() {
@@ -353,7 +341,7 @@ globalThis.AtriumAltiumTools = (() => {
 
   function attach(h) {
     host = h;
-    host.addRenderer((d, inf) => {if (inf?.active) markDrawing(); return linePick && inf?.active ? {overlay:overlay()} : null;});
+    host.addRenderer((d, inf) => linePick && inf?.active ? {overlay:overlay()} : null);
     host.registerAction("select-touching", selectTouching);
     host.registerAction("select-connection", () => selectConnection(false));
     host.registerAction("select-physical", () => selectConnection(true));
@@ -368,7 +356,6 @@ globalThis.AtriumAltiumTools = (() => {
     host.registerAction("layer-prev", () => stepLayer("layer-prev"));
     host.registerAction("move-corner-mode", cornerMode);
     host.registerAction("move-properties", moveProperties);
-    host.on?.("document", () => {drawLayer = null; markDrawing();});
   }
   globalThis.AtriumNavCommon?.ready(attach);
 
