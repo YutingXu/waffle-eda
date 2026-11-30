@@ -59,7 +59,7 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
     const external=type.startsWith("ext.");
     if (type==="table" && item.widget.state.tableVersion===1) {
       if (G.AtriumPrefs && G.AtriumPrefs.get("butter.tables") !== true) return W.storedFallback(item);
-      await optional("AtriumTableVisual");
+      await Promise.all([optional("AtriumTableVisual"), optional("AtriumTableData")]);
       if(item.widget.state.query) {
         const api=await optional("AtriumTableQuery"),prior=item.widget.state,host=ctx.host,revision=ctx.revision;
         const here=()=>!host || host.project()===project && host.revision()===revision && doc.items.includes(item) && item.widget.state===prior;
@@ -76,10 +76,10 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
           item={...item,widget:{...item.widget,state:result.state}};
         }
       }
-      const kinds=G.AtriumTableData.contentKinds(item.widget.state);
-      if(kinds.has("math"))await optional("AtriumMath");
-      if(kinds.has("rich"))await optional("AtriumRichText");
-      if(kinds.has("image"))await optional("AtriumNotebookImages");
+      const kinds=G.AtriumTableData?.contentKinds?.(item.widget.state);
+      if(kinds?.has("math"))await optional("AtriumMath");
+      if(kinds?.has("rich"))await optional("AtriumRichText");
+      if(kinds?.has("image"))await optional("AtriumNotebookImages");
     }
     if (external && !G.AtriumExtensionWidgetDeclarations) await optional("AtriumExtensions");
     if (type==="calculator") await optional("AtriumCalc");
@@ -88,8 +88,8 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
       if (item.widget.state.rows.some(r=>r.threadId)) await optional("AtriumReviewComments");
     }
     const fullTable=type==="table" && item.widget.state.tableVersion===1;
-    const kinds=fullTable ? G.AtriumTableData.contentKinds(item.widget.state) : null;
-    const inputs=fullTable && !kinds.has("field") && !kinds.has("calculation") ? [] : calculationInputs(item).filter(Boolean);
+    const kinds=fullTable ? G.AtriumTableData?.contentKinds?.(item.widget.state) : null;
+    const inputs=fullTable && !kinds?.has("field") && !kinds?.has("calculation") ? [] : calculationInputs(item).filter(Boolean);
     if (inputs.some(r=>r.kind==="field")) await Promise.all([!ctx.fields && optional("AtriumNoteFields"), !G.AtriumMentions && optional("AtriumMentions")].filter(Boolean));
     if (inputs.some(r=>r.kind==="calculation") && !ctx.calculation && !ctx.calculationRecords && !ctx.evaluations && ctx.revision!=null) {
       const calc=await optional("AtriumCalculations"),seen=new Map();

@@ -2,13 +2,14 @@
 
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 require("../../mcp/headless.js");
+const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model",
   "design-query-record","design-query-parser","design-query-geometry","design-query-context","design-query-index","design-query",
   "preferred-values","note-fields","calculation-intent","calculation-core","calculation-helpers","calculation-records",
   "query-fields","calculation-design","calculation-graph","notebook","widget-fallback","widget-catalogue","sheet-widgets",
   "table-data","table-format","table-exchange","table-formulas","table-query","table-visual","proposal","butter","butter-tables"])
-  require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const descriptor = require("../../app/automation/descriptors/tables.json");
+  require(appFile(name + ".js"));
+const descriptor = require(appFile("butter-tables.json"));
 const commands = new Map(descriptor.commands.map(spec => [spec.id,spec]));
 const T = AtriumTableData, F = AtriumFormat2, M = AtriumFormat2Model;
 const project = Atrium.project("Table command fixtures"), doc = Atrium.sheet("schematic","Table sheet");

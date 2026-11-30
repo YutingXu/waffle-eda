@@ -110,7 +110,7 @@ module.exports=async function(browser){
     await paletteInput.fill(">butter.tables.");
     await page.waitForFunction(()=>!!document.querySelector("#palette [role=listbox]"));
     const paletteIds=await page.locator("#palette [role=option]").evaluateAll(rows=>rows.map(r=>r.textContent.trim()));
-    assert.ok(!paletteIds.some(t=>/Edit Table Cells|Describe Table/i.test(t)),"argument-only table commands stay out of Quick Search: "+paletteIds.join(", "));
+    assert.ok(!paletteIds.some(t=>/Edit Table Cells|Inspect Table/i.test(t)),"argument-only table commands stay out of Quick Search: "+paletteIds.join(", "));
     await page.keyboard.press("Escape");
 
     // Direct v1 table placement via Quick Search /table and Active Bar Widgets when butter.tables is true.

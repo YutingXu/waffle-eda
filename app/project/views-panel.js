@@ -338,14 +338,14 @@ globalThis.AtriumViewsPanel = (() => {
     return d.items.filter(i => S.isFrame(i)).map((f, i) => ({documentId: d.id, frameId: f.id, name: f.title || f.name || f.text || "Frame " + (i + 1), docName: d.name}));
   }
   function addEntries(apply) {
-    const frames = frameChoices(), saved = host.project().savedViews || [];
-    return [
-      ...(frames.length ? frames.map(f => ({label: "Frame · " + f.name, run: () => apply({name: f.name, source: {kind: "frame", documentId: f.documentId, frameId: f.frameId}})}))
-        : [{label: "No frames on this sheet", enabled: false}]),
-      "-",
+    const frames = frameChoices(), saved = enabled("savedViews") ? host.project().savedViews || [] : [];
+    const entries = frames.length
+      ? frames.map(f => ({label: "Frame · " + f.name, run: () => apply({name: f.name, source: {kind: "frame", documentId: f.documentId, frameId: f.frameId}})}))
+      : [{label: "No frames on this sheet", enabled: false}];
+    if (enabled("savedViews")) entries.push("-",
       saved.length ? {label: "Saved view", items: saved.slice(0, 40).map(v => ({label: v.name, run: () => apply({name: v.name, source: {kind: "savedView", savedViewId: v.id}})}))}
-        : {label: enabled("savedViews") ? "No saved views yet" : "Saved views are off", enabled: false}
-    ];
+        : {label: "No saved views yet", enabled: false});
+    return entries;
   }
   async function addMenu(anchor) {
     const M = await G.AtriumLazy.need("AtriumContextMenu");
@@ -383,7 +383,12 @@ globalThis.AtriumViewsPanel = (() => {
     const frames = frameChoices(), saved = enabled("savedViews") ? host.project().savedViews || [] : [];
     const actions = [];
     if (frames.length) actions.push(K.button("Add current frame", {run: () => void addSlide({name: frames[0].name, source: {kind: "frame", documentId: frames[0].documentId, frameId: frames[0].frameId}})}));
-    if (saved.length) { const b = K.button("Add saved view…", {variant: frames.length ? "quiet" : "secondary"}); b.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(b, menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items))); actions.push(b); }
+    if (saved.length) {
+      const b = K.button("Add saved view…", {variant: frames.length ? "quiet" : "secondary"});
+      b.setAttribute("aria-haspopup", "menu");
+      b.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(b, menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items)));
+      actions.push(b);
+    }
     const text = frames.length || saved.length
       ? (enabled("savedViews") ? "Each slide shows a schematic frame or a saved view. Present them in order or export them as one PDF."
         : "Each slide shows a schematic frame. Present them in order or export them as one PDF.")
@@ -436,6 +441,7 @@ globalThis.AtriumViewsPanel = (() => {
     const frame = s.source.kind === "frame" ? d?.items?.find(i => i.id === s.source.frameId) : null;
     const sourceTitle = s.source.kind === "frame" ? "Frame" + (frame ? " · " + (frame.title || frame.name || frame.text || "untitled") : "") : "Saved view" + (view ? " · " + view.name : "");
     const change = K.button("Change…", {variant: "quiet", size: "sm"});
+    change.setAttribute("aria-haspopup", "menu");
     change.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(change, menu(addEntries(spec => void updateSlide(s.id, {source: spec.source})))));
     const problem = s.status !== "ready" && s.status !== "loading-document";
     const source = K.row({title: sourceTitle, detail: d?.name || (problem ? statusText(s) : ""), icon: KIND_ICON[d?.kind] || "dview",
@@ -518,7 +524,7 @@ globalThis.AtriumViewsPanel = (() => {
     return viewProblem(s);
   }
   function presenterBlock() {
-    if (G.AtriumPrefs?.get("butter.windows") !== true) return "Presenter window requires the butter.windows preference to be enabled";
+    if (G.AtriumPrefs?.get("butter.windows") !== true) return "Presenter window requires multi-window support to be enabled";
     if (!host.folderProject?.()) return "Save the project as a folder to use a second window";
     return "";
   }

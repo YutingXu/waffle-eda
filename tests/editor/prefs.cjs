@@ -2,15 +2,16 @@
 // AtriumPrefs: one versioned preferences object, migration from older keys, change events,
 // import/export without secrets, and sheet defaults.
 const assert=require("node:assert/strict");
+const {appFile}=require("../support/app-source-paths.cjs");
 const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
 // An older install: object snap settings in their own key.
 store.set("atrium.snap.v1",JSON.stringify({grid:true,objects:false,radius:12,pads:true}));
-require("../../app/core/model.js");
-require("../../app/editor/labs.js");
-require("../../app/editor/prefs.js");
+require(appFile("model.js"));
+require(appFile("labs.js"));
+require(appFile("prefs.js"));
 const P=AtriumPrefs;
-require("../../app/checks/diagnostics.js");
+require(appFile("diagnostics.js"));
 const D=AtriumDiagnostics;
 assert.equal(D.performance,null);
 const lease=D.startPerformance(), telemetry=()=>D.performanceSnapshot().rows;

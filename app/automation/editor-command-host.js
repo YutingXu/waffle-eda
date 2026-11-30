@@ -43,7 +43,10 @@
     const spec = {id: "views", title: label, area: "right", action: on ? "views-panel" : null};
     if (G.AtriumDock?.register) {
       if (on || G.AtriumDock.panels().some(p => p.id === "views")) G.AtriumDock.register(spec);
-    } else if (on) (G.AtriumDockPending ||= []).push(spec);
+    } else {
+      if (Array.isArray(G.AtriumDockPending)) G.AtriumDockPending = G.AtriumDockPending.filter(s => s?.id !== "views");
+      if (on) (G.AtriumDockPending ||= []).push(spec);
+    }
   }
   function sync(feature) {
     intelSurfaces(feature);
