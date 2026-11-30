@@ -1365,15 +1365,18 @@ globalThis.AtriumViaFence = (() => {
         g.strokeStyle = "rgba(74,222,128,0.28)"; g.lineWidth = 0.8 * px; g.stroke();
       }
       // Tracks (other nets muted, fenced target bright copper)
-      g.lineCap = "round";
+      g.lineCap = "round"; g.lineJoin = "round";
       for (const it of items) {
         if (it.kind !== "track") continue;
-        const x1 = it.x1 ?? it.a?.[0], y1 = it.y1 ?? it.a?.[1], x2 = it.x2 ?? it.b?.[0], y2 = it.y2 ?? it.b?.[1];
-        if (!Number.isFinite(x1) || !Number.isFinite(x2)) continue;
+        const pts = Array.isArray(it.points) && it.points.length >= 2 ? it.points
+          : (Number.isFinite(it.x1) && Number.isFinite(it.x2) ? [[it.x1, it.y1], [it.x2, it.y2]] : null);
+        if (!pts) continue;
         const isTarget = (targetIds.size && targetIds.has(it.id)) || (targetNet && it.net === targetNet);
         g.strokeStyle = isTarget ? "#e05d44" : "rgba(224,93,68,0.28)";
         g.lineWidth = Math.max(it.width || 0.25, (isTarget ? 2.8 : 1.4) * px);
-        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+        g.beginPath();
+        pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+        g.stroke();
       }
       // Existing vias
       for (const it of items) {
