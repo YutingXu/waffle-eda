@@ -1,36 +1,16 @@
-/* Board Shape dialog and inspector section. Tokens and UI library components only. */
+/* Board Shape dialog and inspector section. Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
 .bsh-dialog.ui-dialog {
   --ui-dialog-width:min(820px,calc(100vw - 32px));
-  --ui-dialog-padding:0;
   --ui-dialog-max-height:min(86vh,720px);
-  display:flex;flex-direction:column;overflow:hidden;
+  --ui-workspace-side:328px;
+  --ui-dock-width:440px;
 }
-.bsh-dialog:not([open]) {display:none}
-.bsh-head {
-  display:flex;align-items:center;justify-content:space-between;gap:var(--s-12);
-  padding:var(--s-12) var(--s-16);border-block-end:1px solid var(--line);flex:none;
-}
-.bsh-head-row {display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-4) var(--s-12);min-width:0}
-.bsh-head h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold);line-height:var(--lh-tight)}
-.bsh-head-acts {display:flex;align-items:center;gap:var(--s-4);flex:none}
 .bsh-doc {color:var(--muted);font-size:var(--fs-11);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.bsh-tabs {padding-inline:var(--s-8)}
 .bsh-panel {padding:0;overflow:hidden;min-height:0;min-width:0;flex:1 1 auto;display:flex;flex-direction:column}
 .bsh-panel[hidden] {display:none}
-.bsh-split {display:grid;grid-template-columns:328px minmax(0,1fr);flex:1 1 auto;min-height:0;overflow:hidden}
-.bsh-form {
-  display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);
-  border-inline-end:1px solid var(--line);min-width:0;overflow:auto;overscroll-behavior:contain;
-}
-.bsh-preview {
-  display:flex;flex-direction:column;gap:var(--s-8);padding:var(--s-12) var(--s-16);
-  background:var(--chrome);min-width:0;min-height:240px;overflow:auto;
-}
-.bsh-preview-hd {display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted)}
-.bsh-cad-frame {
-  flex:1 1 auto;min-height:210px;border:1px solid var(--line);border-radius:var(--r-lg);
-  background:var(--canvas-bg);display:grid;place-items:center;overflow:hidden;padding:var(--s-8);
-}
+.bsh-form {gap:var(--s-8)}
+.bsh-preview {min-height:240px}
+.bsh-cad-frame {flex:1 1 auto;min-height:210px;display:grid;place-items:center;padding:var(--s-8)}
 .bsh-svg {width:100%;height:auto;max-height:42vh;display:block}
 .bsh-board {fill:color-mix(in srgb,var(--canvas-bg) 74%,var(--ok-mark));stroke:var(--ok-mark);stroke-width:1.8;stroke-linejoin:round}
 .bsh-line {fill:none;stroke:var(--accent);stroke-width:1.4}
@@ -81,12 +61,8 @@
 .bsh-table tr.is-empty td {color:var(--faint)}
 .bsh-numcell {text-align:end;font-variant-numeric:tabular-nums}
 .bsh-layer-list {display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:0 var(--s-12);max-height:180px;overflow:auto}
-.bsh-message {min-height:0;padding:var(--s-4) var(--s-16);display:flex;align-items:center;flex:none}
+.bsh-message {min-height:0;padding:0;display:flex;align-items:center;min-inline-size:0}
 .bsh-message:empty {display:none}
-.bsh-foot {
-  display:flex;align-items:center;justify-content:flex-end;gap:var(--s-8);flex:none;
-  padding:var(--s-12) var(--s-16);border-block-start:1px solid var(--line);background:var(--panel);
-}
 .bsh-foot button[hidden] {display:none}
 /* Inspector section (labels are flex rows there: name left, control right) */
 #inspector .bsh-section .bsh-grid {grid-template-columns:1fr;gap:0;margin:0 0 var(--s-4)}
@@ -100,21 +76,10 @@
 #inspector .bsh-section .bsh-row {gap:var(--s-4);margin:var(--s-4) 0 var(--s-6)}
 #inspector .bsh-section .bsh-sub {margin:var(--s-8) 0 var(--s-4)}
 /* Non-modal (show()): centred over the editor without a backdrop; the canvas stays live. */
-.bsh-dialog[open]:not(:modal) {position:fixed;inset:0;margin:auto;z-index:var(--z-float)}
-/* Docked mode: pins cleanly to the right edge of the editor so the canvas stays wide open. */
-.bsh-dialog.bsh-docked[open] {
-  position:fixed;inset:var(--window-safe-top) 0 calc(24px + var(--d-bar)) auto;
-  --ui-dialog-width:min(440px,100vw);
-  --ui-dialog-max-height:none;
-  height:auto;margin:0;border-radius:0;border-right:0;border-top:0;border-bottom:0;box-shadow:var(--elev-3);
-}
-.bsh-docked .bsh-split {grid-template-columns:minmax(0,1fr);overflow:auto}
-.bsh-docked .bsh-form {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
-.bsh-docked .bsh-preview {min-height:180px;overflow:visible}
-.bsh-docked .bsh-svg {max-height:24vh}
+.bsh-dialog.ui-dialog[open]:not(:modal):not([data-docked=true]) {position:fixed;inset:0;margin:auto;z-index:var(--z-float)}
+.bsh-dialog[data-docked=true] .bsh-preview {min-height:180px}
+.bsh-dialog[data-docked=true] .bsh-svg {max-height:24vh}
 @media (max-width:720px) {
-  .bsh-split {grid-template-columns:minmax(0,1fr);overflow:auto}
-  .bsh-form {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
-  .bsh-preview {min-height:180px;overflow:visible}
+  .bsh-preview {min-height:180px}
   .bsh-corner {grid-template-columns:1fr}
 }

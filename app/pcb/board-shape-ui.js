@@ -53,14 +53,14 @@ globalThis.AtriumBoardShapeUI = (() => {
   // Preview: dark CAD board preview with dimensions, holes, extra paths, and gap markers.
   function preview(host, o = {}) {
     host.replaceChildren();
-    const hd = el("div", null, "bsh-preview-hd");
+    const hd = el("div", null, "ui-workspace-stage-hd");
     hd.append(el("span", "Live Board Preview"));
     if (o.badge) {
       const bd = el("span", o.badge, "ui-badge");
       if (o.badgeTone) bd.dataset.tone = o.badgeTone;
       hd.append(bd);
     }
-    const frame = el("div", null, "bsh-cad-frame");
+    const frame = el("div", null, "ui-cad-well bsh-cad-frame");
     host.append(hd, frame);
     let b = o.bounds || (o.shape ? bounds(o.shape) : null);
     if (o.holes?.length && b) for (const h of o.holes) b = [Math.min(b[0], h.x - h.d), Math.min(b[1], h.y - h.d), Math.max(b[2], h.x + h.d), Math.max(b[3], h.y + h.d)];
@@ -175,29 +175,31 @@ globalThis.AtriumBoardShapeUI = (() => {
     const live = () => ctx.currentProject?.()?.documents?.find(x => x.id === first.id) || first;
     const u = unitsOf(ctx), DXF = globalThis.AtriumDXF;
     for (const old of document.querySelectorAll("dialog.bsh-dialog")) { old.close(); old.remove(); }
-    const d = el("dialog", null, "ui-dialog bsh-dialog", {"aria-label": "Board Shape"});
-    const head = el("header", null, "bsh-head"), headRow = el("div", null, "bsh-head-row"), status = el("span", null, "bsh-doc");
+    const d = el("dialog", null, "ui-dialog ui-split-dialog bsh-dialog", {"aria-label": "Board Shape"});
+    const head = el("header", null, "ui-split-head"), headRow = el("div", null, "ui-split-head-main"), status = el("span", null, "bsh-doc");
     headRow.append(el("h2", "Board Shape", "ui-dialog-title"), status);
-    const headActs = el("div", null, "bsh-head-acts");
+    const headActs = el("div", null, "ui-split-head-actions");
     const dockBtn = el("button", null, "ui-icon-button", {type: "button", "aria-label": "Dock to side", "aria-pressed": "false", title: "Dock to side"});
     dockBtn.append(AtriumNavCommon.icon("right"));
     let docked = false;
     dockBtn.onclick = () => {
       docked = !docked;
-      d.classList.toggle("bsh-docked", docked);
-      d.classList.toggle("ui-sheet", docked);
+      if (docked) d.dataset.docked = "true"; else delete d.dataset.docked;
       dockBtn.setAttribute("aria-pressed", String(docked));
       dockBtn.title = docked ? "Float dialog" : "Dock to side";
       dockBtn.setAttribute("aria-label", dockBtn.title);
     };
-    const closeX = el("button", "×", "ui-close", {type: "button", "aria-label": "Close Board Shape"}); closeX.onclick = () => d.close();
+    const closeX = el("button", "", "ui-close", {type: "button", "aria-label": "Close Board Shape"}); closeX.onclick = () => d.close();
     headActs.append(dockBtn, closeX);
     head.append(headRow, headActs);
-    const tabs = el("div", null, "bsh-tabs ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Board shape tools"});
+    const tabs = el("div", null, "ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Board shape tools"});
     const message = el("div", null, "bsh-message", {role: "status", "aria-live": "polite"});
-    const actions = el("footer", null, "bsh-foot"), primary = button("Apply", () => run(), "bsh-primary");
+    const foot = el("footer", null, "ui-split-foot bsh-foot");
+    const footStart = el("div", null, "ui-split-foot-start"); footStart.append(message);
+    const actions = el("div", null, "ui-split-foot-end"), primary = button("Apply", () => run(), "bsh-primary");
     primary.dataset.variant = "primary";
     actions.append(button("Close", () => d.close()), primary);
+    foot.append(footStart, actions);
     const say = (text, kind) => {
       message.replaceChildren(); message.dataset.kind = kind || "";
       message.className = kind === "error" ? "ui-notice bsh-message" : "ui-status-line bsh-message";
@@ -232,7 +234,7 @@ globalThis.AtriumBoardShapeUI = (() => {
     }
     const syncPrimary = () => { primary.disabled = !!T[tab]?.api?.disabled?.(); };
     async function run() { try { const ui=globalThis.AtriumNumericFields;if(ui?.pending(panels[tab]) && !await ui.flush(panels[tab]))return;await T[tab].api.run?.(); } catch (e) { say(e.message, "error"); } syncPrimary(); refreshHead(); }
-    const split = panel => { const s = el("div", null, "bsh-split"), form = el("div", null, "bsh-form"), view = el("div", null, "bsh-preview"); s.append(form, view); panel.append(s); return {form, view}; };
+    const split = panel => { const s = el("div", null, "ui-split-workspace"), form = el("div", null, "ui-workspace-controls bsh-form"), view = el("div", null, "ui-workspace-stage bsh-preview"); s.append(form, view); panel.append(s); return {form, view}; };
     const done = text => { refreshHead(); ctx.refresh?.(); ctx.fit?.(); say(text); };
 
     // -- Define from selection -------------------------------------------------
@@ -579,7 +581,7 @@ globalThis.AtriumBoardShapeUI = (() => {
       const ids = Object.keys(T), next = ids[(ids.indexOf(tab) + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
       select(next); buttons[next].focus(); e.preventDefault();
     });
-    d.append(head, tabs, ...Object.values(panels), message, actions);
+    d.append(head, tabs, ...Object.values(panels), foot);
     // Non-modal: the canvas stays live. Selection changes made on the canvas refresh the
     // Define from Selection analysis; Escape inside the panel closes it.
     let pending = 0;
