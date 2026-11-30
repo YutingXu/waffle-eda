@@ -75,6 +75,21 @@ class EndToEnd(Client, unittest.TestCase):
                               ("J1", "3", "GND"), ("C1", "2", "GND"), ("C2", "2", "GND"), ("J2", "3", "GND")]:
             t("add_power_port", {"net": net, "at": {"designator": ref, "pin": pin}, "mode": "write"})
 
+    def cross_checks(self):
+        """The unified check list: every cross-domain finding, and no notes (a note means a check did not run)."""
+        checked = self.tool("check", {"limit": 200})
+        self.assertEqual(checked.get("notes", []), [], "every check ran")
+        return [p for p in checked.get("items", checked.get("problems", [])) if str(p.get("check", "")).startswith("cross.")]
+
+    def test_check_reports_board_out_of_sync(self):
+        """check runs the cross-domain checks headless: a schematic part missing from the board is cross.sync."""
+        self.tool("place_part", {"def": "std-r", "x": 0, "y": 0, "designator": "R1", "mode": "write"})
+        sync = [p for p in self.cross_checks() if p["check"] == "cross.sync"]
+        self.assertEqual(len(sync), 1, sync)
+        self.assertIn("Buffer board out of sync: 1 component on Input stage not on the board (R1)", json.dumps(sync[0]))
+        self.tool("update_pcb", {"mode": "write"})
+        self.assertEqual([p for p in self.cross_checks() if p["check"] == "cross.sync"], [], "in sync after Update PCB")
+
     def test_empty_project_to_routed_clean_board(self):
         t = self.tool
         # Schematic: J1 (+5V, SIG, GND) -> R1/C1 low-pass -> R2 -> J2 (+5V, OUT, GND), C2 decoupling.
@@ -174,6 +189,7 @@ class EndToEnd(Client, unittest.TestCase):
         self.assertEqual(routed["unrouted"], 0, routed)
         # One check list across schematic and layout; waive one warning if there is any, by its key.
         checked = t("check", {"limit": 200})
+        self.assertEqual(checked.get("notes", []), [], "every check ran")
         problems = checked.get("items", checked.get("problems", []))
         self.assertFalse([p for p in problems if p.get("severity") in ("fatal", "error")], json.dumps(problems[:5], indent=1))
         warning = next((p for p in problems if p.get("severity") == "warning" and p.get("key")), None)

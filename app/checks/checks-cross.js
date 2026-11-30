@@ -79,7 +79,7 @@ globalThis.AtriumChecksCross = (() => {
   }
   function sync(p, out, notes) {
     const E = G.AtriumECO, F = G.AtriumECOFindings;
-    if (!E?.plan) return;
+    if (!E?.plan || !F?.boards) return;
     for (const b of F.boards(p)) {
       try { for (const row of F.forBoard(p, b, planOf(E, p, b))) out.push(row); }
       catch (e) { notes.push(b.name + ": " + e.message); }
@@ -211,7 +211,7 @@ globalThis.AtriumChecksCross = (() => {
         const retry = () => queueMicrotask(() => { if (h.project?.() === p) S.plan("cross"); });
         const F = G.AtriumECOFindings, findings = [], notes = [], controller = new AbortController();
         try {
-          for (const b of F.boards(p)) {
+          for (const b of F?.boards ? F.boards(p) : []) {
             let result;
             if (worker()) {
               try {
