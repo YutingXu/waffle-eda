@@ -2,6 +2,10 @@
 // Manual and online checks share the ordered board mirror and the same rule engines.
 globalThis.AtriumDRCWorker = (() => {
   const onlineMode = {checkMode:"online"}, boards = new WeakMap();
+  // Each finding object keeps its number while the engine keeps it, so the editor can keep its own copy.
+  const numbers = new WeakMap();
+  let numbered = 0;
+  const serials = list => list && Float64Array.from(list, v => numbers.get(v) ?? (numbers.set(v, ++numbered), numbered));
   const pause = () => new Promise(resolve => setTimeout(resolve, 0));
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
@@ -42,7 +46,7 @@ globalThis.AtriumDRCWorker = (() => {
         copper = step.value;
       }
       return {...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
-        seeded:engine.seeded(),wantsStore:engine.wantsStore()};
+        serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()};
     }
     options.compiled = AtriumRules.compiled(doc,{rules,defs,project});
     let pours;
@@ -52,7 +56,7 @@ globalThis.AtriumDRCWorker = (() => {
     AtriumDRCFixes.augment(result,doc,defs,options,findings);
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,options,undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(AtriumDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
-    return {result,pours,list,seeded:engine.seeded(),wantsStore:engine.wantsStore()};
+    return {result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()};
   }
   return {check, forget:doc => boards.delete(doc)};
 })();

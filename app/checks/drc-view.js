@@ -125,6 +125,19 @@ globalThis.AtriumDRCView = (() => {
   // The check store (checks.js): this board's active and waived online results, and the net-wide
   // ones from the last batch run. Conversion to the shared violation shape is lazy there.
   const adapters = new Map(), EMPTY = Object.freeze([]), netWide = new WeakMap();
+  // A worker reply is a copy. Each finding the worker kept since its previous reply has the same
+  // number, so the editor keeps its earlier copy and that copy's shared form above.
+  const identities = new WeakMap();
+  function adopt(d, checked, lists) {
+    const held = identities.get(d), before = checked.worker != null && held?.worker === checked.worker ? held.byNumber : null, byNumber = new Map();
+    const out = lists.map(([list, numbers]) => !list || !numbers ? list : list.map((v, k) => {
+      const kept = before?.get(numbers[k]) ?? v;
+      byNumber.set(numbers[k], kept);
+      return kept;
+    }));
+    identities.set(d, {worker:checked.worker, byNumber});
+    return out;
+  }
   function clearPublished(id) {
     for (const source of ["drc", "drc-waived", "drc-net"]) globalThis.AtriumChecks?.clear?.(id, source);
   }
@@ -394,8 +407,10 @@ globalThis.AtriumDRCView = (() => {
           boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, options, owner.boardGeometry?.(d), v?.floor);
         return publishResult({result,pours,list:extraChecks(d,local),seeded:state.engine.seeded()});
       } catch (error) {return finish(error);}
-      function publishResult({result,pours,list,seeded,wantsStore}) {
+      function publishResult(checked) {
+        const {result,seeded,wantsStore} = checked;
         if (!active() || versionAtStart !== stamp(d)) return finish();
+        const [list, pours] = adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
         manual = null;
         last = {doc:d, result, stamp:versionAtStart, options};
         state.pours = pours;
@@ -599,10 +614,11 @@ globalThis.AtriumDRCView = (() => {
         () => enabled && !homeOpen() && visibleBoards().includes(d) && manual?.doc !== d);
       return state.job.promise = running.then(checked => {
         if (checks.get(d) !== state || stamp(d) !== key || !enabled || manual?.doc === d || !visibleBoards().includes(d)) return null;
+        const [violations, pours] = adopt(d, checked, [[checked.violations, checked.serials], [checked.pours, checked.pourSerials]]);
         state.onlineAt = key; state.wantsStore = checked.wantsStore;
-        if (checked.pours) state.pours = checked.pours;
+        if (pours) state.pours = pours;
         state.poursAt = key;
-        if (checked.complete || !holdsBatch(state,key)) show(d,checked.violations);
+        if (checked.complete || !holdsBatch(state,key)) show(d,violations);
         if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
         redrawBoard(d); refreshMessages(d);
         if (checked.wantsStore) S()?.plan?.("drc-certs");

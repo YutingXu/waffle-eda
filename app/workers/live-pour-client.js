@@ -117,7 +117,7 @@ globalThis.AtriumLivePourClient = (() => {
           mirror = null; finish(request, Error(data.error));
         } else {
           request.span?.ready();
-          finish(request, null, {...data.result, rows:request.rows, runs:request.runs, request:request.id, receive:request.receive, bytes:request.bytes});
+          finish(request, null, {...data.result, rows:request.rows, runs:request.runs, request:request.id, receive:request.receive, bytes:request.bytes, worker:generation});
         }
         request.receive = Math.max(request.receive, performance.now() - t);
       };
