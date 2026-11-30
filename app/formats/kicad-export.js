@@ -181,7 +181,10 @@ globalThis.AtriumKiCad = (() => {
       if(SKIP.has(r.type)){
         if(observer){
           const boardWide=(r.type==="solderMask"||r.type==="pasteMask")&&r===allOf(r.type);
-          observer.observed(doc,r,"Design rule",boardWide?"kept":"dropped",boardWide?"Board-wide mask setting.":"No corresponding scoped KiCad constraint.");
+          const outOfRange=boardWide&&!inRange(r.expansion??0);
+          observer.observed(doc,r,"Design rule",!boardWide||outOfRange?"dropped":"kept",
+            outOfRange?"Expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0.":
+            boardWide?"Board-wide mask setting.":"No corresponding scoped KiCad constraint.");
         }
         continue;
       }
@@ -389,7 +392,7 @@ globalThis.AtriumKiCad = (() => {
     const FILL_CHORD=.0005,curves=globalThis.AtriumGeometryCurves;
     // A ring whose arcs cannot be followed (the curve engine's point budget, or any other refusal) keeps its stored vertices.
     const fillRing=(edges,stored,chorded)=>{
-      try{const r=curves.project(edges,FILL_CHORD);if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;}
+      try{const r=curves.project(edges,FILL_CHORD,{closed:true});if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;}
       catch{chorded.value=true;return stored;}
     };
     const pourName=region=>{const p=doc.items.find(i=>i.id===region.polygon);return p?.name||((p?.net||region.net||"No Net")+" on "+(p?.layer||region.layer||"?"));};

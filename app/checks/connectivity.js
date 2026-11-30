@@ -351,10 +351,10 @@ globalThis.AtriumConnectivity = (() => {
         if(ink.kind==="stroke"){
           if(s.fill||!(ink.width>0))return;
           accepted=true;
-          addEntity({...s,kind:"track",points:C.flatten(ink.centerline,.001),arc:undefined},parent,slot);
+          addEntity({...s,kind:"track",points:C.project(ink.centerline,.001,{closed:!!s.closed||part==="ring"}),arc:undefined},parent,slot);
         }else{
           // An unassigned fill can conduct through any pads it touches.
-          const {outer,holes}=ink.islands[0],project=loop=>C.flatten(loop,.001).slice(0,-1);
+          const {outer,holes}=ink.islands[0],project=loop=>C.project(loop,.001,{closed:true}).slice(0,-1);
           accepted=true;
           addEntity({...s,kind:"region",points:project(outer),width:part==="disk"?0:s.width},parent,slot,holes.map(project));
         }

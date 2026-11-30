@@ -191,7 +191,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
 
   // Legacy formats and conservative clearance envelopes can additionally
   // constrain the angular spacing or bound their projection before allocation.
-  function project(edges, toleranceMm, {minSegments = 1, maxSegments = Infinity, minStep = 0, maxStep = 90, legacyRadians = false, legacyDegrees = false, interval = null} = {}) {
+  function project(edges, toleranceMm, {minSegments = 1, maxSegments = Infinity, minStep = 0, maxStep = 90, legacyRadians = false, legacyDegrees = false, interval = null, closed = false} = {}) {
     checkTolerance(toleranceMm);
     const out = [];
     function append(p) {
@@ -244,10 +244,10 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
       }
     }
     // Preserve the legacy writer's final quantized coordinate at rounding ties,
-    // and close multi-edge CAD contours whose start/end residuals fall within CHAIN_TOL.
+    // and close explicitly closed contours whose start/end residuals fall within CHAIN_TOL.
     if (!legacyDegrees && out.length > 2) {
       if (joint(out[0], out.at(-1))) out[out.length - 1] = out[0];
-      else if (!interval && !legacyRadians && edges.length > 1 && gap(out[0], out.at(-1)) <= CHAIN_TOL) append(out[0]);
+      else if (closed && !interval && !legacyRadians && gap(out[0], out.at(-1)) <= CHAIN_TOL) append(out[0]);
     }
     return out;
   }
@@ -308,7 +308,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
     if (!globalThis.AtriumPolygonPour && typeof require === "function") require("./polygon-pour.js");
     let count = 0;
     const rings = pieces.flatMap(({outer, holes}) => [outer, ...holes]).map(loop => {
-      const points = flatten(loop, toleranceMm / 4);
+      const points = project(loop, toleranceMm / 4, {closed: true});
       if ((count += points.length) > MAX_POINTS) throw new RangeError("Stroke point budget exceeded.");
       return points.slice(0, -1);
     });

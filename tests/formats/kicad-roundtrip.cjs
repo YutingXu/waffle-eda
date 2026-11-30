@@ -519,6 +519,8 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
     {id: "w-unbounded", type: "width", name: "WideCap", comment: "", enabled: true, priority: 3, scope: {kind: "net", value: "GND"}, min: 0.2, preferred: 0.25, max: 3000}
   );
   R.store(d, p, rset);
+  const maskRule = p.rules.list.find(r => r.type === "solderMask");
+  maskRule.expansion = 2540;
   const seen = [];
   const observer = {
     observed(doc, item, kind, status, reason) { seen.push({id: item.id, kind, status, reason}); },
@@ -536,6 +538,10 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.match(seen.find(s => s.id === "len-default")?.reason || "", /2147\.483647/);
   assert.equal(seen.find(s => s.id === "len-min")?.status, "approximated");
   assert.equal(seen.find(s => s.id === "w-unbounded")?.status, "approximated");
+  assert.equal(seen.find(s => s.id === maskRule.id)?.status, "dropped");
+  assert.match(seen.find(s => s.id === maskRule.id)?.reason || "", /2147\.483647/);
+  assert.match(out.content, /\(pad_to_mask_clearance 0\)/);
+  assert.ok(out.diagnostics.some(m => /Solder mask expansion exceeds KiCad's ±2147\.483647 mm range/.test(m)));
   assert.ok(out.diagnostics.some(m => /1 design rule not transferred: constraint bounds exceed KiCad's ±2147\.483647 mm range\./.test(m)));
   assert.ok(out.diagnostics.some(m => /Constraint bounds exceeding KiCad's ±2147\.483647 mm range were omitted\./.test(m)));
   const imported = reimport(out);
