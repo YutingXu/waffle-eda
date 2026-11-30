@@ -50,24 +50,46 @@ globalThis.AtriumBoardShapeUI = (() => {
     wrap.append(c, el("span", label));
     return {wrap, input: c};
   }
-  // Preview: board (even-odd fill), extra paths, holes and gap markers.
+  // Preview: dark CAD board preview with dimensions, holes, extra paths, and gap markers.
   function preview(host, o = {}) {
     host.replaceChildren();
+    const hd = el("div", null, "ui-workspace-stage-hd");
+    hd.append(el("span", "Live Board Preview"));
+    if (o.badge) {
+      const bd = el("span", o.badge, "ui-badge");
+      if (o.badgeTone) bd.dataset.tone = o.badgeTone;
+      hd.append(bd);
+    }
+    const frame = el("div", null, "ui-cad-well bsh-cad-frame");
+    host.append(hd, frame);
     let b = o.bounds || (o.shape ? bounds(o.shape) : null);
     if (o.holes?.length && b) for (const h of o.holes) b = [Math.min(b[0], h.x - h.d), Math.min(b[1], h.y - h.d), Math.max(b[2], h.x + h.d), Math.max(b[3], h.y + h.d)];
-    if (!b) { host.append(el("p", o.empty || "Nothing to preview.", "ui-empty bsh-empty")); return; }
-    const w = Math.max(b[2] - b[0], 1e-6), h = Math.max(b[3] - b[1], 1e-6), m = Math.max(w, h) * .06;
-    const svg = sv("svg", {viewBox: [b[0] - m, b[1] - m, w + 2 * m, h + 2 * m].map(v => +v.toFixed(4)).join(" "), class: "bsh-svg", role: "img", "aria-label": o.label || "Board shape preview", preserveAspectRatio: "xMidYMid meet"});
+    if (!b) { frame.append(el("p", o.empty || "Nothing to preview.", "ui-empty bsh-empty")); return; }
+    const w = Math.max(b[2] - b[0], 1e-6), h = Math.max(b[3] - b[1], 1e-6), m = Math.max(w, h) * .16;
+    const vx = b[0] - m, vy = b[1] - m, vw = w + 2 * m, vh = h + 2 * m;
+    const svg = sv("svg", {viewBox: [vx, vy, vw, vh].map(v => +v.toFixed(4)).join(" "), class: "bsh-svg", role: "img", "aria-label": o.label || "Board shape preview", preserveAspectRatio: "xMidYMid meet"});
     const f = v => +v.toFixed(Math.max(0, Math.min(6, 4 - Math.floor(Math.log10(Math.max(w, h))))));
     if (o.shape) svg.append(sv("path", {class: "bsh-board", d: [o.shape.contour, ...(o.shape.cutouts || [])].map(c => svgPath(c, f) + "Z").join(""), "fill-rule": "evenodd", "vector-effect": "non-scaling-stroke"}));
     for (const p of o.paths || []) svg.append(sv("path", {class: "bsh-line", d: p.d, "vector-effect": "non-scaling-stroke"}));
     for (const hl of o.holes || []) svg.append(sv("circle", {class: "bsh-hole", cx: f(hl.x), cy: f(hl.y), r: f(hl.d / 2), "vector-effect": "non-scaling-stroke"}));
     for (const g of o.gaps || []) {
       if (g.to) svg.append(sv("line", {class: "bsh-gap-line", x1: f(g.from[0]), y1: f(g.from[1]), x2: f(g.to[0]), y2: f(g.to[1]), "vector-effect": "non-scaling-stroke"}));
-      svg.append(sv("circle", {class: "bsh-gap", cx: f(g.at[0]), cy: f(g.at[1]), r: f(Math.max(w, h) * .018), "vector-effect": "non-scaling-stroke"}));
+      svg.append(sv("circle", {class: "bsh-gap", cx: f(g.at[0]), cy: f(g.at[1]), r: f(Math.max(w, h) * .02), "vector-effect": "non-scaling-stroke"}));
     }
-    host.append(svg);
-    if (o.caption) host.append(el("p", o.caption, "bsh-caption"));
+    // Origin crosshair at lower-left corner of outline
+    const cr = Math.max(w, h) * .035;
+    svg.append(
+      sv("circle", {class: "bsh-origin", cx: f(b[0]), cy: f(b[3]), r: f(cr * .75), "vector-effect": "non-scaling-stroke"}),
+      sv("line", {class: "bsh-origin", x1: f(b[0] - cr * 1.4), y1: f(b[3]), x2: f(b[0] + cr * 1.4), y2: f(b[3]), "vector-effect": "non-scaling-stroke"}),
+      sv("line", {class: "bsh-origin", x1: f(b[0]), y1: f(b[3] - cr * 1.4), x2: f(b[0]), y2: f(b[3] + cr * 1.4), "vector-effect": "non-scaling-stroke"})
+    );
+    frame.append(svg);
+    if (o.u && o.shape) {
+      const desc = Shape.describe(o.shape);
+      if (desc) host.append(el("p", o.u.fmt(desc.width) + " × " + o.u.fmt(desc.height) + " · " + o.u.area(desc.area) + (o.caption ? " — " + o.caption : ""), "bsh-caption"));
+    } else if (o.caption) {
+      host.append(el("p", o.caption, "bsh-caption"));
+    }
   }
   function summaryText(shape, u) {
     const s = Shape.describe(shape);
@@ -153,16 +175,43 @@ globalThis.AtriumBoardShapeUI = (() => {
     const live = () => ctx.currentProject?.()?.documents?.find(x => x.id === first.id) || first;
     const u = unitsOf(ctx), DXF = globalThis.AtriumDXF;
     for (const old of document.querySelectorAll("dialog.bsh-dialog")) { old.close(); old.remove(); }
-    const d = el("dialog", null, "ui-dialog work-dialog bsh-dialog", {"aria-label": "Board Shape"});
-    const head = el("div", null, "bsh-head"), status = el("span", null, "bsh-doc");
-    head.append(el("h2", "Board Shape", "ui-dialog-title"), status);
-    const tabs = el("div", null, "bsh-tabs ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Board shape tools"});
+    const d = el("dialog", null, "ui-dialog ui-split-dialog bsh-dialog", {"aria-label": "Board Shape"});
+    const head = el("header", null, "ui-split-head"), headRow = el("div", null, "ui-split-head-main"), status = el("span", null, "bsh-doc");
+    headRow.append(el("h2", "Board Shape", "ui-dialog-title"), status);
+    const headActs = el("div", null, "ui-split-head-actions");
+    const dockBtn = el("button", null, "ui-icon-button", {type: "button", "aria-label": "Dock to side", "aria-pressed": "false", title: "Dock to side"});
+    dockBtn.append(AtriumNavCommon.icon("right"));
+    let docked = false;
+    dockBtn.onclick = () => {
+      docked = !docked;
+      if (docked) d.dataset.docked = "true"; else delete d.dataset.docked;
+      dockBtn.setAttribute("aria-pressed", String(docked));
+      dockBtn.title = docked ? "Float dialog" : "Dock to side";
+      dockBtn.setAttribute("aria-label", dockBtn.title);
+    };
+    const closeX = el("button", "", "ui-close", {type: "button", "aria-label": "Close Board Shape"}); closeX.onclick = () => d.close();
+    headActs.append(dockBtn, closeX);
+    head.append(headRow, headActs);
+    const tabs = el("div", null, "ui-tabs", {"data-strip": "", role: "tablist", "aria-label": "Board shape tools"});
     const message = el("div", null, "bsh-message", {role: "status", "aria-live": "polite"});
-    const actions = el("div", null, "work-actions ui-dialog-actions"), primary = button("Apply", () => run(), "bsh-primary");
+    const foot = el("footer", null, "ui-split-foot bsh-foot");
+    const footStart = el("div", null, "ui-split-foot-start"); footStart.append(message);
+    const actions = el("div", null, "ui-split-foot-end"), primary = button("Apply", () => run(), "bsh-primary");
     primary.dataset.variant = "primary";
     actions.append(button("Close", () => d.close()), primary);
-    const say = (text, kind) => { message.replaceChildren(); message.dataset.kind = kind || ""; message.className = kind === "error" ? "ui-notice bsh-message" : "ui-status-line bsh-message"; if (kind === "error") message.dataset.tone = "danger"; else delete message.dataset.tone; if (text) message.append(el("span", text)); };
-    const refreshHead = () => { status.textContent = (live().name || "Board") + " · " + summaryText(current(live()), u); };
+    foot.append(footStart, actions);
+    const say = (text, kind) => {
+      message.replaceChildren(); message.dataset.kind = kind || "";
+      message.className = kind === "error" ? "ui-notice bsh-message" : "ui-status-line bsh-message";
+      if (kind === "error") {
+        message.dataset.tone = "danger";
+        if (text) message.append(el("span", null, "ui-dot", {"data-tone": "danger", "aria-hidden": "true"}), el("div", text, "ui-notice-text"));
+      } else {
+        delete message.dataset.tone;
+        if (text) message.append(el("span", text));
+      }
+    };
+    const refreshHead = () => { status.textContent = live().name || "Board"; };
     const T = {}, buttons = {}, panels = {};
     let tab = null, pendingTab = 0;
     const def = (id, label, action, build) => { T[id] = {label, action, build, built: false}; };
@@ -182,41 +231,61 @@ globalThis.AtriumBoardShapeUI = (() => {
       for (const k of Object.keys(T)) { buttons[k].setAttribute("aria-selected", String(k === id)); buttons[k].tabIndex = k === id ? 0 : -1; panels[k].hidden = k !== id; }
       if (!T[id].built) { T[id].api = T[id].build(panels[id]) || {}; T[id].built = true; } else T[id].api.show?.();
       primary.textContent = T[id].action; primary.hidden = !T[id].action; syncPrimary(); say("");
-      // Define from Selection docks beside the canvas so objects stay selectable while it is open.
-      d.classList.toggle("bsh-docked", id === "define");
-      d.classList.toggle("ui-sheet", id === "define");
     }
     const syncPrimary = () => { primary.disabled = !!T[tab]?.api?.disabled?.(); };
     async function run() { try { const ui=globalThis.AtriumNumericFields;if(ui?.pending(panels[tab]) && !await ui.flush(panels[tab]))return;await T[tab].api.run?.(); } catch (e) { say(e.message, "error"); } syncPrimary(); refreshHead(); }
-    const split = panel => { const s = el("div", null, "bsh-split"), form = el("div", null, "bsh-form"), view = el("div", null, "bsh-preview"); s.append(form, view); panel.append(s); return {form, view}; };
+    const split = panel => { const s = el("div", null, "ui-split-workspace"), form = el("div", null, "ui-workspace-controls bsh-form"), view = el("div", null, "ui-workspace-stage bsh-preview"); s.append(form, view); panel.append(s); return {form, view}; };
     const done = text => { refreshHead(); ctx.refresh?.(); ctx.fit?.(); say(text); };
 
     // -- Define from selection -------------------------------------------------
     def("define", "Define from Selection", "Define Board Shape", panel => {
       const {form, view} = split(panel);
       const st = {source: "primitives", from: "auto", tol: CHAIN_TOL, fit: true, closeGaps: 0, result: null};
-      const intro = el("p", "Select lines and arcs on any layer (or a closed region) that form the board edge, then define the shape. The largest closed loop becomes the board; loops inside it become cutouts.", "bsh-note");
-      const opts1 = el("div", null, "bsh-grid");
+      const intro = el("p", "Select lines, arcs, or a closed region on the canvas. The largest closed loop defines the outline; inner loops become cutouts.", "bsh-note");
+      const rows = el("div", null, "bsh-def-rows");
       const fromSel = choice("Use", [["auto", "Courtyard, else body"], ["courtyard", "Courtyard"], ["body", "Body / assembly"]], st.from, v => { st.from = v; analyse(); });
-      const src = choice("Source", [["primitives", "Selected primitives"], ["component", "Selected component"]], st.source, v => { st.source = v; fromSel.wrap.hidden = v !== "component"; analyse(); });
-      fromSel.wrap.hidden = true;
-      opts1.append(src.wrap, fromSel.wrap, lengthField(u, st.tol, "Endpoint tolerance", v => { st.tol = v; analyse(); }, {positive: true, error: say}).wrap);
-      const arcs = check("Recognise tessellated arcs", st.fit, v => { st.fit = v; analyse(); });
+      const src = choice("Source", [["primitives", "Selected primitives"], ["component", "Selected component"]], st.source, v => { st.source = v; fromRow.hidden = v !== "component"; analyse(); });
+      const srcRow = el("label", null, "ui-prop-row"); srcRow.append(el("span", "Source"), src.select);
+      const fromRow = el("label", null, "ui-prop-row"); fromRow.append(el("span", "Use"), fromSel.select); fromRow.hidden = true;
+      const tolFld = lengthField(u, st.tol, "Endpoint tolerance", v => { st.tol = v; analyse(); }, {positive: true, error: say});
+      const tolRow = el("label", null, "ui-prop-row"); tolRow.append(el("span", "Endpoint tolerance"), tolFld.wrap.querySelector(".ui-field-measure"));
+      const arcSwitch = el("input", null, "ui-switch", {type: "checkbox", role: "switch"}); arcSwitch.checked = st.fit;
+      arcSwitch.onchange = () => { st.fit = arcSwitch.checked; analyse(); };
+      const arcRow = el("label", null, "ui-switch-row"); arcRow.append(el("span", "Recognise tessellated arcs"), arcSwitch);
+      rows.append(srcRow, fromRow, tolRow, arcRow);
       const result = el("div", null, "bsh-result");
-      form.append(intro, opts1, arcs.wrap, result);
+      form.append(intro, rows, result);
+      function showCurrentOutline(noticeText) {
+        const notice = el("div", null, "ui-notice bsh-warn", {"data-tone": "info"});
+        notice.append(el("span", null, "ui-dot", {"data-tone": "info", "aria-hidden": "true"}), el("div", noticeText, "ui-notice-text"));
+        result.append(notice);
+        const cur = current(live());
+        const desc = cur ? Shape.describe(cur) : null;
+        if (desc) {
+          const sec = el("div", null, "bsh-sec");
+          const secHd = el("div", null, "bsh-sec-hd");
+          secHd.append(el("span", "Current Outline"), el("span", (cur.contour?.length || 0) + " edges", "ui-badge"));
+          const kv = el("div", null, "bsh-kv");
+          const kvRow = (k, v) => { const r = el("div", null, "ui-prop-row"); r.append(el("span", k), el("span", v, "ui-prop-value")); return r; };
+          kv.append(kvRow("Width × Height", u.fmt(desc.width) + " × " + u.fmt(desc.height)), kvRow("Area", u.area(desc.area)), kvRow("Cutouts", String(desc.cutouts)));
+          sec.append(secHd, kv);
+          result.append(sec);
+        }
+        preview(view, {shape: cur, badge: cur ? "Current outline" : null, empty: "No board outline yet. Select primitives on the canvas."});
+      }
       function analyse() {
         const ids = ctx.selection?.() || [];
         st.result = null; result.replaceChildren();
         try {
           if (st.source === "component") {
             const part = live().items.find(i => i.kind === "part" && ids.includes(i.id));
-            if (!part) throw Error("Select a component on the board.");
+            if (!part) { showCurrentOutline("Select a component on the board to derive its outline. Current shape is shown on the right."); syncPrimary(); return; }
             st.result = AtriumBoardShapeSources.fromComponent(live(), ctx.defs, part.id, {from: st.from, tolerance: st.tol});
           } else {
-            if (!ids.length) throw Error("Nothing is selected yet. Select the lines and arcs of the board edge on the canvas; this panel updates as you select.");
+            if (!ids.length) { showCurrentOutline("Select lines or arcs on the board canvas to preview a new outline. Current shape is shown on the right."); syncPrimary(); return; }
             st.result = AtriumBoardShapeSources.fromItems(live(), ids, {tolerance: st.tol, fitArcs: st.fit, closeGaps: st.closeGaps});
           }
-        } catch (e) { result.append(el("p", e.message, "ui-notice bsh-warn", {"data-tone": "danger"})); preview(view, {empty: "Select objects to preview the board shape."}); syncPrimary(); return; }
+        } catch (e) { result.append(el("p", e.message, "ui-notice bsh-warn", {"data-tone": "danger"})); preview(view, {shape: current(live()), u, badge: "Current outline", empty: "Select objects to preview the board shape."}); syncPrimary(); return; }
         const r = st.result, dl = el("dl", null, "bsh-facts");
         const fact = (k, v) => dl.append(el("dt", k), el("dd", v));
         if (r.segments != null) fact("Primitives", String(r.segments));
@@ -508,11 +577,11 @@ globalThis.AtriumBoardShapeUI = (() => {
       panels[id] = el("section", null, "bsh-panel ui-dialog-body", {role: "tabpanel", id: "bsh-panel-" + id, "aria-labelledby": "bsh-tab-" + id});
     }
     tabs.addEventListener("keydown", e => {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      const ids = Object.keys(T), next = ids[(ids.indexOf(tab) + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      const ids = Object.keys(T), next = e.key === "Home" ? ids[0] : e.key === "End" ? ids[ids.length - 1] : ids[(ids.indexOf(tab) + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
       select(next); buttons[next].focus(); e.preventDefault();
     });
-    d.append(head, tabs, ...Object.values(panels), message, actions);
+    d.append(head, tabs, ...Object.values(panels), foot);
     // Non-modal: the canvas stays live. Selection changes made on the canvas refresh the
     // Define from Selection analysis; Escape inside the panel closes it.
     let pending = 0;
@@ -525,7 +594,7 @@ globalThis.AtriumBoardShapeUI = (() => {
     d.addEventListener("close", () => { document.removeEventListener("pointerup", follow, true); document.removeEventListener("keyup", follow, true); clearTimeout(pending); d.remove(); });
     document.body.append(d);
     refreshHead();
-    globalThis.AtriumShell?.adoptDialog?.(d, {defaultAction: false}); d.show();
+    globalThis.AtriumShell?.adoptDialog?.(d, {actions, order: "provided", defaultAction: false}); d.show();
     const initial = T[opts.tab] ? opts.tab : (ctx.selection?.() || []).length ? "define" : current(live()) ? "dims" : "wizard";
     select(initial);
     return d;
