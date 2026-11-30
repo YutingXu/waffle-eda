@@ -648,6 +648,10 @@ declare var AtriumFrameConversion: AtriumGen<"AtriumFrameConversion">; // app/fr
 declare var AtriumGenericParts: AtriumGen<"AtriumGenericParts">; // app/generic-parts.js
 declare var AtriumGenericPartsUI: AtriumGen<"AtriumGenericPartsUI">; // app/generic-parts-ui.js
 declare var AtriumGeometry: AtriumGen<"AtriumGeometry">; // app/geometry.js
+declare var AtriumGerberDiff: AtriumGen<"AtriumGerberDiff">; // app/formats/gerber-diff.js
+declare var AtriumGerberOverlay: AtriumGen<"AtriumGerberOverlay">; // app/formats/gerber-overlay.js
+declare var AtriumGerberParser: AtriumGen<"AtriumGerberParser">; // app/formats/gerber-parse.js
+declare var AtriumGerberViewer: AtriumGen<"AtriumGerberViewer">; // app/formats/gerber-view.js
 declare var AtriumGit: AtriumGen<"AtriumGit">; // app/git-picker.js
 declare var AtriumGitPicker: AtriumGen<"AtriumGitPicker">; // app/git-picker.js
 declare var AtriumGroupLibrary: AtriumGen<"AtriumGroupLibrary">; // app/group-library.js
@@ -727,6 +731,7 @@ declare var AtriumMCADPanel: AtriumGen<"AtriumMCADPanel">; // app/mcad-panel.js
 declare var AtriumMCADStep: AtriumGen<"AtriumMCADStep">; // app/mcad-step.js
 declare var AtriumMerge3: AtriumGen<"AtriumMerge3">; // app/merge3.js
 declare var AtriumMergeDriver: AtriumGen<"AtriumMergeDriver">; // app/merge3.js
+declare var AtriumMentions: AtriumGen<"AtriumMentions">; // app/notebook/mentions.js
 declare var AtriumMergeUI: AtriumGen<"AtriumMergeUI">; // app/merge-ui.js
 declare var AtriumMessages: AtriumGen<"AtriumMessages">; // app/messages.js
 declare var AtriumMinimap: AtriumGen<"AtriumMinimap">; // app/minimap.js
@@ -876,6 +881,7 @@ declare var AtriumSaveCache: AtriumGen<"AtriumSaveCache">; // app/save-cache.js
 declare var AtriumSCH: AtriumGen<"AtriumSCH">; // app/sch-import.js
 declare var AtriumSHA256: AtriumGen<"AtriumSHA256">; // app/sha256.js
 declare var AtriumSchAppearance: AtriumGen<"AtriumSchAppearance">; // app/sch-appearance.js
+declare var AtriumSchClusters: AtriumGen<"AtriumSchClusters">; // app/schematic/sch-clusters.js
 declare var AtriumSchCurves: AtriumGen<"AtriumSchCurves">; // app/schematic/sch-curves.js
 declare var AtriumSchAuthor: AtriumGen<"AtriumSchAuthor">; // app/sch-author.js
 declare var AtriumSchematicOutput: AtriumGen<"AtriumSchematicOutput">; // app/schematic-output.js

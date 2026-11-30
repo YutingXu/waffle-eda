@@ -581,16 +581,17 @@ globalThis.AtriumReviewAnnotate = (() => {
     const status = el("p", null, "ann-c-status"); status.setAttribute("role", "status");
     foot.append(cancel, post);
     form.append(title, text, status, foot); root.append(form);
+    const mentions = globalThis.AtriumMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => host.doc()});
     cancel.onclick = () => { closeComposer(); unlock(); };
     form.onsubmit = ev => { ev.preventDefault(); submit(); };
     root.addEventListener("keydown", ev => {
       ev.stopPropagation();
-      if (ev.isComposing) return;
+      if (ev.isComposing || ev.defaultPrevented) return;
       if (ev.key === "Escape") { ev.preventDefault(); closeComposer(); unlock(); }
       else if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); submit(); }
     });
     text.oninput = () => { post.disabled = !RC().clean(text.value).trim(); status.textContent = ""; };
-    composer = {root, title, text, post, status};
+    composer = {root, title, text, post, status, mentions};
     return composer;
   }
   function composerText() { return composer && !composer.root.hidden ? RC().clean(composer.text.value).trim() : ""; }
@@ -610,6 +611,7 @@ globalThis.AtriumReviewAnnotate = (() => {
   }
   function closeComposer() {
     if (!composer || composer.root.hidden) return;
+    composer.mentions?.close?.();
     const surface = globalThis.AtriumSurfaceMotion;
     if (surface) surface.popover(composer.root, false);
     else composer.root.hidden = true;

@@ -162,6 +162,21 @@ globalThis.AtriumCollabPresence = (() => {
         (p.app && p.app !== appVersion() ? " · Waffle " + p.app : "")
     })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
+  function people() {
+    const out = [], seen = new Set();
+    const add = (name, detail = "") => {
+      const clean = String(name || "").replace(/\s+/g, " ").trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({name: clean, detail});
+    };
+    for (const p of Live.peers()) add(p.name, p.act || (p.doc ? "Live session" : "Collaborator"));
+    for (const p of L()?.manager()?.people() || []) add(p.name, p.editing?.length ? "Editing" : p.viewing?.length ? "Viewing" : "Collaborator");
+    add(pref(PREF_NAME, ""), "You");
+    return out;
+  }
   function initials(name) {
     const words = name.trim().split(/\s+/u);
     return initial(words[0]) + (words.length > 1 ? initial(words[words.length - 1]) : "");
@@ -2128,5 +2143,5 @@ globalThis.AtriumCollabPresence = (() => {
     start: (url, key, o) => Live.begin("start", url, key, o), join: async (a, b, c) => Live.begin("join", ...await joinArgs(a, b, c)),
     leave: () => Live.leave(), peers: () => Live.peers(), follow: id => Live.follow(id), session: () => Live.session(), dialog: o => Live.dialog(o), joinFromLink: h => Live.joinFromLink(h),
     recognise: t => Live.recognise(t), testConnection: url => Live.testRelay(url)});
-  return Object.freeze({paintBadges, paintBar, statusDialog, live: G.AtriumCollabLive});
+  return Object.freeze({paintBadges, paintBar, statusDialog, people, live: G.AtriumCollabLive});
 })();

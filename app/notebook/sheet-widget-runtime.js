@@ -83,11 +83,14 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
     }
     if (external && !G.AtriumExtensionWidgetDeclarations) await optional("AtriumExtensions");
     if (type==="calculator") await optional("AtriumCalc");
-    if (type==="todo" && item.widget.state.rows.some(r=>r.threadId)) await optional("AtriumReviewComments");
+    if (type==="todo") {
+      await optional("AtriumMentions");
+      if (item.widget.state.rows.some(r=>r.threadId)) await optional("AtriumReviewComments");
+    }
     const fullTable=type==="table" && item.widget.state.tableVersion===1;
     const kinds=fullTable ? G.AtriumTableData.contentKinds(item.widget.state) : null;
     const inputs=fullTable && !kinds.has("field") && !kinds.has("calculation") ? [] : calculationInputs(item).filter(Boolean);
-    if (inputs.some(r=>r.kind==="field") && !ctx.fields) await optional("AtriumNoteFields");
+    if (inputs.some(r=>r.kind==="field")) await Promise.all([!ctx.fields && optional("AtriumNoteFields"), !G.AtriumMentions && optional("AtriumMentions")].filter(Boolean));
     if (inputs.some(r=>r.kind==="calculation") && !ctx.calculation && !ctx.calculationRecords && !ctx.evaluations && ctx.revision!=null) {
       const calc=await optional("AtriumCalculations"),seen=new Map();
       for (const r of inputs.filter(x=>x.kind==="calculation")) {
@@ -208,10 +211,51 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
     const x=point[0]-item.x,y=point[1]-item.y;
     if (x<0 || x>item.w || y<5.2 || y>=item.h) return false;
     const index=Math.floor((y-5.2)/3.05),project=h.project();
-    if (item.widget.type==="todo" && x<=3.6) {
-      const r=item.widget.state.rows[index],done=r && W.checked(project,r);
-      if (!r || done===null) return false;
-      h.edit(()=>W.setDone(project,item,r.id,!done),"Check to-do",r.threadId?undefined:[item]);return true;
+    if (item.widget.type==="todo") {
+      const r=item.widget.state.rows[index];
+      if (!r) return false;
+      if (x<=3.6) {
+        const done=W.checked(project,r);
+        if (done===null) return false;
+        h.edit(()=>W.setDone(project,item,r.id,!done),"Check to-do",r.threadId?undefined:[item]);return true;
+      }
+      const M=G.AtriumMentions;
+      let picked=null, first=null;
+      if (M) {
+        const viewRow=preparedView(project,doc,item,h.revision())?.rows[index] || W.view(project,doc,item,{host:h,mentions:M}).rows[index];
+        const spans=viewRow?.cells?.[0]?.spans;
+        if (spans?.length && typeof document!=="undefined") {
+          const mctx=document.createElement("canvas").getContext?.("2d");
+          if (mctx) mctx.font="1.65px system-ui";
+          const mark=viewRow.checked==null?"":viewRow.checked?"☑ ":"☐ ";
+          const widthOf=s=>mctx ? mctx.measureText(s).width : s.length*1.65*.55;
+          let dx=1.35 + (mark ? widthOf(mark) : 0);
+          for (const sp of spans) {
+            const w=widthOf(sp.text);
+            if (sp.target) {
+              first ||= sp.target;
+              if (x>=dx && x<=dx+w) { picked=sp.target; break; }
+            }
+            dx+=w;
+          }
+        }
+        if (!first) for (const seg of M.segments(r.text)) {
+          if (!seg.mention) continue;
+          first=M.resolveTarget(project,doc,seg.mention,h);
+          if (first) break;
+        }
+      }
+      const target=picked || first || (r.link?.docId && r.link?.itemId ? {kind:"item",docId:r.link.docId,itemId:r.link.itemId} : null);
+      if (target) {
+        if (M) M.jump(h,target);
+        else if (target.docId && target.itemId) {
+          if (h.currentId?.()!==target.docId) h.selectDocument?.(target.docId);
+          h.select?.([target.itemId]);
+          optional("AtriumMentions").then(m=>m?.jump?.(h,target));
+        }
+        return true;
+      }
+      return false;
     }
     if (item.widget.type==="link" && index===0 && W.safeURL(item.widget.state.url)) {
       try {Promise.resolve(W.openURL(item.widget.state.url)).catch(error=>h.info?.(error.message));}
