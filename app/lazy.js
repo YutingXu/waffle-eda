@@ -38,6 +38,7 @@ globalThis.AtriumLazy = (() => {
     AtriumRichText: {scripts:["notebook/rich-text.js"],deps:["AtriumNotebook","AtriumRichTextView"]},
     AtriumRichTextEditor: {scripts:["notebook/rich-text-editor.js"],css:["notebook/rich-text-editor.css"],deps:["AtriumLayer","AtriumRichText"]},
     AtriumWireEdit: {scripts: ["schematic/wire-edit.js"]}, AtriumSchCurves: {scripts: ["schematic/sch-curves.js"]},
+    AtriumSchClusters: {scripts: ["schematic/sch-clusters.js"]},
     AtriumCanvasInput: {scripts: ["canvas/canvas-input.js"], deps:["AtriumWireEdit"]},
     AtriumActiveBarMenu: {scripts: ["editor/active-bar-menu.js", "editor/bars.js"], deps:["AtriumLayer"]},
     AtriumToolbarsPage: {scripts: ["editor/toolbars-page.js"], deps: ["AtriumUIKit", "AtriumActiveBarMenu"]},
@@ -556,7 +557,7 @@ globalThis.AtriumLazy = (() => {
     ...[..."123456789"].flatMap(n => ["camera-store-" + n, "camera-recall-" + n])]);
   register("AtriumSelectionMemory", {scripts: ["editor/selection-memory.js"], css: ["canvas/camera.css"], deps: ["AtriumCamera"]},
     ["selection-memory", ...[..."123456789"].flatMap(n => ["selmem-store-" + n, "selmem-add-" + n, "selmem-recall-" + n])]);
-  register("AtriumMinimap", {scripts: ["canvas/minimap.js"], css: ["canvas/camera.css"], deps: ["AtriumCamera"]}, ["minimap"]);
+  register("AtriumMinimap", {scripts: ["canvas/minimap.js"], css: ["canvas/camera.css"], deps: ["AtriumCamera", "AtriumSchClusters"]}, ["minimap"]);
   register("AtriumMotionUI", {scripts: ["ui/motion.js"]});
   register("AtriumSpatialMotion", {scripts: ["ui/spatial-motion.js"], css: ["ui/spatial-motion.css"], deps: ["AtriumMotionUI"]});
   register("AtriumTooltip", {scripts:["ui/tooltip.js"],deps:["AtriumMotionUI","AtriumCanvasHover"]});

@@ -9,7 +9,7 @@ globalThis.AtriumMinimap = (() => {
   const W = 220, H = 150, PAD = 6;
   const EMPTY_LAYERS = new Set();
   const host = () => globalThis.AtriumNavHost;
-  let box = null, base = null, over = null, scratch = null, cache = null, baseJob = null, frame = 0, lastRect = "", dragging = false, appearance = 0;
+  let box = null, base = null, over = null, tip = null, scratch = null, cache = null, baseJob = null, frame = 0, lastRect = "", dragging = false, appearance = 0, hotCluster = null, clusterRev = 0;
 
   const token = name => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || null; } catch { return null; } };
   // The theme colours a sheet's bitmap reads. A board's come from AtriumPCBAppearance, which has its own event.
@@ -105,14 +105,37 @@ globalThis.AtriumMinimap = (() => {
     if (paint) e.paint = [m.ox + paint[0]*m.k-pad,m.oy + paint[1]*m.k-pad,m.ox + paint[2]*m.k+pad,m.oy + paint[3]*m.k+pad];
     return e;
   }
-  function fullPaint(d, pcb, hidden, dpr, fixed, outline, journal) {
+  function computeClusters(d, Hs, rawBounds) {
+    const S = globalThis.AtriumSchAppearance, C = globalThis.AtriumSchClusters;
+    if (!d || !S?.isInfinite?.(d) || !C?.cluster) return [];
+    return C.cluster(d, Hs?.defs?.() || new Map(), {drawingBounds: rawBounds});
+  }
+  function syncHotCluster(clusters) {
+    hotCluster = hotCluster && clusters?.length ? clusters.find(cl => cl.id === hotCluster.id) || null : null;
+    syncTip();
+  }
+  function syncTip() {
+    if (!tip) return;
+    if (!hotCluster) {
+      tip.hidden = true;
+      tip.textContent = "";
+      if (over) delete over.dataset.hoverCluster;
+      return;
+    }
+    tip.textContent = hotCluster.name + " · " + hotCluster.count + (hotCluster.count === 1 ? " item" : " items");
+    tip.hidden = false;
+    if (over) over.dataset.hoverCluster = hotCluster.id;
+  }
+  function fullPaint(d, pcb, hidden, dpr, fixed, outline, journal, Hs) {
     const raw = fixed || itemsBounds(d), m = transform(paddedBounds(raw)), entries = new Map();
     base.width = W*dpr; base.height = H*dpr;
     const ctx = base.getContext("2d");
     background(ctx,d,m,dpr,pcb); paintItems(ctx,d.items,m,pcb,hidden);
     if (journal && globalThis.AtriumSpatial) d.items.forEach((i,n) => entries.set(i.id,entry(i,m,pcb,hidden,fixed,n)));
     const canPatch=!!journal && entries.size===d.items.length && !entries.has(undefined) && !!globalThis.AtriumSpatial;
-    cache = {doc:d, kind:d.kind, pcb, length:d.items.length, appearance, fixed, raw, outline, m, entries, canPatch, index:null, dpr, hidden:new Set(hidden), journal, tokens:pcb ? null : sheetTokens()};
+    const clusters = computeClusters(d, Hs, fixed || raw);
+    cache = {doc:d, kind:d.kind, pcb, length:d.items.length, appearance, fixed, raw, outline, m, entries, canPatch, index:null, dpr, hidden:new Set(hidden), journal, tokens:pcb ? null : sheetTokens(), clusters, clusterRev: ++clusterRev};
+    syncHotCluster(clusters);
     lastRect = "";
   }
   function mappingChanged(c, old, next) {
@@ -196,8 +219,13 @@ globalThis.AtriumMinimap = (() => {
     const sameItems = sameBase && c.journal.items===journal.items && c.length===d.items.length;
     if (sameItems || sameBase && patchItems(c,d,pcb,hidden,store.recordedChanges(d,c.journal.seq))) {
       c.journal = journal;
+      if (infinite && !sameItems) {
+        c.clusters = computeClusters(d, Hs, fixed || c.raw);
+        c.clusterRev = ++clusterRev;
+        syncHotCluster(c.clusters);
+      }
     } else {
-      fullPaint(d,pcb,hidden,dpr,fixed,outline,journal);
+      fullPaint(d,pcb,hidden,dpr,fixed,outline,journal,Hs);
     }
     requestOverlay();
   }
@@ -253,6 +281,90 @@ globalThis.AtriumMinimap = (() => {
     if (reuseBaseAfterEdit()) requestOverlay();
     else schedule();
   }
+  function clusterScreenRect(cl, m) {
+    const a = m.to([cl.bounds[0], cl.bounds[1]]), b = m.to([cl.bounds[2], cl.bounds[3]]);
+    const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+    const pad = 2, minS = 6;
+    let rx = x0 - pad, ry = y0 - pad;
+    const rw = Math.max(minS, x1 - x0 + 2 * pad), rh = Math.max(minS, y1 - y0 + 2 * pad);
+    if (x1 - x0 + 2 * pad < minS) rx = (x0 + x1) / 2 - minS / 2;
+    if (y1 - y0 + 2 * pad < minS) ry = (y0 + y1) / 2 - minS / 2;
+    const cx0 = Math.max(1, Math.min(W - 3, rx)), cy0 = Math.max(1, Math.min(H - 3, ry));
+    const cx1 = Math.max(cx0 + 2, Math.min(W - 1, rx + rw)), cy1 = Math.max(cy0 + 2, Math.min(H - 1, ry + rh));
+    return [cx0, cy0, cx1 - cx0, cy1 - cy0];
+  }
+  function clusterAt(e) {
+    if (!over || !cache?.clusters?.length || cache.doc !== host()?.doc?.()) return null;
+    const r = over.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const mx = (e.clientX - r.left) * (W / r.width), my = (e.clientY - r.top) * (H / r.height), hitPad = 2;
+    if (mx < 0 || mx > W || my < 0 || my > H) return null;
+    let best = null, bestArea = Infinity;
+    for (const cl of cache.clusters) {
+      const [rx, ry, rw, rh] = clusterScreenRect(cl, cache.m);
+      if (mx >= rx - hitPad && mx <= rx + rw + hitPad && my >= ry - hitPad && my <= ry + rh + hitPad) {
+        const area = rw * rh;
+        if (area < bestArea) { best = cl; bestArea = area; }
+      }
+    }
+    return best;
+  }
+  function pillRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
+  }
+  function fitPillText(ctx, text, maxW) {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let end = text.length;
+    while (end > 1 && ctx.measureText(text.slice(0, end) + "…").width > maxW) end--;
+    return text.slice(0, end) + "…";
+  }
+  const boxesOverlap = (a, b) => a[0] < b[2] + 2 && a[2] + 2 > b[0] && a[1] < b[3] + 2 && a[3] + 2 > b[1];
+  function drawClusterPills(ctx, clusters, m, hot, colors) {
+    if (!clusters?.length) return;
+    ctx.save();
+    ctx.font = "500 10px -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.direction = "ltr";
+    const items = clusters.map(cl => {
+      const r = clusterScreenRect(cl, m);
+      return {cl, r, area: r[2] * r[3], hot: hot?.id === cl.id};
+    }).sort((a, b) => Number(b.hot) - Number(a.hot) || b.area - a.area);
+    const placed = [[W - 28, 0, W, 24]];
+    if (hot) placed.push([0, H - 20, W, H]);
+    for (const {cl, r: [rx, ry, rw, rh], hot: isHot} of items) {
+      const rawLabel = isHot ? cl.name + " · " + cl.count : cl.name;
+      const text = fitPillText(ctx, rawLabel, isHot ? 124 : 88);
+      const pw = Math.min(isHot ? 132 : 96, Math.ceil(ctx.measureText(text).width) + 8), ph = 13;
+      const clampX = x => Math.max(2, Math.min(W - pw - 2, x));
+      const clampY = y => Math.max(2, Math.min(H - ph - 2, y));
+      const candidates = [
+        [clampX(rx), clampY(ry - ph - 2)],
+        [clampX(rx + 2), clampY(ry + 2)],
+        [clampX(rx), clampY(ry + rh + 2)],
+        [clampX(rx + 2), clampY(ry + rh - ph - 2)]
+      ];
+      let chosen = null;
+      for (const [px, py] of candidates) {
+        const boxRect = [px, py, px + pw, py + ph];
+        if (!placed.some(p => boxesOverlap(p, boxRect))) { chosen = boxRect; break; }
+      }
+      if (!chosen) continue;
+      placed.push(chosen);
+      const [px, py] = chosen;
+      pillRect(ctx, px + .5, py + .5, pw - 1, ph - 1, 3);
+      ctx.fillStyle = colors.overlayBg;
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = isHot ? colors.accent : colors.lineStrong;
+      ctx.stroke();
+      ctx.fillStyle = colors.ink;
+      ctx.fillText(text, px + 4, py + ph / 2 + .5);
+    }
+    ctx.restore();
+  }
   // The visible area of the active view, drawn over the bitmap.
   function overlay() {
     frame = 0;
@@ -261,16 +373,60 @@ globalThis.AtriumMinimap = (() => {
     if (!over || !v || !c || !cache || cache.doc !== d) return;
     const a = v.screenToWorld([0, 0]), b = v.screenToWorld([c.clientWidth, c.clientHeight]), m = cache.m;
     const p = m.to([Math.min(a[0], b[0]), Math.min(a[1], b[1])]), q = m.to([Math.max(a[0], b[0]), Math.max(a[1], b[1])]);
-    const dpr = ratio(), key = [dpr, appearance, p, q].flat().map(x => x.toFixed(1)).join(",");
+    const dpr = ratio();
+    const key = [dpr, appearance, cache.clusterRev || 0, hotCluster?.id || "", ...p.map(x => x.toFixed(1)), ...q.map(x => x.toFixed(1))].join(",");
     if (key === lastRect) return; lastRect = key;
     const ctx = over.getContext("2d");
     if (over.width !== Math.floor(W*dpr) || over.height !== Math.floor(H*dpr)) { over.width = W*dpr; over.height = H*dpr; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    const colors = {
+      lineStrong: token("--line-strong") || "#5a5a5a",
+      overlayBg: token("--overlay") || "#2d2d2d",
+      ink: token("--ink") || "#e2e2e2",
+      accent: token("--accent") || "#4c8dff",
+      tintAccent: token("--tint-accent") || "rgba(80,140,255,.15)"
+    };
+    const clusters = cache.clusters;
+    if (clusters?.length) {
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = colors.lineStrong;
+      for (const cl of clusters) {
+        if (hotCluster && cl.id === hotCluster.id) continue;
+        const [rx, ry, rw, rh] = clusterScreenRect(cl, m);
+        ctx.setLineDash(cl.kind === "auto" ? [3, 2] : []);
+        ctx.strokeRect(Math.round(rx) + .5, Math.round(ry) + .5, Math.max(2, Math.round(rw) - 1), Math.max(2, Math.round(rh) - 1));
+      }
+      ctx.restore();
+    }
     const x = Math.max(-1, Math.min(W + 1, p[0])), y = Math.max(-1, Math.min(H + 1, p[1])), x2 = Math.max(-1, Math.min(W + 1, q[0])), y2 = Math.max(-1, Math.min(H + 1, q[1]));
-    ctx.fillStyle = token("--tint-accent") || "rgba(80,140,255,.15)"; ctx.fillRect(x, y, x2 - x, y2 - y);
-    ctx.strokeStyle = token("--accent") || "#4c8dff"; ctx.lineWidth = 1.5; ctx.strokeRect(x + .5, y + .5, Math.max(2, x2 - x - 1), Math.max(2, y2 - y - 1));
+    ctx.fillStyle = colors.tintAccent; ctx.fillRect(x, y, x2 - x, y2 - y);
+    ctx.strokeStyle = colors.accent; ctx.lineWidth = 1.5; ctx.strokeRect(x + .5, y + .5, Math.max(2, x2 - x - 1), Math.max(2, y2 - y - 1));
+    if (hotCluster && clusters?.includes(hotCluster)) {
+      const [rx, ry, rw, rh] = clusterScreenRect(hotCluster, m);
+      ctx.fillStyle = colors.tintAccent;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = colors.accent;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(Math.round(rx) + .5, Math.round(ry) + .5, Math.max(2, Math.round(rw) - 1), Math.max(2, Math.round(rh) - 1));
+    }
+    drawClusterPills(ctx, clusters, m, hotCluster, colors);
   }
   function requestOverlay() { if (!frame && visible()) frame = requestAnimationFrame(overlay); }
+  function zoomToCluster(cl) {
+    const Hs = host(), v = Hs?.view?.(), c = Hs?.canvas?.();
+    if (!v || !c || !cl?.bounds || !cache || cache.doc !== Hs?.doc?.()) return;
+    const cam = v.camera();
+    const next = globalThis.AtriumNavCommon?.cameraFor
+      ? AtriumNavCommon.cameraFor(cl.bounds, c.clientWidth || 800, c.clientHeight || 600, cam, {margin: .18, maxFactor: Infinity})
+      : null;
+    if (!next) return;
+    const target = {...cam, ...next};
+    globalThis.AtriumCamera?.settle?.();
+    if (globalThis.AtriumCamera?.flyTo) AtriumCamera.flyTo(target);
+    else { v.restoreCamera(target); Hs.redraw(); v.moving?.(); }
+    requestOverlay();
+  }
   // Move the main view so the clicked point is at its centre.
   function jump(e) {
     const Hs = host(), v = Hs?.view?.(); if (!v || !cache || cache.doc!==Hs?.doc?.()) return;
@@ -278,17 +434,55 @@ globalThis.AtriumMinimap = (() => {
     globalThis.AtriumCamera?.stopFly?.();
     v.restoreCamera({...v.camera(), cx: w[0], cy: w[1]}); Hs.redraw(); v.moving?.(); requestOverlay();
   }
+  function updateHover(e) {
+    const next = e && e.pointerType !== "touch" ? clusterAt(e) : null;
+    if ((next?.id || null) !== (hotCluster?.id || null)) {
+      hotCluster = next;
+      syncTip();
+      requestOverlay();
+    }
+  }
   function build() {
     box = AtriumNavCommon.el("aside", null, "cam-minimap"); box.setAttribute("aria-label", "Minimap"); box.title = "Minimap: click or drag to move the view";
     base = AtriumNavCommon.el("canvas", null, "cam-minimap-base"); over = AtriumNavCommon.el("canvas", null, "cam-minimap-view");
     for (const c of [base, over]) { c.style.width = W + "px"; c.style.height = H + "px"; }
+    tip = AtriumNavCommon.el("span", null, "ui-overlay-label cam-minimap-tip"); tip.hidden = true; tip.setAttribute("role", "status"); tip.setAttribute("aria-live", "polite");
     const close = AtriumNavCommon.el("button", "×", "cam-close ui-close vc-close cam-minimap-close"); close.dataset.fill = "overlay"; close.type = "button"; close.title = "Hide the minimap"; close.setAttribute("aria-label", "Hide the minimap");
     close.onclick = () => show(false);
-    box.append(base, over, close);
+    box.append(base, over, tip, close);
+    over.addEventListener("pointermove", e => {
+      if (dragging || e.pointerType === "touch") return;
+      updateHover(e);
+    });
+    over.addEventListener("pointerleave", () => updateHover(null));
     over.addEventListener("pointerdown", e => {
       if (e.button !== 0) return;
       e.preventDefault(); dragging = true;
-      globalThis.AtriumPointerDrag.follow(over, e, {move: jump, end: ev => { dragging = false; if (ev?.type === "pointerup") globalThis.AtriumCamera?.settle?.(); }});
+      const target = clusterAt(e);
+      if (target) {
+        const sx = e.clientX, sy = e.clientY;
+        let moved = false;
+        globalThis.AtriumPointerDrag.follow(over, e, {
+          move: ev => {
+            if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 4) moved = true;
+            if (moved) jump(ev);
+          },
+          end: ev => {
+            dragging = false;
+            if (ev?.type === "pointerup") {
+              if (!moved) zoomToCluster(target);
+              else globalThis.AtriumCamera?.settle?.();
+              updateHover(ev);
+            } else updateHover(null);
+          }
+        });
+        return;
+      }
+      globalThis.AtriumPointerDrag.follow(over, e, {move: jump, end: ev => {
+        dragging = false;
+        if (ev?.type === "pointerup") { globalThis.AtriumCamera?.settle?.(); updateHover(ev); }
+        else updateHover(null);
+      }});
       jump(e);
     });
     over.addEventListener("wheel", e => { e.preventDefault(); const Hs = host(), v = Hs?.view?.(); if (!v) return; v.zoom(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * .008)); Hs.redraw(); v.moving?.(); }, {passive: false});
@@ -302,7 +496,7 @@ globalThis.AtriumMinimap = (() => {
     if (!box) return;
     box.hidden = !on;
     if (on) { place(); schedule(); requestOverlay(); }
-    else { cancelPaint(); cache=null; dragging=false; }
+    else { cancelPaint(); cache=null; dragging=false; hotCluster=null; syncTip(); }
     globalThis.AtriumNavCommon?.setChecked?.("minimap", !!on);
     try { globalThis.AtriumCamera?.setPref?.("camera.minimap", !!on); } catch {}
   }
@@ -316,7 +510,7 @@ globalThis.AtriumMinimap = (() => {
       return null;
     });
     Hs.on("change", changed);
-    Hs.on("document", () => { if (box && !box.hidden) { place(); schedule(); requestOverlay(); } });
+    Hs.on("document", () => { if (box && !box.hidden) { hotCluster = null; syncTip(); place(); schedule(); requestOverlay(); } });
     const appearanceChanged = () => { appearance++; schedule(); requestOverlay(); };
     globalThis.addEventListener?.("atrium-pcb-appearance", appearanceChanged);
     // Any theme setting (motion, density, font size) fires this. Only colours the bitmap read rebuild
@@ -330,5 +524,5 @@ globalThis.AtriumMinimap = (() => {
     document.addEventListener("visibilitychange", powerChanged);
   }
   if (globalThis.AtriumNavCommon?.ready && globalThis.document) globalThis.AtriumNavCommon.ready(attach);
-  return {show, isOpen: () => !!box && !box.hidden, bounds, mapping, repaint() { cancelBase(); paintBase(); }};
+  return {show, isOpen: () => !!box && !box.hidden, bounds, mapping, clusters: () => cache?.clusters || [], repaint() { cancelBase(); paintBase(); }};
 })();
