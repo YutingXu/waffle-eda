@@ -450,7 +450,6 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   alteredLand.library.flatMap(d=>d.footprint?.pads||[]).find(p=>p.stackMode==="tmb").padStack.Bottom.w+=.0254;
   assert.throws(()=>prepare(persisted(alteredLand),bytes),/library definition/);
 
-<<<<<<< HEAD
   // Repeated prepare() calls hit the bounded OLE baseCache without mutating cached records or skipping read-back verifyResult.
   {
     const fresh=imported("FreshCacheTest-"+Date.now()+".PcbDoc",bytes);

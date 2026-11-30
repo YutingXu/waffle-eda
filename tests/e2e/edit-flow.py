@@ -136,7 +136,12 @@ class Flow:
             return None, "unreadable reply from the server (%s: %s)" % (type(error).__name__, str(error)[:200])
 
     def exchange(self, command, tool, args, transport):
-        last = lambda text: (text.strip().splitlines() or ["the server stopped"])[-1][:400]
+        def last(text):
+            lines = text.strip().splitlines()
+            for i in range(len(lines) - 1, -1, -1):
+                if lines[i].startswith("waffle: "):
+                    return " ".join(lines[i:])[:400]
+            return (lines or ["the server stopped"])[-1][:400]
         if transport == "cli":
             p = subprocess.run([*command, "--cli", tool, "--args", json.dumps(args)], capture_output=True, text=True,
                                timeout=900, stdin=subprocess.DEVNULL, cwd=self.source_dir)

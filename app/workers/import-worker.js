@@ -103,7 +103,7 @@
         value = {sha256, size: bytes.byteLength};
         if (data.operation === "inspect-manifest") value.manifest = AtriumIO.read(data.name, bytes).manifest;
       } else if (data.operation === "source-copy") {
-        modules(["source-copy"]);
+        modules(data.project ? ["source-copy", "polygon-pour"] : ["source-copy"]);
         value = AtriumSourceCopy.prepare(data.doc, data.library, inputBytes(data.buffer), data.project ? {project: data.project} : {});
       } else if (data.operation == null) {
         modules(["altium-io"]);
