@@ -914,15 +914,16 @@ globalThis.AtriumPolygonPour=(()=>{
     function componentBatch(task,cache){
       const {groups,shapes,K,hasBoard}=task,results=[],cap=componentWords();
       let snap=!!task.snap,words=0;
-      let offset=0;
+      // Where each shape's words start (spans), when the batch came packed.
+      const starts=task.packed?new Float64Array(task.nShapes+1):null;
+      if(starts)spans(task,(d,from,end,cls,sign,k,nt)=>{starts[k+1]=end+Math.max(0,nt);});
       const parts=groups.map(g=>{
         const n=g.indices.length,base={K,hasBoard,minArea:0,minSize:0};
         if(!task.packed)return {...base,shapes:shapes.slice(g.start,g.start+n),anchors:[]};
         // Each group is contiguous in the worker message. Hand its two spans
         // directly to WebAssembly, including when the group needs a second pass.
-        const head=task.head.subarray(4*g.start,4*(g.start+n)),start=offset;
-        for(let j=0;j<head.length;j+=4)offset+=head[j+2]+Math.max(0,head[j+3]);
-        return {...base,packed:1,nShapes:n,nAnchors:0,head,data:task.data.subarray(start,offset)};
+        const head=task.head.subarray(4*g.start,4*(g.start+n));
+        return {...base,packed:1,nShapes:n,nAnchors:0,head,data:task.data.subarray(starts[g.start],starts[g.start+n])};
       });
       const run=(i,snap)=>{
         const part=parts[i],exterior=groups[i].base;
@@ -1256,14 +1257,21 @@ globalThis.AtriumPolygonPour=(()=>{
       if(moveData&&cd instanceof Int32Array&&cd.byteOffset===0&&cd.byteLength===cd.buffer.byteLength)transfer.push(cd.buffer);
       return {task:{...rest,packed:1,nShapes:sh.length,nAnchors:an.length,head,data},transfer};
     }
-    function unpack(p){
-      const {packed,nShapes,nAnchors,head,data,...rest}=p,shapes=new Array(nShapes),anchors=new Array(nAnchors);let o=0,h=0;
+    // The packed layout in one place, for every reader of a packed task (unpack, componentBatch,
+    // pour-preview.js): shape(data, from, end, cls, sign, k, nTags) for each ring, data[from, end)
+    // (its nTags tags, when nTags >= 0, follow at end), then anchor(data, from, end, k) for each anchor.
+    function spans(p,shape,anchor){
+      const {head,data,nShapes,nAnchors}=p;let o=0,h=0;
       for(let k=0;k<nShapes;k++){
-        const cls=head[h++],sign=head[h++],nr=head[h++],nt=head[h++],ring=data.subarray(o,o+nr);o+=nr;
-        let tags=null;if(nt>=0){tags=data.subarray(o,o+nt);o+=nt;}
-        shapes[k]={cls,ring,sign,tags};
+        const cls=head[h++],sign=head[h++],nr=head[h++],nt=head[h++],end=o+nr;
+        shape?.(data,o,end,cls,sign,k,nt);o=end+Math.max(0,nt);
       }
-      for(let k=0;k<nAnchors;k++){const n=head[h++];anchors[k]=data.subarray(o,o+n);o+=n;}
+      if(anchor)for(let k=0;k<nAnchors;k++){const n=head[h++];anchor(data,o,o+n,k);o+=n;}
+    }
+    function unpack(p){
+      const {packed,nShapes,nAnchors,head,data,...rest}=p,shapes=new Array(nShapes),anchors=new Array(nAnchors);
+      spans(p,(d,from,end,cls,sign,k,nt)=>{shapes[k]={cls,ring:d.subarray(from,end),sign,tags:nt>=0?d.subarray(end,end+nt):null};},
+        (d,from,end,k)=>{anchors[k]=d.subarray(from,end);});
       return {...rest,shapes,anchors};
     }
     // Union-find over 0..n-1 (path halving; the smaller index is the root): the tile stitch's seams
@@ -1274,7 +1282,7 @@ globalThis.AtriumPolygonPour=(()=>{
       const join=(a,b)=>{a=find(a);b=find(b);if(a!==b)parent[a<b?b:a]=a<b?a:b;};
       return {find,join};
     }
-    return {unionFind,partitionSteps,solvePiece,componentSteps,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,convolution,boxSlit,shapeIslands};
+    return {unionFind,partitionSteps,solvePiece,componentSteps,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,convolution,boxSlit,shapeIslands};
   }
   // ------------------------------------------------------- tiled repour
   // PourTiles keeps each pour as a grid of square tiles in the pour's integer
