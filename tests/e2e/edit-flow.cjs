@@ -19,11 +19,13 @@ const fs = require("node:fs"), path = require("node:path"), zlib = require("node
 const request = JSON.parse(fs.readFileSync(0, "utf8"));
 require(path.join(request.root, "tests/e2e/modules.cjs")).load(request.root);
 const P = require("./pipeline.cjs");
+const S = require("./sch-oracle.cjs");
 const C = require("../formats/gerber-compare.cjs");
 const Raster = require("../altium-fidelity/raster.cjs");
 const {TOL, check} = P;
 
 const BOARD = /\.(pcbdoc|kicad_pcb|brd)$/i;
+const SCH = /\.(schdoc|kicad_sch|sch)$/i;
 const bytesOf = file => new Uint8Array(fs.readFileSync(file));
 const stageOf = (name, fn, results) => {
   try { return fn(); }
@@ -357,14 +359,205 @@ function altiumMutation(name, bytes, touched) {
   return file.write(replacements);
 }
 
+// ------------------------------------------------------------------ schematic oracle & mutations
+function readSchFiles(files) {
+  if (!files.length) return null;
+  if (/\.schdoc$/i.test(files[0].name)) return S.readAltiumSch(files[0].bytes);
+  if (/\.sch$/i.test(files[0].name)) return S.readEagleSch(files[0].bytes);
+  return S.readKicadSch(files.map(f => ({name:f.name, bytes:f.bytes})));
+}
+
+function altiumSchMutation(name, bytes) {
+  const file = AtriumSourceFile.open(bytes), fh = file.read("FileHeader");
+  if (!fh) return null;
+  const v = new DataView(fh.buffer, fh.byteOffset, fh.byteLength);
+  const frames = [];
+  for (let p = 0; p + 4 <= fh.length;) {
+    const hdr = v.getUint32(p, true), len = hdr & 0xffffff, flag = hdr >>> 24;
+    p += 4;
+    if (p + len > fh.length) break;
+    frames.push({flag, bytes:fh.subarray(p, p + len)});
+    p += len;
+  }
+  const textOf = b => Buffer.from(b).toString("latin1").replace(/\0+$/, "");
+  const packText = (t, oldLen) => Buffer.from(t + "\0".repeat(Math.max(1, oldLen - t.length)), "latin1");
+  let changed = false;
+  if (name === "saved-sch-swap-corrupt") {
+    for (const f of frames) {
+      if (f.flag !== 0) continue;
+      const t = textOf(f.bytes);
+      if (!/\|RECORD=2(\||$)/i.test(t)) continue;
+      const next = /\|SWAPIDPIN=[^|\0]*/i.test(t)
+        ? t.replace(/(\|SWAPIDPIN=)([^|\0]*)/i, (_, k, cur) => k + (cur === "0" || !cur ? "99" : "0"))
+        : t + "|SWAPIDPIN=99";
+      f.bytes = new Uint8Array(packText(next, f.bytes.length));
+      changed = true;
+      break;
+    }
+  } else if (name === "saved-sch-pin-electrical") {
+    for (const f of frames) {
+      if (f.flag !== 0) continue;
+      const t = textOf(f.bytes);
+      if (!/\|RECORD=2(\||$)/i.test(t) || !/\|ELECTRICAL=\d+/i.test(t)) continue;
+      const next = t.replace(/(\|ELECTRICAL=)(\d+)/i, (_, k, n) => k + ((+n + 1) % 8));
+      f.bytes = new Uint8Array(packText(next, f.bytes.length));
+      changed = true;
+      break;
+    }
+  } else if (name === "saved-sch-drop-wire") {
+    const idx = frames.findLastIndex(f => f.flag === 0 && /\|RECORD=27(\||$)/i.test(textOf(f.bytes)));
+    if (idx >= 0) { frames.splice(idx, 1); changed = true; }
+  } else if (name === "saved-sch-ref-change") {
+    for (const f of frames) {
+      if (f.flag !== 0) continue;
+      const t = textOf(f.bytes);
+      if (!/\|RECORD=34(\||$)/i.test(t) || !/\|TEXT=[^|\0]*/i.test(t)) continue;
+      const next = t.replace(/(\|TEXT=)[^|\0]*/i, (_, k) => k + "EDIT_FLOW_MUTATION");
+      f.bytes = new Uint8Array(packText(next, f.bytes.length));
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return null;
+  const total = frames.reduce((s, f) => s + 4 + f.bytes.length, 0);
+  const out = new Uint8Array(total), ov = new DataView(out.buffer);
+  for (let i = 0, p = 0; i < frames.length; i++) {
+    ov.setUint32(p, ((frames[i].flag & 0xff) << 24) | frames[i].bytes.length, true);
+    out.set(frames[i].bytes, p + 4);
+    p += 4 + frames[i].bytes.length;
+  }
+  return file.write(new Map([["fileheader", out]]));
+}
+
+function kicadSchMutation(name, text) {
+  if (name === "saved-sch-pin-electrical") {
+    const m = /\(pin (input|bidirectional|output|open_collector|passive|tri_state|open_emitter|power_in|power_out|unspecified) /.exec(text);
+    if (!m) return null;
+    const alt = m[1] === "passive" ? "output" : "passive";
+    return text.slice(0, m.index + 5) + alt + text.slice(m.index + 5 + m[1].length);
+  }
+  if (name === "saved-sch-drop-wire") {
+    const w = list(text, "wire");
+    return w && text.slice(0, w[0]) + text.slice(w[1]);
+  }
+  if (name === "saved-sch-ref-change") {
+    for (let pos = 0; ;) {
+      const s = list(text, "symbol", pos);
+      if (!s) return null;
+      const body = text.slice(s[0], s[1]);
+      if (/^\(symbol \(lib_id /.test(body)) {
+        const m = /\(property "Reference" "([^"#][^"]*)"/.exec(body);
+        if (m) {
+          const oldRef = m[1], esc = oldRef.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const patched = body
+            .replace(new RegExp('(\\(property "Reference" ")' + esc + '(")'), '$1EDIT_FLOW_MUTATION$2')
+            .replace(new RegExp('(\\(reference ")' + esc + '(")', "g"), '$1EDIT_FLOW_MUTATION$2');
+          return text.slice(0, s[0]) + patched + text.slice(s[1]);
+        }
+      }
+      pos = s[0] + 8;
+    }
+  }
+  return null;
+}
+
+function eagleSchMutation(name, text) {
+  if (name === "saved-sch-pin-electrical") {
+    const m = /<pin [^>]*direction="(?!sup")([^"]*)"/.exec(text);
+    if (!m) return null;
+    const alt = m[1] === "pas" ? "out" : "pas";
+    const at = m.index + m[0].indexOf('direction="' + m[1] + '"') + 11;
+    return text.slice(0, at) + alt + text.slice(at + m[1].length);
+  }
+  if (name === "saved-sch-drop-wire") {
+    const nets = text.indexOf("<nets>");
+    if (nets < 0) return null;
+    const w = text.indexOf("<wire ", nets);
+    if (w < 0) return null;
+    return text.slice(0, w) + text.slice(text.indexOf("/>", w) + 2);
+  }
+  if (name === "saved-sch-ref-change") {
+    const m = /<part name="([^"]+)"[^>]*deviceset="(?!.*-supply")[^"]+"/.exec(text);
+    if (!m) return null;
+    const esc = m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return text
+      .replace(new RegExp('(<part name=")' + esc + '(")'), '$1EDIT_FLOW_MUTATION$2')
+      .replace(new RegExp('(<instance part=")' + esc + '(")', "g"), '$1EDIT_FLOW_MUTATION$2')
+      .replace(new RegExp('(<pinref part=")' + esc + '(")', "g"), '$1EDIT_FLOW_MUTATION$2');
+  }
+  return null;
+}
+
+function applySchMutation(name, schFiles) {
+  if (!name || !schFiles.length) return false;
+  for (const f of schFiles) {
+    if (/\.schdoc$/i.test(f.name)) {
+      const bin = altiumSchMutation(name, f.bytes);
+      if (bin) { f.bytes = new Uint8Array(bin); return true; }
+    } else if (/\.kicad_sch$/i.test(f.name)) {
+      const txt = kicadSchMutation(name, new TextDecoder().decode(f.bytes));
+      if (txt) { f.bytes = new TextEncoder().encode(txt); return true; }
+    } else if (/\.sch$/i.test(f.name)) {
+      const txt = eagleSchMutation(name, new TextDecoder().decode(f.bytes));
+      if (txt) { f.bytes = new TextEncoder().encode(txt); return true; }
+    }
+  }
+  return false;
+}
+
+function schCompareChecks(prefix, want, got, touchedRefs, opts = {}) {
+  const cmp = S.compareSchematics(want, got, {...opts, touchedRefs});
+  const strip = list => list.filter(item => {
+    const ref = String(item).split(/[:.#]/)[0].toUpperCase();
+    return !touchedRefs.has(ref);
+  });
+  const missingC = strip(cmp.components.missing), extraC = strip(cmp.components.extra), wrongV = strip(cmp.components.wrongValue);
+  const wrongPos = strip(cmp.pins.wrongPos);
+  const pinErrs = [
+    ...cmp.pins.missing.map(p => "missing pin " + p),
+    ...cmp.pins.extra.map(p => "extra pin " + p),
+    ...cmp.pins.wrongName.map(p => "pin name " + p),
+    ...cmp.pins.wrongElectrical.map(p => "pin electrical " + p),
+    ...cmp.pins.wrongSwapGroup.map(p => "pin swapGroup " + p),
+    ...cmp.pins.wrongHidden.map(p => "pin hidden " + p),
+    ...wrongPos.map(p => "pin pos " + p),
+  ];
+  const compErrs = [
+    ...missingC.map(c => "missing " + c),
+    ...extraC.map(c => "extra " + c),
+    ...wrongV.map(c => "value " + c),
+  ];
+  const netErrs = [
+    ...cmp.nets.missing.map(n => "missing net " + n),
+    ...cmp.nets.extra.map(n => "extra net " + n),
+  ];
+  return [
+    check(prefix + ".components", !compErrs.length, {
+      matched:cmp.components.matched, missing:missingC.length, extra:extraC.length, wrongValue:wrongV.length,
+    }, compErrs),
+    check(prefix + ".pins", !pinErrs.length, {
+      compared:cmp.pins.compared, missing:cmp.pins.missing.length, extra:cmp.pins.extra.length,
+      wrongName:cmp.pins.wrongName.length, wrongElectrical:cmp.pins.wrongElectrical.length,
+      wrongSwapGroup:cmp.pins.wrongSwapGroup.length, wrongHidden:cmp.pins.wrongHidden.length, wrongPos:wrongPos.length,
+    }, pinErrs),
+    check(prefix + ".nets", !netErrs.length, {
+      groups:cmp.nets.groups, savedGroups:cmp.nets.savedGroups, missing:cmp.nets.missing.length, extra:cmp.nets.extra.length,
+    }, netErrs),
+  ];
+}
+
 // ------------------------------------------------------------------ checkpoint
 function run() {
   const results = [], stage = request.stage;
   const touched = {refs:new Set((request.touched?.refs || []).map(r => r.toUpperCase())), nets:new Set(request.touched?.nets || []), moved:request.touched?.moved || [],
-    unlocked:new Set((request.touched?.unlocked || []).map(r => r.toUpperCase())), locked:new Set((request.touched?.locked || []).map(r => r.toUpperCase()))};
-  const original = {name:request.original.name, bytes:bytesOf(request.original.path)};
-  const before = stageOf(stage + ".original-read", () => P.oracleBoard(original), results);
+    unlocked:new Set((request.touched?.unlocked || []).map(r => r.toUpperCase())), locked:new Set((request.touched?.locked || []).map(r => r.toUpperCase())),
+    schRefs:new Set((request.touched?.schRefs || []).map(r => r.toUpperCase()))};
+  const original = request.original ? {name:request.original.name, bytes:bytesOf(request.original.path)} : null;
+  const before = original ? stageOf(stage + ".original-read", () => P.oracleBoard(original), results) : null;
+  const origSchFiles = (request.originalSch || []).map(f => ({name:f.name, bytes:bytesOf(f.path)}));
+  const beforeSch = origSchFiles.length ? stageOf(stage + ".sch-original-read", () => readSchFiles(origSchFiles), results) : null;
   const model = stageOf(stage + ".native-open", () => nativeModel(request.native), results);
+  const modelSch = model && origSchFiles.length ? stageOf(stage + ".sch-native-open", () => S.readWaffleSch(model), results) : null;
   let mutationApplied = null;
   for (const entry of request.saved) {
     const prefix = stage + "." + entry.target, refusal = request.refuse?.[entry.target];
@@ -378,10 +571,37 @@ function run() {
       else results.push(check(prefix + ".saved", false, {error:String(entry.error).slice(0, 300)}));
       continue;
     }
+
+    const savedSchFiles = entry.files.filter(f => SCH.test(f.name)).map(f => ({name:f.name, bytes:bytesOf(f.path)}));
+    if (request.mutation && savedSchFiles.length && /^saved-sch-/.test(request.mutation)) {
+      if (applySchMutation(request.mutation, savedSchFiles)) mutationApplied = true;
+    }
+    if (savedSchFiles.length && origSchFiles.length) {
+      const afterSch = stageOf(prefix + ".sch.oracle-read", () => readSchFiles(savedSchFiles), results);
+      if (afterSch) {
+        results.push(check(prefix + ".sch.structure", !afterSch.issues.length, {issues:afterSch.issues.length}, afterSch.issues));
+        const sameFormatSch = beforeSch && beforeSch.format === afterSch.format;
+        if (sameFormatSch) stageOf(prefix + ".sch.untouched", () => results.push(...schCompareChecks(prefix + ".sch.untouched", beforeSch, afterSch, touched.schRefs, {
+          checkHidden:afterSch.format !== "eagle-sch",
+          allowSheetOffset:afterSch.format === "kicad-sch",
+        })), results);
+        if (modelSch) stageOf(prefix + ".sch.model", () => results.push(...schCompareChecks(prefix + ".sch.model", modelSch, afterSch, new Set(), {
+          checkHidden:afterSch.format !== "eagle-sch",
+          allowSheetOffset:afterSch.format === "kicad-sch",
+        })), results);
+      }
+    }
+
+    if (!original || request.boardless) {
+      if (!savedSchFiles.length) results.push(check(prefix + ".saved", false, {error:"the save wrote no schematic file", files:entry.files.map(f => f.name)}));
+      else results.push(check(prefix + ".saved", true, {file:savedSchFiles[0].name, bytes:savedSchFiles[0].bytes.length}));
+      continue;
+    }
+
     const file = entry.files.find(f => BOARD.test(f.name));
     if (!file) { results.push(check(prefix + ".saved", false, {error:"the save wrote no board file", files:entry.files.map(f => f.name)})); continue; }
     const saved = {name:file.name, bytes:bytesOf(file.path)};
-    if (request.mutation) {
+    if (request.mutation && !/^saved-sch-/.test(request.mutation)) {
       const text = (/\.kicad_pcb$/i.test(saved.name) ? MUTATIONS : /\.brd$/i.test(saved.name) ? EAGLE_MUTATIONS : {})[request.mutation]?.(new TextDecoder().decode(saved.bytes));
       const binary = !text && /\.pcbdoc$/i.test(saved.name) ? altiumMutation(request.mutation, saved.bytes, touched) : null;
       mutationApplied = !!text || !!binary || mutationApplied === true;

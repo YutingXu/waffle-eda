@@ -3,5 +3,7 @@
   "mutations": ["roundrect-to-round", "any-pad-to-round", "track-width", "track-endpoint", "layer-remap", "drop-polygon", "pour-outline-stroke"],
   "editFlow": ["saved-footprint-shift", "saved-segment-width", "saved-drop-segment", "saved-pad-net", "saved-track-net", "saved-pad-swap", "saved-drop-lock"],
   "editFlowEagle": ["saved-eagle-element-shift", "saved-eagle-wire-width", "saved-eagle-drop-wire", "saved-eagle-pad-net", "saved-eagle-wire-signal", "saved-eagle-pad-swap", "saved-eagle-unlock"],
-  "editFlowAltium": ["saved-altium-footprint-shift", "saved-altium-turn", "saved-altium-unlock", "saved-altium-drop-track", "saved-altium-track-net", "saved-altium-fill-shift"]
+  "editFlowAltium": ["saved-altium-footprint-shift", "saved-altium-turn", "saved-altium-unlock", "saved-altium-drop-track", "saved-altium-track-net", "saved-altium-fill-shift"],
+  "editFlowSch": ["saved-sch-pin-electrical", "saved-sch-drop-wire", "saved-sch-ref-change"],
+  "editFlowAltiumSch": ["saved-sch-swap-corrupt", "saved-sch-pin-electrical", "saved-sch-drop-wire", "saved-sch-ref-change"]
 }

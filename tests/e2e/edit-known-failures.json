@@ -89,6 +89,95 @@
     "drag.kicad.films",
     "rework.kicad.films"
    ]
+  },
+  {
+   "project": "kicad-sch-edit",
+   "bug": "[Fixed in PR A] KiCad schematic exporter maps electrical=7 (power) to \"unspecified\" instead of \"power_in\" (app/formats/kicad-schematic.js), which also drops the implicit global VCC net connection on hidden power_in pin U1.8.",
+   "checks": [
+    "clean.kicad.sch.untouched.pins",
+    "clean.kicad.sch.untouched.nets",
+    "clean.kicad.sch.model.pins",
+    "clean.kicad.sch.model.nets",
+    "sch_edit.kicad.sch.untouched.pins",
+    "sch_edit.kicad.sch.untouched.nets",
+    "sch_edit.kicad.sch.model.pins",
+    "sch_edit.kicad.sch.model.nets"
+   ]
+  },
+  {
+   "project": "pidp11-io-expander-edit",
+   "bug": "[Fixed in PR A] KiCad schematic exporter maps electrical=7 (power) to \"unspecified\" instead of \"power_in\" (app/formats/kicad-schematic.js), losing the power electrical type on 7 schematic pins.",
+   "checks": [
+    "clean.kicad.sch.model.pins",
+    "slide.kicad.sch.model.pins",
+    "drag.kicad.sch.model.pins",
+    "rework.kicad.sch.model.pins",
+    "sch_edit.kicad.sch.model.pins"
+   ]
+  },
+  {
+   "project": "demo-eagle-edit",
+   "bug": "[Fixed in PR A] Eagle schematic exporter writes GND supply symbol art with negated Y coordinates so it points UP (+3.81 mm) instead of DOWN (app/formats/export-eagle.js).",
+   "checks": [
+    "clean.eagle.sch.structure",
+    "slide.eagle.sch.structure",
+    "drag.eagle.sch.structure",
+    "rework.eagle.sch.structure",
+    "sch_edit.eagle.sch.structure"
+   ]
+  },
+  {
+   "project": "demo-eagle-edit",
+   "bug": "Eagle schematic exporter falls back to pin numbers (\"1\"..\"7\") instead of symbol pin names (\"-IN\", \"+IN\", \"OUT\") on IC1 because demo-eagle.brd has no SO8 package for IC1 (app/formats/export-eagle.js pinSymbols).",
+   "checks": [
+    "clean.eagle.sch.untouched.pins",
+    "clean.eagle.sch.model.pins",
+    "slide.eagle.sch.untouched.pins",
+    "slide.eagle.sch.model.pins",
+    "drag.eagle.sch.untouched.pins",
+    "drag.eagle.sch.model.pins",
+    "rework.eagle.sch.untouched.pins",
+    "rework.eagle.sch.model.pins",
+    "sch_edit.eagle.sch.untouched.pins",
+    "sch_edit.eagle.sch.model.pins"
+   ]
+  },
+  {
+   "project": "census-eagle-edit",
+   "bug": "[Fixed in PR A] Eagle schematic exporter writes VCC supply symbol art with negated Y coordinates so it points DOWN (-2.54 mm) instead of UP (app/formats/export-eagle.js).",
+   "checks": [
+    "clean.eagle.sch.structure",
+    "slide.eagle.sch.structure",
+    "drag.eagle.sch.structure",
+    "rework.eagle.sch.structure",
+    "sch_edit.eagle.sch.structure"
+   ]
+  },
+  {
+   "project": "census-eagle-edit",
+   "bug": "tests/fixtures/census/eagle/census.sch defines U1 with QFN11 (11 pads including pad 7 and B1 on GND@2) while census.brd defines U1 with QFN-CENSUS (5 pads: 1, 2, 3, EP, B1); Eagle export links U1 to QFN-CENSUS, dropping stacked pin U1.7 and naming unmatched pins by pad number (app/formats/export-eagle.js).",
+   "checks": [
+    "clean.eagle.sch.untouched.pins",
+    "clean.eagle.sch.untouched.nets",
+    "clean.eagle.sch.model.pins",
+    "clean.eagle.sch.model.nets",
+    "slide.eagle.sch.untouched.pins",
+    "slide.eagle.sch.untouched.nets",
+    "slide.eagle.sch.model.pins",
+    "slide.eagle.sch.model.nets",
+    "drag.eagle.sch.untouched.pins",
+    "drag.eagle.sch.untouched.nets",
+    "drag.eagle.sch.model.pins",
+    "drag.eagle.sch.model.nets",
+    "rework.eagle.sch.untouched.pins",
+    "rework.eagle.sch.untouched.nets",
+    "rework.eagle.sch.model.pins",
+    "rework.eagle.sch.model.nets",
+    "sch_edit.eagle.sch.untouched.pins",
+    "sch_edit.eagle.sch.untouched.nets",
+    "sch_edit.eagle.sch.model.pins",
+    "sch_edit.eagle.sch.model.nets"
+   ]
   }
  ],
  "limits": {
@@ -115,6 +204,15 @@
    }
   },
   "pidp11-io-expander-edit": {
+   "clean.kicad.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 0,
+    "wrongElectrical": 7,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
    "clean.kicad.films": {
     "differing": 2,
     "xorMm2.GTL": 7.779,
@@ -137,29 +235,16 @@
     "xorMm2.GTP": 0,
     "xorMm2.GM1": 0
    },
+   "slide.kicad.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 0,
+    "wrongElectrical": 7,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
    "slide.kicad.films": {
-    "differing": 2,
-    "xorMm2.GTL": 7.779,
-    "xorMm2.GBL": 7.779,
-    "xorMm2.GTO": 0.001,
-    "xorMm2.GBO": 0,
-    "xorMm2.GTS": 0,
-    "xorMm2.GBS": 0,
-    "xorMm2.GTP": 0,
-    "xorMm2.GM1": 0
-   },
-   "drag.kicad.films": {
-    "differing": 2,
-    "xorMm2.GTL": 7.779,
-    "xorMm2.GBL": 7.779,
-    "xorMm2.GTO": 0.001,
-    "xorMm2.GBO": 0,
-    "xorMm2.GTS": 0,
-    "xorMm2.GBS": 0,
-    "xorMm2.GTP": 0,
-    "xorMm2.GM1": 0
-   },
-   "rework.kicad.films": {
     "differing": 2,
     "xorMm2.GTL": 7.779,
     "xorMm2.GBL": 7.779,
@@ -181,6 +266,26 @@
     "xorMm2.GTP": 0,
     "xorMm2.GM1": 0
    },
+   "drag.kicad.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 0,
+    "wrongElectrical": 7,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "drag.kicad.films": {
+    "differing": 2,
+    "xorMm2.GTL": 7.779,
+    "xorMm2.GBL": 7.779,
+    "xorMm2.GTO": 0.001,
+    "xorMm2.GBO": 0,
+    "xorMm2.GTS": 0,
+    "xorMm2.GBS": 0,
+    "xorMm2.GTP": 0,
+    "xorMm2.GM1": 0
+   },
    "turn.altium-source-copy.films": {
     "differing": 2,
     "xorMm2.GTL": 1.324,
@@ -191,10 +296,174 @@
     "xorMm2.GBS": 0,
     "xorMm2.GTP": 0,
     "xorMm2.GM1": 0
+   },
+   "rework.kicad.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 0,
+    "wrongElectrical": 7,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "rework.kicad.films": {
+    "differing": 2,
+    "xorMm2.GTL": 7.779,
+    "xorMm2.GBL": 7.779,
+    "xorMm2.GTO": 0.001,
+    "xorMm2.GBO": 0,
+    "xorMm2.GTS": 0,
+    "xorMm2.GBS": 0,
+    "xorMm2.GTP": 0,
+    "xorMm2.GM1": 0
+   },
+   "sch_edit.kicad.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 0,
+    "wrongElectrical": 7,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
    }
   },
-  "demo-eagle-edit": {},
+  "demo-eagle-edit": {
+   "clean.eagle.sch.structure": {
+    "issues": 1
+   },
+   "clean.eagle.sch.untouched.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "clean.eagle.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "slide.eagle.sch.structure": {
+    "issues": 1
+   },
+   "slide.eagle.sch.untouched.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "slide.eagle.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "drag.eagle.sch.structure": {
+    "issues": 1
+   },
+   "drag.eagle.sch.untouched.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "drag.eagle.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "rework.eagle.sch.structure": {
+    "issues": 1
+   },
+   "rework.eagle.sch.untouched.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "rework.eagle.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "sch_edit.eagle.sch.structure": {
+    "issues": 1
+   },
+   "sch_edit.eagle.sch.untouched.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "sch_edit.eagle.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   }
+  },
   "census-eagle-edit": {
+   "clean.eagle.sch.structure": {
+    "issues": 1
+   },
+   "clean.eagle.sch.untouched.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "clean.eagle.sch.untouched.nets": {
+    "missing": 1,
+    "extra": 1
+   },
+   "clean.eagle.sch.model.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "clean.eagle.sch.model.nets": {
+    "missing": 1,
+    "extra": 1
+   },
    "clean.eagle.untouched.pads": {
     "changed": 4,
     "unattributed": 4
@@ -218,6 +487,35 @@
     "xorMm2.GBP": 0,
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
+   },
+   "slide.eagle.sch.structure": {
+    "issues": 1
+   },
+   "slide.eagle.sch.untouched.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "slide.eagle.sch.untouched.nets": {
+    "missing": 1,
+    "extra": 1
+   },
+   "slide.eagle.sch.model.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "slide.eagle.sch.model.nets": {
+    "missing": 1,
+    "extra": 1
    },
    "slide.eagle.untouched.pads": {
     "changed": 4,
@@ -243,6 +541,35 @@
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    },
+   "drag.eagle.sch.structure": {
+    "issues": 1
+   },
+   "drag.eagle.sch.untouched.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "drag.eagle.sch.untouched.nets": {
+    "missing": 1,
+    "extra": 1
+   },
+   "drag.eagle.sch.model.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "drag.eagle.sch.model.nets": {
+    "missing": 1,
+    "extra": 1
+   },
    "drag.eagle.pads": {
     "missing": 2,
     "extra": 2,
@@ -263,6 +590,35 @@
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    },
+   "rework.eagle.sch.structure": {
+    "issues": 1
+   },
+   "rework.eagle.sch.untouched.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "rework.eagle.sch.untouched.nets": {
+    "missing": 1,
+    "extra": 1
+   },
+   "rework.eagle.sch.model.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "rework.eagle.sch.model.nets": {
+    "missing": 1,
+    "extra": 1
+   },
    "rework.eagle.pads": {
     "missing": 2,
     "extra": 2,
@@ -282,6 +638,35 @@
     "xorMm2.GBP": 0,
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
+   },
+   "sch_edit.eagle.sch.structure": {
+    "issues": 1
+   },
+   "sch_edit.eagle.sch.untouched.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "sch_edit.eagle.sch.untouched.nets": {
+    "missing": 1,
+    "extra": 1
+   },
+   "sch_edit.eagle.sch.model.pins": {
+    "missing": 1,
+    "extra": 0,
+    "wrongName": 6,
+    "wrongElectrical": 0,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "sch_edit.eagle.sch.model.nets": {
+    "missing": 1,
+    "extra": 1
    }
   },
   "census-kicad-edit": {
@@ -415,6 +800,60 @@
     "xorMm2.GTP": 0.499,
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
+   }
+  },
+  "kicad-sch-edit": {
+   "clean.kicad.sch.untouched.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 0,
+    "wrongElectrical": 2,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "clean.kicad.sch.untouched.nets": {
+    "missing": 1,
+    "extra": 0
+   },
+   "clean.kicad.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 0,
+    "wrongElectrical": 2,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "clean.kicad.sch.model.nets": {
+    "missing": 1,
+    "extra": 0
+   },
+   "sch_edit.kicad.sch.untouched.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 0,
+    "wrongElectrical": 2,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "sch_edit.kicad.sch.untouched.nets": {
+    "missing": 1,
+    "extra": 0
+   },
+   "sch_edit.kicad.sch.model.pins": {
+    "missing": 0,
+    "extra": 0,
+    "wrongName": 0,
+    "wrongElectrical": 2,
+    "wrongSwapGroup": 0,
+    "wrongHidden": 0,
+    "wrongPos": 0
+   },
+   "sch_edit.kicad.sch.model.nets": {
+    "missing": 1,
+    "extra": 0
    }
   }
  }

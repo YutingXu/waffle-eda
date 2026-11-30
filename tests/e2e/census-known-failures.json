@@ -1,4 +1,15 @@
 {
  "comment": "Source content the census cannot account for after import today (tests/e2e/census.cjs): neither held in the model, nor named in the Import Report, nor declared outside a design's meaning. One row per fixture and check. 'lost' is proven: the census looked and the model does not hold it. 'unmapped' means the census has no check for the field yet, so nothing has looked. A listed check that passes fails the run until it is removed; node tests/e2e/census.cjs --update-known rewrites the list.",
- "failures": []
+ "failures": [
+  {
+   "fixture": "altium-sch-pidp11",
+   "check": "Pin (RECORD=2).SWAPIDPART",
+   "bug": "61 pins carry SWAPIDPART=\"¦&¦\" (part/gate swap identifier), which app/formats/sch-import.js neither imports nor reports in the Import Report."
+  },
+  {
+   "fixture": "altium-sch-pidp11",
+   "check": "Component (RECORD=1).ISMIRRORED",
+   "bug": "7 components carry ISMIRRORED=T in PiDP11IOExpander.SchDoc, which app/formats/sch-import.js neither sets on item.mirror nor reports in the Import Report."
+  }
+ ]
 }
