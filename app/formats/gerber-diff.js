@@ -277,9 +277,11 @@ globalThis.AtriumGerberDiff = (() => {
     swA.style.setProperty("--swatch", tokenColor("--danger", root) || "currentColor");
     swB.style.setProperty("--swatch", tokenColor("--ok-ink", root) || "currentColor");
 
-    // Synchronized cameras
+    // Synchronized cameras + optional GPU surfaces
     const viewA = parser.createCamView(canvasBefore);
     const viewB = parser.createCamView(canvasAfter);
+    const gpuA = G.AtriumCanvasGPU?.createCamSurface?.(canvasBefore, { alpha: true, onChange: scheduleDraw }) || null;
+    const gpuB = G.AtriumCanvasGPU?.createCamSurface?.(canvasAfter, { alpha: false, onChange: scheduleDraw }) || null;
 
     function syncCamera(cam) {
       viewA.restoreCamera(cam);
@@ -385,32 +387,37 @@ globalThis.AtriumGerberDiff = (() => {
       return { bw, bh, dpr };
     }
 
-    function paintSingleCanvas(canvas, entry, cam, { transparent = false, color = null, clusterBox = null } = {}) {
+    function paintSingleCanvas(canvas, gpu, entry, cam, { transparent = false, color = null, clusterBox = null } = {}) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       const { bw, bh, dpr } = boundedSize(canvas);
+      const bg = tokenColor("--canvas-bg", stage) || "#000000";
+      const layerColor = color || colorFor(entry, 0);
+      const alpha = transparent ? state.onion : 0.92;
+      const layers = entry?.shapes?.length ? [{ visible: true, shapes: entry.shapes, color: layerColor, opacity: 1 }] : [];
+      const gpuDrawn = !!gpu?.render?.(layers, { ...cam, dpr }, { bg, transparent, alpha });
 
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      if (transparent) {
+      if (gpuDrawn || transparent) {
         ctx.clearRect(0, 0, bw, bh);
       } else {
-        ctx.fillStyle = tokenColor("--canvas-bg", stage) || "#000000";
+        ctx.fillStyle = bg;
         ctx.fillRect(0, 0, bw, bh);
       }
 
       const v = parser.createCamView(canvas);
       v.restoreCamera(cam);
       const mat = v.matrix(dpr);
-      const viewport = parser.camViewportFor(bw, bh, mat);
 
-      if (entry?.shapes?.length) {
+      if (!gpuDrawn && entry?.shapes?.length) {
+        const viewport = parser.camViewportFor(bw, bh, mat);
         const drawn = parser.paintLayerBuffer(offACtx, bw, bh, mat, entry.shapes, {
           viewport,
-          color: color || colorFor(entry, 0)
+          color: layerColor
         });
         if (drawn) {
-          ctx.globalAlpha = transparent ? state.onion : 0.92;
+          ctx.globalAlpha = alpha;
           ctx.drawImage(offA, 0, 0);
         }
       }
@@ -426,74 +433,83 @@ globalThis.AtriumGerberDiff = (() => {
       ctx.restore();
     }
 
-    function paintXorCanvas(canvas, pair, cam, clusterBox) {
+    function paintXorCanvas(canvas, gpu, pair, cam, clusterBox) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       const { bw, bh, dpr } = boundedSize(canvas);
+      const bg = tokenColor("--canvas-bg", stage) || "#000000";
+      const colorA = tokenColor("--danger", root) || "#f0706a";
+      const colorB = tokenColor("--ok-ink", root) || "#9fe0b0";
+      const colorMatch = tokenColor("--muted", root) || "#b9b9b9";
+      const gpuDrawn = !!gpu?.renderDiff?.(pair, { ...cam, dpr }, {
+        bg, colorA, colorB, colorMatch, matchAlpha: 0.28, diffAlpha: 0.95
+      });
 
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = tokenColor("--canvas-bg", stage) || "#000000";
-      ctx.fillRect(0, 0, bw, bh);
+      if (gpuDrawn) {
+        ctx.clearRect(0, 0, bw, bh);
+      } else {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, bw, bh);
+      }
 
       const v = parser.createCamView(canvas);
       v.restoreCamera(cam);
       const mat = v.matrix(dpr);
-      const viewport = parser.camViewportFor(bw, bh, mat);
 
-      const hasA = !!(pair?.a?.shapes?.length) && parser.paintLayerBuffer(offACtx, bw, bh, mat, pair.a.shapes, { viewport, monochrome: true });
-      const hasB = !!(pair?.b?.shapes?.length) && parser.paintLayerBuffer(offBCtx, bw, bh, mat, pair.b.shapes, { viewport, monochrome: true });
+      if (!gpuDrawn) {
+        const viewport = parser.camViewportFor(bw, bh, mat);
+        const hasA = !!(pair?.a?.shapes?.length) && parser.paintLayerBuffer(offACtx, bw, bh, mat, pair.a.shapes, { viewport, monochrome: true });
+        const hasB = !!(pair?.b?.shapes?.length) && parser.paintLayerBuffer(offBCtx, bw, bh, mat, pair.b.shapes, { viewport, monochrome: true });
 
-      const colorA = tokenColor("--danger", root) || "#f0706a";
-      const colorB = tokenColor("--ok-ink", root) || "#9fe0b0";
-      const colorMatch = tokenColor("--muted", root) || "#b9b9b9";
-
-      // Matched region (dimmed reference context)
-      if (hasA && hasB) {
-        offDiffCtx.setTransform(1, 0, 0, 1, 0, 0);
-        offDiffCtx.globalCompositeOperation = "source-over";
-        offDiffCtx.clearRect(0, 0, bw, bh);
-        offDiffCtx.drawImage(offA, 0, 0);
-        offDiffCtx.globalCompositeOperation = "source-in";
-        offDiffCtx.drawImage(offB, 0, 0);
-        offDiffCtx.fillStyle = colorMatch;
-        offDiffCtx.fillRect(0, 0, bw, bh);
-        ctx.globalAlpha = 0.28;
-        ctx.drawImage(offDiff, 0, 0);
-      }
-
-      // Only in A
-      if (hasA) {
-        offDiffCtx.setTransform(1, 0, 0, 1, 0, 0);
-        offDiffCtx.globalCompositeOperation = "source-over";
-        offDiffCtx.clearRect(0, 0, bw, bh);
-        offDiffCtx.drawImage(offA, 0, 0);
-        if (hasB) {
-          offDiffCtx.globalCompositeOperation = "destination-out";
-          offDiffCtx.drawImage(offB, 0, 0);
-        }
-        offDiffCtx.globalCompositeOperation = "source-in";
-        offDiffCtx.fillStyle = colorA;
-        offDiffCtx.fillRect(0, 0, bw, bh);
-        ctx.globalAlpha = 0.95;
-        ctx.drawImage(offDiff, 0, 0);
-      }
-
-      // Only in B
-      if (hasB) {
-        offDiffCtx.setTransform(1, 0, 0, 1, 0, 0);
-        offDiffCtx.globalCompositeOperation = "source-over";
-        offDiffCtx.clearRect(0, 0, bw, bh);
-        offDiffCtx.drawImage(offB, 0, 0);
-        if (hasA) {
-          offDiffCtx.globalCompositeOperation = "destination-out";
+        // Matched region (dimmed reference context)
+        if (hasA && hasB) {
+          offDiffCtx.setTransform(1, 0, 0, 1, 0, 0);
+          offDiffCtx.globalCompositeOperation = "source-over";
+          offDiffCtx.clearRect(0, 0, bw, bh);
           offDiffCtx.drawImage(offA, 0, 0);
+          offDiffCtx.globalCompositeOperation = "source-in";
+          offDiffCtx.drawImage(offB, 0, 0);
+          offDiffCtx.fillStyle = colorMatch;
+          offDiffCtx.fillRect(0, 0, bw, bh);
+          ctx.globalAlpha = 0.28;
+          ctx.drawImage(offDiff, 0, 0);
         }
-        offDiffCtx.globalCompositeOperation = "source-in";
-        offDiffCtx.fillStyle = colorB;
-        offDiffCtx.fillRect(0, 0, bw, bh);
-        ctx.globalAlpha = 0.95;
-        ctx.drawImage(offDiff, 0, 0);
+
+        // Only in A
+        if (hasA) {
+          offDiffCtx.setTransform(1, 0, 0, 1, 0, 0);
+          offDiffCtx.globalCompositeOperation = "source-over";
+          offDiffCtx.clearRect(0, 0, bw, bh);
+          offDiffCtx.drawImage(offA, 0, 0);
+          if (hasB) {
+            offDiffCtx.globalCompositeOperation = "destination-out";
+            offDiffCtx.drawImage(offB, 0, 0);
+          }
+          offDiffCtx.globalCompositeOperation = "source-in";
+          offDiffCtx.fillStyle = colorA;
+          offDiffCtx.fillRect(0, 0, bw, bh);
+          ctx.globalAlpha = 0.95;
+          ctx.drawImage(offDiff, 0, 0);
+        }
+
+        // Only in B
+        if (hasB) {
+          offDiffCtx.setTransform(1, 0, 0, 1, 0, 0);
+          offDiffCtx.globalCompositeOperation = "source-over";
+          offDiffCtx.clearRect(0, 0, bw, bh);
+          offDiffCtx.drawImage(offB, 0, 0);
+          if (hasA) {
+            offDiffCtx.globalCompositeOperation = "destination-out";
+            offDiffCtx.drawImage(offA, 0, 0);
+          }
+          offDiffCtx.globalCompositeOperation = "source-in";
+          offDiffCtx.fillStyle = colorB;
+          offDiffCtx.fillRect(0, 0, bw, bh);
+          ctx.globalAlpha = 0.95;
+          ctx.drawImage(offDiff, 0, 0);
+        }
       }
 
       if (clusterBox) {
@@ -526,17 +542,17 @@ globalThis.AtriumGerberDiff = (() => {
       const box = activeCluster?.box || null;
 
       if (state.mode === "xor") {
-        paintXorCanvas(canvasAfter, pair, cam, box);
+        paintXorCanvas(canvasAfter, gpuB, pair, cam, box);
       } else {
         const distinctOverlay = state.mode === "overlay";
         const colorA = distinctOverlay ? (tokenColor("--danger", root) || colorFor(pair.a, 0)) : colorFor(pair.a, 0);
         const colorB = distinctOverlay ? (tokenColor("--ok-ink", root) || colorFor(pair.b, 1)) : colorFor(pair.b, 1);
-        paintSingleCanvas(canvasBefore, pair.a, cam, {
+        paintSingleCanvas(canvasBefore, gpuA, pair.a, cam, {
           transparent: distinctOverlay,
           color: colorA,
           clusterBox: box
         });
-        paintSingleCanvas(canvasAfter, pair.b, cam, {
+        paintSingleCanvas(canvasAfter, gpuB, pair.b, cam, {
           transparent: false,
           color: colorB,
           clusterBox: box
@@ -936,11 +952,20 @@ globalThis.AtriumGerberDiff = (() => {
       if (state.blinkTimer) { G.clearInterval(state.blinkTimer); state.blinkTimer = null; }
       ro?.disconnect();
       for (const rel of releases) rel();
+      gpuA?.dispose?.();
+      gpuB?.dispose?.();
     }
 
     return {
       root, canvasBefore, canvasAfter, viewA, viewB, apply, dispose,
       setMode, selectPair, flyToBox, fitAll, swapSets, loadPcbAs, loadFilesFor,
+      composite: (which = "after") => {
+        if (!state.disposed) renderCanvases();
+        const targetGpu = which === "before" ? gpuA : gpuB;
+        const targetCanvas = which === "before" ? canvasBefore : canvasAfter;
+        return (targetGpu?.status?.()?.renderer === "gpu" && targetGpu.composite?.()) || targetCanvas;
+      },
+      renderer: () => (gpuB?.status?.()?.renderer === "gpu" ? "gpu" : "2d"),
       state: () => state
     };
   }
