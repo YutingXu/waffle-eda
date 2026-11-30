@@ -577,8 +577,8 @@ globalThis.AtriumBoardShapeUI = (() => {
       panels[id] = el("section", null, "bsh-panel ui-dialog-body", {role: "tabpanel", id: "bsh-panel-" + id, "aria-labelledby": "bsh-tab-" + id});
     }
     tabs.addEventListener("keydown", e => {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      const ids = Object.keys(T), next = ids[(ids.indexOf(tab) + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      const ids = Object.keys(T), next = e.key === "Home" ? ids[0] : e.key === "End" ? ids[ids.length - 1] : ids[(ids.indexOf(tab) + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
       select(next); buttons[next].focus(); e.preventDefault();
     });
     d.append(head, tabs, ...Object.values(panels), foot);
