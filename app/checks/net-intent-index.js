@@ -159,11 +159,16 @@ globalThis.AtriumNetIntentIndex = (() => {
     return f;
   }
   function boardPatch(f, ids, items) {
+    let changed = false;
     for (const id of ids) {
-      boardApply(f, id, f.by.get(id), -1); f.by.delete(id);
+      const previous = f.by.get(id);
       const live = items.get(id), c = live && contribution(live, f.defs, f.doc.id);
+      if (!previous && !c) continue;
+      changed = true;
+      boardApply(f, id, previous, -1); f.by.delete(id);
       if (c) { f.by.set(id, c); boardApply(f, id, c, 1); }
     }
+    return changed;
   }
   // Per-document memo. With the undo store, the journal says what changed since the last read; without
   // it (MCP, tests) every read is fresh unless the caller passes a generation.
@@ -177,8 +182,17 @@ globalThis.AtriumNetIntentIndex = (() => {
       try { ch = e?.seq != null ? U.changed(doc, e.seq) : null; } catch { ch = null; }
       try { v = U.documentVersions(doc, project); } catch { v = null; }
       if (v && e && e.lib === lib && e.libLen === lib?.length && e.libv === v.library && ch?.ids) {
-        if (doc.kind === "pcb") { if (ch.ids.size) { e.f.defs = defs; boardPatch(e.f, ch.ids, ch.items); e.f.gen++; stats.patched++; } else stats.reused++; f = e.f; }
-        else {
+        if (doc.kind === "pcb") {
+          let patched = false;
+          if (ch.ids.size) {
+            const defsChanged = e.f.defs !== defs;
+            e.f.defs = defs;
+            patched = boardPatch(e.f, ch.ids, ch.items) || defsChanged;
+          }
+          // Edits with no old or new net contribution leave the merged electrical facts valid.
+          if (patched) { e.f.gen++; stats.patched++; } else stats.reused++;
+          f = e.f;
+        } else {
           let electrical = false;
           for (const id of ch.ids) { const live = ch.items.get(id); if (!live || ELECTRICAL.has(live.kind) || e.kinds.has(id)) { electrical = true; break; } }
           f = electrical ? fresh() : (stats.reused++, e.f);

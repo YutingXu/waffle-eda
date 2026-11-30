@@ -353,109 +353,8 @@
     "TS2810": "`new Promise(resolve => ... resolve())`: TypeScript wants a JSDoc type argument before resolve() may be called without a value. Calling it so is correct JavaScript."
   },
   "expected": {
-    "app/formats/altium-export.js": {
-      "TS2322": 3
-    },
-    "app/pcb/autoplace.js": {
-      "TS2362": 1,
-      "TS2363": 1
-    },
-    "app/editor/crossprobe.js": {
-      "TS2345": 3
-    },
-    "app/history/diff-model.js": {
-      "TS2345": 1,
-      "TS2362": 1,
-      "why": "Date arithmetic on a value the checker types as Date|number, and requestIdleCallback's options typed through a setTimeout fallback."
-    },
-    "app/pcb/diffpair.js": {
-      "TS2339": 3
-    },
-    "app/formats/drawing.js": {
+    "app/automation/scripting.js": {
       "TS2339": 2
-    },
-    "app/schematic/eco.js": {
-      "TS2339": 3,
-      "why": "Rows extended after creation (row.pin) and the optional AtriumRooms.fromECO/addRoom fallbacks after ecoRoom. Reviewed: no bug."
-    },
-    "app/workers/extension-host-worker.js": {
-      "TS2683": 1
-    },
-    "app/extension-host/extension-registry.js": {
-      "TS2339": 1,
-      "TS2556": 1
-    },
-    "app/formats/import-eagle.js": {
-      "TS2345": 5,
-      "TS2554": 1,
-      "why": "Items built as plain objects (kind widens to string, so they do not match the Item union) and defaulted callbacks typed as zero-argument. Annotating the builders with JSDoc @type clears these."
-    },
-    "app/formats/import-easyeda.js": {
-      "TS2339": 5,
-      "TS2345": 3,
-      "why": "Items built as plain objects (kind widens to string) and shape records extended after creation. Annotating the builders clears these."
-    },
-    "app/formats/import-kicad.js": {
-      "TS2345": 3,
-      "why": "Items built as plain objects (kind widens to string)."
-    },
-    "app/workers/import-worker.js": {
-      "TS2769": 1
-    },
-    "app/formats/ipc2581.js": {
-      "TS2322": 1,
-      "TS2554": 1
-    },
-    "app/formats/kicad-export.js": {
-      "TS2339": 1,
-      "TS2741": 2
-    },
-    "app/formats/kicad-schematic.js": {
-      "TS2365": 2
-    },
-    "app/library/library-editor.js": {
-      "TS2345": 1
-    },
-    "app/pcb/multi-route.js": {
-      "TS2741": 1
-    },
-    "app/schematic/netlist.js": {
-      "TS2345": 2,
-      "TS2739": 1,
-      "why": "Items built as plain objects (kind widens to string) and Atrium.instantiate's widened result."
-    },
-    "app/library/parts.js": {
-      "TS2345": 1,
-      "TS2362": 2
-    },
-    "app/core/path-record.js": {
-      "TS2322": 1,
-      "TS2339": 2
-    },
-    "app/pcb/pcb-draw.js": {
-      "TS2350": 2
-    },
-    "app/formats/pcb-import.js": {
-      "TS2339": 2,
-      "TS2345": 2,
-      "why": "Items built as plain objects (kind widens to string) and a {} record filled later."
-    },
-    "app/pcb/pcb-text.js": {
-      "TS2339": 2,
-      "why": "A {} record filled later."
-    },
-    "app/pcb/pin-swap.js": {
-      "TS2345": 3
-    },
-    "app/pcb/pour-manager.js": {
-      "TS2362": 1,
-      "TS2363": 1
-    },
-    "app/project/recover.js": {
-      "TS2367": 1
-    },
-    "app/pcb/router.js": {
-      "TS2741": 1
     },
     "app/checks/rule-sets.js": {
       "TS2554": 1
@@ -464,12 +363,48 @@
       "TS2339": 7,
       "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
     },
-    "app/schematic/sch-appearance.js": {
-      "TS2345": 1
+    "app/core/path-record.js": {
+      "TS2322": 1,
+      "TS2339": 2
     },
-    "app/schematic/sch-author.js": {
+    "app/editor/crossprobe.js": {
+      "TS2345": 2
+    },
+    "app/editor/search-index.js": {
+      "TS2345": 2,
+      "TS2769": 1
+    },
+    "app/extension-host/extension-registry.js": {
       "TS2339": 1,
-      "TS2559": 1
+      "TS2556": 1
+    },
+    "app/formats/drawing.js": {
+      "TS2339": 2
+    },
+    "app/formats/import-eagle.js": {
+      "TS2345": 5,
+      "TS2554": 1,
+      "why": "Items built as plain objects (kind widens to string, so they do not match the Item union) and defaulted callbacks typed as zero-argument. Annotating the builders with JSDoc @type clears these."
+    },
+    "app/formats/import-easyeda.js": {
+      "TS2339": 5,
+      "TS2345": 2,
+      "why": "Items built as plain objects (kind widens to string) and shape records extended after creation. Annotating the builders clears these."
+    },
+    "app/formats/import-kicad.js": {
+      "TS2345": 3,
+      "why": "Items built as plain objects (kind widens to string)."
+    },
+    "app/formats/ipc2581.js": {
+      "TS2322": 1,
+      "TS2554": 1
+    },
+    "app/formats/kicad-schematic.js": {
+      "TS2365": 2
+    },
+    "app/formats/pcb-import.js": {
+      "TS2345": 2,
+      "why": "Items built as plain objects (kind widens to string) and a {} record filled later."
     },
     "app/formats/sch-import.js": {
       "TS2345": 10,
@@ -478,22 +413,48 @@
     "app/formats/sch-patch.js": {
       "TS2345": 1
     },
-    "app/schematic/sch-place.js": {
-      "TS2345": 2
-    },
-    "app/automation/scripting.js": {
-      "TS2339": 2
-    },
-    "app/editor/search-index.js": {
-      "TS2345": 2,
-      "TS2769": 1
-    },
     "app/formats/sexpr.js": {
       "TS2339": 2,
       "why": "A custom Error.fatal flag and a union of importer modules where only some have link()."
     },
-    "app/analysis/sim-menu.js": {
-      "TS2339": 1
+    "app/history/diff-model.js": {
+      "TS2345": 1,
+      "TS2362": 1,
+      "why": "Date arithmetic on a value the checker types as Date|number, and requestIdleCallback's options typed through a setTimeout fallback."
+    },
+    "app/library/library-editor.js": {
+      "TS2345": 1
+    },
+    "app/library/parts.js": {
+      "TS2345": 1,
+      "TS2362": 2
+    },
+    "app/pcb/autoplace.js": {
+      "TS2362": 1,
+      "TS2363": 1
+    },
+    "app/pcb/diffpair.js": {
+      "TS2339": 3
+    },
+    "app/pcb/multi-route.js": {
+      "TS2741": 1
+    },
+    "app/pcb/pcb-draw.js": {
+      "TS2350": 2
+    },
+    "app/pcb/pcb-text.js": {
+      "TS2339": 2,
+      "why": "A {} record filled later."
+    },
+    "app/pcb/pin-swap.js": {
+      "TS2345": 1
+    },
+    "app/pcb/pour-manager.js": {
+      "TS2362": 1,
+      "TS2363": 1
+    },
+    "app/pcb/router.js": {
+      "TS2741": 1
     },
     "app/pcb/stackup.js": {
       "TS2339": 2,
@@ -508,8 +469,33 @@
       "TS2322": 1,
       "TS2339": 1
     },
-    "app/editor/whats-new.js": {
-      "TS2339": 2
+    "app/project/recover.js": {
+      "TS2367": 1
+    },
+    "app/schematic/eco.js": {
+      "TS2339": 3,
+      "why": "Rows extended after creation (row.pin) and the optional AtriumRooms.fromECO/addRoom fallbacks after ecoRoom. Reviewed: no bug."
+    },
+    "app/schematic/netlist.js": {
+      "TS2345": 2,
+      "TS2739": 1,
+      "why": "Items built as plain objects (kind widens to string) and Atrium.instantiate's widened result."
+    },
+    "app/schematic/sch-appearance.js": {
+      "TS2345": 1
+    },
+    "app/schematic/sch-author.js": {
+      "TS2339": 1,
+      "TS2559": 1
+    },
+    "app/schematic/sch-place.js": {
+      "TS2345": 2
+    },
+    "app/workers/extension-host-worker.js": {
+      "TS2683": 1
+    },
+    "app/workers/import-worker.js": {
+      "TS2769": 1
     }
   }
 }

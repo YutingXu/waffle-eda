@@ -138,14 +138,14 @@ COMMANDS = {
     # objects
     "add_items": cmd("Add primitives in the model's item format (lengths in mm). Shapes by kind: "
                      "track {kind:'track', points:[[x,y],...] or arc:{kind:'arc',c:[cx,cy],r,start,end,ccw}, layer, width, net?}; "
-                     "via {kind:'via', x, y, diameter, drill, net?, fromLayer?, toLayer?}; "
-                     "pad {kind:'pad', x, y, w, h, shape?, drill?, plated?, holeOnly?, slotLength?, slotAngle?, layer?, net?, number?}; "
+                     "via {kind:'via', x, y, diameter, drill, net?, fromLayer?, toLayer?, maskExpansion?, shape?, ipcSides?}; "
+                     "pad {kind:'pad', x, y, w, h, shape?, drill?, plated?, holeOnly?, slotLength?, slotAngle?, layer?, net?, number?, maskExpansion?, pasteExpansion?}; "
                      "label {kind:'label', x, y, text, layer?, size?, width?, angle?, justify?, mirrored?} (size=height, width=stroke); "
                      "graphic {kind:'graphic', points:[[x,y],...] or arc:{kind:'arc',...}, layer?, width?, fill?, closed?, keepout?, keepoutRestrictions?}; "
-                     "polygon {kind:'polygon', points:[[x,y],...], layer, net?, name?, priority?, connectStyle?, clearance?, fill?, keepout?, keepoutRestrictions?}; "
-                     "part {kind:'part', def, x, y, ref, value, angle?, layer?, pinNets?}; "
+                     "polygon {kind:'polygon', points:[[x,y],...], layer, net?, name?, priority?, connectStyle?, viaConnectStyle?, pourOverSameNet?, clearance?, fillMode? ('solid'|'hatched'|'outline'), keepout?, keepoutRestrictions?}; "
+                     "part {kind:'part', def, x, y, ref, value, angle?, layer?, pinNets?, link?, refAt?, valueAt?, boardLabels?, model3d?}; "
                      "wire {kind:'wire', points:[[x,y],...]}; junction {kind:'junction', x, y}; "
-                     "netlabel {kind:'netlabel', x, y, text, angle?}; power {kind:'power', x, y, text, style?, direction?}; "
+                     "netlabel {kind:'netlabel', x, y, text, angle?, size?}; power {kind:'power', x, y, text, style?, direction?}; "
                      "port {kind:'port', x, y, text, io?, angle?}. Canonical layers: Top, Bottom, Inner 1, Silk, Bottom silk, Keepout, Multi.",
                      "edit", (),
                      dict(document_id=DOC, items={"type": "array", "minItems": 1, "maxItems": 500, "items": {
@@ -153,6 +153,26 @@ COMMANDS = {
                      ["items"]),
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
                               dict(document_id=DOC, id=S()), ["id"]),
+    "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt). Refuses locked parts unless include_locked is true.",
+                           "edit", ("pcb-edit",),
+                           dict(document_id=DOC, include_locked=LOCKED, changes={
+                               "type": "array", "minItems": 1, "maxItems": 500,
+                               "items": {
+                                   "type": "object", "additionalProperties": False, "minProperties": 2,
+                                   "properties": {
+                                       "component_id": S(), "designator": S(64),
+                                       "ref": S(64, minLength=1), "value": S(512),
+                                       "x": MM(-10000, 10000), "y": MM(-10000, 10000),
+                                       "angle": {"type": "number", "minimum": -360, "maximum": 360},
+                                       "mirror": BOOL, "layer": {"enum": ["Top", "Bottom"]},
+                                       "link": S(256), "dnp": BOOL,
+                                       "parameters": {"type": ["object", "null"], "maxProperties": 200,
+                                                      "additionalProperties": {"type": ["string", "null"], "maxLength": 1000}},
+                                       "refAt": {"type": ["array", "null"], "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2},
+                                       "valueAt": {"type": ["array", "null"], "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2},
+                                   },
+                               },
+                           }), ["changes"]),
     # document settings
     "set_grid": cmd("Set a document's snap grid (mm).", "edit", (), dict(document_id=DOC, grid={"type": "number", "minimum": 0.001, "maximum": 100}), ["grid"]),
     "set_units": cmd("Set the project's display units.", "edit", (), dict(units={"enum": ["mm", "mil"]}), ["units"]),

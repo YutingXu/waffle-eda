@@ -325,8 +325,8 @@ async function exerciseResolvedView(request) {
       check(view.camera().scale !== before.scale,"real camera zoom changed");
       equal(host.selection(),["wire"],"real selection changed");
       check(take(project,board) === first,"view and selection changes reuse the same geometry");
-      // items: the authored items' own layers and extents, which online DRC reads without board copper.
-      equal(first.changes(token),{kind:"incremental",owners:[],layers:[],bounds:[],items:{layers:[],bounds:[]}},"same revision delta");
+      const emptyDamage = {layers:[],bounds:[]};
+      equal(first.changes(token),{kind:"incremental",owners:[],...emptyDamage,items:emptyDamage},"same revision delta");
       const cameraResolutions = resolved.length + trackResolutions.length;
       equal(cameraResolutions,0,"camera and selection resolve no owners");
 

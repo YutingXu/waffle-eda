@@ -316,7 +316,7 @@ globalThis.AtriumNoteFields = (() => {
           const pins=globalThis.Atrium?.pins?.(item,defs?.get?.(item.def),doc.kind) || [];
           const pin=pins.find(p=>String(p.number)===pinRef) || pins.find(p=>lower(p.name)===lower(pinRef));
           if (pin) {
-            const r=Math.max(pin.w||0,pin.h||0,1.2)*1.5;
+            const r=Math.max(Number(pin.w)||0,Number(pin.h)||0,1.2)*1.5;
             pulseBox=[pin.at[0]-r,pin.at[1]-r,pin.at[0]+r,pin.at[1]+r];
           }
         }
