@@ -167,6 +167,20 @@ const extracted = P.extractArchive(zipBytes);
 assert.equal(extracted.length, 2, "extracts CAM files and skips DrillReport.txt and README.md");
 assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.TXT"]);
 
+// 5b. Clear-polarity-only (%LPC*%) layer keeps dark bbox null while exposing contentBox and file fit bounds
+{
+  const clearOnly = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,0.2*%\n%LPD*%\n%LPC*%\nD10*\nX1000000Y-2000000D02*\nX5000000Y-6000000D01*\nG36*\nX2000000Y-3000000D02*\nX4000000Y-3000000D01*\nX4000000Y-5000000D01*\nX2000000Y-5000000D01*\nX2000000Y-3000000D01*\nG37*\nM02*\n";
+  const g = P.parseGerber(clearOnly);
+  assert.equal(g.bbox, null, "dark-only bbox remains null for comparison");
+  assert.ok(Array.isArray(g.contentBox) && g.contentBox.every(Number.isFinite));
+  assert.ok(Math.abs(g.contentBox[0] - 0.9) < 1e-6 && Math.abs(g.contentBox[2] - 5.1) < 1e-6);
+  const f = P.parseFile("ClearOnly.gbo", clearOnly);
+  assert.deepEqual(f.bbox, g.contentBox, "parseFile exposes contentBox fallback as fit bbox");
+  assert.deepEqual(f.contentBox, g.contentBox);
+  const hit = P.hitInspect(f, [3.0, -4.0]);
+  assert.ok(hit && hit.polarity === "Clear (LPC)", "hitInspect inspects clear-only shapes");
+}
+
 // 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters (__testDone for JSC compatibility)
 globalThis.__testDone = (async () => {
   const refG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX5000000Y5000000D03*\nM02*\n";

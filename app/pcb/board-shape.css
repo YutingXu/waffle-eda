@@ -75,8 +75,6 @@
 #inspector .bsh-section .bsh-corner .bsh-num {width:52px}
 #inspector .bsh-section .bsh-row {gap:var(--s-4);margin:var(--s-4) 0 var(--s-6)}
 #inspector .bsh-section .bsh-sub {margin:var(--s-8) 0 var(--s-4)}
-/* Non-modal (show()): centred over the editor without a backdrop; the canvas stays live. */
-.bsh-dialog.ui-dialog[open]:not(:modal):not([data-docked=true]) {position:fixed;inset:0;margin:auto;z-index:var(--z-float)}
 .bsh-dialog[data-docked=true] .bsh-preview {min-height:180px}
 .bsh-dialog[data-docked=true] .bsh-svg {max-height:24vh}
 @media (max-width:720px) {

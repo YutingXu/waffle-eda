@@ -443,21 +443,24 @@ globalThis.AtriumTranslatorExports = (() => {
   }
   // These project-owned lists have no storage in the four design exporters. Count
   // authored entities only. Built-in empty defaults and derived output records add no row.
-  function projectWriter(write) {
+  function projectWriter(write, {keepsVariants = false} = {}) {
     return {export(model,options,report) {
       const result = write(model,options,report);
       if (!options.usedFeatures || options.scope !== "project") return result;
       const fields = [["variants","Assembly variant"],["outputJobs","Output job"],["bomViews","BOM view"],["layoutBlocks","Reusable layout block"]];
-      const add = (feature,item) => report.add(feature,"dropped",{file:model.name || "Project",object:item.id || item.name || feature},
-        "The exported project does not include this Waffle definition.");
-      for (const [field,kind] of fields) for (const item of model[field] || []) add(kind,item);
+      const add = (feature,item,status = "dropped",reason = "The exported project does not include this Waffle definition.") =>
+        report.add(feature,status,{file:model.name || "Project",object:item.id || item.name || feature},reason);
+      for (const [field,kind] of fields) {
+        const kept = field === "variants" && keepsVariants;
+        for (const item of model[field] || []) add(kind,item,kept ? "kept" : "dropped",kept ? undefined : "The exported project does not include this Waffle definition.");
+      }
       for (const item of Object.values(model.review?.records || {})) {
         if (item.type === "thread" || item.type === "reply") add(item.type === "thread" ? "Review thread" : "Review reply",item);
       }
       return result;
     }};
   }
-  return Object.freeze({kicad:projectWriter(kicad),altium:projectWriter(altium),
+  return Object.freeze({kicad:projectWriter(kicad),altium:projectWriter(altium,{keepsVariants:true}),
     eagle:projectWriter((...args) => globalThis.AtriumEagleExport.export(...args)),
     easyeda:projectWriter((...args) => globalThis.AtriumEasyEDAExport.export(...args)),"altium-source-copy":{export:sourceCopy},
     "waffle-library":{import:importLibrary,export:exportLibrary},"netlist-kicad":netlist("kicad"),"netlist-protel":netlist("protel"),"netlist-csv":netlist("csv")});

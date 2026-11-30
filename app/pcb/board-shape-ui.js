@@ -594,7 +594,7 @@ globalThis.AtriumBoardShapeUI = (() => {
     d.addEventListener("close", () => { document.removeEventListener("pointerup", follow, true); document.removeEventListener("keyup", follow, true); clearTimeout(pending); d.remove(); });
     document.body.append(d);
     refreshHead();
-    globalThis.AtriumShell?.adoptDialog?.(d, {actions, order: "provided", defaultAction: false}); d.show();
+    globalThis.AtriumShell?.adoptDialog?.(d, {actions, modeless: true, order: "provided", defaultAction: false}); d.show();
     const initial = T[opts.tab] ? opts.tab : (ctx.selection?.() || []).length ? "define" : current(live()) ? "dims" : "wizard";
     select(initial);
     return d;

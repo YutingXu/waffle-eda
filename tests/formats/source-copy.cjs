@@ -545,6 +545,60 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     rv.documents[0].items.splice(vIdx,1);
     assert.ok(prepare(persisted(rv),metaBytes).records.some(r=>r.startsWith("vias6/data#")));
   }
+
+  // Settled per-sheet componentClasses and poured internal powerPlane regions (plus reordered Altium regions) survive clean source-copy.
+  for(const mod of ["sch-objects","hierarchy","board-shape","component-classes","import-link","rules","project-rules","polygon-pour"]){
+    require(require("../support/app-source-paths.cjs").appFile(mod+".js"));
+  }
+  {
+    const baseName="PiDP11IOExpander.PcbDoc";
+    const baseBytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",baseName));
+    const parsed=AtriumIO.read(baseName,baseBytes),bdoc=parsed.documents[0];
+    const part=bdoc.items.find(i=>i.kind==="part");
+    assert.ok(part);
+    const cf=AtriumSourceFile.open(baseBytes), clsRaw=cf.read("Classes6/Data");
+    const recText="|RECORD=Class|NAME=SheetOne|KIND=1|SUPERCLASS=FALSE|M0="+part.ref+"|";
+    const enc=Buffer.alloc(4+recText.length+1);
+    enc.writeUInt32LE(recText.length+1,0);enc.write(recText,4,"latin1");enc[4+recText.length]=0;
+    const withClassBytes=cf.write(new Map([["classes6/data",Buffer.concat([Buffer.from(clsRaw),enc])]]));
+    const prj=imported(baseName,withClassBytes), d=prj.documents[0];
+    const schDoc={id:"sch-1",kind:"schematic",name:"SheetOne",items:[{id:"sp-1",kind:"part",ref:part.ref,def:part.def,link:"link-1"}]};
+    d.items.find(i=>i.kind==="part"&&i.ref===part.ref).link="link-1";
+    prj.documents.push(schDoc);
+    AtriumImportLink.settleComponentClasses(prj,prj.documents);
+    assert.equal(d.componentClasses?.SheetOne,undefined,"sheet class settled off PCB document");
+    assert.ok(AtriumSourceCopy.prepare(d,prj.library,withClassBytes,{provenance:retained.get(prj),project:prj}).bytes);
+    const editedProj=clone(prj);
+    editedProj.documents[0].componentClasses={...(editedProj.documents[0].componentClasses||{}),CustomUser:[part.ref]};
+    assert.throws(()=>AtriumSourceCopy.prepare(editedProj.documents[0],editedProj.library,withClassBytes,{project:editedProj}),/componentClasses field changed/);
+
+    // Reordered Altium regions + poured internal split-plane polygon with no stored Regions6 fill.
+    const b6=cf.read("Board6/Data"),dv6=new DataView(b6.buffer,b6.byteOffset,b6.byteLength);
+    let tb=Buffer.from(b6.subarray(4,4+(dv6.getUint32(0,true)&0xffffff))).toString("latin1");
+    tb=tb.replace("|LAYER1NEXT=32|","|LAYER1NEXT=39|").replace("|LAYER39NEXT=0|","|LAYER39NEXT=32|").replace("|LAYER39PREV=0|","|LAYER39PREV=1|");
+    const b6Out=Buffer.alloc(4+tb.length);b6Out.writeUInt32LE(tb.length,0);b6Out.write(tb,4,"latin1");
+    const p6=cf.read("Polygons6/Data"),dvp=new DataView(p6.buffer,p6.byteOffset,p6.byteLength);
+    const t2=Buffer.from(p6.subarray(4,4+(dvp.getUint32(0,true)&0xffffff))).toString("latin1").replace("LAYER=BOTTOM","LAYER=PLANE1").replace("POLYGONTYPE=Polygon","POLYGONTYPE=Split Plane");
+    const enc2=Buffer.alloc(4+t2.length);enc2.writeUInt32LE(t2.length,0);enc2.write(t2,4,"latin1");
+    const hdr=Buffer.from(cf.read("Polygons6/Header"));hdr.writeUInt32LE(3,0);
+    const planeBytes=cf.write(new Map([["board6/data",b6Out],["polygons6/data",Buffer.concat([Buffer.from(p6),enc2])],["polygons6/header",hdr]]));
+    const planeProj=imported(baseName,planeBytes),pd=planeProj.documents[0];
+    const defs=new Map(planeProj.library.map(x=>[x.id,x]));
+    const planePoly=pd.items.find(i=>i.kind==="polygon"&&i.powerPlane);
+    assert.ok(planePoly);
+    AtriumPolygonPour.adopt(pd,defs,{project:planeProj},false);
+    AtriumPolygonPour.apply(pd,defs,{project:planeProj,only:[planePoly.id]});
+    const altPours=pd.pcbDrawing.pours.filter(r=>r.source==="altium");
+    const nonAltPours=pd.pcbDrawing.pours.filter(r=>r.source!=="altium");
+    assert.ok(altPours.length>=2);
+    pd.pcbDrawing.pours=[...nonAltPours,...altPours.slice().reverse()];
+    assert.ok(AtriumSourceCopy.prepare(pd,planeProj.library,planeBytes,{project:planeProj}).bytes);
+    const rePlane=persisted(planeProj);
+    assert.ok(AtriumSourceCopy.prepare(rePlane.documents[0],rePlane.library,planeBytes,{provenance:retained.get(rePlane),project:rePlane}).bytes);
+    const trk=pd.items.find(i=>i.kind==="track"&&i.sourceRecord?.startsWith("tracks6/data#")&&!i.sourcePour);
+    trk.width+=0.0254;
+    assert.ok(AtriumSourceCopy.prepare(pd,planeProj.library,planeBytes,{project:planeProj}).bytes);
+  }
 }
 
 let external=0,linkedBoards=0;

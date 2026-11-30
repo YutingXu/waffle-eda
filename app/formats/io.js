@@ -37,7 +37,7 @@ globalThis.AtriumAltiumIO = (() => {
           section=s.slice(1,-1); documentSection=/^\[Document\d+\]$/i.test(s);
           if(evidence&&!documentSection&&!reportedSections.has(section)){
             reportedSections.add(section);
-            if(!/^(Parameter|OutputGroup)\d+$/i.test(section))evidence.add("Project settings","dropped",{file:name,object:section},
+            if(!/^(Parameter|OutputGroup|ProjectVariant)\d+$/i.test(section))evidence.add("Project settings","dropped",{file:name,object:section},
               "Foreign project settings retained in the original manifest.");
           }
           continue;
@@ -73,9 +73,78 @@ globalThis.AtriumAltiumIO = (() => {
           evidence?.add("Project parameter","kept",{file:name,object:section.split("]")[0].slice(1)+"/"+key});
         }
       }
+      const variants=[];
+      for(const sec of data.split(/^(?=\[)/m)){
+        if(!/^\[ProjectVariant\d+\]/i.test(sec))continue;
+        let uniqueId="",description="",allowFabrication;
+        const variations=new Map(),paramVars=new Map();
+        const pvEntry=idx=>{let e=paramVars.get(idx);if(!e)paramVars.set(idx,e={designator:"",name:"",value:""});return e;};
+        for(const rawLine of sec.split(/\r\n|\r|\n/)){
+          const line=rawLine.replace(/\r$/,"").trim();
+          const eq=line.indexOf("=");
+          if(eq<=0)continue;
+          const k=line.slice(0,eq).trim(),v=line.slice(eq+1);
+          if(/^UniqueId$/i.test(k))uniqueId=v.trim();
+          else if(/^Description$/i.test(k))description=v.trim();
+          else if(/^AllowFabrication$/i.test(k))allowFabrication=/^(?:1|true)$/i.test(v.trim());
+          else{
+            const vm=/^Variation(\d+)$/i.exec(k);
+            if(vm){
+              const fields=Object.create(null);
+              for(const part of v.split("|")){
+                const pe=part.indexOf("=");
+                if(pe<=0)continue;
+                const fk=part.slice(0,pe).trim(),fv=part.slice(pe+1).trim();
+                if(fk&&!/^(__proto__|constructor|prototype)$/.test(fk))fields[fk]=fv;
+              }
+              const getCI=target=>Object.entries(fields).find(([fk])=>fk.toLowerCase()===target)?.[1]||"";
+              const altLibLink={};
+              for(const [fk,fv] of Object.entries(fields))if(/^AltLibLink_/i.test(fk))altLibLink[fk]=fv;
+              const rawKind=getCI("kind"),kindNum=rawKind!==""?Number(rawKind):0;
+              variations.set(Number(vm[1]),{
+                designator:getCI("designator"),
+                uniqueId:getCI("uniqueid"),
+                kind:Number.isInteger(kindNum)?kindNum:0,
+                alternatePart:getCI("alternatepart"),
+                ...(Object.keys(altLibLink).length?{altLibLink}:{})
+              });
+              continue;
+            }
+            const pvm=/^ParamVariation(\d+)$/i.exec(k);
+            if(pvm){
+              const entry=pvEntry(Number(pvm[1]));
+              const pm=/^ParameterName=([^|]*)\|VariantValue=([\s\S]*)$/i.exec(v);
+              if(pm){entry.name=pm[1].trim();entry.value=pm[2].trim();}
+              else{
+                for(const part of v.split("|")){
+                  const pe=part.indexOf("=");
+                  if(pe<=0)continue;
+                  const fk=part.slice(0,pe).trim(),fv=part.slice(pe+1).trim();
+                  if(/^ParameterName$/i.test(fk))entry.name=fv;
+                  else if(/^VariantValue$/i.test(fk))entry.value=fv;
+                }
+              }
+              continue;
+            }
+            const pdm=/^ParamDesignator(\d+)$/i.exec(k);
+            if(pdm){pvEntry(Number(pdm[1])).designator=v.trim();continue;}
+            const pum=/^ParamUniqueId(\d+)$/i.exec(k);
+            if(pum){pvEntry(Number(pum[1])).uniqueId=v.trim();}
+          }
+        }
+        const byIndex=m=>[...m.entries()].sort((a,b)=>a[0]-b[0]).map(([,e])=>e);
+        variants.push({
+          ...(uniqueId?{uniqueId}:{}),
+          name:description||"Variant "+(variants.length+1),
+          ...(allowFabrication!==undefined?{allowFabrication}:{}),
+          variations:byIndex(variations),
+          paramVariations:byIndex(paramVars).filter(p=>p.name)
+        });
+      }
       const {drill:drillPlots,profile:profilePlots}=globalThis.AtriumPCB?.gerberPlots?.(data)||{};
       return {manifest:{name:name.replace(/\.[^.]+$/,""),paths,...(drillPlots?.length?{drillPlots}:{}),
-        ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(Object.keys(parameters).length?{parameters}:{})},documents:[],library:[],notes:[]};
+        ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(Object.keys(parameters).length?{parameters}:{}),
+        ...(variants.length?{variants}:{})},documents:[],library:[],notes:[]};
     }
     function unpackIntLibStream(raw) {
       if (raw.length >= 8 && signature.every((n, i) => raw[i] === n)) return raw;

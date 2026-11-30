@@ -100,7 +100,7 @@ globalThis.AtriumPDNView = (() => {
     d.addEventListener("close", () => { job?.cancel(); job = null; save(); if (dlg === d) { dlg = null; ui = null; } d.remove(); H.invalidate(); });
     ui = {d, strip, headBadge, headMeta, status, setupBox, resultBox, run, msgs, readout: null, canvas: null};
     paintSetup(); paintResults();
-    globalThis.AtriumShell.adoptDialog(d, {title, body, actions, order: "provided", defaultAction: false});
+    globalThis.AtriumShell.adoptDialog(d, {title, body, actions, modeless: true, order: "provided", defaultAction: false});
     document.body.append(d); d.show();
     globalThis.requestAnimationFrame?.(() => paintMap());
     if (results.get(netSetup()?.id)) say("Showing last result for " + netSetup().net + ".");
@@ -478,6 +478,7 @@ globalThis.AtriumPDNView = (() => {
     const netTitle = view.which === "return" && N?.returnNet ? N.returnNet : (N?.net || "Power net");
     shd.append(el("span", "Drawn net map · " + netTitle));
     const ctl = el("div", null, "pdn-stage-ctl");
+    let show;
     if (res) {
       if (res.ret) {
         const which = el("select", null, "ui-compact-field", {"aria-label": "Net shown"});
@@ -491,7 +492,7 @@ globalThis.AtriumPDNView = (() => {
       for (const l of res.supply.layers) option(layerSel, l.key, l.key, view.layer === l.key);
       layerSel.onchange = () => { view.layer = layerSel.value; paintResults(); H.invalidate(); };
       ctl.append(layerSel);
-      const show = el("div", null, "pdn-seg ui-segmented", {role: "radiogroup", "aria-label": "Heat map"});
+      show = el("div", null, "pdn-seg ui-segmented", {role: "radiogroup", "aria-label": "Heat map"});
       for (const [k, t] of [["voltage", "Voltage"], ["density", "Current"], ["off", "Off"]]) {
         const b = button(t, () => { view.show = k; paintResults(); H.invalidate(); }, "pdn-seg-b ui-segment");
         b.dataset.size = "sm"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(view.show === k));
@@ -574,7 +575,7 @@ globalThis.AtriumPDNView = (() => {
     body.id = "pdn-tab-panel"; body.setAttribute("role", "tabpanel"); body.setAttribute("aria-labelledby", "pdn-tab-" + view.tab);
     box.append(tabs, body);
     if (focusGroup === "tab") tabs.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
-    if (focusGroup === "radio") show.querySelector('[aria-checked="true"]')?.focus({preventScroll: true});
+    if (focusGroup === "radio") show?.querySelector('[aria-checked="true"]')?.focus({preventScroll: true});
     const st = s => ({ok: "OK", fail: "Fail"})[s] || s;
     if (view.tab === "loads") body.append(table(["Load", "Current", N.net, R.returnNet || "Return", "At load", "Drop", "Status"], R.loads.map(l => ({status: l.status, at: l.at, ref: l.ref,
       cells: [l.ref + (l.pins.length ? " (" + l.pins.length + " pin" + (l.pins.length === 1 ? "" : "s") + ")" : ""), fmtA(l.current), l.unreached ? "open" : fmtV(l.supply), l.retOpen ? "open" : l.ret == null ? "—" : fmtmV(l.ret), fmtV(l.voltage),

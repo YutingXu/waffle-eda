@@ -28,7 +28,7 @@ DOC = {"type": "string", "maxLength": 256, "description": "PCB document ID. Defa
 SHA = {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Refuse unless the saved file still has this SHA-256 (file_revision)."}
 OFFSET = {"type": "integer", "minimum": 0}
 LIMIT = {"type": "integer", "minimum": 1, "maximum": 200}
-OUTPUT = {"type": "string", "maxLength": 1024, "description": "Directory for the generated files, relative to the project folder. Defaults to <project>-outputs/<kind>."}
+OUTPUT = {"type": "string", "maxLength": 1024, "description": "Relative subdirectory inside <project>-outputs/ (defaults to <kind>, e.g. fabrication, bom, render). Must be a relative path with no '..' or leading '.'."}
 DATE = {"type": "string", "maxLength": 40, "description": "ISO 8601 timestamp written into the outputs, for reproducible builds. Defaults to now."}
 BOOL = {"type": "boolean"}
 NUMBER = {"type": "number"}
@@ -48,7 +48,7 @@ RULE_CHANGE = {"type": "object", "additionalProperties": False, "required": ["ac
     "rule_id": {"type": "string", "maxLength": 256, "description": "Rule ID or name, for update and remove."},
     "type": {"type": "string", "maxLength": 64, "description": "Rule type, for add (see list_rules types)."},
     "name": {"type": "string", "maxLength": 128}, "set": {"type": "object", "maxProperties": 32,
-        "description": "Rule settings in mm: name, comment, enabled, priority, scope {kind, value}, scope2 and the type's fields (get_rule)."},
+        "description": "Rule settings in mm: name, comment, enabled, priority, scope ({kind: \"all\"}, {kind: \"net\"|\"netclass\"|\"diffpair\"|\"diffpairclass\"|\"layer\"|\"component\"|\"componentclass\"|\"signal\"|\"tag\"|\"xsignal\"|\"xsignalclass\", value: \"...\"}, or native {languageVersion: 1, source: \"object in class \\\"Power\\\"\"}), scope2 and the type's fields (get_rule)."},
     "nets": {"type": "array", "items": STRING, "maxItems": 100000}, "positive": STRING, "negative": STRING}}
 STEP_TOOLS = ("run_output_job", "run_erc", "run_drc", "list_rules", "get_rule", "propose_rule_change", "generate_fabrication", "generate_bom",
               "annotate", "stackup_get", "stackup_propose", "net_lengths", "matched_length_report", "pour_polygons",
@@ -72,7 +72,9 @@ STEP_TOOLS = STEP_TOOLS + ("place_support_components",)  # sync-placement
 STEP_TOOLS = STEP_TOOLS + ("export_altium", "export_design")  # Registered translators
 STEP_TOOLS = STEP_TOOLS + ("create_symbol_from_table",)  # Symbol Wizard (app/library/symbol-wizard.js)
 STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic parts (app/library/generic-parts.js)
-STEP_TOOLS = STEP_TOOLS + ("find_parts", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
+STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
+STEP_TOOLS = STEP_TOOLS + ("dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
+STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
 SHEET = {"type": "string", "maxLength": 256, "description": "Schematic sheet ID or name. Defaults to the first sheet."}
 PIN = {"type": ["string", "integer"], "maxLength": 64, "description": "Pin number (or pin name)."}
 PIN_REF = {"type": "object", "additionalProperties": False, "required": ["designator", "pin"], "properties": {
@@ -251,7 +253,7 @@ class Automation:
         def tool(name, description, props, required=(), kind="read"):
             T.append((name, description, props, list(required), kind))
         tool("list_notebook", "Read notebook notes, resolved design fields and broken references for this project. Each row identifies its document and object.",
-             dict(document_id=DOC, item_id=STRING, **page))
+             dict(document_id={"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional document ID (schematic or PCB) to filter by. Defaults to all documents in the project."}, item_id=STRING, **page))
         tool("apply_proposal", "Inspect the exact edits in a saved .waffle-ai file beside this project. Plan returns one page and both SHA-256 digests. "
              "Write applies the reviewed file without replanning; supply both digests and explicit mode write.",
              {"file": {"type":"string", "minLength":1, "maxLength":255},
@@ -455,7 +457,7 @@ class Automation:
         tool("constraints", "Constraint Manager. list: constraints with actual values and pass/fail per row of a tab: nets, classes (net classes), pairs (differential pairs), "
              "groups (matched-length groups), physical (width and via limits per class or layer), spacing (class-to-class clearance matrix), dfa (package spacing matrix "
              "and violations) or templates (ECSets). set: write constraint cells (name = row, key = column from list; spacing and dfa take name and other); each writes "
-             "a rule scoped to the row. apply_template: add members (nets or pairs) to an ECSet template, creating it from create_from {net} or {pair} when missing. Lengths in mm.",
+             "a rule scoped to the row. apply_template: add members (nets or pairs) to an ECSet template, creating it from create_from {net} or {pair} when missing. Lengths in mm." + UNTRUSTED_NOTE,
              dict(document_id=DOC, action={"enum": ["list", "set", "apply_template"]},
                   tab={"enum": ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "dfa", "templates"]}, filter=STRING, failing_only=BOOL,
                   name=STRING, key={"type": "string", "maxLength": 64}, other=STRING, value={"type": ["number", "string", "null"], "maxLength": 128},
@@ -529,7 +531,7 @@ class Automation:
              "(Remove Necks narrower than this, mm, 0 or null: off), arc_approximation, min_prim_length, locked, shelved. action: repour (default), "
              "repour_stale (stale, unpoured and failed pours), shelve / restore (polygon_ids, else every pour; restored pours repour), move_up / move_down "
              "(pour order), list (no change). Every result lists the pours: state (current, stale, failed with its reason, shelved, unpoured, cutout), "
-             "islands, dead islands and copper area.",
+             "islands, dead islands and copper area." + UNTRUSTED_NOTE,
              dict(document_id=DOC, polygon_ids=NAMES,
                   action={"enum": ["repour", "repour_stale", "shelve", "restore", "move_up", "move_down", "list"]},
                   settings={"type": "object", "maxProperties": 16, "additionalProperties": False, "properties": {
@@ -713,7 +715,7 @@ class Automation:
              "For Altium, KiCad, Eagle and EasyEDA choose mode preview, save-as or export. Preview returns the import report. Save-as (also target_format 2.0) creates a new native sibling with retained originals. "
              "Export requires a fresh destination and uses the source format unless target_format explicitly selects another design writer. "
              "Returns per-document counts, a fidelity report with object references, and source identities. For standalone mechanical exchange with no Waffle design, path is null. "
-             "Runs in a separate process with a time limit (time_limit_s, default 120) and a 1 GiB memory limit. "
+             "Runs in a separate process with a time limit (time_limit_s, default 120) and the configured worker memory limit (default 2 GiB). "
              "An Altium board keeps its design rules as source records unless source_rules is \"use\"." + UNTRUSTED_NOTE,
              {"paths": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1024}, "minItems": 1, "maxItems": 200, "uniqueItems": True},
               "translator": TRANSLATOR_ID,
@@ -791,6 +793,7 @@ class Automation:
              "(std-r, std-c, std-opamp, std-j2, std-j3, std-tp). Positions in mm snap to the sheet grid. Reusing a multi-gate part's designator places its next gate. "
              "Returns the designator and every pin's position." + ids_note,
              dict(sheet=SHEET, **{"def": {"type": "string", "minLength": 1, "maxLength": 256}}, x=NUMBER, y=NUMBER, rotation={"enum": [0, 90, 180, 270]},
+                  mirror=BOOL, ref_at=XY, value_at=XY, link={"type": "string", "maxLength": 256},
                   designator={"type": "string", "maxLength": 64}, value={"type": "string", "maxLength": 256}, unit={"type": "integer", "minimum": 1, "maximum": 64},
                   parameters={"type": "object", "maxProperties": 64, "additionalProperties": {"type": "string", "maxLength": 512}},
                   snap=BOOL, **author), ["def", "x", "y"], "edit")
@@ -798,7 +801,8 @@ class Automation:
              "Junctions are added where a wire ends on another wire. A route that would pass over another pin, wire end, label or port "
              "tries the other elbow, else is refused with what it would hit." + ids_note,
              dict(sheet=SHEET, points={"type": "array", "items": XY, "minItems": 2, "maxItems": 1000}, **{"from": WIRE_END, "to": WIRE_END},
-                  via={"type": "array", "items": XY, "maxItems": 100}, snap=BOOL,
+                  via={"type": "array", "items": XY, "maxItems": 100}, net={"type": "string", "maxLength": 256},
+                  width={"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "Optional wire stroke width in mm."}, snap=BOOL,
                   allow_join={"type": "boolean", "description": "Connect pins, wire ends, labels or ports the route passes over (refused by default)."}, **author), (), "edit")
         tool("add_net_label", "Place a net label at a point or on a pin. Signal directives act on the board at once (no update_pcb): signal names the signal "
              "this net belongs to (with polarity 1 or -1 for a differential leg; no naming rule, polarity is guessed from the names and reported when it can't be), "
@@ -809,9 +813,16 @@ class Automation:
         tool("add_power_port", "Place a power port (GND, +3V3, ...) at a point or on a pin. Ground-like names get the ground symbol." + ids_note,
              dict(sheet=SHEET, net={"type": "string", "minLength": 1, "maxLength": 256}, x=NUMBER, y=NUMBER, at=PIN_REF,
                   style={"enum": ["gnd", "signal", "earth", "bar", "arrow", "circle", "wave"]}, direction={"enum": [0, 1, 2, 3]}, snap=BOOL, **author), ["net"], "edit")
-        tool("set_board_outline", "Set a board's outline: a rectangle [x0, y0, x1, y1] or a polygon of [x, y] points, in mm.",
+        seg_item = {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {
+            "kind": {"enum": ["line", "arc"]}, "a": XY, "b": XY, "c": XY,
+            "r": {"type": "number", "exclusiveMinimum": 0}, "start": NUMBER, "end": NUMBER, "ccw": BOOL}}
+        contour_schema = {"type": "array", "items": seg_item, "minItems": 1, "maxItems": 5000}
+        tool("set_board_outline", "Set a board's outline and optional cutouts: outer outline as rect [x0, y0, x1, y1], polygon points [[x, y], ...], or exact line/arc contour; "
+             "cutouts as a list of polygons [[x, y], ...], {rect: [x0, y0, x1, y1]}, or line/arc contours (pass cutouts alone to keep the current outer outline).",
              dict(document_id=DOC, rect={"type": "array", "items": NUMBER, "minItems": 4, "maxItems": 4},
                   points={"type": "array", "items": XY, "minItems": 3, "maxItems": 5000},
+                  contour=contour_schema,
+                  cutouts={"type": "array", "maxItems": 200, "items": {"type": ["array", "object"], "maxProperties": 2, "maxItems": 5000}},
                   replace_cutouts={"type": "boolean", "description": "Allow replacing an exact board shape that has cutouts."}, **author), (), "edit")
         tool("update_pcb", "Engineering change order (Update PCB Document): add footprints for new schematic parts beside the board edge (grouped by sheet), "
              "change designators, comments, footprints and parameters, add, rename and remove nets, update pad nets, and create net classes and differential pairs "
@@ -897,14 +908,27 @@ class Automation:
         pin = {"type": "object", "additionalProperties": False, "required": ["number"], "properties": {
             "number": {"type": ["string", "integer"], "maxLength": 32}, "name": {"type": "string", "maxLength": 128},
             "type": {"type": "string", "maxLength": 32, "description": "input, output, io, passive, power, open collector, open emitter, hiz."},
-            "side": {"enum": ["left", "right", "top", "bottom"]}, "part": {"type": "integer", "minimum": 0, "maximum": 26}, "hidden": BOOL}}
+            "side": {"enum": ["left", "right", "top", "bottom"]}, "part": {"type": "integer", "minimum": 0, "maximum": 26},
+            "x": NUMBER, "y": NUMBER, "length": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+            "orientation": {"type": ["string", "number"], "maxLength": 16, "description": "left, right, up/top, down/bottom, or angle in degrees (0, 90, 180, 270)."},
+            "hidden": BOOL, "hideName": BOOL, "hideNumber": BOOL, "inverted": BOOL, "clock": BOOL}}
+        symbol_shape = {"type": "object", "additionalProperties": False, "required": ["kind"], "properties": {
+            "kind": {"enum": ["path", "circle", "text"]}, "points": {"type": "array", "items": XY, "minItems": 1, "maxItems": 1000},
+            "x": NUMBER, "y": NUMBER, "r": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000},
+            "width": {"type": "number", "minimum": 0, "maximum": 100}, "fill": BOOL, "closed": BOOL,
+            "text": {"type": "string", "maxLength": 1000}, "size": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+            "align": {"enum": ["left", "center", "right"]}, "angle": NUMBER,
+            "style": {"type": "string", "maxLength": 32}, "part": {"type": "integer", "minimum": 0, "maximum": 26}}}
         tool("create_symbol", "Create a schematic symbol from a pin list and add it to the project library. Pins are grouped automatically: power on top, "
-             "ground at the bottom, inputs left, outputs right, buses together. gates > 1 makes a multi-part symbol (pin part 0 is shared by every gate). "
-             "pins may be CSV/TSV text (Number, Name, Type, Side) or a list. def_id rebuilds an existing definition; footprint_def_id copies a footprint.",
+             "ground at the bottom, inputs left, outputs right, buses together; or supply explicit x, y, orientation, length, hideName, hideNumber, inverted, clock and custom shapes. "
+             "gates > 1 makes a multi-part symbol (pin part 0 is shared by every gate). "
+             "pins may be CSV/TSV text (Number, Name, Type, Side) or a list. def_id rebuilds an existing definition; footprint_def_id copies a footprint; footprint_name sets footprintName without cloning.",
              dict(name={"type": "string", "maxLength": 200}, prefix={"type": "string", "maxLength": 16}, value={"type": "string", "maxLength": 200},
                   pins={"type": ["string", "array"], "maxLength": 200000, "minItems": 1, "maxItems": 4096, "items": pin},
+                  shapes={"type": "array", "maxItems": 2000, "items": symbol_shape},
                   gates={"type": "integer", "minimum": 1, "maximum": 26}, def_id={"type": "string", "maxLength": 256},
-                  footprint_def_id={"type": "string", "maxLength": 256}, parameters=params, **edit), ["pins"], "edit")
+                  footprint_def_id={"type": "string", "maxLength": 256}, footprint_name={"type": "string", "maxLength": 200},
+                  parameters=params, **edit), ["pins"], "edit")
         roles = {k: {"type": "integer", "minimum": 0, "maximum": 255} for k in ("number", "name", "type", "alternates", "description", "side", "gate", "hidden")}
         tool("create_symbol_from_table", "Symbol Wizard: create a schematic symbol from a datasheet pin table and add it to the project library. "
              "table is text pasted from a datasheet or spreadsheet: tab, comma or semicolon separated, column-aligned, or PDF text such as "
@@ -973,6 +997,32 @@ class Automation:
              "Later steps see earlier edits. All edits finish as one proposal (or one write). Stops at the first failing step without changing anything. "
              "A step's argument may be {\"$ref\": \"step1.result.id\"} (or <id>.result..., with an id on the earlier step): the value at that path in an earlier step's result.",
              dict(steps={"type": "array", "items": step, "minItems": 1, "maxItems": 32}, **edit), ["steps"], "edit")
+        tool("notebook_widgets", "Inspect, create, update, toggle or trigger schematic notebook widgets (todo, table, pin-map, power-budget, bode, calculator, link, and trusted ext.* extension widgets)." + UNTRUSTED_NOTE,
+             dict(action={"enum": ["types", "list", "get", "add", "update", "toggle_todo", "trigger", "remove"]},
+                  document_id=SHEET, widget_id=STRING, type={"type": "string", "maxLength": 128},
+                  x=NUMBER, y=NUMBER, w=NUMBER, h=NUMBER, title=STRING,
+                  state={"type": "object", "maxProperties": 64}, replace_state=BOOL,
+                  fallback={"type": "object", "maxProperties": 16},
+                  items={"type": "array", "maxItems": 256, "items": {"type": ["string", "object"], "maxLength": 2048, "maxProperties": 16}},
+                  columns={"type": "array", "maxItems": 16, "items": {"type": ["string", "object"], "maxLength": 512, "maxProperties": 8}},
+                  rows={"type": "array", "maxItems": 256, "items": {"type": ["array", "object"], "maxItems": 16, "maxProperties": 20}},
+                  part={"type": "string", "maxLength": 128}, calculator={"type": "string", "maxLength": 64},
+                  inputs={"type": "object", "maxProperties": 32}, url={"type": "string", "maxLength": 2048}, caption=STRING,
+                  sources={"type": "array", "maxItems": 256, "items": {"type": "object", "maxProperties": 16}},
+                  bench={"type": "string", "maxLength": 128}, probe={"type": "string", "maxLength": 200},
+                  channel={"enum": ["both", "db", "phase"]},
+                  row_id={"type": "string", "maxLength": 128}, row_index={"type": "integer", "minimum": 0, "maximum": 255},
+                  done=BOOL, event_type={"enum": ["touch", "key", "activate"]},
+                  action_key={"type": "string", "maxLength": 64}, key={"type": "string", "maxLength": 32},
+                  **page, mode=plan_mode, source_sha256=SHA), ["action"], "edit")
+        tool("list_extensions", "List built-in, local (--extension) and project-bundled extensions with permissions, commands, contributed widgets, panels and trust status (never executes untrusted project code)." + UNTRUSTED_NOTE,
+             {}, (), "read")
+        tool("run_extension_command", "Run a command from a built-in, local (--extension) or trusted (--trust-extension ID@SHA256) extension in an isolated sandbox. Untrusted project extensions are refused. list_extensions returns each command's args_schema and examples. mode read/plan previews proposed edits without changing the project; proposal/write adopt edits." + UNTRUSTED_NOTE,
+             dict(command={"type": "string", "minLength": 1, "maxLength": 128},
+                  args={"type": ["array", "object", "string", "number", "boolean", "null"]},
+                  document_id=DOC,
+                  mode={"enum": ["read", "plan", "proposal", "write"] if self.allow_write else ["read", "plan", "proposal"]},
+                  source_sha256=SHA), ["command"], "edit")
         T.extend(__import__("commands").tools(edit))  # headless-parity: run_command, list_commands
         T.extend(__import__("diff_designs").tools(page))  # design diff: diff_designs (diff_designs.py, app/history/diff.js)
         T.extend(__import__("review").tools(edit, page))  # review comments: list_comments, add_comment, resolve_comment (review.py)
@@ -981,16 +1031,92 @@ class Automation:
         __import__("mcad").tools(T, edit, page)  # ECAD-MCAD: mcad_status, import_mcad_changes, export_idx (mcad.py)
         return {name: (description, props, required, kind) for name, description, props, required, kind in T}
 
+    READ_ONLY_ACTIONS = {
+        "pour_polygons": (
+            ("list",),
+            {"mode", "source_sha256", "settings"},
+            lambda props, req: ({**{k: v for k, v in props.items() if k not in ("mode", "source_sha256", "settings")},
+                                 "action": {"enum": ["list"]}}, ["action"]),
+        ),
+        "constraints": (
+            ("list",),
+            {"mode", "source_sha256", "name", "key", "other", "value", "settings", "changes", "template", "members", "create_from"},
+            lambda props, req: ({**{k: v for k, v in props.items()
+                                    if k in ("document_id", "action", "tab", "filter", "failing_only", "offset", "limit")},
+                                 "action": {"enum": ["list"]}}, ["action"]),
+        ),
+        "signals": (
+            ("list", "get", "suggest", "legacy", "conventions", "complete"),
+            {"mode", "source_sha256", "key", "new_name", "names", "nets", "legs", "tags",
+             "add_tags", "remove_tags", "exclude", "through", "span", "part", "cross", "tag", "net"},
+            lambda props, req: ({**{k: v for k, v in props.items()
+                                    if k in ("document_id", "action", "kind", "filter", "name", "name_kind", "offset", "limit")},
+                                 "action": {"enum": ["list", "get", "suggest", "legacy", "conventions", "complete"]}}, ["action"]),
+        ),
+        "waivers": (
+            ("list", "stale"),
+            {"mode", "source_sha256", "ids"},
+            lambda props, req: ({**{k: v for k, v in props.items() if k in ("action", "offset", "limit")},
+                                 "action": {"enum": ["list", "stale"]}}, []),
+        ),
+        "notebook_widgets": (
+            ("list", "get", "types"),
+            {"mode", "source_sha256", "x", "y", "w", "h", "type", "title", "state", "replace_state", "fallback",
+             "items", "columns", "rows", "part", "calculator", "inputs", "url", "caption", "sources", "bench",
+             "probe", "channel", "row_id", "row_index", "done", "event_type", "action_key", "key"},
+            lambda props, req: ({**{k: v for k, v in props.items()
+                                    if k in ("action", "document_id", "widget_id", "offset", "limit")},
+                                 "action": {"enum": ["list", "get", "types"]}}, ["action"]),
+        ),
+        "run_extension_command": (
+            (),
+            {"source_sha256"},
+            lambda props, req: ({**{k: v for k, v in props.items() if k != "source_sha256"},
+                                 "mode": {"enum": ["read", "plan"]}}, req),
+        ),
+    }
+
+    def butter_read_commands(self):
+        return [name for name, (_, spec) in self.butter_catalog().items() if spec["kind"] in ("read", "state")]
+
+    def read_only_allows(self, name, args):
+        if name == "import_design":
+            return args.get("mode") == "preview" and not {"output_dir", "target_format", "destination", "edition"}.intersection(args)
+        if name == "run_command":
+            cmd = args.get("command")
+            if isinstance(cmd, str) and cmd.startswith("butter."):
+                return True
+            from commands import PURE_READ_COMMANDS
+            return cmd in PURE_READ_COMMANDS and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
+        if name == "run_extension_command":
+            return args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
+        spec = self.READ_ONLY_ACTIONS.get(name)
+        if spec is None:
+            return False
+        actions, forbidden, _ = spec
+        action = args.get("action", "list" if name == "waivers" else None)
+        return action in actions and not forbidden.intersection(args)
+
     def schema(self, name):
         description, props, required, kind = self.tools[name]
-        if self.butter_enabled and name in ("run_command", "list_commands"):
-            names = list(self.butter_catalog())
-            if self.server.read_only and name == "run_command":
-                props = dict(props, command={"enum": names}, mode={"enum": ["read", "plan"]})
-            else:
-                props = dict(props, command={"enum": [*props["command"]["enum"], *names]})
-                if name == "run_command":
-                    props["mode"] = dict(props["mode"], enum=["read", *props["mode"]["enum"]])
+        if name == "run_command":
+            if self.server.read_only:
+                from commands import PURE_READ_COMMANDS
+                names = [*PURE_READ_COMMANDS, *(self.butter_read_commands() if self.butter_enabled else [])]
+                props = {k: v for k, v in props.items() if k != "source_sha256"}
+                props["command"] = {"enum": names}
+                props["mode"] = {"enum": ["read", "plan"]}
+            elif self.butter_enabled:
+                props = dict(props, command={"enum": [*props["command"]["enum"], *self.butter_catalog()]})
+        elif self.butter_enabled and name == "list_commands":
+            props = dict(props, command={"enum": [*props["command"]["enum"], *self.butter_catalog()]})
+        elif self.server.read_only and name in self.READ_ONLY_ACTIONS:
+            props, required = self.READ_ONLY_ACTIONS[name][2](props, required)
+        elif self.server.read_only and name == "import_design":
+            props = dict(props, mode={"enum": ["preview"]})
+            for key in ("destination", "target_format", "output_dir", "edition"):
+                props.pop(key, None)
+            required = [*required, "mode"]
         schema = {"type": "object", "properties": props, "required": required, "additionalProperties": False}
         if name == "calculate":
             schema["oneOf"] = [{"required": [key]} for key in ("calculator", "expression", "block_id")]
@@ -1001,20 +1127,16 @@ class Automation:
         for name, (description, props, required, kind) in self.tools.items():
             if self.server.foreign_source and name not in ("import_design", "export_design", "list_translators"):
                 continue
-            butter_read = self.server.read_only and name == "run_command" and bool(self.butter_catalog())
-            if self.server.read_only and kind != "read" and name != "import_design" and not butter_read:
+            read_only_exposed = self.server.read_only and name in ("import_design", "run_command", *self.READ_ONLY_ACTIONS)
+            if self.server.read_only and kind != "read" and not read_only_exposed:
                 continue
             schema = self.schema(name)
-            readonly = kind == "read" or butter_read
+            readonly = kind == "read" or read_only_exposed
             if self.server.read_only and name == "import_design":
-                props = dict(schema["properties"], mode={"enum": ["preview"]})
-                for key in ("destination", "target_format", "output_dir", "edition"):
-                    del props[key]
-                schema = dict(schema, properties=props, required=[*required, "mode"])
-                description, readonly = "Preview selected inputs and return the import fidelity report. Use mode preview.", True
+                description = "Preview selected inputs and return the import fidelity report. Use mode preview."
             out.append({"name": name, "description": description, "inputSchema": schema,
-                        "annotations": {"readOnlyHint": readonly, "destructiveHint": kind == "edit" and self.allow_write,
-                                        "idempotentHint": kind != "edit" and (name != "import_design" or readonly), "openWorldHint": False}})
+                        "annotations": {"readOnlyHint": readonly, "destructiveHint": kind == "edit" and self.allow_write and not readonly,
+                                        "idempotentHint": kind != "edit" and name != "import_design" or readonly, "openWorldHint": False}})
         return out
 
     # ------------------------------------------------------------ engine
@@ -1054,7 +1176,8 @@ class Automation:
     # cap on how much the server's peak memory may grow. Heavy geometry gets longer; both are
     # capped and configurable (ATRIUM_MCP_TIMEOUT_S, ATRIUM_MCP_MEMORY_MB).
     SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
-                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120}
+                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120,
+                "export": 180, "folder_project": 180, "extension": 120}
 
     def limits(self, op):
         def env(name, default, top):
@@ -1087,10 +1210,11 @@ class Automation:
             raise ToolError("Unknown tool or invalid arguments.", "invalid_arguments")
         if args.get("mode") == "write" and not self.allow_write:
             raise ToolError("Writing the project needs the server to run with --allow-write.", "write_not_allowed")
-        preview = name == "import_design" and args.get("mode") == "preview" and not {"output_dir", "target_format", "destination", "edition"}.intersection(args)
         butter = name == "run_command" and isinstance(args.get("command"), str) and args["command"].startswith("butter.")
         butter_binding = __import__("butter_commands").preflight(self, args) if butter else None
-        if self.server.read_only and self.tools[name][3] != "read" and not preview and not butter:
+        if self.server.read_only and butter_binding is not None and butter_binding[1]["kind"] not in ("read", "state"):
+            raise ToolError("This connection has read-only access to the saved project.", "read_only")
+        if self.server.read_only and self.tools[name][3] != "read" and not self.read_only_allows(name, args):
             raise ToolError("This connection has read-only access to the saved project.", "read_only")
         validate(self.schema(name), args)
         if name == "list_commands":
@@ -1495,7 +1619,7 @@ class Automation:
         if preview:
             return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         if a["action"] in ("list", "get", "suggest", "legacy", "conventions", "complete"):
-            return dict(result, file_revision=self.server.digest)
+            return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         if a["action"] == "create_from_nets":
             result["untrusted_design_text"] = True
         return self.edited("signals", a, result)
@@ -1566,12 +1690,141 @@ class Automation:
 
     # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
+        import extensions as EXT
         from board_runner import MODULES
         needs = self.js("notebook_modules", a, modules=("notebook",))[0]["names"]
-        readers = {"AtriumCalculations": "calculations", "AtriumSheetWidgets": "sheet-widgets", "AtriumMarkup": "review-notes-model"}
+        readers = {"AtriumCalculations": "calculations", "AtriumSheetWidgets": "sheet-widgets", "AtriumTableVisual": "table-visual", "AtriumMarkup": "review-notes-model"}
         modules = ("notebook",) + tuple(readers[name] for name in needs if readers.get(name) in MODULES)
         result = self.js("list_notebook", a, modules=modules)[0]
+        ext_items = result.pop("ext_items", ())
+        if ext_items:
+            _, project_json = self.js("export")
+            views_res, _ = EXT.run_host(self, "widget", {"subop": "render_batch", "items": ext_items}, project_json.encode("utf-8"))
+            views = views_res.get("views", {})
+            for row in result.get("rows", ()):
+                view = views.get(row.get("itemId"))
+                if not isinstance(view, dict) or view.get("useFallback"):
+                    continue
+                title = view.get("title") or row.get("label") or ""
+                lines = [title] + [
+                    " · ".join(c["text"] for c in r.get("cells", ()) if isinstance(c, dict) and c.get("text"))
+                    for r in view.get("rows", ()) if isinstance(r, dict)
+                ]
+                rendered = "\n".join(line for line in lines if line)
+                row["label"] = title
+                row["text"] = rendered or (view.get("fallback") or {}).get("text") or row.get("text", "")
         return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
+
+    WIDGET_MODULES = ("sheet-widgets", "table-visual", "table-query", "calculations", "calculators", "review-comments", "note-fields", "notebook", "extension-widget-declarations")
+
+    def tool_notebook_widgets(self, a):
+        import extensions as EXT
+        action = a["action"]
+        mode = a.get("mode", "proposal")
+        if action == "types":
+            res = self.js("notebook_widgets", {"action": "types"}, modules=self.WIDGET_MODULES)[0]
+            _, project_json = self.js("export")
+            ext_list, _ = EXT.run_host(self, "list", {}, project_json.encode("utf-8"))
+            ext_types = [w for w in ext_list.get("widget_types", ()) if w.get("trusted")]
+            res["extension_types"] = ext_types
+            for w in ext_types:
+                res["types"][w["type"]] = w["name"]
+            return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+        if action == "list":
+            res = self.js("notebook_widgets", a, modules=self.WIDGET_MODULES)[0]
+            ext_items = res.pop("ext_items", ())
+            if ext_items:
+                _, project_json = self.js("export")
+                views_res, _ = EXT.run_host(self, "widget", {"subop": "render_batch", "items": ext_items}, project_json.encode("utf-8"))
+                views = views_res.get("views", {})
+                for item in res.get("items", ()):
+                    if item["id"] in views:
+                        item["view"] = views[item["id"]]
+            return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+        if action == "get":
+            res = self.js("notebook_widgets", a, modules=self.WIDGET_MODULES)[0]
+            if str(res.get("type", "")).startswith("ext."):
+                _, project_json = self.js("export")
+                views_res, _ = EXT.run_host(self, "widget", {"subop": "render_batch", "items": [{"doc_id": res["document_id"], "widget_id": res["id"]}]}, project_json.encode("utf-8"))
+                if res["id"] in views_res.get("views", {}):
+                    res["view"] = views_res["views"][res["id"]]
+            return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+        if action == "trigger":
+            if "widget_id" not in a:
+                raise ValueError("trigger requires widget_id.")
+            _, project_json = self.js("export")
+            payload = {"subop": "trigger", "widget_id": a["widget_id"], "event_type": a.get("event_type", "touch")}
+            if "action_key" in a:
+                payload["action_key"] = a["action_key"]
+            if "key" in a:
+                payload["key"] = a["key"]
+            res, body = EXT.run_host(self, "widget", payload, project_json.encode("utf-8"), document_id=a.get("document_id"), mode=mode)
+            if mode == "plan":
+                return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+            if body:
+                self.js("adopt", {}, body.encode("utf-8"))
+            return dict(self.edited("notebook_widgets", dict(a, mode=mode), res), untrusted_design_text=True)
+        def _resolve_ext_widget(widget_type):
+            _, project_json = self.js("export")
+            ext_list, _ = EXT.run_host(self, "list", {}, project_json.encode("utf-8"))
+            wt = next((w for w in ext_list.get("widget_types", ()) if w["type"] == widget_type), None)
+            if wt is None:
+                raise ToolError(f"Unknown extension widget type: {widget_type}", "not_found")
+            if not wt.get("trusted"):
+                if wt.get("conflicted"):
+                    raise ToolError(
+                        f"Project extension {wt['owner']} conflicts with an active extension or has a duplicate manifest.id and is quarantined.",
+                        "untrusted_extension",
+                    )
+                owner = next((e for e in ext_list.get("extensions", ()) if e["id"] == wt["owner"]), None)
+                pin = f"{wt['owner']}@{owner['hash']}" if owner and owner.get("hash") else wt["owner"]
+                raise ToolError(f"Project extension {wt['owner']} is untrusted; pass --trust-extension {pin} to allow running it.", "untrusted_extension")
+            return wt
+
+        args_js = dict(self.args(a), plan=mode == "plan")
+        if action == "add" and str(a.get("type", "")).startswith("ext."):
+            wt = _resolve_ext_widget(a["type"])
+            args_js["ext_defaults"] = {
+                "w": wt["size"]["preferred"][0], "h": wt["size"]["preferred"][1],
+                "title": wt["name"], "fallback": wt["fallback"], "state": wt.get("default_state", {}),
+            }
+            args_js["ext_state_schema"] = wt.get("state_schema", {})
+        elif action == "update" and "widget_id" in a and "state" in a:
+            cur_args = {"action": "get", "widget_id": a["widget_id"]}
+            if "document_id" in a:
+                cur_args["document_id"] = a["document_id"]
+            cur = self.js("notebook_widgets", cur_args, modules=self.WIDGET_MODULES)[0]
+            if str(cur.get("type", "")).startswith("ext."):
+                wt = _resolve_ext_widget(cur["type"])
+                args_js["ext_state_schema"] = wt.get("state_schema", {})
+        res = self.js("notebook_widgets", args_js, modules=self.WIDGET_MODULES)[0]
+        if action in ("add", "update") and str(res.get("type", "")).startswith("ext.") and mode != "plan":
+            _, project_json = self.js("export")
+            views_res, _ = EXT.run_host(self, "widget", {"subop": "render_batch", "items": [{"doc_id": res["document_id"], "widget_id": res["widget_id"]}]}, project_json.encode("utf-8"))
+            if res["widget_id"] in views_res.get("views", {}):
+                res["view"] = views_res["views"][res["widget_id"]]
+        if mode == "plan":
+            return dict(res, mode="plan", untrusted_design_text=True, file_revision=self.server.digest)
+        return dict(self.edited("notebook_widgets", dict(a, mode=mode), res), untrusted_design_text=True)
+
+    def tool_list_extensions(self, a):
+        import extensions as EXT
+        _, project_json = self.js("export")
+        res, _ = EXT.run_host(self, "list", {}, project_json.encode("utf-8"))
+        return dict(res, untrusted_design_text=True, file_revision=self.server.digest)
+
+    def tool_run_extension_command(self, a):
+        import extensions as EXT
+        mode = a.get("mode", "read" if self.server.read_only else "proposal")
+        raw_args = a.get("args")
+        cmd_args = [] if raw_args is None else (raw_args if isinstance(raw_args, list) else [raw_args])
+        _, project_json = self.js("export")
+        res, body = EXT.run_host(self, "execute", {"command": a["command"], "args": cmd_args}, project_json.encode("utf-8"), document_id=a.get("document_id"), mode=mode)
+        if mode in ("read", "plan") or not res.get("changed"):
+            return dict(res, untrusted_design_text=True, file_revision=self.server.digest,
+                        **({"changes": 0} if mode in ("proposal", "write") and not res.get("changed") else {}))
+        self.js("adopt", {}, body.encode("utf-8"))
+        return dict(self.edited("run_extension_command", dict(a, mode=mode), res), untrusted_design_text=True)
 
     def tool_list_insights(self, a):
         result = self.js("list_insights", a, modules=("insights", "insights-intent", "creepage"))[0]
@@ -1597,7 +1850,7 @@ class Automation:
     def tool_constraints(self, a):
         result = self.js("constraints", self.args(a), modules=("stackup", "impedance", "length", "dfa", "constraints"))[0]
         if a["action"] == "list":
-            return dict(result, file_revision=self.server.digest)
+            return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         return self.edited("constraints", a, result)
 
     def tool_list_rules(self, a):
@@ -1641,16 +1894,17 @@ class Automation:
                 "export_design", {"translator": translator, "options": options}):
             body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
         design_export = translator in ("altium", "kicad", "eagle", "easyeda")
+        need_originals = translator in ("eagle", "easyeda")
         if self.server.folder and (manufacturing or design_export or translator == "altium-source-copy"):
             document = options.get("documentId") if options.get("scope") == "document" or translator == "altium-source-copy" else None
             if manufacturing:
                 # A saved job can name a panel with several different source boards.
                 document = options.get("documentId") if translator and not options.get("panelId") else None
-            proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=design_export)
+            proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=need_originals)
             if proof["source_sha256"] != self.loaded[0]:
                 raise ToolError("The saved import data changed during export. Read again and retry.", "stale_source")
             options = {**options, "provenance": json.loads(grouped)}
-            if design_export:
+            if need_originals and companion is None:
                 companion = self.server.folder.export_originals(proof["originals"])
         timeout, memory = self.limits(limit)
         runner = self.runner()
@@ -1761,9 +2015,10 @@ class Automation:
         options = {k: a[k] for k in ("name", "source_rules") if k in a}
         if self.server.foreign_source:
             options["boundSource"] = True
+        _, memory = self.limits("import")
         head, body = self.runner().translate("import", a.get("translator"), options,
                                              json.dumps(files, ensure_ascii=True, separators=(",", ":")).encode("ascii"),
-                                             a.get("time_limit_s", 120), 1 << 30,
+                                             a.get("time_limit_s", 120), memory,
                                              cancel_event=self.server.import_cancellation)
         self.check_import_cancellation()
         provenance = head.pop("folder_provenance")
@@ -2132,7 +2387,7 @@ class Automation:
     def tool_pour_polygons(self, a):
         result = self.js("pour", self.args(a), modules=("polygon-pour", "pour-manager"))[0]
         if a.get("action") == "list":
-            return dict(result, file_revision=self.server.digest)
+            return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         return self.edited("pour_polygons", a, result)
 
     def tool_panelize(self, a):
@@ -2290,7 +2545,8 @@ class Automation:
         mode = self.author_mode(a)
         if mode == "write":
             self.check_source(dict(a, mode=mode))
-        result = self.js(op, self.args(a), modules=("sch-author",))[0]
+        modules = ("sch-author", "board-shape") if name == "set_board_outline" else ("sch-author",)
+        result = self.js(op, self.args(a), modules=modules)[0]
         return self.edited(name, dict(a, mode=mode), result)
 
     def tool_place_part(self, a):
@@ -2299,6 +2555,9 @@ class Automation:
     # Authoring v2, netlists and multi-routing (authoring.py, authoring.js).
     def tool_find_parts(self, a):
         return __import__("authoring").run(self, "find_parts", a)
+
+    def tool_add_library_part(self, a):
+        return __import__("authoring").run(self, "add_library_part", a)
 
     def tool_connect(self, a):
         return __import__("authoring").run(self, "connect", a)
@@ -2343,8 +2602,11 @@ class Automation:
         return self.authored("add_power_port", "add_power_port", a)
 
     def tool_set_board_outline(self, a):
-        if ("rect" in a) == ("points" in a):
-            raise ValueError("Give either rect or points.")
+        outer_specs = ("rect" in a) + ("points" in a) + ("contour" in a)
+        if outer_specs > 1:
+            raise ValueError("Give at most one of rect, points or contour.")
+        if outer_specs == 0 and "cutouts" not in a:
+            raise ValueError("Give rect, points, contour or cutouts.")
         return self.authored("set_board_outline", "set_board_outline", a)
 
     def tool_update_pcb(self, a):

@@ -133,6 +133,25 @@ if (!isMainThread) {
     const second = await imported.api.export("altium",opened.model,options);
     assert.deepEqual(pcbFile(first),pcbFile(second));
     assert.deepEqual(fs.readFileSync(fixture),original);
+    // Cold source-copy with {project} must load polygon-pour + component-classes in the isolated worker.
+    {
+      for (const m of ["component-classes", "import-link"]) require(appFile(m + ".js"));
+      const cf = AtriumSourceFile.open(original), clsRaw = cf.read("Classes6/Data");
+      const part = board.items.find(i => i.kind === "part");
+      const rec = "|RECORD=Class|NAME=SheetOne|KIND=1|SUPERCLASS=FALSE|M0=" + part.ref + "|";
+      const enc = Buffer.alloc(4 + rec.length + 1);
+      enc.writeUInt32LE(rec.length + 1, 0); enc.write(rec, 4, "latin1"); enc[4 + rec.length] = 0;
+      const withClass = cf.write(new Map([["classes6/data", Buffer.concat([Buffer.from(clsRaw), enc])]]));
+      const prj = AtriumIO.read(path.basename(fixture), withClass);
+      const d = prj.documents[0], pItem = d.items.find(i => i.kind === "part" && i.ref === part.ref);
+      pItem.link = "link-1";
+      prj.documents.push({id: "sch-1", kind: "schematic", name: "SheetOne", items: [{id: "sp-1", kind: "part", ref: part.ref, def: pItem.def, link: "link-1"}]});
+      AtriumImportLink.settleComponentClasses(prj, prj.documents);
+      const trk = d.items.find(i => i.kind === "track" && i.sourceRecord?.startsWith("tracks6/data#") && !i.sourcePour);
+      trk.width += 0.0254;
+      const copyRes = await host({bundle: true}).api.prepareSource(d, prj.library, withClass, {project: prj});
+      assert.ok(copyRes.records.includes(trk.sourceRecord) && copyRes.changes.length >= 1 && copyRes.bytes.byteLength > 0);
+    }
 
     for (const name of ["parts","sch-objects","hierarchy","multichannel","erc","netlist"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
     const project = AtriumParts.example(), child = project.documents.find(d => d.kind === "schematic");

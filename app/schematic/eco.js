@@ -175,7 +175,8 @@ globalThis.AtriumECO = (() => {
     }
     return m;
   }
-  function padTable(fp){const m=new Map();for(const p of fp?.pads||[])if(p.number!==""&&p.number!=null&&!p.thermalVia)groupInto(m,String(p.number),p);return m;}
+  // Footprint-owned vias and thermal vias are excluded while ECO matches numbered pins/pads.
+  function padTable(fp){const m=new Map();for(const p of fp?.pads||[])if(p.number!==""&&p.number!=null&&!p.thermalVia&&p.kind!=="via")groupInto(m,String(p.number),p);return m;}
 
   // ------------------------------------------------------------------ comparison context
   const assignmentCache=new WeakMap();

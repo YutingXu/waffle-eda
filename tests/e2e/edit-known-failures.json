@@ -196,6 +196,7 @@
   "demo-eagle-edit": {},
   "census-eagle-edit": {
    "clean.eagle.untouched.pads": {
+    "changed": 4,
     "unattributed": 4
    },
    "clean.eagle.pads": {
@@ -219,6 +220,7 @@
     "xorMm2.GM13": 0
    },
    "slide.eagle.untouched.pads": {
+    "changed": 4,
     "unattributed": 4
    },
    "slide.eagle.pads": {
@@ -283,7 +285,11 @@
    }
   },
   "census-kicad-edit": {
-   "clean.kicad.untouched.board": {},
+   "clean.kicad.untouched.board": {
+    "outlineAreaChangeMm2": 0,
+    "pours": 4,
+    "savedPours": 5
+   },
    "clean.kicad.untouched.locks": {
     "missing": 1,
     "extra": 4
@@ -293,7 +299,10 @@
     "extra": 3,
     "netMismatch": 0
    },
-   "clean.kicad.pours": {},
+   "clean.kicad.pours": {
+    "source": 5,
+    "waffle": 4
+   },
    "clean.kicad.films": {
     "differing": 2,
     "xorMm2.GTL": 0,
@@ -309,7 +318,11 @@
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    },
-   "slide.kicad.untouched.board": {},
+   "slide.kicad.untouched.board": {
+    "outlineAreaChangeMm2": 0,
+    "pours": 4,
+    "savedPours": 5
+   },
    "slide.kicad.untouched.locks": {
     "missing": 1,
     "extra": 4
@@ -319,7 +332,10 @@
     "extra": 3,
     "netMismatch": 0
    },
-   "slide.kicad.pours": {},
+   "slide.kicad.pours": {
+    "source": 5,
+    "waffle": 4
+   },
    "slide.kicad.films": {
     "differing": 2,
     "xorMm2.GTL": 0,
@@ -335,7 +351,11 @@
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    },
-   "drag.kicad.untouched.board": {},
+   "drag.kicad.untouched.board": {
+    "outlineAreaChangeMm2": 0,
+    "pours": 4,
+    "savedPours": 5
+   },
    "drag.kicad.untouched.locks": {
     "missing": 1,
     "extra": 4
@@ -345,7 +365,10 @@
     "extra": 3,
     "netMismatch": 0
    },
-   "drag.kicad.pours": {},
+   "drag.kicad.pours": {
+    "source": 5,
+    "waffle": 4
+   },
    "drag.kicad.films": {
     "differing": 2,
     "xorMm2.GTL": 0,
@@ -361,7 +384,11 @@
     "xorMm2.GM1": 0,
     "xorMm2.GM13": 0
    },
-   "rework.kicad.untouched.board": {},
+   "rework.kicad.untouched.board": {
+    "outlineAreaChangeMm2": 0,
+    "pours": 4,
+    "savedPours": 5
+   },
    "rework.kicad.untouched.locks": {
     "missing": 1,
     "extra": 4
@@ -371,7 +398,10 @@
     "extra": 3,
     "netMismatch": 0
    },
-   "rework.kicad.pours": {},
+   "rework.kicad.pours": {
+    "source": 5,
+    "waffle": 4
+   },
    "rework.kicad.films": {
     "differing": 2,
     "xorMm2.GTL": 0,

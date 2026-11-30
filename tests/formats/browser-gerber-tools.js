@@ -65,16 +65,17 @@ module.exports = async function gerberTools(browser) {
   try {
     await page.goto(APP_URL);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost?.doc?.());
+    await page.waitForFunction(() => !document.querySelector("dialog.sp-dialog[open]") && !!globalThis.AtriumNavHost?.doc?.());
 
-    // 1. Verify lazy loading: zero Gerber modules eager on startup
+    // 1. Verify lazy loading: zero Gerber & GPU modules eager on startup
     const eager = await page.evaluate(() => ({
       parser: !!globalThis.AtriumGerberParser,
       viewer: !!globalThis.AtriumGerberViewer,
       overlay: !!globalThis.AtriumGerberOverlay,
-      diff: !!globalThis.AtriumGerberDiff
+      diff: !!globalThis.AtriumGerberDiff,
+      gpu: !!globalThis.AtriumCanvasGPU
     }));
-    assert.deepEqual(eager, {parser: false, viewer: false, overlay: false, diff: false}, "all Gerber modules stay lazy until requested");
+    assert.deepEqual(eager, {parser: false, viewer: false, overlay: false, diff: false, gpu: false}, "all Gerber and GPU modules stay lazy until requested");
 
     // Switch to PCB document in demo project
     await page.evaluate(() => {
@@ -83,7 +84,7 @@ module.exports = async function gerberTools(browser) {
     });
     await page.waitForFunction(() => AtriumNavHost.doc()?.kind === "pcb");
 
-    // 2. Standalone Gerber Viewer via File > Gerber Viewer action + synthetic ZIP archive
+    // 2. Standalone Gerber Viewer via synthetic ZIP archive (GPU when WebGL2 available + 2D toggle)
     await page.evaluate(async ([topGbr, drlTxt]) => {
       await AtriumLazy.need(["AtriumZip", "AtriumGerberViewer"]);
       const zip = AtriumZip.create([
@@ -96,21 +97,179 @@ module.exports = async function gerberTools(browser) {
     await page.locator(".gv-root").waitFor();
     await page.waitForFunction(() => (globalThis.AtriumGerberViewer?.current?.()?.layers?.() || []).length === 2);
 
-    // Wait a paint frame, then inspect canvas pixel color at (1, 1) (inside LPD square) vs (5, 5) (inside LPC clear circle)
-    await page.waitForTimeout(120);
-    const lpcCheck = await page.evaluate(() => {
+    const hasWebGL2 = await page.evaluate(() => {
+      if (typeof WebGL2RenderingContext !== "function") return false;
+      const c = document.createElement("canvas");
+      return !!c.getContext("webgl2");
+    });
+    const autoGpu = await page.evaluate(() => !!AtriumCanvasGPUPref?.decision?.(true)?.use);
+
+    const readViewerLpc = () => page.evaluate(() => {
       const v = AtriumGerberViewer.current();
-      const c = v.canvas, ctx = c.getContext("2d");
+      const c = v.composite(), ctx = c.getContext("2d");
       const dpr = window.devicePixelRatio || 1;
       const sDark = v.view.worldToScreen([1.5, 1.5]);
       const sClear = v.view.worldToScreen([5.0, 5.0]);
       const bg = ctx.getImageData(2, 2, 1, 1).data;
       const pxDark = ctx.getImageData(Math.round(sDark[0] * dpr), Math.round(sDark[1] * dpr), 1, 1).data;
       const pxClear = ctx.getImageData(Math.round(sClear[0] * dpr), Math.round(sClear[1] * dpr), 1, 1).data;
-      return {bg: [...bg], pxDark: [...pxDark], pxClear: [...pxClear]};
+      return {renderer: v.renderer(), bg: [...bg], pxDark: [...pxDark], pxClear: [...pxClear]};
     });
-    assert.notDeepEqual(lpcCheck.pxDark.slice(0, 3), lpcCheck.bg.slice(0, 3), "LPD region renders foreground pixels");
-    assert.deepEqual(lpcCheck.pxClear.slice(0, 3), lpcCheck.bg.slice(0, 3), "LPC clear flash punches background cutout inside dark region");
+
+    await page.waitForTimeout(120);
+    if (autoGpu) {
+      const lpcGpu = await readViewerLpc();
+      assert.equal(lpcGpu.renderer, "gpu", "Gerber Viewer uses GPU renderer when hardware WebGL2 is available");
+      assert.notDeepEqual(lpcGpu.pxDark.slice(0, 3), lpcGpu.bg.slice(0, 3), "GPU LPD region renders foreground pixels");
+      assert.deepEqual(lpcGpu.pxClear.slice(0, 3), lpcGpu.bg.slice(0, 3), "GPU LPC clear flash punches background cutout inside dark region");
+    } else if (hasWebGL2) {
+      await page.evaluate(() => AtriumCanvasGPU.enable(true));
+      await page.waitForTimeout(80);
+      const lpcGpu = await readViewerLpc();
+      assert.equal(lpcGpu.renderer, "gpu", "Gerber Viewer switches to GPU renderer when WebGL2 is enabled");
+      assert.notDeepEqual(lpcGpu.pxDark.slice(0, 3), lpcGpu.bg.slice(0, 3), "GPU LPD region renders foreground pixels");
+      assert.deepEqual(lpcGpu.pxClear.slice(0, 3), lpcGpu.bg.slice(0, 3), "GPU LPC clear flash punches background cutout inside dark region");
+    }
+
+    // Switch cleanly to 2D via AtriumCanvasGPU.enable(false) and verify 2D fallback parity
+    await page.evaluate(() => AtriumCanvasGPU.enable(false));
+    await page.waitForTimeout(80);
+    const lpc2d = await readViewerLpc();
+    assert.equal(lpc2d.renderer, "2d", "Gerber Viewer switches cleanly to 2D via AtriumCanvasGPU.enable(false)");
+    assert.notDeepEqual(lpc2d.pxDark.slice(0, 3), lpc2d.bg.slice(0, 3), "2D fallback LPD region renders foreground pixels");
+    assert.deepEqual(lpc2d.pxClear.slice(0, 3), lpc2d.bg.slice(0, 3), "2D fallback LPC clear flash punches background cutout inside dark region");
+
+    // Restore preference / GPU mode
+    await page.evaluate(() => AtriumCanvasGPU.enable(null));
+    await page.waitForTimeout(80);
+    if (autoGpu) {
+      assert.equal(await page.evaluate(() => AtriumGerberViewer.current().renderer()), "gpu", "Gerber Viewer switches back to GPU via AtriumCanvasGPU.enable(null)");
+    } else if (hasWebGL2) {
+      await page.evaluate(() => AtriumCanvasGPU.enable(true));
+      await page.waitForTimeout(80);
+    }
+
+    // Verify GPU multi-ring macro (%AM code 6 Moire) + hairline circle + AtriumCanvasGPU.reset() recovery
+    if (autoGpu || hasWebGL2) {
+      await page.evaluate(() => AtriumCanvasGPU.reset());
+      await page.waitForTimeout(80);
+      const afterReset = await readViewerLpc();
+      assert.equal(afterReset.renderer, "gpu", "Gerber Viewer restores GPU surface after AtriumCanvasGPU.reset()");
+      assert.notDeepEqual(afterReset.pxDark.slice(0, 3), afterReset.bg.slice(0, 3), "post-reset GPU LPD region renders foreground pixels");
+      assert.deepEqual(afterReset.pxClear.slice(0, 3), afterReset.bg.slice(0, 3), "post-reset GPU LPC clear flash punches cutout");
+
+      const macroCheck = await page.evaluate(async () => {
+        const v = AtriumGerberViewer.current();
+        const moireGbr = [
+          "%FSLAX36Y36*%", "%MOMM*%", "%LPD*%",
+          "%AMMOIRE6*6,0,0,6,0.6,0.8,2,0,0,0*%",
+          "%ADD12MOIRE6*%",
+          "%ADD13C,0.0100*%",
+          "D12*", "X25000000Y5000000D03*",
+          "D13*", "X32000000Y5000000D03*",
+          "M02*"
+        ].join("\n");
+        await v.loadFiles([{name: "MacroTest.GTL", data: moireGbr}]);
+        const c = v.composite(), ctx = c.getContext("2d");
+        const dpr = window.devicePixelRatio || 1;
+        const sample = (wx, wy) => {
+          const [sx, sy] = v.view.worldToScreen([wx, wy]);
+          return [...ctx.getImageData(Math.floor(sx * dpr), Math.floor(sy * dpr), 1, 1).data].slice(0, 3);
+        };
+        const bg = [...ctx.getImageData(2, 2, 1, 1).data].slice(0, 3);
+        return {
+          renderer: v.renderer(),
+          bg,
+          ring: sample(27.7, 5),
+          gap: sample(27.0, 5),
+          centerHole: sample(25.0, 5),
+          hairline: sample(32.0, 5)
+        };
+      });
+      assert.equal(macroCheck.renderer, "gpu", "Moire macro check runs on GPU");
+      assert.notDeepEqual(macroCheck.ring, macroCheck.bg, "Moire outer ring renders foreground in GPU");
+      assert.deepEqual(macroCheck.gap, macroCheck.bg, "Moire multi-ring hole gap stays background in GPU");
+      assert.deepEqual(macroCheck.centerHole, macroCheck.bg, "Moire center hole stays background in GPU");
+      assert.notDeepEqual(macroCheck.hairline, macroCheck.bg, "Subpixel hairline circle remains visible in GPU");
+
+      // Context restore + AtriumCanvasGPU.reset() before draw must recover cleanly without null.ownerDocument throw
+      const restoreResetOk = await page.evaluate(async () => {
+        const v = AtriumGerberViewer.current();
+        const glEl = v.canvas.parentElement?.querySelector(".atrium-gpu-board");
+        if (!glEl) return {ok: false, reason: "missing .atrium-gpu-board"};
+        glEl.dispatchEvent(new Event("webglcontextlost", {cancelable: true}));
+        glEl.dispatchEvent(new Event("webglcontextrestored"));
+        AtriumCanvasGPU.reset();
+        const c = v.composite();
+        return {ok: !!c && v.renderer() === "gpu", w: c?.width || 0};
+      });
+      assert.ok(restoreResetOk.ok && restoreResetOk.w > 0, "context restore followed by AtriumCanvasGPU.reset() recovers cleanly");
+
+      // Bounded LRU cache eviction in glCamCaches frees old GPU buffers when budget is exceeded
+      const cacheEvicted = await page.evaluate(async () => {
+        const v = AtriumGerberViewer.current();
+        const proto = WebGL2RenderingContext.prototype;
+        const origDelete = proto.deleteBuffer;
+        let deleted = 0;
+        proto.deleteBuffer = function(...args) { deleted++; return origDelete.apply(this, args); };
+        const prevBudget = globalThis.__atriumCamCacheMB;
+        globalThis.__atriumCamCacheMB = 0.002; // 2 KiB cap to force LRU eviction across loads
+        try {
+          const makePoly = off => {
+            const lines = ["%FSLAX36Y36*%", "%MOMM*%", "%LPD*%"];
+            for (let i = 0; i < 60; i++) {
+              const x0 = (off + i * 2) * 1e6, x1 = x0 + 1e6;
+              lines.push("G36*", `X${x0}Y0D02*`, `X${x1}Y0D01*`, `X${x1}Y1000000D01*`, `X${x0}Y1000000D01*`, `X${x0}Y0D01*`, "D02*", "G37*");
+            }
+            lines.push("M02*");
+            return lines.join("\n");
+          };
+          await v.loadFiles([{name: "CacheA.GTL", data: makePoly(0)}]);
+          v.composite();
+          const delBefore = deleted;
+          await v.loadFiles([{name: "CacheB.GTL", data: makePoly(40)}]);
+          v.composite();
+          return {evicted: deleted > delBefore};
+        } finally {
+          proto.deleteBuffer = origDelete;
+          if (prevBudget === undefined) delete globalThis.__atriumCamCacheMB;
+          else globalThis.__atriumCamCacheMB = prevBudget;
+        }
+      });
+      assert.ok(cacheEvicted.evicted, "glCamCaches LRU eviction deletes old GPU buffers under budget pressure");
+
+      // Initial initSurfGl() failure falls back cleanly to 2D without throwing or leaving an orphan canvas
+      const initFallbackOk = await page.evaluate(ag => {
+        const host = document.createElement("div");
+        host.style.cssText = "position:fixed;left:-1000px;top:0;width:120px;height:120px";
+        const cv = document.createElement("canvas");
+        cv.width = 120; cv.height = 120;
+        host.append(cv);
+        document.body.append(host);
+        const origCreateProgram = WebGL2RenderingContext.prototype.createProgram;
+        WebGL2RenderingContext.prototype.createProgram = () => { throw Error("simulated shader failure"); };
+        try {
+          const surf = AtriumCanvasGPU.createCamSurface(cv);
+          const ok = surf.render([{visible: true, shapes: [{k: "circle", x: 0, y: 0, r: 1, dark: true}], color: "#fff", opacity: 1}], {cx: 0, cy: 0, scale: 10, dpr: 1});
+          const orphans = host.querySelectorAll(".atrium-gpu-board").length;
+          surf.dispose();
+          return {ok, orphans};
+        } finally {
+          WebGL2RenderingContext.prototype.createProgram = origCreateProgram;
+          host.remove();
+          AtriumCanvasGPU.enable(ag ? null : true);
+        }
+      }, autoGpu);
+      assert.equal(initFallbackOk.ok, false, "initSurfGl failure returns false for clean 2D fallback");
+      assert.equal(initFallbackOk.orphans, 0, "initSurfGl failure removes orphaned .atrium-gpu-board canvas");
+
+      // Reload original ZIP so click-to-inspect & measure checks below see the 2-layer ZIP
+      await page.evaluate(async ([topGbr, drlTxt]) => {
+        const zip = AtriumZip.create([{name: "Board_Top.GTL", data: topGbr}, {name: "Board_Plated.TXT", data: drlTxt}]);
+        await AtriumGerberViewer.current().loadFiles([{name: "SyntheticCAM.zip", data: zip}]);
+      }, [TOP_COPPER_GBR, DRILL_TXT]);
+      await page.waitForFunction(() => (AtriumGerberViewer.current()?.layers() || []).length === 2);
+    }
 
     // Click to inspect X2 flash at (15, 5) via direct pointer click on canvas
     const x2Screen = await page.evaluate(() => {
@@ -142,7 +301,7 @@ module.exports = async function gerberTools(browser) {
     // Close Viewer tab
     await page.evaluate(() => AtriumGerberViewer.close());
 
-    // 3. Live Gerber-over-PCB Overlay (2D + datum alignment + Mismatch XOR + WebGL2 check)
+    // 3. Live Gerber-over-PCB Overlay (GPU + 2D, datum alignment, Mismatch XOR + nudge)
     await page.evaluate(async () => {
       const ov = await AtriumLazy.need("AtriumGerberOverlay");
       await ov.open({fromPcb: true});
@@ -159,25 +318,37 @@ module.exports = async function gerberTools(browser) {
     assert.ok(ovState.layers >= 3, "PCB CAM layers loaded into overlay");
     assert.equal(ovState.menuChecked, "true", "View > Overlays menu checkmark reflects overlay state");
 
-    // Test Mismatch (XOR) mode + Datum nudge moves Gerber against fixed PCB reference
+    const sampleOverlayStage = () => page.evaluate(() => new Promise(resolve => {
+      const finish = () => {
+        const gpu = globalThis.AtriumCanvasGPU;
+        const comp = gpu?.status?.()?.renderer === "gpu" ? gpu.composite() : null;
+        const canvases = comp ? [comp] : [...(document.getElementById("canvas-stage")?.querySelectorAll("canvas") || [])];
+        let hash = 0, redCount = 0, nonZeroAlpha = false;
+        for (const c of canvases) {
+          const ctx = c.getContext("2d");
+          if (!ctx || c.width < 10 || c.height < 10) continue;
+          const d = ctx.getImageData(0, 0, c.width, c.height).data;
+          for (let i = 0; i < d.length; i += 64) {
+            hash = (hash * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7 + d[i + 3] * 11) >>> 0;
+            if (d[i] > d[i + 1] + 40 && d[i] > d[i + 2] + 40 && d[i + 3] > 30) redCount++;
+            if (d[i + 3] > 0) nonZeroAlpha = true;
+          }
+        }
+        resolve({hash, redCount, nonZeroAlpha, renderer: gpu?.status?.()?.renderer || "2d", activeGpuOverlay: !!gpu?.hasActiveCamOverlay?.(AtriumNavHost.doc())});
+      };
+      const off = AtriumNavHost.on?.("frame", () => { off?.(); finish(); });
+      AtriumNavHost.redraw?.();
+      if (!off) requestAnimationFrame(finish);
+    }));
+
+    // Test Mismatch (XOR) mode + Datum nudge moves Gerber against fixed PCB reference in GPU mode
     await page.locator(".go-panel").getByRole("button", {name: "Mismatch (XOR)"}).click();
     await page.waitForTimeout(120);
-    const mismatchSig = () => page.evaluate(() => {
-      AtriumNavHost.redraw?.();
-      const stage = document.getElementById("canvas-stage");
-      let hash = 0, redCount = 0;
-      for (const c of stage?.querySelectorAll("canvas") || []) {
-        const ctx = c.getContext("2d");
-        if (!ctx || c.width < 10 || c.height < 10) continue;
-        const d = ctx.getImageData(0, 0, c.width, c.height).data;
-        for (let i = 0; i < d.length; i += 64) {
-          hash = (hash * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7 + d[i + 3] * 11) >>> 0;
-          if (d[i] > d[i + 1] + 40 && d[i] > d[i + 2] + 40 && d[i + 3] > 30) redCount++;
-        }
-      }
-      return {hash, redCount};
-    });
-    const xorAligned = await mismatchSig();
+    const xorAligned = await sampleOverlayStage();
+    if (autoGpu || hasWebGL2) {
+      assert.equal(xorAligned.renderer, "gpu", "Live Gerber Overlay uses GPU renderer when WebGL2 is enabled");
+      assert.equal(xorAligned.activeGpuOverlay, true, "AtriumCanvasGPU reports active CAM overlay");
+    }
     await page.evaluate(() => {
       const dxInput = document.querySelector(".go-panel input[aria-label='Datum X offset']");
       dxInput.value = "1.5";
@@ -185,29 +356,31 @@ module.exports = async function gerberTools(browser) {
     });
     assert.equal(await page.evaluate(() => AtriumGerberOverlay.state().dx), 1.5);
     await page.waitForTimeout(120);
-    const xorNudged = await mismatchSig();
+    const xorNudged = await sampleOverlayStage();
     assert.notEqual(xorNudged.hash, xorAligned.hash, "nudging dx in Mismatch mode changes XOR difference pixels against anchored PCB");
     assert.ok(xorNudged.redCount > xorAligned.redCount || xorNudged.redCount > 0, "nudging dx produces visible Gerber-only mismatch pixels");
+
+    // Verify 2D fallback mode for overlay too
+    await page.evaluate(() => AtriumCanvasGPU.enable(false));
+    await page.waitForTimeout(80);
+    const xor2d = await sampleOverlayStage();
+    assert.equal(xor2d.renderer, "2d", "Overlay falls back cleanly to 2D via AtriumCanvasGPU.enable(false)");
+    assert.ok(xor2d.nonZeroAlpha, "2D fallback overlay renders visible artwork");
+
+    // Restore GPU mode
+    await page.evaluate(([ag, hw]) => AtriumCanvasGPU.enable(ag ? null : hw ? true : null), [autoGpu, hasWebGL2]);
+    await page.waitForTimeout(80);
 
     await page.locator(".go-panel").getByRole("button", {name: "Auto-Align"}).click();
     assert.ok(Math.abs(await page.evaluate(() => AtriumGerberOverlay.state().dx)) < 0.05, "Auto-Align recenters offset back onto board outline");
 
-    // Verify drawGerberOverlay paints non-empty pixels in active renderer (2D / WebGL2 overlay)
-    const overlayRendered = await page.evaluate(() => {
-      const diag = AtriumNavHost.viewportDiagnostics?.();
-      AtriumNavHost.invalidate({overlay: true});
-      const stage = document.getElementById("canvas-stage");
-      const canvases = [...(stage?.querySelectorAll("canvas") || [])];
-      let hasOverlayPixels = false;
-      for (const c of canvases) {
-        const ctx = c.getContext("2d");
-        if (!ctx || c.width < 10 || c.height < 10) continue;
-        const d = ctx.getImageData(0, 0, Math.min(c.width, 400), Math.min(c.height, 400)).data;
-        for (let i = 3; i < d.length; i += 16) if (d[i] > 0) { hasOverlayPixels = true; break; }
-      }
-      return {hasDiag: !!diag, hasOverlayPixels};
-    });
-    assert.ok(overlayRendered.hasOverlayPixels, "PCB canvas renders Gerber overlay artwork");
+    // Verify Tint mode renders cleanly in GPU mode and projected panel docs stay excluded like 2D
+    await page.locator(".go-panel").getByRole("button", {name: "Tint"}).click();
+    await page.waitForTimeout(80);
+    const overlayRendered = await sampleOverlayStage();
+    assert.ok(overlayRendered.nonZeroAlpha, "PCB canvas renders Gerber overlay artwork");
+    const panelExcluded = await page.evaluate(() => AtriumCanvasGPU.hasActiveCamOverlay({id: "panel-1:view", kind: "pcb", panelView: "panel-1"}));
+    assert.equal(panelExcluded, false, "projected panel documents do not receive GPU Gerber Overlay");
     await page.locator(".go-panel button.ui-close").click();
 
     // 4. Release / Output Jobs "Inspect in Viewer..." action
@@ -225,7 +398,7 @@ module.exports = async function gerberTools(browser) {
     assert.ok((await page.evaluate(() => AtriumGerberViewer.current()?.layers()?.length || 0)) > 0, "Release 'Inspect in Viewer…' opens generated CAM layers");
     await page.evaluate(() => AtriumGerberViewer.close());
 
-    // 5. Gerber Visual Diff (Gerber vs PCB reference, 5 modes, Hausdorff + clickable defect cluster)
+    // 5. Gerber Visual Diff (Gerber vs PCB reference, all 5 modes in GPU + 2D, Hausdorff + clickable defect cluster)
     await page.evaluate(async () => {
       const fab = await AtriumLazy.need("AtriumFabOutputs");
       const df = await AtriumLazy.need("AtriumGerberDiff");
@@ -246,19 +419,23 @@ module.exports = async function gerberTools(browser) {
       return !!(p && p.result && !p.computing);
     }, null, {timeout: 8000});
 
+    if (autoGpu || hasWebGL2) {
+      assert.equal(await page.evaluate(() => AtriumGerberDiff.current().renderer()), "gpu", "Gerber Visual Diff uses GPU renderer when WebGL2 is enabled");
+    }
+
     const diffMetrics = await page.locator(".gd-metrics").textContent();
     assert.match(diffMetrics, /Hausdorff maxDev/, "displays Hausdorff maxDev");
     assert.match(diffMetrics, /XOR area/, "displays XOR area");
 
-    // Cycle all 5 view modes and confirm Baseline (A) canvas stays visible & painted in non-XOR modes
+    // Cycle all 5 view modes and confirm Baseline (A) and Target (B) composited canvases render in GPU mode
     for (const label of ["Side by side", "Onion skin", "Swipe", "Blink", "XOR Diff"]) {
       await page.locator(".gd-root").getByRole("button", {name: label}).click();
       await page.waitForTimeout(80);
       if (label !== "XOR Diff") {
         const beforeState = await page.evaluate(() => {
           const d = AtriumGerberDiff.current();
-          const c = d.canvasBefore, ctx = c.getContext("2d");
-          const cs = getComputedStyle(c);
+          const c = d.composite("before"), ctx = c.getContext("2d");
+          const cs = getComputedStyle(d.canvasBefore);
           const data = ctx.getImageData(0, 0, Math.min(c.width, 500), Math.min(c.height, 500)).data;
           let nonEmpty = 0;
           const r0 = data[0], g0 = data[1], b0 = data[2], a0 = data[3];
@@ -269,8 +446,24 @@ module.exports = async function gerberTools(browser) {
         });
         assert.notEqual(beforeState.display, "none", `Baseline A canvas visible in ${label}`);
         assert.ok(beforeState.nonEmpty > 0, `Baseline A renders pixels in ${label}`);
+      } else {
+        const xorState = await page.evaluate(() => {
+          const d = AtriumGerberDiff.current();
+          const c = d.composite("after"), ctx = c.getContext("2d");
+          const data = ctx.getImageData(0, 0, c.width, c.height).data;
+          let nonEmpty = 0;
+          const r0 = data[0], g0 = data[1], b0 = data[2], a0 = data[3];
+          for (let i = 0; i < data.length; i += 16) {
+            if (data[i] !== r0 || data[i + 1] !== g0 || data[i + 2] !== b0 || data[i + 3] !== a0) nonEmpty++;
+          }
+          return {renderer: d.renderer(), nonEmpty};
+        });
+        assert.ok(xorState.nonEmpty > 0, "XOR Diff renders visible pixels in GPU mode");
       }
     }
+
+    // Restore preference before closing
+    await page.evaluate(() => AtriumCanvasGPU.enable(null));
 
     // Click first discrepancy cluster and verify synchronized cameras fly near it
     const camBefore = await page.evaluate(() => AtriumGerberDiff.current().viewB.camera());
@@ -294,7 +487,7 @@ module.exports = async function gerberTools(browser) {
     assert.equal(await page.evaluate(() => AtriumGerberOverlay.state().layers.length), 0, "replacing project resets Gerber overlay layers");
 
     assert.deepEqual(errors, [], "zero pageerrors across Viewer, Overlay, Release, and Visual Diff");
-    console.log("PASS browser-gerber-tools: lazy startup, Viewer (ZIP/LPC/X2/Measure), PCB Overlay (2D/nudge/Auto-Align/XOR), Release Inspect, Diff (5 modes/Hausdorff/cluster fly)");
+    console.log("PASS browser-gerber-tools: lazy startup, Viewer (GPU+2D/ZIP/LPC/X2/Measure), PCB Overlay (GPU+2D/nudge/Auto-Align/XOR), Release Inspect, Diff (GPU 5 modes/Hausdorff/cluster fly)");
   } finally {
     await page.close();
   }
