@@ -296,7 +296,8 @@ globalThis.AtriumIPC2581 = (() => {
 
     // ---- layer features
     const featureXML = [], phy = new Map();
-    const useOf = f => f.use === "via" ? "VIA" : f.use === "pad" ? "TERMINATION" : null;
+    const isVia = f => f.use === "via" || Boolean(f.thermalVia);
+    const useOf = f => isVia(f) ? "VIA" : f.use === "pad" ? "TERMINATION" : null;
     for (const L of layerDefs) {
       if (L.fn === "DRILL" || L.fn === "ROUT") continue;
       const list = model.layers.get(L.key);
@@ -319,14 +320,14 @@ globalThis.AtriumIPC2581 = (() => {
           const g = FO.plotPad(f, o);
           if (!g) { options.plottedFeature?.(f, false, L.key); continue; }
           const at = xy(f.at), id = prim({...g, angle: 0}), use = cu ? useOf(f) : null;
-          const resolvedPin = cu && f.use === "pad" && !f.thermalVia && f.ref != null && f.pin != null ? compByRef.get(f.ref)?.pkg.pinFor.get(String(f.pin)) : null;
-          const pinRef = resolvedPin ? tag("PinRef", {componentRef: f.ref, pin: resolvedPin}) : "";
+          const pin = cu && f.use === "pad" && !f.thermalVia && f.ref != null ? compByRef.get(f.ref)?.pkg.pinFor.get(f.pin == null ? "" : String(f.pin)) : null;
+          const pinRef = pin ? tag("PinRef", {componentRef: f.ref, pin}) : "";
           set("pad|" + net + "|" + use, clear ? {polarity: "NEGATIVE"} : {net: net || undefined, padUsage: use || undefined}).pads.push("<Pad>" + rotation(-g.angle) + tag("Location", at) + tag("StandardPrimitiveRef", {id}) + pinRef + "</Pad>");
           stats.pads++;
           if (cu && net && (L.key === "Top" || L.key === "Bottom") && options.phyNets !== false) {
             if (!phy.has(net)) phy.set(net, []);
-            const tented = f.use === "via" && o.tentVias;
-            phy.get(net).push(tag("PhyNetPoint", {x: at.x, y: at.y, layerRef: L.name, netNode: f.use === "via" ? "MIDDLE" : "END", exposure: tented ? "COVERED" : "EXPOSED", via: f.use === "via" ? "true" : undefined},
+            const via = isVia(f), tented = via && o.tentVias;
+            phy.get(net).push(tag("PhyNetPoint", {x: at.x, y: at.y, layerRef: L.name, netNode: via ? "MIDDLE" : "END", exposure: tented ? "COVERED" : "EXPOSED", via: via ? "true" : undefined},
               tag("StandardPrimitiveRef", {id})));
           }
         } else if (f.t === "clear") {
@@ -361,7 +362,7 @@ globalThis.AtriumIPC2581 = (() => {
     for (const g of groups) {
       const byNet = new Map();
       for (const h of g.hits) {
-        const net = h.net || "", status = g.backdrill || !g.plated ? "NONPLATED" : h.via ? "VIA" : "PLATED";
+        const net = h.net || "", status = g.backdrill || !g.plated ? "NONPLATED" : h.via || h.thermalVia ? "VIA" : "PLATED";
         const key = net + "|" + status;
         if (!byNet.has(key)) byNet.set(key, {net, holes: []});
         const name = "H" + ++hole, finish = {platingStatus: status, plusTol: "0", minusTol: "0"};

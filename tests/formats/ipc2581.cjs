@@ -189,5 +189,33 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
   const topLayer = all(t, "LayerFeature").find(n => n.attrs.layerRef === "TOP");
   const topPinRefs = all(topLayer, "Pad").map(pad => child(pad, "PinRef")?.attrs).filter(Boolean);
   assert.deepEqual(topPinRefs.map(a => [a.componentRef, a.pin]), [["U1", "1"], ["U1", "UNNUMBERED"]]);
+  const gndViaSets = all(topLayer, "Set").filter(s => s.attrs.net === "GND" && s.attrs.padUsage === "VIA");
+  assert.equal(gndViaSets.reduce((n, s) => n + all(s, "Pad").length, 0), 2, "thermalVia and kind:'via' share padUsage=VIA");
+  assert.equal(all(all(t, "PhyNet").find(n => n.attrs.name === "GND"), "PhyNetPoint").filter(pt => pt.attrs.via === "true" && pt.attrs.netNode === "MIDDLE").length, 4);
+  assert.equal(all(all(t, "LayerFeature").find(n => n.attrs.layerRef === "DRILL_PTH_TOP_BOTTOM"), "Hole").filter(h => h.attrs.platingStatus === "VIA").length, 2);
+
+  // Omitted / null pad.number also normalizes to UNNUMBERED across Package, LogicalNet, and <Pad> <PinRef>.
+  const p2 = A.project("NullNumberedIPC", []), pcb2 = p2.documents.find(d => d.kind === "pcb");
+  pcb2.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  p2.library.push({
+    id: "qfn-null", name: "QFN-NULL", prefix: "U",
+    symbol: {pins: [{number: "1", name: "IN", x: -2.54, y: 0}], shapes: []},
+    footprint: {
+      name: "QFN_NULL",
+      pads: [
+        {number: "1", x: -2, y: 0, w: .6, h: 1, shape: "rect", layer: "Top"},
+        {number: null, x: 0, y: 0, w: 2.4, h: 2.4, shape: "rect", layer: "Top"},
+        {x: 3, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top", net: "AUX"}
+      ],
+      shapes: []
+    }
+  });
+  pcb2.items.push({id: "u2", kind: "part", def: "qfn-null", ref: "U2", value: "QFN", x: 15, y: 10, angle: 0, layer: "Top", pinNets: {"1": "SIG", "": "GND"}});
+  const out2 = X.build(p2, pcb2, {date}), chk2 = X.check(out2.content), t2 = X.parse(out2.content);
+  assert.deepEqual(chk2.errors, []);
+  assert.deepEqual(all(all(t2, "Package")[0], "Pin").map(pin => pin.attrs.number), ["1", "UNNUMBERED", "UNNUMBERED'"]);
+  assert.deepEqual(all(all(t2, "LogicalNet").find(n => n.attrs.name === "GND"), "PinRef").map(pr => [pr.attrs.componentRef, pr.attrs.pin]), [["U2", "UNNUMBERED"]]);
+  const topPinRefs2 = all(all(t2, "LayerFeature").find(n => n.attrs.layerRef === "TOP"), "Pad").map(pad => child(pad, "PinRef")?.attrs).filter(Boolean);
+  assert.deepEqual(topPinRefs2.map(a => [a.componentRef, a.pin]), [["U2", "1"], ["U2", "UNNUMBERED"], ["U2", "UNNUMBERED"]]);
   console.log("PASS ipc2581 unnumbered exposed pad and thermalVia checks.");
 }
