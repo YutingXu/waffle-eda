@@ -568,7 +568,7 @@ globalThis.AtriumFabOutputs = (() => {
       const sp = layer === "Multi" ? span(p) : null;
       const cu = sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : [];
       const plain = optionalLands && d > 0 && !npth && sp && isPlainThrough(p,sp);
-      const meta = {net: net || "", ref: parent?.ref, pin: p.number != null ? String(p.number) : undefined, use: "pad"};
+      const meta = {net: net || "", ref: parent?.ref, pin: p.number != null ? String(p.number) : undefined, use: "pad", ...(p.thermalVia ? {thermalVia: true} : {})};
       // Pin function for the X2 .P attribute: the schematic pin name when it says more than the number.
       const pinName = parent && meta.pin != null ? pinNameOf(parent.def, meta.pin) : "";
       if (pinName) meta.pinName = pinName;

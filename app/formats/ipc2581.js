@@ -219,13 +219,15 @@ globalThis.AtriumIPC2581 = (() => {
       let name = ident(fp.name || part.def.footprintName || part.def.name || part.def.id) + (mirror ? "_MIRRORED" : "");
       while (pkgNames.has(name)) name += "_" + (pkgNames.size + 1);
       pkgNames.add(name);
-      const pins = [], seen = new Set(), pts = [];
+      const pins = [], seen = new Set(), pinFor = new Map(), pts = [];
       for (const p of fp.pads || []) {
         const w = p.w || p.diameter, h = p.h || p.diameter;
-        if (!(w > 0 && h > 0) || p.number == null || p.number === "") continue;
-        let num = String(p.number);
+        if (!(w > 0 && h > 0) || p.kind === "via" || p.thermalVia) continue;
+        const rawId = p.number == null ? "" : String(p.number);
+        let num = rawId || "UNNUMBERED";
         while (seen.has(num)) num += "'";
         seen.add(num);
+        if (!pinFor.has(rawId)) pinFor.set(rawId, num);
         const g = FO.padGeom(FO.padShape(p.shape, w, h) || "rect", w, h, 0);
         pins.push({number: num, at: [p.x, -p.y], angle: -(p.angle || 0), prim: prim(g), thru: p.drill > 0});
         pts.push([p.x - w / 2, p.y - h / 2], [p.x + w / 2, p.y + h / 2]);
@@ -237,7 +239,7 @@ globalThis.AtriumIPC2581 = (() => {
       const b = pts.length ? A.bounds(pts) : [-.5, -.5, .5, .5];
       const local = p => ({x: n(p[0]), y: n(p[1])});
       const outline = [[b[0], -b[3]], [b[2], -b[3]], [b[2], -b[1]], [b[0], -b[1]]].map(local);
-      const pkg = {name, pins, thru: pins.some(p => p.thru), pinOne: pins[0]?.number,
+      const pkg = {name, pins, pinFor, thru: pins.some(p => p.thru), pinOne: pins[0]?.number,
         outline: "<Polygon>" + tag("PolyBegin", outline[0]) + outline.slice(1).map(p => tag("PolyStepSegment", p)).join("") + tag("PolyStepSegment", outline[0]) + "</Polygon>",
         local};
       packages.set(key, pkg);
@@ -255,16 +257,20 @@ globalThis.AtriumIPC2581 = (() => {
     stats.components = comps.length; stats.packages = packages.size;
 
     // ---- nets
-    const logical = new Map(), refOf = new Map(comps.map(c => [c.part.item, c.ref]));
+    const logical = new Map(), refOf = new Map(comps.map(c => [c.part.item, c.ref])), compByRef = new Map(comps.map(c => [c.ref, c]));
     for (const c of comps) {
       const it = c.part.item, seen = new Set();
       for (const p of c.part.fp.pads || []) {
-        if (p.number == null || p.number === "" || seen.has(String(p.number))) continue;
-        seen.add(String(p.number));
-        const net = it.pinNets?.[p.number] ?? p.net;
+        if (p.kind === "via" || p.thermalVia) continue;
+        const rawId = p.number == null ? "" : String(p.number);
+        if (seen.has(rawId)) continue;
+        seen.add(rawId);
+        const net = it.pinNets?.[rawId] ?? p.net;
         if (!net) continue;
+        const pin = c.pkg.pinFor.get(rawId);
+        if (!pin) continue;
         if (!logical.has(net)) logical.set(net, []);
-        logical.get(net).push({componentRef: c.ref, pin: String(p.number)});
+        logical.get(net).push({componentRef: c.ref, pin});
       }
     }
     stats.nets = logical.size;
@@ -313,7 +319,8 @@ globalThis.AtriumIPC2581 = (() => {
           const g = FO.plotPad(f, o);
           if (!g) { options.plottedFeature?.(f, false, L.key); continue; }
           const at = xy(f.at), id = prim({...g, angle: 0}), use = cu ? useOf(f) : null;
-          const pinRef = cu && f.use === "pad" && f.ref != null && f.pin != null && refNames.has(f.ref) ? tag("PinRef", {componentRef: f.ref, pin: f.pin}) : "";
+          const resolvedPin = cu && f.use === "pad" && !f.thermalVia && f.ref != null && f.pin != null ? compByRef.get(f.ref)?.pkg.pinFor.get(String(f.pin)) : null;
+          const pinRef = resolvedPin ? tag("PinRef", {componentRef: f.ref, pin: resolvedPin}) : "";
           set("pad|" + net + "|" + use, clear ? {polarity: "NEGATIVE"} : {net: net || undefined, padUsage: use || undefined}).pads.push("<Pad>" + rotation(-g.angle) + tag("Location", at) + tag("StandardPrimitiveRef", {id}) + pinRef + "</Pad>");
           stats.pads++;
           if (cu && net && (L.key === "Top" || L.key === "Bottom") && options.phyNets !== false) {

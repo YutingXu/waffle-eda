@@ -158,3 +158,36 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
   assert.ok(ms < 4000 && checkMs < 4000, "build " + ms + " ms, check " + checkMs + " ms");
   console.log("PASS ipc2581: sample round trip, 4-layer stack, spans, arcs, impedance, reader and checker errors; 10k objects build " + ms + " ms, check " + checkMs + " ms, " + (big.content.length / 1048576).toFixed(1) + " MB");
 }
+
+// ---- Unnumbered exposed pad and thermalVia / kind:"via" footprint pads ------
+{
+  const p = A.project("UnnumberedThermalIPC", []), pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  p.library.push({
+    id: "qfn-ep", name: "QFN-EP", prefix: "U",
+    symbol: {pins: [{number: "1", name: "IN", x: -2.54, y: 0}], shapes: []},
+    footprint: {
+      name: "QFN_EP",
+      pads: [
+        {number: "1", x: -2, y: 0, w: .6, h: 1, shape: "rect", layer: "Top"},
+        {number: "", x: 0, y: 0, w: 2.4, h: 2.4, shape: "rect", layer: "Top"},
+        {number: "", x: -.6, y: 0, w: .5, h: .5, diameter: .5, drill: .25, shape: "circle", layer: "Multi", plated: true, thermalVia: true, net: "GND"},
+        {kind: "via", x: .6, y: 0, w: .5, h: .5, diameter: .5, drill: .25, shape: "round", layer: "Multi", net: "GND"}
+      ],
+      shapes: []
+    }
+  });
+  pcb.items.push({id: "u1", kind: "part", def: "qfn-ep", ref: "U1", value: "QFN", x: 15, y: 10, angle: 0, layer: "Top", pinNets: {"1": "SIG", "": "GND"}});
+  const out = X.build(p, pcb, {date}), chk = X.check(out.content), t = X.parse(out.content);
+  assert.deepEqual(chk.errors, []);
+  assert.ok(chk.ok);
+  const pkgPins = all(all(t, "Package")[0], "Pin").map(pin => pin.attrs.number);
+  assert.deepEqual(pkgPins, ["1", "UNNUMBERED"]);
+  const gndNet = all(t, "LogicalNet").find(n => n.attrs.name === "GND");
+  assert.ok(gndNet, "GND LogicalNet present");
+  assert.deepEqual(all(gndNet, "PinRef").map(pr => [pr.attrs.componentRef, pr.attrs.pin]), [["U1", "UNNUMBERED"]]);
+  const topLayer = all(t, "LayerFeature").find(n => n.attrs.layerRef === "TOP");
+  const topPinRefs = all(topLayer, "Pad").map(pad => child(pad, "PinRef")?.attrs).filter(Boolean);
+  assert.deepEqual(topPinRefs.map(a => [a.componentRef, a.pin]), [["U1", "1"], ["U1", "UNNUMBERED"]]);
+  console.log("PASS ipc2581 unnumbered exposed pad and thermalVia checks.");
+}

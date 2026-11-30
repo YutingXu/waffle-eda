@@ -79,7 +79,7 @@ function nativeConnectivity(project, board, pcbStep) {
   const actual = new Map(), physical = new Set(pcbStep.electrical.points.map(p => [p.net,p.x.toFixed(5),p.y.toFixed(5)].join("|")));
   for (const component of [...pcbStep.components.T,...pcbStep.components.B]) for (const pin of component.pins.values()) {
     if (pin.net === "$NONE$") continue;
-    const identity = [decodeURIComponent(component.ref),decodeURIComponent(pin.name)];
+    const identity = [decodeURIComponent(component.ref),pin.name === "$NONE$" ? "" : decodeURIComponent(pin.name)];
     assert.ok(physical.has([pin.net,pin.x.toFixed(5),pin.y.toFixed(5)].join("|")), "Missing CADNET test point " + JSON.stringify(identity));
     if (!actual.has(pin.net)) actual.set(pin.net,new Map());
     actual.get(pin.net).set(JSON.stringify(identity),identity);
