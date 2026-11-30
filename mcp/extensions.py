@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 
-from board_runner import HERE, _node_sandbox_flags, _run_child, resolve, safe_which
+from board_runner import HERE, _node_major, _node_sandbox_flags, _run_child, resolve, safe_which
 
 MAX_EXTENSION_BYTES = 32 * 1024 * 1024
 ALLOWED_TEXT_SUFFIXES = frozenset({".js", ".json", ".jsonc", ".md", ".txt"})
@@ -105,6 +105,9 @@ def load_local_extension(raw_dir):
             suffix = resolved.suffix.lower()
             if suffix != ".wasm" and suffix not in ALLOWED_TEXT_SUFFIXES:
                 continue
+            stat_size = resolved.stat().st_size
+            if stat_size > MAX_EXTENSION_BYTES or total_bytes + stat_size > MAX_EXTENSION_BYTES:
+                raise ValueError(f"Extension directory exceeds {MAX_EXTENSION_BYTES // (1024 * 1024)} MB limit: {raw_dir}")
             raw_bytes = resolved.read_bytes()
             total_bytes += len(raw_bytes)
             if total_bytes > MAX_EXTENSION_BYTES:
@@ -118,6 +121,8 @@ def load_local_extension(raw_dir):
         raise ValueError(f"Extension directory is missing waffle-extension.json: {raw_dir}")
     try:
         manifest = json.loads(manifest_raw)
+    except RecursionError as err:
+        raise ValueError("Invalid extension manifest: nested too deeply") from err
     except ValueError as err:
         raise ValueError(f"Invalid waffle-extension.json in {raw_dir}: {err}") from err
     if not isinstance(manifest, dict):
@@ -134,8 +139,9 @@ def run_host(automation, op, payload, project_bytes, *, document_id=None, mode=N
     from automation import ToolError
 
     node = automation.runner().node or safe_which("node")
-    if not node:
-        raise ToolError("Node.js 18+ is required to run extensions.", "tool_failed")
+    major = _node_major(node) if node else None
+    if not node or major is None or major < 20:
+        raise ToolError("Node.js 20+ with --permission is required to run extensions.", "tool_failed")
     timeout, memory = automation.limits("extension")
     server = automation.server
     req = {
@@ -149,8 +155,8 @@ def run_host(automation, op, payload, project_bytes, *, document_id=None, mode=N
         **payload,
     }
     head_bytes = json.dumps(req, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    command = [node, *_node_sandbox_flags(node, memory), str(HERE / "extension-host.cjs")]
-    text = _run_child(command, (head_bytes, project_bytes), timeout, task="extension", memory=memory)
+    command = [node, *_node_sandbox_flags(node, memory, allow_child_process=True), str(HERE / "extension-host.cjs")]
+    text = _run_child(command, (head_bytes, project_bytes), timeout, task="extension", memory=memory, env={})
     head_line, _, body = text.partition("\n")
     reply = json.loads(head_line)
     if not reply.get("ok"):

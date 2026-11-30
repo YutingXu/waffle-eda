@@ -1745,22 +1745,41 @@ class Automation:
             if body:
                 self.js("adopt", {}, body.encode("utf-8"))
             return dict(self.edited("notebook_widgets", dict(a, mode=mode), res), untrusted_design_text=True)
-        args_js = dict(self.args(a), plan=mode == "plan")
-        if action == "add" and str(a.get("type", "")).startswith("ext."):
+        def _resolve_ext_widget(widget_type):
             _, project_json = self.js("export")
             ext_list, _ = EXT.run_host(self, "list", {}, project_json.encode("utf-8"))
-            wt = next((w for w in ext_list.get("widget_types", ()) if w["type"] == a["type"]), None)
-            if wt is not None:
-                if not wt.get("trusted"):
-                    owner = next((e for e in ext_list.get("extensions", ()) if e["id"] == wt["owner"]), None)
-                    pin = f"{wt['owner']}@{owner['hash']}" if owner and owner.get("hash") else wt["owner"]
-                    raise ToolError(f"Project extension {wt['owner']} is untrusted; pass --trust-extension {pin} to allow running it.", "untrusted_extension")
-                args_js["ext_defaults"] = {
-                    "w": wt["size"]["preferred"][0], "h": wt["size"]["preferred"][1],
-                    "title": wt["name"], "fallback": wt["fallback"], "state": wt.get("default_state", {}),
-                }
+            wt = next((w for w in ext_list.get("widget_types", ()) if w["type"] == widget_type), None)
+            if wt is None:
+                raise ToolError(f"Unknown extension widget type: {widget_type}", "not_found")
+            if not wt.get("trusted"):
+                if wt.get("conflicted"):
+                    raise ToolError(
+                        f"Project extension {wt['owner']} conflicts with an active extension or has a duplicate manifest.id and is quarantined.",
+                        "untrusted_extension",
+                    )
+                owner = next((e for e in ext_list.get("extensions", ()) if e["id"] == wt["owner"]), None)
+                pin = f"{wt['owner']}@{owner['hash']}" if owner and owner.get("hash") else wt["owner"]
+                raise ToolError(f"Project extension {wt['owner']} is untrusted; pass --trust-extension {pin} to allow running it.", "untrusted_extension")
+            return wt
+
+        args_js = dict(self.args(a), plan=mode == "plan")
+        if action == "add" and str(a.get("type", "")).startswith("ext."):
+            wt = _resolve_ext_widget(a["type"])
+            args_js["ext_defaults"] = {
+                "w": wt["size"]["preferred"][0], "h": wt["size"]["preferred"][1],
+                "title": wt["name"], "fallback": wt["fallback"], "state": wt.get("default_state", {}),
+            }
+            args_js["ext_state_schema"] = wt.get("state_schema", {})
+        elif action == "update" and "widget_id" in a and "state" in a:
+            cur_args = {"action": "get", "widget_id": a["widget_id"]}
+            if "document_id" in a:
+                cur_args["document_id"] = a["document_id"]
+            cur = self.js("notebook_widgets", cur_args, modules=self.WIDGET_MODULES)[0]
+            if str(cur.get("type", "")).startswith("ext."):
+                wt = _resolve_ext_widget(cur["type"])
+                args_js["ext_state_schema"] = wt.get("state_schema", {})
         res = self.js("notebook_widgets", args_js, modules=self.WIDGET_MODULES)[0]
-        if action == "add" and str(res.get("type", "")).startswith("ext.") and mode != "plan":
+        if action in ("add", "update") and str(res.get("type", "")).startswith("ext.") and mode != "plan":
             _, project_json = self.js("export")
             views_res, _ = EXT.run_host(self, "widget", {"subop": "render_batch", "items": [{"doc_id": res["document_id"], "widget_id": res["widget_id"]}]}, project_json.encode("utf-8"))
             if res["widget_id"] in views_res.get("views", {}):

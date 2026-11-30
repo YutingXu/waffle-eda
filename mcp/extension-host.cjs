@@ -1,53 +1,95 @@
 "use strict";
 // Dedicated Node child-process host for Waffle extensions and extension sheet widgets.
 // Reuses AtriumExtensions, AtriumExtensionWidgets, AtriumAPI, AtriumProposal, and the
-// non-DOM design modules. Extension code runs in an isolated node:vm realm with a
-// JSON-only postMessage boundary (no fs, no require, no process, no network, no run:external).
-const vm = require("node:vm");
+// non-DOM design modules. Each extension worker runs in its own unprivileged child
+// process (mcp/extension-worker.cjs) over stdin/stdout NDJSON with env: {} and
+// Node --permission --allow-fs-read=<extension-worker.cjs only>.
+const path = require("node:path");
+const {spawn} = require("node:child_process");
 const {readFrame, writeExact} = require("./pipe-frames.js");
+
+const WORKER_PATH = path.join(__dirname, "extension-worker.cjs");
+const MAX_EXPORT_FILES = 64;
+const MAX_EXPORT_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_EXPORT_TOTAL_BYTES = 32 * 1024 * 1024;
 
 const CODEC = `const __enc = (k, v) => v instanceof ArrayBuffer ? {$ab: Array.from(new Uint8Array(v))} : ArrayBuffer.isView(v) ? {$view: v.constructor.name, $ab: Array.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))} : v;
 const __dec = (k, v) => v && typeof v === "object" && Array.isArray(v.$ab) ? (b => v.$view ? new globalThis[v.$view](b) : b)(new Uint8Array(v.$ab).buffer) : v;`;
 const {__enc, __dec} = new Function(CODEC + ";return {__enc,__dec};")();
 
-const BOOT = CODEC + `(function(){
-  const post = globalThis.__hostPost; delete globalThis.__hostPost;
-  const inbox = [];
-  globalThis.self = globalThis;
-  self.postMessage = m => post(JSON.stringify(m, __enc));
-  self.addEventListener = (type, f) => { if (type === "message") inbox.push(f); };
-  globalThis.__deliver = text => { const data = JSON.parse(text, __dec); for (const f of inbox) f({data}); };
-  const nativeTimeout = setTimeout, live = new Map(); let id = 0, ticking = false, dead = false;
-  const tick = () => { const now = Date.now(); for (const [k, t] of [...live]) if (t.at <= now && live.delete(k)) { if (t.every) live.set(k, {...t, at: now + t.every}); t.f(); } if (live.size && !dead) nativeTimeout(tick, 4); else ticking = false; };
-  const add = (f, ms, every) => { if (dead) return 0; live.set(++id, {f, at: Date.now() + (ms || 0), every}); if (!ticking) { ticking = true; nativeTimeout(tick, 0); } return id; };
-  globalThis.setTimeout = (f, ms) => add(f, ms, 0);
-  globalThis.setInterval = (f, ms) => add(f, ms, Math.max(1, ms || 0));
-  globalThis.clearTimeout = globalThis.clearInterval = k => { live.delete(k); };
-  globalThis.__stopTimers = () => { dead = true; live.clear(); };
-})();`;
+const activeWorkers = new Set();
 
-function createRealmWorker(source, config) {
+function createWorkerProcess(source, config) {
+  const major = Number(String(process.versions.node || "0").split(".")[0]) || 0;
+  if (major < 20) {
+    throw Error("Node >= 20 with --permission is required for sandboxed extension workers.");
+  }
+  const permFlag = major >= 22 ? "--permission" : "--experimental-permission";
+  const child = spawn(process.execPath, [permFlag, "--allow-fs-read=" + WORKER_PATH, WORKER_PATH], {
+    stdio: ["pipe", "pipe", "ignore"],
+    env: {},
+  });
+  activeWorkers.add(child);
+
   const outer = {
-    onmessage: null, onerror: null, terminated: false, config, inline: false,
-    terminate() { this.terminated = true; stopTimers?.(); },
+    onmessage: null,
+    onerror: null,
+    terminated: false,
+    config,
+    inline: false,
+    postMessage(m) {
+      sendLine({t: "msg", text: JSON.stringify(m, __enc)});
+    },
+    terminate() {
+      if (outer.terminated) return;
+      outer.terminated = true;
+      activeWorkers.delete(child);
+      try { if (child.stdin.writable) child.stdin.write('{"t":"terminate"}\n'); } catch {}
+      try { child.stdin.end(); } catch {}
+      try { child.kill("SIGKILL"); } catch {}
+    },
   };
-  let stopTimers = null;
-  const hostPost = text => {
-    if (!outer.terminated) Promise.resolve().then(() => {
-      if (!outer.terminated) outer.onmessage?.({data: JSON.parse(text, __dec)});
-    });
-  };
-  let deliver;
-  const ctx = vm.createContext({__hostPost: hostPost, setTimeout, clearTimeout, TextEncoder, TextDecoder});
-  vm.runInContext(BOOT, ctx);
-  deliver = vm.runInContext("__deliver", ctx);
-  stopTimers = vm.runInContext("__stopTimers", ctx);
-  vm.runInContext("delete globalThis.__deliver; delete globalThis.__stopTimers", ctx);
-  vm.runInContext(source, ctx);
-  outer.postMessage = m => {
-    const text = JSON.stringify(m, __enc);
-    Promise.resolve().then(() => { if (!outer.terminated) deliver(text); });
-  };
+
+  function sendLine(obj) {
+    if (outer.terminated || !child.stdin.writable) return;
+    try { child.stdin.write(JSON.stringify(obj) + "\n"); } catch {}
+  }
+
+  child.stdin.on("error", () => {});
+  let buf = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", chunk => {
+    if (outer.terminated) return;
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf("\n")) !== -1) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      if (!line.trim()) continue;
+      let m;
+      try {
+        m = JSON.parse(line);
+      } catch (err) {
+        outer.onerror?.({message: err?.message || String(err)});
+        continue;
+      }
+      if (outer.terminated) return;
+      if (m.t === "msg") outer.onmessage?.({data: JSON.parse(m.text, __dec)});
+      else if (m.t === "error") outer.onerror?.({message: m.message || "Worker error"});
+    }
+  });
+  child.on("error", err => {
+    activeWorkers.delete(child);
+    if (!outer.terminated) outer.onerror?.({message: err?.message || String(err)});
+  });
+  child.on("close", code => {
+    activeWorkers.delete(child);
+    if (!outer.terminated && code && code !== 0) {
+      outer.onerror?.({message: "Extension worker exited with code " + code});
+    }
+  });
+
+  sendLine({t: "init", source: String(source || "")});
   return outer;
 }
 
@@ -78,7 +120,32 @@ function hasCodeFieldOp(ops) {
   return null;
 }
 
-function formatManifestMeta(manifest, {origin, hash, trusted, enabled, status}) {
+function findLockedItemOp(ops, proj) {
+  const docs = new Map((proj?.documents || []).map(d => [d.id, d]));
+  for (const o of ops || []) {
+    if (!o || o.target !== "item") continue;
+    const doc = docs.get(o.document);
+    const item = doc?.items?.find(i => i.id === o.id);
+    if (item?.locked === true) return o.id;
+  }
+  return null;
+}
+
+function collectManifestSurfaces(manifests, idsOut, cmdsOut, widgetsOut) {
+  for (const m of manifests) {
+    if (!m || typeof m.id !== "string" || !m.id) continue;
+    idsOut.add(m.id);
+    const c = m.contributes || {};
+    for (const cmd of c.commands || []) {
+      if (typeof cmd?.command === "string" && cmd.command) cmdsOut.add(cmd.command);
+    }
+    for (const w of c.widgets || []) {
+      if (typeof w?.id === "string" && w.id) widgetsOut.add("ext." + m.id + "." + w.id);
+    }
+  }
+}
+
+function formatManifestMeta(manifest, {origin, hash, trusted, conflicted, enabled, status}) {
   const c = manifest.contributes || {};
   return {
     id: manifest.id,
@@ -87,6 +154,7 @@ function formatManifestMeta(manifest, {origin, hash, trusted, enabled, status}) 
     origin,
     hash: hash || null,
     trusted: !!trusted,
+    conflicted: !!conflicted,
     enabled: !!enabled,
     status: status || (trusted ? "inactive" : "blocked"),
     description: manifest.description || "",
@@ -106,6 +174,13 @@ function formatManifestMeta(manifest, {origin, hash, trusted, enabled, status}) 
   };
 }
 
+function untrustedExtensionError(blocked) {
+  if (blocked.conflicted) {
+    return "Project extension " + blocked.id + " conflicts with an active extension or has a duplicate manifest.id and is quarantined.";
+  }
+  return "Project extension " + blocked.id + " is untrusted; pass --trust-extension " + blocked.id + "@" + blocked.hash + " to allow running it.";
+}
+
 async function run() {
   const frame = readFrame();
   if (!frame) throw Error("Missing extension host request.");
@@ -120,20 +195,95 @@ async function run() {
   const P = globalThis.AtriumProposal;
 
   let project = JSON.parse(projectText);
+  const hadExtensionsProp = Object.hasOwn(project, "extensions");
+  const originalProjectExtensions = Array.isArray(project.extensions) ? project.extensions : [];
+
   let currentDocId = docFor(project, request.document_id ?? null)?.id || null;
   let revision = 0;
   let projectChanged = false;
   const mode = request.mode || (request.read_only ? "read" : "proposal");
   const readOnly = !!request.read_only || mode === "read" || mode === "plan";
   const exportedFiles = [];
+  let totalExportBytes = 0;
   const logs = [];
   const proposedEdits = [];
   let blockedReason = null;
 
-  const trustedPinSet = new Set((request.trusted_pins || []).map(s => {
+  const trustedPinMap = new Map();
+  const conflictedPins = new Set();
+  for (const s of request.trusted_pins || []) {
     const idx = String(s).lastIndexOf("@");
-    return idx > 0 ? s.slice(0, idx) + "@" + s.slice(idx + 1).toLowerCase() : s;
-  }));
+    if (idx <= 0) continue;
+    const id = s.slice(0, idx);
+    const m = /^(?:sha256:)?([a-f0-9]{64})$/.exec(s.slice(idx + 1).toLowerCase());
+    if (!m) continue;
+    const hash = "sha256:" + m[1];
+    if (trustedPinMap.has(id) && trustedPinMap.get(id) !== hash) {
+      conflictedPins.add(id);
+    } else {
+      trustedPinMap.set(id, hash);
+    }
+  }
+  for (const id of conflictedPins) trustedPinMap.delete(id);
+
+  // Collect built-in + --extension surfaces BEFORE inspecting project.extensions so
+  // untrusted project bundles cannot shadow or spoof built-ins or --extension packages.
+  const activeIds = new Set();
+  const activeCommands = new Set();
+  const activeWidgetTypes = new Set();
+  const builtinManifestList = (globalThis.AtriumBuiltinExtensionManifests || []).map(b => b?.manifest || b);
+  const localPkgManifestList = [];
+  for (const pkg of request.extension_packages || []) {
+    try {
+      const m = JSON.parse(pkg?.files?.["waffle-extension.json"] || "null");
+      if (m && typeof m === "object") localPkgManifestList.push(m);
+    } catch {}
+  }
+  collectManifestSurfaces([...builtinManifestList, ...localPkgManifestList], activeIds, activeCommands, activeWidgetTypes);
+
+  const idCounts = new Map();
+  for (const b of originalProjectExtensions) {
+    const id = b?.manifest?.id;
+    if (typeof id === "string" && id) idCounts.set(id, (idCounts.get(id) || 0) + 1);
+  }
+
+  const projectEntries = [];
+  const runtimeProjectExtensions = [];
+  for (const b of originalProjectExtensions) {
+    try {
+      const files = {...(b.files || {}), "waffle-extension.json": JSON.stringify(b.manifest)};
+      X.validateManifest(b.manifest, files, {parked: true});
+      const id = b.manifest.id;
+      const hash = String(X._digest(b.manifest, b.files) || "").toLowerCase();
+      const c = b.manifest.contributes || {};
+      const isDuplicate = (idCounts.get(id) || 0) > 1;
+      const collidesId = activeIds.has(id);
+      const collidesCommand = (c.commands || []).some(cmd => activeCommands.has(cmd.command)) ||
+        (b.manifest.activationEvents || []).some(ev => typeof ev === "string" && ev.startsWith("onCommand:") && activeCommands.has(ev.slice(10)));
+      const collidesWidget = (c.widgets || []).some(w => activeWidgetTypes.has("ext." + id + "." + w.id));
+      const conflicted = isDuplicate || collidesId || collidesCommand || collidesWidget;
+      const isTrusted = !conflicted && trustedPinMap.get(id) === hash;
+      projectEntries.push({id, manifest: b.manifest, hash, trusted: isTrusted, conflicted});
+      if (!conflicted) runtimeProjectExtensions.push(b);
+    } catch {}
+  }
+
+  // Quarantine duplicate / conflicting project bundles from runtime project.extensions
+  // before X.attach runs syncProject(). Original project.extensions are restored on serialize.
+  if (hadExtensionsProp || originalProjectExtensions.length) {
+    project.extensions = runtimeProjectExtensions;
+  }
+
+  function serializeProjectIfChanged() {
+    if (!projectChanged) return null;
+    const out = {...project};
+    if (hadExtensionsProp || originalProjectExtensions.length) {
+      out.extensions = originalProjectExtensions;
+    } else {
+      delete out.extensions;
+    }
+    return JSON.stringify(out);
+  }
 
   function runEdit(fn) {
     if (readOnly) {
@@ -158,6 +308,8 @@ async function run() {
       const ops = P.diff(before, project);
       const codeField = hasCodeFieldOp(ops);
       if (codeField) throw Object.assign(Error("Extensions cannot modify code-bearing field " + codeField + "."), {code: "invalid_arguments"});
+      const lockedId = findLockedItemOp(ops, before);
+      if (lockedId) throw Object.assign(Error("Item " + lockedId + " is locked."), {code: "invalid_arguments"});
       if (ops.length) {
         projectChanged = true;
         revision++;
@@ -180,8 +332,23 @@ async function run() {
     activate: id => { currentDocId = id; X.notify("activeDocumentChanged"); },
     runAction: action => { throw Error("UI action '" + action + "' is not available headlessly."); },
     exportFile: (name, text) => {
+      const fileName = typeof name === "string" ? name : "";
+      if (!fileName || fileName.length > 255 || fileName === "." || fileName === ".." || /[\\/\0]/.test(fileName)) {
+        throw Object.assign(Error("Invalid exportFile name."), {code: "invalid_arguments"});
+      }
+      if (exportedFiles.length >= MAX_EXPORT_FILES) {
+        throw Object.assign(Error("exportFile limit exceeded (max " + MAX_EXPORT_FILES + " files)."), {code: "invalid_arguments"});
+      }
       const body = String(text ?? "");
-      exportedFiles.push({name: String(name), text: body, byteLength: Buffer.byteLength(body, "utf8")});
+      const byteLength = Buffer.byteLength(body, "utf8");
+      if (byteLength > MAX_EXPORT_FILE_BYTES) {
+        throw Object.assign(Error("exportFile size limit exceeded (max " + MAX_EXPORT_FILE_BYTES + " bytes)."), {code: "invalid_arguments"});
+      }
+      if (totalExportBytes + byteLength > MAX_EXPORT_TOTAL_BYTES) {
+        throw Object.assign(Error("exportFile total byte limit exceeded (max " + MAX_EXPORT_TOTAL_BYTES + " bytes)."), {code: "invalid_arguments"});
+      }
+      totalExportBytes += byteLength;
+      exportedFiles.push({name: fileName, text: body, byteLength});
       return true;
     },
     locate: () => {},
@@ -192,7 +359,8 @@ async function run() {
       return Object.fromEntries((req.permissions || []).map(p => [p, !p.startsWith("network:") && p !== "run:external"]));
     }
     if (req.kind === "write" || req.kind === "review") {
-      const codeField = hasCodeFieldOp(req.proposal?.ops);
+      const ops = req.proposal?.ops || (req.rows || []).map(r => r?.op).filter(Boolean);
+      const codeField = hasCodeFieldOp(ops);
       if (codeField) {
         blockedReason = "Proposals cannot change " + codeField + ": it holds code the editor runs.";
         return req.kind === "write" ? "never" : false;
@@ -201,12 +369,17 @@ async function run() {
         proposedEdits.push({label: req.label || "Proposed edit", total: req.total ?? req.rows?.length ?? 0, rows: (req.rows || []).slice(0, 100)});
         return req.kind === "write" ? "never" : false;
       }
+      const lockedId = findLockedItemOp(ops, project);
+      if (lockedId) {
+        blockedReason = "Item " + lockedId + " is locked.";
+        return req.kind === "write" ? "never" : false;
+      }
       return req.kind === "write" ? "once" : true;
     }
     return null;
   };
 
-  X.attach(host, {createWorker: createRealmWorker, consent, developerMode: true, heartbeatMs: 0});
+  X.attach(host, {createWorker: createWorkerProcess, consent, developerMode: true, heartbeatMs: 0});
 
   try {
     // Load local --extension directories via X.installDev (validates manifest & widget schema).
@@ -216,18 +389,20 @@ async function run() {
       localManifests.set(record.id, {manifest: record.manifest, hash: record.hash, path: pkg.path});
     }
 
-    // Inspect project-bundled extensions without ever executing untrusted ones.
-    const projectMeta = new Map();
-    for (const b of project.extensions || []) {
-      try {
-        const files = {...(b.files || {}), "waffle-extension.json": JSON.stringify(b.manifest)};
-        X.validateManifest(b.manifest, files, {parked: true});
-        const hash = X._digest(b.manifest, b.files);
-        const pin = b.manifest.id + "@" + hash.toLowerCase();
-        const isTrusted = trustedPinSet.has(pin);
-        projectMeta.set(b.manifest.id, {manifest: b.manifest, hash, trusted: isTrusted});
-        if (isTrusted) await X.trust(b.manifest.id);
-      } catch {}
+    // Trust only non-conflicted project extensions whose registered hash exactly matches the pin.
+    const listedBeforeTrust = new Map(X.list().map(r => [r.id, r]));
+    const activeProjectMeta = new Map();
+    for (const info of projectEntries) {
+      if (info.conflicted) continue;
+      if (info.trusted) {
+        const row = listedBeforeTrust.get(info.id);
+        if (row && row.origin === "project" && String(row.hash || "").toLowerCase() === info.hash) {
+          await X.trust(info.id);
+        } else {
+          info.trusted = false;
+        }
+      }
+      activeProjectMeta.set(info.id, info);
     }
 
     await X.readyNotebook();
@@ -240,41 +415,52 @@ async function run() {
       for (const row of listed) {
         if (row.origin === "builtin") {
           const m = builtinManifests.get(row.id);
-          if (m) extensions.push(formatManifestMeta(m, {origin: "builtin", hash: null, trusted: true, enabled: row.enabled, status: row.status}));
+          if (m) extensions.push(formatManifestMeta(m, {origin: "builtin", hash: null, trusted: true, conflicted: false, enabled: row.enabled, status: row.status}));
         } else if (row.origin === "dev") {
           const info = localManifests.get(row.id);
-          if (info) extensions.push({...formatManifestMeta(info.manifest, {origin: "local", hash: info.hash, trusted: true, enabled: row.enabled, status: row.status}), path: info.path});
+          if (info) extensions.push({...formatManifestMeta(info.manifest, {origin: "local", hash: info.hash, trusted: true, conflicted: false, enabled: row.enabled, status: row.status}), path: info.path});
         } else if (row.origin === "project") {
-          const info = projectMeta.get(row.id);
-          if (info) extensions.push(formatManifestMeta(info.manifest, {origin: "project", hash: info.hash, trusted: info.trusted, enabled: row.enabled, status: row.status}));
+          const info = activeProjectMeta.get(row.id);
+          if (info) extensions.push(formatManifestMeta(info.manifest, {origin: "project", hash: info.hash, trusted: info.trusted, conflicted: false, enabled: row.enabled, status: row.status}));
         }
       }
+      for (const info of projectEntries) {
+        if (!info.conflicted) continue;
+        extensions.push(formatManifestMeta(info.manifest, {
+          origin: "project", hash: info.hash, trusted: false, conflicted: true, enabled: false, status: "blocked",
+        }));
+      }
+      const seenWidgets = new Set();
       const widgetTypes = [];
       for (const ext of extensions) {
         for (const w of ext.widgets) {
-          widgetTypes.push({...w, owner: ext.id, origin: ext.origin, trusted: ext.trusted});
+          if (ext.conflicted && (activeWidgetTypes.has(w.type) || seenWidgets.has(w.type))) continue;
+          seenWidgets.add(w.type);
+          widgetTypes.push({...w, owner: ext.id, origin: ext.origin, trusted: ext.trusted, conflicted: !!ext.conflicted});
         }
       }
       return {ok: true, result: {extensions, widget_types: widgetTypes}};
     }
 
     const untrustedOwnerForCommand = cmd => {
-      for (const [id, info] of projectMeta) {
+      if (activeCommands.has(cmd)) return null;
+      for (const info of projectEntries) {
         if (info.trusted) continue;
         const m = info.manifest;
         const owns = (m.contributes?.commands || []).some(c => c.command === cmd) ||
           (m.activationEvents || []).includes("onCommand:" + cmd);
-        if (owns) return {id, ...info};
+        if (owns) return info;
       }
       return null;
     };
 
     const untrustedOwnerForWidget = type => {
       if (!String(type).startsWith("ext.")) return null;
-      for (const [id, info] of projectMeta) {
+      if (activeWidgetTypes.has(type)) return null;
+      for (const info of projectEntries) {
         if (info.trusted) continue;
-        if ((info.manifest.contributes?.widgets || []).some(w => "ext." + id + "." + w.id === type)) {
-          return {id, ...info};
+        if ((info.manifest.contributes?.widgets || []).some(w => "ext." + info.id + "." + w.id === type)) {
+          return info;
         }
       }
       return null;
@@ -284,10 +470,7 @@ async function run() {
       const cmd = request.command;
       const blocked = untrustedOwnerForCommand(cmd);
       if (blocked) {
-        return {
-          ok: false, code: "untrusted_extension",
-          error: "Project extension " + blocked.id + " is untrusted; pass --trust-extension " + blocked.id + "@" + blocked.hash + " to allow running it.",
-        };
+        return {ok: false, code: "untrusted_extension", error: untrustedExtensionError(blocked)};
       }
       const args = Array.isArray(request.args) ? request.args : [];
       const value = await X.execute(cmd, ...args);
@@ -301,7 +484,7 @@ async function run() {
         logs,
         ...(proposedEdits.length ? {proposed_edits: proposedEdits} : {}),
       };
-      return {ok: true, result: out, projectJson: projectChanged ? JSON.stringify(project) : null};
+      return {ok: true, result: out, projectJson: serializeProjectIfChanged()};
     }
 
     if (request.op === "widget") {
@@ -325,7 +508,7 @@ async function run() {
           const item = doc?.items.find(i => i.id === entry.widget_id);
           if (!doc || !item) continue;
           const type = item.widget?.type;
-          if (!W?.allowed?.(type)) {
+          if (untrustedOwnerForWidget(type) || !W?.allowed?.(type)) {
             views[item.id] = SW.storedFallback(item);
             continue;
           }
@@ -353,10 +536,7 @@ async function run() {
         }
         const blocked = untrustedOwnerForWidget(type);
         if (blocked) {
-          return {
-            ok: false, code: "untrusted_extension",
-            error: "Project extension " + blocked.id + " is untrusted; pass --trust-extension " + blocked.id + "@" + blocked.hash + " to allow running it.",
-          };
+          return {ok: false, code: "untrusted_extension", error: untrustedExtensionError(blocked)};
         }
         if (!W?.allowed?.(type)) {
           return {ok: false, code: "tool_failed", error: "Extension widget " + type + " is unavailable."};
@@ -391,7 +571,7 @@ async function run() {
             changed: projectChanged,
             ...(mode === "plan" ? {mode: "plan", changes: 1} : {}),
           },
-          projectJson: projectChanged ? JSON.stringify(project) : null,
+          projectJson: serializeProjectIfChanged(),
         };
       }
       throw Error("Unknown widget subop: " + request.subop);
@@ -400,6 +580,10 @@ async function run() {
     throw Error("Unknown extension host operation: " + request.op);
   } finally {
     try { X.shutdown(); } catch {}
+    for (const child of [...activeWorkers]) {
+      try { child.kill("SIGKILL"); } catch {}
+    }
+    activeWorkers.clear();
   }
 }
 

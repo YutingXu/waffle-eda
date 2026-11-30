@@ -126,18 +126,32 @@
   if (typeof g.URL !== "function") {
     g.URL = class URL {
       constructor(raw) {
-        const s = String(raw);
-        const m = /^([a-z][a-z0-9+.-]*:)\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?([a-z0-9.-]+|\[[0-9a-f:]+\])(?::(\d{1,5}))?([/?#][^\s]*)?$/i.exec(s) ||
-          /^([a-z][a-z0-9+.-]*:)([^\s]*)$/i.exec(s);
-        if (!m) throw TypeError("Invalid URL");
-        this.protocol = m[1].toLowerCase();
-        if (m.length > 3) {
-          this.username = m[2] || "";
-          this.password = m[3] || "";
-          this.host = (m[4] || "").toLowerCase() + (m[5] ? ":" + m[5] : "");
-          this.href = this.protocol + "//" + (this.username ? this.username + (this.password ? ":" + this.password : "") + "@" : "") + this.host + (m[6] || "/");
+        const s = String(raw).trim();
+        const sm = /^([a-z][a-z0-9+.-]*):(.*)$/i.exec(s);
+        if (!sm) throw TypeError("Invalid URL");
+        this.protocol = sm[1].toLowerCase() + ":";
+        const rest = sm[2];
+        if (this.protocol === "http:" || this.protocol === "https:" || rest.startsWith("//")) {
+          if (!rest.startsWith("//")) throw TypeError("Invalid URL");
+          const m = /^\/\/(?:([^/@?#]*?)@)?(\[[0-9a-f:]+\]|[^:/?#\s]+)(?::(\d{1,5}))?([/?#][^\s]*)?$/i.exec(rest);
+          if (!m) throw TypeError("Invalid URL");
+          const hostOnly = m[2];
+          if (/[\u0000-\u0020<>^`{|}\\]/.test(hostOnly)) throw TypeError("Invalid URL");
+          if (m[3] !== undefined && Number(m[3]) > 65535) throw TypeError("Invalid URL");
+          if (m[1] !== undefined) {
+            const ui = m[1];
+            const colon = ui.indexOf(":");
+            this.username = colon >= 0 ? ui.slice(0, colon) : ui;
+            this.password = colon >= 0 ? ui.slice(colon + 1) : "";
+          } else {
+            this.username = "";
+            this.password = "";
+          }
+          this.host = hostOnly.toLowerCase() + (m[3] ? ":" + m[3] : "");
+          this.href = this.protocol + "//" + (this.username || this.password ? this.username + (this.password ? ":" + this.password : "") + "@" : "") + this.host + (m[4] || "/");
         } else {
-          this.username = ""; this.password = ""; this.host = ""; this.href = this.protocol + (m[2] || "");
+          if (!rest || /[\s\u0000-\u001f]/.test(rest)) throw TypeError("Invalid URL");
+          this.username = ""; this.password = ""; this.host = ""; this.href = this.protocol + rest;
         }
       }
     };
@@ -1498,6 +1512,12 @@ globalThis.AtriumHeadless = (() => {
       } else {
         item = SW.make(a.type, [a.x, a.y], opts);
       }
+      const D = globalThis.AtriumExtensionWidgetDeclarations;
+      if (a.ext_state_schema != null && D?.projectState) {
+        const checked = D.projectState(item.widget.state, a.ext_state_schema, false);
+        if (!checked) fail("Invalid state for extension widget " + a.type + ".");
+        item.widget.state = checked;
+      }
       if (!SW.valid(item, {cacheTable: true})) fail("Invalid widget configuration for type " + a.type + ".");
       const view = SW.view(work, doc, item, ctxFor(work, doc));
       if (item.widget.fallback?.type === "text" && view?.fallback?.type === "text") item.text = view.fallback.text;
@@ -1517,15 +1537,24 @@ globalThis.AtriumHeadless = (() => {
       if (a.fallback !== undefined) item.widget.fallback = JSON.parse(JSON.stringify(a.fallback));
       if (a.state !== undefined) {
         const next = JSON.parse(JSON.stringify(a.state));
-        item.widget.state = a.replace_state ? next : {...item.widget.state, ...next};
+        const D = globalThis.AtriumExtensionWidgetDeclarations;
+        if (a.ext_state_schema != null && D?.projectState) {
+          const validated = a.replace_state
+            ? (() => { const c = D.projectState(next, a.ext_state_schema, false); return c ? D.projectState(c, a.ext_state_schema, true) : null; })()
+            : D.mergeState(item.widget.state, next, a.ext_state_schema);
+          if (!validated) fail("Invalid state update for extension widget " + item.widget.type + ".");
+          item.widget.state = validated;
+        } else {
+          item.widget.state = a.replace_state ? next : {...item.widget.state, ...next};
+        }
       }
       if (!SW.valid(item, {cacheTable: true})) fail("Updated widget is invalid.");
       const view = SW.view(work, doc, item, ctxFor(work, doc));
       if (item.widget.fallback?.type === "text" && view?.fallback?.type === "text") item.text = view.fallback.text;
       Atrium.validate(work, {normalize: false});
-      if (a.plan) return {widget_id: item.id, document_id: doc.id, type: item.widget.type, view, mode: "plan", changes: 1};
+      if (a.plan) return {widget_id: item.id, document_id: doc.id, type: item.widget.type, state: item.widget.state, view, mode: "plan", changes: 1};
       S.work = work; touched();
-      return {widget_id: item.id, document_id: doc.id, type: item.widget.type, view};
+      return {widget_id: item.id, document_id: doc.id, type: item.widget.type, state: item.widget.state, view};
     }
     if (action === "toggle_todo") {
       const {doc, item} = findWidget(work, a.document_id, a.widget_id);

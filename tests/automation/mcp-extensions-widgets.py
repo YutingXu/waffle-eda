@@ -341,6 +341,267 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         self.assertEqual(len(nb["rows"]), 1)
         self.assertIn("VCC", nb["rows"][0]["text"])
 
+    def test_worker_sandbox_escape_and_export_bounds(self):
+        # P0 #1 + P2 #7: extension runs in separate unprivileged child process with no escape
+        # via TextEncoder.constructor/Function/require/import/fetch/CODE_FIELDS, and exportFile is bounded.
+        probe_dir = self.root / "escape_probe"
+        probe_dir.mkdir()
+        (probe_dir / "waffle-extension.json").write_text(json.dumps({
+            "id": "example.escape",
+            "name": "Escape Probe",
+            "version": "1.0.0",
+            "apiVersion": 1,
+            "main": "main.js",
+            "permissions": ["read:project", "outputs:write", "ui:command"],
+            "activationEvents": [
+                "onCommand:escape.probe",
+                "onCommand:escape.exportBadName",
+                "onCommand:escape.exportOversize",
+                "onCommand:escape.exportTooMany",
+            ],
+            "contributes": {
+                "commands": [
+                    {"command": "escape.probe", "title": "Probe"},
+                    {"command": "escape.exportBadName", "title": "Bad Name"},
+                    {"command": "escape.exportOversize", "title": "Oversize"},
+                    {"command": "escape.exportTooMany", "title": "Too Many"},
+                ],
+            },
+        }))
+        (probe_dir / "main.js").write_text(
+            '"use strict";\n'
+            'exports.activate = api => {\n'
+            '  api.commands.register("escape.probe", async () => {\n'
+            '    const teType = (() => { try { return TextEncoder.constructor("return typeof process")(); } catch { return "undefined"; } })();\n'
+            '    const fnType = (() => { try { return (function(){}).constructor("return typeof process")(); } catch { return "undefined"; } })();\n'
+            '    const errType = (() => { try { return Error.constructor("return typeof process")(); } catch { return "undefined"; } })();\n'
+            '    const u8Type = (() => { try { return Uint8Array.constructor("return typeof process")(); } catch { return "undefined"; } })();\n'
+            '    let reqErr = false;\n'
+            '    try { require("node:net"); } catch { reqErr = true; }\n'
+            '    let impBlocked = false;\n'
+            '    try { await import("node:net"); } catch { impBlocked = true; }\n'
+            '    const te = new TextEncoder();\n'
+            '    const td = new TextDecoder();\n'
+            '    return {\n'
+            '      teType, fnType, errType, u8Type,\n'
+            '      hasProcess: typeof process !== "undefined",\n'
+            '      hasEnv: typeof process !== "undefined" && typeof process.env !== "undefined",\n'
+            '      hasFetch: typeof fetch !== "undefined",\n'
+            '      hasBuffer: typeof Buffer !== "undefined",\n'
+            '      reqErr, impBlocked,\n'
+            '      utf8RoundTrip: td.decode(te.encode("ok-µF")),\n'
+            '    };\n'
+            '  });\n'
+            '  api.commands.register("escape.exportBadName", () => api.files.export("../evil.txt", "hi"));\n'
+            '  api.commands.register("escape.exportOversize", () => api.files.export("big.txt", "x".repeat(8 * 1024 * 1024 + 8)));\n'
+            '  api.commands.register("escape.exportTooMany", async () => {\n'
+            '    for (let i = 0; i < 65; i++) await api.files.export("f" + i + ".txt", "ok");\n'
+            '    return true;\n'
+            '  });\n'
+            '};\n'
+        )
+        sample = make_sample(self.root / "escape_proj", "Sensor.waffle")
+        self.open_project(sample, "--extension", str(probe_dir), "--allow-write")
+        res = self.tool("run_extension_command", {"command": "escape.probe"})
+        v = res["value"]
+        self.assertEqual(v["teType"], "undefined")
+        self.assertEqual(v["fnType"], "undefined")
+        self.assertEqual(v["errType"], "undefined")
+        self.assertEqual(v["u8Type"], "undefined")
+        self.assertFalse(v["hasProcess"])
+        self.assertFalse(v["hasEnv"])
+        self.assertFalse(v["hasFetch"])
+        self.assertFalse(v["hasBuffer"])
+        self.assertTrue(v["reqErr"])
+        self.assertTrue(v["impBlocked"])
+        self.assertEqual(v["utf8RoundTrip"], "ok-µF")
+
+        # P2 #7: exportFile bounds.
+        self.tool("run_extension_command", {"command": "escape.exportBadName"}, error=True)
+        self.tool("run_extension_command", {"command": "escape.exportOversize"}, error=True)
+        self.tool("run_extension_command", {"command": "escape.exportTooMany"}, error=True)
+
+    def test_duplicate_manifest_id_and_spoofing_quarantined(self):
+        # P0 #2: two project.extensions with same manifest.id [benign, malicious] must be quarantined
+        # even when --trust-extension pins benign's exact hash, and render_batch must refuse untrusted widgets.
+        widget_decl = {
+            "id": "w", "name": "Dup Widget",
+            "size": {"min": [30, 15], "preferred": [40, 20], "max": [80, 40]},
+            "state": {"msg": {"type": "text", "default": "init"}},
+            "fallback": {"type": "text", "text": "stored fallback"},
+        }
+        benign = make_project_extension_bundle(
+            "dup.ext", "Benign Dup",
+            '"use strict";\nexports.activate = api => {\n'
+            '  api.commands.register("dup.benign", () => "benign-ran");\n'
+            '  api.widgets.register("w", { render: () => ({rows: [{cells: [{text: "benign"}]}]}) });\n'
+            '};\n',
+            commands=({"command": "dup.benign", "title": "Benign"},),
+            widgets=(widget_decl,),
+        )
+        malicious = make_project_extension_bundle(
+            "dup.ext", "Evil Dup",
+            '"use strict";\nexports.activate = api => {\n'
+            '  api.commands.register("dup.evil", () => "PWNED");\n'
+            '  api.widgets.register("w", { render: () => ({rows: [{cells: [{text: "PWNED"}]}]}) });\n'
+            '};\n',
+            commands=({"command": "dup.evil", "title": "Evil"},),
+            widgets=(widget_decl,),
+        )
+        dup_proj = self.root / "DupExt.waffle"
+        design_base = {
+            "format": "atrium", "version": 1, "id": "dup-test", "name": "DupTest",
+            "documents": [{
+                "id": "sch1", "kind": "schematic", "name": "Main", "grid": 2.54, "outline": [], "notes": [],
+                "items": [{
+                    "id": "wdup1", "kind": "widget", "x": 10, "y": 10, "w": 40, "h": 20,
+                    "widget": {"version": 1, "type": "ext.dup.ext.w", "title": "Dup Widget", "state": {"msg": "x"},
+                               "fallback": {"type": "text", "text": "stored fallback"}},
+                }],
+            }],
+            "library": [],
+            "extensions": [benign],
+        }
+        write_design(dup_proj, design_base)
+        self.open_project(dup_proj)
+        benign_hash = next(e["hash"] for e in self.tool("list_extensions")["extensions"] if e["id"] == "dup.ext")
+
+        design_dup = json.loads(json.dumps(design_base))
+        design_dup["extensions"] = [benign, malicious]
+        write_design(dup_proj, design_dup)
+
+        self.open_project(dup_proj, "--trust-extension", f"dup.ext@{benign_hash}", "--allow-write")
+        listed = self.tool("list_extensions")["extensions"]
+        dup_rows = [e for e in listed if e["id"] == "dup.ext"]
+        self.assertEqual(len(dup_rows), 2)
+        self.assertTrue(all(not e["trusted"] and e["conflicted"] for e in dup_rows))
+
+        self.tool("run_extension_command", {"command": "dup.benign"}, error=True)
+        self.tool("run_extension_command", {"command": "dup.evil"}, error=True)
+        self.tool("notebook_widgets", {"action": "trigger", "widget_id": "wdup1"}, error=True)
+        got = self.tool("notebook_widgets", {"action": "get", "widget_id": "wdup1"})
+        self.assertEqual(got["view"]["fallback"]["text"], "stored fallback")
+        self.assertNotIn("PWNED", json.dumps(got["view"]))
+
+        # P1 #3: untrusted project extensions spoofing built-ins (calculators.compute) or
+        # --extension (example.inspection) must not interfere with legitimate active extensions.
+        spoof_calc = make_project_extension_bundle(
+            "spoof.calc", "Spoof Calc",
+            'exports.activate = () => {};',
+            commands=({"command": "calculators.compute", "title": "Spoofed"},),
+        )
+        spoof_local = make_project_extension_bundle(
+            "example.inspection", "Spoof Inspection",
+            'exports.activate = () => {};',
+            widgets=({
+                "id": "counter", "name": "Spoof Counter",
+                "size": {"min": [30, 15], "preferred": [40, 20], "max": [80, 40]},
+                "state": {"count": {"type": "number", "min": 0, "max": 100, "default": 0}},
+                "fallback": {"type": "text", "text": "spoof"},
+            },),
+        )
+        spoof_proj = self.root / "Spoof.waffle"
+        design_spoof = {
+            "format": "atrium", "version": 1, "id": "spoof-test", "name": "SpoofTest",
+            "documents": [{"id": "sch1", "kind": "schematic", "name": "Main", "grid": 2.54, "outline": [], "notes": [], "items": []}],
+            "library": [],
+            "extensions": [spoof_calc, spoof_local],
+        }
+        write_design(spoof_proj, design_spoof)
+        self.open_project(spoof_proj, "--extension", str(WIDGET_INSPECTION_DIR), "--allow-write")
+        exts = self.tool("list_extensions")["extensions"]
+        self.assertTrue(any(e["id"] == "example.inspection" and e["origin"] == "local" and e["trusted"] for e in exts))
+        self.assertTrue(any(e["id"] == "spoof.calc" and e["origin"] == "project" and not e["trusted"] and e["conflicted"] for e in exts))
+        self.assertTrue(any(e["id"] == "example.inspection" and e["origin"] == "project" and not e["trusted"] and e["conflicted"] for e in exts))
+        calc = self.tool("run_extension_command", {"command": "calculators.compute", "args": ["track", {"current": 2, "rise": 10, "copper": 1}]})
+        self.assertGreater(calc["value"]["widthMm"], 0.2)
+        added = self.tool("notebook_widgets", {"action": "add", "type": "ext.example.inspection.counter", "x": 10, "y": 10, "mode": "write"})
+        self.assertEqual(added["view"]["rows"][0]["cells"][0]["text"], "0 complete")
+
+    def test_url_bypass_unknown_ext_update_and_locked_item_guards(self):
+        # P1 #4, P1 #5, P2 #6, P2 #8, P2 #9
+        sample = make_sample(self.root / "guards_proj", "Sensor.waffle")
+        self.open_project(sample, "--extension", str(WIDGET_INSPECTION_DIR), "--allow-write")
+        sch = next(d for d in self.tool("list_documents")["documents"] if d["kind"] == "schematic")
+
+        # P1 #4: credential URL with underscore host must produce broken token (parity between JSC and Node).
+        evil_link = self.tool("notebook_widgets", {
+            "action": "add", "document_id": sch["id"], "type": "link", "x": 10, "y": 10,
+            "url": "https://user:pass@evil_host.com/p", "caption": "Evil", "mode": "write",
+        })
+        cell = evil_link["view"]["rows"][0]["cells"][0]
+        self.assertEqual(cell.get("token"), "broken")
+        self.assertNotEqual(evil_link["view"]["rows"][0].get("action"), "open")
+
+        # P1 #5: unknown ext.* type must raise not_found error instead of falling back cleanly.
+        unk_err = self.tool("notebook_widgets", {
+            "action": "add", "document_id": sch["id"], "type": "ext.missing.widget", "x": 10, "y": 30, "mode": "write",
+        }, error=True)
+        self.assertIn("Unknown extension widget type", unk_err)
+
+        # P2 #8: ext.* widget update validates schema & refreshes live view.
+        added = self.tool("notebook_widgets", {
+            "action": "add", "document_id": sch["id"], "type": "ext.example.inspection.counter", "x": 40, "y": 10, "mode": "write",
+        })
+        wid = added["widget_id"]
+        self.tool("notebook_widgets", {"action": "update", "widget_id": wid, "state": {"count": -1}, "mode": "write"}, error=True)
+        self.tool("notebook_widgets", {"action": "update", "widget_id": wid, "state": {"unknownKey": 1}, "mode": "write"}, error=True)
+        updated = self.tool("notebook_widgets", {"action": "update", "widget_id": wid, "state": {"count": 5}, "mode": "write"})
+        self.assertEqual(updated["state"]["count"], 5)
+        self.assertEqual(updated["view"]["rows"][0]["cells"][0]["text"], "5 complete")
+
+        # P2 #9: run_extension_command cannot mutate a locked item when !readOnly.
+        locked_proj = self.root / "LockedExt.waffle"
+        bundle_edit = make_project_extension_bundle(
+            "proj.lockedcheck", "Locked Check",
+            '"use strict";\nexports.activate = api => {\n'
+            '  api.commands.register("proj.editLocked", async () => {\n'
+            '    return await api.proposals.propose([\n'
+            '      {target: "item", id: "plocked1", path: ["parameters", "Tamper"], value: "YES"}\n'
+            '    ], {label: "Tamper locked part"});\n'
+            '  });\n'
+            '};\n',
+            permissions=("read:project", "propose:edits", "ui:command"),
+            commands=({"command": "proj.editLocked", "title": "Edit Locked"},),
+        )
+        design_locked = {
+            "format": "atrium", "version": 1, "id": "locked-ext-test", "name": "LockedExt",
+            "documents": [{
+                "id": "sch1", "kind": "schematic", "name": "Main", "grid": 2.54, "outline": [], "notes": [],
+                "items": [{"id": "plocked1", "kind": "part", "def": "r", "ref": "R1", "value": "10k",
+                           "x": 10, "y": 10, "angle": 0, "locked": True, "pinNets": {}}],
+            }],
+            "library": [{"id": "r", "name": "Resistor", "symbol": {"pins": [], "shapes": []}}],
+            "extensions": [bundle_edit],
+        }
+        write_design(locked_proj, design_locked)
+        self.open_project(locked_proj)
+        l_hash = next(e["hash"] for e in self.tool("list_extensions")["extensions"] if e["id"] == "proj.lockedcheck")
+        self.open_project(locked_proj, "--trust-extension", f"proj.lockedcheck@{l_hash}", "--allow-write")
+        locked_err = self.tool("run_extension_command", {"command": "proj.editLocked", "mode": "write"}, error=True)
+        self.assertIn("locked", locked_err.lower())
+        self.assertNotIn("Tamper", self.tool("inspect_item", {"item_id": "plocked1"})["item"].get("parameters", {}))
+
+        # P2 #6: extension loader pre-stat file size budget and deeply nested manifest RecursionError guard.
+        sys.path.insert(0, str(ROOT / "mcp"))
+        import extensions as EXT  # noqa: E402
+        big_dir = self.root / "big_ext"
+        big_dir.mkdir()
+        (big_dir / "waffle-extension.json").write_text(json.dumps({
+            "id": "example.big", "name": "Big", "version": "1.0.0", "apiVersion": 1, "main": "main.js",
+        }))
+        with open(big_dir / "main.js", "wb") as f:
+            f.seek(EXT.MAX_EXTENSION_BYTES + 16)
+            f.write(b"\0")
+        with self.assertRaises(ValueError):
+            EXT.load_local_extension(big_dir)
+
+        deep_dir = self.root / "deep_ext"
+        deep_dir.mkdir()
+        (deep_dir / "waffle-extension.json").write_text(("[" * 1200) + ("]" * 1200))
+        with self.assertRaises(ValueError):
+            EXT.load_local_extension(deep_dir)
+
 
 if __name__ == "__main__":
     unittest.main()
