@@ -425,6 +425,7 @@ async function queryConsumers(page,requested) {
   const palette = page.locator("dialog#palette");
   const box = palette.getByRole("combobox");
   const open = mode => page.evaluate(mode => AtriumNavCommon.openPalette(mode),mode);
+  await page.evaluate(() => AtriumPrefs.set("butter.query",false));
   await open("@");
   await box.fill("@R1");
   await palette.locator(".nav-palette-label").filter({hasText:/^R1$/}).first().waitFor();
@@ -432,7 +433,7 @@ async function queryConsumers(page,requested) {
   await palette.locator(".nav-palette-empty:not([hidden])").waitFor();
   assert.ok(!requested.includes("query-service.js"));
   await box.press("Escape");
-  await page.evaluate(() => AtriumPrefs.set("butter.query",true));
+  await page.evaluate(() => AtriumPrefs.reset(["butter.query"]));
   for (const mode of ["@","search"]) {
     await open(mode);
     await box.fill((mode === "@" ? "@" : "") + source);
@@ -546,8 +547,9 @@ async function consumerFixture(browser,folder) {
   } finally { await page?.close(); fs.rmSync(dir,{recursive:true,force:true}); }
 }
 async function workerPanel(page) {
+  await selectDoc(page,"analog");
   await page.evaluate(async () => {
-    AtriumPrefs.set("butter.query",true);
+    AtriumPrefs.reset(["butter.query"]);
     await AtriumLazy.need("AtriumButterEditor");
   });
   await page.waitForFunction(() => AtriumKeymap.command("assist.design-query"));
@@ -561,7 +563,6 @@ async function workerPanel(page) {
   await page.waitForFunction(() => AtriumNavHost.folderProject().completeFor("project") &&
     AtriumQueryUI.state().kind === "complete" && AtriumQueryUI.rows().some(row => row.id === "r-small"));
   const result = await page.evaluate(() => ({count:AtriumQueryUI.state().count, ids:AtriumQueryUI.rows().map(row => row.id)}));
-  await page.evaluate(() => AtriumPrefs.set("butter.query",false));
   return result;
 }
 async function run(){
