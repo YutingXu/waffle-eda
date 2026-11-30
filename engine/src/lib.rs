@@ -58,8 +58,9 @@ mod abi {
         if n == 0 { 4 as *mut T } else { buffer.as_mut_ptr() } // non-null for empty inputs
     }
 
+    // The ABI revision engine/bridge.js accepts (exact match). 4 added `pour_component`.
     #[no_mangle]
-    extern "C" fn engine_version() -> u32 { 3 }
+    extern "C" fn engine_version() -> u32 { 4 }
 
     #[no_mangle]
     extern "C" fn in_f64(slot: u32, n: u32) -> *mut f64 { input(&mut state().f64_in, slot, n) }
