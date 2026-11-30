@@ -330,7 +330,7 @@ globalThis.AtriumSCH = (() => {
           const defName=r.LIBREFERENCE||r.DESIGNITEMID||"Symbol";
           const modeCount=numeric(r.DISPLAYMODECOUNT,1),mode=numeric(r.DISPLAYMODE),alternate=modeCount>1 || mode>0;
           const c={origin:at(r),activePart:numeric(r.CURRENTPARTID,1)||1,partCount:numeric(r.PARTCOUNT),mode,
-            angle:libraryStream?0:((4-numeric(r.ORIENTATION,0)%4)%4)*90,
+            angle:libraryStream?0:((4-numeric(r.ORIENTATION,0)%4)%4)*90,mirror:!libraryStream&&isTrue(r.ISMIRRORED),
             symbol:alternate?{shapes:[],pins:[],alternate:true}:{shapes:[],pins:[]},params:Object.create(null),paramNames:Object.create(null),prefix:"U",ref:"",value:"",name:defName,
             footprintName:"",desc:r.COMPONENTDESCRIPTION||"",index:idx,pinText:[],captions:[],kind:numeric(r.COMPONENTKIND,0),pinRanges:[]};
           kept();ancestors[idx]=c;components.set(idx,c);activeLibraryRoot=idx;recognized++;continue;
@@ -641,14 +641,28 @@ globalThis.AtriumSCH = (() => {
         if(libraryStream && c.partCount>2){const top=Math.max(c.partCount-1,...c.symbol.pins.map(p=>p.part||0),...c.symbol.shapes.map(s=>s.part||0));if(top>1)c.symbol.parts=top;}
         let value=param("Value")||param("Comment")||param("Part Number")||c.name;
         if(value.startsWith("="))value=param(value.slice(1))||param("Part Number")||c.name;
-        // Undo the placed instance rotation before sharing its library geometry.
+        // Undo the placed instance rotation, and its mirror, before sharing its library geometry:
+        // a SchDoc stores a component's records where they are drawn on the sheet. Waffle places a
+        // part by reflecting its local X and then turning it (part.mirror, part.angle), the frame
+        // the Altium writer gives ORIENTATION and ISMIRRORED (altium-export.js).
         // Rounding removes harmless binary float differences after translation.
-        const normalize=p=>A.rotate(p,-c.angle).map(v=>Math.round(v*1e8)/1e8);
-        const turned=a=>Math.round((a-c.angle)*1e8)/1e8;
+        const round=v=>Math.round(v*1e8)/1e8,flipX=c.mirror?q=>[-q[0],q[1]]:q=>q;
+        const normalize=p=>flipX(A.rotate(p,-c.angle)).map(round);
+        const turned=a=>round(a-c.angle);
+        // A reflection takes screen angle a to 180 - a and reverses the arc's clockwise sweep, so the
+        // arc starts from its other end (and its samples run the other way).
+        const arcEnds=(start,end)=>{
+          if(!c.mirror)return [turned(start),turned(end)];
+          const from=((180-turned(end))%360+360)%360;return [round(from),round(from+end-start)];
+        };
+        // A mirrored part's symbol text keeps readable glyphs and swaps left and right alignment
+        // (canvas.js mirrorText); store the swap so the text draws as the file aligns it.
+        const swapped=s=>a=>Math.abs(Math.cos(A.rad(s.angle||0)))>.5?({left:"right",right:"left"})[a||"left"]||a:a;
         for(const s of c.symbol.shapes){
           if(s.points)s.points=s.points.map(normalize);
           else Object.assign(s,xy(normalize([s.x,s.y])));
-          if(s.arc){const [x,y]=normalize([s.arc.x,s.arc.y]);s.arc={...s.arc,x,y,start:turned(s.arc.start),end:turned(s.arc.end)};}
+          if(s.arc){const [x,y]=normalize([s.arc.x,s.arc.y]),[start,end]=arcEnds(s.arc.start,s.arc.end);s.arc={...s.arc,x,y,start,end};if(c.mirror&&s.points)s.points.reverse();}
+          if(c.mirror&&s.kind==="text"){const flip=swapped(s);s.align=flip(s.align);if(s.schPaint)s.schPaint={...s.schPaint,align:flip(s.schPaint.align)};}
           if(s.ellipse)s.ellipse={...s.ellipse,a:normalize(s.ellipse.a),b:normalize(s.ellipse.b)};
           if(s.bezier)s.bezier={...s.bezier,controlPoints:s.bezier.controlPoints.map(normalize)};
         }
@@ -680,6 +694,7 @@ globalThis.AtriumSCH = (() => {
         if(doc){
           /** @type {PartItem} */
           const item={id:A.id(),kind:"part",def:matched.id,ref:c.ref||c.prefix+"?",value,link:ids&&records[c.index]?.UNIQUEID?ids.link("part:"+records[c.index].UNIQUEID):A.id(),pinNets:{},...xy(c.origin),angle:c.angle};
+          if(c.mirror)item.mirror=true;
           if(c.mode>0)item.alt=true;
           const sourceId=ids&&globalThis.AtriumAltiumIds.sourceLink(records[c.index]?.UNIQUEID);
           if(sourceId)item.link=item.altiumSourceId=sourceId;
