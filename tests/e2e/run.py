@@ -11,8 +11,15 @@ those projects "private-N" and prints no paths or file names.
 Prepare app assets first with python3 scripts/prepare-assets.py.
   python3 tests/e2e/run.py --write-modules     regenerate only the fidelity module manifest
 
+--tier fast runs only pidp11-io-expander (its fixtures must already be in the cache); --tier full
+(the default) runs the whole corpus. With --mutations on a subset (--tier fast or --only), a mutation
+that fits none of the boards that ran is noted, not failed; the full tier checks every selector.
+
 Exit status 1 when a gating check fails that tests/e2e/known-failures.json does not list, when a
 listed failure exceeds its recorded limit, or when a listed failure now passes (remove it from the list).
+--update-limits checks against the recorded limits first, then lowers each limit to the measured
+value where that is smaller. It never raises a limit: a metric above its limit is printed, left
+unwritten, and still exits 1.
 """
 import argparse
 import json
@@ -152,13 +159,13 @@ def scrub(text, project):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--tier", choices=("fast", "full"), default="full", help="fast runs only vendored pidp11-io-expander; full (default) runs all corpus projects")
+    parser.add_argument("--tier", choices=("fast", "full"), default="full", help="fast runs only pidp11-io-expander (from the fixture cache, like full); full (default) runs every corpus project")
     parser.add_argument("--cache", type=Path, default=fetch.DEFAULT_CACHE)
     parser.add_argument("--node", default=shutil.which("node"))
     parser.add_argument("--fetch", action="store_true", help="download missing pinned fixtures (default: offline)")
     parser.add_argument("--only", nargs="*", help="project IDs to run")
     parser.add_argument("--mutations", action="store_true", help="also prove each mutation turns the suite red")
-    parser.add_argument("--update-limits", action="store_true", help="record current failure metrics into tests/e2e/known-failures.json limits")
+    parser.add_argument("--update-limits", action="store_true", help="tighten tests/e2e/known-failures.json limits to the measured metrics (never loosens; a regression still exits 1)")
     parser.add_argument("--json", type=Path, help="write the full results here")
     parser.add_argument("--write-modules", action="store_true")
     args = parser.parse_args()
@@ -178,7 +185,7 @@ def main():
     all_mutations = json.loads((HERE / "mutations.json").read_text())["mutations"]
     mutation_applied = {m: 0 for m in all_mutations}
     non_private_ran = 0
-    status, results = 0, []
+    status, results, limit_changes = 0, [], 0
     for project in projects:
         t0 = time.monotonic()
         try:
@@ -190,13 +197,16 @@ def main():
         report = run_one(args.node, request)
         report["seconds"] = round(time.monotonic() - t0, 1)
         results.append(report)
+        status |= summarise(report, known, project)  # always against the limits as recorded
         if args.update_limits:
-            for r in report.get("results", []):
-                if r["gating"] and not r["pass"]:
-                    k = next((k for k in known if k["project"] == project["id"] and k["check"] == r["id"]), None)
-                    if k is not None:
-                        k["limit"] = extract_limit(r.get("metric", {}))
-        status |= summarise(report, known, project)
+            tightened, refused = tighten_limits(report, known, project["id"])
+            limit_changes += len(tightened)
+            for line in tightened:
+                print("      limit tightened: " + scrub(line, project))
+            for line in refused:
+                print("      limit NOT raised: " + scrub(line, project) + " (a regression; fix it, the limit only tightens)")
+            if refused:
+                status = 1
         if args.mutations and not project.get("private"):
             non_private_ran += 1
             for mutation in all_mutations:
@@ -217,15 +227,32 @@ def main():
                 if mutated.get("crash"):
                     print("          " + mutated["crash"])
                 results.append({"id": project["id"], "mutation": mutation, "applied": applied, "newFailures": red})
-    if args.mutations and non_private_ran and not args.only:
-        for mutation, count in mutation_applied.items():
-            if count == 0:
-                print(f"FAIL  mutation {mutation}: applied on 0 projects (stale selector or refactored symbol)")
-                status = 1
+    if args.mutations and non_private_ran:
+        status |= mutation_coverage(mutation_applied, subset=bool(args.only) or args.tier == "fast")
     if args.update_limits:
-        known_path.write_text(json.dumps(known_data, indent=1) + "\n")
+        if limit_changes:
+            known_path.write_text(json.dumps(known_data, indent=1) + "\n")
+        print(f"--update-limits: {limit_changes} limit(s) tightened" + ("" if limit_changes else "; known-failures.json unchanged"))
     if args.json:
         args.json.write_text(json.dumps([r for r in results if not str(r.get("id", "")).startswith("private-")], indent=1))
+    return status
+
+
+def mutation_coverage(applied, subset):
+    """Status for mutations that applied nowhere. On the whole corpus that is a stale selector or a
+    refactored symbol. On a subset (--only, --tier fast) a mutation may simply not fit the boards
+    that ran; the full tier still checks its selector, so the subset only needs one that applied."""
+    status = 0
+    unapplied = [m for m, count in applied.items() if count == 0]
+    if not subset:
+        for mutation in unapplied:
+            print(f"FAIL  mutation {mutation}: applied on 0 projects (stale selector or refactored symbol)")
+            status = 1
+    elif len(unapplied) == len(applied):
+        print("FAIL  mutations: none applied on the projects that ran, so this run proves nothing")
+        status = 1
+    elif unapplied:
+        print(f"note  mutations not applicable on this subset (the full tier checks them): {', '.join(unapplied)}")
     return status
 
 
@@ -245,6 +272,66 @@ def extract_limit(metric):
             if sub:
                 out[k] = sub
     return out
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _tighten(limit, metric, prefix, tightened, refused):
+    """Lower each numeric bound in limit (in place) to the measured value when that is smaller.
+    A measured value above its bound (or missing) is never written; it is returned in refused.
+    Every WORSE metric is higher-is-worse, as in worse(); a rise within worse()'s 0.05 mm2 slack
+    is neither a regression nor a tightening and leaves the bound as it is."""
+    for k, bound in list(limit.items()):
+        name = f"{prefix}{k}"
+        if isinstance(bound, dict):
+            sub = metric.get(k) if isinstance(metric, dict) else None
+            if not isinstance(sub, dict):
+                refused.append(f"{name} missing/null (limit {bound})")
+                continue
+            _tighten(bound, sub, name + ".", tightened, refused)
+            continue
+        if not _num(bound):
+            continue
+        val = metric.get(k) if isinstance(metric, dict) else None
+        if val is None and "." in k and isinstance(metric, dict):  # dotted bound, e.g. "xorMm2.GTL"
+            parent, child = k.split(".", 1)
+            sub = metric.get(parent)
+            val = sub.get(child) if isinstance(sub, dict) else None
+        mm2 = any(part.endswith("Mm2") for part in name.split("."))
+        if not _num(val):
+            refused.append(f"{name} missing/null (limit {bound})")
+            continue
+        new = round(val, 3) if mm2 and isinstance(val, float) else val
+        if val > bound + (0.05 if mm2 else 0):
+            refused.append(f"{name} {val} > {bound}")
+        elif new < bound:
+            tightened.append(f"{name} {bound} -> {new}")
+            limit[k] = new
+
+
+def tighten_limits(report, known, project_id):
+    """--update-limits: tighten the recorded limits of this project's failing known checks to the
+    measured metric. Returns (tightened, refused) description lists; refused bounds stay as they are.
+    An entry with no limit yet records its first one (worse() fails it until then)."""
+    tightened, refused = [], []
+    for r in report.get("results", []):
+        if not r.get("gating") or r.get("pass"):
+            continue
+        k = next((k for k in known if k["project"] == project_id and k["check"] == r["id"]), None)
+        if k is None:
+            continue
+        metric = r.get("metric", {})
+        if k.get("limit") is None:
+            k["limit"] = extract_limit(metric)
+            tightened.append(f"{r['id']}: recorded first limit {json.dumps(k['limit'])}")
+            continue
+        t, f = [], []
+        _tighten(k["limit"], metric, "", t, f)
+        tightened.extend(f"{r['id']}: {line}" for line in t)
+        refused.extend(f"{r['id']}: {line}" for line in f)
+    return tightened, refused
 
 
 def _check_extra_worse(prefix, val, limit, out):
@@ -344,7 +431,8 @@ def summarise(report, known, project):
         else:
             tag, status = "FAIL", 1
         metric = json.dumps(r["metric"], ensure_ascii=False)
-        lines.append(f"  {tag:<5} {r['id']:<28} {scrub(metric[:220], project) if tag != 'ok' else ''}")
+        shown = tag != "ok" or "note" in r["metric"]  # a passing check can still say what it could not compare
+        lines.append(f"  {tag:<5} {r['id']:<28} {scrub(metric[:220], project) if shown else ''}")
         if over and not project.get("private"):
             lines.append("          worse than limit: " + "; ".join(over[:4]))
         if tag in ("FAIL", "known") and r["detail"] and not project.get("private"):
