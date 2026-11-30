@@ -398,7 +398,7 @@ globalThis.AtriumDRCView = (() => {
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
         request.cancel = () => stopJob(d, state);
-        return workerCheck(d,"batch",{checkMode:ctx.checkMode},active).then(publishResult, e => {
+        return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult, e => {
           if (!e.unavailable) return finish(e.cancelled ? null : e);
           useEditorThread();
           const modules = editorModules();
@@ -413,7 +413,7 @@ globalThis.AtriumDRCView = (() => {
         const result = api.batch(d,defs,rules,{...options,connections:() => owner.connections(),onPours:rows => {pours=rows;}});
         globalThis.AtriumDRCFixes?.augment?.(result,d,defs,options);
         const local = state.engine.seed(d, defs, rules, result.violations, entry?.seq,
-          boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, options, owner.boardGeometry?.(d), v?.floor);
+          boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, {...options,seedOnline:enabled}, owner.boardGeometry?.(d), v?.floor);
         return publishResult({result,pours,list:extraChecks(d,local),seeded:state.engine.seeded()});
       } catch (error) {return finish(error);}
       function publishResult(checked) {

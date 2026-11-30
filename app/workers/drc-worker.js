@@ -54,7 +54,8 @@ globalThis.AtriumDRCWorker = (() => {
     const selected = Object.keys(AtriumDRCFixes.EXTRA).filter(t => online(t) || AtriumRules.checkSelected(doc,t,options));
     const findings = AtriumDRCFixes.checks(doc,defs,selected);
     AtriumDRCFixes.augment(result,doc,defs,options,findings);
-    const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,options,undefined,hint.floor);
+    const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
+      {...options,seedOnline:request.seedOnline},undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(AtriumDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
     return {result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()};
   }
