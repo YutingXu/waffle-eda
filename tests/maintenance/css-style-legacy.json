@@ -193,12 +193,7 @@
     [".touch-loupe", "border-radius", "50%"],
     [".touch-loupe i", "border-radius", "50%"]
   ],
-  "app/project/variants.css": [
-    [".variants-grid tbody tr.is-diff > th.ref", "box-shadow", "inset 3px 0 var(--warning)"],
-    [".variants-grid td.cell.is-selected", "box-shadow", "inset 0 0 0 999px color-mix(in srgb,var(--selection) 70%,transparent)"],
-    [".variants-grid thead th.is-focus", "box-shadow", "inset 0 -2px var(--focus)"],
-    [":root[data-focus-nav=keys] .variants-grid-wrap:focus-visible", "box-shadow", "inset 0 0 0 1px var(--focus)"]
-  ],
+  "app/project/variants.css": [],
   "app/pcb/viastack.css": [],
   "app/canvas/view3d.css": [
     [":root[data-focus-nav=keys] .v3d-canvas:focus-visible", "box-shadow", "inset 0 0 0 2px var(--focus)"]
