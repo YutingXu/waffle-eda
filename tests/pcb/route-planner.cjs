@@ -96,6 +96,25 @@ test("plane plan: four-layer stack puts ground next to Top and the main supply b
   assert.throws(() => PL.plan(d, defs, {stackup: {"Inner 7": "GND"}}), /not a copper layer/);
 });
 
+test("plane plan: Plane-type layers get plane pours, other layers positive pours", () => {
+  const {d, defs} = H.routingBoard({seed: 7, ics: 4, passives: 30, headers: 2});
+  d.stackup = WaffleStackup.preset(6);
+  const p = PL.plan(d, defs, {stackup: {"Inner 3": "GND"}, outerGround: true});
+  const type = Object.fromEntries(p.copper.map(l => [l.key, l.type]));
+  assert.ok(p.assignments.some(a => type[a.layer] === "Plane") && p.assignments.some(a => type[a.layer] === "Signal"), JSON.stringify(p.assignments.map(a => [a.layer, a.kind])));
+  const [x0, y0] = d.outline.reduce((m, q) => [Math.min(m[0], q[0]), Math.min(m[1], q[1])], [Infinity, Infinity]);
+  d.items.push({id: "gnd-via", kind: "via", x: x0 + 3, y: y0 + 3, diameter: .6, drill: .3, layer: "Multi", net: "GND"});
+  PL.apply(d, defs, p);
+  for (const a of p.assignments) {
+    const pour = d.items.find(i => i.kind === "polygon" && i.layer === a.layer && i.net === a.net && i.pourIndex === a.pourIndex);
+    assert.equal(a.kind, type[a.layer] === "Plane" ? "plane" : "pour");
+    if (a.kind === "plane") assert.deepEqual(pour.powerPlane, {}, a.layer + " " + a.net + " is a plane pour");
+    else assert.equal(pour.powerPlane, undefined, a.layer + " " + a.net + " stays a positive pour");
+  }
+  assert.ok(d.pcbDrawing.pours.some(r => r.layer === "Inner 1"), "the plane pours were poured");
+  assert.deepEqual(Object.keys(PL.summary(p).assignments[0]).sort(), ["current_a", "exists", "index", "kind", "layer", "pour_index", "region", "track_width_mm", "vertices"], "propose_planes keeps its fields");
+});
+
 test("IPC track width: wider for more current, IPC-2221 fallback without WaffleCalc", () => {
   const a = PL.trackWidth(1, 10, 0.035, false), b = PL.trackWidth(3, 10, 0.035, false);
   assert.ok(b.width > a.width);
