@@ -130,8 +130,9 @@ WebGPU when WebKitGTK ships it, or if GPU compute becomes useful, for example:
 
 Lettering (text objects, footprint text, designator and value labels) and pad captions are retained geometry
 in their layer's buffers ([Static geometry](#static-geometry-per-layer-instance-buffers)). The rest of this
-section covers what the 2D engine still paints: keepouts, dimensions, every layer drawn below full opacity, and
-lettering while its font module is still loading. A view with none of these plans no text texture, and its idle
+section covers what the 2D engine still paints: keepouts, dimensions, a copper layer where net-coloured tracks
+share it with a filled graphic, and lettering while its font module is still loading. A layer below full opacity
+is not among them: it draws from its retained geometry ([Additions for parity](#additions-for-parity)). A view with none of these plans no text texture, and its idle
 job after a gesture goes straight to pour coverage.
 
 canvas.js's `drawBoard` of the objects the 2D engine keeps (labels, keepouts, dimensions) is
@@ -238,8 +239,9 @@ triangles and segments for part lettering. Within a pass, part geometry draws af
   - The analytic coverage of these strokes differs slightly from Canvas's on glyphs a few pixels tall.
   - On the 78,237-item Marble board, a viewport-length pan at 25.5 px/mm in WKWebView on an Apple M6 took a
     median 31 to 38 ms with the 2D engine painting lettering and captions, of which 21 to 25 ms was stroking
-    136 labels. With lettering and captions retained it takes 0 to 1 ms with every layer opaque and uploads
-    nothing, and 8 to 9 ms with the bottom layer at half opacity (24 pans a process, two processes). The
+    136 labels. With lettering and captions retained, and translucent layers drawn from their geometry, it
+    takes 0 to 1 ms and uploads nothing, with every layer opaque or the bottom layer at half opacity (24 pans
+    a process, two processes). The
     scene holds 400,502 instances against 147,393, building it took about 100 to 125 ms against 77 ms in an
     idle callback, and tracked GPU memory fell from 119 MB to 52 MB.
 
@@ -342,6 +344,14 @@ The earlier comparison measured 1.9–2.2 ms for a synchronous journal scan and 
 - **Opacity below 1.** A layer's segments are drawn with MAX blending into a texture and composited once with the
   layer alpha, so a track's joints are covered once (one Canvas stroke). Overlapping tracks of one layer are also
   unioned, where the 2D engine blends two strokes twice (§5).
+  - Fills, pads, vias and captions blend one object at a time, as Canvas does. A caption takes its land's
+    opacity.
+  - This is the settled frame too: a translucent layer is no longer handed to the 2D engine as an ordered layer.
+    One view-sized texture serves every translucent layer.
+  - On the Marble board (same setup as [Lettering](#static-geometry-per-layer-instance-buffers)), a frame at a
+    new camera with tracks at half opacity took 13 ms with the GPU's work included (a one-pixel read after each
+    frame, three processes), against 89 ms when the 2D engine painted those layers (two processes); tracked GPU
+    memory was 64 MB against 199 MB. With every layer opaque the same frame took 10 ms either way.
 - **Selection.** Selected objects are drawn once, by the GPU in the selection colour in their own layer; a selected
   track's edit handles too (a selection-coloured square in a 1 px board-coloured ring, after the layer's segments);
   only the boxes of pads, vias and parts are on the top layer.
@@ -615,8 +625,9 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 2. **Hairlines.** Connection lines are one CSS pixel. Skia draws them lighter (hairline coverage); CoreGraphics
    strokes all connection lines as one path, so nearly coincident lines cover a pixel once. The GPU blends each line.
    MAX-blending them was tried and was worse in both engines. This is the `c_conn` budget at fit (WebKit 336 px).
-3. **Copper overlaps.** Translucent layers and mixed filled graphics with net-coloured tracks use ordered layer
-   composition. Settled pours under translucent tracks share the same coverage pass. Live patches and animated
+3. **Copper overlaps.** Mixed filled graphics with net-coloured tracks use ordered layer composition. Settled
+   pours under translucent tracks on such a layer share the same coverage pass. A layer below full opacity
+   draws from retained geometry: two overlapping tracks blend once, where Canvas blends them twice. Live patches and animated
    reveals use their GPU draw. Pad numbers and net names use their pad's layer.
 4. **Selection.** Track handles paint after their own track, so later artwork can cover them. A selected part's
    text keeps its layer order and its selection rectangle draws over the board geometry.

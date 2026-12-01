@@ -1321,13 +1321,19 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         return [-13+(n%6)*5+offset+shift+.45*Math.cos(a),-9+Math.floor(n/6)*4+.65*Math.sin(a)];
       }))],"Top","GND");
     board.outline = rect(-21,-16,42,32);
-    board.items = [{id:"lod-ordered-track",kind:"track",layer:"Top",width:.4,points:[[-16,0],[16,0]]}];
+    const track = {id:"lod-ordered-track",kind:"track",layer:"Top",width:.4,points:[[-16,0],[16,0]]};
+    // A layer is ordered (painted by the 2D engine, its pours with it under translucent tracks) when
+    // net-coloured tracks share it with a filled graphic.
+    const fill = {id:"lod-ordered-fill",kind:"graphic",layer:"Top",fill:true,closed:true,points:rect(-20,13,2,2)};
+    const netColors = new Map([["GND","#22ccff"]]);
+    board.items = [track];
     board.sourcePourSignature = P.signature(board,defs);
     const rows = out.pourCoverageLod = {};
     let region;
     try {
       for (const ordered of [false,true]) {
         PCB.setOpacity("track",ordered?.5:1);
+        board.items = ordered ? [track,fill] : [track];
         lod.enabled = true;
         const shift = ordered ? .03 : 0;
         region = shape(0,shift);
@@ -1336,7 +1342,8 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         view.invalidate();
         const paint = deviceScale => {
           view.restoreCamera({cx:0,cy:0,scale:deviceScale/dpr,referenceScale:deviceScale/dpr});
-          view.render(board,defs,{editorPane:true,noReuse:true,grid:false,origin:false,netNames:false,showUnrouted:false});
+          view.render(board,defs,{editorPane:true,noReuse:true,grid:false,origin:false,netNames:false,showUnrouted:false,
+            ...(ordered ? {netColors} : null)});
           const work=GPU().resourceCounters(I), image=GPU().composite(I);
           if (!work || !image) throw Error("no coverage display-detail frame");
           return {bytes:ordered?work.textUpload:work.coverageUpload,
@@ -1659,8 +1666,10 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       {kind:"label",id:"corner",layer:"Silk",x:10.4,y:7.45,size:1.9,width:.21,text:"Jq"}
     ];
     const opts={editorPane:true,grid:false,origin:false,showUnrouted:false,netNames:false};
-    const opacity=PCB.layerAlpha("Silk"), rows=out.panStripUpload=[];
+    const opacity=PCB.layerAlpha("Silk"), rows=out.panStripUpload=[], priorFault=globalThis.__waffleGpuFault;
     try {
+      // The strips are the 2D engine's: keep the lettering with it, at a layer opacity that leaves partial alpha.
+      globalThis.__waffleGpuFault="text2D";
       PCB.setLayerOpacity("Silk",.63);
       for (const flipped of [false,true]) {
         const initial={cx:0,cy:0,scale:12,referenceScale:12,flipped};
@@ -1738,6 +1747,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         direct:uploads.filter(u=>u.direct).length,incorrect:uploads.filter(u=>u.delta||!u.flip||!u.straight).slice(0,5),
         oversized:uploads.filter(u=>u.skip>0 && u.ink>0).length}))));
     } finally {
+      if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault;
       PCB.setLayerOpacity("Silk",opacity);
       view.dispose(); canvas.remove();
     }

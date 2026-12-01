@@ -962,7 +962,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 // Cold text bands visit each part once and preserve the same glyphs and late fallback artwork.
 {
   const {appFile}=require("../support/app-source-paths.cjs");
-  let definitions=0, layerReads=0, orderedCopper=false;
+  let definitions=0, layerReads=0;
   const context=vm.createContext({WaffleUUID,WaffleResolvedLand,WafflePCBText:{draw(g,shape){g.fillText(shape.text);}}});
   vm.runInContext(fs.readFileSync(appFile("model.js"),"utf8"),context);
   vm.runInContext(fs.readFileSync(appFile("undo-store.js"),"utf8"),context);
@@ -972,7 +972,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     definitions++;return appearance.readDefinition(...args);
   },partTextLayers(...args){
     layerReads++;return appearance.partTextLayers(...args);
-  },layerAlpha(layer){return orderedCopper && layer==="Top" ? .5 : 1;}};
+  }};
   vm.runInContext(fs.readFileSync(appFile("canvas.js"),"utf8"),context);
   vm.runInContext(gpuCode.replace(sceneExport,"{textLayer, render, damage, stats,"),context);
   const ink=[], uploaded=[], W=96, H=64;
@@ -1052,7 +1052,8 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const ordinary=slice();
   assert.ok(ordinary.includes("front") && ordinary.includes("back"),"ordinary slices paint their visible glyphs");
   assert.equal(allScans,0,"ordinary slices do not filter the unused full viewport");
-  orderedCopper=true;
+  // Net-coloured tracks that share a copper layer with a filled graphic make it an ordered layer.
+  layers.get("Top").tri.n=1; opts.netColors=new Map([["VCC","#ffaa11"]]);
   const copper=slice();
   assert.equal(allScans,1,"an ordered copper layer still filters its full candidate list");
   assert.ok(copper.includes("near copper") && !copper.includes("far copper"),"ordered copper uses the current row bounds");
@@ -1060,7 +1061,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   scene.cache.boxes.set(near,scene.cache.boxes.get(far));
   assert.equal(slice().includes("near copper"),false,"the next slice reads edits from the current bounds");
 
-  orderedCopper=false;
+  layers.get("Top").tri.n=0; delete opts.netColors;
   const pad={kind:"pad",x:0,y:0,w:2,h:2,number:"caption",net:"VCC",layer:"Multi"};
   V.padDetails=true; V.all=[...items,pad];
   I.query=()=>[pad];
@@ -1659,11 +1660,12 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     const track={id:"track",kind:"track",layer:"Bottom",points:[[-4,0],[4,0]],width:.3};
     const items=doc.items=[silk,bottom,track], history=[], future=[], st=state();
     project.documents=[doc];
-    const alpha=WafflePCBAppearance.layerAlpha("Bottom");
+    // Net-coloured tracks that share a copper layer with a filled graphic make it an ordered layer.
+    const netColors=new Map([["signal","#ffaa11"]]);
+    const ordered=scene=>{ const l=L(scene,"Bottom"); l.seg.n=l.tri.n=1; L(scene,"Top"); };
     try {
-      WafflePCBAppearance.setLayerOpacity("Bottom",.5);
-      L(st.scene,"Bottom"); L(st.scene,"Top");
-      const show=(hidden)=>paint(st,items,0,true,1.25,6,hidden,true);
+      ordered(st.scene);
+      const show=(hidden)=>paint(st,items,0,true,1.25,6,hidden,true,{netColors});
       const render=()=>{reads.length=0;show();return Array.from(st.text.bands,b=>b.tex);};
       const initial=render();
       assert.ok(view.internals().cache.lod.info.has(track),"the Bottom copper uses the real batched path");
@@ -1692,17 +1694,16 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
       assert.ok(st.text.bands[0].tex.some(Boolean),"the ordered layer remains visible");
 
       const recording=state(), recorded=[], clipped=[];
-      L(recording.scene,"Bottom"); L(recording.scene,"Top");
+      ordered(recording.scene);
       reads.length=0;
       paint(recording,items,0,true,1.25,6,undefined,true,{
-        recordLayer:layer=>recorded.push(layer), clipLayer:layer=>{clipped.push(layer); return null;}
+        netColors, recordLayer:layer=>recorded.push(layer), clipLayer:layer=>{clipped.push(layer); return null;}
       });
       assert.equal(recorded.filter(layer=>layer==="Bottom").length,2,"custom record hooks retain the original LOD visits");
       assert.deepEqual(clipped,recorded.filter(Boolean),"custom clipping hooks see those same visits");
       assert.deepEqual(reads,[[0,0,W,H],[0,0,W,H]],"custom hooks retain the conservative LOD upload");
     } finally {
       view.internals().lodForce=undefined;
-      WafflePCBAppearance.setLayerOpacity("Bottom",alpha);
       U.reset();
     }
   }

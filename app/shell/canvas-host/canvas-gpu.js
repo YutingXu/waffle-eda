@@ -299,9 +299,9 @@ void main(){
   bool hidden=i_st.x<-.5||u_scale<=i_b.y||u_scale>=i_b.z;
   gl_Position=hidden?vec4(2.,2.,2.,1.):clip(i_a.xy+vec2(u_cam.w*local.x,local.y));
 }`, HEAD + `
-in vec2 v_uv; flat in float v_k, v_st, v_via; uniform sampler2D u_tex; uniform vec3 u_ink, u_inkLit, u_inkVia; uniform float u_alpha; out vec4 o;
+in vec2 v_uv; flat in float v_k, v_st, v_via; uniform sampler2D u_tex; uniform vec3 u_ink, u_inkLit, u_inkVia; uniform vec2 u_alpha; out vec4 o;
 void main(){
-  float a=clamp((texture(u_tex,v_uv).r-.5)*v_k+.5,0.,1.)*u_alpha; if(a<=0.)discard;
+  float a=clamp((texture(u_tex,v_uv).r-.5)*v_k+.5,0.,1.)*(v_via>.5?u_alpha.y:u_alpha.x); if(a<=0.)discard;
   o=vec4((v_st>.5?u_inkLit:v_via>.5?u_inkVia:u_ink)*a,a);
 }`],
     fan: [HEAD + CLIP + `
@@ -2343,7 +2343,8 @@ void main(){
       // padText: dark letters on a light land, else the pad text colour. A lit land takes the selection colour.
       v3(u.u_ink, captionInk(PCB.ink(layer, rep, opts, false))); v3(u.u_inkLit, captionInk(PCB.ink(layer, rep, opts, true)));
       v3(u.u_inkVia, captionInk(PCB.viaInk(l.rep || {}, opts, false)));
-      gl.uniform1f(u.u_alpha, alpha);
+      // padText: a caption fades with its land.
+      gl.uniform2f(u.u_alpha, alpha * kinds.pad, alpha * kinds.via);
       geometry(b);
     };
     const tris = (b, color, alpha) => {
@@ -2685,14 +2686,13 @@ void main(){
     for (const k in PCB.system) sig += PCB.system[k];
     for (const l of ["Silk", "Bottom silk", "Top", "Bottom", "Mechanical", "Keepout", ...S.layers.keys()]) sig += PCB.color(l);
     const planning = !!(G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex);
-    // Canvas composites one stroked or filled object at a time. Keep that order for translucent
-    // layers and when net-coloured tracks can overlap a filled graphic on the same copper layer.
+    // Canvas composites one stroked or filled object at a time. Keep that order when net-coloured tracks
+    // can overlap a filled graphic on the same copper layer. A layer below full opacity is not ordered: it
+    // draws from its retained geometry, its lines blended once (draw: unionSegs).
     const netColours = opts.netColors?.size && !fault("netColor");
     const exact = new Set();
     for (const l of S.layers.values()) if (PCB.visible(l.layer, l.rep, opts) &&
-      (PCB.layerAlpha(l.layer) < 1 || PCB.opacity.track < 1 && l.seg.n ||
-      netColours && PCB.index(l.layer) >= 0 && l.seg.n && l.tri.n ||
-      (PCB.opacity.pad < 1 || PCB.opacity.via < 1) && (l.blob.n || l.pblob.n))) exact.add(l.layer);
+      netColours && PCB.index(l.layer) >= 0 && l.seg.n && l.tri.n) exact.add(l.layer);
     let details = null;
     if (V.padDetails && V.all) {
       const key = [S.rev, S.stackEpoch, ...cam, V.active, opts.layerMode, opts.netNames, ...(opts.hidden || []), ...(goneIds(opts) || [])].join("|");
