@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-for(const module of ["model","parts","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+for(const module of ["model","parts","sexpr","import-link","import-kicad","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 const A=Waffle,K=WaffleKiCadSchematic;
 const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);
@@ -159,6 +159,37 @@ try{
     assert.deepEqual(typesOf("U1"),{"1":["passive",true],"2":["power_in",true],"3":["power_in",false]},"unwired hidden power pin is written passive");
     assert.deepEqual(typesOf("U2"),{"1":["power_in",true],"2":["power_in",true],"3":["power_in",false]},"hidden power pins on their named nets stay power_in");
     assert.ok(res.out.diagnostics.some(d=>/Hidden power pins not on the net named after the pin were written as KiCad passive/.test(d)));
+  }
+  {
+    // A KiCad power_out pin keeps its type across a round trip while electrical stays 7, and follows edits when changed.
+    const src=`(kicad_sch (version 20231120) (generator test) (uuid "00000000-0000-0000-0000-000000000001") (paper "A4")
+      (lib_symbols
+        (symbol "Reg:LDO"
+          (symbol "LDO_0_1" (rectangle (start -5.08 5.08) (end 5.08 -5.08) (stroke (width 0.254)) (fill (type background))))
+          (symbol "LDO_1_1"
+            (pin power_in line (at -7.62 0 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+            (pin power_out line (at 7.62 0 180) (length 2.54) (name "OUT" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+            (pin power_out line (at 0 -7.62 90) (length 2.54) hide (name "AUX" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27))))))))
+      (symbol (lib_id "Reg:LDO") (at 50.8 50.8 0) (unit 1) (in_bom yes) (on_board yes) (uuid "00000000-0000-0000-0000-000000000002")
+        (property "Reference" "U1" (at 50.8 43.18 0) (effects (font (size 1.27 1.27))))
+        (property "Value" "LDO" (at 50.8 58.42 0) (effects (font (size 1.27 1.27))))
+        (pin "1" (uuid "00000000-0000-0000-0000-000000000003"))
+        (pin "2" (uuid "00000000-0000-0000-0000-000000000004"))
+        (pin "3" (uuid "00000000-0000-0000-0000-000000000005"))))`;
+    const imported=WaffleKiCadImport.readSheet("reg.kicad_sch",src);
+    const ldo=imported.library.find(d=>d.symbol?.pins?.length===3);
+    assert.equal(ldo.symbol.pins.find(p=>p.number==="2").electrical,7);
+    assert.equal(ldo.symbol.pins.find(p=>p.number==="2").kicadElectrical,"power_out");
+    const pinTypes=res=>{
+      const sym=children(child(res.root,"lib_symbols"),"symbol")[0];
+      const pins=children(sym,"symbol").flatMap(u=>children(u,"pin"));
+      return Object.fromEntries(pins.map(n=>[child(n,"number")[1],n[1]]));
+    };
+    const rt1=verify(imported,imported.documents[0],dir);
+    assert.deepEqual(pinTypes(rt1),{"1":"power_in","2":"power_out","3":"power_out"},"power_out survives round trip");
+    ldo.symbol.pins.find(p=>p.number==="2").electrical=2;
+    const rt2=verify(imported,imported.documents[0],dir);
+    assert.deepEqual(pinTypes(rt2),{"1":"power_in","2":"output","3":"power_out"},"edited pin electrical overrides source power_out");
   }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){

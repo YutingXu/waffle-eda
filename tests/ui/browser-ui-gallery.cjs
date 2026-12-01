@@ -287,6 +287,29 @@ module.exports = async function gallery(browser) {
       if (profile.name === "light") {
         const missing = families.filter(f => !shown.includes(f)), extra = shown.filter(f => !families.includes(f));
         if (missing.length || extra.length) failures.push("gallery and docs/ui-library.md disagree: missing " + missing.join(",") + "; undocumented " + extra.join(","));
+        const badgeContrast = await page.evaluate(() => {
+          const out = [], rootStyle = getComputedStyle(document.documentElement);
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 1;
+          const ctx = canvas.getContext("2d");
+          const composite = (bg, fg) => {
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = bg; ctx.fillRect(0, 0, 1, 1);
+            ctx.fillStyle = fg; ctx.fillRect(0, 0, 1, 1);
+            const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+            return "rgb(" + r + ", " + g + ", " + b + ")";
+          };
+          for (const badge of document.querySelectorAll("#ui-badge .ui-badge:not([data-outline])")) {
+            const cs = getComputedStyle(badge), tone = badge.dataset.tone || "neutral";
+            for (const surf of ["--panel", "--chrome", "--panel-head"]) {
+              const fill = composite(rootStyle.getPropertyValue(surf).trim(), cs.backgroundColor);
+              const ratio = WaffleTheme.color.contrast(cs.color, fill);
+              if (ratio < 4.5) out.push(`badge[data-tone=${tone}] on ${surf}: ${ratio.toFixed(2)}:1`);
+            }
+          }
+          return out;
+        });
+        failures.push(...badgeContrast.map(m => "light: " + m));
       }
       // Native-behaviour policies on every specimen.
       const quirks = await page.evaluate(() => {

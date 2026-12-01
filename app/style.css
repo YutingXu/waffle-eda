@@ -26,7 +26,7 @@
   --fs-scale:1;--density-row:0px;--density-bar:0px;--font-row:0px;--font-bar:0px;
   --d-row:calc(var(--density-row) + var(--font-row));--d-bar:calc(var(--density-bar) + var(--font-bar));
   /* Design system (docs/design-system.md). Semantic aliases follow the theme tokens above. */
-  --surface:var(--panel);--overlay:var(--menu-bg);--text:var(--ink);--success:var(--ok-ink);--error:var(--danger);
+  --surface:var(--panel);--overlay:var(--menu-bg);--text:var(--ink);--success:var(--ok-ink);--error:var(--error-ink);
   --tint-danger:color-mix(in srgb,var(--danger) 16%,transparent);--tint-warning:color-mix(in srgb,var(--warning) 16%,transparent);
   --tint-success:color-mix(in srgb,var(--success) 16%,transparent);--tint-info:color-mix(in srgb,var(--info) 16%,transparent);
   --tint-accent:color-mix(in srgb,var(--accent) 18%,transparent);

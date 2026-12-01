@@ -41,8 +41,9 @@ globalThis.WaffleLinksUI = (() => {
   // ------------------------------------------------------------------ Properties section
   // The section matches the inspector's own disclosures and stays open unless the user closes it.
   let closed = false;
-  async function inspect(inspector) {
+  async function inspect(inspector, {open} = {}) {
     if (!U.enabled("links")) return;
+    if (open === true) closed = false;
     const h = host(), project = h.project(), selection = h.selection();
     const subject = selection.length === 1 ? selection[0] : null;
     const token = ++version;
@@ -51,24 +52,34 @@ globalThis.WaffleLinksUI = (() => {
     summary.dataset.t = "Links";
     content.append(body); collapse.append(content); details.append(summary, collapse);
     details.open = !closed;
-    details.addEventListener("toggle", () => { if (details.isConnected) closed = !details.open; });
-    body.setAttribute("aria-busy", "true");
+    let populated = false;
+    const done = (...nodes) => { if (token !== version || !details.isConnected) return; body.replaceChildren(...nodes.filter(Boolean)); body.removeAttribute("aria-busy"); };
+    const populate = async () => {
+      if (populated) return;
+      populated = true;
+      body.setAttribute("aria-busy", "true");
+      if (!G.WaffleLinksDesktop) await G.WaffleLazy.need("WaffleLinksDesktop");
+      if (selection.length > 1) return done(K.empty({text:"Select one object to see its links."}));
+      if (!id(project.id)) return done(K.empty({text:"Save the project to give its objects link addresses."}));
+      if (subject && !id(subject)) return done(K.empty({text:"This object has no saved identity yet. It gets one when the project is saved."}));
+      try {
+        if (subject) {
+          const actions = [K.button("Copy link", {variant:"quiet", size:"sm", run:() => apply("copy-link", {objectId:subject}).catch(error => h.info(error.message))}),
+            K.iconButton("plus", "Add link from this object…", {run:() => addLink(subject)})];
+          done(await outgoing(project, subject, actions), await incoming(project, subject));
+        } else done(await projectLinks(project));
+      } catch (error) { done(K.notice({tone:"danger", text:error.message})); }
+    };
+    details.addEventListener("toggle", () => {
+      if (!details.isConnected) return;
+      closed = !details.open;
+      if (details.open) void populate();
+    });
     section = details;
     // Two inspector mutations can each start a placement before the first lands: the newest wins.
     inspector.querySelector(":scope > .intel-links")?.remove();
     inspector.append(details);
-    const done = (...nodes) => { if (token !== version || !details.isConnected) return; body.append(...nodes.filter(Boolean)); body.removeAttribute("aria-busy"); };
-    if (!G.WaffleLinksDesktop) await G.WaffleLazy.need("WaffleLinksDesktop");
-    if (selection.length > 1) return done(K.empty({text:"Select one object to see its links."}));
-    if (!id(project.id)) return done(K.empty({text:"Save the project to give its objects link addresses."}));
-    if (subject && !id(subject)) return done(K.empty({text:"This object has no saved identity yet. It gets one when the project is saved."}));
-    try {
-      if (subject) {
-        const actions = [K.button("Copy link", {variant:"quiet", size:"sm", run:() => apply("copy-link", {objectId:subject}).catch(error => h.info(error.message))}),
-          K.iconButton("plus", "Add link from this object…", {run:() => addLink(subject)})];
-        done(await outgoing(project, subject, actions), await incoming(project, subject));
-      } else done(await projectLinks(project));
-    } catch (error) { done(K.notice({tone:"danger", text:error.message})); }
+    if (details.open) await populate();
   }
   async function linkRow(record, {showSource = false} = {}) {
     let status;

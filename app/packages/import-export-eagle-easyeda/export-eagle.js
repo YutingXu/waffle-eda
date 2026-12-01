@@ -485,23 +485,26 @@ globalThis.WaffleEagleExport = (() => {
     return {content:out,catalogue,layers:[...new Set([...usedLayers,...Object.keys(palette).map(Number).filter(l=>l>16&&l<91)])].sort((a,b)=>a-b)};
   }
   const direction = ["in","io","out","oc","pas","hiz","pas","pwr"], POWER_GATE = "P";
-  function pinSymbols(geo,pkg,gate,doc,id,sink,def) {
+  const HIDDEN_PWR_REASON = "Hidden power pins not on the net named after the pin were written as EAGLE passive pins, so EAGLE does not join them to that global net.";
+  function pinSymbols(geo,pkg,gate,doc,id,sink,def,passive) {
     const reserve = names(), groups = new Map(), byNumber = new Map(), nodes = [], connects = [];
     const mapped = number => globalThis.Waffle?.padsForPin && def ? Waffle.padsForPin(def, number) : [number];
     for (const pin of geo.pins || []) {
       const number = String(pin.number ?? ""), label = String(pin.name || number || "Pin");
-      const key = JSON.stringify([label,pin.x,pin.y,pin.electrical]);
-      if (!groups.has(key)) groups.set(key,{pin,label,numbers:[]});
+      const demoted = !!passive?.has(pin);
+      const key = JSON.stringify([label,pin.x,pin.y,pin.electrical,demoted]);
+      if (!groups.has(key)) groups.set(key,{pin,label,demoted,numbers:[]});
       groups.get(key).numbers.push(number);
     }
-    for (const [index,{pin,label,numbers}] of [...groups.values()].entries()) {
+    for (const [index,{pin,label,demoted,numbers}] of [...groups.values()].entries()) {
       const pads = [...new Set(numbers.flatMap(number=>mapped(number).flatMap(padNum=>pkg?.pads.get(padNum) || [])))];
       const name = reserve(pads.length ? label : numbers[0] || label,"Pin");
       for (const number of numbers) if (!byNumber.has(number)) byNumber.set(number,name);
-      nodes.push(el("pin",{name,...pos(pin.x,pin.y),visible:"off",length:"point",direction:direction[pin.electrical] || "pas"}));
+      nodes.push(el("pin",{name,...pos(pin.x,pin.y),visible:"off",length:"point",direction:demoted ? "pas" : direction[pin.electrical] || "pas"}));
       if (pads.length) connects.push(el("connect",{gate,pin:name,pad:pads.join(" ")}));
-      const approx = !!pin.hidden || !pads.length && name !== label || !!pkg && !pads.length || pin.electrical === 6;
+      const approx = demoted || !!pin.hidden || !pads.length && name !== label || !!pkg && !pads.length || pin.electrical === 6;
       say(sink,doc,{id:id+"/"+gate+"/pin/"+(index+1)},approx ? "approximated" : "kept",
+        demoted ? HIDDEN_PWR_REASON :
         approx ? "The pin connection point is preserved. Some pin naming, display, or pad mapping cannot be carried into this device." : undefined,"Symbol pin");
     }
     return {nodes,byNumber,connects};
@@ -577,8 +580,9 @@ globalThis.WaffleEagleExport = (() => {
       }
       return {package:importedPackages.get(preferred)};
     };
-    function device(def,pkg,doc,alternate) {
-      const key = JSON.stringify([def.id,pkg?.name || "",alternate]), saved = devices.get(key);
+    function device(def,pkg,doc,alternate,passive) {
+      const passiveIdx = passive?.size ? (def.symbol.pins || []).flatMap((p,i)=>passive.has(p) ? [i] : []) : [];
+      const key = JSON.stringify([def.id,pkg?.name || "",alternate,...(passiveIdx.length ? [passiveIdx] : [])]), saved = devices.get(key);
       if (saved) return saved;
       const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map();
       // A pad connects to one gate pin. Pins shared by every gate of a multi-gate symbol go to a
@@ -589,7 +593,7 @@ globalThis.WaffleEagleExport = (() => {
         const gate = "G$"+unit, symbol = reserveSymbol(def.name+"-"+unit,"Symbol");
         const ofView = row => (!row.part || row.part === unit) && inStyle(row);
         const geo = {pins:(def.symbol.pins || []).filter(row=>ofView(row) && !shared.includes(row)),shapes:(def.symbol.shapes || []).filter(ofView)};
-        const {nodes,byNumber,connects:links} = pinSymbols(geo,pkg,gate,doc,def.id,sink,def);
+        const {nodes,byNumber,connects:links} = pinSymbols(geo,pkg,gate,doc,def.id,sink,def,passive);
         connects.push(...links);
         const shapes = geo.shapes.flatMap((shape,index)=>{
           const output = art(shape.kind === "text" && /^\.designator$/i.test(shape.text) ? {...shape,text:">NAME"} :
@@ -608,7 +612,7 @@ globalThis.WaffleEagleExport = (() => {
       let power = null;
       if (shared.length) {
         const symbol = reserveSymbol(def.name+"-"+POWER_GATE,"Symbol");
-        const {nodes,byNumber,connects:links} = pinSymbols({pins:shared},pkg,POWER_GATE,doc,def.id,sink,def);
+        const {nodes,byNumber,connects:links} = pinSymbols({pins:shared},pkg,POWER_GATE,doc,def.id,sink,def,passive);
         connects.push(...links);
         symbols.push(el("symbol",{name:symbol},nodes));
         gates.push(el("gate",{name:POWER_GATE,symbol,x:0,y:0,addlevel:"request"}));
@@ -651,13 +655,43 @@ globalThis.WaffleEagleExport = (() => {
       const approx = !!item.style && item.style !== inferred || inferred === "earth";
       say(sink,doc,item,approx ? "approximated" : "kept",approx ? "The named supply is represented using a standard EAGLE symbol." : undefined);
     }
+    // EAGLE joins a pwr pin to the net named after the pin; Waffle leaves a hidden power pin on
+    // whatever net it is wired to. Keep direction="pwr" on a hidden power pin only where the two agree.
+    const conns = new Map(docs.map(doc=>[doc,A.connectivity(doc,defs)]));
+    const partGroups = new Map();
+    for (const doc of docs) for (const item of doc.items) {
+      if (item.kind !== "part") continue;
+      const def = defs.get(item.def);
+      if (!def?.symbol) continue;
+      const value = item.value ?? def.value ?? "", k = JSON.stringify([def.id,item.ref,value,!!item.alt]);
+      if (!partGroups.has(k)) partGroups.set(k,[]);
+      partGroups.get(k).push({doc,item,unit:item.unit || item.part || 1});
+    }
+    const passiveFor = (item,def) => {
+      const value = item.value ?? def.value ?? "", group = partGroups.get(JSON.stringify([def.id,item.ref,value,!!item.alt])) || [];
+      const multi = (def.symbol.parts || 1) > 1, inStyle = row => row.alt == null || !!row.alt === !!item.alt;
+      const out = new Set();
+      for (const pin of def.symbol.pins || []) {
+        if (!pin.hidden || pin.electrical !== 7 || !inStyle(pin)) continue;
+        const placed = group.filter(g=>!pin.part || pin.part === g.unit);
+        if (!placed.length) continue;
+        const nets = placed.map(g=>conns.get(g.doc).byPin.get(g.item.id+"/"+pin.number));
+        const shared = multi && !pin.part;
+        const matches = !!pin.name && (shared
+          ? nets.some(net=>net === pin.name) && nets.every(net=>net == null || net === pin.name)
+          : nets.every(net=>net === pin.name));
+        if (!matches) out.add(pin);
+      }
+      return out;
+    };
     for (const doc of docs) for (const item of doc.items) {
       if (item.kind === "power") {addSupply(item,doc);continue;}
       if (item.kind !== "part") continue;
       const def = defs.get(item.def);
       if (!def?.symbol) {say(sink,doc,item,"dropped","The component has no schematic symbol geometry.");continue;}
       const match = packageFor(item,def,doc), unit = item.unit || item.part || 1;
-      const value = item.value ?? def.value ?? "", chosen = device(def,match?.package,doc,!!item.alt);
+      const passive = passiveFor(item,def);
+      const value = item.value ?? def.value ?? "", chosen = device(def,match?.package,doc,!!item.alt,passive);
       const pins = chosen.pinMaps.get(unit);
       if (!pins) {say(sink,doc,item,"dropped","The placed gate does not exist in its library definition.");continue;}
       const groupKey = JSON.stringify([item.ref,chosen.name,value]), group = byPart.get(groupKey) || [];
@@ -675,7 +709,9 @@ globalThis.WaffleEagleExport = (() => {
         smashed:attributes.length ? "yes" : undefined},attributes);
       placements.set(item.id,{name:part.name,gate,pins,instance,...(chosen.power ? {power:chosen.power,item,doc} : {})});
       const approximation = Math.abs(nativeAngle-angle) > 1e-6 ? "EAGLE schematic instances can only rotate in 90-degree steps." :
-        part.name !== item.ref ? "The reference was assigned a unique EAGLE name." : item.alt ? "The placed alternate symbol was written as a separate EAGLE device." : undefined;
+        part.name !== item.ref ? "The reference was assigned a unique EAGLE name." :
+        item.alt ? "The placed alternate symbol was written as a separate EAGLE device." :
+        passive.size ? HIDDEN_PWR_REASON : undefined;
       say(sink,doc,item,approximation ? "approximated" : "kept",approximation);
     }
     const library = el("library",{name:libraryName},[container("packages",[...packages.values()]),container("symbols",symbols),

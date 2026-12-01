@@ -400,4 +400,38 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     assert.ok(!out.rows.some(r=>r.kind==="Pin connection" && r.status==="dropped"));
   }
 }
+{
+  // EAGLE joins a pwr pin to the net named after the pin; Waffle does not for hidden power pins.
+  const p = A.project("EagleHiddenPower"), sDoc = p.documents[0];
+  p.library.push({id:"ldo",name:"LDO",prefix:"U",value:"LDO",symbol:{shapes:[],pins:[
+    {x:-2.54,y:0,number:"1",name:"VCC",electrical:7,hidden:true},
+    {x:0,y:2.54,number:"2",name:"VDD",electrical:7,hidden:true},
+    {x:2.54,y:0,number:"3",name:"VOUT",electrical:7}]},footprint:null});
+  sDoc.items.push(
+    {id:"u1",kind:"part",def:"ldo",ref:"U1",value:"LDO",x:0,y:0,angle:0},
+    {id:"u2",kind:"part",def:"ldo",ref:"U2",value:"LDO",x:20,y:0,angle:0});
+  const defs = new Map(p.library.map(d=>[d.id,d])), pinAt = (id,n) => A.pins(sDoc.items.find(i=>i.id===id),defs.get("ldo"),"schematic").find(q=>q.number===n).at;
+  // U1: VCC wired to +5V (mismatch) and VDD unwired -> both passive; VOUT visible -> stays pwr.
+  // U2: VCC wired to VCC and VDD wired to VDD -> both stay pwr.
+  for (const [id,n,net] of [["u1","1","+5V"],["u2","1","VCC"],["u2","2","VDD"]]) {
+    const at = pinAt(id,n);
+    sDoc.items.push({id:id+"-w"+n,kind:"wire",net,points:[at,[at[0],at[1]-5.08]]});
+  }
+  const out = write(p,undefined,{scope:"document",documentId:sDoc.id}), text = out.files[0].text;
+  const xml = WaffleEagleImport.parseXML(text);
+  const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  const dirsOf = ref => {
+    const part = allOf(xml,"part").find(n=>n.attrs.name===ref);
+    const set = allOf(xml,"deviceset").find(n=>n.attrs.name===part.attrs.deviceset);
+    const gate = allOf(set,"gate")[0];
+    const sym = allOf(xml,"symbol").find(n=>n.attrs.name===gate.attrs.symbol);
+    return Object.fromEntries(allOf(sym,"pin").map(n=>[n.attrs.name,n.attrs.direction]));
+  };
+  assert.deepEqual(dirsOf("U1"),{"1":"pas","2":"pas","3":"pwr"},"mismatched and unwired hidden power pins export as passive");
+  assert.deepEqual(dirsOf("U2"),{"1":"pwr","2":"pwr","3":"pwr"},"hidden power pins on their named nets stay pwr");
+  assert.ok(out.rows.some(r=>r.source.object==="u1" && r.status==="approximated" && /Hidden power pins not on the net named after the pin/.test(r.reason)),"export report records the demoted hidden power pin");
+  const rt = importPair([file("HiddenPower.sch",text)]).model, rtSch = rt.documents[0], rtDefs = new Map(rt.library.map(d=>[d.id,d]));
+  const rtU1 = rtSch.items.find(i=>i.kind==="part" && i.ref==="U1");
+  assert.equal(A.connectivity(rtSch,rtDefs).byPin.get(rtU1.id+"/1"),"+5V","U1 pin 1 stays on +5V without shorting to VCC");
+}
 console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks, lands, keep-outs and exact loss rows");

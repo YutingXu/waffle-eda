@@ -150,12 +150,17 @@ module.exports = async function projectConnections(browser) {
       await p.getByRole("button", {name:"Continue to editor", exact:true}).click();
       return p;
     }
-    // In the default profile, Properties › Links loads the design-query record's module with its
-    // engine. This page turns Links off to isolate the project-connections path: the record loads
-    // only when a rule scope needs it.
-    const cold = await fresh({"butter.links":false});
+    // In the default profile (Links enabled), Properties › Links mounts a collapsed disclosure so
+    // the Links stack and WaffleDesignQueryRecord stay unloaded at cold start until expanded or selected.
+    const cold = await fresh();
     try {
-      assert.equal(await cold.evaluate(() => !!globalThis.WaffleDesignQueryRecord), false);
+      await cold.locator("#inspector .intel-links").waitFor();
+      assert.deepEqual(await cold.evaluate(() => ({
+        open: !!document.querySelector("#inspector .intel-links")?.open,
+        queryRecord: !!globalThis.WaffleDesignQueryRecord,
+        linksUi: !!globalThis.WaffleLinksUI,
+        linksDesktop: !!globalThis.WaffleLinksDesktop
+      })), {open:false, queryRecord:false, linksUi:false, linksDesktop:false});
       const initial = await cold.evaluate(async () => {
         const h = WaffleNavHost, project = Waffle.project("First schematic edit");
         project.documents = [project.documents[0]];

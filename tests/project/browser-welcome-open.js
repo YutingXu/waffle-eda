@@ -90,8 +90,31 @@ module.exports=async function welcomeOpen(browser){
     assert.equal(await startSetup.locator(".wl-head:focus").count(), 1, "setup focus follows the Start Page");
     await startSetup.getByRole("button", {name:"Finish setup",exact:true}).click();
     await startSetup.waitFor({state:"detached"});
-    await page.keyboard.press("Escape");
-    assert.equal(await welcome(),false,"closing Start returns to the project");
+    assert.equal(await page.evaluate(() => WaffleWelcome.isMounted()), false, "Finish setup unmounts the Start Page walkthrough");
+
+    // Overlap order 2: Start Page walkthrough open -> Help / native menu bar Customise Waffle.
+    await action("customise").click();
+    await startSetup.waitFor({timeout:3000});
+    await page.evaluate(() => WaffleNavHost.act("customise-waffle"));
+    await setup.waitFor({state:"visible", timeout:3000});
+    await page.locator("dialog.sp-dialog[open]").waitFor({state:"detached"});
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await welcome(), false, "opening Customise Waffle from Help closes Start Page");
+    assert.equal(await page.locator("dialog[open]").count(), 1, "only the Help walkthrough dialog stays open");
+    assert.equal(await page.locator(".wl-panel").count(), 1, "only one walkthrough panel stays mounted");
+    assert.equal(await setup.locator(".wl-head:focus").count(), 1, "focus moves to the Help walkthrough after Start closes");
+
+    // Overlap order 3: Help walkthrough already open -> Help / native menu bar Customise Waffle again.
+    await setup.getByRole("button", {name:"Finish setup",exact:true}).focus();
+    await page.evaluate(() => WaffleNavHost.act("customise-waffle"));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.locator("dialog[open]").count(), 1, "re-invoking Customise Waffle keeps a single open dialog");
+    assert.equal(await page.locator(".wl-panel").count(), 1, "re-invoking Customise Waffle keeps a single mounted panel");
+    assert.equal(await setup.locator(".wl-head:focus").count(), 1, "re-invoking Customise Waffle returns focus to the step heading");
+    await setup.getByRole("button", {name:"Finish setup",exact:true}).click();
+    await setup.waitFor({state:"hidden"});
+    assert.equal(await page.evaluate(() => WaffleWelcome.isMounted()), false, "closing the Help walkthrough cleans up its panel");
+    assert.equal(await welcome(),false,"closing setup returns to the project");
     assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), documentId);
     assert.deepEqual(errors,[]);
   }finally{await page.close();}

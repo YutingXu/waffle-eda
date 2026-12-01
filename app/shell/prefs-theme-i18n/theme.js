@@ -72,11 +72,11 @@ globalThis.WaffleTheme = (() => {
     "icon-folder":"#4e6074","icon-sch":"#2f5f99","icon-pcb":"#2e8540","error-ink":"#b42318",
     "diff-changed":"#1f5fa8","diff-added":"#1a7f37","diff-removed":"#b0461d","ok-ink":"#156b2a","ok-line":"#8cc79a",
     "warn-line":"#d9a75a","bad-ink":"#b0461d","bad-line":"#e2a58a",
-    "err-mark":"#c4281c","warn-mark":"#b07a12","ok-mark":"#2e8540","warn-ink":"#8a5a00","sel-sub-ink":"#2b3a4d","badge-line":"#0b0b0b66","conflict-line":"#b8731d","km-warn":"#9a5b00",
+    "err-mark":"#c4281c","warn-mark":"#b07a12","ok-mark":"#2e8540","warn-ink":"#7f5200","sel-sub-ink":"#2b3a4d","badge-line":"#0b0b0b66","conflict-line":"#b8731d","km-warn":"#9a5b00",
     "shadow-sm":"#00000024","shadow-md":"#00000030","shadow-lg":"#00000040",backdrop:"#00000040","shadow-drawer":"#00000030",
     "swatch-edge":"#00000059","preview-edge":"#00000033","shadow-side":"#00000022","shadow-vc":"#0000002e",
     "swatch-line":"#0000004d",
-    danger:"#c4281c",warning:"#8a5a00",info:"#0b62b0","danger-fill":"#c4281c","on-danger":"#ffffff",
+    danger:"#b42318",warning:"#7f5200",info:"#0b62b0","danger-fill":"#c4281c","on-danger":"#ffffff",
     "msg-fatal":"#b3261e","msg-error":"#c4281c","erc-none":"#d3ead3","erc-warning":"#f6e2b3","erc-error":"#f6d0ba","erc-fatal":"#f4c4c4"
   };
   // High contrast on black: bright ink, cyan outlines, orange focus (VS Code HC).

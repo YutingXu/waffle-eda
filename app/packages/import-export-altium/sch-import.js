@@ -209,6 +209,7 @@ globalThis.WaffleSCH = (() => {
       const inactive = fidelity ? new Map() : null;
       recs=records;
       const components=new Map(),ports=[],sheetSymbols=new Map(),harness=[],crossRefs=new Map(),connectorLabels=new Map(),parameterSets=new Map(),modelsByRecord=new Map(),modelListsByRecord=new Map();
+      const rects=new WeakSet(),pinLabels=new WeakMap();
       const sheet=records.find(r=>Number(r.RECORD)===31)||{};
       const settings=appearance?sheetSettings(sheet):null;
       if(settings && textPlacement && streams && doc)settings.textPlacement=textPlacement;
@@ -480,11 +481,13 @@ globalThis.WaffleSCH = (() => {
               if(r.DESIGNATOR_CUSTOMPOSITION_MARGIN!=null)pin.numberMargin=mm(r,"DESIGNATOR_CUSTOMPOSITION_MARGIN");
               c.pinText.push(pin);
             }
-            // Horizontal pin labels stay inside the body with their source pin.
-            if((flags&8) && pinName && direction[0]){
-              const w=pinName.length*0.73;
-              const x=start[0]-(direction[0]>0?w+0.55:-0.55);
-              c.symbol.shapes.push({kind:"text",x,y:start[1]+0.4,text:pinName,size:1.35,style:"body",...(appearance?{schPaint:{pinNameFallback:true}}:{})});
+            // Horizontal pin labels stay inside the body in symbol-local axes so rotated and mirrored
+            // placements share one library definition.
+            const localDir=(c.mirror?q=>[-q[0],q[1]]:q=>q)(A.rotate(direction,-c.angle)).map(v=>Math.round(v));
+            if((flags&8) && pinName && localDir[0]){
+              const shape={kind:"text",x:0,y:0,text:pinName,size:1.35,style:"body",...(appearance?{schPaint:{pinNameFallback:true}}:{})};
+              pinLabels.set(shape,{start,direction});
+              c.symbol.shapes.push(shape);
             }
           }
           if(c.symbol.alternate)c.pinRanges.push({pinIdx:c.symbol.pins.length-1,s0,s1:c.symbol.shapes.length,x0,x1:c.pinText.length,alt:recMode>0,start,end});
@@ -492,7 +495,7 @@ globalThis.WaffleSCH = (() => {
         }
         if(t===6||t===7){graphic(vertices(r),t===7,isTrue(r.ISSOLID));continue;}
         if(t===13){graphic([position,at(r,"CORNER")]);continue;}
-        if(t===10||t===14){graphic(rectangle(r),true,isTrue(r.ISSOLID));if(t===10){simplified.add("Rounded rectangles use square corners.");approximated("Rounded rectangles use square corners.");}continue;}
+        if(t===10||t===14){graphic(rectangle(r),true,isTrue(r.ISSOLID));if(c)rects.add(c.symbol.shapes.at(-1));if(t===10){simplified.add("Rounded rectangles use square corners.");approximated("Rounded rectangles use square corners.");}continue;}
         if([8,11,12].includes(t)){
           const g=curve(r,t),closed=t===8,fill=isTrue(r.ISSOLID),paint=appearance?{schPaint:stroke(r)}:{};
           if(!g)continue;
@@ -655,20 +658,36 @@ globalThis.WaffleSCH = (() => {
         // part by reflecting its local X and then turning it (part.mirror, part.angle; see
         // componentAngle for how that matches Altium's ORIENTATION and ISMIRRORED).
         // Rounding removes harmless binary float differences after translation.
-        const round=v=>Math.round(v*1e8)/1e8,flipX=c.mirror?q=>[-q[0],q[1]]:q=>q;
+        const round=v=>Math.round(v*1e8)/1e8+0,flipX=c.mirror?q=>[-q[0],q[1]]:q=>q;
         const normalize=p=>flipX(A.rotate(p,-c.angle)).map(round);
         const turned=a=>round(a-c.angle);
+        const wrap360=a=>{const v=round(((a%360)+360)%360);return v===360?0:v;};
         // A reflection takes screen angle a to 180 - a and reverses the arc's clockwise sweep, so the
         // arc starts from its other end (and its samples run the other way).
         const arcEnds=(start,end)=>{
-          if(!c.mirror)return [turned(start),turned(end)];
-          const from=((180-turned(end))%360+360)%360;return [round(from),round(from+end-start)];
+          const span=round(end-start);
+          const from=wrap360(c.mirror?180-turned(end):turned(start));
+          return [from,round(from+span)];
         };
         // A mirrored part's symbol text keeps readable glyphs and swaps left and right alignment
         // (canvas.js mirrorText); store the swap so the text draws as the file aligns it.
         const swapped=s=>a=>Math.abs(Math.cos(A.rad(s.angle||0)))>.5?({left:"right",right:"left"})[a||"left"]||a:a;
         for(const s of c.symbol.shapes){
-          if(s.points)s.points=s.points.map(normalize);
+          const pinLabel=pinLabels.get(s);
+          if(pinLabel){
+            const ls=normalize(pinLabel.start),ld=normalize(pinLabel.direction),w=s.text.length*0.73;
+            s.x=round(ls[0]-(ld[0]>0?w+0.55:-0.55));
+            s.y=round(ls[1]+0.4);
+            continue;
+          }
+          if(s.points){
+            s.points=s.points.map(normalize);
+            if(rects.has(s)){
+              const xs=s.points.map(p=>p[0]),ys=s.points.map(p=>p[1]);
+              const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+              s.points=[[x0,y1],[x1,y1],[x1,y0],[x0,y0]];
+            }
+          }
           else Object.assign(s,xy(normalize([s.x,s.y])));
           if(s.arc){const [x,y]=normalize([s.arc.x,s.arc.y]),[start,end]=arcEnds(s.arc.start,s.arc.end);s.arc={...s.arc,x,y,start,end};if(c.mirror&&s.points)s.points.reverse();}
           if(c.mirror&&s.kind==="text"){const flip=swapped(s);s.align=flip(s.align);if(s.schPaint)s.schPaint={...s.schPaint,align:flip(s.schPaint.align)};}

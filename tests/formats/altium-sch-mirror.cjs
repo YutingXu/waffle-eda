@@ -26,6 +26,7 @@ const sheet = (x, y) => [mil10(x), -mil10(y)];  // an Altium point (Y up) on Waf
 // (body end, direction 0 right / 1 up / 2 left / 3 down, length), a polyline and a quarter arc.
 const PINS = [{n:"1", at:[10, 0], dir:0, len:10}, {n:"2", at:[5, 10], dir:1, len:10}];
 const LINE = [[0, 0], [8, 4]];
+const RECT = [[-4, -6], [6, 8]];
 const ARC = {c:[4, 0], r:3, start:0, end:90};
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 // Altium's frame for ORIENTATION o and ISMIRRORED: o counter-clockwise quarter turns, then a left-to-right
@@ -41,11 +42,15 @@ function component(idx, ref, x, y, o, m) {
     (o ? "|ORIENTATION=" + o : "") + (m ? "|ISMIRRORED=T" : "")];
   for (const p of PINS) {
     const [px, py] = at(p.at), dir = dirIndex(f(DIRS[p.dir]));
-    rows.push("|RECORD=2|OWNERINDEX=" + idx + "|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=" + dir + "|PINLENGTH=" + p.len +
+    // Include bit 3 (8 = show pin name) so pin-name fallback text is tested across rotations and mirrors.
+    rows.push("|RECORD=2|OWNERINDEX=" + idx + "|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=" + (8 | dir) + "|PINLENGTH=" + p.len +
       "|LOCATION.X=" + px + "|LOCATION.Y=" + py + "|NAME=P" + p.n + "|DESIGNATOR=" + p.n);
   }
   const [a, b] = LINE.map(at);
   rows.push("|RECORD=6|OWNERINDEX=" + idx + "|OWNERPARTID=1|LOCATIONCOUNT=2|X1=" + a[0] + "|Y1=" + a[1] + "|X2=" + b[0] + "|Y2=" + b[1]);
+  // Altium stores a rectangle's opposite corners as bottom-left / top-right in sheet coordinates.
+  const rc = RECT.map(at), rx0 = Math.min(rc[0][0], rc[1][0]), rx1 = Math.max(rc[0][0], rc[1][0]), ry0 = Math.min(rc[0][1], rc[1][1]), ry1 = Math.max(rc[0][1], rc[1][1]);
+  rows.push("|RECORD=14|OWNERINDEX=" + idx + "|OWNERPARTID=1|LOCATION.X=" + rx0 + "|LOCATION.Y=" + ry0 + "|CORNER.X=" + rx1 + "|CORNER.Y=" + ry1 + "|ISSOLID=T");
   // The arc's ends move with the frame; a mirror reverses its counter-clockwise sweep.
   const c = at(ARC.c), ends = [ARC.start, ARC.end].map(t => f([Math.cos(t * Math.PI / 180), Math.sin(t * Math.PI / 180)]));
   const ang = v => ((Math.atan2(v[1], v[0]) * 180 / Math.PI) % 360 + 360) % 360;
@@ -55,7 +60,8 @@ function component(idx, ref, x, y, o, m) {
   // Where the file draws each pin's connection end and the arc's ends, on Waffle's sheet.
   const ends2 = PINS.map(p => { const [bx, by] = at(p.at), d = f(DIRS[p.dir]); return {n:p.n, at:sheet(bx + p.len * d[0], by + p.len * d[1])}; });
   const arcEnds = [ARC.start, ARC.end].map(t => { const q = at([ARC.c[0] + ARC.r * Math.cos(t * Math.PI / 180), ARC.c[1] + ARC.r * Math.sin(t * Math.PI / 180)]); return sheet(q[0], q[1]); });
-  return {rows, ref, pins:ends2, arcEnds, line:[a, b].map(q => sheet(q[0], q[1])), o, m};
+  const rectCorners = [[rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1]].map(q => sheet(q[0], q[1]));
+  return {rows, ref, pins:ends2, arcEnds, line:[a, b].map(q => sheet(q[0], q[1])), rectCorners, o, m};
 }
 
 function document(specs) {
@@ -67,13 +73,17 @@ function document(specs) {
   return {text:rows.join("\r\n"), placed};
 }
 
-const SPECS = [["U1", 100, 100, 0, false], ["U2", 300, 100, 0, true], ["U3", 500, 100, 1, true], ["U4", 700, 100, 2, true], ["U5", 900, 100, 3, false],
-  ["U6", 1100, 100, 3, true]];
+const SPECS = [
+  ["U1", 100, 100, 0, false], ["U2", 300, 100, 0, true],
+  ["U3", 500, 100, 1, false], ["U4", 700, 100, 1, true],
+  ["U5", 900, 100, 2, false], ["U6", 1100, 100, 2, true],
+  ["U7", 1300, 100, 3, false], ["U8", 1500, 100, 3, true]
+];
 const {text, placed} = document(SPECS);
 const read = WaffleSCH.read("Mirror.SchDoc", null, text), doc = read.documents[0], defs = new Map(read.library.map(d => [d.id, d]));
 const partOf = ref => doc.items.find(i => i.kind === "part" && i.ref === ref);
 
-// 1. The mirror is kept, the turn is ORIENTATION's, and every pin, line and arc lands where the file draws it.
+// 1. The mirror is kept, the turn is ORIENTATION's, and every pin, line, rectangle and arc lands where the file draws it.
 for (const c of placed) {
   const it = partOf(c.ref), def = defs.get(it.def);
   assert.equal(!!it.mirror, c.m, c.ref + " keeps ISMIRRORED as part.mirror");
@@ -84,6 +94,8 @@ for (const c of placed) {
   }
   const line = def.symbol.shapes.find(s => s.kind === "path" && s.points.length === 2 && !s.arc && s.points.every(q => !def.symbol.pins.some(pin => nearP(q, [pin.x, pin.y]))));
   assert.ok(line && c.line.every(q => line.points.some(l => nearP(A.world(l, it), q))), c.ref + " draws its polyline where the file does");
+  const rect = def.symbol.shapes.find(s => s.kind === "path" && s.closed && s.points.length === 4);
+  assert.ok(rect && c.rectCorners.every(q => rect.points.some(r => nearP(A.world(r, it), q))), c.ref + " draws its rectangle where the file does");
   const arc = def.symbol.shapes.find(s => s.arc);
   const local = t => [arc.arc.x + arc.arc.r * Math.cos(t * Math.PI / 180), arc.arc.y + arc.arc.r * Math.sin(t * Math.PI / 180)];
   const drawn = [arc.arc.start, arc.arc.end].map(t => A.world(local(t), it));
@@ -93,9 +105,10 @@ for (const c of placed) {
   const mid = A.world(arc.points[Math.floor(arc.points.length / 2)], it), centre = sheet(...frame(c.o, c.m)(ARC.c).map((v, k) => v + SPECS.find(s => s[0] === c.ref)[1 + k]));
   assert.ok(near(Math.hypot(mid[0] - centre[0], mid[1] - centre[1]), mil10(ARC.r), 1e-5), c.ref + " arc samples stay on the circle");
 }
-// 2. Mirrored placements (U2 at ORIENTATION 0, U3 at 1, U6 at 3) and an unmirrored one (U1) of one
-// symbol share its definition: the mirror and the turn are undone in Altium's order.
-for (const ref of ["U2", "U3", "U6"]) assert.equal(partOf(ref).def, partOf("U1").def, ref + ": the mirror and the turn are undone before the symbol is shared");
+// 2. Every rotated and mirrored placement (all 4 ORIENTATION values, unmirrored and mirrored) shares one
+// definition: arcs wrap into 0..360, rectangles canonicalise corner order, and pin names use symbol-local axes.
+assert.equal(read.library.length, 1, "all 8 rotated/mirrored placements share a single library definition");
+for (const [ref] of SPECS) assert.equal(partOf(ref).def, partOf("U1").def, ref + ": the mirror and the turn are undone before the symbol is shared");
 
 // 3. The independent reader (tests/e2e/sch-oracle.cjs) sees the same pins in the file and in the model.
 {

@@ -191,8 +191,8 @@ globalThis.WaffleThemes = (() => {
     t["icon-ink"] = mix(ink, panel, .14); t["dim-ink"] = mix(ink, t.chrome, .16); t["caption-ink"] = mix(ink, panel, .18);
     t["tab-ink"] = mix(ink, t["tab-bg"], .2); t["split-ink"] = mix(ink, panel, .26);
     t["on-accent"] = t["on-accent-2"] = t["accent-btn-ink"] = C.bestInk(accent, "#141414", W);
-    const error = p.error || (dark ? "#f0706a" : "#c4281c"), warning = p.warning || (dark ? "#f0c46a" : "#8a5a00");
-    const success = p.success || (dark ? "#7fd18f" : "#17772f"), info = p.info || (dark ? "#75beff" : "#0b62b0");
+    const error = p.error || (dark ? "#f0706a" : "#b42318"), warning = p.warning || (dark ? "#f0c46a" : "#7f5200");
+    const success = p.success || (dark ? "#7fd18f" : "#156b2a"), info = p.info || (dark ? "#75beff" : "#0a5da8");
     for (const icon of ["icon-folder", "icon-sch", "icon-pcb"]) t[icon] = defaults[icon];
     t["error-ink"] = error; t["diff-changed"] = info; t["diff-added"] = success; t["diff-removed"] = mix(error, warning, .35);
     t["ok-ink"] = success; t["ok-line"] = mix(success, panel, .55); t["warn-line"] = mix(warning, panel, .55);
