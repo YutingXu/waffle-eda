@@ -1011,16 +1011,20 @@ globalThis.WaffleHeadless = (() => {
     add_net_label: ({text, ...r}) => ({...r, untrusted_design_text: {text}}),
     add_power_port: ({net, ...r}) => ({...r, untrusted_design_text: {net}}),
     move_component: ({ref, ...r}) => ({...r, untrusted_design_text: {ref}}),
-    delete_items: r => ({removed: r.removed.map(({ref, ...x}) => x),
-      untrusted_design_text: {designators: Object.fromEntries(r.removed.filter(x => x.ref).map(x => [x.id, x.ref]))}})
+    delete_items: ({removed, where, ...r}) => ({removed: removed.map(({ref, ...x}) => x), ...r,
+      untrusted_design_text: {designators: Object.fromEntries(removed.filter(x => x.ref).map(x => [x.id, x.ref])), ...(where ? {where} : {})}})
   };
+  // The number of changes a validated copy holds against the saved project: what a plan reports.
+  const planned = copy => { Waffle.validate(copy); return WaffleProposal.build(S.base, copy, {allowV1: false}).ops || 0; };
   function author(fn, op, rename = {}) {
-    return a => {
-      const W = need("WaffleSchAuthor", "packages/schematic-authoring/sch-author.js"), p = mutable(), args = {};
+    return ({plan, ...a}) => {
+      // A plan runs on a throwaway copy and reports the change count (planned).
+      const W = need("WaffleSchAuthor", "packages/schematic-authoring/sch-author.js"), args = {};
+      const p = plan ? JSON.parse(JSON.stringify(project())) : mutable();
       for (const [k, v] of Object.entries(a)) args[rename[k] || AUTHOR_KEYS[k] || k] = v;
-      const r = W[fn](p, args);
-      touched();
-      return UNTRUSTED[op] ? UNTRUSTED[op](r) : r;
+      const r = W[fn](p, args), out = UNTRUSTED[op] ? UNTRUSTED[op](r) : r;
+      if (!plan) { touched(); return out; }
+      return {...out, changes: planned(p)};
     };
   }
   function updatePcb(a) {
@@ -1060,7 +1064,7 @@ globalThis.WaffleHeadless = (() => {
   }
   const AUTHOR_OPS = {place_part: author("placePart", "place_part"), add_wire: author("addWire", "add_wire"), add_net_label: author("addNetLabel", "add_net_label"),
     add_power_port: author("addPowerPort", "add_power_port"), set_board_outline: author("setBoardOutline", "set_board_outline"),
-    move_component: author("moveComponent", "move_component"), delete_items: author("deleteItems", "delete_items", {document_id: "document"}), update_pcb: updatePcb};
+    move_component: author("moveComponent", "move_component"), delete_items: author("deleteItems", "delete_items", {document_id: "document", expect_count: "expectCount"}), update_pcb: updatePcb};
 
   // ---------------------------------------------------------------- editor commands (headless-parity)
   // WaffleCommandsHeadless (app/shell/commands-keymap/commands-headless.js) runs on a copy that replaces the working
@@ -1072,8 +1076,8 @@ globalThis.WaffleHeadless = (() => {
     const wrap = (out, extra) => Array.isArray(out) ? [{result: out[0], kind, ...extra}, out[1]] : {result: out, kind, ...extra};
     if (kind === "read") return wrap(C.run(project(), a.command, a.args));
     const copy = JSON.parse(JSON.stringify(project())), out = C.run(copy, a.command, a.args);
+    if (a.plan) return wrap(out, {changes: planned(copy)});
     Waffle.validate(copy);
-    if (a.plan) return wrap(out, {changes: WaffleProposal.build(S.base, copy, {allowV1: false}).ops || 0});
     S.work = copy; touched();
     return wrap(out);
   }
