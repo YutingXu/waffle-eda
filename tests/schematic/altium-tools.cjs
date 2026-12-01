@@ -47,6 +47,15 @@ const rb={id:"r",kind:"pcb",items:[{id:"u1",kind:"part",x:1,y:1},{id:"u2",kind:"
 assert.deepEqual(T.roomParts(rb,defs,rb.rooms[0]).sort(),["u1","u2"],"a room's components are its members (WaffleRooms.members)");
 assert.equal(T.roomAt(rb,defs,[],[5,5]).id,"r1");assert.equal(T.roomAt(rb,defs,["u3"],null),null);
 assert.equal(T.roomAt(rb,defs,["u2"],null).id,"r1","a selected member picks its room");
+// Auto Route Room uses WaffleRooms.contents and roomFor: an unbound room holds the parts inside it; a bound room
+// its members only; a selected part that is a member of another room picks that room.
+const rc={id:"c",kind:"pcb",items:[{id:"u1",kind:"part",x:1,y:1},{id:"u2",kind:"part",x:9,y:9},{id:"x1",kind:"part",x:5,y:5},{id:"m1",kind:"part",x:80,y:80}],
+  rooms:[{id:"A",name:"Loose",points:[[0,0],[10,0],[10,10],[0,10]]},{id:"B",name:"Bound",points:[[40,40],[60,40],[60,60],[40,60]],members:["x1"]}]};
+assert.deepEqual(T.roomParts(rc,defs,rc.rooms[0]).sort(),["u1","u2","x1"],"an unbound room: the parts inside");
+rc.rooms[1].points=[[0,0],[100,0],[100,100],[0,100]];rc.rooms[1].members=["x1"];
+assert.deepEqual(T.roomParts(rc,defs,rc.rooms[1]),["x1"],"a bound room: members only, not m1 inside it");
+rc.rooms[1].points=[[40,40],[60,40],[60,60],[40,60]];
+assert.equal(T.roomAt(rc,defs,["x1"],null).id,"B","x1 lies in room A but is a member of room B");
 assert.deepEqual(T.constrain("90",[0,0],[5,2]),[5,0]);assert.deepEqual(T.constrain("90",[0,0],[1,4]),[0,4]);
 const d45=T.constrain("45",[0,0],[4,3.6]);assert.ok(Math.abs(d45[0]-d45[1])<1e-9,"45° snaps to the diagonal");
 assert.deepEqual(T.constrain(null,[0,0],[4,3]),[4,3]);

@@ -152,15 +152,12 @@ globalThis.WaffleAltiumTools = (() => {
   }
 
   // ------------------------------------------------------------------ rooms, corner modes, layer cycle
-  // Rooms belong to WaffleRooms (rooms.js): its members and roomAt / roomOf, loaded before these run.
+  // Rooms belong to WaffleRooms (rooms.js): contents and roomFor, loaded before these run.
   function roomParts(doc, defs, room) {
-    return (globalThis.WaffleRooms?.members?.(doc, room) || []).map(p => p.id);
+    return (globalThis.WaffleRooms?.contents?.(doc, room) || []).map(p => p.id);
   }
   function roomAt(doc, defs, ids, point) {
-    const R = globalThis.WaffleRooms; if (!R) return null;
-    if (point) return R.roomAt(doc, point);
-    for (const i of doc.items) if (ids.includes(i.id)) {const r = i.kind === "part" && R.roomOf(doc, i) || R.roomAt(doc, [i.x ?? i.points?.[0]?.[0], i.y ?? i.points?.[0]?.[1]]); if (r) return r;}
-    return null;
+    return globalThis.WaffleRooms?.roomFor?.(doc, point ? {point} : {selection:ids}) || null;
   }
   const CORNERS = [null, "90", "45"], CORNER_NAMES = {null:"Any angle", 90:"90° (horizontal or vertical)", 45:"45°"};
   function constrain(mode, o, p) {
