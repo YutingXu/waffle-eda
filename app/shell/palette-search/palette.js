@@ -851,7 +851,7 @@ globalThis.WafflePalette = (() => {
     const rows = [], seen = new Map();
     for (const h of hits) {
       let e = entryOf(h.rec);
-      const duplicate = h.rec.kind === "port" ? h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
+      const duplicate = h.rec.kind === "port" ? (h.rec.kw || "") + "\u0001" + h.rec.ln + "\u0001" + h.rec.docId : e.kind === "command" ? "command:" + e.label + "\u0001" + e.detail : null;
       if (duplicate && seen.has(duplicate)) {seen.get(duplicate).n++; continue;}
       let s = h.score;
       if (e.key === inlineKey) {

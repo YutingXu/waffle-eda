@@ -233,7 +233,8 @@ globalThis.WafflePCBEdit = (() => {
     if (docKind === "schematic") switch (i?.kind) {
       case "part": return "parts"; case "wire": return "wires"; case "bus": case "busentry": return "buses";
       case "netlabel": return "labels"; case "port": case "offsheet": return "ports"; case "power": return "power";
-      case "sheetsymbol": case "sheetentry": return "sheets"; case "text": case "note": case "label": case "textframe": return "text";
+      case "sheetsymbol": case "sheetentry": return "sheets"; case "text": case "note": case "label": return "text";
+      case "textframe": return globalThis.Waffle?.isRichTextFrame?.(i) ? "other" : "text";
       case "graphic": case "line": case "rect": case "arc": case "polygon": case "image": return "graphics";
       default: return "other";
     }

@@ -31,10 +31,21 @@ globalThis.WafflePCBList = (() => {
     const k = itemKind({kind:"schematic"}, i);
     return KINDS[i?.kind] || SCH_KINDS[k] || i?.kind;
   };
-  const isRichTextFrame = i => i?.kind === "textframe" && !!(i.richText || i.math || i.widget || i.calculation || i.ink);
+  const isRichTextFrame = i => !!A()?.isRichTextFrame?.(i);
   const NAMED = new Set(["label", "netlabel", "power", "port", "offsheet", "text", "textframe", "note"]);
   const PLACED = ["netlabel", "power", "port", "offsheet", "text", "textframe", "note", "busentry", "noerc", "junction", "sheetsymbol", "image"];
+  const PCB_ROTATABLE = ["part", "pad", "label"];
   const ROTATABLE = ["part", "pad", "label", "port", "offsheet", "busentry", "image"];
+  const canRotate = (i, doc) => {
+    if (!i) return false;
+    if (doc?.kind === "pcb") return PCB_ROTATABLE.includes(i.kind);
+    if (i.kind === "part" || i.kind === "label") return true;
+    if (i.kind === "pad") return doc?.kind !== "schematic";
+    if (i.kind === "power") return false;
+    return globalThis.WaffleSchObjects?.rotatable
+      ? WaffleSchObjects.rotatable(i)
+      : (i.kind === "image" && !!i.asset) || ["port", "offsheet", "busentry"].includes(i.kind);
+  };
   // Field, header, which kinds have it, which kinds may edit it.
   const FIELDS = [
     {key:"kind", label:"Object", read:kindLabel},
@@ -48,13 +59,16 @@ globalThis.WafflePCBList = (() => {
     {key:"width", label:"Width", pcb:true, length:true, read:i => i.kind === "track" || i.kind === "graphic" || i.kind === "polygon" ? i.width : null, edit:["track", "graphic"], min:.001},
     {key:"size", label:"Size", pcb:true, length:true, read:i => i.kind === "via" ? i.diameter : i.kind === "pad" ? i.w : i.kind === "label" ? i.size : null, edit:["via", "pad", "label"], min:.001},
     {key:"drill", label:"Hole", pcb:true, length:true, read:i => i.kind === "via" || i.kind === "pad" ? i.drill ?? null : null, edit:["via", "pad"], min:0},
-    {key:"rotation", label:"Rotation", read:i => ROTATABLE.includes(i.kind) ? i.angle || 0 : null, edit:ROTATABLE},
+    {key:"rotation", label:"Rotation", read:(i, doc) => canRotate(i, doc) ? i.angle || 0 : null, edit:ROTATABLE},
     {key:"length", label:"Length", pcb:true, length:true, read:i => i.points && i.kind === "track" ? A().pathLength(i) : null}
   ];
   const FIELD = Object.fromEntries(FIELDS.map(f => [f.key, f]));
   const editable = (field, item, doc) => {
     const f = FIELD[field];
-    return !!item && !!f?.edit?.includes(item.kind) && !(f.pcb && doc?.kind === "schematic") && !(field === "name" && isRichTextFrame(item));
+    if (!item || !f?.edit?.includes(item.kind) || (f.pcb && doc?.kind === "schematic")) return false;
+    if (field === "name" && isRichTextFrame(item)) return false;
+    if (field === "rotation") return canRotate(item, doc);
+    return true;
   };
 
   function rows(doc, defs, {kinds = null, ids = null} = {}) {
@@ -65,7 +79,7 @@ globalThis.WafflePCBList = (() => {
       if (ks && !ks.has(k)) continue;
       if (!kindsOf(doc)[k]) continue;
       const cells = {};
-      for (const f of FIELDS) cells[f.key] = f.read(i);
+      for (const f of FIELDS) cells[f.key] = f.read(i, doc);
       out.push({id:i.id, kind:k, item:i, cells});
     }
     return out;
@@ -80,7 +94,16 @@ globalThis.WafflePCBList = (() => {
       num = U.parse(raw, unit);
       if (!Number.isFinite(num) || Math.abs(num) > 1e7 || (f.min != null && num < f.min)) {res.errors.push("Enter a length such as 0.25mm or 10mil" + (f.min ? " (at least " + U.format(f.min, unit) + ")" : "") + "."); return res;}
     }
-    if (field === "rotation") {num = Number(raw.replace(/°$/, "")); if (!Number.isFinite(num)) {res.errors.push("Enter an angle in degrees."); return res;} num = ((num % 360) + 360) % 360;}
+    if (field === "rotation") {
+      num = Number(raw.replace(/°$/, ""));
+      if (!Number.isFinite(num)) {res.errors.push("Enter an angle in degrees."); return res;}
+      num = ((num % 360) + 360) % 360;
+      if (doc?.kind === "schematic") {
+        const snapped = Math.round(num / 90) * 90;
+        if (Math.abs(num - snapped) > 1e-6) {res.errors.push("Schematic rotation must be a multiple of 90°."); return res;}
+        num = snapped % 360;
+      }
+    }
     if (field === "layer" && layers && !layers.includes(raw)) {res.errors.push("Unknown layer “" + raw + "”. Use one of: " + layers.join(", ") + "."); return res;}
     if ((field === "name") && !raw) {res.errors.push("Enter a designator or text."); return res;}
     const refs = field === "name" ? new Set(doc.items.filter(i => i.kind === "part" && !want.has(i.id)).map(i => i.ref)) : null;

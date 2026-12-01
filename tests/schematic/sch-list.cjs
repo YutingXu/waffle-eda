@@ -23,6 +23,7 @@ const busEntry = S.make("busentry", [70, 80], {angle: 180});
 const noErc = S.make("noerc", [90, 100]);
 const graphic = {id: A.id(), kind: "graphic", points: [[15, 25], [35, 25]]};
 const image = {id: A.id(), kind: "image", x: 12, y: 18, w: 30, h: 20, src: "data:image/png;base64,AAAA", angle: 90};
+const assetImage = {id: A.id(), kind: "image", name: "photo.png", x: 14, y: 22, w: 30, h: 20, angle: 90, asset: {sha256: "a".repeat(64), byteLength: 16, mediaType: "image/png"}};
 const imageMarkup = {id: A.id(), kind: "imageMarkup", imageId: image.id, shape: "box", at: [100000, 100000], to: [400000, 400000], width: 4000, colour: "#aa3344"};
 const penStroke = {
   ...S.make("textframe", [40, 45], {w: 15, h: 8, text: "Pen stroke", note: true}),
@@ -33,7 +34,7 @@ const highlightStroke = {
   ink: {brush: "highlighter", colour: "yellow", width: 2.4, at: [0, 0], p: 128, path: [3, 0, 128]}
 };
 
-sch.items.push(textStr, textFrame, orgFrame, note, richNote, busEntry, noErc, graphic, image, imageMarkup, penStroke, highlightStroke);
+sch.items.push(textStr, textFrame, orgFrame, note, richNote, busEntry, noErc, graphic, image, assetImage, imageMarkup, penStroke, highlightStroke);
 A.validate(project);
 
 // 1. SCH_KINDS includes schematic item kinds with expected labels.
@@ -104,7 +105,9 @@ assert.equal(byId.get(image.id).kind, "image");
 assert.equal(byId.get(image.id).cells.kind, "Image");
 assert.equal(byId.get(image.id).cells.x, 12);
 assert.equal(byId.get(image.id).cells.y, 18);
-assert.equal(byId.get(image.id).cells.rotation, 90);
+assert.equal(byId.get(image.id).cells.rotation, null, "inline-data image is not rotatable");
+assert.equal(byId.get(assetImage.id).kind, "image");
+assert.equal(byId.get(assetImage.id).cells.rotation, 90, "asset-backed image reports rotation");
 
 assert.equal(byId.get(imageMarkup.id).kind, "imageMarkup");
 assert.equal(byId.get(imageMarkup.id).cells.kind, "Image Annotation");
@@ -121,7 +124,7 @@ assert.deepEqual(L.rows(sch, defs, {kinds: ["note"]}).map(r => r.id), [note.id, 
 assert.deepEqual(L.rows(sch, defs, {kinds: ["busentry"]}).map(r => r.id), [busEntry.id]);
 assert.deepEqual(L.rows(sch, defs, {kinds: ["noerc"]}).map(r => r.id), [noErc.id]);
 assert.deepEqual(L.rows(sch, defs, {kinds: ["graphic"]}).map(r => r.id), [graphic.id]);
-assert.deepEqual(L.rows(sch, defs, {kinds: ["image"]}).map(r => r.id), [image.id]);
+assert.deepEqual(L.rows(sch, defs, {kinds: ["image"]}).map(r => r.id), [image.id, assetImage.id]);
 assert.deepEqual(L.rows(sch, defs, {kinds: ["imageMarkup"]}).map(r => r.id), [imageMarkup.id]);
 assert.deepEqual(
   L.rows(sch, defs, {ids: [textStr.id, note.id, noErc.id]}).map(r => r.id),
@@ -158,10 +161,13 @@ assert.equal(L.editable("name", highlightStroke, sch), false, "ink highlight str
 assert.equal(L.editable("name", {kind: "textframe", math: true, text: "x=1"}), false);
 assert.equal(L.editable("name", {kind: "textframe", widget: {type: "todo"}, text: "todo"}), false);
 assert.equal(L.editable("name", {kind: "textframe", calculation: {languageVersion: 1}, text: "a=1"}), false);
+assert.equal(L.editable("name", {kind: "textframe", sticky: {colour: "amber"}, text: "sticky"}), false);
+assert.equal(L.editable("name", {kind: "textframe", callout: {colour: "blue"}, text: "callout"}), false);
+assert.equal(L.editable("name", {kind: "textframe", sketch: true, text: "sketch"}), false);
 
 assert.equal(L.editable("x", busEntry), true);
 assert.equal(L.editable("y", busEntry), true);
-assert.equal(L.editable("rotation", busEntry), true);
+assert.equal(L.editable("rotation", busEntry, sch), true);
 assert.equal(L.editable("name", busEntry), false);
 
 assert.equal(L.editable("x", noErc), true);
@@ -176,7 +182,8 @@ assert.equal(L.editable("layer", graphic, sch), false);
 
 assert.equal(L.editable("x", image, sch), true);
 assert.equal(L.editable("y", image, sch), true);
-assert.equal(L.editable("rotation", image, sch), true);
+assert.equal(L.editable("rotation", image, sch), false, "inline-data image is not rotatable");
+assert.equal(L.editable("rotation", assetImage, sch), true, "asset-backed image is rotatable");
 assert.equal(L.editable("name", image, sch), false);
 
 assert.equal(L.editable("name", imageMarkup, sch), false);
@@ -227,12 +234,19 @@ res = L.apply(sch, defs, [textStr.id, textFrame.id, note.id, busEntry.id, noErc.
 assert.equal(res.changed, 6);
 for (const item of [textStr, textFrame, note, busEntry, noErc, image]) assert.equal(item.y, 12.5);
 
-// Rotation edits affect text strings, bus entries, and images only.
-res = L.apply(sch, defs, [textStr.id, textFrame.id, note.id, busEntry.id, noErc.id, image.id, graphic.id, imageMarkup.id], "rotation", "-90°");
-assert.deepEqual({changed: res.changed, skipped: res.skipped, errors: res.errors}, {changed: 3, skipped: 5, errors: []});
+// Rotation edits on schematics require 90° steps and only affect canvas-rotatable objects (text strings, bus entries, asset images).
+res = L.apply(sch, defs, [busEntry.id, assetImage.id], "rotation", "30");
+assert.equal(res.changed, 0);
+assert.match(res.errors[0], /90°/);
+assert.equal(busEntry.angle, 180);
+assert.equal(assetImage.angle, 90);
+
+res = L.apply(sch, defs, [textStr.id, textFrame.id, note.id, busEntry.id, noErc.id, image.id, assetImage.id, graphic.id, imageMarkup.id], "rotation", "-90°");
+assert.deepEqual({changed: res.changed, skipped: res.skipped, errors: res.errors}, {changed: 3, skipped: 6, errors: []});
 assert.equal(textStr.angle, 270);
 assert.equal(busEntry.angle, 270);
-assert.equal(image.angle, 270);
+assert.equal(assetImage.angle, 270);
+assert.equal(image.angle, 90, "inline-data image rotation is untouched");
 
 // Updated schematic still passes full model validation.
 A.validate(project);
@@ -249,6 +263,8 @@ assert.equal(L.editable("layer", pcbLabel, pcb), true);
 assert.equal(L.editable("size", pcbLabel, pcb), true);
 assert.equal(L.apply(pcb, defs, [pcbLabel.id], "size", "2mm").changed, 1);
 assert.equal(pcbLabel.size, 2);
+assert.equal(L.apply(pcb, defs, [pcbLabel.id], "rotation", "45").changed, 1, "PCB text allows arbitrary rotation");
+assert.equal(pcbLabel.angle, 45);
 
 // 7. FIELDS_FOR and columns() hide pcb:true columns on schematic sheets.
 assert.ok(L.FIELDS_FOR("image").includes("rotation"));

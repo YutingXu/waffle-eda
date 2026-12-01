@@ -171,10 +171,26 @@ const checklist = {id:"widget-list",kind:"textframe",text:"Superseded words",wid
   fallback:{type:"text",text:"Superseded words"}}};
 const plainFrame = {id:"plain-tf",kind:"textframe",x:0,y:0,w:20,h:10,text:"Board revision note"};
 const schLabel = {id:"sch-label",kind:"label",x:10,y:20,text:"Calibration point"};
-extra.items.push(checklist,{id:"older-note",kind:"textframe",text:"Legacy annotation",richText:{blocks:[null,{runs:{}}]}} ,plainFrame,schLabel);
+const schHiddenLabel = {id:"sch-hidden",kind:"label",x:10,y:30,text:"Hidden schematic text",hidden:true};
+const pcbSilkLabel = {id:"pcb-silk",kind:"label",x:5,y:5,text:"Silkscreen legend",layer:"Top silk"};
+const pcbHiddenLabel = {id:"pcb-hidden",kind:"label",x:6,y:6,text:"EasyEDA hidden ref",layer:"Top silk",hidden:true};
+extra.items.push(checklist,{id:"older-note",kind:"textframe",text:"Legacy annotation",richText:{blocks:[null,{runs:{}}]}},plainFrame,schLabel,schHiddenLabel);
+pcb.items.push(pcbSilkLabel,pcbHiddenLabel);
 S.runNow(fresh.sync(project,defs));
 assert.ok(fresh.search("legacy annotation").some(h => h.rec.target?.id === "older-note"),"an unreadable rich body keeps its plain fallback");
 assert.ok(fresh.search("calibration point").some(h => h.rec.key === "lbl:" + extra.id + ":" + schLabel.id && h.rec.detail === "Text · " + extra.name),"schematic label items are indexed as Text");
+assert.ok(!fresh.search("hidden schematic text").some(h => h.rec.target?.id === schHiddenLabel.id),"hidden schematic labels are skipped");
+assert.ok(!fresh.search("silkscreen legend").some(h => h.rec.target?.id === pcbSilkLabel.id),"PCB silk labels are not indexed in Quick Search");
+assert.ok(!fresh.search("easyeda hidden ref").some(h => h.rec.target?.id === pcbHiddenLabel.id),"hidden PCB labels are not indexed in Quick Search");
+// A schematic text string and a net label with the same text stay distinct in palette search.
+extra.items.push(
+  {id:"lbl-vcc",kind:"label",x:20,y:20,text:"VCC_TEST"},
+  {id:"nl-vcc",kind:"netlabel",x:25,y:20,text:"VCC_TEST"}
+);
+S.runNow(IX.sync(project,defs));
+const vccRows = P.searchAll("VCC_TEST").filter(e => e.label === "VCC_TEST" && e.kind === "port");
+assert.ok(vccRows.some(e => e.detail.startsWith("Text ·")),"text string is not folded into net label");
+assert.ok(vccRows.some(e => e.detail.startsWith("Net label ·")),"net label stays reachable alongside same-text label");
 const hasTask = term => fresh.search(term).some(h => h.rec.key === "note:" + extra.id + ":" + checklist.id);
 for (const term of ["transient","Jasper","2027-05-20","checklist"]) assert.ok(hasTask(term),"stored widget task indexed by " + term);
 assert.ok(!hasTask("superseded"),"stale print fallback does not resurrect a deleted task");

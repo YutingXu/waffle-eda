@@ -644,6 +644,12 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
       assert.equal(insp.inspectMulti(panel, makeEl("section")), true);
       assert.equal(sections.at(-1), want);
     }
+    assert.equal(E.kindOf({kind: "label", text: "Rev A"}, "schematic"), "text");
+    assert.equal(E.kindOf({kind: "textframe", text: "Plain"}, "schematic"), "text");
+    assert.equal(E.kindOf({kind: "textframe", text: "Calc", calculation: {source: "1+1"}}, "schematic"), "other");
+    assert.equal(E.kindOf({kind: "textframe", text: "Widget", widget: {type: "todo"}}, "schematic"), "other");
+    assert.equal(E.kindOf({kind: "textframe", text: "Sticky", sticky: {colour: "amber"}}, "schematic"), "other");
+    assert.equal(E.kindOf({kind: "textframe", text: "Ink", ink: {brush: "pen"}}, "schematic"), "other");
   } finally {
     globalThis.WaffleNavHost = savedHost; globalThis.WaffleNavCommon = savedCommon; globalThis.Option = savedOption;
   }
