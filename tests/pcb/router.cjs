@@ -775,6 +775,71 @@ test("retrace re-applies width and clearance", () => {
   assert.ok(audit([{...board.items[0], ...plan.modify[0]}, board.items[1]]).worst >= -1e-6);
 });
 
+test("retrace pushes neighbours in push mode, keeps walkaround results and T-junctions", () => {
+  const {audit: placed} = require("../support/placed-route-clearance.cjs");
+  const sandwich = (lock) => ({kind:"pcb", items:[
+    {id:"t", kind:"track", points:[[0, 0], [10, 0]], width:.15, layer:"Top", net:"S"},
+    {id:"n1", kind:"track", points:[[0, 2], [1.5, .5], [8.5, .5], [10, 2]], width:.15, layer:"Top", net:"A", ...lock ? {locked:true} : {}},
+    {id:"n2", kind:"track", points:[[0, -2], [1.5, -.5], [8.5, -.5], [10, -2]], width:.15, layer:"Top", net:"B"}
+  ], outline:[[-1, -3], [11, -3], [11, 3], [-1, 3]]});
+  // Walkaround (the default) cannot fit 0.6 mm between the neighbours; push mode shoves them apart.
+  assert.deepEqual(R.retrace(sandwich(), new Map(), {ids:["t"], width:.6, rules:{clearance:.2}}).failed, ["t"]);
+  const push = R.retrace(sandwich(), new Map(), {ids:["t"], width:.6, rules:{clearance:.2}, mode:"push"});
+  assert.deepEqual(push.failed, []);
+  assert.deepEqual(push.pushed.sort(), ["n1", "n2"]);
+  assert.deepEqual(push.modify[0], {id:"t", points:[[0, 0], [10, 0]], width:.6}, "the retraced track keeps its path");
+  const pushedBoard = R.apply(sandwich(), push);
+  assert.ok(placed(pushedBoard.items, new Map()).worst >= -1e-6, "clearance after the push");
+  for (const id of ["n1", "n2"]) {
+    const before = sandwich().items.find(i => i.id === id).points, after = pushedBoard.items.find(i => i.id === id).points;
+    assert.deepEqual([after[0], after.at(-1)], [before[0], before.at(-1)], id + " keeps its ends");
+  }
+  // A locked neighbour is never moved: the track falls back to walkaround, which fails here.
+  const locked = R.retrace(sandwich(true), new Map(), {ids:["t"], width:.6, rules:{clearance:.2}, mode:"hug"});
+  assert.deepEqual(locked, {add:[], remove:[], modify:[], failed:["t"], pushed:[]});
+
+  // Walkaround mode gives the result it always gave (recorded before push support).
+  const viaBoard = () => ({kind:"pcb", items:[
+    {id:"t", kind:"track", points:[[0, 0], [4, 0], [6, 2], [10, 2]], width:.15, layer:"Top", net:"S"},
+    {id:"v", kind:"via", x:5, y:.4, diameter:.6, drill:.3, layer:"Multi", net:"Q"},
+    {id:"w", kind:"track", points:[[2, -1], [8, -1]], width:.2, layer:"Top", net:"Q"}
+  ]});
+  for (const mode of [undefined, "walkaround", "stop"]) {
+    assert.deepEqual(R.retrace(viaBoard(), new Map(), {ids:["t"], width:.6, rules:{clearance:.2}, mode}),
+      {add:[], remove:[], modify:[{id:"t", points:[[0, 0], [2, 2], [10, 2]], width:.6}], failed:[], pushed:[]}, String(mode));
+  }
+  // Push mode keeps the path and moves the via out of the way instead.
+  const viaPush = R.retrace(viaBoard(), new Map(), {ids:["t"], width:.6, rules:{clearance:.2}, mode:"push"});
+  assert.deepEqual(viaPush.modify[0].points, [[0, 0], [4, 0], [6, 2], [10, 2]]);
+  assert.deepEqual(viaPush.pushed, ["v"]);
+  assert.ok(placed(R.apply(viaBoard(), viaPush).items, new Map()).worst >= -1e-6);
+
+  // A same-net branch ending on the track's interior stays connected while the track walks round a via.
+  const tee = () => ({kind:"pcb", items:[
+    {id:"t", kind:"track", points:[[0, 0], [10, 0]], width:.15, layer:"Top", net:"S"},
+    {id:"b", kind:"track", points:[[6, 0], [6, -3]], width:.15, layer:"Top", net:"S"},
+    {id:"v", kind:"via", x:3, y:.5, diameter:.6, drill:.3, layer:"Multi", net:"Q"}
+  ]});
+  const teePlan = R.retrace(tee(), new Map(), {ids:["t"], width:.5, rules:{clearance:.2}});
+  assert.deepEqual(teePlan.failed, []);
+  const tp = teePlan.modify[0].points;
+  assert.ok(tp.some(p => near(p, [6, 0])), "the junction stays a vertex: " + JSON.stringify(tp));
+  assert.ok(tp.some(p => p[1] < -1e-3), "the track walked round the via");
+  assert.ok(placed(R.apply(tee(), teePlan).items, new Map()).worst >= -1e-6);
+
+  // Two parallel tracks widened in one call: the second pushes the first, already widened.
+  const pair = () => ({kind:"pcb", items:[
+    {id:"a", kind:"track", points:[[0, 0], [10, 0]], width:.15, layer:"Top", net:"A"},
+    {id:"b", kind:"track", points:[[0, 2], [1.5, .5], [8.5, .5], [10, 2]], width:.15, layer:"Top", net:"B"}
+  ]});
+  const both = R.retrace(pair(), new Map(), {ids:["a", "b"], width:.4, rules:{clearance:.2}, mode:"push"});
+  assert.deepEqual(both.failed, []);
+  assert.deepEqual(both.modify.map(m => [m.id, m.width]), [["a", .4], ["b", .4]]);
+  const widened = R.apply(pair(), both);
+  assert.ok(widened.items.every(i => i.width === .4));
+  assert.ok(placed(widened.items, new Map()).worst >= -1e-6, "both widened tracks clear each other");
+});
+
 test("headless route(): walkaround, grid fallback for long detours, multi-layer with vias", () => {
   const items = [
     {id:"u", kind:"track", points:[[2, -4], [10, -4], [10, 4], [2, 4]], width:.4, layer:"Top", net:"GND"},

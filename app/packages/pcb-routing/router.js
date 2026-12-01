@@ -2455,34 +2455,91 @@ globalThis.WaffleRouter = (() => {
     }
     return {add:[], remove:[...remove], modify};
   }
-  // Re-applies the current width and clearance rules to tracks, rerouting each
-  // vertex-to-vertex leg around obstacles. Returns an edit plan.
-  function retrace(board, defs, o = {}) {
-    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
-    const ids = new Set(o.ids || []), modify = [], failed = [];
-    for (const t of board.items) {
-      if (t.kind !== "track" || !ids.has(t.id) || t.locked) continue;
-      const width = finite(o.width) ? o.width : rules.width(t.net || "", t.layer, t.points?.[0]).preferred;
-      const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET;
-      // Ignore the track's own copper while rerouting it.
-      W.scene.reset();
-      const own = W.ownerById.get(t.id);
-      if (own != null) W.scene.set(own, {kind:"track", points:[t.points[0]], width:0, layer:t.layer, net:W.owners[own].net});
-      const c = makeContext(W, rules, {layer:t.layer, hw:width / 2, net:nid, netName:t.net || "", dirs:8, base:isOctilinear(t.points) ? "45" : "any"});
-      let pts = [t.points[0]], ok = true;
-      for (let i = 1; i < t.points.length; i++) {
-        c.deadline = now() + 20;
-        const r = walkaround(c, pts[pts.length - 1], t.points[i], false);
-        if (!r.ok) { ok = false; break; }
-        pts = simplify([...pts, ...r.path.slice(1)]);
+  // Interior points of polyline pts (owner `self`, layer li) where other copper of net `net` joins it:
+  // another track's end or a via. Returns pts with those points as vertices and their indices.
+  function junctions(W, self, net, li, pts) {
+    const at = [];
+    if (net < 0) return {pts, pinned:[]};
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], m = candidates(W, a[0], a[1], b[0], b[1], 1e-3, li, li), list = Array.from(W.qb.subarray(0, m));
+      for (const f of list) {
+        const o = W.own[f]; if (o < 0 || o === self || W.net[f] !== net) continue;
+        const g = W.scene.geometry(o); if (!g) continue;
+        for (const p of g.kind === "track" ? [g.points[0], g.points[g.points.length - 1]] : [[g.x, g.y]]) {
+          if (pt2(p[0], p[1], a[0], a[1], b[0], b[1]) > 1e-8 || dist(p, pts[0]) < 1e-4 || dist(p, pts[pts.length - 1]) < 1e-4 || at.some(q => dist(q.p, p) < 1e-4)) continue;
+          const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
+          at.push({seg:i, s:l > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l : 0, p:[p[0], p[1]]});
+        }
       }
-      if (!ok) { failed.push(t.id); continue; }
-      c.deadline = now() + 20;
-      pts = optimize(c, pts, c.base, 200);
-      modify.push({id:t.id, points:pts.map(p => [round6(p[0]), round6(p[1])]), width});
     }
-    W.scene.reset();
-    return {add:[], remove:[], modify, failed};
+    if (!at.length) return {pts, pinned:[]};
+    at.sort((x, y) => x.seg - y.seg || x.s - y.s);
+    const out = [pts[0]], pinned = [];
+    const put = (p, pin) => {
+      if (dist(p, out[out.length - 1]) >= 1e-6) out.push(p);
+      if (pin && out.length > 1 && pinned[pinned.length - 1] !== out.length - 1) pinned.push(out.length - 1);
+    };
+    for (let i = 1; i < pts.length; i++) { for (const q of at) if (q.seg === i) put(q.p, true); put(pts[i], false); }
+    return {pts:out, pinned:pinned.filter(k => k < out.length - 1)};
+  }
+  // Re-applies the current width and clearance rules to tracks. With mode push or hug, a track whose
+  // path hits copper at the new width shoves the other-net copper in the way; shoves stay in the scene
+  // for the later tracks of the call. Otherwise (or when the shove fails) each vertex-to-vertex leg is
+  // rerouted around obstacles. Points where same-net copper joins a track's interior (T-junctions,
+  // vias) stay put, as do its ends. Returns an edit plan: the retraced tracks (with width), then the
+  // shoved copper (ids also in `pushed`); `failed` lists the tracks left as they were.
+  function retrace(board, defs, o = {}) {
+    const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs), sc = W.scene;
+    const ids = new Set(o.ids || []), failed = [], done = new Map(), base = new Map();
+    const pushing = o.mode === "push" || o.mode === "hug";
+    const budget = {ms:finite(o.pushBudgetMs) ? o.pushBudgetMs : 40, shoves:o.maxShoves || 48, locked:new Set(o.locked || []), pushVias:o.pushVias !== false};
+    // The scene holds the shoves and retraced tracks so far; `own` is hidden while it is rerouted.
+    const restore = own => {
+      sc.reset(); for (const [k, g] of base) sc.set(k, g);
+      if (own != null) sc.set(own, {kind:"track", points:[[0, 0]], width:0, layer:W.owners[own].item.layer, net:W.owners[own].net});
+    };
+    for (const t of board.items) {
+      if (t.kind !== "track" || !ids.has(t.id) || t.locked || !(t.points?.length >= 2)) continue;
+      const own = W.ownerById.get(t.id), pts0 = own != null && base.has(own) ? base.get(own).points : t.points;
+      const width = finite(o.width) ? o.width : rules.width(t.net || "", t.layer, t.points[0]).preferred;
+      const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET;
+      restore(own);
+      const c = makeContext(W, rules, {layer:t.layer, hw:width / 2, net:nid, netName:t.net || "", dirs:8, base:isOctilinear(pts0) ? "45" : "any"});
+      let pts = null;
+      if (pushing && pathHit(c, pts0, true)) {
+        c.deadline = now() + budget.ms;
+        const r = shove(null, c, [{pts:pts0, hw:c.hw, net:nid, net2:-99, lo:c.li, hi:c.li}], budget), before = new Map(base);
+        if (r.ok) for (const [k, g] of sc.mods) if (k !== own) base.set(k, g);
+        restore(own);
+        if (r.ok && !pathHit(c, pts0, true)) pts = pts0.map(p => [p[0], p[1]]);
+        else if (r.ok) { base.clear(); for (const [k, g] of before) base.set(k, g); restore(own); }
+      }
+      if (!pts) {
+        // Walk each leg around obstacles, then smooth between the pinned points.
+        const {pts:verts, pinned} = junctions(W, own, nid, c.li, pts0), cuts = [0, ...pinned, verts.length - 1];
+        let ok = true; pts = [verts[0]];
+        for (let k = 1; k < cuts.length && ok; k++) {
+          let span = [verts[cuts[k - 1]]];
+          for (let i = cuts[k - 1] + 1; i <= cuts[k]; i++) {
+            c.deadline = now() + 20;
+            const r = walkaround(c, span[span.length - 1], verts[i], false);
+            if (!r.ok) { ok = false; break; }
+            span = simplify([...span, ...r.path.slice(1)]);
+          }
+          if (!ok) break;
+          c.deadline = now() + 20;
+          pts.push(...optimize(c, span, c.base, 200).slice(1));
+        }
+        if (!ok) { failed.push(t.id); continue; }
+      }
+      if (own != null) base.set(own, {kind:"track", points:pts, width, layer:t.layer, net:W.owners[own].net});
+      done.set(t.id, {own, pts, width});
+    }
+    sc.reset();
+    const mine = new Set([...done.values()].map(d => d.own)), modify = [];
+    for (const [id, d] of done) modify.push({id, points:(d.own != null ? base.get(d.own).points : d.pts).map(p => [round6(p[0]), round6(p[1])]), width:d.width});
+    const pushed = shovedModify(W, new Map([...base].filter(([k]) => !mine.has(k))));
+    return {add:[], remove:[], modify:[...modify, ...pushed], failed, pushed:pushed.map(m => m.id)};
   }
 
   // Exact clearance audit of arbitrary polylines (used by tests and the diff-pair engine).
