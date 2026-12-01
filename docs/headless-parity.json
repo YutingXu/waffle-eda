@@ -10726,6 +10726,7 @@
   "set_revision_status",
   "set_units",
   "set_variant",
+  "slide_track",
   "swap_components",
   "swap_footprint",
   "sync_sheet_entries",

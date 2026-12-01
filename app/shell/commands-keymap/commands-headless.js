@@ -561,6 +561,18 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (plan.modify.length) R.apply(doc, plan);
       return {document_id: doc.id, retraced: plan.modify.length - plan.pushed.length, pushed: plan.pushed, failed: plan.failed, refused: plan.refused, pair_tracks: [...paired]};
     }},
+    slide_track: {run(p, a) {
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, {...a, id: a.track}, "pcb");
+      if (!doc.items.some(i => i.id === a.track && i.kind === "track")) fail("Document " + doc.name + " has no track " + a.track + ".");
+      if (a.segment == null && !a.at) fail("Give the segment index or a point on the track (at).");
+      if (a.offset == null && !a.to) fail("Give the offset along the segment's normal or a target point (to).");
+      const s = R.slideSession(doc, defsOf(p), {id: a.track, seg: a.segment, at: a.at, mode: a.mode || "walkaround", pushVias: a.push_vias !== false, project: p});
+      if (s.refused) fail(s.refused);
+      const plan = s.commit(a.to ? {point: a.to} : a.offset);
+      if (plan.modify.length || plan.remove.length) R.apply(doc, plan);
+      return {document_id: doc.id, track: a.track, segment: s.state.seg, offset: round(plan.offset), requested: round(plan.wanted), stopped_short: plan.held, reason: plan.blocker,
+        status: plan.status, moved: plan.moved, pushed: plan.pushed, removed: plan.remove};
+    }},
     route_tabs: {run(p, a) {
       const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       if (typeof R.tabs !== "function") fail("Tabbed routing is not available in this build.");
