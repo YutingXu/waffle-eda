@@ -697,7 +697,8 @@ def list_commands(automation, a):
                 spec = butter[n][1]
                 out.append(dict({"command": n, "kind": spec["kind"]}, **_brief(spec["title"], spec["properties"], spec["required"])))
             elif n in ALIASES:
-                out.append({"command": n, "kind": "alias", "tool": ALIASES[n], "description": "The " + ALIASES[n] + " tool as a command."})
+                out.append({"command": n, "kind": "alias", "tool": ALIASES[n], "tool_kind": automation.tools[ALIASES[n]][3],
+                            "description": "The " + ALIASES[n] + " tool as a command."})
             else:
                 c = COMMANDS[n]
                 out.append(dict({"command": n, "kind": c["kind"]}, **_brief(c["description"], c["props"], c["required"])))

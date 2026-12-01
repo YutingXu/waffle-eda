@@ -96,6 +96,7 @@ def main():
                 assert size < 40000 and listing["total"] == len(rows) > 50 and all("schema" not in row for row in rows.values()), size
                 assert rows["query"]["args"].startswith("expression*") and rows["butter.query.search"]["args"].startswith("source"), rows["query"]
                 assert rows["align_to_grid"]["description"].endswith("grid)."), rows["align_to_grid"]  # a whole sentence, not cut at a colon
+                assert rows["drc"]["tool"] == "run_drc" and rows["drc"]["tool_kind"] == "read" and rows["delete"]["tool_kind"] == "edit", rows["drc"]
                 one = mcp.tool("list_commands", dict(command="butter.query.search"), timeout=30)["commands"]
                 assert len(one) == 1 and "source" in one[0]["schema"]["properties"], one
                 if not flags:
