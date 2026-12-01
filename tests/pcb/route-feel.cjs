@@ -325,4 +325,31 @@ test("Gloss Selected and Retrace Selected: one undo step, counts, pair tracks le
   } finally { delete prefs["routing.glossEffort"]; delete prefs["routing.conflictMode"]; }
 });
 
+test("track commands honour the push-vias preference and report nothing when the edit is refused", () => {
+  const mk = () => ({kind: "pcb", rules: {defaults: {trackWidth: .6, clearance: .2}}, outline: [[-2, -5], [12, -5], [12, 5], [-2, 5]], items: [
+    {id: "t", kind: "track", points: [[0, 0], [10, 0]], width: .15, layer: "Top", net: "S"},
+    {id: "w", kind: "track", points: [[0, 3], [2, 3], [2, 4], [4, 4], [4, 3], [8, 3]], width: .25, layer: "Top", net: "Y"},
+    {id: "q", kind: "via", x: 5, y: .65, diameter: .6, drill: .3, layer: "Multi", net: "Q"}]});
+  let doc = mk(), text = "", allow = true;
+  const host = {doc: () => doc, defs: () => new Map(), selection: () => ["t"], project: () => null, revision: () => 0, units: () => "mm",
+    info: t => { text = t; }, edit: fn => { if (!allow) { text = "This revision is released and read-only."; return false; } fn(); return true; }};
+  prefs["routing.conflictMode"] = "push"; prefs["routing.pushVias"] = false;
+  try {
+    F.editTracks("route-retrace", host, {});
+    assert.deepEqual([doc.items[2].x, doc.items[2].y], [5, .65], "the via stays put: " + text);
+    assert.equal(doc.items[0].width, .6, "the track walked round it instead");
+    delete prefs["routing.pushVias"];
+    doc = mk(); F.editTracks("route-retrace", host, {});
+    assert.ok(doc.items[2].y > .65, "with the default the via is pushed");
+    // A refused edit (released revision) leaves the guard's notice, not a count.
+    allow = false; prefs["routing.glossEffort"] = "strong";
+    for (const [action, sel] of [["route-retrace", ["t"]], ["route-gloss", ["w"]]]) {
+      doc = mk(); host.selection = () => sel;
+      F.editTracks(action, host, {len: v => v + " mm", transition: () => "mitered"});
+      assert.equal(text, "This revision is released and read-only.", action);
+      assert.deepEqual(doc, mk(), action + " leaves the board unchanged");
+    }
+  } finally { delete prefs["routing.conflictMode"]; delete prefs["routing.pushVias"]; delete prefs["routing.glossEffort"]; }
+});
+
 if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " route-feel test(s) failed"); }

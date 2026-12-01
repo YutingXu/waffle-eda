@@ -871,7 +871,7 @@ test("retrace pushes neighbours in push mode, keeps walkaround results and T-jun
   }
   // A locked neighbour is never moved: the track falls back to walkaround, which fails here.
   const locked = R.retrace(sandwich(true), new Map(), {ids:["t"], width:.6, rules:{clearance:.2}, mode:"hug"});
-  assert.deepEqual(locked, {add:[], remove:[], modify:[], failed:["t"], pushed:[]});
+  assert.deepEqual(locked, {add:[], remove:[], modify:[], failed:["t"], pushed:[], refused:[]});
 
   // Walkaround mode gives the result it always gave (recorded before push support).
   const viaBoard = () => ({kind:"pcb", items:[
@@ -881,7 +881,7 @@ test("retrace pushes neighbours in push mode, keeps walkaround results and T-jun
   ]});
   for (const mode of [undefined, "walkaround", "stop"]) {
     assert.deepEqual(R.retrace(viaBoard(), new Map(), {ids:["t"], width:.6, rules:{clearance:.2}, mode}),
-      {add:[], remove:[], modify:[{id:"t", points:[[0, 0], [2, 2], [10, 2]], width:.6}], failed:[], pushed:[]}, String(mode));
+      {add:[], remove:[], modify:[{id:"t", points:[[0, 0], [2, 2], [10, 2]], width:.6}], failed:[], pushed:[], refused:[]}, String(mode));
   }
   // Push mode keeps the path and moves the via out of the way instead.
   const viaPush = R.retrace(viaBoard(), new Map(), {ids:["t"], width:.6, rules:{clearance:.2}, mode:"push"});
@@ -913,6 +913,15 @@ test("retrace pushes neighbours in push mode, keeps walkaround results and T-jun
   const widened = R.apply(pair(), both);
   assert.ok(widened.items.every(i => i.width === .4));
   assert.ok(placed(widened.items, new Map()).worst >= -1e-6, "both widened tracks clear each other");
+
+  // A width outside the track's Width rule is refused for that track; the default (preferred) is not.
+  const ruled = () => ({kind:"pcb", rules:{defaults:{trackWidth:.3, clearance:.2}}, items:[{id:"t", kind:"track", points:[[0, 0], [10, 0]], width:.15, layer:"Top", net:"S"}]});
+  for (const width of [.2, 12]) {
+    const r = R.retrace(ruled(), new Map(), {ids:["t"], width});
+    assert.deepEqual([r.modify, r.failed, r.refused.map(x => x.id)], [[], ["t"], ["t"]], String(width));
+    assert.match(r.refused[0].reason, /outside the rule's 0.3–10 mm/);
+  }
+  assert.equal(R.retrace(ruled(), new Map(), {ids:["t"]}).modify[0].width, .3);
 });
 
 test("headless route(): walkaround, grid fallback for long detours, multi-layer with vias", () => {

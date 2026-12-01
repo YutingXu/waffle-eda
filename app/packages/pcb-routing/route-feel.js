@@ -846,6 +846,10 @@ globalThis.WaffleRouteFeel = (() => {
     }, true);
   } catch { /* no DOM */ }
 
+  // Applies a plan as one undo step. False when the editor refused the edit (a read-only revision, a
+  // locked document): its guard has said why, so the caller reports nothing.
+  const applied = (host, doc, plan) => host.edit(() => WaffleRouter.apply(doc, plan)) !== false;
+
   // Post-route commands share the same first-use gate as the interactive router.
   function trackOptions(host) {
     return {ids: host.selection(), project: host.project(), revision: host.revision()};
@@ -860,7 +864,7 @@ globalThis.WaffleRouteFeel = (() => {
       const doc = host.doc();
       const plan = WaffleDiffPair.retrace(doc, host.defs(), {...trackOptions(host), gapMode: mode || "custom", gap, transition: ui.transition()});
       if (!plan.ok) {host.info("Retrace refused: " + (plan.failed[0]?.reason || "clearance")); return;}
-      if (plan.modify.length || plan.add.length) host.edit(() => WaffleRouter.apply(doc, plan));
+      if ((plan.modify.length || plan.add.length) && !applied(host, doc, plan)) return;
       host.info(plan.gapModeName + (plan.gap != null ? " " + ui.len(plan.gap) : "") + " · " + plan.runs + " coupled run" + (plan.runs === 1 ? "" : "s"));
     } catch (error) {host.info(error.message);}
   }
@@ -879,15 +883,15 @@ globalThis.WaffleRouteFeel = (() => {
       if (glossing) {
         if (o.glossEffort === "off") {host.info("Gloss on finish is Off (Preferences › Routing): nothing to gloss." + note); return;}
         const plan = R.gloss(doc, host.defs(), {...trackOptions(host), ids: own, effort: o.glossEffort});
-        if (plan.modify.length || plan.remove.length) host.edit(() => R.apply(doc, plan));
+        if ((plan.modify.length || plan.remove.length) && !applied(host, doc, plan)) return;
         host.info((plan.modify.length ? "Glossed " + plan.modify.length + " track" + plural(plan.modify.length) : "Nothing to gloss") +
           (plan.remove.length ? " · merged " + plan.remove.length : "") + note);
       } else {
-        const plan = R.retrace(doc, host.defs(), {...trackOptions(host), ids: own, mode: o.mode || "walkaround"});
-        if (plan.modify.length) host.edit(() => R.apply(doc, plan));
+        const plan = R.retrace(doc, host.defs(), {...trackOptions(host), ids: own, mode: o.mode || "walkaround", pushVias: o.pushVias});
+        if (plan.modify.length && !applied(host, doc, plan)) return;
         const changed = plan.modify.length - plan.pushed.length;
         host.info("Retraced " + changed + " track" + plural(changed) + (plan.pushed.length ? " · pushed " + plan.pushed.length : "") +
-          (plan.failed.length ? " · " + plan.failed.length + " failed (no room at the rule width)" : "") + note);
+          (plan.failed.length ? " · " + plan.failed.length + " failed (" + (plan.refused[0]?.reason || "no room at the rule width") + ")" : "") + note);
       }
     } catch (error) {host.info(error.message);}
   }
@@ -922,12 +926,12 @@ globalThis.WaffleRouteFeel = (() => {
         const transition = ui.transition() === "rounded" ? "rounded" : "mitered";
         const plan = WaffleDiffPair.gloss(doc, host.defs(), {...trackOptions(host), transition});
         const count = plan.modify.length + plan.add.length;
-        if (count) host.edit(() => WaffleRouter.apply(doc, plan));
+        if (count && !applied(host, doc, plan)) return;
         host.info(count ? "Smoothed " + count + " width or gap step" + (count === 1 ? "" : "s") : "No width or gap steps to smooth.");
       } else {
         const shape = action === "route-tabs" ? "T" : "trapezoid";
         const plan = WaffleRouter.tabs(doc, host.defs(), {...trackOptions(host), shape, side: "inner"});
-        if (plan.add.length) host.edit(() => WaffleRouter.apply(doc, plan));
+        if (plan.add.length && !applied(host, doc, plan)) return;
         host.info(plan.tabs + " " + shape + " tab" + (plan.tabs === 1 ? "" : "s") + " added" +
           (plan.skipped.length ? " · " + plan.skipped.length + " positions skipped" : "") +
           (plan.uncoupledAdded > 0 ? " · +" + ui.len(plan.uncoupledAdded) + " uncoupled" : ""));

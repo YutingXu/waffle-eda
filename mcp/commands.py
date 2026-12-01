@@ -253,8 +253,10 @@ COMMANDS = {
     "route_gloss": cmd("Gloss Selected: merge end-to-end pieces and tidy the given single-ended tracks (pair tracks are left to diffpair_gloss).", "edit",
                        ("router", "diffpair"), dict(SEL, effort={"enum": ["weak", "strong"]})),
     "route_retrace": cmd("Retrace Selected: re-apply the width and clearance rules to the given single-ended tracks; push or hug mode shoves "
-                         "other-net copper aside, otherwise tracks walk round it (pair tracks are left to diffpair_retrace).", "edit", ("router", "diffpair"),
-                         dict(SEL, mode={"enum": ["walkaround", "push", "hug", "stop", "ignore"]}, width=MM(0.01, 20))),
+                         "other-net copper aside, otherwise tracks walk round it (pair tracks are left to diffpair_retrace). A width outside a "
+                         "track's Width rule is refused for that track.", "edit", ("router", "diffpair"),
+                         dict(SEL, mode={"enum": ["walkaround", "push", "hug", "stop", "ignore"]}, width=MM(0.01, 20),
+                              push_vias=dict(BOOL, description="Let push and hug modes move vias (default true, as Preferences › Routing)."))),
     "route_tabs": cmd("Tabbed routing: add T or trapezoid tabs along the given tracks.", "edit", ("router",),
                       dict(SEL, shape={"enum": ["T", "trapezoid"]}, side={"enum": ["inner", "outer", "both"]}, pitch=MM(0.01, 100),
                            tab_width=MM(0.01, 100), tab_length=MM(0.01, 100))),

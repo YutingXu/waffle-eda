@@ -55,7 +55,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `diffpair_gloss` | edit | document_id, ids, designators, transition | Smooth differential pair width and gap transitions on the given tracks. |
 | `diffpair_retrace` | edit | document_id, ids, designators, gap_mode, gap, transition | Retrace a differential pair at the rule's min, max or preferred gap, the current gap, or a custom gap. |
 | `route_gloss` | edit | document_id, ids, designators, effort | Gloss Selected: merge end-to-end pieces and tidy the given single-ended tracks (pair tracks are left to diffpair_gloss). |
-| `route_retrace` | edit | document_id, ids, designators, mode, width | Retrace Selected: re-apply the width and clearance rules to the given single-ended tracks; push or hug mode shoves other-net copper aside, otherwise tracks walk round it (pair tracks are left to diffpair_retrace). |
+| `route_retrace` | edit | document_id, ids, designators, mode, width, push_vias | Retrace Selected: re-apply the width and clearance rules to the given single-ended tracks; push or hug mode shoves other-net copper aside, otherwise tracks walk round it (pair tracks are left to diffpair_retrace). A width outside a track's Width rule is refused for that track. |
 | `route_tabs` | edit | document_id, ids, designators, shape, side, pitch, tab_width, tab_length | Tabbed routing: add T or trapezoid tabs along the given tracks. |
 | `rooms_fit` | edit | document_id, room_ids, margin | Fit rooms to their components (all unlocked rooms, or the given ones). |
 | `list_component_classes` | read | document_id | List component classes: user-defined, per sheet, per room and from the ComponentClass parameter. |

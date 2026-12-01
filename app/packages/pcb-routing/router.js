@@ -2594,7 +2594,7 @@ globalThis.WaffleRouter = (() => {
   // shoved copper (ids also in `pushed`); `failed` lists the tracks left as they were.
   function retrace(board, defs, o = {}) {
     const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs), sc = W.scene;
-    const ids = new Set(o.ids || []), failed = [], done = new Map(), base = new Map();
+    const ids = new Set(o.ids || []), failed = [], refused = [], done = new Map(), base = new Map();
     const pushing = o.mode === "push" || o.mode === "hug";
     const budget = {ms:finite(o.pushBudgetMs) ? o.pushBudgetMs : 40, shoves:o.maxShoves || 48, locked:new Set(o.locked || []), pushVias:o.pushVias !== false};
     // The scene holds the shoves and retraced tracks so far; `own` is hidden while it is rerouted.
@@ -2605,7 +2605,11 @@ globalThis.WaffleRouter = (() => {
     for (const t of board.items) {
       if (t.kind !== "track" || !ids.has(t.id) || t.locked || !(t.points?.length >= 2)) continue;
       const own = W.ownerById.get(t.id), pts0 = own != null && base.has(own) ? base.get(own).points : t.points;
-      const width = finite(o.width) ? o.width : rules.width(t.net || "", t.layer, t.points[0]).preferred;
+      const rw = rules.width(t.net || "", t.layer, t.points[0]), width = finite(o.width) ? o.width : rw.preferred;
+      if (width < rw.min - 1e-9 || width > rw.max + 1e-9) {
+        failed.push(t.id); refused.push({id:t.id, reason:"Width " + round6(width) + " mm is outside the rule's " + round6(rw.min) + "–" + round6(rw.max) + " mm."});
+        continue;
+      }
       const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET;
       restore(own);
       const c = makeContext(W, rules, {layer:t.layer, hw:width / 2, net:nid, netName:t.net || "", dirs:8, base:isOctilinear(pts0) ? "45" : "any"});
@@ -2643,7 +2647,7 @@ globalThis.WaffleRouter = (() => {
     const mine = new Set([...done.values()].map(d => d.own)), modify = [];
     for (const [id, d] of done) modify.push({id, points:(d.own != null ? base.get(d.own).points : d.pts).map(p => [round6(p[0]), round6(p[1])]), width:d.width});
     const pushed = shovedModify(W, new Map([...base].filter(([k]) => !mine.has(k))));
-    return {add:[], remove:[], modify:[...modify, ...pushed], failed, pushed:pushed.map(m => m.id)};
+    return {add:[], remove:[], modify:[...modify, ...pushed], failed, pushed:pushed.map(m => m.id), refused};
   }
 
   // Exact clearance audit of arbitrary polylines (used by tests and the diff-pair engine).
