@@ -1465,6 +1465,7 @@ globalThis.Waffle = (() => {
         if(i.kind==="textframe"&&i.math===true&&d.kind!=="schematic")invalid();
         if(globalThis.WaffleSchObjects)WaffleSchObjects.validateItem(i,invalid,lenient);
         if(i.locked!=null&&typeof i.locked!=="boolean"||i.teardrop!=null&&typeof i.teardrop!=="boolean")invalid();
+        if(i.teardropStyle!=null){const s=i.teardropStyle;if(!obj(s)||!(["curved","straight"].includes(s.style)||lenient&&str(s.style)&&s.style.length<=64)||!xy(s.length)||!xy(s.width)||s.length<=0||s.width<=0||s.clearance!=null&&typeof s.clearance!=="boolean")invalid();}
         if(i.kind==="pad")pad(i);
         if(i.kind==="via"){if(!xy(i.diameter)||i.diameter<=0)invalid();padOrVia(i);}
         if(d.kind==="pcb"){

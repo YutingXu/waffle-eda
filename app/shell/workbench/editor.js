@@ -2631,6 +2631,8 @@
     if(p.documents.some(d=>d.kind==="pcb"))modules.push("WaffleConnectivity");
     if(!starterView)modules.push("WaffleProjectTree");
     if(p.documents.some(d=>d.items.some(i=>i.kind==="part")))modules.push("WaffleSchFields");
+    // pcb-edit.js settle rebuilds stale teardrops with WaffleTeardrops (and its router): load it with the board.
+    if(p.documents.some(d=>d.kind==="pcb"&&d.items.some(i=>i.teardropStyle)))modules.push("WaffleTeardrops");
     const install=()=>{installPCBEdit();installTabDrop();attachExtensions();};
     if(globalThis.WaffleLazy?.has(modules)){install();return Promise.resolve();}
     return WaffleLazy.need(modules).then(install);

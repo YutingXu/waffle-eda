@@ -176,6 +176,8 @@ interface ItemCommon {
   locked?: boolean;
   /** A graphic or track that belongs to a teardrop. */
   teardrop?: boolean;
+  /** The settings a teardrop was made with; WafflePCBEdit.settle rebuilds it with them when it goes stale. */
+  teardropStyle?: {style: "curved" | "straight"; length: number; width: number; clearance?: boolean};
   /** Schematic appearance restored from an Altium import (sch-appearance.js). */
   schPaint?: SchPaint;
   /** Fields that other modules add (import provenance, editor state...). */
