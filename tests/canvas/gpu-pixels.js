@@ -273,7 +273,7 @@ function probeGpuStrokes(GPU, PCB, doc) {
 
 globalThis.waffleGpuPixels = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, emptyBandPan, partLettering, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
+  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, padCaptions, emptyBandPan, partLettering, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
   const selected = o.robustness && new Set(o.robustness);
   if (selected) for (const name of selected) {
     if (!Object.hasOwn(lifecycle,name)) throw new Error("Unknown GPU robustness check: " + name);
@@ -1467,6 +1467,10 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       okLifecycle(name,"skipped: caption bounds apply to WebKit readback");
       return;
     }
+    // Captions are glyph instances (padCaptions below). This covers the 2D engine's captions, which a
+    // scene keeps only where it cannot rasterize glyphs: the fault selects that path for this view.
+    const priorFault = globalThis.__waffleGpuFault;
+    globalThis.__waffleGpuFault = "captions2D";
     const stage = document.createElement("div"), canvas = document.createElement("canvas");
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:300px;height:220px";
     canvas.style.cssText = "display:block;width:100%;height:100%";
@@ -1492,7 +1496,8 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     const poses = [false,true].flatMap(flipped=>geometry.map(pose=>({...pose,flipped})));
     view.restoreCamera(seed); view.render(board,defs,rest);
     const gl = canvas.previousElementSibling?.getContext("webgl2");
-    if (!gl) { view.dispose(); stage.remove(); failLifecycle(name,"no GPU drawing context"); return; }
+    const restoreFault = () => { if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault; };
+    if (!gl) { view.dispose(); stage.remove(); restoreFault(); failLifecycle(name,"no GPU drawing context"); return; }
     const upload = gl.texSubImage2D, fillText = ctx.fillText;
     let full = false, uploads, captions;
     const webKitGTK = WaffleCanvas.webKitGTK();
@@ -1551,7 +1556,83 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     } finally {
       ctx.fillText = fillText;
       gl.texSubImage2D = upload;
-      view.dispose(); stage.remove();
+      view.dispose(); stage.remove(); restoreFault();
+    }
+  }
+
+  // Pad captions are glyph instances from a distance-field atlas: they upload no text texture, sit where
+  // the 2D engine's captions sit (rotated, mirrored and via lands, a flipped board, numbers only), and
+  // disappear with a land that is too small.
+  function padCaptions() {
+    const name = "padCaptions", priorFault = globalThis.__waffleGpuFault;
+    const setFault = fault => { if (fault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = fault; };
+    const board = Waffle.sheet("pcb","Pad captions"), scale = 22;
+    board.outline = [[-15,-12],[15,-12],[15,12],[-15,12]];
+    const part = (id,x,y,angle,mirror,number,net) => ({
+      id,kind:"part",def:id,layer:mirror?"Bottom":"Top",x,y,angle,mirror,showRef:false,showValue:false,pinNets:{[number]:net}
+    });
+    board.items = [part("front",-3.6,-2.3,12,false,"Pq7","AgypΩ"), part("mirrored",1.65,2.15,97,true,"Rgj","ω_NPg"),
+      {id:"caption-via",kind:"via",layer:"Multi",x:6.79,y:-2.15,diameter:2.8,drill:.6,net:"Δgy"}];
+    const defs = new Map(board.items.slice(0,2).map(item => [item.def,{footprint:{shapes:[],pads:[
+      {number:Object.keys(item.pinNets)[0],layer:"Top",shape:"rect",x:0,y:0,w:4.6,h:3.1,angle:21}
+    ]}}]));
+    const rest = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:false,layer:"Top"};
+    const stages = [], make = () => {
+      const stage = document.createElement("div"), canvas = document.createElement("canvas");
+      stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:300px;height:220px";
+      canvas.style.cssText = "display:block;width:100%;height:100%";
+      stage.append(canvas); document.body.append(stage);
+      const view = WaffleCanvas.create(canvas);
+      stages.push({stage,view});
+      return {canvas,view,I:view.internals()};
+    };
+    // One view holds glyph instances, the other the 2D engine's captions.
+    const glyph = make(), painted = make();
+    const frame = ({view,I}, pose, fault, opts = {}) => {
+      setFault(fault);
+      view.restoreCamera({referenceScale:scale,scale,...pose}); view.render(board,defs,{...rest,...opts});
+      const surface = GPU().composite(I);
+      if (!surface) throw Error("no GPU frame for pad captions");
+      return surface.getContext("2d").getImageData(0,0,surface.width,surface.height).data;
+    };
+    // Pixels whose largest channel moves by more than 96 levels: a caption stroke present in one frame only.
+    const strong = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2])) > 96) n++; return n; };
+    try {
+      frame(glyph,{cx:0,cy:0},undefined,{netNames:true});
+      const gl = glyph.canvas.previousElementSibling?.getContext("webgl2");
+      if (!gl) throw Error("no GPU drawing context");
+      const upload = gl.texSubImage2D;
+      let textures = 0;
+      gl.texSubImage2D = function (...args) {
+        if (args.at(-1) === glyph.canvas || args.at(-1) instanceof ImageData) textures++;
+        return upload.apply(this,args);
+      };
+      const rows = [], frames = [];
+      try {
+        for (const flipped of [false,true]) for (const [id,cx,cy,netNames] of [["start",0,0,true],["shifted",-1.4,1.35,true],["numberOnly",-1.4,1.35,false]]) {
+          const pose = {cx,cy,flipped}, opts = {netNames};
+          const shown = frame(glyph,pose,undefined,opts), bare = frame(glyph,pose,"padText",opts);
+          const reference = frame(painted,pose,"captions2D",opts);
+          const ink = strong(shown,bare);
+          frames.push(shown);
+          // Thinner strokes move edge pixels. A caption out of place would differ by about twice its ink.
+          rows.push({id,flipped,ink,referenceInk:strong(reference,bare),apart:strong(shown,reference)});
+        }
+        // The lands are 3.1 mm on their short side: 12.4 px here, under the 15 px limit.
+        const small = {cx:0,cy:0,scale:4,referenceScale:4};
+        const hidden = strong(frame(glyph,small,undefined,{netNames:true}),frame(glyph,small,"padText",{netNames:true})) === 0;
+        const status = GPU().stats(glyph.I);
+        out.padCaptions = {textures,textUpload:GPU().resourceCounters(glyph.I).textUpload,hidden,rows,renderer:status?.mode};
+        const placed = rows.every(row => row.ink > 40 && row.referenceInk > 40 && row.apart < row.referenceInk * .6);
+        // Hiding net names lays the same pads out again, with larger numbers and no via caption.
+        const relaid = [1,4].every(n => strong(frames[n],frames[n+1]) > 40);
+        if (textures || !hidden || !placed || !relaid) failLifecycle(name,JSON.stringify(out.padCaptions));
+        else okLifecycle(name,"glyph captions upload no texture, sit where the 2D captions do on a normal and a flipped board, and hide with a small land");
+      } finally { gl.texSubImage2D = upload; }
+    } catch (error) { failLifecycle(name,String(error?.message || error)); }
+    finally {
+      setFault(priorFault);
+      for (const {stage,view} of stages) { view.dispose(); stage.remove(); }
     }
   }
 

@@ -7,9 +7,9 @@
 //   Two canvases. A WebGL2 canvas sits under the 2D canvas (same size, pointer-events off). It draws the
 //     workspace, the line grid, the board area and edge, the origin marker and board-shape handles, poured
 //     copper (with live pour tile patches), tracks, free pads and vias (pad and via stacks, blind and buried
-//     ring colours), custom pads, footprint pads and line art, part lettering (footprint text, designator
-//     and value labels), filled graphics and moving connection lines.
-//     The 2D engine rasterizes text objects, pad captions, keepouts and dimensions in their actual copper or
+//     ring colours), custom pads, footprint pads and line art, pad captions, part lettering (footprint
+//     text, designator and value labels), filled graphics and moving connection lines.
+//     The 2D engine rasterizes text objects, keepouts and dimensions in their actual copper or
 //     artwork pass. Visible layers with translucent overlaps use the same ordered drawing primitives.
 //     The GPU composites those textures between its layer draws. Settled connection lines, selection
 //     controls and tool previews use the transparent top canvas.
@@ -286,6 +286,24 @@ void main(){
 }`, HEAD + KIND + `
 flat in float v_k, v_st, v_kind, v_fade; uniform vec3 u_color, u_sel, u_board; uniform float u_alpha; out vec4 o;
 void main(){float a=u_alpha*v_fade*kindAlpha(v_kind);o=vec4((v_k>.5?u_board:v_st>.5?u_sel:u_color)*a,a);}`],
+    // A pad caption's glyph, one cell of the distance-field atlas (glyphCell): pad centre, the cell's top-left
+    // from it (mm, y down, never mirrored) | mm per atlas pixel, the scales it shows between, 1 on a via |
+    // the cell's atlas origin. The caption stays upright and unmirrored on a flipped board, as padText draws it.
+    glyph: [HEAD + CLIP + `
+layout(location=0) in vec4 i_a; layout(location=1) in vec4 i_b; layout(location=2) in vec4 i_c; layout(location=3) in vec2 i_st;
+uniform vec2 u_cell, u_atlas; uniform float u_spread;
+out vec2 v_uv; flat out float v_k, v_st, v_via;
+void main(){
+  vec2 c=vec2((gl_VertexID&1)==1?1.:0.,(gl_VertexID&2)==2?1.:0.), local=i_a.zw+c*u_cell*i_b.x;
+  v_uv=(i_c.xy+c*u_cell)/u_atlas; v_k=2.*u_spread*i_b.x*u_cam.z; v_st=i_st.x; v_via=i_b.w;
+  bool hidden=i_st.x<-.5||u_scale<=i_b.y||u_scale>=i_b.z;
+  gl_Position=hidden?vec4(2.,2.,2.,1.):clip(i_a.xy+vec2(u_cam.w*local.x,local.y));
+}`, HEAD + `
+in vec2 v_uv; flat in float v_k, v_st, v_via; uniform sampler2D u_tex; uniform vec3 u_ink, u_inkLit, u_inkVia; uniform float u_alpha; out vec4 o;
+void main(){
+  float a=clamp((texture(u_tex,v_uv).r-.5)*v_k+.5,0.,1.)*u_alpha; if(a<=0.)discard;
+  o=vec4((v_st>.5?u_inkLit:v_via>.5?u_inkVia:u_ink)*a,a);
+}`],
     fan: [HEAD + CLIP + `
 layout(location=0) in vec2 a_p; void main(){gl_Position=clip(a_p);}`, HEAD + `
 uniform vec4 u_rgba; out vec4 o; void main(){o=u_rgba;}`],
@@ -449,10 +467,139 @@ void main(){
   }
   function free(gl, b) { if (b.gl) { gl.deleteBuffer(b.gl); gl.deleteBuffer(b.gst); gl.deleteVertexArray(b.vao); b.gl = null; b.glCap = 0; } }
 
+  // ------------------------------------------------------------------ caption glyphs
+  // Pad captions use the system monospace font, whose outlines Canvas does not expose. Each glyph is painted
+  // once, large, and stored as a signed distance to its outline, so one atlas texture draws it sharp at any
+  // size. The atlas is shared by every view. Cells keep their place as it grows.
+  const CAPTION = {em: 48, w: 64, h: 80, base: 58, spread: 8, sample: 3, columns: 16, rows: 64};
+  const glyphAtlas = {cells: new Map(), data: null, width: CAPTION.columns * CAPTION.w, height: 0, version: 0, failed: false, ctx: null};
+  // Exact squared distance to the nearest zero of f (w × h), in place: one pass down each column, one along each row.
+  function distanceSquared(f, w, h) {
+    const n = Math.max(w, h), line = new Float64Array(n), at = new Int32Array(n), cut = new Float64Array(n + 1);
+    for (let pass = 0; pass < 2; pass++) {
+      const count = pass ? h : w, len = pass ? w : h, step = pass ? 1 : w;
+      for (let j = 0; j < count; j++) {
+        const first = pass ? j * w : j;
+        for (let q = 0; q < len; q++) line[q] = f[first + q * step];
+        let k = 0; at[0] = 0; cut[0] = -1e20; cut[1] = 1e20;
+        for (let q = 1; q < len; q++) {
+          let v = at[k], s = ((line[q] + q * q) - (line[v] + v * v)) / (2 * q - 2 * v);
+          while (s <= cut[k]) { v = at[--k]; s = ((line[q] + q * q) - (line[v] + v * v)) / (2 * q - 2 * v); }
+          at[++k] = q; cut[k] = s; cut[k + 1] = 1e20;
+        }
+        k = 0;
+        for (let q = 0; q < len; q++) { while (cut[k + 1] < q) k++; const v = at[k]; f[first + q * step] = (q - v) * (q - v) + line[v]; }
+      }
+    }
+  }
+  // The atlas cell of one character at a font weight, made on first use: {u, v} its origin in atlas pixels and
+  // adv its advance in ems. Null where the page cannot rasterize text (then captions stay with the 2D engine).
+  function glyphCell(weight, ch) {
+    const A = glyphAtlas, C = CAPTION, key = weight + ch, known = A.cells.get(key);
+    if (known || A.failed) return known || null;
+    try {
+      const n = A.cells.size;
+      if (n >= C.columns * C.rows) return A.cells.get(weight + "?") || A.cells.get("600?") || null;
+      const W = C.w * C.sample, H = C.h * C.sample;
+      if (!A.ctx) {
+        const canvas = G.document.createElement("canvas"); canvas.width = W; canvas.height = H;
+        A.ctx = canvas.getContext("2d", {willReadFrequently: true});
+      }
+      const g = A.ctx, font = G.WaffleCanvas.monoFont;
+      if (!font) throw Error("no caption font");
+      g.clearRect(0, 0, W, H); g.font = weight + " " + C.em * C.sample + "px " + font;
+      g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillStyle = "#fff";
+      g.fillText(ch, W / 2, C.base * C.sample);
+      const adv = g.measureText(ch).width / (C.em * C.sample), pixels = g.getImageData(0, 0, W, H).data;
+      if (!(adv >= 0) || !Number.isFinite(adv) || pixels?.length !== W * H * 4) throw Error("no caption raster");
+      const toInk = new Float64Array(W * H), toGap = new Float64Array(W * H);
+      for (let i = 0; i < W * H; i++) { const ink = pixels[4 * i + 3] >= 128; toInk[i] = ink ? 0 : 1e20; toGap[i] = ink ? 1e20 : 0; }
+      distanceSquared(toInk, W, H); distanceSquared(toGap, W, H);
+      const row = Math.floor(n / C.columns), u = n % C.columns * C.w, v = row * C.h;
+      if ((row + 1) * C.h > A.height) {
+        const height = Math.max(4, Math.ceil((row + 1) / 4) * 4) * C.h, data = new Uint8Array(A.width * height);
+        if (A.data) data.set(A.data);
+        A.data = data; A.height = height;
+      }
+      const mid = (C.sample - 1) >> 1;
+      for (let y = 0; y < C.h; y++) for (let x = 0; x < C.w; x++) {
+        const i = (y * C.sample + mid) * W + x * C.sample + mid, d = (Math.sqrt(toInk[i]) - Math.sqrt(toGap[i])) / C.sample;
+        A.data[(v + y) * A.width + u + x] = Math.max(0, Math.min(255, Math.round((.5 - d / (2 * C.spread)) * 255)));
+      }
+      const cell = {u, v, adv};
+      A.cells.set(key, cell); A.version++;
+      return cell;
+    } catch { A.failed = true; return null; }
+  }
+  function glyphTexture(st) {
+    const A = glyphAtlas, gl = st.gl;
+    if (!A.data) return null;
+    let T = st.glyphs;
+    if (!T || T.version !== A.version) {
+      if (!T) st.glyphs = T = {tex: gl.createTexture(), version: -1, bytes: 0};
+      gl.bindTexture(gl.TEXTURE_2D, T.tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, A.width, A.height, 0, gl.RED, gl.UNSIGNED_BYTE, A.data);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      // Small captions sample a reduced level, which keeps neighbouring strokes apart.
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const bytes = Math.ceil(A.width * A.height * 4 / 3);
+      if (bytes !== T.bytes) st.checkMemory = true;
+      T.version = A.version; T.w = A.width; T.h = A.height; T.bytes = bytes;
+    }
+    return T;
+  }
+  // One pad's caption as glyph instances, with canvas.js padText's two layouts and the scales (CSS px per mm)
+  // each shows between: net over number once both reach 6 px, else one line from 5 px, and nothing until the
+  // land is over PCB.padCaptionMinPx. nets: net names are shown. Returns rows of 12 floats, or null if a glyph
+  // cannot be made.
+  function captionGlyphs(p, parent, g, nets) {
+    if (g.holeOnly || !(g.min > 0)) return [];
+    const number = parent ? String(p.number ?? "") : "", net = nets ? String(PCB.padNet(p, parent) || "") : "";
+    if (!number && !(net && (!(g.drill > 0) || !parent && p.kind === "via"))) return [];
+    const {at, angle} = G.WaffleResolvedLand.place(g, parent), quarter = Math.abs(Math.round(angle / 90)) % 2 === 1;
+    const sw = quarter ? g.h : g.w, sh = quarter ? g.w : g.h, hole = p.drill > 0, c = .74, C = CAPTION;
+    const fit = (text, k) => Math.min(sh * k, sw * .85 / (.62 * text.length + .3));
+    const via = !parent && p.kind === "via" ? 1 : 0, from = PCB.padCaptionMinPx / g.min, always = 1e30, out = [];
+    const line = (text, weight, size, baseline, lo, hi) => {
+      const cells = [];
+      let width = 0;
+      for (const ch of text) { const cell = glyphCell(weight, ch); if (!cell) return false; cells.push(cell); width += cell.adv; }
+      const k = size / C.em;
+      let x = -width * size / 2;
+      for (const cell of cells) {
+        out.push([at[0], at[1], x + cell.adv * size / 2 - C.w / 2 * k, baseline - C.base * k, k, lo, hi, via, cell.u, cell.v, 0, 0]);
+        x += cell.adv * size;
+      }
+      return true;
+    };
+    // The shader shows a glyph above its first scale. padText's own limits include the scale itself.
+    const reach = px => px * (1 - 1e-6);
+    let pair = always;
+    if (net && number && !hole) {
+      const ns = fit(net, .24), us = fit(number, .22), half = ((ns + us) * c + .22 * Math.max(ns, us)) / 2;
+      if (ns > 0 && us > 0) {
+        pair = Math.max(from, reach(6) / Math.min(ns, us));
+        if (!line(net, 500, ns, ns * c - half, pair, always) || !line(number, 600, us, half, pair, always)) return null;
+      }
+    }
+    const text = number || (hole && (parent || p.kind !== "via") ? "" : net), size = text ? fit(text, .45) : 0;
+    if (size > 0) {
+      const lo = Math.max(from, reach(5) / size);
+      if (lo < pair && !line(text, 600, size, size * c / 2, lo, pair)) return null;
+    }
+    return out;
+  }
+
   // ------------------------------------------------------------------ scene: objects to instances
   const ITEMS = ["tri", "seg", "blob", "viaMarks"], PARTS = ["ptri", "pseg", "pblob"];
   // A part's vector text (footprint text, designator and value labels), drawn after its layer's other geometry.
   const TEXT = ["xtri", "xseg"];
+  // Pad captions (number and net name), drawn after the layer's lands and under its lettering.
+  const CAPTIONS = ["cap"];
+  // Whether pad captions show net names (opts.netNames), for the scene being built or updated.
+  let captionNets = true;
   // Objects the 2D canvas keeps (text, keepouts, dimensions).
   const twoD = i => i.kind === "label" || i.kind === "netlabel" || i.kind === "part" || i.dimension || (i.keepout === true && i.points);
   const marked = i => i.kind === "via" && (i.ipc4761 || i.backdrill);
@@ -472,7 +619,10 @@ void main(){
       prints: mode === "prints" ? new Map(c.prints) : null, edge: buffer("seg"), air: buffer("seg", 2), airRes: null,
       outline: null, docSig: null, stKey: null, stSel: null, fresh: [], two: null, byId: c.byId, built: 0, active: "Top", dep: new Map(), awaitingMarks: null, maxPad: 0,
       textRev: c.rev, padRev: c.rev, stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null,
-      vectorText: new Set(), textModules: textModules()};
+      vectorText: new Set(), plainParts: new Set(), textModules: textModules(),
+      // Captions are glyph instances where the page can rasterize the caption font, else the 2D engine's.
+      // (Fault "captions2D" keeps them there, for the tests of that path.)
+      captions: !fault("captions2D") && !!glyphCell(600, "0"), captionNets};
   }
   // A layer bucket; Multi objects with a layer span (blind and buried vias) get a bucket per span, so their
   // visibility and dim ink follow the span (PCB.onLayer with the object) and their ring shows both colours.
@@ -483,14 +633,14 @@ void main(){
       const rep = span === layer ? null : {fromLayer: item.fromLayer, toLayer: item.toLayer};
       l = {layer, rep, blind: !!rep && PCB.partialSpan(rep),
         tri: buffer("tri"), seg: buffer("seg", 1), blob: buffer("blob"), viaMarks: buffer("blob"), ptri: buffer("tri"), pseg: buffer("seg"), pblob: buffer("blob"),
-        xtri: buffer("tri"), xseg: buffer("seg")};
-      for (const name of [...ITEMS, ...PARTS, ...TEXT]) l[name].geometry = true;
+        xtri: buffer("tri"), xseg: buffer("seg"), cap: buffer("blob")};
+      for (const name of [...ITEMS, ...PARTS, ...TEXT, ...CAPTIONS]) l[name].geometry = true;
       S.layers.set(span, l);
     }
     return l;
   }
   const netOf = (S, n) => { if (!n) return 0; let v = S.nets.get(n); if (v == null) { v = S.nets.size; S.nets.set(n, v); S.netNames.push(n); } return v; };
-  function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; for (const k of TEXT) yield l[k]; } yield S.edge; yield S.air; }
+  function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; for (const k of TEXT) yield l[k]; for (const k of CAPTIONS) yield l[k]; } yield S.edge; yield S.air; }
 
   // The ring a filled shape triangulates. An exact region's cutouts stay open, as in the 2D
   // even-odd fill: each hole joins the ring by a slit to the first edge to its right.
@@ -572,9 +722,11 @@ void main(){
       }
     };
     // drawPad: land (shape), then the drill in the via-hole or pad-hole colour, then a non-plated hole's edge.
+    const captioned = [];
     const pad = (l, parts, p0, x, y, local, angle, kind, net, tf, mirror = false) => {
       const g = PCB.padGeometry(p0, active, l.layer);
       if (!g) return;
+      if (S.captions) captioned.push(l, p0, g, net);
       const {w, h, shape, min:m} = g;
       let drill = g.drill > 0 ? g.drill / 2 : 0;
       const npth = g.holeOnly ? 1 : 0;
@@ -595,6 +747,14 @@ void main(){
       put(parts ? l.pblob : l.blob, [...tf([x, y]), w / 2, h / 2, angle, code, code === 2 ? g.r : g.t, kind, drill, holeKind, 0, npth], net);
     };
     const id = p => p;
+    // After the lands, so an object's slots stay in a few runs.
+    const captions = parent => {
+      for (let n = 0; n < captioned.length; n += 4) {
+        const rows = captionGlyphs(captioned[n + 1], parent, captioned[n + 2], S.captionNets);
+        if (!rows) { S.captions = false; return; }
+        for (const row of rows) put(captioned[n].cap, row, captioned[n + 3]);
+      }
+    };
     let dep = false;
     if (i.kind === "part") {
       const def = PCB.readDefinition(S.defs,i.def,S.cache.doc), fp = def?.footprint;
@@ -623,10 +783,13 @@ void main(){
           pad(l, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p,i)), tf, mirror);
         }
       }
+      captions(i);
       // Lettering stays resident with the part. A font that is still loading leaves it to the text bands.
       const lettering = G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
       if (lettering) {
         S.vectorText.add(i.id);
+        // With its lettering here, only a part's cutouts and keepouts are left for the 2D engine.
+        if (!PCB.footprintLayers(i, fp).some(group => group.shapes.some(shape => shape.cutout || shape.keepout))) S.plainParts.add(i.id);
         for (const t of lettering) {
           const l = L(S, t.layer), net = netOf(S, t.net), kind = TEXT_KIND + t.minScale;
           if (!(t.minScale >= l.xseg.textFrom)) l.xseg.textFrom = l.xtri.textFrom = t.minScale;
@@ -682,6 +845,7 @@ void main(){
       if (stacked(i)) dep = true;
       const layer = L(S, boardLayer(i), i), net = netOf(S, i.net);
       pad(layer, false, i, i.x, i.y, rad(i.angle), rad(i.angle), i.kind === "via" ? 2 : 3, net, id);
+      captions(null);
       if (marked(i)) {
         const geometry = G.WaffleViaStack?.markGeometry;
         if (!geometry) (S.awaitingMarks ||= new Map()).set(i.id, i);
@@ -698,7 +862,7 @@ void main(){
   }
   function kill(S, id) {
     const r = S.recs.get(id);
-    S.dep.delete(id); S.awaitingMarks?.delete(id); S.vectorText.delete(id);
+    S.dep.delete(id); S.awaitingMarks?.delete(id); S.vectorText.delete(id); S.plainParts.delete(id);
     if (!r) return;
     for (const [b, s, n] of r) {
       for (let k = s; k < s + n; k++) {
@@ -779,7 +943,8 @@ void main(){
   }
   // The objects an edit changed: canvas.js's snapshots (mode "prints") or the undo journal. A document
   // switch parks this scene and takes back a parked one (canvas-fast.js parks canvas.js's caches the same way).
-  function update(st, c, active, transient = false) {
+  function update(st, c, active, transient = false, netNames = true) {
+    captionNets = netNames;
     let S = st.scene;
     // The spatial cache may rebuild on a definition or board metadata edit.
     // Keep the GPU slots if the same item array still has a committed lineage.
@@ -793,6 +958,8 @@ void main(){
       st.scene = S = back || null;
     }
     if (!S || S.lib !== c.lib && !rebound) return build(st, c, active, transient);
+    // Captions hold their text: showing or hiding net names lays every one out again.
+    if (S.captions && S.captionNets !== netNames) return build(st, c, active, transient);
     const stackDisplay=G.WaffleViaStack?.display, stackChanged=S.stackDisplay!==stackDisplay;
     if (S.awaitingMarks?.size && G.WaffleViaStack?.markGeometry) {
       // The board can start drawing before the idle-loaded via stack module.
@@ -1580,6 +1747,7 @@ void main(){
     st.scene = null; st.parked = new Map(); st.pours = new Map(); st.pourAlternates = new Map(); st.pourList = null;
     st.union = null; st.rects = null; st.text = {key: null}; st.wide = null; st.coverage = null; st.alphaTextures = null;
     st.tint = {key: "", byNet: null, tex: null, map: null};
+    st.glyphs = null;
     st.camFbos = null;
     freeCamCache(gl);
     st.ui = {ring: buffer("blob"), line: buffer("seg"), hFill: buffer("blob"), hOn: buffer("blob"), hLine: buffer("blob"), selOut: buffer("blob"), selIn: buffer("blob")};
@@ -1700,7 +1868,7 @@ void main(){
   const backingBytes = st => st.canvas.width * st.canvas.height * 4;
   const bufferBytes = b => b.glCap * (b.stride + 2) * 4;
   function bytesOf(st) {
-    let n = st.stats.pourBytes + (st.grid?.bytes || 0) + (st.rects?.bytes || 0) + (st.tint?.bytes || 0) +
+    let n = st.stats.pourBytes + (st.grid?.bytes || 0) + (st.rects?.bytes || 0) + (st.tint?.bytes || 0) + (st.glyphs?.bytes || 0) +
       (st.union ? st.union.w * st.union.h * 4 : 0);
     const texts = [st.text, st.wide?.text, st.textJob?.T, st.wideText?.T];
     for (const [i, T] of texts.entries()) if (T?.bands?.length && texts.indexOf(T) === i) for (const band of T.bands) if (band.tex) n += T.w * T.h * 4;
@@ -1749,6 +1917,7 @@ void main(){
     if (st.grid) { gl.deleteVertexArray(st.grid.vao); gl.deleteBuffer(st.grid.buffer); st.grid = null; }
     if (st.tint?.tex) gl.deleteTexture(st.tint.tex);
     st.tint = {key: "", byNet: null, tex: null, map: null};
+    if (st.glyphs) { gl.deleteTexture(st.glyphs.tex); st.glyphs = null; }
     freeCamCache(gl);
   }
   const memoryLimit = (n, cap) => "this board needs " + Math.ceil(n / 1048576) + " MB of GPU memory (limit " + Math.round(cap / 1048576) + " MB)";
@@ -2153,6 +2322,20 @@ void main(){
       if (blind) { v3(u.u_holeA, PCB.color(l.rep.fromLayer)); v3(u.u_holeB, PCB.color(l.rep.toLayer)); }
       geometry(b);
     };
+    const captionInk = land => G.WaffleCanvas.lightInk(land) ? "#000000" : sys.padText;
+    const glyphs = (b, layer, l, alpha) => {
+      const A = b.n && S.captions && !fault("padText") ? glyphTexture(st) : null;
+      if (!A) return;
+      bytes += upload(st, b);
+      const u = use(P.glyph), C = CAPTION, rep = l.rep || null;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A.tex);
+      gl.uniform2f(u.u_cell, C.w, C.h); gl.uniform2f(u.u_atlas, A.w, A.h); gl.uniform1f(u.u_spread, C.spread);
+      // padText: dark letters on a light land, else the pad text colour. A lit land takes the selection colour.
+      v3(u.u_ink, captionInk(PCB.ink(layer, rep, opts, false))); v3(u.u_inkLit, captionInk(PCB.ink(layer, rep, opts, true)));
+      v3(u.u_inkVia, captionInk(PCB.viaInk(l.rep || {}, opts, false)));
+      gl.uniform1f(u.u_alpha, alpha);
+      geometry(b);
+    };
     const tris = (b, color, alpha) => {
       if (!b.n) return;
       bytes += upload(st, b);
@@ -2330,6 +2513,7 @@ void main(){
       tris(l.ptri, ink, base);
       if (base < 1) unionSegs(l.pseg, ink, base, {}); else segs(l.pseg, ink, base);
       blobs(l.pblob, ink, base, l);
+      glyphs(l.cap, layer, l, base);
       // Lettering below its smallest readable size submits nothing (its boxes aside).
       const readable = scale > l.xseg.textFrom;
       if (readable || l.xtri.textBoxes) tris(l.xtri, ink, base);
@@ -2510,6 +2694,9 @@ void main(){
       }
       details = S.padDetails;
       for (const layer of S.coveredDetails) exact.add(layer);
+      // The glyph instances draw every other layer's captions. A covered caption's layer stays ordered, with
+      // drawBoard painting its captions.
+      if (S.captions) details = null;
     }
     // Static pours under translucent tracks share their ordered layer's coverage. A tile patch or
     // animated reveal keeps its own GPU pass so it can move without refreshing these textures.
@@ -2556,7 +2743,9 @@ void main(){
       const b = S.cache.boxes.get(S.byId.get(id));
       damage = mergeBounds(damage, b);
     }
-    T.key = key; T.appearance = rest; T.selection = selection; T.rev = S.rev; T.planning = planning; T.exact = exact; T.pours = bandPours; T.empty = !exact.size && !details?.size && (!V.items.length || V.top && opts.layerMode === "single") && !planning;
+    T.key = key; T.appearance = rest; T.selection = selection; T.rev = S.rev; T.planning = planning; T.exact = exact; T.pours = bandPours; T.empty = !exact.size && !details?.size && !planning &&
+      // Parts drawn wholly from retained geometry leave nothing for a text band.
+      (!V.items.length || V.top && opts.layerMode === "single" || !!S.plainParts && V.items.every(i => S.plainParts.has(i.id)));
     if (T.empty) {
       T.strip = T.canvas = T.ctx = null;
       // Keep storage warm across a camera move. An empty replacement or edit
@@ -2701,7 +2890,7 @@ void main(){
     T.valid = [0, 0];
     // drawBoard reports unknown bounds for copper drawn with level of detail, so a pan uploads each piece of those bands whole.
     T.strip = planning ? null : {paintBand, need: need.slice(), exact, lod: !!lod, wholeBands: lod ? need.map(copperBand) : null,
-      cam: cam.slice(), padDetails: V.padDetails, o2: V.o2, gone: goneIds(opts)};
+      cam: cam.slice(), padDetails: V.padDetails && !S.captions, o2: V.o2, gone: goneIds(opts)};
     // A raster callback can be interrupted by a foreground paint. Attribute
     // its transfers to the job that started it.
     const uploadCounter = area && T === st.wideText?.T ? "wideSliceUploadBytes" :
@@ -3725,7 +3914,7 @@ void main(){
       if (w > st.maxW || h > st.maxH) return rejectMemory(I, st, doc, "the viewport exceeds the WebGL backing limit", "viewport");
       if (backing > cap) return rejectMemory(I, st, doc, memoryLimit(backing, cap), "viewport");
       if (!place(I, st, width, height, !!gesture)) return rejectMemory(I, st, doc, "the GPU could not allocate the viewport backing", "driver");
-      update(st, c, active, transient);
+      update(st, c, active, transient, opts.netNames !== false);
       const mayReuseViewport = !opts.noReuse && (gesture || st.settling ||
         opts.reuseBase && st.textJob && st.textJob.at === cam.join());
       if (!memory(I, st, doc, !mayReuseViewport)) return false;

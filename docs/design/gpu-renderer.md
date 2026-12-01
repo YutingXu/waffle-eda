@@ -128,10 +128,10 @@ WebGPU when WebKitGTK ships it, or if GPU compute becomes useful, for example:
 
 ### Text layer
 
-A part's lettering (footprint text, designator and value labels) is retained geometry in its layer's buffers
-([Static geometry](#static-geometry-per-layer-instance-buffers)). The rest of this section covers what the 2D
-engine still paints: text objects, pad captions, keepouts, dimensions, every layer drawn below full opacity, and
-part lettering while its font module is still loading.
+A part's lettering (footprint text, designator and value labels) and pad captions are retained geometry in
+their layer's buffers ([Static geometry](#static-geometry-per-layer-instance-buffers)). The rest of this section
+covers what the 2D engine still paints: text objects, keepouts, dimensions, every layer drawn below full
+opacity, and part lettering while its font module is still loading.
 
 canvas.js's `drawBoard` of the objects the 2D engine keeps (labels, keepouts, dimensions) is
 drawn on the view's own 2D canvas, copied into a texture (`texSubImage2D` from the canvas) and composited by the GPU
@@ -179,9 +179,9 @@ fence, guides, DRC markers and caller overlays, route feel, marquee, measure, pa
 
 ### Static geometry: per-layer instance buffers
 
-Each layer has eight buffers: item triangles, segments and blobs, the same three for parts, and triangles and
-segments for part lettering. Within a pass, part geometry draws after item geometry, as in `drawBoard`, and
-lettering after both.
+Each layer has nine buffers: item triangles, segments and blobs, the same three for parts, caption glyphs, and
+triangles and segments for part lettering. Within a pass, part geometry draws after item geometry, as in
+`drawBoard`, then captions, then lettering.
 
 - **Segments** (8 floats an instance): `ax, ay, bx, by, width, minimum width in CSS px, kind, butt`.
   - Tracks, graphics, footprint line art, the board edge and connection lines all use this.
@@ -207,6 +207,23 @@ lettering after both.
     pad-hole colour, then the drill edge for a non-plated hole.
 - **Triangles** (3 floats a vertex): filled footprint bodies (in the board colour, as `drawShape` does) and filled
   graphics. These are small simple polygons, ear-clipped once.
+- **Pad captions** (12 floats an instance, one per glyph): the pad number and net name `padText` draws on a
+  land over 15 px.
+  - **Atlas.** Captions use the system monospace font, whose outlines Canvas does not expose. Each character
+    and weight is painted once at 144 px and stored as a signed distance to its outline in a 64 × 80 cell of
+    one single-channel texture, shared by every view and uploaded when it grows. The fragment shader turns
+    the distance into coverage, so a glyph is sharp at any size. Small captions sample a reduced mip level.
+  - **Layout.** `captionGlyphs` follows `padText`: net over number once both reach 6 px, otherwise one line
+    from 5 px. A caption's size in millimetres is fixed, so both layouts are emitted once with the scales each
+    shows between, and the vertex shader picks. The caption stays upright and unmirrored on a flipped board.
+  - **Ink.** Dark letters on a light land, otherwise the pad text colour, read each frame from the layer's
+    ink, the via ink and the selection colour.
+  - **Order.** A caption that later copper of its own layer covers still makes that layer an ordered 2D layer
+    (`coveredPadDetails`), where `drawBoard` paints the captions.
+  - **Changes.** Showing or hiding net names rebuilds the scene. A page that cannot rasterize glyphs keeps the
+    2D engine's captions in the text bands.
+  - **Look.** The glyphs follow the font's true outline. macOS thickens small system text, so small captions
+    are slightly thinner than the 2D engine's.
 - **Part lettering.** `WaffleCanvas.partVectorText` returns a part's footprint text and its designator and value
   labels as the strokes and filled rings `WafflePCBText` lays out, in board coordinates. Strokes become round
   segments with a 0.8 px minimum width and fills become triangles, owned by the part, so a move, a selection
@@ -635,7 +652,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 
 | Gap (from the experiment) | Status |
 |---|---|
-| Pad numbers and net names on large pads | Done. Captions share their copper layer and preserve occlusion by later artwork |
+| Pad numbers and net names on large pads | Done. Glyph instances from a distance-field atlas in the land's layer. A layer with a covered caption is drawn in order by the 2D engine |
 | Pad stacks | Done (active layer's land, re-emitted on a layer change) |
 | Via stack display and via marks | Done (stack lands on the GPU; marks on the top layer from 6 px, as canvas.js) |
 | Custom-shape pads | Done (ear-clipped) |
@@ -647,7 +664,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 | Origin marker above copper | Done (GPU, under copper) |
 | Track joint double-blend below opacity 1 | Done (union pass); overlapping tracks differ, §5.4 |
 | Selected objects' layering | Done (drawn once in their layer, track handles too; pad, via and part boxes above) |
-| Text | Part lettering is retained geometry. Text objects, pad captions and dimensions stay on the 2D engine, cached, in bands between GPU passes (§2) |
+| Text | Part lettering and pad captions are retained geometry. Text objects and dimensions stay on the 2D engine, cached, in bands between GPU passes (§2) |
 
 ## 8. What remains
 

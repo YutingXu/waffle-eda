@@ -3516,7 +3516,7 @@
   },
   "pours.close.flipped": {
    "interiorPx": 6,
-   "edgeMean": 0.62,
+   "edgeMean": 0.84,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3542,7 +3542,7 @@
   },
   "pours.close.highlight": {
    "interiorPx": 6,
-   "edgeMean": 0.62,
+   "edgeMean": 0.9,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3555,7 +3555,7 @@
   },
   "pours.close.light": {
    "interiorPx": 6,
-   "edgeMean": 0.61,
+   "edgeMean": 0.83,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3620,7 +3620,7 @@
   },
   "pours.close.single": {
    "interiorPx": 6,
-   "edgeMean": 0.4,
+   "edgeMean": 0.69,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3945,7 +3945,7 @@
   },
   "pours.zoomed.single": {
    "interiorPx": 6,
-   "edgeMean": 0.92,
+   "edgeMean": 1.23,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,

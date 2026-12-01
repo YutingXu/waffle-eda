@@ -2398,7 +2398,7 @@ globalThis.WaffleCanvas = (() => {
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
-  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
+  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
     editEpoch++;
     if(libraryPossible && globalThis.WaffleUndoStore?.unrecorded?.())pendingGeometry++;
   }};
