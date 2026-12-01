@@ -44,6 +44,9 @@ from native_sample import authored_files  # noqa: E402
 
 FIELD = re.compile(r"\{(\w+)\}")
 NUMBER = re.compile(r"(?<![\w.\-/])\d+(?:\.\d+)?(?!\d|\.\d)")
+WORDS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+         "eighteen nineteen twenty").split()
+WORD = re.compile(r"\b(%s)\b" % "|".join(WORDS), re.I)
 
 
 def load(path, key):
@@ -108,7 +111,8 @@ class Checker:
     def run(self, task, spec, answer, project):
         kind = spec["kind"]
         if kind == "answer_number":
-            found = [float(n) for n in NUMBER.findall(answer or "")]
+            # An agent may write a small count as a word ("Six of the 7 tracks").
+            found = [float(n) for n in NUMBER.findall(answer or "")] + [float(WORDS.index(w.lower())) for w in WORD.findall(answer or "")]
             ok = any(abs(n - spec["expected"]) <= spec.get("tolerance", 0) for n in found)
             return ok, "expected %s in the answer" % spec["expected"]
         if kind == "answer_contains":
