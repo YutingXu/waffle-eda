@@ -1,16 +1,16 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
-// Arrange Within Board / Arrange Within Rectangle (Tools › Component Placement), as in Altium.
-// A simple, fast packer: it puts the chosen footprints inside the board outline (or a picked
-// rectangle) without overlapping each other or the footprints already there. It is not the
-// placement optimiser (autoplace.js); with {optimise:true} and WaffleAutoplace loaded, the
-// packed result is handed to autoplace as the start for one short proposal.
+// Arrange Within Board / Room / Rectangle (Tools › Component Placement), as in Altium.
+// A simple, fast packer: it puts the chosen footprints inside the board outline (or a room's
+// polygon, or a picked rectangle) without overlapping each other or the footprints already there.
+// It is not the placement optimiser (autoplace.js); with {optimise:true} and WaffleAutoplace
+// loaded, the packed result is handed to autoplace as the start for one short proposal.
 //
-//   WaffleArrange.plan(doc, defs, {ids, region:"board"|[x0,y0,x1,y1], gap, margin, project})
+//   WaffleArrange.plan(doc, defs, {ids, region:"board"|[x0,y0,x1,y1], polygon:[[x,y],...], gap, margin, project})
 //       -> {moves:[{id, ref, from:[x,y], to:[x,y]}], failed:[id], region:[x0,y0,x1,y1], clusters, ms}
 //   WaffleArrange.arrange(doc, defs, opts)   plan + apply in place; returns the plan plus {moved}
 //   WaffleArrange.unplaced(doc, defs)        ids of unlocked parts whose courtyard is not inside the outline
-//   WaffleArrange.command(action, ctx)       editor entry: "arrange-board" | "arrange-rect"
+//   WaffleArrange.command(action, ctx)       editor entry: "arrange-board" | "arrange-room" | "arrange-rect"
 //
 // Method.
 //   1. Boxes: each footprint's courtyard (or pads and shapes when it has none) rotated to its
@@ -88,10 +88,12 @@ globalThis.WaffleArrange = (() => {
     const t0 = now();
     if (!doc || doc.kind !== "pcb") throw Error("Open a board layout to arrange components.");
     const D = defsOf(defs, o.project), gap = Number.isFinite(o.gap) ? Math.max(0, o.gap) : 0.5;
-    const outline = outlineOf(doc), rect = Array.isArray(o.region) ? [Math.min(o.region[0], o.region[2]), Math.min(o.region[1], o.region[3]), Math.max(o.region[0], o.region[2]), Math.max(o.region[1], o.region[3])] : null;
+    // o.polygon (a room) takes the board outline's place, without its cutouts.
+    const poly = Array.isArray(o.polygon) && o.polygon.length >= 3 ? o.polygon.map(p => [+p[0], +p[1]]) : null;
+    const outline = poly || outlineOf(doc), rect = !poly && Array.isArray(o.region) ? [Math.min(o.region[0], o.region[2]), Math.min(o.region[1], o.region[3]), Math.max(o.region[0], o.region[2]), Math.max(o.region[1], o.region[3])] : null;
     if (!rect && !outline) throw Error("Set the board shape first (Design › Board Shape), or use Arrange Within Rectangle.");
     if (rect && (rect[2] - rect[0] < 0.5 || rect[3] - rect[1] < 0.5)) throw Error("The rectangle is too small.");
-    const margin = Number.isFinite(o.margin) ? Math.max(0, o.margin) : rect ? 0 : 0.5;
+    const margin = Number.isFinite(o.margin) ? Math.max(0, o.margin) : rect || poly ? 0 : 0.5;
     const region = rect || bbox(outline);
     const want = new Set(o.ids || unplaced(doc, D));
     const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked !== true && D.get(i.def)?.footprint);
@@ -104,7 +106,7 @@ globalThis.WaffleArrange = (() => {
     const blocked = new Uint8Array(nx * ny), cx = i => region[0] + (i + 0.5) * step, cy = j => region[1] + (j + 0.5) * step;
     // Board mode: cells outside the board, too near its edge, or in a cutout. A rectangle may lie
     // anywhere (a staging area beside the board, as in Altium), so only footprints block it.
-    const cuts = rect ? [] : cutoutsOf(doc), edge = margin + step * 0.71;
+    const cuts = rect || poly ? [] : cutoutsOf(doc), edge = margin + step * 0.71;
     // Scanline fill (even-odd) per row: O(rows × edges), then a band along each edge.
     const scan = (poly, inside) => {
       for (let j = 0; j < ny; j++) {
@@ -237,7 +239,7 @@ globalThis.WaffleArrange = (() => {
     let moved = apply(doc, D, p.moves, o.project), optimised = false;
     // Optional: autoplace refines the packed result (one short proposal, scope selected).
     const P = globalThis.WaffleAutoplace;
-    if (o.optimise && P?.propose && outlineOf(doc) && p.moves.length) {
+    if (o.optimise && !o.polygon && P?.propose && outlineOf(doc) && p.moves.length) {
       try {
         const res = P.propose(o.project, doc, D, {scope: "selected", components: p.moves.map(m => m.id), alternatives: 1, timeLimitMs: o.timeLimitMs || 800,
           constraints: Array.isArray(o.region) ? {region: p.region} : {}});
@@ -258,11 +260,11 @@ globalThis.WaffleArrange = (() => {
     const doc = ctx.doc, D = defsOf(ctx.defs, ctx.project);
     const chosen = (ctx.selection || []).filter(id => doc.items.some(i => i.id === id && i.kind === "part"));
     const ids = chosen.length ? chosen : unplaced(doc, D);
-    const run = (o, where) => {
+    const run = (o, where, list = ids) => {
       let r = null;
       // Both packing and its optional refinement move only the chosen board footprints.
-      const selected = new Set(ids);
-      try { ctx.edit(() => { r = arrange(doc, D, {...o, ids, project: ctx.project}); }, undefined, doc.items.filter(i => selected.has(i.id))); }
+      const selected = new Set(list);
+      try { ctx.edit(() => { r = arrange(doc, D, {...o, ids: list, project: ctx.project}); }, undefined, doc.items.filter(i => selected.has(i.id))); }
       catch (e) { ctx.info(e.message); return null; }
       ctx.info(summary(r, where));
       if (r.moves.length) ctx.select?.(r.moves.map(m => m.id));
@@ -272,6 +274,23 @@ globalThis.WaffleArrange = (() => {
       if (!outlineOf(doc)) { ctx.info("Set the board shape first (Design › Board Shape), or use Arrange Within Rectangle."); return null; }
       if (!ids.length) { ctx.info("Nothing to arrange: every component is already inside the board. Select components to rearrange them."); return null; }
       return run({region: "board"}, "inside the board");
+    }
+    // Arrange Within Room: the room of the selected components, else the room clicked; its members
+    // are packed inside its polygon.
+    if (action === "arrange-room") {
+      const R = globalThis.WaffleRooms;
+      if (!R?.list(doc).length) { ctx.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return null; }
+      let room = chosen.map(id => R.roomOf(doc, doc.items.find(i => i.id === id))).find(Boolean) || null;
+      if (!room) {
+        if (!ctx.pickPoint) { ctx.info("Arrange Within Room needs the board canvas."); return null; }
+        const p = await ctx.pickPoint("Arrange Within Room: click inside a room.");
+        if (!p) return null;
+        room = R.roomAt(doc, p);
+      }
+      if (!room) { ctx.info("Click inside a room."); return null; }
+      const members = R.members(doc, room).map(i => i.id);
+      if (!members.length) { ctx.info("Room " + room.name + " has no components."); return null; }
+      return run({polygon: room.points}, "inside room " + room.name, members);
     }
     if (action === "arrange-rect") {
       if (!ids.length) { ctx.info("Select the components to arrange."); return null; }

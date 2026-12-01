@@ -610,6 +610,7 @@ globalThis.WaffleLazy = (() => {
   // runs each action in a fresh page and fails on any "unavailable in this build".
   on(["WaffleECO", "WaffleRooms"], "eco-reverse");
   on(["WaffleArrange"], "arrange-board", "arrange-rect");
+  on(["WaffleArrange", "WaffleRooms"], "arrange-room");
   on(["WaffleSupportPlace"], "place-decoupling", "place-terminations", "place-support");
   on(["WaffleLibrary"], "component-new");
   on(["WaffleECO"], "save", "sync-settings");

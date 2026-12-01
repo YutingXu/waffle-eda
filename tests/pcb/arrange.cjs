@@ -88,6 +88,27 @@ function checkInside(d, ids, region, margin) {
   const t0 = Date.now(), r = R.arrange(d, defs, {region: "board"});
   assert.equal(r.failed.length, 0); assert.ok(Date.now() - t0 < 8000, "300 parts in " + (Date.now() - t0) + " ms");
 }
+{ // Within room: an L-shaped room on the board; every member's origin and courtyard land inside the polygon.
+  require("../../app/packages/pcb-editing/rooms.js");
+  const RM = WaffleRooms, L = [[40, 0], [60, 0], [60, 8], [48, 8], [48, 20], [40, 20]];
+  const d = board(rect30), room = RM.add(d, {points: L, name: "Sense", members: ["r1", "r2", "r3", "r4", "r5"]});
+  const r = R.arrange(d, defs, {ids: RM.members(d, room).map(i => i.id), polygon: room.points});
+  assert.equal(r.moved, 5); assert.deepEqual(r.failed, []);
+  for (const m of r.moves) {
+    const i = d.items.find(x => x.id === m.id), b = R.worldBox(i, defs.get(i.def));
+    assert.ok(RM.inside(room, [i.x, i.y]), m.ref + " origin inside the room: " + [i.x, i.y]);
+    for (const p of [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]) assert.ok(RM.inside(room, p), m.ref + " courtyard inside the room: " + b);
+  }
+  assert.equal(d.items.find(i => i.id === "r6").x, 98, "non-members stay");
+  // Editor command: the selected part's room, one edit step that undo can restore; a room without parts explains.
+  const e = board(rect30), roomE = RM.add(e, {points: L, name: "Sense", members: ["r1", "r2"]}), before = JSON.stringify(e.items), undo = [], msgs = [];
+  R.command("arrange-room", {doc: e, defs, selection: ["r1"], edit: f => { undo.push(JSON.stringify(e.items)); f(); }, info: m => msgs.push(m), select() {}});
+  assert.equal(undo.length, 1); assert.match(msgs[0], /Arranged 2 components inside room Sense/);
+  assert.ok(["r1", "r2"].every(id => { const i = e.items.find(x => x.id === id); return RM.inside(roomE, [i.x, i.y]); }));
+  e.items = JSON.parse(undo.pop()); assert.equal(JSON.stringify(e.items), before, "undo restores the placement");
+  RM.add(e, {points: [[70, 0], [80, 0], [80, 10], [70, 10]], name: "Empty", members: []});
+  R.command("arrange-room", {doc: e, defs, selection: [], edit: f => f(), info: m => msgs.push(m), pickPoint: async () => [75, 5]}).then(() => assert.match(msgs.at(-1), /Room Empty has no components/));
+}
 // Wiring: lazy module, menu items, editor command, ECO option, preference.
 const {appFile} = require("../support/app-source-paths.cjs");
 const fs = require("fs"), read = f => fs.readFileSync(appFile(f), "utf8");

@@ -535,7 +535,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       for (const r of rooms) if (a.locked) r.locked = true; else delete r.locked;
       return {document_id: doc.id, rooms: rooms.map(r => r.id), locked: a.locked};
     }},
-    // The Design › Rooms tools: place (add), delete, reshape (set_points) and Arrange Within Room.
+    // The Design › Rooms tools (place: add, delete, reshape: set_points) and Arrange Within Room (arrange).
     room: {run(p, a) {
       const Ro = need("WaffleRooms", "packages/pcb-editing/rooms.js"), doc = docOf(p, a, "pcb");
       need("WafflePCBDraw", "packages/pcb-editing/pcb-draw.js");
@@ -552,6 +552,12 @@ globalThis.WaffleCommandsHeadless = (() => {
         const keys = a.room_ids || (a.room_id ? [a.room_id] : null) || fail("Give room_id or room_ids.");
         const rooms = keys.map(pick).map(unlocked);
         return {document_id: doc.id, deleted: Ro.remove(doc, rooms.map(r => r.id)).map(r => r.id)};
+      }
+      if (a.action === "arrange") {
+        const AR = need("WaffleArrange", "packages/pcb-placement/arrange.js"), room = pick(a.room_id || fail("Give room_id.")), ids = Ro.members(doc, room).map(i => i.id);
+        if (!ids.length) fail("Room " + room.name + " has no components.");
+        const r = AR.arrange(doc, defsOf(p), {ids, polygon: room.points, gap: a.gap, project: p});
+        return {document_id: doc.id, room: room.id, moved: r.moved, failed: r.failed, locked: r.locked, moves: r.moves.slice(0, 200).map(m => ({id: m.id, ref: m.ref, to: m.to.map(v => round(v))}))};
       }
       const room = unlocked(pick(a.room_id || fail("Give room_id.")));
       if (a.action === "set_points") {

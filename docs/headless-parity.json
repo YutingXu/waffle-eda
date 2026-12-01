@@ -310,6 +310,21 @@
    "status": "interactive"
   },
   {
+   "action": "arrange-room",
+   "commands": [],
+   "labels": [
+    "Arrange Within Room"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
    "action": "autoplace-proposal",
    "commands": [
     "autoplace-proposal"
@@ -10608,11 +10623,11 @@
   "via_fence"
  ],
  "summary": {
-  "command": 122,
-  "headless": 282,
+  "command": 123,
+  "headless": 283,
   "interactive": 319,
   "missing": 0,
   "tool": 160,
-  "total": 601
+  "total": 602
  }
 }

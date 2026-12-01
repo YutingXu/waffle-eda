@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
-  "find-replace", "rooms", "pcb-draw", "legacy-command-contract", "commands-headless"])
+  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -120,6 +120,7 @@ async function sheetSyncRegression() {
 {
   const project = A.project("Rooms");
   const pcb = project.documents.find(doc => doc.kind === "pcb");
+  project.library.push({id: "d", name: "D", footprint: {pads: [], shapes: [], courtyard: [[-1, -1], [1, -1], [1, 1], [-1, 1]]}});
   pcb.items.push({id: "u1", kind: "part", ref: "U1", def: "d", x: 2, y: 2}, {id: "u2", kind: "part", ref: "U2", def: "d", x: 50, y: 50});
   const sq = [[0, 0], [10, 0], [10, 10], [0, 10]], run = args => H.run(project, "room", {document_id: pcb.id, ...args});
   assert.deepEqual(run({action: "add", points: sq}).room.members, ["U1"], "no binding: the parts inside");
@@ -134,6 +135,11 @@ async function sheetSyncRegression() {
   assert.equal(run({action: "delete", room_ids: ["Room", "Blank"]}).deleted.length, 2);
   assert.deepEqual(pcb.rooms.map(r => r.name), ["Far", "Room_2"]);
   assert.throws(() => run({action: "delete", room_id: "nope"}), /no room nope/);
+  // arrange packs the room's components inside its outline (a locked room's components still move).
+  const far = run({action: "arrange", room_id: "Far"});
+  assert.equal(far.moved, 1); const u2 = pcb.items.find(i => i.id === "u2");
+  assert.ok(WaffleRooms.inside(pcb.rooms.find(r => r.name === "Far"), [u2.x, u2.y]), "U2 is inside room Far");
+  assert.throws(() => run({action: "arrange", room_id: "Room_2"}), /no components/);
 }
 
 sheetSyncRegression().then(() => console.log("headless edits: ok")).catch(error => {
