@@ -109,7 +109,7 @@ interface PcbPadFabrication {
   pasteExpansion?: number;
 }
 interface PcbPlaneRelief { expansion: number; airGap: number; width: number; entries: 2 | 4; }
-interface PcbPowerPlane { sourceLayer?: string; pad?: PcbPlaneRelief; via?: PcbPlaneRelief; }
+interface PcbPowerPlane { sourceLayer: string; pad?: PcbPlaneRelief; via?: PcbPlaneRelief; }
 type PcbSourceTextJustification = "top-left" | "middle-left" | "bottom-left" | "top-center" | "center"
   | "bottom-center" | "top-right" | "middle-right" | "bottom-right";
 interface PcbSourceTextBox {

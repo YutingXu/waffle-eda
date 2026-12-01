@@ -142,7 +142,7 @@ def pcb_geometry(num, positive, text_justifications):
                                         "checksum": {"type": "integer", "minimum": 0, "maximum": 0xffffffff},
                                         "zlib": {**encoded, "maxLength": ((asset_bytes + 2) // 3) * 4},
                                         "stepText": {"type": "string", "minLength": 1, "maxLength": asset_bytes}}},
-        "pcbPowerPlane": {"type": "object",
+        "pcbPowerPlane": {"type": "object", "required": ["sourceLayer"],
                           "properties": {"sourceLayer": {"type": "string", "pattern": "^PLANE([1-9]|1[0-6])$"},
                                          "pad": relief, "via": relief}},
         "pcbDrawing": {"type": "object", "required": ["annotations"], "properties": {

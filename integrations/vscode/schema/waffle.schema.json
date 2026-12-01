@@ -667,6 +667,9 @@
     },
     "pcbPowerPlane": {
       "type": "object",
+      "required": [
+        "sourceLayer"
+      ],
       "properties": {
         "sourceLayer": {
           "type": "string",

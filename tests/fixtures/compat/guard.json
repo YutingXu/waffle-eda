@@ -76,7 +76,7 @@
    "tests/fixtures/format-2/workshop/libraries/Sense pad.wlib": "813e92a50c1bdbc256e1e4fad60dbbbd85a78404e7f5f02560e03a54314c9de8",
    "tests/fixtures/format-2/workshop/libraries/Test stub.wblock": "ad278e5a915ed92519128f2cb012a7b438a275d97fd10896fb57655e2c2e41f7"
   },
-  "schema": "65ed2d0a8545aac8ceddcbc56a854cb403d3298f44a47174d3f3e0b750991891",
+  "schema": "0d4a28df661b711227113dfcc7a59d5c339fafc5f64db9793852a4600261985b",
   "version": "2.0"
  },
  "folderHistory": [
@@ -169,11 +169,6 @@
    "contract": "174c6eaa980483fa",
    "version": "2.0",
    "why": "move the guarded format-2 and records sources into app/kernel/ and app/packages/; native bytes, schema and fixtures unchanged"
-  },
-  {
-   "contract": "174c6eaa980483fa",
-   "version": "2.0",
-   "why": "powerPlane.sourceLayer is optional: plane pours made in Waffle have no Altium source plane; files with one fail validation in older builds"
   }
  ],
  "history": [
