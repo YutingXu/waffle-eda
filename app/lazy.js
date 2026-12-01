@@ -290,7 +290,7 @@ globalThis.WaffleLazy = (() => {
     WaffleButter: {scripts: ["shell/commands-keymap/command-broker.js"]},
     WaffleDrop: {scripts: ["shell/project-io-staging/drop-receiver.js"]},
     WaffleDropData: {scripts: ["shell/project-io-staging/drop-data.js"], deps:["WaffleDrop","WaffleWidgetCatalogue","WaffleTableExchange"]},
-    WaffleDropEditor: {scripts: ["packages/editor-tools/drop-editor.js"], deps:["WaffleDrop","WaffleDropData"]},
+    WaffleDropEditor: {scripts: ["packages/editor-tools/drop-editor.js"], deps:["WaffleDrop"]},
     WaffleButterCatalog: {scripts: ["shell/commands-keymap/command-catalog.js"]},
     WaffleButterEditor: {scripts: ["shell/commands-keymap/editor-command-host.js"], deps: ["WaffleButter", "WaffleButterCatalog"]},
     WaffleAIProvidersDesktop: {scripts:["packages/ai-assistant/ai-provider-desktop.js"], deps:["WaffleExtensions","WaffleLinkRecord","WaffleAbout"]},

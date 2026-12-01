@@ -295,6 +295,14 @@
         .then(handled=>finishTypedDrop(message.token,handled));
       return;
     }
+    if (message.type === "butterDropHover") {
+      window.__waffleNativeDropHover?.(message.phase,message.x,message.y,message.files);
+      return;
+    }
+    if (message.type === "butterDropUnsupported") {
+      window.__waffleNativeDropUnsupported?.(message.files,message.accepted);
+      return;
+    }
     if (message.type === "notebookDropOffer") {
       if (dropInput) dropInput.offer(message);
       else request("notebookDropCancel",{grant:message.grant,dropToken:message.dropToken}).catch(()=>{});
@@ -384,15 +392,51 @@
   let mediaTransfers;
   const cancelTypedDrop = token => send(stringify({action:"butterDropCancel",token}));
   const finishTypedDrop = (token,handled) => send(stringify({action:"butterDropFinish",token,handled:handled===true}));
+  window.__waffleNativeDropHover = (phase, x, y, files) => {
+    if (globalThis.WafflePrefs?.get("butter.drop") !== true) return;
+    const clientX = (Number(x) || 0) * window.innerWidth, clientY = (Number(y) || 0) * window.innerHeight;
+    if (globalThis.WaffleDropUI?.nativeHover) {
+      globalThis.WaffleDropUI.nativeHover(phase, clientX, clientY, files);
+    } else if (phase !== "leave") {
+      globalThis.WaffleLazy?.need("WaffleDropEditor")?.catch?.(()=>{});
+    }
+  };
+  window.__waffleNativeDropUnsupported = (files, accepted) => {
+    const list = Array.isArray(files) ? files : [];
+    const names = list.map(f => typeof f === "string" ? f : f?.name).filter(Boolean);
+    if (!names.length) return;
+    const report = ui => {
+      if (ui?.unsupported) ui.unsupported(names, Number(accepted) || 0);
+      else globalThis.WaffleNavHost?.info?.("Waffle cannot open " + names[0] + ".");
+    };
+    if (globalThis.WaffleDropUI) report(globalThis.WaffleDropUI);
+    else if (globalThis.WaffleLazy) {
+      globalThis.WaffleLazy.need("WaffleDropEditor")
+        .then(() => globalThis.WaffleLazy.need("WaffleDropUI"))
+        .then(report, () => report(null));
+    } else report(null);
+  };
   window.__waffleNativeDropOffer = async (token, x, y, file) => {
     const host = globalThis.WaffleNavHost, prefs = globalThis.WafflePrefs;
     const canvas = host?.canvas(), doc = host?.doc(), project = host?.project(), revision = host?.revision();
     const clientX = x * window.innerWidth, clientY = y * window.innerHeight;
-    if (!file || prefs?.get("butter.drop") !== true || !canvas || document.elementFromPoint(clientX,clientY) !== canvas ||
-        document.querySelector("dialog:modal")) return false;
+    const hitTarget = document.elementFromPoint(clientX, clientY);
+    if (!file || prefs?.get("butter.drop") !== true) return false;
+    const modal = document.querySelector("dialog:modal");
+    const logoStage = hitTarget?.closest?.(".logo-stage");
+    const gerberStage = hitTarget?.closest?.(".gv-stage");
+    const isPdf = (file.mime || "").toLowerCase() === "application/pdf" || /\.pdf$/i.test(file.name || "");
+    const isImage = (file.mime || "").toLowerCase().startsWith("image/") || /\.(png|jpe?g|webp|heic|heif|svg|gif|bmp)$/i.test(file.name || "");
+    const onCanvas = !!canvas && (hitTarget === canvas || hitTarget?.tagName === "CANVAS" && !!hitTarget.closest?.("#editor-panes"));
+    const onReader = !!hitTarget?.closest?.(".panel-datasheet");
+    const datasheets = prefs.get("butter.datasheets") === true;
+    const allowLogo = !!logoStage?.__waffleReceiveFile && isImage && (!modal || modal.contains(logoStage));
+    const allowGerber = !!gerberStage?.__waffleReceiveFiles && (!modal || modal.contains(gerberStage));
+    const allowEditor = !modal && (onCanvas || isPdf && datasheets && (onReader || !!hitTarget));
+    if (!allowLogo && !allowGerber && !allowEditor) return false;
     const operation = new AbortController(), signal = operation.signal;
     const abort = () => operation.abort(), escape = event=>{if (event.key==="Escape") abort();};
-    const offProject=host.on("replace",abort), offDoc=host.on("document",abort);
+    const offProject=host?.on?.("replace",abort), offDoc=host?.on?.("document",abort);
     document.addEventListener("keydown",escape,true);
     window.addEventListener("pagehide",abort,{once:true});
     let cancelled=false;
@@ -403,6 +447,22 @@
       }
     };
     signal.addEventListener("abort",cancel,{once:true});
+    const decode = data => {
+      const binary = typeof Uint8Array.fromBase64 === "function" ? Uint8Array.fromBase64(data) : null;
+      if (binary) return binary;
+      const text = atob(data), bytes = new Uint8Array(text.length);
+      for (let i=0;i<text.length;i++) bytes[i] = text.charCodeAt(i);
+      return bytes;
+    };
+    async function loadRaw(readSignal) {
+      readSignal?.addEventListener("abort",cancel,{once:true});
+      let transfer;
+      try {transfer = await request("butterDropTake",{token});}
+      finally {readSignal?.removeEventListener("abort",cancel);}
+      if (signal.aborted || readSignal?.aborted || !transfer || typeof transfer.data !== "string")
+        throw new DOMException("Drop cancelled","AbortError");
+      return {name:transfer.name || file.name, mime:transfer.mime || file.mime || "", bytes:decode(transfer.data)};
+    }
     async function load(selected,readSignal) {
       readSignal?.addEventListener("abort",cancel,{once:true});
       let transfer;
@@ -415,23 +475,27 @@
       if (actual.kind !== metadata.kind || actual.mime !== metadata.mime || !selected.virtual && metadata.name !== name ||
           typeof data !== "string" || data.length > Math.ceil(D.limits[actual.kind]/3)*4)
         throw Error("The dropped file changed while opening.");
-      const binary = typeof Uint8Array.fromBase64 === "function" ? Uint8Array.fromBase64(data) : null;
-      let bytes = binary;
-      if (!bytes) {
-        const text = atob(data);
-        bytes = new Uint8Array(text.length);
-        for (let i=0;i<text.length;i++) bytes[i] = text.charCodeAt(i);
-      }
+      const bytes = decode(data);
       mediaTransfers?.set(selected,"drop");
       return bytes;
     }
     try {
+      if (allowLogo) {
+        const read = await loadRaw(signal);
+        logoStage.__waffleReceiveFile(new File([read.bytes], read.name, {type: read.mime}));
+        return true;
+      }
+      if (allowGerber) {
+        const read = await loadRaw(signal);
+        gerberStage.__waffleReceiveFiles([new File([read.bytes], read.name, {type: read.mime})]);
+        return true;
+      }
       const Drop = await globalThis.WaffleLazy.need("WaffleDropEditor");
       if (signal.aborted || host.doc() !== doc || host.project() !== project || host.revision() !== revision) return true;
-      return await Drop.handle({isTrusted:true,target:canvas,clientX,clientY,files:[file]},host,
+      return await Drop.handle({isTrusted:true,target:hitTarget,clientX,clientY,files:[file]},host,
         () => true,{load,signal});
     } catch (error) {
-      if (!signal.aborted) host.info(error.message);
+      if (!signal.aborted) host?.info?.(error.message);
       return true;
     } finally {
       offProject?.();

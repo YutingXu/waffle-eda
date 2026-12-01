@@ -9,6 +9,8 @@ const {boot, run} = require("../support/butter-design.cjs");
 const fixtures = path.join(__dirname, "../fixtures/butter-acceptance/drop");
 const notes = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "drop-ui-")), "notes.txt");
 fs.writeFileSync(notes, "Not a design file.\n");
+const pptx = path.join(path.dirname(notes), "deck.pptx");
+fs.writeFileSync(pptx, "PK\x03\x04placeholder");
 
 run("drop", async ({browser, profile, shot}) => {
   const {page, errors} = await boot(browser, profile, {"butter.drop":true});
@@ -106,12 +108,34 @@ run("drop", async ({browser, profile, shot}) => {
     await status.getByText("1 of 2 files accepted · 1 not supported (notes.txt)").waitFor();
     await shot(bar, "mixed");
 
-    // Approval first: a STEP model replaces a footprint other parts share.
+    // Unsupported export-only file (.pptx): clearly refused via status line without opening a modal error.
+    await drag("dragEnter", off, [pptx]);
+    await drag("dragOver", off, [pptx]);
+    await drag("drop", off, [pptx]);
+    await status.getByText(/exports PowerPoint \(\.pptx\).*cannot open \.pptx/i).waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+
+    // Native drag hover preview (macOS/Linux/Windows): hovering .pptx denies with reason, leave fades warning.
+    await page.evaluate(pt => WaffleDropUI.nativeHover("enter", pt.x, pt.y, [{name:"deck.pptx", mime:"", directory:false}]), off);
+    await page.locator("#editor-panes .split-pane[data-drop=denied]").waitFor();
+    await status.getByText(/exports PowerPoint \(\.pptx\)/i).waitFor();
+    await page.evaluate(() => WaffleDropUI.nativeHover("leave", 0, 0, []));
+    assert.equal(await page.locator("#editor-panes .split-pane[data-drop]").count(), 0);
+    await status.getByText(/exports PowerPoint \(\.pptx\)/i).waitFor();
+
+    // PDF dropped onto PCB canvas still opens in Datasheet Reader when butter.datasheets is on.
     await page.evaluate(async () => {
       const H = WaffleNavHost;
       await H.selectDocument(H.project().documents.find(doc => doc.kind === "pcb").id);
       H.act("fit-document");
     });
+    const pcbPt = await page.evaluate(() => { const b = WaffleNavHost.canvas().getBoundingClientRect(); return {x:b.left + 40, y:b.top + 40}; });
+    await page.evaluate(pt => WaffleDropUI.nativeHover("over", pt.x, pt.y, [{name:"LMV321.pdf", mime:"application/pdf", directory:false}]), pcbPt);
+    await page.locator("#editor-panes .split-pane[data-drop=over]").waitFor();
+    await status.getByText("Drop to open in Datasheet Reader").waitFor();
+    await page.evaluate(() => WaffleDropUI.nativeHover("leave", 0, 0, []));
+
+    // Approval first: a STEP model replaces a footprint other parts share.
     const part = await dropPoint("part");
     const step = path.join(fixtures, "body.step");
     await drag("dragEnter", part, [step]);

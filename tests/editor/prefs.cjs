@@ -119,7 +119,7 @@ assert.deepEqual(JSON.parse(P.exportJSON()).values, optIns);
 P.reset();
 // A graduated Butter feature (WafflePrefs.GRADUATED) is on by default in prefs and labs alike.
 // A stored false still turns it off; Reset brings the default back. Beta features stay off.
-assert.deepEqual(P.GRADUATED, ["links", "query", "tables", "slides", "datasheets"]);
+assert.deepEqual(P.GRADUATED, ["links", "query", "tables", "slides", "datasheets", "drop"]);
 assert.ok(Object.isFrozen(P.GRADUATED));
 assert.equal(P.get("butter.links"), true);
 assert.equal(labs.butterEnabled("links"), true);

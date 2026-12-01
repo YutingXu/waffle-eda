@@ -281,6 +281,7 @@ globalThis.WaffleLogo = (() => {
     d.addEventListener("dragover", e => { e.preventDefault(); e.stopPropagation(); stage.classList.toggle("logo-drop", stage.contains(e.target)); });
     d.addEventListener("dragleave", e => { if (!stage.contains(e.relatedTarget)) stage.classList.remove("logo-drop"); });
     d.addEventListener("drop", e => { e.preventDefault(); e.stopPropagation(); stage.classList.remove("logo-drop"); const f = e.dataTransfer?.files?.[0]; if (f) load(f); });
+    stage.__waffleReceiveFile = f => { stage.classList.remove("logo-drop"); if (f) load(f); };
     if (typeof ResizeObserver === "function") new ResizeObserver(() => draw()).observe(stage);
 
     async function load(f) {
