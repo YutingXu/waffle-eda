@@ -102,7 +102,7 @@ assert.deepEqual(L.validatorsFor({}), []);
 for (const f of ["packages/eco-netlist/eco.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "packages/drc/altium-rules.js", "packages/translator-worker/import-link.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/viastack.js", "packages/pcb-pours/polygon-pour.js", "packages/library/library-panel.js", "shell/navigation/nets-table.js", "packages/library/part-inspector.js", "packages/library/footprint-wizard.js", "packages/library/footprint-editor.js", "packages/library/symbol-editor.js"])
   assert.ok(L.files().includes(f) && !eager.includes(f), f + " is lazy");
 assert.deepEqual(L.board(), ["WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WaffleRooms", "WaffleRules", "WafflePCBDraw"]);
-for (const a of ["room-move", "rooms-fit", "rooms-lock", "rooms-show"]) assert.deepEqual(L.forAction(a, "pcb"), ["WaffleRooms"], a);
+for (const a of ["room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete"]) assert.deepEqual(L.forAction(a, "pcb"), ["WaffleRooms"], a);
 assert.deepEqual(L.forAction("eco", "schematic"), ["WaffleECO", "WaffleRooms"]);
 assert.deepEqual(L.forAction("save", "pcb"), ["WaffleECO"], "saving writes the sorted ECO file format");
 assert.deepEqual(L.validatorsFor({documents: [{kind: "pcb"}]}), ["WaffleRules"]);

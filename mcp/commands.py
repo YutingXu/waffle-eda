@@ -267,6 +267,13 @@ COMMANDS = {
                                                           height={"type": "integer", "minimum": 2, "maximum": 200}, width={"type": "integer", "minimum": 2, "maximum": 20},
                                                           order={"type": "array", "items": S(32), "maxItems": 400}), ["op"]),
     "rooms_lock": cmd("Lock or unlock rooms (all, or the given IDs or names).", "edit", ("rooms",), dict(document_id=DOC, room_ids=IDS, locked=BOOL), ["locked"]),
+    "room": cmd("Rooms (Design › Rooms): add a room from points, bound to the given components (ids or designators), a component_class or a channel, "
+                "else to the components whose origin is inside (empty: none); delete rooms; or set_points to reshape one. Locked rooms are refused.",
+                "edit", ("rooms", "pcb-draw"),
+                dict(SEL, action={"enum": ["add", "delete", "set_points"]}, room_id=S(), room_ids=IDS, name=S(200, minLength=1),
+                     points={"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 2, "maxItems": 2},
+                             "minItems": 3, "maxItems": 4096, "description": "Outline vertices [[x, y], ...] in mm; it must not cross itself."},
+                     component_class=S(200, minLength=1), channel=S(), empty=BOOL), ["action"]),
     "swap_components": cmd("Swap the positions of two or more components.", "edit", ("component-swap",),
                            dict(SEL, anchor={"enum": ["centroid", "origin"]}, swap_text=BOOL)),
     "swap_footprint": cmd("Change a component's footprint: the next or previous size in its family, or a library definition.", "edit", ("component-swap",),
@@ -421,7 +428,7 @@ COVERAGE = {
     "board-edit-vertices": (T, "set_board_outline"), "viaTemplates": (T, "stackup_propose"), "viaStack": (T, "stackup_propose"),
     "fabProfiles": (C, "activate_rule_set"), "rule-sets": (C, "activate_rule_set"), "mc-sync": (T, "replicate_layout"),
     "room-replicate": (T, "replicate_layout"), "room-move": (T, "move_component"), "rooms-fit": (C, "rooms_fit"), "rooms-lock": (C, "rooms_lock"),
-    "rooms-show": I(VIEW),
+    "rooms-show": I(VIEW), "room-delete": (C, "room"),
     "component-classes": (C, "component_classes"), "dynamic-connector": (C, "dynamic_symbol"), "dynamic-connector-pins": (C, "dynamic_symbol"),
     # tools
     "dfa-live": I(VIEW + " Spacing checks run with run_drc."),

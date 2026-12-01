@@ -603,7 +603,7 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleLayerSets"], "layer-sets");
   on(["WaffleDynamicSymbol"], "dynamic-connector", "dynamic-connector-pins");
   register("WaffleGenericPartsUI", {scripts: ["packages/library/generic-parts.js", "packages/library/connector-gen.js", "packages/library/placeholder-parts.js", "packages/library/generic-parts-ui.js", "packages/library/placeholder-ui.js"], css: ["packages/library/generic-parts.css"], deps: ["WaffleLibrary", "WaffleDynamicSymbol", "WaffleSymbolWizard"]}, [..."resistor capacitor polarised electrolytic inductor ferrite diode led crystal fuse testpoint jumper part connector bind placeholder".split(" ").map(a => "generic-" + a), "placeholder-resolve", "dynamic-connector-finalise", "dynamic-connector-add-part"]); // generic parts
-  on(["WaffleRooms"], "room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-replicate", "mc-sync", "multichannel");
+  on(["WaffleRooms"], "room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete", "room-replicate", "mc-sync", "multichannel");
   on(["WaffleECO", "WaffleRooms"], "eco");
   // Lazy-dispatch audit (round 3, bug 4): every action whose handler reaches a lazy module is
   // listed here, so the editor's gate loads it before the handler runs. scripts/click-through.sh
@@ -890,7 +890,7 @@ globalThis.WaffleLazy = (() => {
       ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
     WaffleMultiRoute: [["bus:route-bus", "route-bus", "Interactive bus routing", "Place", "P M", "pcb"]],
     WaffleRooms: [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"], ["rooms-lock", "Lock or unlock rooms", null],
-      ["rooms-show", "Show rooms", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"])
+      ["rooms-show", "Show rooms", null], ["room-delete", "Delete room", null]].map(([id, t, k]) => ["rooms:" + id, id, t, "Design", k, "pcb"])
   };
   // Keys of focused lists in lazy modules (registerCommand `focus`): [id, title, category, keys, focus, extra].
   // The list runs them through WaffleKeymap.focusBinding, so they need no module code and are
@@ -927,7 +927,8 @@ globalThis.WaffleLazy = (() => {
     WaffleMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update Board from Channels", {separator: true}],
       ["design", "room-replicate", "Rooms: Copy Room Formats…", {after: "mc-sync", scope: "pcb"}]],
     WaffleRooms: [["design", "room-move", "Rooms: Move Room", {scope: "pcb"}], ["design", "rooms-fit", "Rooms: Fit Rooms to Components", {after: "room-move", scope: "pcb"}],
-      ["design", "rooms-lock", "Rooms: Lock / Unlock Rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show Rooms", {after: "rooms-lock", scope: "pcb", checkable: true}]]
+      ["design", "rooms-lock", "Rooms: Lock / Unlock Rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show Rooms", {after: "rooms-lock", scope: "pcb", checkable: true}],
+      ["design", "room-delete", "Rooms: Delete Room", {after: "rooms-show", scope: "pcb"}]]
   };
   function stubCommands() {
     const K = globalThis.WaffleKeymap;

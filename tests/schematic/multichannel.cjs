@@ -5,7 +5,7 @@
 // Fixture: synthetic, built from the built-in example (WaffleParts.example) — the analog
 // front end sheet repeated four times by one sheet symbol, Repeat(CH,1,4).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, M = WaffleMultichannel, RM = WaffleRooms;
 // The integration patch (multichannel-integration.py) wires these modules into the shared
 // files; without it only the module-level checks run.
@@ -225,6 +225,60 @@ var world = fourChannels();
   A.validate(p);
 }
 
+}
+
+// 10. Hand-drawn rooms: add with each binding, reshape and delete (model), and Delete Room on the canvas.
+{
+  const part = (id, x, y) => ({id, kind:"part", ref:id.toUpperCase(), def:"d", x, y, angle:0});
+  const board = {...A.sheet("pcb", "Rooms"), items:[part("u1", 2, 2), part("r1", 8, 8), part("c1", 50, 50)]};
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10]], bow = [[0, 0], [10, 10], [10, 0], [0, 10]];
+  const inside = RM.add(board, {points:sq});
+  assert.deepEqual([...inside.members].sort(), ["r1", "u1"], "no binding: the parts whose origin is inside");
+  assert.equal(inside.name, "Room");
+  const listed = RM.add(board, {points:sq, members:["c1"], name:"Room"});
+  assert.equal(listed.name, "Room_2", "names stay unique");
+  assert.deepEqual(RM.members(board, listed).map(p => p.id), ["c1"]);
+  const cls = RM.add(board, {points:sq, componentClass:"Power"});
+  assert.equal(cls.componentClass, "Power"); assert.ok(!cls.members, "a class room lists no members");
+  const chan = RM.add(board, {points:sq, channel:"top/ch1", name:"CH"});
+  assert.equal(chan.channel, "top/ch1"); assert.ok(!chan.members);
+  const empty = RM.add(board, {points:[[20, 20], [30, 20], [30, 30], [20, 30]]});
+  assert.ok(!empty.members && RM.members(board, empty).length === 0, "nothing inside: an empty room");
+  assert.ok(!RM.add(board, {points:sq, members:[]}).members, "members:[] asks for an empty room");
+  assert.throws(() => RM.add(board, {points:bow}), /cross itself/);
+  assert.throws(() => RM.add(board, {points:[[0, 0], [1, 1]]}), /three vertices/);
+  RM.validate(board.rooms);
+  // Reshape: an outline that crosses itself is refused and leaves the room as it was.
+  assert.throws(() => RM.setPoints(board, empty, bow), /cross itself/);
+  assert.deepEqual(empty.points, [[20, 20], [30, 20], [30, 30], [20, 30]]);
+  RM.setPoints(board, empty, [[20, 20], [40, 20], [40, 30], [20, 30]]);
+  assert.deepEqual(RM.bbox(empty.points), [20, 20, 40, 30]);
+  // Delete: only the rooms go; the last one takes doc.rooms with it.
+  assert.deepEqual(RM.remove(board, [listed.id, "nope"]).map(r => r.id), [listed.id]);
+  assert.equal(board.items.length, 3, "components stay");
+  RM.remove(board, RM.list(board).map(r => r.id));
+  assert.ok(!("rooms" in board), "no empty rooms list is stored");
+
+  // Delete Room through the editor action: the selected parts' rooms, one undo step; locked rooms refused.
+  const acts = {}, msgs = [], undo = [], sel = [];
+  const host = {registerAction:(a, f) => {acts[a] = f;}, addRenderer() {}, on() {}, doc:() => board, selection:() => sel, defs:() => new Map(), project:() => ({documents:[board]}),
+    tool:() => "select", redraw() {}, info:m => msgs.push(m), edit:fn => {undo.push(JSON.stringify(board.rooms ?? null)); fn();}};
+  RM.install(host);
+  acts["room-delete"]();
+  assert.match(msgs.at(-1), /no rooms/);
+  const a = RM.add(board, {points:sq, name:"A"}), b = RM.add(board, {points:[[20, 20], [30, 20], [30, 30], [20, 30]], name:"B"});
+  sel.push("u1"); a.locked = true;
+  acts["room-delete"]();
+  assert.match(msgs.at(-1), /Room A is locked/); assert.equal(undo.length, 0, "a locked room is not deleted");
+  delete a.locked;
+  acts["room-delete"]();
+  assert.equal(undo.length, 1); assert.deepEqual(RM.list(board).map(r => r.name), ["B"]); assert.match(msgs.at(-1), /Deleted room A/);
+  board.rooms = JSON.parse(undo.pop());
+  assert.deepEqual(RM.list(board).map(r => r.name), ["A", "B"], "undo restores the room");
+  sel.length = 0; sel.push("u1");
+  RM.remove(board, [b.id]);
+  acts["room-delete"]();
+  assert.ok(!("rooms" in board), "deleting the last room drops doc.rooms");
 }
 
 // 9. Validation of stored rooms.

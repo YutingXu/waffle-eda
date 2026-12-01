@@ -6840,6 +6840,25 @@
    "target": "list_revisions"
   },
   {
+   "action": "room-delete",
+   "commands": [
+    "rooms:room-delete"
+   ],
+   "labels": [
+    "Rooms: Delete Room",
+    "Delete room"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "packages/pcb-editing/rooms.js menuItem",
+    "lazy.js"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
    "action": "room-move",
    "commands": [
     "rooms:room-move"
@@ -10567,6 +10586,7 @@
   "release_revision",
   "rename_document",
   "rename_project",
+  "room",
   "rooms_fit",
   "rooms_lock",
   "rotate",
@@ -10588,11 +10608,11 @@
   "via_fence"
  ],
  "summary": {
-  "command": 121,
-  "headless": 281,
+  "command": 122,
+  "headless": 282,
   "interactive": 319,
   "missing": 0,
   "tool": 160,
-  "total": 600
+  "total": 601
  }
 }

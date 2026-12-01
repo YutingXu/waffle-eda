@@ -253,6 +253,7 @@ class Smoke(unittest.TestCase):
             ("route_tabs", {"document_id": P, "ids": T[:1]}, "plan", False),
             ("rooms_fit", {"document_id": P}, "plan", True),
             ("rooms_lock", {"document_id": P, "locked": True}, "plan", False),  # no rooms in the sample
+            ("room", {"document_id": P, "action": "add", "name": "Sense", "points": [[0, 0], [30, 0], [30, 20], [0, 20]]}, "plan", True),
             ("swap_components", {"document_id": P, "designators": ["R1", "R2"]}, "plan", True),
             ("swap_footprint", {"document_id": P, "designators": ["R1"]}, "plan", True),
             ("export_dxf", {"document_id": P, "layers": ["Silk"]}, None, True),
