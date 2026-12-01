@@ -240,6 +240,35 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.ok(imported.model.documents.some(d=>(d.notes || []).some(t=>/gate offsets/.test(t))),"the import says it too");
 }
 
+// The census pair round trip keeps each power pad on one net: U1's GND@1 is an unwired pwr pin (EAGLE
+// joins it to GND) whose pad EP is on board signal GND, so the written schematic puts it on GND as well.
+// Every written pin on a board signal is on that signal in the schematic, by pin reference or, for a
+// pwr pin that no net references, by EAGLE's join to the net named after the pin.
+{
+  const pair = ["census.sch","census.brd"].map(n=>file(n,fs.readFileSync(path.join(__dirname,"../fixtures/census/eagle",n),"utf8")));
+  const imported = importPair(pair), out = write(imported.model,imported.provenance,{scope:"project"});
+  const X = name => WaffleEagleImport.parseXML(out.files.find(f=>f.name.endsWith(name)).text);
+  const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
+  const sch = X(".sch"), brd = X(".brd"), signal = new Map(), wired = new Map();
+  for (const s of allOf(brd,"signal")) for (const c of allOf(s,"contactref")) signal.set(c.attrs.element+"/"+c.attrs.pad,s.attrs.name);
+  for (const n of allOf(sch,"net")) for (const r of allOf(n,"pinref")) wired.set(r.attrs.part+"/"+r.attrs.gate+"/"+r.attrs.pin,n.attrs.name);
+  const sets = new Map(allOf(sch,"deviceset").map(d=>[d.attrs.name,d])), symbols = new Map(allOf(sch,"symbol").map(s=>[s.attrs.name,s]));
+  const pads = [];
+  for (const part of allOf(sch,"part")) {
+    const set = sets.get(part.attrs.deviceset), device = allOf(set,"device").find(d=>(d.attrs.name || "") === (part.attrs.device || ""));
+    for (const c of device ? allOf(device,"connect") : []) {
+      const gate = allOf(set,"gate").find(g=>g.attrs.name === c.attrs.gate), pin = allOf(symbols.get(gate.attrs.symbol),"pin").find(q=>q.attrs.name === c.attrs.pin);
+      const net = wired.get(part.attrs.name+"/"+c.attrs.gate+"/"+c.attrs.pin) ?? (pin.attrs.direction === "pwr" ? c.attrs.pin.replace(/@\d+$/,"") : null);
+      for (const pad of c.attrs.pad.split(/\s+/)) if (signal.has(part.attrs.name+"/"+pad)) pads.push({pad:part.attrs.name+"/"+pad,direction:pin.attrs.direction,board:signal.get(part.attrs.name+"/"+pad),net});
+    }
+  }
+  const at = pad => pads.find(p=>p.pad === pad);
+  assert.deepEqual([at("U1/EP")?.board,at("U1/EP")?.net,at("U1/EP")?.direction],["GND","GND","pwr"],"U1 EP is on GND in the board and the schematic");
+  assert.deepEqual([at("U1/1")?.board,at("U1/1")?.net],["VCC","VCC"],"VDD, wired to VCC, stays on VCC");
+  // SENSE (board) and SENSE_OUT (schematic) are named apart in the census sources themselves.
+  assert.deepEqual(pads.filter(p=>p.net?.toUpperCase() !== p.board.toUpperCase()).map(p=>p.pad+" "+p.board+"/"+p.net),["U1/2 SENSE/SENSE_OUT"],"no power pad changes net");
+}
+
 // The census board saved as EAGLE reads back with what the import held: keep-outs on their restrict
 // layers (not copper), the pour cutout, pad and via lands with their restring stacks, tenting, paste,
 // corner ratios, via shapes, do-not-populate, part labels and curved copper as arcs. One oblong pad

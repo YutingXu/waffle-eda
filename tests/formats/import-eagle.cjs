@@ -2,7 +2,7 @@
 // Eagle 6–9 XML import (app/packages/import-export-eagle-easyeda/import-eagle.js). Fixtures in tests/fixtures/import are
 // synthetic designs written for this test (MIT, like the rest of the repository).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-eagle", "net-intent", "signals", "rules", "import-link", "library-pairing", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+for (const f of ["model", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-eagle", "net-intent", "signals", "rules", "import-link", "library-pairing", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, I = WaffleImportFormats, enc = new TextEncoder();
 const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8");
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
@@ -205,6 +205,61 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
     sym = L.buildSymbol(L.symbolModel(sym)).symbol;
     assert.deepEqual(art(sym), imported, "editor save " + save + " draws the pin art once");
   }
+}
+
+// Eagle joins a power pin (direction pwr) that no net references to the net named after the pin, on
+// every sheet and ignoring case; a power pin wired to another net stays there. The join is a
+// zero-length named wire on the pin, as the KiCad importer makes for hidden power inputs.
+{
+  const sch = `<?xml version="1.0"?><eagle version="9.6.2"><drawing><schematic><libraries><library name="L">
+    <packages><package name="SO8">${[1, 2, 3, 4, 5, 6, 7].map(n => `<smd name="${n}" x="${n}" y="0" dx="0.5" dy="0.5" layer="1"/>`).join("")}</package>
+      <package name="R0603"><smd name="1" x="-0.8" y="0" dx="0.9" dy="0.9" layer="1"/><smd name="2" x="0.8" y="0" dx="0.9" dy="0.9" layer="1"/></package></packages>
+    <symbols>
+      <symbol name="IC"><pin name="VCC" x="-10.16" y="2.54" length="short" direction="pwr"/><pin name="VDD" x="-10.16" y="-2.54" length="short" direction="pwr"/>
+        <pin name="GND@1" x="-2.54" y="-7.62" length="short" direction="pwr" rot="R90"/><pin name="GND@2" x="2.54" y="-7.62" length="short" direction="pwr" rot="R90"/>
+        <pin name="IO" x="10.16" y="0" length="short" rot="R180"/></symbol>
+      <symbol name="PWR"><pin name="VBAT" x="0" y="5.08" length="short" direction="pwr" rot="R270"/><pin name="AGND" x="0" y="-5.08" length="short" direction="pwr" rot="R90"/></symbol>
+      <symbol name="R"><pin name="1" x="-5.08" y="0" length="short" direction="pas"/><pin name="2" x="5.08" y="0" length="short" direction="pas" rot="R180"/></symbol>
+      <symbol name="GND-SUP"><pin name="GND" x="0" y="0" length="point" direction="sup"/></symbol>
+    </symbols>
+    <devicesets>
+      <deviceset name="IC" prefix="U"><gates><gate name="A" symbol="IC" x="0" y="0"/><gate name="P" symbol="PWR" x="0" y="0" addlevel="request"/></gates>
+        <devices><device name="" package="SO8"><connects><connect gate="A" pin="VCC" pad="1"/><connect gate="A" pin="VDD" pad="2"/><connect gate="A" pin="GND@1" pad="3"/>
+          <connect gate="A" pin="GND@2" pad="4"/><connect gate="A" pin="IO" pad="5"/><connect gate="P" pin="VBAT" pad="6"/><connect gate="P" pin="AGND" pad="7"/></connects></device></devices></deviceset>
+      <deviceset name="R" prefix="R"><gates><gate name="G$1" symbol="R" x="0" y="0"/></gates>
+        <devices><device name="" package="R0603"><connects><connect gate="G$1" pin="1" pad="1"/><connect gate="G$1" pin="2" pad="2"/></connects></device></devices></deviceset>
+      <deviceset name="GND" prefix="SUPPLY"><gates><gate name="1" symbol="GND-SUP" x="0" y="0" addlevel="request"/></gates><devices><device name=""/></devices></deviceset>
+    </devicesets></library></libraries>
+    <parts><part name="U1" library="L" deviceset="IC" device=""/><part name="R1" library="L" deviceset="R" device=""/><part name="SUPPLY1" library="L" deviceset="GND" device=""/></parts>
+    <sheets>
+      <sheet><instances><instance part="U1" gate="A" x="50.8" y="50.8"/></instances>
+        <nets><net name="VCC_3V3"><segment><pinref part="U1" gate="A" pin="VDD"/><wire x1="40.64" y1="48.26" x2="30.48" y2="48.26" width="0.1524" layer="91"/></segment></net></nets></sheet>
+      <sheet><instances><instance part="R1" gate="G$1" x="50.8" y="50.8"/><instance part="SUPPLY1" gate="1" x="40.64" y="50.8"/></instances>
+        <nets><net name="Gnd"><segment><pinref part="R1" gate="G$1" pin="1"/><pinref part="SUPPLY1" gate="1" pin="GND"/><wire x1="45.72" y1="50.8" x2="40.64" y2="50.8" width="0.1524" layer="91"/></segment></net>
+          <net name="VCC"><segment><pinref part="R1" gate="G$1" pin="2"/><wire x1="55.88" y1="50.8" x2="60.96" y2="50.8" width="0.1524" layer="91"/></segment></net></nets></sheet>
+    </sheets></schematic></drawing></eagle>`;
+  const rows = [];
+  const [r] = I.readSet([{name: "power-pins.sch", bytes: enc.encode(sch)}], {fidelity: {add: (kind, status, source, reason) => rows.push({kind, status, source, reason})}});
+  const p = A.project("Eagle"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+  const [s1, s2] = r.documents, defs = new Map(r.library.map(d => [d.id, d]));
+  const U1 = s1.items.find(i => i.ref === "U1"), R1 = s2.items.find(i => i.ref === "R1"), c1 = A.connectivity(s1, defs);
+  assert.deepEqual(["1", "2", "3", "4", "5"].map(n => c1.byPin.get(U1.id + "/" + n)), ["VCC", "VCC_3V3", "Gnd", "Gnd", undefined],
+    "unwired power pins join the nets named after them (GND@1 and GND@2 join Gnd, spelled as the net is); VDD stays on its wire; IO is no power pin");
+  assert.deepEqual(s1.items.filter(i => i.kind === "wire" && i.implicitNet).map(w => [w.net, w.points.length, nearP(w.points[0], w.points[1], 0)]).sort(),
+    [["Gnd", 2, true], ["Gnd", 2, true], ["VCC", 2, true]], "each join is a zero-length named wire");
+  assert.ok(!s2.items.some(i => i.implicitNet), "the supply symbol is a power port, not a joined power pin");
+  const nets = WaffleHierarchy.compile(p, {defs});
+  assert.equal(nets.netOf(s1.id, U1.id, "3"), nets.netOf(s2.id, R1.id, "1"), "the joined Gnd is the Gnd of sheet 2");
+  assert.equal(nets.netOf(s1.id, U1.id, "1"), nets.netOf(s2.id, R1.id, "2"), "the joined VCC is the VCC of sheet 2");
+  assert.notEqual(nets.netOf(s1.id, U1.id, "1"), nets.netOf(s1.id, U1.id, "3"));
+  const review = kind => rows.filter(x => x.kind === kind && /review/.test(x.reason || ""));
+  assert.equal(rows.filter(x => /review/.test(x.reason || "")).length, 2, "one row for the wired-elsewhere pin, one for the unplaced power gate");
+  assert.equal(review("pinref")[0]?.status, "approximated");
+  assert.match(review("pinref")[0].reason, /Power pin VDD is wired to net VCC_3V3, not to the net named after it/);
+  assert.equal(review("part")[0]?.status, "approximated");
+  assert.match(review("part")[0].reason, /Gate P \(add level request\) is not placed; Eagle joins its power pins VBAT, AGND to the nets named after them/);
+  assert.ok(["Unwired power pins joined", "Power pins wired to a net with another name", "Power pins of gates that are not placed"].every(t => r.notes.some(n => n.startsWith(t))));
+  console.log("PASS Eagle power pins: unwired pins join their named nets across sheets; wired-elsewhere pins and unplaced power gates are reported");
 }
 
 assert.throws(() => I.read("lib.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library/></drawing></eagle>')), /No supported documents/);

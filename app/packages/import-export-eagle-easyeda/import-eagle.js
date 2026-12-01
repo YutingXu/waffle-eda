@@ -372,11 +372,23 @@ globalThis.WaffleEagleImport = (() => {
     const gates = kids(kid(sch, "libraries"), "library").flatMap(l => kids(kid(l, "devicesets"), "deviceset").flatMap(d => kids(kid(d, "gates"), "gate")));
     if (gates.some(g => num(g.attrs.x) || num(g.attrs.y))) notes.add("Eagle gate offsets (where a gate is placed when its device is added) are not kept");
     const sheets = kids(kid(sch, "sheets"), "sheet"), documents = [], base = F().stem(name);
-    // Supply parts take the name of the net they sit on.
-    const supplyNet = new Map();
+    // The net each pin reference sits on, on any sheet: supply parts take the name of their net.
+    const pinNet = new Map();
     for (const s of sheets) for (const net of kids(kid(s, "nets"), "net")) for (const seg of kids(net, "segment"))
-      for (const pr of kids(seg, "pinref")) supplyNet.set(pr.attrs.part + "\u001f" + pr.attrs.gate + "\u001f" + pr.attrs.pin, net.attrs.name);
+      for (const pr of kids(seg, "pinref")) pinNet.set(pr.attrs.part + "\u001f" + pr.attrs.gate + "\u001f" + pr.attrs.pin, net.attrs.name);
     const gateDefs = new Map(), sharedGates = sharedPowerGates(sheets, parts, lib);
+    // Eagle joins a power pin (direction pwr) that no net references to the net named after the pin
+    // (GND@1 and GND@2 both join GND), shown or not; a pin wired to a net keeps that net. As the KiCad
+    // importer does for hidden power inputs, a zero-length named wire on the pin makes the join explicit.
+    const powerPins = new Map(), implicit = [], placedGates = new Map();
+    const powerJoins = (doc, inst, symPins, pinAt) => {
+      for (const pin of symPins) {
+        const key = inst.attrs.part + "\u001f" + inst.attrs.gate + "\u001f" + pin.attrs.name;
+        if (pin.attrs.direction !== "pwr" || !pinAt.has(key)) continue;
+        powerPins.set(key, pin);
+        if (!pinNet.has(key)) implicit.push({doc, inst, at: pinAt.get(key), net: pinLabel(pin.attrs.name)});
+      }
+    };
     sheets.forEach((sheet, index) => {
       const doc = A.sheet("schematic", sheets.length > 1 ? base + " " + (index + 1) : base);
       doc.sourceName = name; doc.grid = 2.54;
@@ -388,6 +400,8 @@ globalThis.WaffleEagleImport = (() => {
         const library = lib(part.library, part.library_urn), set = library?.devicesets.get(part.deviceset);
         const gate = kids(kid(set, "gates"), "gate").find(g => g.attrs.name === a.gate), sym = library?.symbols.get(gate?.attrs.symbol);
         if (!sym) { evidence?.drop(inst, "The referenced library symbol is missing."); notes.add("Instances whose library symbol is missing omitted"); return; }
+        if (!placedGates.has(a.part)) placedGates.set(a.part, new Set());
+        placedGates.get(a.part).add(a.gate);
         const device = kids(kid(set, "devices"), "device").find(d => (d.attrs.name || "") === (part.device || ""));
         const padLists = new Map(kids(kid(device, "connects"), "connect").map(c => [c.attrs.gate + "\u001f" + c.attrs.pin, String(c.attrs.pad || "").trim().split(/\s+/).filter(Boolean)]));
         const connects = new Map([...padLists].map(([k, v]) => [k, v[0] || ""]));
@@ -399,12 +413,13 @@ globalThis.WaffleEagleImport = (() => {
           // The power gate sits on another gate of its part: its pins are that gate's shared pins.
           const at = {x: r4(x), y: r4(y), angle, ...(rot.mirror ? {mirror: true} : {})};
           for (const pin of symPins) pinAt.set(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name, A.world([num(pin.attrs.x), -num(pin.attrs.y)], at).map(r4));
+          powerJoins(doc, inst, symPins, pinAt);
           evidence?.use(inst, null, "The power gate is placed on another gate of its part, so its pins import as pins every gate shares.");
           return;
         }
         const supply = !device?.attrs.package && symPins.length > 0 && symPins.every(p => p.attrs.direction === "sup");
         if (supply) {
-          const pin = symPins[0], net = supplyNet.get(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name) || pinLabel(pin.attrs.name);
+          const pin = symPins[0], net = pinNet.get(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name) || pinLabel(pin.attrs.name);
           const local = [(rot.mirror ? -1 : 1) * num(pin.attrs.x), -num(pin.attrs.y)], at = A.world(local, {x, y, angle}).map(r4);
           const style = /gnd|vss|ground/i.test(net) ? "gnd" : /earth|chassis/i.test(net) ? "earth" : "bar";
           // A supply pin points from its connection towards the symbol body.
@@ -466,6 +481,7 @@ globalThis.WaffleEagleImport = (() => {
         if (Object.keys(partParameters).length) item.parameters = partParameters;
         if (rot.mirror) item.mirror = true;
         for (const pin of symPins) pinAt.set(a.part + "\u001f" + a.gate + "\u001f" + pin.attrs.name, A.world([num(pin.attrs.x), -num(pin.attrs.y)], item).map(r4));
+        powerJoins(doc, inst, symPins, pinAt);
         if (gates > 1) item.unit = unit;
         const f = entry.fields[gates > 1 ? unit : 1] || {};
         if (f.ref) item.refAt = f.ref;
@@ -488,9 +504,14 @@ globalThis.WaffleEagleImport = (() => {
         const netName = net.attrs.name || "";
         for (const seg of kids(net, "segment")) {
           const wires = [], sourceWires = kids(seg, "wire"), first = doc.items.length;
-          if (evidence) for (const pr of kids(seg, "pinref")) {
-            const key = pr.attrs.part + "\u001f" + pr.attrs.gate;
-            if (pinAt.has(key + "\u001f" + pr.attrs.pin) || supplied.has(key)) evidence.use(pr, null, "Pin membership is represented by named nets and native connectivity.");
+          for (const pr of kids(seg, "pinref")) {
+            const key = pr.attrs.part + "\u001f" + pr.attrs.gate, power = powerPins.get(key + "\u001f" + pr.attrs.pin);
+            if (evidence && (pinAt.has(key + "\u001f" + pr.attrs.pin) || supplied.has(key))) evidence.use(pr, null, "Pin membership is represented by named nets and native connectivity.");
+            // A power pin wired to a net with another name stays on that net, as in Eagle.
+            if (power && netName.toUpperCase() !== pinLabel(power.attrs.name).toUpperCase()) {
+              evidence?.use(pr, null, "Power pin " + power.attrs.name + " is wired to net " + netName + ", not to the net named after it; review the connection.");
+              notes.add("Power pins wired to a net with another name stay on that net; the Import Report lists them for review");
+            }
           }
           for (const w of sourceWires) F().guard(notes, () => {
             const points = wirePoints(w.attrs);
@@ -553,6 +574,30 @@ globalThis.WaffleEagleImport = (() => {
       doc.notes = notes.list();
       documents.push(doc);
     });
+    // The join takes the spelling of a net or supply that already has the name (Eagle ignores
+    // case), so it is the same net on every sheet.
+    const spelled = new Map();
+    for (const n of [...sheets.flatMap(s => kids(kid(s, "nets"), "net").map(net => net.attrs.name || "")), ...documents.flatMap(d => d.items.filter(i => i.kind === "power").map(i => i.text))])
+      if (n && !spelled.has(n.toUpperCase())) spelled.set(n.toUpperCase(), n);
+    for (const {doc, inst, at, net} of implicit) {
+      if (!net) continue;
+      doc.items.push({id: A.id(), kind: "wire", points: [at, at.slice()], net: spelled.get(net.toUpperCase()) ?? net, implicitNet: true});
+      evidence?.produced(inst, doc, doc.items.length - 1);
+      notes.add("Unwired power pins joined the nets named after them through zero-length named wires");
+    }
+    // A gate that is not placed (a power gate with add level request) has no pins on any sheet, so
+    // the joins Eagle makes for its power pins have nothing to sit on. The report names them.
+    for (const [ref, gatesPlaced] of placedGates) {
+      const sourcePart = parts.get(ref), part = sourcePart.attrs, library = lib(part.library, part.library_urn), set = library?.devicesets.get(part.deviceset);
+      for (const g of kids(kid(set, "gates"), "gate")) {
+        if (gatesPlaced.has(g.attrs.name)) continue;
+        const power = kids(library.symbols.get(g.attrs.symbol), "pin").filter(p => p.attrs.direction === "pwr").map(p => p.attrs.name);
+        if (!power.length) continue;
+        evidence?.use(sourcePart, null, "Gate " + g.attrs.name + (g.attrs.addlevel ? " (add level " + g.attrs.addlevel + ")" : "") + " is not placed; Eagle joins its power pins " +
+          power.join(", ") + " to the nets named after them, and the schematic does not show those connections; review them.");
+        notes.add("Power pins of gates that are not placed have no schematic connection; the Import Report lists them for review");
+      }
+    }
     if (sheets.length > 1) notes.add("Each Eagle sheet became a schematic document. Nets join across sheets by name");
     const list = notes.list();
     for (const d of documents) d.notes = list.slice();
