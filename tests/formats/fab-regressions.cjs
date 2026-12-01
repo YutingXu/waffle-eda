@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "impedance", "rigid-flex", "rules", "viastack", "board-shape", "board-shape-editing", "polygon-pour", "drc-pours", "bom", "fab-outputs", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check} = require("./gerber-check.cjs");
-const {compareLayer, compareOutlines, parseExcellon, parseGerber} = require("./gerber-compare.cjs");
+const {compareLayer, compareOutlines, parseExcellon, parseGerber, rasterize} = require("./gerber-compare.cjs");
 const A = Atrium, F = AtriumFabOutputs, PP = AtriumPolygonPour, date = new Date(2026, 10, 18, 10, 30, 0);
 function board(name) {
   const p = A.project(name, AtriumParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
@@ -414,6 +414,8 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
 // From the e2e corpus: esp32c3-haptic's bottom-silk pixel logo, whose 1.2 x 0.6 mm hole meets
 // its outline at one corner (Gerber §4.10.3: a contour must not touch itself), and a saved
 // TrueType glyph of snes-tap that doubles back 8 µm across its own edge (a self-crossing).
+// Both are written in dark polarity only: a line drawn earlier under the logo's hole, under the
+// glyph and under a hole touching its outline at a vertex stays on the rendered film.
 {
   const {p, pcb} = board("Pinch");
   const logo = [[30.3999773, -27.50001104], [30.3999773, -28.10000984], [31.5999749, -28.10000984], [31.5999749, -27.50001104], [32.1999737, -27.50001104],
@@ -429,17 +431,53 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
     [31.5999749, -26.90001224], [31.5999749, -26.30001344], [30.9999761, -26.30001344], [30.9999761, -27.50001104]].map(([x, y]) => [x, y + 50]);
   const glyph = [[82.11141973608613, -89.57690663742983], [82.13642523835253, -89.57921768222225], [82.14469877791942, -89.5806043090977],
     [82.13624035478679, -89.58106651805618], [82.16970941584042, -89.57653687026304], [82.2, -89.2], [82.1, -89.2]].map(([x, y]) => [x - 60, y + 100]);
-  pcb.items.push({id: "logo", kind: "graphic", layer: "Bottom silk", points: logo, closed: true, fill: true, width: 0},
+  const line = (id, layer, points) => ({id, kind: "graphic", layer, points, width: .2});
+  pcb.items.push(line("under-hole", "Bottom silk", [[33, 24], [35, 24]]), line("under-glyph", "Silk", [[22.12, 10.3], [22.18, 10.3]]),
+    {id: "logo", kind: "graphic", layer: "Bottom silk", points: logo, closed: true, fill: true, width: 0},
     {id: "glyph", kind: "graphic", layer: "Silk", points: glyph, closed: true, fill: true, width: 0},
     {id: "tie", kind: "graphic", layer: "Silk", points: [[40, 30], [44, 34], [44, 30], [40, 34]], closed: true, fill: true, width: 0});
-  const out = F.build(p, pcb, {date});
+  const out = F.build(p, pcb, {date, origin: "absolute"});
   for (const ext of [".GTO", ".GBO"]) assert.deepEqual(check(file(out, ext), {x2: true}).issues, [], ext);
-  // The logo is its outline plus the hole, cleared; the glyph and the bow tie are two ink loops each.
   const gbo = file(out, ".GBO"), gto = file(out, ".GTO");
-  assert.match(gbo, /G37\*\n%LPC\*%\nG36\*\n(?:X\d+Y\d+D0[12]\*\n){5}G37\*\n%LPD\*%/, "the corner-touching hole is cleared");
-  assert.equal(gbo.match(/G36\*/g).length, 2);
+  for (const [name, text] of [["GBO", gbo], ["GTO", gto]]) assert.doesNotMatch(text, /%LPC/, name + " has no clear polarity");
+  // Rendered film, model (x, y) at CAM (x, -y): ink where ink is, nothing in the hole but the line.
+  const film = text => { const {shapes} = parseGerber(text); return (x, y) => rasterize(shapes, {x0: x - .005, y0: -y - .005, w: 1, h: 1, s: .01})[0]; };
+  const bottom = film(gbo), top = film(gto);
+  assert.equal(bottom(34, 24), 1, "the line under the logo's hole survives the logo");
+  assert.equal(bottom(34, 24.2), 0, "the logo's corner-touching hole stays open");
+  // Every 0.6 mm logo pixel (at its centre and off the line) is ink exactly where the source
+  // outline (even-odd) or the line puts it.
+  const evenOdd = (ring, x, y) => { let odd = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [px, py] = ring[i], [qx, qy] = ring[j]; if ((py > y) !== (qy > y) && x < qx + (y - qy) * (px - qx) / (py - qy)) odd = !odd; } return odd; };
+  let pixels = 0;
+  for (let i = 0; i < 11; i++) for (let j = 0; j < 11; j++) for (const dy of [0, .2]) {
+    const x = 30.7 + .6 * i, y = 21 + .6 * j + dy, want = evenOdd(logo, x, y) || Math.abs(y - 24) < .1 && x > 33 && x < 35;
+    assert.equal(bottom(x, y), want ? 1 : 0, "logo film at " + x.toFixed(2) + "," + y.toFixed(2));
+    pixels += want;
+  }
+  assert.ok(pixels > 80, "the logo has ink");
+  assert.equal(top(22.15, 10.3), 1, "the glyph and the line under it");
+  assert.equal(top(22.15, 10.6), 1, "glyph ink");
+  assert.deepEqual([top(41, 32), top(43, 32), top(42, 31), top(42, 33)], [1, 1, 0, 0], "bow tie: two lobes of ink");
+  // The logo is fractured into hole-free pieces; the glyph and the bow tie are two ink loops each.
+  assert.ok(gbo.match(/G36\*/g).length > 2, "the logo is written as pieces");
   assert.equal(gto.match(/G36\*/g).length, 4);
-  assert.doesNotMatch(gto, /%LPC/, "crossing loops are ink, not holes");
+  // A region with holes whose hole meets the outline at a vertex (no cut-in can reach it) and an
+  // ordinary hole, over a line drawn first: dark pieces only, and the line still shows in the hole.
+  {
+    const {p, pcb} = board("Touch"), model = F.analyse(p, pcb), silk = model.layers.get("Silk");
+    silk.push({t: "stroke", points: [[21, 22], [25, 22]], width: .2},
+      {t: "region", points: [[20, 20], [24, 20], [24, 22], [24, 24], [20, 24]], holes: [[[24, 22], [22, 21], [22, 23]], [[20.5, 20.5], [21.5, 20.5], [21.5, 21.5], [20.5, 21.5]]]});
+    const layer = F.gerberLayers(model).find(row => row.key === "Silk"), text = F.gerber(model, layer, F.settle({date, origin: "absolute"})).content;
+    assert.deepEqual(check(text, {x2: true}).issues, [], "touching hole");
+    assert.doesNotMatch(text, /%LPC/);
+    const lit = film(text);
+    assert.equal(lit(23, 22), 1, "the line under the touching hole survives");
+    assert.equal(lit(23, 22.35), 0, "the touching hole stays open");
+    assert.equal(lit(21, 21), 0, "the ordinary hole stays open");
+    for (const [x, y] of [[20.2, 22], [23.8, 20.4], [23.8, 23.6], [22, 20.2], [21, 23.5]]) assert.equal(lit(x, y), 1, "ink at " + x + "," + y);
+    const pieces = F.fracture([[0, 0], [10, 0], [10, 10], [6, 10], [5, 5], [4, 10], [0, 10]], [[[5, 5], [7, 2], [3, 2]]]);
+    assert.ok(pieces.length >= 2 && pieces.every(r => F.simpleLoops(r) === null), "fracture gives simple pieces");
+  }
   // Simple contours are untouched, and cut-ins are not split.
   assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 10], [0, 10]]), null);
   assert.equal(F.simpleLoops([[0, 0], [10, 0], [10, 5], [7, 5], [7, 3], [3, 3], [3, 7], [7, 7], [7, 5], [10, 5], [10, 10], [0, 10]]), null);

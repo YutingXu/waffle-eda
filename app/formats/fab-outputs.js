@@ -847,7 +847,7 @@ globalThis.AtriumFabOutputs = (() => {
   // hit point. Works on integer output coordinates so the cut-ins stay exactly
   // horizontal. Holes whose ray is degenerate (touching, or ending on another
   // cut-in) or that share a vertex with the contour or an earlier hole are
-  // returned in `failed` for clear-polarity plotting.
+  // returned in `failed`; the writer then fractures the region (fracture()).
   function cutIns(outer, holes) {
     const area = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
     const key = p => p[0] + "," + p[1];
@@ -937,8 +937,8 @@ globalThis.AtriumFabOutputs = (() => {
   // crossing and at each vertex lying on another edge, splits the contour at every vertex it
   // visits twice other than a cut-in end, and sorts the simple loops by the nonzero winding number
   // of the whole contour just inside each: [{points, hole}], largest first, where a hole is a loop
-  // around a gap (a hole that touches its outline). Largest first draws a loop before any loop
-  // nested in it. A contour that is already simple returns null, so valid output is unchanged.
+  // around a gap (a hole that touches its outline). A contour that is already simple returns null,
+  // so valid output is unchanged.
   function simpleLoops(q) {
     const n = q.length, key = p => p[0] + "," + p[1], same = (a, b) => a[0] === b[0] && a[1] === b[1];
     if (n < 3) return null;
@@ -1009,6 +1009,46 @@ globalThis.AtriumFabOutputs = (() => {
       const a = loop[best], b = loop[(best + 1) % loop.length], side = Math.sign(area(loop)) * 1e-3 / len;
       return {points: loop, hole: !winding([(a[0] + b[0]) / 2 - (b[1] - a[1]) * side, (a[1] + b[1]) / 2 + (b[0] - a[0]) * side])};
     });
+  }
+
+  // A region with holes that cannot all take cut-ins (a hole touching the outline or another hole,
+  // or a degenerate cut-in ray) as hole-free pieces, all in the region's own polarity: clearing
+  // the holes instead would also erase artwork drawn earlier on the film. The region is cut into
+  // horizontal bands at the top and bottom of every hole and at every point where two of its
+  // rings meet; inside a band each hole spans the full height, so every piece of
+  // (outline - holes) ∩ band is a simple polygon with no hole. The pieces come from the pour
+  // engine's integer overlay (AtriumPolygonPour.boolean) on output coordinates, so no new
+  // geometry code is needed. Returns null when the overlay is unavailable or a piece still has
+  // a hole.
+  function fracture(outer, holes) {
+    if (!globalThis.AtriumPolygonPour && typeof require === "function") { try { require("../pcb/polygon-pour.js"); } catch {} }
+    const P = globalThis.AtriumPolygonPour;
+    if (!P?.boolean || !outer.length) return null;
+    const area = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
+    const key = p => p[0] + "," + p[1], ccw = r => area(r) < 0 ? r.slice().reverse() : r, cw = r => area(r) > 0 ? r.slice().reverse() : r;
+    const rings = [ccw(outer), ...holes.filter(h => h.length >= 3).map(cw)];
+    const ys = new Set(), seen = new Map();
+    for (const h of rings.slice(1)) { const y = h.map(p => p[1]); ys.add(Math.min(...y)); ys.add(Math.max(...y)); }
+    rings.forEach((r, k) => { for (const p of r) { const was = seen.get(key(p)); if (was != null && was !== k || was === k && r.filter(q => q[0] === p[0] && q[1] === p[1]).length > 1) ys.add(p[1]); seen.set(key(p), k); } });
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, y] of rings[0]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const cuts = [y0, ...[...ys].filter(y => y > y0 && y < y1).sort((a, b) => a - b), y1], pieces = [];
+    // The overlay runs on doubled output coordinates (even integers, so its own centring is an
+    // integer too) at resolution 1: for a region up to 16 mm across every vertex and band edge
+    // stays exactly on the output grid; a larger one snaps to the overlay's coarser grid.
+    const cx = Math.round((x0 + x1) / 2), cy = Math.round((y0 + y1) / 2), rel = r => r.map(p => [2 * (p[0] - cx), 2 * (p[1] - cy)]);
+    const shape = rings.map(rel);
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      const a = 2 * (cuts[k] - cy), b = 2 * (cuts[k + 1] - cy), l = 2 * (x0 - cx - 1), r = 2 * (x1 - cx + 1);
+      let islands;
+      try { islands = P.boolean([shape, [[[l, a], [r, a], [r, b], [l, b]]]], w => w[0] > 0 && w[1] !== 0, 1); } catch { return null; }
+      for (const island of islands) {
+        if (island.holes.length) return null;
+        const ring = island.outline.map(p => [Math.round(p[0] / 2) + cx, Math.round(p[1] / 2) + cy]);
+        if (ring.length >= 3) pieces.push(ring);
+      }
+    }
+    return pieces.length ? pieces : null;
   }
 
   // ---------------------------------------------------------------------------
@@ -1175,7 +1215,7 @@ globalThis.AtriumFabOutputs = (() => {
     }
     // Own value on the pad or via, then the design rules (unless the dialog
     // overrides them), then the dialog value.
-    let flashes = 0, regions = 0, draws = 0, clearHoles = 0;
+    let flashes = 0, regions = 0, draws = 0, fractured = 0;
     if (layer.key === "outline") {
       const width = o.profileWidth ?? DEFAULT_PROFILE_WIDTH;
       if (model.boardShape) draws += profile(model.boardShape, width);
@@ -1189,19 +1229,46 @@ globalThis.AtriumFabOutputs = (() => {
         if (want !== polarity) { lines.push("%LP" + want + "*%"); polarity = want; }
       };
       const plotted = o.plottedFeature;
-      // A region contour that touches or crosses itself (simpleLoops) plots as its simple loops:
-      // ink loops in polarity `ink`, loops around a gap in polarity `gap` (a dark region's gaps are
-      // cleared, spec 2026.05 §4.10.4.6; a cleared hole's gaps are the region's ink again). A clear
-      // region's gaps cannot be drawn (gap null), so such a region stays as drawn.
-      function regionLoops(raw, ink, gap) {
-        const q = prepared(raw), loops = q.length >= 3 && simpleLoops(q);
-        if (!loops || !gap && loops.some(l => l.hole)) { if (emitContour(q)) regions++; return; }
-        for (const loop of loops) {
-          setPolarity(loop.hole ? gap : ink);
-          if (contourOf(loop.points)) regions++;
-          if (loop.hole && gap === "C") clearHoles++;
-        }
+      // An artwork region in polarity `ink` ("D", or "C" for a source knockout), written in that
+      // polarity only, so it never erases other artwork on the film. A simple outline with simple
+      // holes takes cut-ins as before. An outline that touches or crosses itself (simpleLoops) is
+      // written as its ink loops, each with the gaps and holes it encloses; a loop whose holes
+      // cannot all take a valid cut-in is fractured into hole-free pieces (fracture()).
+      function inkRegion(raw, holes, ink) {
         setPolarity(ink);
+        const q = prepared(raw), loops = q.length >= 3 && simpleLoops(q);
+        if (!loops) {
+          if (!holes.length) { if (emitContour(q)) regions++; return; }
+          return inkLoop(raw, holes, ink);
+        }
+        const inks = loops.filter(l => !l.hole).map(l => ({points: l.points, holes: []}));
+        const inside = (ring, hole) => {
+          let best = 0, len = -1;
+          hole.forEach((a, i) => { const b = hole[(i + 1) % hole.length], l = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2; if (l > len) { len = l; best = i; } });
+          const a = hole[best], b = hole[(best + 1) % hole.length], x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+          let odd = false;
+          for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+            const p = ring[i], r = ring[j];
+            if ((p[1] > y) !== (r[1] > y) && x < r[0] + (y - r[1]) * (p[0] - r[0]) / (p[1] - r[1])) odd = !odd;
+          }
+          return odd;
+        };
+        // Each gap or hole belongs to the smallest ink loop around it (loops come largest first).
+        for (const hole of [...loops.filter(l => l.hole).map(l => l.points), ...holes]) {
+          const owner = inks.findLast(l => inside(l.points, hole)) || inks[0];
+          owner?.holes.push(hole);
+        }
+        for (const loop of inks) inkLoop(loop.points, loop.holes, ink);
+      }
+      function inkLoop(outer, holes, ink) {
+        setPolarity(ink);
+        if (!holes.length) { if (contourOf(outer)) regions++; return; }
+        const c = cutIns(outer, holes), q = prepared(c.ring);
+        if (!c.failed.length && !(q.length >= 3 && simpleLoops(q))) { if (emitContour(q)) regions++; return; }
+        const pieces = fracture(prepared(outer), holes.map(prepared));
+        if (!pieces) throw Error("An artwork region has a cutout that cannot be encoded in Gerber.");
+        for (const piece of pieces) if (contourOf(piece)) regions++;
+        fractured++;
       }
       for (const f of features) {
         if (f.t !== "pour") continue;
@@ -1236,18 +1303,8 @@ globalThis.AtriumFabOutputs = (() => {
         if (f.t === "region" && f.holes?.length) {
           regionAttr(f.fn);
           const ring = r => r.map(out).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
-          const c = cutIns(ring(f.points), f.holes.map(ring));
-          regionLoops(c.ring, clear ? "C" : "D", clear ? null : "C");
-          // Holes that cannot take a clean horizontal cut-in are cleared
-          // with clear polarity instead (spec 2026.05 §4.10.4.6).
-          if (c.failed.length) {
-            if (clear) throw Error("A clear artwork region has a cutout that cannot be encoded in Gerber.");
-            setPolarity("C");
-            for (const h of c.failed) regionLoops(h, "C", "D");
-            setPolarity("D");
-            clearHoles += c.failed.length;
-          }
-        } else if (f.t === "region") { regionAttr(f.fn); regionLoops(f.points.map(out), clear ? "C" : "D", clear ? null : "C"); }
+          inkRegion(ring(f.points), f.holes.map(ring), clear ? "C" : "D");
+        } else if (f.t === "region") { regionAttr(f.fn); inkRegion(f.points.map(out), [], clear ? "C" : "D"); }
         else if (f.t === "stroke") {
           if (f.arc) arcStroke(f.arc, f.points, f.width, f.fn);
           else stroke(f.points, f.width, f.fn);
@@ -1293,7 +1350,7 @@ globalThis.AtriumFabOutputs = (() => {
       header.push("%ADD" + a.code + a.def + "*%");
     }
     if (fn) header.push("%TD.AperFunction*%");
-    return {content: [...header, ...lines, "M02*", ""].join("\n"), stats: {flashes, regions, draws, apertures: apertures.size, ...(clearHoles ? {clearHoles} : {})}};
+    return {content: [...header, ...lines, "M02*", ""].join("\n"), stats: {flashes, regions, draws, apertures: apertures.size, ...(fractured ? {fractured} : {})}};
   }
 
   // ---------------------------------------------------------------------------
@@ -2225,5 +2282,5 @@ globalThis.AtriumFabOutputs = (() => {
 
   return Object.freeze({open, analyse, plan, build, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, padShape, padGeom, expandPad, padOutline, pourStatus, copperText, defaults, settle, glyphs, cutIns,
-    plotPad, stepArtwork, tidy, simpleLoops, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
+    plotPad, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();
