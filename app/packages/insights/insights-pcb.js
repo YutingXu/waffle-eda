@@ -402,16 +402,17 @@ globalThis.WaffleInsightsPCB = (() => {
       }
       for (const x of r.returns || []) {
         if (x.status === "ok" || (x.kind !== "missing-via" && x.kind !== "net-change")) continue;
-        const refs = [...new Set([...(x.refsFrom || []), ...(x.refsTo || [])].map(q => q.net).filter(Boolean))];
+        const refs = [...new Set([...(x.refsFrom || []), ...(x.refsTo || [])].map(q => q.net).filter(n => n && n !== "(plane)"))];
         let fix = null;
         if (x.kind === "missing-via" && RP?.suggest) {
           let sug = null;
           try { sug = RP.suggest(siContext(ctx), x, {distance: s.viaDistance, outline: ctx.doc.outline}); } catch { sug = null; }
-          if (sug) fix = {label: t("insights.return.fix_via", {net: sug.net}), preview: {kind: "via", at: sug.at, diameter: sug.diameter},
+          if (sug && sug.net && sug.net !== "(plane)") fix = {label: t("insights.return.fix_via", {net: sug.net}), preview: {kind: "via", at: sug.at, diameter: sug.diameter},
             apply(doc) { const v = RP.apply(doc, sug, {drill: G.WafflePref?.get?.("pcb.viaDrill", .3) ?? .3}); return [v.id]; }};
         }
+        const capNets = refs.length >= 2 ? refs.join(" / ") : refs.length ? refs[0] + " / unassigned plane" : "unassigned planes";
         const message = x.kind === "missing-via" ? t("insights.return.via", {net, from: layerName(x.from), to: layerName(x.to), ref: refs[0] || "reference", distance: N(s.viaDistance)})
-          : t("insights.return.cap", {net, from: layerName(x.from), to: layerName(x.to), nets: refs.join(" / "), distance: N(s.capDistance)});
+          : t("insights.return.cap", {net, from: layerName(x.from), to: layerName(x.to), nets: capNets, distance: N(s.capDistance)});
         out.push({objects: [x.via], at: x.at, net, severity: "advice", message, fix, sig: [x.kind, x.from, x.to, refs.join("/")].join("|")});
       }
     }

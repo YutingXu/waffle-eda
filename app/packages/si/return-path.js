@@ -29,7 +29,7 @@ globalThis.WaffleReturnPath = (() => {
   function suggest(ctx, row, o = {}) {
     const via = ctx.vias.find(v => v.id === row.via), r = via?.r ?? .3, size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
     const ring = Math.max(r + size / 2 + clear, Math.min(o.distance ?? 1, r + size + clear) * .9);
-    const ref = (row.refsFrom || []).find(a => (row.refsTo || []).some(b => b.net === a.net))?.net;
+    const ref = (row.refsFrom || []).find(a => a.net && a.net !== "(plane)" && (row.refsTo || []).some(b => b.net === a.net))?.net;
     if (!ref) return null;
     for (let k = 0; k < 16; k++) {
       const ang = (k % 8) * Math.PI / 4 + (k >= 8 ? Math.PI / 8 : 0), d = k >= 8 ? ring * 1.25 : ring;
@@ -79,8 +79,10 @@ globalThis.WaffleReturnPath = (() => {
       if (r.layerChange !== false) for (const x of rep.returns) {
         if (x.status === "ok") continue;
         const sug = x.kind === "missing-via" ? suggest(ctx, x, {distance: r.distance}) : null;
+        const netNames = [...new Set([...(x.refsFrom || []), ...(x.refsTo || [])].map(q => q.net).filter(n => n && n !== "(plane)"))];
+        const capPair = netNames.length >= 2 ? netNames.join(" and ") : netNames.length ? netNames[0] + " and the unassigned plane" : "the unassigned planes";
         const detail = x.kind === "missing-via" ? "Layer change " + x.from + " → " + x.to + (x.chain ? " (" + x.chain.kind + " vias)" : "") + ": no stitching via or via chain within " + r.distance + " mm. Fix: " + (sug ? "add a " + sug.net + " via at (" + sug.at.join(", ") + ")." : "add a via of the reference net next to the signal via (Tools › Stitching › Return Path Vias).")
-          : x.kind === "net-change" ? "Reference changes net at " + x.from + " → " + x.to + " with no stitching capacitor within " + r.capDistance + " mm. Fix: place a capacitor between " + [...new Set([...(x.refsFrom || []), ...(x.refsTo || [])].map(q => q.net))].join(" and ") + " next to the via."
+          : x.kind === "net-change" ? "Reference changes net at " + x.from + " → " + x.to + " with no stitching capacitor within " + r.capDistance + " mm. Fix: place a capacitor between " + capPair + " next to the via."
           : "No reference plane on one side of the layer change " + x.from + " → " + x.to + ".";
         flag(r, {id: x.via, title: "Net " + x.net + " via " + x.from + " → " + x.to, what: "Return path", detail, at: x.at, kind: x.kind, ...(sug ? {fix: sug} : {}), ...(x.distance != null ? {actual: x.distance} : {})});
       }

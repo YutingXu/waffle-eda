@@ -214,8 +214,42 @@ test("return-path check and fixer", () => {
   assert.ok(c.every(x => x.ok));
   // Same reference plane on both layers: no return via needed.
   const b2 = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Inner 2"), via(30, 20, "SIG")]);
-  b2.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"]);
+  b2.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"], [, "GND"]);
   assert.equal(F.returnPaths(b2, defs, {net:"GND"}).length, 0);
+  // VCC vs GND plane separation: a VCC plane does not satisfy a GND reference check, nor does an unassigned Plane.
+  const bVcc = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Inner 2"), via(30, 20, "SIG")]);
+  bVcc.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"], [, "VCC"]);
+  assert.equal(F.returnPaths(bVcc, defs, {net:"GND"}).length, 1, "VCC plane is not a GND reference");
+  assert.equal(F.returnPaths(bVcc, defs, {net:"VCC"}).length, 0, "VCC plane is a common VCC reference");
+  const bUnassigned = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Inner 2"), via(30, 20, "SIG")]);
+  bUnassigned.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"]);
+  assert.equal(F.returnPaths(bUnassigned, defs, {net:"GND"}).length, 1, "unassigned Plane is not treated as GND");
+  // Two Plane layers with VCC vs GND: VCC plane does not match GND refNets, and plane label formats + layerNames + planeNets work.
+  const bTwo = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"), via(30.4, 20, "GND")]);
+  bTwo.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"], [, "VCC", "VCC"]);
+  assert.deepEqual(F.returnPaths(bTwo, defs, {net:"VCC", distance:1}).map(x => [x.ok, x.refLayers]), [[false, ["Inner 1", "Inner 2"]]], "GND via does not stitch VCC planes");
+  const bNames = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG")]);
+  bNames.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"]);
+  bNames.planeNets = {"Inner 1": "GND"};
+  bNames.layerNames = {"Inner 2": "GND_Plane"};
+  assert.deepEqual(F.returnPaths(bNames, defs, {net:"GND", distance:1}).map(x => x.refLayers), [["Inner 1", "Inner 2"]]);
+  // Blind/buried return vias: a blind via not reaching all c.refLayers does not count as stitching.
+  const bSpan = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"),
+    {...via(30.4, 20, "GND"), fromLayer:"Top", toLayer:"Inner 1"}]);
+  bSpan.stackup = WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"], [, "GND", "GND"]);
+  assert.deepEqual(F.returnPaths(bSpan, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[false, null]], "Top..Inner 1 blind via does not stitch Inner 2");
+  bSpan.items.push({...via(30.5, 20, "GND"), fromLayer:"Inner 1", toLayer:"Inner 2"});
+  assert.deepEqual(F.returnPaths(bSpan, defs, {net:"GND", distance:1}).map(x => [x.ok, x.nearest]), [[true, 0.5]], "Inner 1..Inner 2 buried via stitches both planes");
+  // Unpoured powerPlane polygon on a Plane layer resolves by its polygon net (not blindly matching GND), and shelved polygons do not act as active planes.
+  const bPolyPlane = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Inner 2"), via(30, 20, "SIG"),
+    {id:id(), kind:"polygon", layer:"Inner 1", net:"VCC", points:rect(0, 0, 60, 40), powerPlane:{sourceLayer:"PLANE1"}}]);
+  bPolyPlane.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"], [, "GND"]);
+  assert.equal(F.returnPaths(bPolyPlane, defs, {net:"GND"}).length, 1, "unpoured VCC powerPlane polygon overrides layer label");
+  assert.equal(F.returnPaths(bPolyPlane, defs, {net:"VCC"}).length, 0, "unpoured VCC powerPlane polygon matches VCC");
+  const bShelvedPlane = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Inner 2"), via(30, 20, "SIG"),
+    {id:id(), kind:"polygon", layer:"Inner 1", net:"GND", points:rect(0, 0, 60, 40), shelved:true}]);
+  bShelvedPlane.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"], [, "GND"]);
+  assert.equal(F.returnPaths(bShelvedPlane, defs, {net:"GND"}).length, 1, "shelved polygon on Plane layer does not act as solid plane");
 });
 
 test("DRC: Return Path Vias rule (when rules.js carries the patch)", () => {

@@ -104,27 +104,85 @@ globalThis.WaffleSI = (() => {
     return {next, fext, lsat, saturated: length >= lsat};
   }
 
+  function collectBoardNets(doc) {
+    const nets = new Set();
+    for (const i of doc.items || []) {
+      if (i.net) nets.add(i.net);
+      if (i.kind === "part" && i.pinNets) for (const n of Object.values(i.pinNets)) if (n) nets.add(n);
+    }
+    for (const r of doc.pcbDrawing?.pours || []) if (r.net) nets.add(r.net);
+    return nets;
+  }
+  const GENERIC_PLANE_RE = /^(?:internal[\s_-]*)?plane(?:[\s_-]*\d*)?$/i;
+  function planeNetFromLabel(raw, getBoardNets) {
+    const name = String(raw || "").trim();
+    if (!name || GENERIC_PLANE_RE.test(name)) return null;
+    const nets = getBoardNets();
+    if (nets.has(name)) return name;
+    const m = /\(([^)]+)\)/.exec(name);
+    const inner = m ? m[1].trim() : "";
+    const stripped = name.replace(/(?:^|[_\-\s]+)plane(?=$|[_\-\s])/ig, " ").replace(/^[_\-\s]+|[_\-\s]+$/g, "").replace(/\s+/g, " ");
+    for (const c of [inner, stripped]) if (c && nets.has(c)) return c;
+    for (const c of [inner, stripped]) if (c && c !== name && !/\s/.test(c) && POWER.test(c)) return c;
+    if (!/\s/.test(name) && POWER.test(name)) return name;
+    return null;
+  }
+  function planeNetOf(doc, key, layerRec, getBoardNets, pours) {
+    const explicit = [layerRec?.net, layerRec?.planeNet, doc?.planeNets?.[key]].find(v => typeof v === "string" && v.trim());
+    if (explicit) return explicit.trim();
+    const primary = String(layerRec?.name || "").trim();
+    const fromPrimary = planeNetFromLabel(primary, getBoardNets);
+    if (fromPrimary) return fromPrimary;
+    const fallback = String(doc?.layerNames?.[key] || "").trim();
+    if (fallback && fallback !== primary) {
+      const fromFallback = planeNetFromLabel(fallback, getBoardNets);
+      if (fromFallback) return fromFallback;
+    }
+    if (pours?.length) {
+      const pourNets = [...new Set(pours.map(r => r.net).filter(Boolean))];
+      if (pourNets.length === 1) return pourNets[0];
+    }
+    return "(plane)";
+  }
+  function planeNet(doc, defs, key, layerRec, extra) {
+    const rec = layerRec ?? globalThis.WaffleStackup?.get?.(doc, defs)?.layers?.find(l => l.key === key);
+    const getBoardNets = extra?.getBoardNets ?? (() => collectBoardNets(doc));
+    const pours = extra?.pours ?? (doc?.pcbDrawing?.pours || []).filter(r => r.layer === key);
+    return planeNetOf(doc, key, rec, getBoardNets, pours);
+  }
+
   // ------------------------------------------------------------------ copper index
   // Reference copper of one layer: regions with rings (flat Float64Arrays, even-odd), edges
   // bucketed into horizontal bands for point and segment queries.
-  function copperIndex(doc, defs, key, type, notes) {
-    const regs = [], Pours = globalThis.WafflePCBPours;
+  function copperIndex(doc, defs, key, type, notes, extra) {
+    const regs = [], cutouts = [], Pours = globalThis.WafflePCBPours;
     const pours = (doc.pcbDrawing?.pours || []).filter(r => r.layer === key);
-    const poured = new Set(pours.map(r => r.polygon).filter(v => v != null)), pourNets = new Set(pours.filter(r => r.polygon == null).map(r => r.net || ""));
+    const poured = new Set(), pourNets = new Set();
     const flat = pts => { const a = new Float64Array(pts.length * 2); pts.forEach((p, i) => { a[2 * i] = +p[0]; a[2 * i + 1] = +p[1]; }); return a; };
-    if (pours.length && Pours?.contours) for (const r of pours) { try { regs.push({net: r.net || "", rings: Pours.contours(r), source: "pour"}); } catch { /* unreadable region */ } }
-    let assumed = 0;
+    if (pours.length && Pours?.contours) for (const r of pours) {
+      try {
+        regs.push({net: r.net || "", rings: Pours.contours(r), source: "pour"});
+        if (r.polygon != null) poured.add(r.polygon); else pourNets.add(r.net || "");
+      } catch { /* unreadable region */ }
+    }
+    let assumed = 0, hasSuppressedPoly = false;
     for (const i of doc.items || []) {
-      if (i.layer !== key || !Array.isArray(i.points) || i.points.length < 3) continue;
+      if (i.layer !== key) continue;
+      if (i.kind === "polygon" && !i.cutout && (i.shelved || i.keepout)) { hasSuppressedPoly = true; continue; }
+      if (!Array.isArray(i.points) || i.points.length < 3) continue;
       if (i.kind === "polygon") {
-        if (i.cutout || i.shelved || i.keepout || poured.has(i.id) || pourNets.has(i.net || "")) continue;
+        if (i.cutout) { if (!i.shelved) cutouts.push(flat(i.points)); continue; }
+        if (poured.has(i.id) || pourNets.has(i.net || "")) continue;
         regs.push({net: i.net || "", rings: [flat(i.points)], source: "polygon"}); assumed++;
       } else if ((i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false && !i.keepout) regs.push({net: i.net || "", rings: [flat(i.points)], source: "fill"});
     }
     if (assumed) notes?.add("Unpoured polygons on " + key + " are assumed solid; repour for exact voids.");
-    if (!regs.length && type === "Plane" && Array.isArray(doc.outline) && doc.outline.length > 2) {
-      regs.push({net: "(plane)", rings: [flat(doc.outline)], source: "plane"});
-      notes?.add(key + " is a Plane layer without copper objects: assumed a solid plane.");
+    if (!regs.length && !hasSuppressedPoly && type === "Plane" && Array.isArray(doc.outline) && doc.outline.length > 2) {
+      const layerRec = extra?.layer ?? S().get(doc, defs).layers.find(l => l.key === key);
+      const getBoardNets = extra?.getBoardNets ?? (() => collectBoardNets(doc));
+      const net = planeNetOf(doc, key, layerRec, getBoardNets, pours);
+      regs.push({net, rings: [flat(doc.outline), ...cutouts], source: "plane"});
+      notes?.add(key + " is a Plane layer without copper objects: assumed a solid " + (net === "(plane)" ? "" : net + " ") + "plane.");
     }
     let n = 0;
     for (const g of regs) for (const r of g.rings) n += r.length / 2;
@@ -196,6 +254,7 @@ globalThis.WaffleSI = (() => {
   function buildContext(doc, defs, options, sig) {
     const t0 = now(), St = S(), stack = St.get(doc, defs), notes = new Set();
     const keys = stack.layers.filter(St.isCopper).map(l => l.key), order = new Map(keys.map((k, i) => [k, i]));
+    const layerOf = new Map(stack.layers.filter(St.isCopper).map(l => [l.key, l]));
     const typeOf = new Map(stack.layers.filter(St.isCopper).map(l => [l.key, l.type]));
     // z (top surface) and thickness per copper key on the main stack.
     const zOf = new Map();
@@ -261,7 +320,9 @@ globalThis.WaffleSI = (() => {
       for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) for (const h of holeGrid.get(cellKey(cx, cy)) || []) visit(h);
     }
     const copper = new Map();
-    const layer = key => { if (!copper.has(key)) copper.set(key, copperIndex(doc, defs, key, typeOf.get(key), notes)); return copper.get(key); };
+    let boardNets = null;
+    const getBoardNets = () => (boardNets ??= collectBoardNets(doc));
+    const layer = key => { if (!copper.has(key)) copper.set(key, copperIndex(doc, defs, key, typeOf.get(key), notes, {layer: layerOf.get(key), getBoardNets})); return copper.get(key); };
     // A Supply Nets rule explicitly declares a voltage for SI. Never infer a board power rail from it.
     const hasSupplies = globalThis.WaffleRules?.stored(doc,options.project)?.list?.some(r=>r.type==="supplyNets"&&r.enabled);
     const supply = net => hasSupplies ? memo(ctx,"supply/"+net,()=>q?.("supplyNets",{net})??null) : null;
@@ -572,7 +633,7 @@ globalThis.WaffleSI = (() => {
           if (c) best = {...c, net: a.net};
         }
         if (best) { row.kind = "via"; row.distance = r4(best.d); row.by = best.id; row.byAt = best.at; if (best.chain) row.byChain = best.chain; out.push(row); continue; }
-        const sameNet = A.some(a => B.some(b => a.net === b.net));
+        const sameNet = A.some(a => B.some(b => a.net && a.net !== "(plane)" && a.net === b.net));
         if (sameNet) { row.status = "fail"; row.kind = "missing-via"; out.push(row); continue; }
         // Different reference nets: a stitching capacitor between them nearby.
         let cap = null;
@@ -1279,6 +1340,6 @@ globalThis.WaffleSI = (() => {
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
 
-  return Object.freeze({DEFAULTS, context, analyzeNet, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, draw, headless, open, install,
+  return Object.freeze({DEFAULTS, context, analyzeNet, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, planeNet, draw, headless, open, install,
     state: () => ({result: last, open: !!dlg?.open, modes: [...modes], focus: focusNet})});
 })();
