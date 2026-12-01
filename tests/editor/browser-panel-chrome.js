@@ -95,6 +95,7 @@ async function closeControls(browser) {
     const comments = page.locator('[data-dock-panel="comments"]');
     const close = page.getByRole("button", {name:"Close Comments", exact:true});
     await comments.waitFor();
+    await page.locator('[data-dock-tab="comments"]').hover(); // the tab's × shows on hover (2026-12-01)
     await page.locator('[data-dock-close="comments"]').waitFor();
     assert.equal(await close.count(), 1, "tabbed Comments has one Close control");
     assert.equal(await close.getAttribute("data-dock-close"), "comments");
@@ -108,6 +109,7 @@ async function closeControls(browser) {
     });
     await comments.waitFor();
     // Alone in its group it is still a tab (2026-12-01): the tab's × is its one Close control.
+    await page.locator('[data-dock-tab="comments"]').hover(); // the tab's × shows on hover (2026-12-01)
     await page.locator('[data-dock-close="comments"]').waitFor();
     assert.equal(await close.count(), 1, "Comments alone in a group has one Close control");
     assert.equal(await close.getAttribute("data-dock-close"), "comments", "and it is the tab's ×");
@@ -121,7 +123,7 @@ async function closeControls(browser) {
 // × and the ⋯ at the strip's end, and is dragged by its tab (Projects' and Components' title text is a collapse
 // button, so a header was no handle). A floating window's strip is its only title bar. An older version's
 // Default layout with Components in a half-height group of its own starts with Components beside Properties.
-// Every strip has one face, and no panel's header repeats its tab: counts ride on the tab (2026-12-01).
+// Every strip has one face, and no panel's header repeats its tab; the strip shows no counts (2026-12-01).
 async function loneTabs(browser) {
   const stacked = {v:1, name:"Default", custom:true, areas:{left:[{panels:["projects"], auto:true}], right:[{panels:["properties"]}, {panels:["components"]}], bottom:[]}};
   const page = await browser.newPage({viewport:{width:1400, height:900}, reducedMotion:"reduce"});
@@ -204,7 +206,7 @@ async function loneTabs(browser) {
       return [s.closest(".dock-group").dataset.dockGroup, Math.round(s.getBoundingClientRect().height) + "|" + css.backgroundColor + "|" + css.backgroundImage + "|" + css.boxShadow + "|" + t?.color + "|" + t?.paddingInlineStart];
     }));
     assert.ok(faces.length >= 5 && new Set(faces.map(f => f[1])).size === 1, "every dock strip has one face: " + JSON.stringify(faces));
-    // No docked panel shows a header title that repeats its tab; counts ride on the tab.
+    // No docked panel shows a header title that repeats its tab.
     for (const id of ["components", "clipboard", "comments", "history", "navigator", "nets"]) {
       await page.evaluate(id => WaffleDock.reveal(id), id);
       const repeat = await page.evaluate(id => {
@@ -213,21 +215,53 @@ async function loneTabs(browser) {
       }, id);
       assert.deepEqual(repeat, [], id + ": no header row repeats the panel's name");
     }
-    const parts = await page.evaluate(() => {
-      const t = document.querySelector('[data-dock-tab="components"]');
-      return {count:t.querySelector(".ui-count").textContent, source:document.getElementById("part-count").textContent, description:t.getAttribute("aria-description")};
-    });
-    assert.ok(parts.count && parts.count === parts.source && parts.description === parts.source, "Components' count is on its tab: " + JSON.stringify(parts));
-    assert.equal(await page.getByRole("tab", {name:"Components", exact:true}).count(), 1, "the count does not change the tab's name");
-    const mirrored = await page.evaluate(async () => {
-      document.querySelector('[data-dock-panel="clipboard"] .ui-dock-count').textContent = "4 · 1 pinned";
-      await new Promise(r => setTimeout(r, 0));
-      const t = document.querySelector('[data-dock-tab="clipboard"]');
-      return [t.querySelector(".ui-count").textContent, t.getAttribute("aria-description")];
-    });
-    assert.deepEqual(mirrored, ["4", "4 · 1 pinned"], "a changing count follows on the tab: its number, and the whole text as the description");
+    // The strip shows no counts (the user's decision, 2026-12-01): a tab is its panel's name alone.
+    const counts = await page.evaluate(() => [...document.querySelectorAll(".dock-tabs .ui-count, .dock-tabs [aria-description]")].length);
+    assert.equal(counts, 0, "no count in any dock strip");
+    assert.equal(await page.getByRole("tab", {name:"Components", exact:true}).count(), 1, "a tab's name is its panel's name");
+    // A panel's own views stay tabs in a row under the dock strip (tab in tab): the row starts with the tabs, and no title
+    // repeats the panel's name there.
+    for (const [action, id, labels] of [["history-panel", "history", ["Undo", "Timeline", "Git"]], ["signals-panel", "signals", ["Signals", "Naming"]]]) {
+      await page.evaluate(async ([a, id]) => {if (!WaffleDock.panels().find(p => p.id === id)?.open) await WaffleNavHost.act(a);}, [action, id]);
+      await page.waitForFunction(id => WaffleDock.panels().find(p => p.id === id)?.open, id);
+      await page.evaluate(id => WaffleDock.reveal(id), id);
+      const row = await page.evaluate(id => {
+        const p = document.querySelector('[data-dock-panel="' + id + '"]'), visible = n => n.checkVisibility() && n.getBoundingClientRect().height > 1;
+        const tabs = p.querySelector(".ui-tabs[role=tablist]"), r = tabs?.closest("[data-dock-panel] > *");
+        const first = r && [...(r === tabs ? [tabs] : r.children)].find(visible);
+        return {starts:!!tabs && first === tabs && Math.round(tabs.getBoundingClientRect().left - p.getBoundingClientRect().left) <= 12,
+          labels:tabs ? [...tabs.querySelectorAll("[role=tab]")].map(b => b.textContent.trim()) : [],
+          title:[...p.querySelectorAll("h2,h3")].filter(visible).map(h => h.textContent.trim()).filter(t => t === WaffleDock.panels().find(x => x.id === id).title)};
+      }, id);
+      assert.deepEqual(row, {starts:true, labels, title:[]}, id + ": its views are tabs at the start of their row, with no repeated title");
+    }
     const left = await page.evaluate(() => [...document.querySelectorAll('[data-dock-panel="components"] > .pane-heading > *')].filter(n => n.checkVisibility()).map(n => n.textContent.trim()));
     assert.deepEqual(left, ["Place component"], "Components keeps Place component as its toolbar row, and no collapse control");
+    assert.deepEqual(errors, [], "no page errors");
+  } finally { await page.close(); }
+}
+
+// The default right group at 1400×900 with Properties, Components, Clipboard and History (2026-12-01): tabs shrink no
+// further than about eight characters, so three stay readable and the fourth waits behind "» 1".
+async function defaultStrip(browser) {
+  const {page, errors} = await boot(browser);
+  try {
+    for (const a of ["clipboard-panel", "history-panel"]) await page.evaluate(a => WaffleNavHost.act(a), a);
+    await page.waitForFunction(() => ["clipboard", "history"].every(id => WaffleDock.panels().find(p => p.id === id)?.open));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const st = await page.evaluate(() => {
+      const s = document.querySelector('[data-dock-panel="history"]').closest(".dock-group").querySelector(".dock-tabs");
+      const shown = [...s.querySelectorAll(".dock-tab-wrap")].filter(w => w.getClientRects().length);
+      const least = parseFloat(getComputedStyle(s.querySelector(".dock-tab")).getPropertyValue("--dock-tab-min"));
+      const over = s.querySelector(".dock-tab-hidden-button");
+      return {least:Math.round(least), shown:shown.map(w => w.dataset.tabFor), widths:shown.map(w => Math.round(w.getBoundingClientRect().width)),
+        overflow:over.hidden ? 0 : +over.querySelector(".ui-overflow-n").textContent,
+        readable:shown.every(w => {const n = w.querySelector(".dock-tab-label"); return n.scrollWidth <= n.clientWidth + .5 || w.getBoundingClientRect().width >= least - .5;})};
+    });
+    assert.ok(st.least >= 72 && st.least <= 88, "the minimum is about eight characters of the tab's font: " + st.least);
+    assert.equal(st.shown.length, 3, "three tabs stay readable: " + JSON.stringify(st));
+    assert.equal(st.overflow, 1, "the fourth waits behind » 1");
+    assert.ok(st.shown.includes("history") && st.readable, "the selected tab shows, and no tab is cut below the minimum: " + JSON.stringify(st));
     assert.deepEqual(errors, [], "no page errors");
   } finally { await page.close(); }
 }
@@ -374,6 +408,7 @@ async function importReport(browser) {
 
 module.exports = async function panelChrome(browser) {
   await loneTabs(browser);
+  await defaultStrip(browser);
   await closeControls(browser);
   await headers(browser);
   await scrollbars(browser);

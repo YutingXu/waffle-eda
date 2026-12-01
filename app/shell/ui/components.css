@@ -472,6 +472,12 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 .ui-tab-overflow::before {content:"";position:absolute;inset-block:0;inset-inline-end:100%;z-index:1;inline-size:var(--ui-tab-fade,var(--s-24));
   background:linear-gradient(to left,var(--app),transparent);pointer-events:none;visibility:hidden}
 .ui-tab-overflow[data-fade]::before {visibility:visible}
+/* A counted overflow button (approved 2026-12-01): the tabs a strip has no room for, as the » icon and how many there
+   are. It opens their list through the shared dropdown; choosing one brings it to the front. K.overflowButton(count). */
+:is(.ui-overflow-button):is(button) {display:inline-flex;align-items:center;justify-content:center;gap:var(--s-2);padding-inline:var(--s-4);
+  inline-size:auto;inline-size:calc-size(max-content, round(up,size,1px))}
+:is(.ui-overflow-button)[hidden] {display:none}
+:is(.ui-overflow-button) > .ui-overflow-n {font:var(--fw-medium) var(--fs-11)/1 var(--font-ui);font-variant-numeric:tabular-nums}
 /* Dock strips: one face for every group, docked or floating, on any side (approved 2026-12-01): the document strip's
    height on the panel surface, with a hairline under the tabs. */
 .ui-editor-tab-strip[data-tab-strip=dock] {position:relative;height:var(--chrome-tab-height);overflow:hidden;background:linear-gradient(var(--divider),var(--divider)) bottom/100% 1px no-repeat var(--surface)}

@@ -38,6 +38,18 @@ globalThis.WaffleUIKit = (() => {
     if (run) b.addEventListener("click", run);
     return b;
   }
+  /** A counted overflow button: the » icon and how many tabs a strip has no room for. run(button) opens their list
+   *  (WaffleContextMenu.dropdown); a count of 0 hides it. The node carries .setCount(n). */
+  function overflowButton(count = 0, {run, noun = "tab", size = "sm"} = {}) {
+    const b = /** @type {HTMLButtonElement & {setCount?: (n: number) => void}} */ (el("button", "ui-icon-button ui-overflow-button"));
+    const n = el("span", "ui-overflow-n");
+    b.type = "button"; b.dataset.size = size; b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
+    b.append(icon("chevrons"), n);
+    b.setCount = c => { n.textContent = String(c); b.hidden = !c; const l = c + " more " + noun + (c === 1 ? "" : "s"); b.setAttribute("aria-label", l); b.title = l; };
+    b.setCount(count);
+    if (run) b.addEventListener("click", () => run(b));
+    return b;
+  }
   /** The dialog and panel close button: the shared close icon, "Close" for assistive technology. */
   function closeButton(run, label = "Close") {
     const b = /** @type {HTMLButtonElement} */ (el("button", "ui-close", "×"));
@@ -335,11 +347,9 @@ globalThis.WaffleUIKit = (() => {
     if (boxed) list.dataset.boxed = "";
     list.setAttribute("role", "tablist"); if (label) list.setAttribute("aria-label", label);
     const buttons = items.map(o => {
-      const [v, text, count] = Array.isArray(o) ? o : [o, o];
+      const [v, text] = Array.isArray(o) ? o : [o, o];
       const b = /** @type {HTMLButtonElement} */ (el("button", "ui-tab", String(text)));
       b.type = "button"; b.value = String(v); b.setAttribute("role", "tab");
-      // A count after the label: shown, and read as the tab's description (the name stays the label).
-      if (count != null && count !== "") { const n = el("span", "ui-count", String(count)); n.setAttribute("aria-hidden", "true"); b.append(n); b.setAttribute("aria-description", String(count)); }
       const on = String(v) === String(value);
       b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
       b.addEventListener("click", () => {
@@ -832,7 +842,7 @@ globalThis.WaffleUIKit = (() => {
   doc?.addEventListener?.("change", segmentSlide);
   globalThis.WaffleLazy?.need?.("WaffleMotionUI")?.catch?.(() => {});
 
-  return {el, icon, button, iconButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
+  return {el, icon, button, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
     segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,
     avatar, overlayLabel,
     splitter, dragHandle, dropState, reorderable, turn, cite, recording, panel};

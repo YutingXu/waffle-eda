@@ -151,7 +151,7 @@ module.exports = async function panelsMenu(browser) {
     await closed("components", false);
     assert.ok(await front(page, "components"), "Window › Panels reopens Components in its group");
     assert.deepEqual(await savedClosed(), [], "and the layout forgets it was closed");
-    await page.locator('.dock-tab-close[data-dock-close="components"]').click();
+    await page.locator('[data-dock-tab="components"]').hover(); await page.locator('.dock-tab-close[data-dock-close="components"]').click(); // the × shows on hover
     await closed("components");
     await page.locator('[data-dock-tab="properties"]').focus();
     await page.keyboard.press("Delete");
@@ -171,7 +171,7 @@ module.exports = async function panelsMenu(browser) {
     await closed("components", false);
     // Projects: its tab's × closes it, and Window › Panels › Projects and the Projects panel command reopen it.
     assert.equal(await panelChecked(page, "projects"), true, "Projects is checked while open");
-    await page.locator('.dock-tab-close[data-dock-close="projects"]').click();
+    await page.locator('[data-dock-tab="projects"]').hover(); await page.locator('.dock-tab-close[data-dock-close="projects"]').click(); // the × shows on hover
     await closed("projects");
     const noLeft = await side();
     assert.ok(noLeft.emptyLeft && noLeft.left === 0, "closing Projects alone on the left folds that side bar: " + JSON.stringify(noLeft));
@@ -222,18 +222,27 @@ module.exports = async function panelsMenu(browser) {
     await closed("properties", false);
     assert.ok(await front(page, "properties") && !(await side()).hideRight, "the Properties context-menu item reopens Properties in front");
 
-    // A narrow dock, VS Code style: tabs keep their full labels, the ones that do not fit leave the strip for
-    // the ⋯ menu at its end, and the active tab always shows.
+    // Tabs at rest are their label and 12 px each side (2026-12-01): the × takes no room, showing over the label's end
+    // on hover and on the selected tab, so neither hover nor selection changes a width. Short of room, tabs shrink to an
+    // ellipsis (56 px at least, the full name as a tooltip), then the last ones leave for the counted overflow button.
     for (const id of ["nets", "messages", "pcb-list", "library", "scripting"]) if (!await open(page, id)) await windowPanel(page, id);
     const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const stripState = () => page.evaluate(() => {
       const s = document.querySelector('[data-dock-group^="right:"] .dock-tabs'), box = s.getBoundingClientRect();
-      const more = s.querySelector(".dock-tab-overflow"), button = s.querySelector(".dock-tab-more"), b = button.getBoundingClientRect();
+      const end = s.querySelector(".dock-tab-overflow"), button = s.querySelector(".dock-tab-more"), b = button.getBoundingClientRect();
+      const over = s.querySelector(".dock-tab-hidden-button");
       const tabs = [...s.querySelectorAll("[data-dock-tab]")], shown = tabs.filter(t => t.getClientRects().length);
       const font = node => parseFloat(getComputedStyle(node).fontSize);
-      return {width:Math.round(box.width), more:!more.hidden, size:[b.width, b.height], radius:getComputedStyle(button).borderRadius,
-        inside:!more.hidden && b.left >= box.left && b.right <= box.right + .5,
-        clipped:shown.filter(t => t.scrollWidth > t.clientWidth || t.parentElement.getBoundingClientRect().right > (more.hidden ? box.right : more.getBoundingClientRect().left) + .5).map(t => t.dataset.dockTab),
+      const cut = t => {const n = t.querySelector(".dock-tab-label"); return !!n && n.scrollWidth > n.clientWidth + .5;};
+      return {width:Math.round(box.width), size:[b.width, b.height], radius:getComputedStyle(button).borderRadius,
+        inside:b.left >= box.left && b.right <= box.right + .5,
+        overflow:over.hidden ? 0 : +over.querySelector(".ui-overflow-n").textContent, overLabel:over.getAttribute("aria-label"),
+        overInside:over.hidden || over.getBoundingClientRect().right <= b.left + .5,
+        outside:shown.filter(t => t.parentElement.getBoundingClientRect().right > end.getBoundingClientRect().left + .5).map(t => t.dataset.dockTab),
+        cut:shown.filter(cut).map(t => t.dataset.dockTab), untipped:shown.filter(t => cut(t) && t.dataset.tooltip !== t.textContent).map(t => t.dataset.dockTab),
+        widths:Object.fromEntries(shown.map(t => [t.dataset.dockTab, Math.round(t.parentElement.getBoundingClientRect().width)])),
+        least:Math.ceil(parseFloat(getComputedStyle(tabs[0]).getPropertyValue("--dock-tab-min"))),
+        natural:Object.fromEntries(tabs.map(t => [t.dataset.dockTab, Math.ceil(t.querySelector(".dock-tab-label").scrollWidth + 24)])),
         active:tabs.find(t => t.getAttribute("aria-selected") === "true")?.dataset.dockTab,
         shown:shown.map(t => t.dataset.dockTab), hidden:tabs.filter(t => !t.getClientRects().length).map(t => t.dataset.dockTab),
         tabH:shown.length ? Math.min(...shown.map(t => t.getBoundingClientRect().height)) : 0,
@@ -243,7 +252,7 @@ module.exports = async function panelsMenu(browser) {
         edge:Math.round(innerWidth - document.getElementById("properties").getBoundingClientRect().right),
         fits:s.scrollWidth <= s.clientWidth};
     });
-    // 1480×950 schematic: three tabs fit beside ⋯, a fourth overflows, and a squeezed long title is clipped.
+    // 1480×950 schematic: three tabs fit beside ⋯ at their full width; a fourth makes them shrink, none hidden.
     await page.locator('#document-tabs [data-kind="schematic"]').first().click();
     await page.setViewportSize({width:1480, height:950});
     if (await page.evaluate(() => document.body.classList.contains("hide-right"))) await windowPanel(page, "properties");
@@ -256,47 +265,67 @@ module.exports = async function panelsMenu(browser) {
     for (const id of ["library", "components", "properties"]) await wantOpen(id, true);
     await settle();
     let sch = await stripState();
-    assert.ok(sch.tabH >= 28 && sch.tabFont >= sch.docFont && sch.fits && sch.more && !sch.rail && !sch.edge,
+    assert.ok(sch.tabH >= 28 && sch.tabFont >= sch.docFont && sch.fits && !sch.rail && !sch.edge,
       "schematic three-tab strip is usable at 1480×950: " + JSON.stringify(sch));
-    assert.deepEqual([sch.clipped,sch.hidden],[[],[]],"all three schematic tabs show full labels");
+    assert.deepEqual([sch.cut, sch.hidden, sch.overflow], [[], [], 0], "all three schematic tabs show full labels");
+    assert.deepEqual([sch.widths.properties, sch.widths.components], [85, 98], "tabs are as wide as their labels: the × takes no room");
+    // Hover and selection change no width.
+    const rest = sch.widths;
+    const libraryTab = page.locator('[data-dock-tab="library"]');
+    await page.locator('[data-dock-tab="components"]').hover();
+    assert.deepEqual((await stripState()).widths, rest, "hovering a tab changes no width");
+    assert.equal(await page.locator('[data-dock-close="components"]').evaluate(x => getComputedStyle(x).opacity), "1", "hover shows the tab's ×");
+    await libraryTab.click(); await page.mouse.move(600, 500); await settle();
+    assert.deepEqual((await stripState()).widths, rest, "selecting a tab changes no width");
+    // The × shows only on hover and keyboard focus, the selected tab's too: at rest every label reads whole.
+    const closeState = id => page.evaluate(id => {
+      const w = document.querySelector('[data-tab-for="' + id + '"]'), x = w.querySelector(".dock-tab-close"), xr = x.getBoundingClientRect(), r = w.getBoundingClientRect();
+      const label = w.querySelector(".dock-tab-label"), range = document.createRange(); range.selectNodeContents(label);
+      const text = range.getBoundingClientRect(), glyph = getComputedStyle(x, "::before");
+      // At rest the × is transparent but stays in the tab order and the accessibility tree.
+      return {shown:getComputedStyle(x).opacity === "1" && getComputedStyle(x).visibility === "visible", mask:getComputedStyle(label).maskImage !== "none", inside:xr.left >= r.left && xr.right <= r.right,
+        // The glyph box is centred in its flex button: its centre line against the label's text box.
+        centre:+(((xr.top + xr.bottom) / 2) - (text.top + text.bottom) / 2).toFixed(2), glyph:parseFloat(glyph.height)};
+    }, id);
+    assert.deepEqual(await closeState("library"), {shown:false, mask:false, inside:true, centre:0, glyph:14}, "the selected tab shows no × at rest");
+    await libraryTab.hover();
+    let lib = await closeState("library");
+    assert.ok(lib.shown && lib.mask && lib.inside && Math.abs(lib.centre) <= .5, "hover shows the ×, on the label's centre line, over its faded end: " + JSON.stringify(lib));
+    await page.mouse.move(600, 500);
+    await page.keyboard.press("Shift"); await libraryTab.focus();
+    lib = await closeState("library");
+    assert.ok(lib.shown && lib.mask, "keyboard focus shows the ×: " + JSON.stringify(lib));
+    await page.locator("#canvas").focus();
+    assert.equal((await closeState("properties")).shown, false, "a tab at rest shows none");
     await wantOpen("nets", true);
     await settle();
     sch = await stripState();
-    assert.ok(sch.more && sch.fits && sch.shown.includes(sch.active) && sch.hidden.length > 0,
-      "the fourth schematic tab keeps the active tab and moves overflow into the menu: " + JSON.stringify(sch));
-    assert.deepEqual(sch.clipped,[],"no schematic tab label is cut short");
-    await page.evaluate(() => {
-      const tab = document.querySelector('[data-dock-group^="right:"] .dock-tab[aria-selected="true"]');
-      tab.dataset.qt01Label = tab.textContent;
-      tab.textContent = "Scripting Console ".repeat(24);
-      tab.parentElement.classList.add("dock-tab-squeezed");
-      tab.style.inlineSize = "48px";
-    });
-    sch = await stripState();
-    assert.ok(sch.clipped.length > 0, "a long title clips at the schematic breakpoint: " + sch.clipped.join(","));
-    await page.evaluate(() => {
-      const tab = document.querySelector('[data-dock-group^="right:"] .dock-tab[aria-selected="true"]');
-      tab.textContent = tab.dataset.qt01Label;
-      delete tab.dataset.qt01Label;
-      tab.style.inlineSize = "";
-      tab.parentElement.classList.remove("dock-tab-squeezed");
-    });
+    assert.ok(sch.fits && !sch.hidden.length && !sch.overflow && !sch.cut.length, "a fourth schematic tab fits too, as no tab reserves room for its ×: " + JSON.stringify(sch));
+    // A narrower dock: the tabs shrink, none hidden, each label ending in an ellipsis at its minimum or more.
+    const wide = await page.evaluate(() => WaffleDock.current().sizes.right ?? null);
+    await page.evaluate(() => WaffleDock.apply({...WaffleDock.current(), open:undefined, sizes:{...WaffleDock.current().sizes, right:310}}, {quiet:true}));
     await settle();
     sch = await stripState();
-    assert.deepEqual(sch.clipped, [], "the restored schematic label is not clipped");
+    assert.ok(sch.fits && sch.shown.includes(sch.active) && !sch.hidden.length && !sch.overflow && !sch.outside.length && sch.cut.length > 0,
+      "short of room, the tabs shrink before any leaves: " + JSON.stringify(sch));
+    assert.ok(Object.entries(sch.widths).every(([id, w]) => w >= Math.min(sch.least, sch.natural[id])), "each keeps its minimum, about eight characters: " + JSON.stringify(sch));
+    assert.deepEqual(sch.untipped, [], "a label cut short shows its full name as its tooltip");
+    await page.evaluate(right => {const L = WaffleDock.current(); if (right == null) delete L.sizes.right; else L.sizes.right = right; delete L.open; WaffleDock.apply(L, {quiet:true});}, wide);
     await page.locator('#document-tabs [data-kind="pcb"]').first().click();
     for (const id of ["nets", "messages", "pcb-list", "library", "scripting"]) if (!await open(page, id)) await windowPanel(page, id);
     await settle();
-    // Nets in front: at the narrowest dock (176 px) a label as long as "Scripting Console" cannot fit beside ⋯ at all.
+    // Nets in front: narrow docks run out of room at the minimum width, and the counted overflow button takes the rest.
     await page.evaluate(() => WaffleDock.reveal("nets"));
     for (const width of [900, 700]) {
       await page.setViewportSize({width, height:800}); await settle();
       const st = await stripState();
-      assert.ok(st.more && st.inside, width + " px: the ⋯ button ends the tab header (" + st.width + " px dock)");
+      assert.ok(st.inside, width + " px: the ⋯ button ends the tab header (" + st.width + " px dock)");
       assert.deepEqual(st.size, [24, 24], "the ⋯ button is a 24 px control");
       assert.equal(st.radius, "6px", "the ⋯ button has the control radius");
-      assert.deepEqual(st.clipped, [], width + " px: no tab label is cut short or clipped");
-      assert.ok(st.hidden.length > 0, width + " px: some tabs leave the strip");
+      assert.ok(st.hidden.length > 0 && st.overflow === st.hidden.length && st.overInside, width + " px: the counted overflow button says how many tabs left: " + JSON.stringify(st));
+      assert.equal(st.overLabel, st.hidden.length + " more tab" + (st.hidden.length === 1 ? "" : "s"));
+      assert.deepEqual(st.outside, [], width + " px: no tab runs under the strip's end");
+      assert.ok(Object.entries(st.widths).every(([id, w]) => w >= Math.min(st.least, st.natural[id])), width + " px: shown tabs keep their minimum: " + JSON.stringify(st));
       assert.ok(st.shown.includes(st.active), width + " px: the active tab always shows");
     }
     // The active tab takes the last slot when it would fall off the end.
@@ -306,30 +335,30 @@ module.exports = async function panelsMenu(browser) {
     await page.evaluate(id => WaffleDock.reveal(id), last); await settle();
     st = await stripState();
     assert.ok(st.shown.includes(last) && st.shown.at(-1) === last, "an active tab past the end shows in the last slot");
-    assert.deepEqual(st.clipped, [], "and nothing is cut short");
     const more = page.locator('[data-dock-group^="right:"] .dock-tab-more');
-    await more.click();
     const menu = page.locator(".nav-menu[role=menu]").filter({has:page.locator("[role^=menuitem]")}).last();
-    await menu.waitFor();
     const rows = () => menu.locator(":scope > :is(hr, [role^=menuitem])").evaluateAll(nodes => nodes.map(n => n.localName === "hr" ? "-" :
       n.textContent.trim() + (n.getAttribute("aria-checked") === "true" ? " ✓" : "")));
-    const listed = await rows();
-    const titles = await page.evaluate(ids => ids.map(id => globalThis.WaffleDock.panels().find(p => p.id === id).title), st.hidden);
     const panelList = () => page.evaluate(() => {
       const ids = [...new Set(["projects", ...[...document.querySelectorAll(".menubar [data-dock-target]")].map(b => b.dataset.dockTarget)])];
       return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
     });
-    const everyPanel = await panelList();
-    assert.deepEqual(listed.slice(0, titles.length + 1).map(s => s.replace(" ✓", "")), [...titles, "-"], "the ⋯ menu lists the hidden tabs first, then a separator");
-    assert.deepEqual(listed.slice(titles.length + 1, titles.length + 1 + everyPanel.length), everyPanel, "then every panel, checked when open");
+    // The counted overflow button lists the hidden tabs; ⋯ lists only the panels.
+    const titles = await page.evaluate(ids => ids.map(id => globalThis.WaffleDock.panels().find(p => p.id === id).title), st.hidden);
+    await page.locator('[data-dock-group^="right:"] .dock-tab-hidden-button').click();
+    await menu.waitFor();
+    assert.deepEqual(await rows(), titles, "the counted overflow button lists the hidden tabs, in strip order");
     const pick = st.hidden[0];
     await menu.getByRole("menuitem", {name:titles[0], exact:true}).first().click();
     await page.waitForFunction(id => document.querySelector('[data-dock-tab="' + id + '"]')?.getAttribute("aria-selected") === "true", pick);
     await settle();
-    assert.ok(await front(page, pick), titles[0] + " comes to the front from the ⋯ menu");
+    assert.ok(await front(page, pick), titles[0] + " comes to the front from the overflow list");
     st = await stripState();
     assert.ok(st.shown.includes(pick), "the chosen tab shows in the strip");
-    assert.deepEqual(st.clipped, [], "the chosen tab shows its full label");
+    await more.click();
+    await menu.waitFor();
+    assert.deepEqual(await rows(), await panelList(), "⋯ lists every panel, checked when open, and no hidden tabs");
+    await page.keyboard.press("Escape");
     await page.setViewportSize({width:1600, height:800});
     // A panel behind a tab comes to the front first; choosing it again closes it.
     for (const id of ["messages", "pcb-list", "library", "scripting"]) for (let n = 0; n < 2 && await open(page, id); n++) await windowPanel(page, id);
@@ -390,13 +419,13 @@ module.exports = async function panelsMenu(browser) {
     assert.ok(dropRows.filter(r => r.checked === "true").every(r => r.check === "7px"), "the check sits in the gutter, as in the menu bar");
 
     // A closed panel comes back: closed from its tab, reopened from Window › Panels and the palette.
-    await page.locator('.dock-tab-close[data-dock-close="nets"]').click();
+    await page.locator('[data-dock-tab="nets"]').hover(); await page.locator('.dock-tab-close[data-dock-close="nets"]').click(); // the × shows on hover
     await page.waitForFunction(() => !globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     assert.equal(await panelChecked(page, "nets"), false, "Nets is unchecked once its tab closes");
     await windowPanel(page, "nets");
     await page.waitForFunction(() => globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     assert.ok(await front(page, "nets"), "Window › Panels reopens a closed panel");
-    await page.locator('.dock-tab-close[data-dock-close="nets"]').click();
+    await page.locator('[data-dock-tab="nets"]').hover(); await page.locator('.dock-tab-close[data-dock-close="nets"]').click(); // the × shows on hover
     await page.waitForFunction(() => !globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     const input = page.locator("#palette").getByRole("combobox");

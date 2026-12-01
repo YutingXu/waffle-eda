@@ -288,7 +288,7 @@ globalThis.WaffleDock = (() => {
     }
     return g;
   }
-  // The tab strip's last control, always there: the tabs that do not fit, then every panel.
+  // The tab strip's end: the counted overflow button (tabs with no room, shown only then) and ⋯ (every panel).
   function moreButton() {
     const wrap = el("span", "dock-tab-overflow"), b = el("button", "dock-tab-more ui-button");
     wrap.setAttribute("role", "presentation");
@@ -301,56 +301,98 @@ globalThis.WaffleDock = (() => {
     icon.setAttribute("class", "icon"); icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("aria-hidden", "true");
     dots.setAttribute("fill", "currentColor"); dots.setAttribute("stroke", "none");
     for (const cx of [5, 12, 19]) {const c = D.createElementNS(NS, "circle"); c.setAttribute("cx", cx); c.setAttribute("cy", 12); c.setAttribute("r", 1.7); dots.append(c);}
-    icon.append(dots); b.append(icon); wrap.append(b);
+    icon.append(dots); b.append(icon);
+    // The library's counted overflow button (K.overflowButton), built here: the dock loads before the kit.
+    const over = el("button", "dock-tab-hidden-button ui-icon-button ui-overflow-button"), chevrons = D.createElementNS(NS, "svg"), use = D.createElementNS(NS, "use");
+    over.type = "button"; over.dataset.size = "sm"; over.hidden = true;
+    over.setAttribute("aria-haspopup", "menu"); over.setAttribute("aria-expanded", "false");
+    chevrons.setAttribute("class", "icon"); chevrons.setAttribute("aria-hidden", "true"); use.setAttribute("href", "#i-chevrons"); chevrons.append(use);
+    over.append(chevrons, el("span", "ui-overflow-n"));
+    wrap.append(over, b); globalThis.WaffleWorkbench?.wholePixels(over); // on whole pixels, as the tabs are
     return wrap;
   }
-  // VS Code tabs: every tab keeps its full label. Those that do not fit leave the strip for the ⋯ menu, and
-  // the active tab always shows (in the last slot when it would fall off the end). Measured once per render
-  // or resize of the strip, never per frame.
+  function setOverflow(over, n) {
+    over.hidden = !n;
+    if (over.lastChild.textContent !== String(n)) over.lastChild.textContent = String(n);
+    const label = n + " more " + (n === 1 ? "tab" : "tabs");
+    if (over.getAttribute("aria-label") !== label) {over.setAttribute("aria-label", label); over.title = label;}
+  }
+  // Tabs that do not fit first shrink: their labels end in an ellipsis (the full name stays the tab's name and becomes
+  // its tooltip), each down to about eight characters (tabMin; or its own width, if less). Only when the strip cannot hold them at that width do
+  // the last ones leave it for the counted overflow button (», how many), which lists them; the active tab never
+  // leaves (it takes the last slot). Measured once per render or resize of the strip, never per frame, so neither
+  // hover nor the × changes a width.
+  // The shortest a shrunk tab gets: about eight characters of its label (dock.css --dock-tab-min, resolved in px).
+  const tabMin = tab => parseFloat(tab && getComputedStyle(tab).getPropertyValue("--dock-tab-min")) || 80;
+  // Shrunk widths for the tabs kept in a strip: each gives up room in proportion to how far it can shrink, on whole pixels.
+  function shrinkTo(tabs, natural, mins, budget) {
+    const sum = list => list.reduce((a, b) => a + b, 0), slack = sum(natural.map((w, i) => w - mins[i])), excess = Math.max(0, sum(natural) - budget);
+    const widths = natural.map((w, i) => slack ? Math.max(mins[i], Math.floor(w - (w - mins[i]) * Math.min(1, excess / slack))) : mins[i]);
+    for (let i = 0, spare = budget - sum(widths); spare > 0 && i < widths.length; i++) if (widths[i] < natural[i]) {widths[i]++; spare--;}
+    tabs.forEach((t, i) => t.style.setProperty("--dock-tab-w", widths[i] + "px"));
+  }
   function fitTabs(strip) {
     const wrap = strip.querySelector(":scope > .dock-tab-overflow");
     if (!wrap) return;
-    const tabs = [...strip.querySelectorAll(":scope > .dock-tab-wrap")];
-    for (const t of tabs) t.classList.remove("dock-tab-hidden", "dock-tab-squeezed");
-    strip.classList.remove("dock-tabs-tight");
+    const over = wrap.querySelector(".dock-tab-hidden-button"), tabs = [...strip.querySelectorAll(":scope > .dock-tab-wrap")];
+    for (const t of tabs) {t.classList.remove("dock-tab-hidden", "dock-tab-squeezed"); t.style.removeProperty("--dock-tab-w");}
+    strip.classList.remove("dock-tabs-shrink"); setOverflow(over, 0);
     if (strip.hidden || !tabs.length) return;
     // Whole pixels, rounded up as calc-size() (or WaffleWholePixels, without it) lays the tabs out.
-    const budget = strip.clientWidth - wrap.offsetWidth, measure = () => tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01));
-    let widths = measure();
+    const least = Math.ceil(tabMin(tabs[0].firstElementChild));
+    const natural = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01)), mins = natural.map(w => Math.min(w, least));
+    const sum = list => list.reduce((a, b) => a + b, 0);
+    let budget = strip.clientWidth - wrap.offsetWidth;
     strip.scrollLeft = 0;
-    if (widths.reduce((a, b) => a + b, 0) <= budget) return;
-    // Labels before counts: short of room, the strip's tabs drop their count pills (still their description) before
-    // any tab leaves the strip; every tab at once, so choosing a tab never changes a width.
-    strip.classList.add("dock-tabs-tight"); widths = measure();
-    if (widths.reduce((a, b) => a + b, 0) <= budget) return;
-    const active = Math.max(0, tabs.findIndex(t => t.classList.contains("is-active")));
-    const keep = new Set();
-    let used = 0;
-    for (let i = 0; i < tabs.length && used + widths[i] <= budget; i++) {keep.add(i); used += widths[i];}
-    if (!keep.has(active)) {
-      for (const i of [...keep].reverse()) {if (used + widths[active] <= budget) break; keep.delete(i); used -= widths[i];}
-      keep.add(active);
-      if (used + widths[active] > budget) tabs[active].classList.add("dock-tab-squeezed"); // too narrow for even its label
+    if (sum(natural) > budget) {
+      strip.classList.add("dock-tabs-shrink");
+      let keep = tabs.map((t, i) => i);
+      if (sum(mins) > budget) {
+        setOverflow(over, 1); budget = strip.clientWidth - wrap.offsetWidth; // the button takes its room first
+        const active = Math.max(0, tabs.findIndex(t => t.classList.contains("is-active")));
+        const kept = new Set();
+        let used = 0;
+        for (let i = 0; i < tabs.length && used + mins[i] <= budget; i++) {kept.add(i); used += mins[i];}
+        if (!kept.has(active)) {
+          for (const i of [...kept].reverse()) {if (used + mins[active] <= budget) break; kept.delete(i); used -= mins[i];}
+          kept.add(active);
+          if (used + mins[active] > budget) {tabs[active].classList.add("dock-tab-squeezed"); mins[active] = Math.max(0, budget - used);} // too narrow for even its minimum
+        }
+        tabs.forEach((t, i) => t.classList.toggle("dock-tab-hidden", !kept.has(i)));
+        setOverflow(over, tabs.length - kept.size);
+        keep = [...kept].sort((a, b) => a - b);
+      }
+      shrinkTo(keep.map(i => tabs[i]), keep.map(i => natural[i]), keep.map(i => mins[i]), budget);
     }
-    tabs.forEach((t, i) => t.classList.toggle("dock-tab-hidden", !keep.has(i)));
+    // A label cut short shows its full name as the tab's tooltip.
+    for (const w of tabs) {
+      const t = w.firstElementChild, name = t?.querySelector(".dock-tab-label");
+      if (!name) continue;
+      const cut = !w.classList.contains("dock-tab-hidden") && name.scrollWidth > name.clientWidth + .5;
+      if (cut) t.dataset.tooltip = name.textContent; else delete t.dataset.tooltip;
+    }
   }
   // The tabs the strip has no room for, in strip order.
   function hiddenTabs(strip) {
     return [...strip.querySelectorAll(":scope > .dock-tab-wrap.dock-tab-hidden > [data-dock-tab]")];
   }
-  // The ⋯ menu: the hidden tabs, then every panel with a check on each open one. A closed panel opens as
-  // a tab of this group; an open one comes to the front where it is.
-  function overflowMenu(more) {
-    const strip = more.closest(".dock-tabs"), key = strip.parentElement.dataset.dockGroup || "";
-    const front = p => {if (!p) return; opened(p); render(); save(); focusPanel(p);};
-    const hiddenEntries = hiddenTabs(strip).map(t => ({label: title(reg.get(t.dataset.dockTab) || {id: t.dataset.dockTab}), enabled: true, run: () => front(reg.get(t.dataset.dockTab))}));
-    const panels = panelChoices().map(id => {
-      const p = reg.get(id), on = isOpen(p) && !!locate(L, id);
-      return {label: title(p || known(id)), checked: on, enabled: true, run: () => on ? front(p) : openInto(id, key)};
-    });
-    const entries = hiddenEntries.length ? [...hiddenEntries, "-", ...panels] : panels;
-    globalThis.WaffleLazy?.need?.("WaffleContextMenu").then(menu => {if (more.isConnected) menu.dropdown(more, entries, {host: host || globalThis.WaffleNavHost});},
+  const toFront = p => {if (!p) return; opened(p); render(); save(); focusPanel(p);};
+  function dropdown(button, entries) {
+    globalThis.WaffleLazy?.need?.("WaffleContextMenu").then(menu => {if (button.isConnected) menu.dropdown(button, entries, {host: host || globalThis.WaffleNavHost});},
       e => info(e.message));
+  }
+  // The counted overflow button's list: the tabs with no room, in strip order; choosing one brings it to the front.
+  function hiddenMenu(button) {
+    dropdown(button, hiddenTabs(button.closest(".dock-tabs")).map(t => ({label: title(reg.get(t.dataset.dockTab) || {id: t.dataset.dockTab}), enabled: true, run: () => toFront(reg.get(t.dataset.dockTab))})));
+  }
+  // The ⋯ menu: every panel, with a check on each open one. A closed panel opens as a tab of this group; an open one
+  // comes to the front where it is.
+  function overflowMenu(more) {
+    const key = more.closest(".dock-tabs").parentElement.dataset.dockGroup || "";
+    dropdown(more, panelChoices().map(id => {
+      const p = reg.get(id), on = isOpen(p) && !!locate(L, id);
+      return {label: title(p || known(id)), checked: on, enabled: true, run: () => on ? toFront(p) : openInto(id, key)};
+    }));
   }
   // Window › Panels' order with Projects first, then any other panel that can open (extensions).
   function panelChoices() {
@@ -365,36 +407,15 @@ globalThis.WaffleDock = (() => {
     openPanel(id);
   }
   const stripObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {for (const en of entries) fitTabs(en.target);}) : null;
-  // A panel's tab names it and shows the count its header holds (a .ui-dock-count or [data-dock-count] in its first
-  // row, which dock.css hides in a docked panel): the count is mirrored as the tab's .ui-count while it changes.
-  // A module keeps updating its own count node; nothing else changes for it.
-  const countOf = p => p.el?.querySelector(":scope > :is(header,.pane-heading) > :is(.ui-dock-count,[data-dock-count])");
-  const counted = new Map(); // count node -> panel id
-  const countObserver = typeof MutationObserver === "function" ? new MutationObserver(records => {
-    for (const r of records) {
-      let n = r.target; while (n && !counted.has(n)) n = n.parentNode;
-      const p = n && reg.get(counted.get(n)), t = p && D.getElementById("dock-tab-" + slug(p.id));
-      if (t) {tabLabel(t, p); fitTabs(t.closest(".dock-tabs"));}
-    }
-  }) : null;
+  // A tab is its panel's name, in a label that can end in an ellipsis when the strip shrinks its tabs.
   function tabLabel(t, p) {
-    let name = t.querySelector(":scope > .dock-tab-label"), count = t.querySelector(":scope > .ui-count");
-    if (!name || !count) {
-      t.textContent = ""; name = el("span", "dock-tab-label"); count = el("span", "ui-count"); count.setAttribute("aria-hidden", "true");
-      t.append(name, count);
-    }
+    let name = t.querySelector(":scope > .dock-tab-label");
+    if (!name) {t.textContent = ""; name = el("span", "dock-tab-label ui-tab-label"); t.append(name);}
     if (name.textContent !== title(p)) name.textContent = title(p);
-    const src = countOf(p), n = src?.textContent.trim() || "";
-    if (src && !counted.has(src)) {counted.set(src, p.id); countObserver?.observe(src, {childList: true, characterData: true, subtree: true});}
-    // The pill shows the number ("3" of "3 open"); the tab's description reads the whole count. Nothing (and 0) shows
-    // no pill, as a badge would not.
-    const shown = n.match(/^\d[\d,.\u202f]*/)?.[0] || n, none = !n || /^0+$/.test(shown);
-    if (count.textContent !== shown) count.textContent = shown;
-    count.hidden = none;
-    if (!none) t.setAttribute("aria-description", n); else t.removeAttribute("aria-description");
   }
   // Every group with an open panel shows its strip, one tab or many, in one face (the library's dock strip): the tab
-  // names the panel and carries its count, its ×, its drag and the ⋯ menu, so a lone panel works like one among others.
+  // names the panel and carries its × (over the label's end, taking no room), its drag and the ⋯ menu, so a lone panel
+  // works like one among others.
   function renderTabs(g, gr, openPanels, label) {
     const strip = g.firstElementChild;
     const show = openPanels.length > 0;
@@ -417,7 +438,7 @@ globalThis.WaffleDock = (() => {
         t.setAttribute("aria-controls", p.el.id);
         w.append(t); globalThis.WaffleWorkbench?.wholePixels(t); // the × and the next tab follow on whole pixels
         t.setAttribute("aria-keyshortcuts", "Delete");
-        const x = el("button", "dock-tab-close ui-chrome-action ui-chrome-action-compact ui-dismiss-glyph", "×"); x.type = "button"; x.dataset.hover = "ink"; x.tabIndex = -1; x.dataset.dockClose = p.id; x.title = "Close " + title(p); x.setAttribute("aria-label", "Close " + title(p)); w.append(x);
+        const x = el("button", "dock-tab-close ui-tab-close ui-chrome-action ui-chrome-action-compact ui-dismiss-glyph", "×"); x.type = "button"; x.dataset.hover = "ink"; x.tabIndex = -1; x.dataset.dockClose = p.id; x.title = "Close " + title(p); x.setAttribute("aria-label", "Close " + title(p)); w.append(x);
         strip.insertBefore(w, strip.children[i + 1] || null);
       }
       const t = w.firstElementChild, on = p.id === gr.active;
@@ -570,7 +591,7 @@ globalThis.WaffleDock = (() => {
         const g = groupNode(w, key, "dock-in-float"), strip = g.firstElementChild;
         strip.tabIndex = 0; strip.setAttribute("role", "group");
         const back = el("button", "dock-float-dock ui-chrome-action ui-chrome-action-compact", "Dock"); back.type = "button"; back.dataset.hover = "ink";
-        strip.querySelector(":scope > .dock-tab-overflow").prepend(back);
+        strip.querySelector(":scope > .dock-tab-overflow > .dock-tab-more").before(back);
         w.append(g); D.body.append(w);
         floatObserver?.observe(w);
       }
@@ -1151,6 +1172,8 @@ globalThis.WaffleDock = (() => {
     if (x) {e.stopPropagation(); closePanel(x.dataset.dockClose); return;}
     const more = e.target.closest?.(".dock-tab-more");
     if (more) {e.stopPropagation(); overflowMenu(more); return;}
+    const hidden = e.target.closest?.(".dock-tab-hidden-button");
+    if (hidden) {e.stopPropagation(); hiddenMenu(hidden); return;}
     const back = e.target.closest?.(".dock-float-dock");
     if (back) {const {f} = floatOf(back) || {}; if (f) dockBack(f.active); return;}
     const t = e.target.closest?.("[data-dock-tab]");

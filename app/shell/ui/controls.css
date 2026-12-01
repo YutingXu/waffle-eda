@@ -463,9 +463,30 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 .ui-tabs[data-boxed] {display:flex;gap:var(--s-2);padding:var(--s-2);border:1px solid var(--line);border-radius:var(--r-md);background:var(--field)}
 @keyframes ui-tab-indicator {from {opacity:0;scale:calc(1 - .6 * var(--motion-move)) 1}}
 .editor-chrome-tab {min-block-size:var(--chrome-tab-height)}
-/* A tab's count (K.tabs([[value, label, count]]); a dock tab mirrors its panel's count): after the label, on the label's line. */
-:where(.ui-tab):has(> .ui-count) {display:inline-flex;align-items:center;gap:var(--s-6)}
-:where(.ui-tab) > .ui-count[hidden] {display:none}
+/* A closable tab: .ui-tab-wrap > .ui-tab (its name in .ui-tab-label) + .ui-tab-close. The close takes no room
+   (approved 2026-12-01): a tab is exactly as wide as its label and never changes width. The close shows over the end
+   of the label only on hover and keyboard focus (:focus-visible, or focus within during keyboard navigation, so Tab
+   reaches it from its tab), the selected tab too, so every label reads at rest; the label's end
+   fades out under it. At rest the close is transparent, not gone: it stays in the accessibility tree and in the tab
+   order (Tab from a tab reaches it and shows it). Touch, with no hover, shows the selected tab's close. --ui-tab-close-cover is how much of the
+   label's end the close covers. The close sits on the label's centre line (the wrap's, as the tab fills it). */
+:where(.ui-tab-wrap) {--ui-tab-close-cover:var(--s-12)}
+:where(.ui-tab-wrap) > .ui-tab-close {position:absolute;inset-block:0;inset-inline-end:var(--s-4);margin-block:auto;opacity:0;
+  display:inline-flex;align-items:center;justify-content:center;inline-size:calc(var(--s-16) + var(--s-4));block-size:calc(var(--s-16) + var(--s-4));padding:0;font-size:0;line-height:0}
+:where(.ui-tab-wrap):is(:hover,:has(> :focus-visible)) > .ui-tab-close,
+:where(:root[data-focus-nav=keys]) :where(.ui-tab-wrap):focus-within > .ui-tab-close,
+:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap):has(> .ui-tab[aria-selected=true]) > .ui-tab-close {opacity:1}
+/* Touch has no hover: a tab that is not selected has no close to tap by accident. */
+:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap):not(:has(> .ui-tab[aria-selected=true])) > .ui-tab-close {visibility:hidden}
+:where(.ui-tab-wrap):is(:hover,:has(> :focus-visible)) > .ui-tab > .ui-tab-label,
+:where(:root[data-focus-nav=keys]) :where(.ui-tab-wrap):focus-within > .ui-tab > .ui-tab-label,
+:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap):has(> .ui-tab[aria-selected=true]) > .ui-tab > .ui-tab-label {
+  mask-image:linear-gradient(to left,transparent var(--ui-tab-close-cover),currentColor calc(var(--ui-tab-close-cover) + var(--s-8)))}
+:where(.ui-tab-wrap):dir(rtl):is(:hover,:has(> :focus-visible)) > .ui-tab > .ui-tab-label,
+:where(:root[data-focus-nav=keys]) :where(.ui-tab-wrap):dir(rtl):focus-within > .ui-tab > .ui-tab-label,
+:where(:root[data-pointer=touch],.touch-controls) :where(.ui-tab-wrap):dir(rtl):has(> .ui-tab[aria-selected=true]) > .ui-tab > .ui-tab-label {
+  mask-image:linear-gradient(to right,transparent var(--ui-tab-close-cover),currentColor calc(var(--ui-tab-close-cover) + var(--s-8)))}
+:where(.ui-tab-label) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .editor-chrome-tab::after {inset-inline:var(--s-8);animation:none}
 
 :where(.ui-segmented) {display:inline-flex;align-items:stretch;max-width:100%}

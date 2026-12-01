@@ -203,11 +203,11 @@ module.exports = async function calculators(browser) {
       await page.getByRole("searchbox",{name:"Filter nets"}).fill(name);
       await table.locator("td.nets-col-name").filter({hasText:new RegExp("^"+name+"$")}).click();
       if (!await panel.count()) {
-        // The Calculators tab, or the dock's ⋯ menu when the tab has no room in the strip.
+        // The Calculators tab, or the strip's counted overflow button (») when the tab has no room in the strip.
         const tab = page.locator('[data-dock-tab="calculators"]:visible');
         if (await tab.count()) await tab.click();
         else {
-          await page.locator('.dock-tabs:has([data-dock-tab="calculators"]) .dock-tab-more').click();
+          await page.locator('.dock-tabs:has([data-dock-tab="calculators"]) .dock-tab-hidden-button').click();
           await page.locator(".nav-menu").getByRole("menuitem",{name:"Calculators",exact:true}).first().click();
         }
       }
