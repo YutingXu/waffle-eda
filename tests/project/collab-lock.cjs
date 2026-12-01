@@ -1,9 +1,9 @@
 "use strict";
-// Document locking and presence (app/project/collab-lock.js) against an in-memory lock folder with the
+// Document locking and presence (app/packages/collab-ui/collab-lock.js) against an in-memory lock folder with the
 // host's rules (exclusive create, owner-only replace and remove, explicit take-over), plus the
 // three-way region merge a save uses when someone else saved first. Runs under Node and JSC.
 const assert = require("node:assert/strict");
-require("../../app/project/collab-lock.js");
+require("../../app/packages/collab-ui/collab-lock.js");
 const L = globalThis.WaffleCollabLock, {STALE, HEARTBEAT, ASK_TTL, IDLE_RELEASE} = L.constants;
 
 // ---- a shared folder and one host per window -------------------------------------------------

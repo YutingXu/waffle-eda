@@ -8,7 +8,7 @@ const date = new Date("2026-11-22T12:00:00Z");
 const fixtures = process.argv.includes("--public") || process.argv.includes("--ipc356") ? JSON.parse(fs.readFileSync(0,"utf8")) : null;
 const names = ["uuid-v7","model","parts","source-file","spatial","connectivity","pcb-pours","pcb-appearance","zip",
   "vectorize","pcb-text-rich","pcb-text","stackup","impedance","rigid-flex","rules","viastack","board-shape",
-  "board-shape-editing","board-shape-sources","polygon-pour","bom","netlist","variants","fab-outputs","panel","vendor/zipjs-deflate","odb-eda","odb"];
+  "board-shape-editing","board-shape-sources","polygon-pour","bom","netlist","variants","fab-outputs","panel","shared/encoding-crypto/vendor/zipjs-deflate","odb-eda","odb"];
 
 if (fixtures) for (const [name, file] of fixtures.modules) {
   if (name === "cfb") globalThis.CFB = require(file);
@@ -190,7 +190,7 @@ function nativeFilmNoop() {
     let next = 0;
     return G.WaffleFormat2.serialize(G.WaffleFormat2Model.createDocument(board, {allocate: () => "film-noop-" + (++next)}));
   };
-  const before = nativeBytes(), resolver = require("../../app/pcb/resolved-geometry.js");
+  const before = nativeBytes(), resolver = require("../../app/kernel/geometry/resolved-geometry.js");
   let views = 0;
   G.WaffleResolvedGeometry = {...resolver, read(...args) { views++; return resolver.read(...args); }};
   try {
@@ -503,7 +503,7 @@ function flexAndMixedStacks() {
 }
 
 function manufacturingReuse() {
-  require("../../app/formats/output-jobs.js");
+  require("../../app/shell/project-io-staging/output-jobs.js");
   const {project,board}=synthetic(), settings={date,odbEnabled:true}, J=G.WaffleOutputJobs;
   const gerber={kind:"gerber",options:{drill:false,readme:false}};
   const odb={kind:"odb",options:{}};

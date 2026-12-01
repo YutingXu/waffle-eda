@@ -1,11 +1,11 @@
 "use strict";
-// Board renderer choice (app/canvas/canvas-gpu-pref.js): Preferences › Display › Renderer against what WebGL2 the
+// Board renderer choice (app/shell/canvas-host/canvas-gpu-pref.js): Preferences › Display › Renderer against what WebGL2 the
 // page has. Automatic leaves software rasterizers (SwiftShader, llvmpipe, Microsoft Basic Render Driver) and
 // contexts that fail failIfMajorPerformanceCaveat to the 2D renderer; GPU takes any WebGL2; 2D never loads
 // canvas-gpu.js; without a page (headless, MCP) nothing is probed. The old experimental switch migrates.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh gpu-pref).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-const src = fs.readFileSync(path.join(__dirname, "../../app/canvas/canvas-gpu-pref.js"), "utf8");
+const src = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu-pref.js"), "utf8");
 
 function page({renderer = "Apple M2", caveat = false, webgl2 = true, prefs = {}, visible = true, idle = null, lost = false, queryError = false} = {}) {
   const values = {...prefs}, listeners = [], power = [], pages = [], need = [], requests = [];
@@ -140,7 +140,7 @@ for (const failure of [{lost:true},{queryError:true}]) {
 // A loaded renderer still does not probe from status, preference changes or non-editor paints.
 {
   const {requests} = page();
-  const gpuSource = fs.readFileSync(path.join(__dirname, "../../app/canvas/canvas-gpu.js"), "utf8");
+  const gpuSource = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8");
   globalThis.WafflePCBAppearance = {};
   new Function(gpuSource)();
   const gpu = globalThis.WaffleCanvasGPU;

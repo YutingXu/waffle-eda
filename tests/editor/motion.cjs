@@ -1,5 +1,5 @@
 "use strict";
-// Motion system (app/editor/editor-motion.js, docs/motion.md): the JS tokens match style.css, the
+// Motion system (app/shell/workbench/editor-motion.js, docs/motion.md): the JS tokens match style.css, the
 // Full / Reduced / Off levels (data-motion and the system setting), easing curves, the shared frame
 // loop (interruptible, lands at once when Off, idle when nothing animates), canvas feedback and CSS.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh motion).
@@ -41,12 +41,12 @@ const host = {
 globalThis.WaffleNavHost = host;
 const emit = (t, detail) => { for (const f of listeners[t] || []) f(detail); };
 
-require("../../app/editor/editor-motion.js");
+require("../../app/shell/workbench/editor-motion.js");
 const M = globalThis.WaffleMotion;
 
 const cssArg = process.argv.indexOf("--css-files");
 const styles = readStyles(path.join(__dirname, "../../app"), cssArg < 0 ? undefined : process.argv.slice(cssArg + 1));
-assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includes root and nested app stylesheets");
+assert.ok(styles.has("style.css") && styles.has("shell/ui/controls.css"), "scan includes root and nested app stylesheets");
 
 // ---- token contract and safeguards for app/**/*.css -----------------------------------------------
 {
@@ -127,11 +127,11 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   // The library's checkbox tick and radio dot may grow with background-size (an input has no pseudo-element
   // to scale); nothing else may, and the segmented thumb and the switch knob move with clip-path and transform.
   const glyphRule = ":where(.ui-checkbox,:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=checkbox]:not([role=switch],[data-checkbox-cells] input),:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.ui-popover,#inspector) input[type=radio]:not(.ui-segmented input,.ui-choice input,.thp-swatch input,.thg-card input),.ui-radio)";
-  assert.deepEqual(motionProblems(new Map([["ui/controls.css", tokensForFixtures +
+  assert.deepEqual(motionProblems(new Map([["shell/ui/controls.css", tokensForFixtures +
     `${glyphRule} {--ui-check-time:calc(140ms * var(--motion-move));transition:background-color var(--ui-check-time),background-size var(--ui-check-time)}`]])),
     [], "the library's input glyphs grow with background-size");
-  for (const [file, css] of [["ui/controls.css", ".ui-chip {transition:background-size 140ms}"], ["feature.css", `${glyphRule} {transition:background-size 140ms}`],
-    ["ui/controls.css", `${glyphRule} {transition:background-position 140ms}`], ["ui/controls.css", ".ui-segmented::before {transition:left 160ms,width 160ms}"]]) {
+  for (const [file, css] of [["shell/ui/controls.css", ".ui-chip {transition:background-size 140ms}"], ["feature.css", `${glyphRule} {transition:background-size 140ms}`],
+    ["shell/ui/controls.css", `${glyphRule} {transition:background-position 140ms}`], ["shell/ui/controls.css", ".ui-segmented::before {transition:left 160ms,width 160ms}"]]) {
     assert.match(motionProblems(new Map([[file, css]])).join("\n"), /transition property (background-size|background-position|left) is forbidden/, file + " " + css);
   }
   assert.match(motionProblems(new Map([["ungated.css", "@keyframes move {from {translate:0 calc(5% * var(--motion-move, 1))}}"]])).join("\n"),
@@ -145,25 +145,25 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   ]) assert.match(inspect(bad), diagnostic, bad);
   assert.equal(inspect(".ui-segmented::before {--time:calc(160ms * var(--motion-move));transition:clip-path var(--time),opacity 140ms}"), "",
     "a clip-path scaled by --motion-move through a variable");
-  assert.match(motionProblems(new Map([["ui/controls.css", `${glyphRule} {transition:background-size calc(140ms * var(--motion-move))}`]])).join("\n"),
+  assert.match(motionProblems(new Map([["shell/ui/controls.css", `${glyphRule} {transition:background-size calc(140ms * var(--motion-move))}`]])).join("\n"),
     /moves in a transition/, "--motion-move scaling needs both preference paths to set it to 0");
   // The shipped rules pass, and each loses its Reduced path when its --motion-move factor is dropped.
-  if (styles.has("style.css") && styles.has("ui/controls.css")) {
-    const controls = styles.get("ui/controls.css");
-    const shipped = new Map([["style.css", styles.get("style.css")], ["ui/controls.css", controls]]);
+  if (styles.has("style.css") && styles.has("shell/ui/controls.css")) {
+    const controls = styles.get("shell/ui/controls.css");
+    const shipped = new Map([["style.css", styles.get("style.css")], ["shell/ui/controls.css", controls]]);
     assert.deepEqual(motionProblems(shipped), [], "the shipped segmented slide and input glyphs pass");
     for (const [from, to, subject] of [
       ["transition:clip-path calc(var(--motion-toggle) * var(--motion-move))", "transition:clip-path var(--motion-toggle)", /\.ui-segmented\[data-sliding=go\]::before moves in a transition/],
       ["--ui-check-time:calc(var(--motion-fast) * var(--motion-move))", "--ui-check-time:var(--motion-fast)", /\.ui-radio\) moves in a transition/],
     ]) {
-      assert.ok(controls.includes(from), "ui/controls.css still has " + from);
-      const mutated = new Map(shipped).set("ui/controls.css", controls.replace(from, to));
+      assert.ok(controls.includes(from), "shell/ui/controls.css still has " + from);
+      const mutated = new Map(shipped).set("shell/ui/controls.css", controls.replace(from, to));
       assert.match(motionProblems(mutated).join("\n"), subject, "dropping --motion-move from " + from);
     }
   }
 
   // Decision 1 (2026-11-23): loading indicators may loop past 300 ms; Reduced and the system setting hold them still.
-  const loaderCss = body => motionProblems(new Map([["ui/components.css", tokensForFixtures + "\n" + body]])).join("\n");
+  const loaderCss = body => motionProblems(new Map([["shell/ui/components.css", tokensForFixtures + "\n" + body]])).join("\n");
   const still = `:root[data-motion=reduce] :is(.ui-spinner) {animation:none}
     @media (prefers-reduced-motion: reduce) {:is(.ui-spinner) {animation:none}}`;
   assert.equal(loaderCss(`:is(.ui-spinner) {animation:spin 800ms linear infinite} @keyframes spin {to {rotate:1turn}} ${still}`), "",

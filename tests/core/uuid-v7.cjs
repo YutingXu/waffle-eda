@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 const {create, isV7} = WaffleUUID;
 const timestamp = id => parseInt(id.slice(0, 8) + id.slice(9, 13), 16);
 const maxTail = (1n << 74n) - 1n;

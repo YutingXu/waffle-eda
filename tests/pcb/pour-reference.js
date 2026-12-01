@@ -1,5 +1,5 @@
 "use strict";
-// An independent reference for the polygon pour overlay (app/pcb/polygon-pour.js PourCore, and its
+// An independent reference for the polygon pour overlay (app/packages/pcb-pours/polygon-pour.js PourCore, and its
 // Rust/WebAssembly port engine/src/pour.rs). Tests only: slow and simple, sharing no code with
 // the core. tests/pcb/pour-fuzz.cjs checks every solved task against it.
 //

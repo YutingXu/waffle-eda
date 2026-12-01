@@ -8,15 +8,15 @@ def module(name, *requires):
 
 
 MODULES = {
-    "butter-history-undo": module("history/undo-store"),
-    "butter-history-edits": module("history/history-edits"),
-    "butter-history-list": module("history/history-panel", "butter-history-undo"),
-    "butter-history-visual": module("history/visual-history"),
-    "butter-history-nav": module("editor/nav-common", "model"),
-    "butter-history-session": module("history/history-session", "butter-history-list", "butter-history-edits",
+    "butter-history-undo": module("kernel/transactions/undo-store"),
+    "butter-history-edits": module("packages/history-diff-merge/history-edits"),
+    "butter-history-list": module("packages/history-diff-merge/history-panel", "butter-history-undo"),
+    "butter-history-visual": module("packages/history-diff-merge/visual-history"),
+    "butter-history-nav": module("shell/workbench/nav-common", "model"),
+    "butter-history-session": module("packages/history-diff-merge/history-session", "butter-history-list", "butter-history-edits",
                                      "butter-history-visual", "butter-history-nav", "model", "proposal"),
-    "butter-clipboard-selection": module("editor/selection-clipboard", "model"),
-    "butter-clipboard-history": module("history/clip-history", "butter-clipboard-selection"),
+    "butter-clipboard-selection": module("shell/workbench/selection-clipboard", "model"),
+    "butter-clipboard-history": module("packages/editor-tools/clip-history", "butter-clipboard-selection"),
     "butter-visual-history": (None, ("headless", "butter", "butter-history-session",
                                "edit-selection", "butter-clipboard-history"), False),
 }

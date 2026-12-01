@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const {fixture, options} = require("../notebook/smart-pdf.cjs");
-for (const name of ["uuid-v7","link-record","vendor/notebook-fonts/faces","notebook-fonts","note-fields","notebook","rich-text-view"])
+for (const name of ["uuid-v7","link-record","packages/notebook-authoring/notebook-fonts/faces","notebook-fonts","note-fields","notebook","rich-text-view"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const project = fixture(), [doc] = project.documents;
 project.id ??= WaffleUUID.next();

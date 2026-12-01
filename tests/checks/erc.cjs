@@ -2,7 +2,7 @@
 // Compile Project / ERC and the Messages panel data model. Runs under Node
 // (node tests/checks/erc.cjs) and under JavaScriptCore with a small require shim.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js"); require("../../app/library/parts.js"); require("../../app/checks/erc.js"); require("../../app/editor/messages.js");
+require("../../app/kernel/model/model.js"); require("../../app/packages/library/parts.js"); require("../../app/packages/erc/erc.js"); require("../../app/shell/problems-diagnostics/messages.js");
 // ERC settings are the ERC rules of the project rule book (project-rules.js, with the rules engine).
 for (const m of ["component-classes", "altium-rules", "pcb-draw", "net-intent", "signals", "rules", "project-rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const ercRules = p => (p.rules?.list || []).filter(r => WaffleProjectRules.isErc(r.type));
@@ -329,7 +329,7 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
 
   require("../../app/lazy.js");
   for (const file of WaffleLazy.files("WaffleCalculationDesign")) require(require("../support/app-source-paths.cjs").appFile(file));
-  require("../../app/notebook/calculations.js");
+  require("../../app/packages/calculations/calculations.js");
   setOptions(true, "error");
   p.signals.signals[0].name = "Renamed rail";
   const reopened = A.validate(JSON.parse(JSON.stringify(p))), checked = E.run(reopened, options);

@@ -1,5 +1,5 @@
 "use strict";
-// PDN Analyzer (app/analysis/pdn.js): the DC sheet solver against analytic cases (uniform strip, a narrow
+// PDN Analyzer (app/packages/pdn/pdn.js): the DC sheet solver against analytic cases (uniform strip, a narrow
 // 1D track, two vias in parallel, an L-shaped trace with the corner square), the return net,
 // setup normalisation and the speed of a 100 × 160 mm four-layer pour.
 const assert = require("node:assert/strict");

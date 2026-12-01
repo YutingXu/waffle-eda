@@ -1,16 +1,16 @@
 "use strict";
 // Design rule check engine (WaffleRules.drc) and the DRC report (WaffleDRC.report).
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/pcb/pcb-appearance.js");require("../../app/checks/connectivity.js");require("../../app/core/geometry.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/geometry-graphics/geometry.js");
 const geometry = globalThis.WaffleGeometry;
 let distanceCalls = null;
 globalThis.WaffleGeometry = {...geometry,closestSegments(...points) {
   if (distanceCalls != null) distanceCalls++;
   return geometry.closestSegments(...points);
 }};
-require("../../app/checks/rules.js");
+require("../../app/packages/drc/rules.js");
 globalThis.WaffleGeometry = geometry;
-require("../../app/checks/drc.js");require("../../app/pcb/length-tuning.js");
+require("../../app/packages/drc/drc.js");require("../../app/packages/pcb-routing/length-tuning.js");
 const R=WaffleRules, scope=WaffleDesignQueryRecord.selector, defs=new Map();
 const base=R.create();
 const withRules=(f,set=base)=>{const c=JSON.parse(JSON.stringify(set));f(c);R.validate(c);return c;};
@@ -119,7 +119,7 @@ close(of(out,"holeToHole")[0].actual,.2);
 }
 
 {
-  require("../../app/pcb/board-shape-core.js");
+  require("../../app/kernel/geometry/board-shape-core.js");
   const outer=[[0,0],[10,0],[10,10],[0,10]], hole=[[8,2],[2,2],[2,8],[8,8]];
   const contour=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));
   const fill={id:"fill",kind:"graphic",net:"A",layer:"Top",fill:true,points:outer,
@@ -327,7 +327,7 @@ const ms=Date.now()-started;
 assert.ok(ms<8000,"dense board took "+ms+" ms");assert.ok(out.total>0);
 {
   // A back-drilled via has no land beyond its stop layer: DRC clearance and the short check agree.
-  require("../../app/pcb/stackup.js");require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/stackup.js");require("../../app/packages/pcb-stackup/viastack.js");
   const drilled={...via("v","A",0,0,.8,.3),fromLayer:"Top",toLayer:"Bottom",backdrill:{from:"bottom",toLayer:"Inner 1",stubMax:.2}};
   assert.deepEqual(run([drilled,track("b","B",[[0,0],[2,0]],.2,"Bottom")],base,{types:["clearance","short"]}).violations,[]);
   assert.deepEqual(run([drilled,track("t","B",[[0,0],[2,0]])],base,{types:["clearance","short"]}).violations.map(v=>v.type).sort(),["clearance","short"]);

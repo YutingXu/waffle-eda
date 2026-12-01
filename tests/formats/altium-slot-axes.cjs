@@ -5,7 +5,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 const {parseExcellon, parseGerber} = require("./gerber-compare.cjs");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 for (const name of ["parts", "spatial", "connectivity", "stackup", "board-shape", "pcb-pours", "pcb-appearance",
-  "pcb-edit", "altium-rules", "rules", "dfm", "viastack", "pcb-import", "zip", "vendor/zipjs-deflate",
+  "pcb-edit", "altium-rules", "rules", "dfm", "viastack", "pcb-import", "zip", "shared/encoding-crypto/vendor/zipjs-deflate",
   "fab-outputs", "odb-eda", "odb"]) require(appFile(name + ".js"));
 
 const A = Waffle, R = WaffleRules, F = WaffleFabOutputs;

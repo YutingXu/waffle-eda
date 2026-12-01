@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 // View Configuration overrides persist in localStorage; isolate the test from any real store.
 const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
@@ -89,7 +89,7 @@ render({hidden:new Set(["Multi","Silk"])});assert.equal(holeAt(),-1);assert.equa
 // (tenting adds nothing); a blind via 8 px across splits its ring into its span's colours; filled and
 // back-drilled vias add one mark at zoom (viastack.js paintMarks).
 {
-  require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
   const one=Waffle.sheet("pcb","Via");one.outline=[[-2,-2],[2,-2],[2,2],[-2,2]];
   const v={id:"t",kind:"via",x:0,y:0,diameter:.6,drill:.3,layer:"Multi",net:"N",tent:{top:true,bottom:true}};
   one.items=[v];view.fit(one,new Map());
@@ -140,8 +140,8 @@ PCB.reset();assert.equal(PCB.color("Top"),"#ff0000");assert.equal(PCB.system.boa
 assert.deepEqual(JSON.parse(store.get(PCB.storageKey)),{colors:{},system:{},opacity:{}});
 store.set(PCB.storageKey,"{not json");assert.doesNotThrow(()=>PCB.setColor("Bottom","#0000ff"));
 store.set(PCB.storageKey,JSON.stringify({colors:{Top:"#010203",Silk:"yellow"},system:{selection:"#fafafa",bogus:"#000001"},opacity:{pour:2}}));
-if(require.cache)delete require.cache[require.resolve("../../app/pcb/pcb-appearance.js")];
-require("../../app/pcb/pcb-appearance.js");const reopened=WafflePCBAppearance;globalThis.WafflePCBAppearance=PCB;
+if(require.cache)delete require.cache[require.resolve("../../app/packages/pcb-editing/pcb-appearance.js")];
+require("../../app/packages/pcb-editing/pcb-appearance.js");const reopened=WafflePCBAppearance;globalThis.WafflePCBAppearance=PCB;
 assert.notEqual(reopened,PCB);assert.equal(reopened.color("Top"),"#010203");assert.equal(reopened.color("Silk"),"#ffff00");
 assert.equal(reopened.system.selection,"#fafafa");assert.equal(reopened.system.bogus,undefined);assert.equal(reopened.opacity.pour,1);
 board.items.push(trace("off sheet",30,"Top"));view.fit(board,defs,"board");const edgeOnly=view.scale();
@@ -151,7 +151,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
 {
   // Independently constructed Texts6 and Components6 records. A centred designator on a
   // rotated part and a right-anchored free label have deliberately distinct legacy origins.
-  require("../../app/canvas/vectorize.js");require("../../app/pcb/pcb-text-rich.js");require("../../app/pcb/pcb-text.js");
+  require("../../app/shared/geometry-graphics/vectorize.js");require("../../app/packages/pcb-editing/pcb-text-rich.js");require("../../app/packages/pcb-editing/pcb-text.js");
   const block = b => { const length=Buffer.alloc(4);length.writeUInt32LE(b.length,0);return Buffer.concat([length,b]); };
   const props = s => block(Buffer.from(s+"\0","latin1"));
   function textRecord(text,owner,anchor,x,y,options={}) {
@@ -255,7 +255,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   assert.equal(board.items.find(p=>p.stackMode==="tmb" && p.padStack.Top.w===0).holeOnly,undefined,"an inner or bottom land is still copper");
   const zeroTop=board.items.find(p=>p.padStack?.Top.w===0);
   assert.equal(PCB.displayPad(zeroTop,"Top").w,zeroTop.drill,"an empty pad land shows the physical hole");
-  require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
   const stackVia={kind:"via",stackMode:"tmb",diameter:.9,drill:.35,padStack:{Top:{diameter:1.2},Mid:{diameter:.7},Bottom:{diameter:1}}};
   assert.equal(PCB.displayPad(stackVia,"Top").diameter,1.2,"via stack rows use their diameter");
   assert.equal(PCB.displayPad(stackVia,"Inner 1").diameter,.7);
@@ -263,7 +263,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   assert.equal(WaffleViaStack.hasMark({...stackVia,tent:{top:false,bottom:false}}),false);
   assert.equal(WaffleViaStack.hasMark({...stackVia,tent:{top:true,bottom:true}}),false);
   assert.equal(WaffleViaStack.hasMark({...stackVia,ipc4761:"VII"}),true);
-  require("../../app/formats/altium-export.js");
+  require("../../app/packages/import-export-altium/altium-export.js");
   const ascii=WaffleAltiumExport.exportBoard(project,board).content;
   const asciiPads=WafflePCB.read("Corners.PcbDoc",null,ascii).documents[0].items;
   const openedTrack=asciiPads.find(p=>p.kind==="track" && p.maskExpansion===0);
@@ -277,7 +277,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   // An older board stores writing origins and font programs, before glyph
   // banks/justification. Use the shipped open font to construct an independent
   // source, including a mirrored, rotated glyph with a descender.
-  for(const m of ["sexpr","path-record","pdf","vendor/dejavu-sans","pdf-fonts","altium-typefaces"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  for(const m of ["sexpr","path-record","pdf","shared/pdf-fonts/vendor/dejavu-sans","pdf-fonts","altium-typefaces"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
   const font=WafflePDFFonts.font(),packed=WafflePDF.deflate(font.bytes);
   const fontName=s=>block(Buffer.from(s+"\0","utf16le"));
   const embedded=Buffer.concat([fontName("Test typeface"),fontName("Test typeface"),fontName("Regular"),Buffer.from([0,0,1]),block(packed)]);

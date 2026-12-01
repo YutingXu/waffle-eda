@@ -2,7 +2,7 @@
 
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os");
 const {spawnSync}=require("node:child_process");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const name of ["model","altium-rules","source-file","pcb-import","pcb-patch","source-copy","io"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const arg=key=>process.argv.includes(key)?path.resolve(process.argv[process.argv.indexOf(key)+1]):null;
 function props(text){

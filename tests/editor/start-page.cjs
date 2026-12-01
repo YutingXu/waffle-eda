@@ -1,7 +1,7 @@
 "use strict";
 // Project templates (templates.js) and the start page's recent-projects adapter (start-page.js).
 const assert=require("node:assert/strict");
-for(const m of ["model","parts","library-panel","footprint-wizard","starter-library","impedance","stackup","viastack","polygon-pour","rules","rigid-flex","fab-presets","fab-presets/jlcpcb","fab-profiles","templates","start-page"])
+for(const m of ["model","parts","library-panel","footprint-wizard","starter-library","impedance","stackup","viastack","polygon-pour","rules","rigid-flex","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","templates","start-page"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const T=WaffleTemplates,A=Waffle,S=WaffleStackup,RF=WaffleRigidFlex;
 const run=async()=>{

@@ -2,7 +2,7 @@
 // Exercise prepositioned mathematical text independently of parsing. The source clusters here
 // deliberately include a ligature, two meanings of one glyph, a composite accent, and a radical.
 const assert = require("node:assert/strict");
-for (const name of ["path-record","pdf","pdf-fonts","print","vendor/stix-two-math","math-font","math-tex","math","math-pdf"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+for (const name of ["path-record","pdf","pdf-fonts","print","shared/pdf-fonts/vendor/stix-two-math","math-font","math-tex","math","math-pdf"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const F=WaffleMathFont, P=WafflePDF;
 const glyph=(char,x,y,scale=1,text=char)=>({kind:"glyph",gid:F.idFor(char.codePointAt(0)),x,y,scale,text,start:0,end:char.length});
 const commands=[glyph("𝑓",0,0,1,"f"),glyph("c",.46,.17,.68),glyph("=",1.15,0),

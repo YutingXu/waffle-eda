@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {now,checkThroughput}=require("../analysis/timing-check.js");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/schematic/sch-objects.js");require("../../app/checks/altium-rules.js");require("../../app/checks/net-intent.js");require("../../app/core/signals.js");require("../../app/checks/rules.js");require("../../app/pcb/pcb-appearance.js");require("../../app/pcb/pcb-edit.js");require("../../app/schematic/eco.js");require("../../app/schematic/sch-author.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/schematic-authoring/sch-objects.js");require("../../app/packages/drc/altium-rules.js");require("../../app/packages/insights/net-intent.js");require("../../app/kernel/model/signals.js");require("../../app/packages/drc/rules.js");require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/packages/pcb-editing/pcb-edit.js");require("../../app/packages/eco-netlist/eco.js");require("../../app/packages/schematic-authoring/sch-author.js");
 const A=Waffle,E=WaffleECO;
 assert.equal(E.serialize({z:["b","a"],a:{k:1,b:3}}),E.serialize({a:{b:3,k:1},z:["b","a"]}));
 assert.deepEqual(JSON.parse(E.serialize({z:["b","a"]})).z,["b","a"]);
@@ -286,7 +286,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 }
 // M6. Rooms need at least one added footprint and are not duplicated (rooms.js).
 {
-  require("../../app/pcb/rooms.js");
+  require("../../app/packages/pcb-editing/rooms.js");
   try{
     const {p,pcb}=scratch(),plan=E.plan(p,{board:pcb.id,rooms:true}),rooms=()=>pcb.rooms||[];
     for(const c of byAction(plan,"addComponent"))c.selected=false;

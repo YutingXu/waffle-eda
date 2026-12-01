@@ -41,7 +41,7 @@ function panelModel(){
 panelModel();
 
 function panelCompilation(){
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const A=Waffle,N=WaffleNavigatorPanel,H=WaffleHierarchy,U=WaffleUndoStore;
   const p=A.project("Navigator test",[A.clone(WaffleParts.catalogue.find(d=>d.id==="std-r"))]);
   const [top]=p.documents,child=A.sheet("schematic","Sensor"),[def]=p.library;
@@ -259,7 +259,7 @@ async function run(){
   scroller.getBoundingClientRect=()=>({top:15,height:620});
   list.getBoundingClientRect=()=>({top:15+140-scroller.scrollTop,height:parseInt(list.style.height)||620});
   global.requestAnimationFrame=cb=>setTimeout(cb,0);
-  require("../../app/editor/navigator.js");
+  require("../../app/shell/navigation/navigator.js");
   let lastPick;
   const view=WaffleNavigator.create(list,(id,activate)=>{lastPick=[id,activate];view.select(id);});
   const parts=Array.from({length:20000},(_,i)=>{const n=(i*7919)%20000+1;return {id:"r"+n,kind:"part",ref:"R"+n,value:"1 kΩ"};});

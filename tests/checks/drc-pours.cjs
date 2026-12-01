@@ -1,5 +1,5 @@
 "use strict";
-// Pour clearance verification (app/checks/drc-pours.js): poured copper against
+// Pour clearance verification (app/packages/drc/drc-pours.js): poured copper against
 // the Clearance rules. A polygon poured with its own clearance below the rule is reported (both the
 // polygon setting and every place its fill comes too close); stale fill that an edit left under other
 // copper is reported; a pour that keeps the rule is clean; fab outputs verify before they are made.

@@ -19,12 +19,12 @@ async function checkColdFlags(browser) {
   try {
     // Hold the command broker so WaffleMotion must read the early Butter flags without it. Lazy scripts
     // are injected with async=false and run in insertion order, so a held script also holds every lazy
-    // script injected after it. editor/prefs.js injects the broker as soon as it runs (a butter.* flag is
+    // script injected after it. shell/prefs-theme-i18n/prefs.js injects the broker as soon as it runs (a butter.* flag is
     // on), so hold prefs.js until WaffleMotion's script has been requested: the broker then always queues
     // behind WaffleMotion and can never block it.
-    page.on("request", request => {if (request.url().endsWith("/editor/editor-motion.js")) motionRequested();});
-    await page.route("**/editor/prefs.js", async route => {await within(10000, motionAsked, "the WaffleMotion request").catch(() => {prefsWaited = true;}); await route.continue();});
-    await page.route("**/automation/command-broker.js", async route => {await held; await route.continue();});
+    page.on("request", request => {if (request.url().endsWith("/shell/workbench/editor-motion.js")) motionRequested();});
+    await page.route("**/shell/prefs-theme-i18n/prefs.js", async route => {await within(10000, motionAsked, "the WaffleMotion request").catch(() => {prefsWaited = true;}); await route.continue();});
+    await page.route("**/shell/commands-keymap/command-broker.js", async route => {await held; await route.continue();});
     await page.addInitScript(() => {
       localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{
         "butter.motion":true, "butter.links":"true", "butter.numericFields":1,
@@ -41,7 +41,7 @@ async function checkColdFlags(browser) {
     }), "loading WaffleMotion while the command broker is held");
     // Before Preferences loads, only a stored boolean true counts ("true" and 1 do not).
     assert.deepEqual(cold, {flags:[true,false,false,false], motion:true, broker:false});
-    assert.equal(prefsWaited, false, "editor/prefs.js waited 10 s for WaffleMotion's script to be requested: if WaffleMotion now loads after prefs.js, this test must hold the broker another way");
+    assert.equal(prefsWaited, false, "shell/prefs-theme-i18n/prefs.js waited 10 s for WaffleMotion's script to be requested: if WaffleMotion now loads after prefs.js, this test must hold the broker another way");
     release();
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" &&

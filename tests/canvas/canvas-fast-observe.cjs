@@ -1,5 +1,5 @@
 "use strict";
-// WaffleCanvasFast.observe (app/canvas/canvas-fast.js): the canvas-size ResizeObserver starts observing
+// WaffleCanvasFast.observe (app/shell/canvas-host/canvas-fast.js): the canvas-size ResizeObserver starts observing
 // after the current pass, never inside it. A view's first measure often runs inside another
 // ResizeObserver's callback (the library stage and the Symbol Wizard preview fit their canvas
 // when it gets a size); an element observed there could not be delivered in that pass, and the
@@ -14,7 +14,7 @@ globalThis.ResizeObserver = class {
   observe(el) { observed.push(el); }
   disconnect() { disconnected++; }
 };
-require("../../app/canvas/canvas-fast.js");
+require("../../app/shell/canvas-host/canvas-fast.js");
 const canvas = {getBoundingClientRect: () => ({width: 300, height: 200})}, I = {canvas};
 WaffleCanvasFast.observe(I);
 WaffleCanvasFast.observe(I);

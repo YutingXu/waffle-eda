@@ -86,7 +86,7 @@ assert.ok(kc.diagnostics.some(d => /at most 32 copper layers/.test(d)), kc.diagn
 assert.ok(/"In30\.Cu"/.test(kc.content) && !/"In31\.Cu"/.test(kc.content), "KiCad layers stop at In30.Cu");
 
 // ---- router and autorouter layer handling ---------------------------------------------------
-for (const f of ["../../app/pcb/router.js", "../../app/pcb/diffpair.js", "../../app/pcb/autorouter.js"]) { try { require(f); } catch { /* optional */ } }
+for (const f of ["../../app/packages/pcb-routing/router.js", "../../app/packages/pcb-routing/diffpair.js", "../../app/packages/pcb-autorouter/autorouter.js"]) { try { require(f); } catch { /* optional */ } }
 if (globalThis.WaffleAutorouter?.copperIndex) {
   const AR = WaffleAutorouter;
   assert.equal(AR.copperIndex("Inner 126"), 126); assert.equal(AR.copperIndex("Bottom"), 127);

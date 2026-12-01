@@ -18,7 +18,7 @@ function stylesheetPolicies() {
   const FIELDS = /(textarea|input|\[contenteditable)/;
   const problems = [];
   const files = [...fs.readdirSync(APP).filter(f => f.endsWith(".css")).map(f => path.join(APP, f)),
-    ...fs.readdirSync(path.join(APP, "ui")).filter(f => f.endsWith(".css")).map(f => path.join(APP, "ui", f))];
+    ...fs.readdirSync(path.join(APP, "shell", "ui")).filter(f => f.endsWith(".css")).map(f => path.join(APP, "shell", "ui", f))];
   for (const file of files) {
     const css = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {

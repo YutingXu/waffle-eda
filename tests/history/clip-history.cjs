@@ -1,5 +1,5 @@
 "use strict";
-// Clipboard history (app/history/clip-history.js) with the real selection clipboard: recording copies
+// Clipboard history (app/packages/editor-tools/clip-history.js) with the real selection clipboard: recording copies
 // and cuts, de-duplication, recopy onto the system clipboard, kind checks, pins, rename, delete,
 // the size limit and data budget, per-user persistence of pins (and of history when chosen),
 // untrusted saved entries, and the memory used by 20 large entries.

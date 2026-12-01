@@ -1,7 +1,7 @@
 "use strict";
 // Run with node --expose-gc scripts/bench-design-query.cjs.
 const assert=require("node:assert/strict"),os=require("node:os");
-for(const name of ["core/model","library/parts","checks/design-query"])require("../app/"+name+".js");
+for(const name of ["kernel/model/model","packages/library/parts","packages/query/design-query"])require("../app/"+name+".js");
 require("../tests/pcb/dense-board.js");
 const sample=(values,p)=>+values.slice().sort((a,b)=>a-b)[Math.min(values.length-1,Math.ceil(values.length*p)-1)].toFixed(3);
 const summary=times=>({p50:sample(times,.5),p95:sample(times,.95)});

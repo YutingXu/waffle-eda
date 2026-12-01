@@ -1,7 +1,7 @@
 // Datasheet text search pages losslessly: a limit hit part-way through a page resumes on that page.
 // Run with: node tests/notebook/datasheet-search.mjs
 import assert from "node:assert/strict";
-import {search} from "../../app/notebook/datasheet-document.mjs";
+import {search} from "../../app/packages/datasheets/datasheet-document.mjs";
 
 // Padding keeps each excerpt (48 characters either side) to one item label.
 const PAD = "x".repeat(64) + " ";

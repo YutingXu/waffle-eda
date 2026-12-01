@@ -1,12 +1,12 @@
 "use strict";
-// DFM Check (app/checks/dfm.js) against JLCPCB preset limits: every check finds a crafted fault
+// DFM Check (app/packages/dfm-dfa/dfm.js) against JLCPCB preset limits: every check finds a crafted fault
 // (positive) and stays quiet on the same board built correctly (negative). Also the incremental
 // cache, the Messages rows, the release gate and the speed on a large board.
 // Run: scripts/test-jsc.sh dfm   (or node tests/checks/dfm.cjs)
 const assert = require("node:assert/strict");
 const {cpuNow: now, retryTiming} = require("../analysis/timing-check.js");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "designator-place", "board-shape", "hierarchy", "component-classes", "query", "stackup", "rules", "viastack",
-  "polygon-pour", "fab-presets", "fab-presets/jlcpcb", "diagnostics", "dfm"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "diagnostics", "dfm"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const D = WaffleDFM, FP = WaffleFabPresets, PP = WafflePolygonPour;
 const L = FP.limits("jlcpcb-2l");
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];

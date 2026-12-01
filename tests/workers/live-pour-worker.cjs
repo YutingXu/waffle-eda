@@ -18,7 +18,7 @@ const bootstrap = `
   const {readFileSync} = require("node:fs");
   const {resolve} = require("node:path");
   globalThis.importScripts = (...files) => {
-    for (const file of files) new Function("require", "module", readFileSync(resolve(app,"workers",file),"utf8"))();
+    for (const file of files) new Function("require", "module", readFileSync(resolve(app,"packages","pcb-pours",file),"utf8"))();
   };
   globalThis.postMessage = data => parentPort.postMessage(data);
   importScripts("live-pour-worker.js");
@@ -29,7 +29,7 @@ G.document = {baseURI:"https://waffle.test/app/index.html"};
 G.Worker = Worker;
 let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, crashNext = false;
 G.WaffleWorkerPool = {script(name) {
-  assert.equal(name, "workers/live-pour-worker.js");
+  assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
   workers++;
   const w = new Worker(bootstrap, {eval:true, workerData:app});
   const client = {

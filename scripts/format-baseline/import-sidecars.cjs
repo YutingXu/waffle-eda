@@ -5,10 +5,10 @@
 // against destination, or supplies the contents if data is absent. Output is aggregate only.
 const fs=require("node:fs"),path=require("node:path"),{execFileSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../.."),app=path.join(root,"app");
-globalThis.CFB=require(path.join(app,"vendor/cfb.min.js"));
+globalThis.CFB=require(path.join(app,"shared/encoding-crypto/vendor/cfb.min.js"));
 require(path.join(app,"translator-worker-modules.js"));
 for(const group of ["core","source-file","import-formats","import-rules"])for(const file of WaffleTranslatorWorkerModules[group]||[]){
-  if(file!=="vendor/cfb.min.js")require(path.join(app,file));
+  if(file!=="shared/encoding-crypto/vendor/cfb.min.js")require(path.join(app,file));
 }
 for(const name of ["translator-table","translator-registry","translator-provenance","translator-adapters","translators",
   "format-2-codec","format-2-units","format-2-values","format-2-model","import-sidecars"])require(path.join(app,name+".js"));

@@ -1,9 +1,9 @@
 "use strict";
-// Repour All animation (app/pcb/pour-anim.js) on a stand-in editor host and clock: when a run animates
+// Repour All animation (app/packages/pcb-pours/pour-anim.js) on a stand-in editor host and clock: when a run animates
 // (estimate, Animations preference, Efficiency mode), reveals in pour order (a pour done early waits),
 // old copper until its reveal, the sweep's alpha and clip (2D and GPU scissor), Reduced motion's
 // cross-fade, the board shown exactly as stored once a committed run ends, abandoned runs, previews,
-// no frames while nothing moves. Also the display LOD ring simplification (app/pcb/pcb-pours.js).
+// no frames while nothing moves. Also the display LOD ring simplification (app/packages/pcb-pours/pcb-pours.js).
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh pour-anim).
 const assert = require("node:assert/strict");
 
@@ -44,8 +44,8 @@ globalThis.WaffleNavHost = {
   doc: () => board, defs: () => new Map(), view: () => ({pourState: () => "source"}),
   redraw: () => { redraws++; }, redrawOverlay: () => { overlays++; },
 };
-require("../../app/editor/editor-motion.js");
-require("../../app/pcb/pour-anim.js");
+require("../../app/shell/workbench/editor-motion.js");
+require("../../app/packages/pcb-pours/pour-anim.js");
 const A = globalThis.WafflePourAnim;
 const ids = ["a", "b", "c"];
 const shown = () => A.display(board, board.pcbDrawing.pours);
@@ -177,7 +177,7 @@ const shown = () => A.display(board, board.pcbDrawing.pours);
 // ---- display LOD: ring simplification (pcb-pours.js) -------------------------------------------------
 {
   globalThis.TextDecoder ??= class { decode() { return ""; } };
-  require("../../app/pcb/pcb-pours.js");
+  require("../../app/packages/pcb-pours/pcb-pours.js");
   const P = globalThis.WafflePCBPours;
   // A circle of 400 vertices (r = 1 mm) and a 4-vertex square.
   const circle = new Float64Array(800);

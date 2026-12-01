@@ -1,5 +1,5 @@
 "use strict";
-// Temperature Rise Map (app/analysis/thermal.js): the grid solver against closed forms (a uniformly heated
+// Temperature Rise Map (app/packages/thermal/thermal.js): the grid solver against closed forms (a uniformly heated
 // plate with convection, one layer and two layers through the dielectric; a 1D convecting fin
 // with a held base), the direction of a thermal-via array, board extraction (part power from a
 // parameter, variant DNP, PDN I²R scaled to the PDN's power), the MCP op and the speed.

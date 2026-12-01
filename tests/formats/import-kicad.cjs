@@ -1,5 +1,5 @@
 "use strict";
-// KiCad 6–9 import (app/formats/import-kicad.js, app/formats/sexpr.js).
+// KiCad 6–9 import (app/packages/import-export-kicad/import-kicad.js, app/shared/parsers/sexpr.js).
 // 1. Round trip: the built-in example project -> kicad-export.js / kicad-schematic.js ->
 //    import -> compare pad, track, via, outline and pin-net geometry with the original.
 // 2. Hand-written KiCad 8 fixtures in tests/fixtures/import (synthetic, written for this
@@ -55,7 +55,7 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
   assert.equal(b.link, placed.link);
 }
 {
-  require("../../app/library/library-import-kicad.js");
+  require("../../app/packages/import-export-kicad/library-import-kicad.js");
   const symbol=`(symbol "Test:Device"
     (property "Reference" "U" (at 0 0 0) (effects (font (size 1.27 1.27))))
     (symbol "Device_1_1"
@@ -117,8 +117,8 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     [[0, undefined, "oval"], [.6, undefined, "oval"], [.6, undefined, "round"]]);
   assert.ok(!board.notes.some(note => /Slotted holes import as round holes/.test(note)));
 
-  require("../../app/pcb/pcb-appearance.js");
-  require("../../app/formats/fab-outputs.js");
+  require("../../app/packages/pcb-editing/pcb-appearance.js");
+  require("../../app/packages/fab-outputs/fab-outputs.js");
   const model = WaffleFabOutputs.analyse(imported, board);
   const [first, second] = model.drills;
   const cos30 = Math.sqrt(3) / 2, sine30 = .5, x = 10 + 3 * cos30, y = 10 - 3 * sine30;
@@ -458,7 +458,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 
 // ------------------------------------------------------------------ 4. hostile input (all formats)
 {
-  require("../../app/formats/import-eagle.js"); require("../../app/formats/import-easyeda.js");
+  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
   const quick = (what, fn) => { const t0 = Date.now(); const r = fn(); assert.ok(Date.now() - t0 < 3000, what + " took too long"); return r; };
   const clean = () => assert.equal(({}).polluted, undefined, "Object.prototype polluted");
   // S-expressions: nesting, truncation, prototype keys, non-finite numbers.
@@ -519,14 +519,14 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   // The import worker parses whole selections ("foreign-set").
   if (!/foreign-set/.test(src("import-worker.js"))) console.log("SKIP worker parsing (apply importers-followups.py)");
   else {
-    require("../../app/formats/io.js");
+    require("../../app/packages/import-export-altium/io.js");
     const sent = [], g = globalThis;
     g.self = {postMessage: m => sent.push(m)};
     const workerDir = path.dirname(require("../support/app-source-paths.cjs").appFile("import-worker.js"));
     g.importScripts = (...names) => {
       for (const name of names) {
         const module = require(path.resolve(workerDir, name));
-        if (name === "../vendor/cfb.min.js") g.CFB = module;
+        if (name.endsWith("/cfb.min.js")) g.CFB = module;
       }
     };
     new Function(src("import-worker.js"))();
@@ -697,7 +697,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 // layers decide its copper, mask opening and paste; solder mask and paste margins resolve pad,
 // then footprint, then board; oval drills are slots in the drill file.
 {
-  require("../../app/pcb/pcb-appearance.js"); require("../../app/core/zip.js"); require("../../app/formats/fab-outputs.js");
+  require("../../app/packages/pcb-editing/pcb-appearance.js"); require("../../app/shared/encoding-crypto/zip.js"); require("../../app/packages/fab-outputs/fab-outputs.js");
   const C = require("./gerber-compare.cjs");
   const boardText = (version, fpMask) => `(kicad_pcb (version ${version}) (generator "pcbnew")
  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (35 "F.Paste" user) (36 "B.Paste" user) (39 "F.Mask" user) (40 "B.Mask" user) (44 "Edge.Cuts" user))
@@ -762,9 +762,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 // Repros from the review live in tests/fixtures/import/review (small ones verbatim, large ones
 // are regenerated here at the size that triggered the finding).
 {
-  require("../../app/formats/import-eagle.js"); require("../../app/formats/import-easyeda.js");
+  require("../../app/packages/import-export-eagle-easyeda/import-eagle.js"); require("../../app/packages/import-export-eagle-easyeda/import-easyeda.js");
   for (const f of ["io", "altium-rules", "pcb-pours", "sch-import", "pcb-import", "rooms", "multichannel"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* optional */ } }
-  try { const cfb = require("../../app/vendor/cfb.min.js"); globalThis.CFB ??= cfb?.read ? cfb : globalThis.CFB; } catch { /* optional */ }
+  try { const cfb = require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); globalThis.CFB ??= cfb?.read ? cfb : globalThis.CFB; } catch { /* optional */ }
   const rv = n => path.join(__dirname, "../fixtures/import/review", n);
   const bin = n => new Uint8Array(fs.readFileSync(rv(n)));
   const txt = n => fs.readFileSync(rv(n), "utf8");
@@ -907,7 +907,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 
   // 1, 2 and 9 in the shared files (importers-review-fixes.py): the worker client never retries on
   // this thread once a worker started, times out stuck jobs, restarts afterwards and reports progress.
-  const clientSrc = fs.readFileSync(path.join(__dirname, "../../app/workers/import-worker-client.js"), "utf8");
+  const clientSrc = fs.readFileSync(path.join(__dirname, "../../app/packages/translator-worker/import-worker-client.js"), "utf8");
   {
     const g = globalThis, made = [];
     let behaviour = "crash", fallbackCalls = 0;
@@ -920,7 +920,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
       terminate() { this.dead = true; }
     }
     const saved = {Worker: g.Worker, document: g.document, URL: g.URL};
-    g.Worker = FakeWorker; g.document = {currentScript: {src: "file:///app/workers/import-worker-client.js"}}; g.URL ??= class { constructor(u, b) { this.href = b + "/../" + u; } };
+    g.Worker = FakeWorker; g.document = {currentScript: {src: "file:///app/packages/translator-worker/import-worker-client.js"}}; g.URL ??= class { constructor(u, b) { this.href = b + "/../" + u; } };
     const realReadSet = I.readSet; I.readSet = (...a) => { fallbackCalls++; return realReadSet(...a); };
     delete g.WaffleImport; new Function(clientSrc)();
     const Imp = g.WaffleImport, f1 = [file("demo.kicad_pcb", fixture("demo.kicad_pcb"))];

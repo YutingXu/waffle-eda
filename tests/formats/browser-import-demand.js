@@ -5,8 +5,8 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {openProjectZIP,saveFirstProjectZIP,readProjectZIP} = require("../support/browser-native-project.cjs");
-require("../../app/formats/sexpr.js");
-require("../../app/project/source-file.js");
+require("../../app/shared/parsers/sexpr.js");
+require("../../app/kernel/format2/source-file.js");
 
 async function nativeTrackCopy(page, original) {
   const before = await fs.readFile(original), index = 131;

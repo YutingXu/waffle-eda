@@ -1,5 +1,5 @@
 "use strict";
-// Drawing documents (app/formats/drawing.js, app/formats/drawing-views.js): the stored form and model validation,
+// Drawing documents (app/packages/drawings/drawing.js, app/packages/drawings/drawing-views.js): the stored form and model validation,
 // the starting layout, live views and dimensions (they follow board edits), operations, title
 // block parameters, and vector PDF output with an embedded Unicode font (structure, page size,
 // path counts), tiling at 1:1, Smart PDF and output jobs. Section and detail views, break lines,
@@ -7,7 +7,7 @@
 // 1:1 tiling, and a PDF golden (tests/goldens/drawing/sample.json; --emit prints a new one).
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "stackup", "sch-appearance", "vectorize", "pcb-text-rich", "pcb-text", "canvas", "zip",
-  "board-shape", "variants", "fab-outputs", "bom", "rigid-flex", "step-export", "path-record", "pdf", "vendor/dejavu-sans", "pdf-fonts", "print",
+  "board-shape", "variants", "fab-outputs", "bom", "rigid-flex", "step-export", "path-record", "pdf", "shared/pdf-fonts/vendor/dejavu-sans", "pdf-fonts", "print",
   "drawing-views", "drawing", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, DR = WaffleDrawing, DV = WaffleDrawingViews, P = WafflePDF;
 const date = new Date(Date.UTC(2026, 10, 19));

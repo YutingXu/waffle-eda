@@ -1,5 +1,5 @@
 "use strict";
-// Via net names (app/canvas/canvas.js padText; canvas-board-batches.js and canvas-gpu.js choose the same objects):
+// Via net names (app/shell/canvas-host/canvas.js padText; canvas-board-batches.js and canvas-gpu.js choose the same objects):
 // a via shows its net across it once it is large enough on screen, as a pad shows its caption: same
 // threshold, font and contrast ink; never on a via without a net, too small, or with net captions off.
 const assert = require("node:assert/strict");

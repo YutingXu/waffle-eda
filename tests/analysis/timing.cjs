@@ -1,19 +1,19 @@
 "use strict";
-// Timing Vision and time-domain tuning (app/pcb/timing-vision.js): delay model with vias,
+// Timing Vision and time-domain tuning (app/packages/pcb-routing/timing-vision.js): delay model with vias,
 // delay-based matched groups, delay targets for the tuner, DRC delay rules, Constraint
 // Manager delay columns, the status map Timing Vision colours tracks with, and the HUD.
 // Node: node tests/analysis/timing.cjs   JSC: scripts/test-jsc.sh timing
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/connectivity.js");
-require("../../app/pcb/stackup.js");
-require("../../app/analysis/impedance.js");
-require("../../app/checks/rules.js");
-require("../../app/pcb/timing-vision.js");
-require("../../app/pcb/length-tuning.js");
-require("../../app/checks/dfa.js");
-require("../../app/checks/constraints.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/pcb-stackup/stackup.js");
+require("../../app/packages/impedance/impedance.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/pcb-routing/timing-vision.js");
+require("../../app/packages/pcb-routing/length-tuning.js");
+require("../../app/packages/dfm-dfa/dfa.js");
+require("../../app/packages/drc/constraints.js");
 const T = globalThis.WaffleTiming, L = globalThis.WaffleLength, R = globalThis.WaffleRules, A = globalThis.Waffle, CM = globalThis.WaffleConstraints;
 const selectScope = WaffleDesignQueryRecord.selector;
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, (msg || "") + " " + a + " vs " + b);

@@ -336,10 +336,10 @@ async function main() {
       trace: privatePath}, date: 1795665432100, nativeStack: privatePath, toJSON: privateGetter
   })};
   G.devicePixelRatio = 1.54;
-  new Function(source("app/checks/performance-diagnostics.js"))();
-  new Function(source("app/checks/diagnostics.js"))();
-  new Function(source("app/project/recover.js"))();
-  new Function(source("app/canvas/input-diagnostics.js"))();
+  new Function(source("app/shell/problems-diagnostics/performance-diagnostics.js"))();
+  new Function(source("app/shell/problems-diagnostics/diagnostics.js"))();
+  new Function(source("app/shell/project-io-staging/recover.js"))();
+  new Function(source("app/shell/canvas-host/input-diagnostics.js"))();
   let D = G.WaffleDiagnostics;
   assert.deepEqual(reads, [], "starting diagnostics does not read its storage");
   assert.deepEqual(writes, [], "starting diagnostics does not write its storage");
@@ -455,7 +455,7 @@ async function main() {
   G.requestAnimationFrame = privateGetter;
   const unopened = JSON.parse(await G.WaffleRecover.report());
   G.WaffleNavHost.registerAction = () => {};
-  new Function(source("app/canvas/frame-monitor.js"))();
+  new Function(source("app/shell/canvas-host/frame-monitor.js"))();
   assert.equal(Object.hasOwn(G.WaffleFrameMonitor, "diagnosticSample"), false, "Frame Monitor exports no parallel summary");
   assert.equal(G.__waffleFrameTrace, undefined);
   const closedMonitor = JSON.parse(await G.WaffleRecover.report());
@@ -472,10 +472,10 @@ async function main() {
   assert.doesNotMatch(input, /PRIVATE_MARKER|\/Users\//);
   assert.deepEqual(privateReads, [], "private property traps were never accessed");
 
-  new Function(source("app/checks/performance-diagnostics.js"))();
+  new Function(source("app/shell/problems-diagnostics/performance-diagnostics.js"))();
   const sibling = D;
   storage.set(legacy, JSON.stringify(oldRows));
-  new Function(source("app/checks/diagnostics.js"))();
+  new Function(source("app/shell/problems-diagnostics/diagnostics.js"))();
   D = G.WaffleDiagnostics;
   assert.deepEqual(D.failures(), expected, "bounded safe counts survive a reload");
   assert.equal(storage.has(legacy), false, "a valid v2 store also removes old detailed data without re-importing it");
@@ -511,7 +511,7 @@ async function main() {
   assert.deepEqual(D.failures(), zero, "even the newest UTC bucket expires after seven days");
   storage.set(key, "{malformed" + marker);
   storage.set(legacy, JSON.stringify(oldRows));
-  new Function(source("app/checks/diagnostics.js"))();
+  new Function(source("app/shell/problems-diagnostics/diagnostics.js"))();
   assert.deepEqual(G.WaffleDiagnostics.failures(), zero, "a malformed aggregate is safely discarded");
   assert.equal(storage.has(legacy), false);
   console.log("diagnostics: fixed schema, privacy, bounded persistence and opt-in elapsed performance recorder OK");

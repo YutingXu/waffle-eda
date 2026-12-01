@@ -370,7 +370,7 @@ async function coreSecurityAndFieldsRegressions() {
   assert.equal(noOptsIndex.lookup(WaffleDesignQueryIndex.idOf({docId:"pb",id:"t1"})).id,"t1");
 
   // P0-5 & P1-3: prepare loads WaffleRules even when WaffleDFA is already defined; nativeInput covers all parser kinds.
-  require(require("../support/app-source-paths.cjs").appFile("checks/query-exchange.js"));
+  require(require("../support/app-source-paths.cjs").appFile("packages/query/query-exchange.js"));
   for (const k of ["inductor","led","hole","layer","offsheet","powerport","graphic","room","tag","note","footprint","widget"]) {
     assert.equal(WaffleQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
   }

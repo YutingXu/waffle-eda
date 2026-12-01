@@ -9,10 +9,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-require("../../app/core/model.js");
-require("../../app/pcb/pcb-appearance.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
 
-const file = process.argv[2] || path.join(__dirname, "../../app/canvas/canvas-gpu.js");
+const file = process.argv[2] || path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js");
 const allocations = [];
 const sandbox = vm.createContext({Waffle, WafflePCBAppearance, WaffleCanvas: {resizeBacking(c, w, h) { if (c.width !== w || c.height !== h) allocations.push([w, h]); c.width = w; c.height = h; }}});
 const code = fs.readFileSync(file, "utf8"), exported = "{render, damage, stats,";

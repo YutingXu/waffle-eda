@@ -13,7 +13,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs/promises"), path = require("node:path");
 const {createStaticServer} = require("../support/browser-app-server.cjs");
 const kicadOracle = require("../e2e/kicad-oracle.cjs"), altiumOracle = require("../e2e/altium-oracle.cjs");
-require("../../app/formats/sexpr.js");
+require("../../app/shared/parsers/sexpr.js");
 
 const ROOT = path.resolve(__dirname, "../..");
 const KICAD = path.join(ROOT, "tests/fixtures/import/demo.kicad_pcb");

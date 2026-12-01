@@ -1,5 +1,5 @@
 "use strict";
-// Design diff of signals and tags (app/history/diff.js signalsDiff): the models
+// Design diff of signals and tags (app/packages/history-diff-merge/diff.js signalsDiff): the models
 // are compared, not the stores, so adopting an unconfigured board diffs as empty; declaration changes (added,
 // removed, polarity flipped, tags, exclusions), a span that moved with the netlist, the tag registry
 // and net-level tags are reported; merge3 merges two branches' keyed signal edits.

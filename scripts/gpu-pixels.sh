@@ -25,7 +25,7 @@ if [[ ! -x $chrome ]]; then
   (( skip )) && { print "SKIP  gpu-pixels: Chrome or Chromium not found"; exit 0; }
   print -u2 "Chrome or Chromium not found; set CHROME=/path/to/chrome"; exit 2
 fi
-# FAULTS: one fresh page per injected fault (app/canvas/canvas-gpu.js fault()); each must fail the suite.
+# FAULTS: one fresh page per injected fault (app/shell/canvas-host/canvas-gpu.js fault()); each must fail the suite.
 if [[ -n ${FAULTS:-} ]]; then
   list=(${(s:,:)FAULTS}); [[ $FAULTS == all ]] && list=(holes offset order padText netColor smallVias selection trackWidth pourPatch planning wireGeometry wireTintOrder)
   missed=0; print "Fault injection in Chrome: each fault must fail the pixel test"

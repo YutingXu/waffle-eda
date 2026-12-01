@@ -7,7 +7,7 @@
 // sheet symbols sized to their entries.
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "impedance", "stackup", "viastack", "polygon-pour", "rules",
-  "rigid-flex", "flex-drc", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "messages", "erc", "sch-objects", "sch-place", "templates"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "flex-drc", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "messages", "erc", "sch-objects", "sch-place", "templates"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const T = WaffleTemplates, R = WaffleRules, E = WaffleERC, S = WaffleStackup, RF = WaffleRigidFlex, SP = WaffleSchPlace, SO = WaffleSchObjects, A = Waffle;
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const problems = p => E.run(p).messages.filter(m => m.class !== "Info");
@@ -48,7 +48,7 @@ const run = async () => {
   }
 
   // Every card, including the three fab presets, matches the geometry of the actual project.
-  require("../../app/formats/fab-presets-start.js");
+  require("../../app/packages/fab-outputs/fab-presets-start.js");
   for (const t of T.list()) {
     const p = built[t.id] || await T.build(t.id), pcb = p.documents.find(d => d.kind === "pcb"), st = pcb.stackup;
     const flexStacks = new Set(st?.substacks?.filter(s => s.flex).map(s => s.id));

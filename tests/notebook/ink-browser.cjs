@@ -19,7 +19,7 @@ async function run() {
     await page.locator("#document-tabs [data-kind=schematic]").first().click();
     await page.waitForFunction(() => globalThis.WaffleNavHost?.doc().kind === "schematic");
     await page.evaluate(() => WaffleLazy.need(["WaffleCamera", "WaffleCanvasInput"]).then(() => true));
-    await page.evaluate(fs.readFileSync(path.join(__dirname, "../../app/notebook/sch-note-ink.js"), "utf8"));
+    await page.evaluate(fs.readFileSync(path.join(__dirname, "../../app/packages/notebook-authoring/sch-note-ink.js"), "utf8"));
     const proof = await page.evaluate(() => {
       const canvas = WaffleNavHost.canvas(), box = canvas.getBoundingClientRect();
       const before = JSON.stringify(WaffleNavHost.doc()), traces = [], completed = [], drafts = new Map(), erasers = new Map();

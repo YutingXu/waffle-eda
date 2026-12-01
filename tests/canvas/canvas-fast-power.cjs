@@ -9,7 +9,7 @@ globalThis.WafflePower = {idle: () => efficient || !visible, onChange: fn => { l
 globalThis.WaffleIdle = {idle(fn) { idle.set(++next,fn); return next; }, cancel(id) { idle.delete(id); }};
 // The pour engine's API that canvas-fast's ring index reads (contours, ring boxes, the cache key).
 globalThis.WafflePCBPours = {contours() { builds++; return []; }, ringBoxes() { return []; }, dataKey: r => r.data};
-require("../../app/canvas/canvas-fast.js");
+require("../../app/shell/canvas-host/canvas-fast.js");
 const F = WaffleCanvasFast, region = {count:256,bounds:[0,0,64,64]}, view = [1,1,3,3];
 
 F.pourRings(region,view);

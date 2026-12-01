@@ -1,5 +1,5 @@
 "use strict";
-// Net intent index (app/checks/net-intent-index.js): project facts (names, pins,
+// Net intent index (app/packages/insights/net-intent-index.js): project facts (names, pins,
 // two-pin parts, two names on one net), suggestions (pairs, buses, rails, grounds) and what accepting or
 // declining one writes, the project dictionary and conventions (learning, keep, forget, never), name
 // completion, the journal-driven incremental facts against a fresh build, and the per-bucket suggestions.

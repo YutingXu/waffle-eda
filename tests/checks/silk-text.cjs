@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const module of ["model", "pcb-appearance", "pcb-text", "vectorize", "pcb-text-rich", "designator-place", "pcb/mask-openings", "rules", "query-exchange", "nav-common", "drc-view"])
+for (const module of ["model", "pcb-appearance", "pcb-text", "vectorize", "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "query-exchange", "nav-common", "drc-view"])
   require(appFile(module + ".js"));
 
 require("../support/drc-geometry.cjs");

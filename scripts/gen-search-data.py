@@ -14,12 +14,12 @@ OUT = os.path.join(ROOT, "app", "search-data.js")
 GUIDE = os.path.join(ROOT, "app", "getting-started-guide.js")
 # Generated reference pages: their headings are tables of ids, not help topics.
 SKIP = {"headless-parity.md", "reachability.md"}
-PREF_RENDERERS = {"routing": "editor/prefs-routing.js"}
+PREF_RENDERERS = {"routing": "shell/prefs-theme-i18n/prefs-routing.js"}
 
 
 def prefs():
     app = os.path.join(ROOT, "app")
-    with open(os.path.join(app, "editor/prefs.js"), encoding="utf-8") as source:
+    with open(os.path.join(app, "shell/prefs-theme-i18n/prefs.js"), encoding="utf-8") as source:
         src = source.read()
     pages = list(re.finditer(r'registerPage\(\{id: "(\w+)", title: "([^"]+)"', src))
     row = re.compile(r'\brow\(\w+, "([\w.]+)", "((?:[^"\\]|\\.)*)"(?:, (?:null|"((?:[^"\\]|\\.)*)"))?')

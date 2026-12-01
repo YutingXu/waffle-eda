@@ -1,5 +1,5 @@
 "use strict";
-// Live-session trust rules in app/project/collab-presence.js, driven through its real message handling with
+// Live-session trust rules in app/packages/collab-ui/collab-presence.js, driven through its real message handling with
 // LinkeDOM, the real CRDT and a scripted transport (the transport's own identity checks are in
 // tests/project/collab-transport.cjs). A guest that joined from an invitation naming its host:
 //   * applies a live edit only when every operation is the verified sender's own;
@@ -21,9 +21,9 @@ window.HTMLCanvasElement.prototype.getContext = () => ({measureText: () => ({act
 const intervals = [];
 const realInterval = setInterval;
 globalThis.setInterval = (fn, ms) => { intervals.push(ms); return realInterval(fn, ms); };
-require("../../app/core/model.js");
-require("../../app/formats/format-2-codec.js");
-require("../../app/project/collab-crdt.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/format2/format-2-codec.js");
+require("../../app/kernel/collab/collab-crdt.js");
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
 
 // ---- a minimal editor host -------------------------------------------------------------------------
@@ -45,7 +45,7 @@ const host = {
   on(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); return () => listeners.get(type).delete(fn); },
   registerAction() {}, addRenderer: () => () => {}
 };
-require("../../app/editor/nav-common.js");
+require("../../app/shell/workbench/nav-common.js");
 Object.assign(globalThis.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
 const prefs = new Map([["collab.realtime", true]]), stored = new Map();
 globalThis.localStorage = {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)};
@@ -67,7 +67,7 @@ globalThis.WaffleCollabTransport = {
     return {peer: ME, room: "r", state: "open", rtc: true, send(kind, body) { sent.push({kind, body}); return Promise.resolve(); }, paths: () => new Map(), close() {}};
   }
 };
-require("../../app/project/collab-presence.js");
+require("../../app/packages/collab-ui/collab-presence.js");
 const Live = globalThis.WaffleCollabLive;
 const tick = () => new Promise(r => setTimeout(r, 0));
 const say = (kind, body, from) => wire.onMessage(kind, body, from, {host: from === HOST});
@@ -156,7 +156,7 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   // History › Open privately asks before it leaves the session; Cancel keeps everything.
   const jumps = [];
   host.historyGo = (n, tip) => jumps.push([n, tip]);
-  require("../../app/history/history-panel.js");
+  require("../../app/packages/history-diff-merge/history-panel.js");
   const dialogFor = () => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Leave the live session?"));
   globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
   const cancel = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Cancel");
@@ -338,7 +338,7 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.equal(await lanInvite({addresses: []}), "ws://127.0.0.1:48765");
   globalThis.WaffleCollabTransport.invitation = invitation;
   // Exercise the real Undo journal, publication timer and soft-lock reconciliation together.
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const store = globalThis.WaffleUndoStore, originalDerive = host.derive, derives = [];
   host.derive = (fn, {touched} = {}) => { fn(); derives.push(touched); store.record(project, touched); };
   project = clone(base); project.documents[0].items.push({id: "joint", kind: "junction", x: 1, y: 2});
@@ -453,8 +453,8 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   globalThis.WaffleLazy = {async need(names) {
     for (const name of names) if (validators[name]) require(require("../support/app-source-paths.cjs").appFile(validators[name] + ".js"));
   }};
-  require("../../app/project/source-file.js");
-  require("../../app/notebook/widget-fallback.js");
+  require("../../app/kernel/format2/source-file.js");
+  require("../../app/kernel/records/widget-fallback.js");
   project = clone(base);
   await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
   wire.onState("open", {peers: 1});

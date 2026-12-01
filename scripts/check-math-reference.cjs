@@ -91,7 +91,7 @@ function main() {
     app: {type: "string"},
     "parser-only": {type: "boolean"},
     "fixtures-only": {type: "boolean"},
-    "layout-file": {type: "string", default: "notebook/math.js"},
+    "layout-file": {type: "string", default: "packages/notebook-authoring/math.js"},
     details: {type: "string"},
   }});
   const {all, boxes, receipt} = corpus();
@@ -102,11 +102,11 @@ function main() {
   }
   const app = path.resolve(values.app || path.join(__dirname, "../app"));
   const load = file => require(path.join(app, file));
-  load("notebook/math-tex.js");
+  load("packages/notebook-authoring/math-tex.js");
   const parser = checkParser(all);
   let layout;
   if (!values["parser-only"]) {
-    for (const file of ["core/base64.js", "vendor/stix-two-math.js", "notebook/math-font.js", values["layout-file"]]) load(file);
+    for (const file of ["shared/encoding-crypto/base64.js", "shared/pdf-fonts/vendor/stix-two-math.js", "packages/notebook-authoring/math-font.js", values["layout-file"]]) load(file);
     const hash = createHash("sha256").update(Buffer.from(WaffleMathFont.bytes())).digest("hex");
     assert.equal(hash, receipt.fontSHA256, "Candidate and reference fonts differ.");
     layout = checkLayout(all, boxes);

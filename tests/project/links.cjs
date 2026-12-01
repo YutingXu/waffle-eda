@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 for (const name of ["uuid-v7","model","link-record","design-query-record","calculation-records","datasheet-record","links","undo-store","proposal","butter","butter-links"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const A = globalThis.Waffle, L = globalThis.WaffleLinks, B = globalThis.WaffleButter, U = globalThis.WaffleUndoStore;
-const descriptors = require("../../app/automation/descriptors/links.json").commands;
+const descriptors = require("../../app/shell/commands-keymap/descriptors/links.json").commands;
 const project = A.project("Project links", []);
 const [sheet, board] = project.documents;
 const part = {id:A.id(),kind:"part",ref:"U1",def:A.id(),x:4,y:8,pinNets:{}};
@@ -222,8 +222,8 @@ assert.equal(largeIndex.backlinks(address).length,99);
 console.log(`Links passed: address, edit/Undo/move, ambiguous/missing, pins/nets and 50,000 sources in ${buildMs.toFixed(2)} ms, one touched row in ${editMs.toFixed(3)} ms.`);
 
 async function authoredBacklinkParity() {
-  require("../../app/checks/design-query.js");
-  require("../../app/checks/query-service.js");
+  require("../../app/packages/query/design-query.js");
+  require("../../app/packages/query/query-service.js");
   const Q = globalThis.WaffleQueryService, P = globalThis.WaffleProposal;
   const design = A.project("Query backlink parity", []);
   const doc = design.documents[0], definition = {id:A.id(),name:"Resistor",prefix:"R",symbol:{shapes:[],pins:[]}};

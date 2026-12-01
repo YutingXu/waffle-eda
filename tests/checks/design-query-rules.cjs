@@ -2,7 +2,7 @@
 // Independent horizontal-track measurements and pin fixtures exercise the normal batch,
 // rule resolver, certificate, online and schematic check paths with native query scopes.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const mod of ["model","parts","board-shape","rooms","stackup","query-exchange","altium-rules","component-classes","pcb-draw",
   "nav-common","spatial","connectivity","net-intent","signals","rules","project-rules","drc","checks","drc-view","drc-certs",
   "sch-objects","hierarchy","net-ties","multichannel","messages","erc","undo-store","xsignals","pcb-import","io"]) require(require("../support/app-source-paths.cjs").appFile(mod+".js"));
@@ -159,7 +159,7 @@ const negative=R.compiled(board,{project:p,rules:workingBook,defs});
 assert.deepEqual(["SIG","VDD","GND",undefined].filter(net=>negative.first("width",{net})),["SIG"]);
 
 const routed=R.netLengths;
-require("../../app/pcb/length-tuning.js");
+require("../../app/packages/pcb-routing/length-tuning.js");
 const lengthScope='net in class "Power" and length > 4 mm';
 const lengthRule={id:"r-length",name:"Long routed power net",type:"length",priority:1,enabled:true,scope:rec(lengthScope),min:6,max:null};
 const measured=R.drc(board,defs,{...board.rules,list:[lengthRule]},{project:p,types:["length"]});

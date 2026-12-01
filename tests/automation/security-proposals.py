@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Proposal field lists agree between the editor and the MCP server.
 
-app/automation/proposal.js owns the version 1 field list (V1_FIELDS) and the code-bearing fields (CODE_FIELDS).
+app/kernel/transactions/proposal.js owns the version 1 field list (V1_FIELDS) and the code-bearing fields (CODE_FIELDS).
 mcp/server.py mirrors V1_FIELDS as EDIT_FIELDS for propose_component_edits; no other module may
 define its own copy. The JS side of the regression tests is tests/automation/security-proposals.cjs.
 
@@ -27,9 +27,9 @@ from native_sample import authored_files, write_design
 
 
 def js_list(name):
-    src = (ROOT / "app/automation/proposal.js").read_text(encoding="utf-8")
+    src = (ROOT / "app/kernel/transactions/proposal.js").read_text(encoding="utf-8")
     m = re.search(r"const " + name + r" = (?:Object\.freeze\(|new Set\()(\[[^\]]*\])", src)
-    assert m, name + " not found in app/automation/proposal.js"
+    assert m, name + " not found in app/kernel/transactions/proposal.js"
     return json.loads(m.group(1))
 
 
@@ -45,7 +45,7 @@ class ProposalFields(unittest.TestCase):
         generated = ROOT / "app/worker-source.js"
         copies = [p.relative_to(ROOT).as_posix() for d in ("app", "mcp") for p in (ROOT / d).rglob("*.js")
                   if p != generated and "CODE_FIELDS = " in p.read_text(encoding="utf-8", errors="replace")]
-        self.assertEqual(copies, ["app/automation/proposal.js"])
+        self.assertEqual(copies, ["app/kernel/transactions/proposal.js"])
         subprocess.run([sys.executable, str(ROOT / "scripts/bundle-worker.py"), "--check"], cwd=ROOT, check=True)
 
     def test_server_refuses_other_fields(self):

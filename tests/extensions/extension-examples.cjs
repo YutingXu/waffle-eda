@@ -12,7 +12,7 @@ const EXAMPLES = ["bom-template", "unconnected-pins", "teardrop-audit", "silk-la
 // ------------------------------------------------ New Extension scaffold (CLI and in-app)
 async function scaffold(h) {
   const {assert, X} = h;
-  require(ROOT + "app/extension-template.js"); require(ROOT + "app/extension-host/extension-dev.js");
+  require(ROOT + "app/extension-template.js"); require(ROOT + "app/shell/extension-host/extension-dev.js");
   const D = globalThis.WaffleExtensionDev;
   assert.throws(() => D.names("nodot"), /yourname\.my-extension/);
   assert.deepEqual(D.names("acme.net-length_report"), {__ID__: "acme.net-length_report", __NAME__: "Net Length Report", __PUBLISHER__: "acme", __PREFIX__: "netLengthReport"});

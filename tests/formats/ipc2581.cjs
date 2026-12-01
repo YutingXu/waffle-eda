@@ -1,5 +1,5 @@
 "use strict";
-// IPC-2581 rev B export (app/formats/ipc2581.js): well-formed XML, the structural
+// IPC-2581 rev B export (app/packages/fab-outputs/ipc2581.js): well-formed XML, the structural
 // checker, round trip against the Gerber and drill outputs, stack-up,
 // drill spans, arcs, impedance specs and the XML reader's error handling.
 const assert = require("node:assert/strict");

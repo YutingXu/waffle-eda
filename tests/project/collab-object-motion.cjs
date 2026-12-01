@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/project/collab-object-motion.js");
+require("../../app/packages/collab-ui/collab-object-motion.js");
 
 // Deterministic display frames, with the same base-render → frame-notification
 // order as editor.js. Record the actual items passed to the pane's shape painter.

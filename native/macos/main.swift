@@ -1077,7 +1077,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     // Energy: what the page cannot see itself. Window occlusion and Low Power Mode go to WafflePower
-    // (app/core/power.js) as the "atrium-power" event. Automatic Efficiency mode follows Low Power Mode
+    // (app/kernel/runtime/power.js) as the "atrium-power" event. Automatic Efficiency mode follows Low Power Mode
     // only, so the power source (battery or mains) is not watched. A change in the project's folder
     // (someone's lock or presence file, a save, a Git checkout) goes as "waffle-project-folder",
     // so collaboration polling backs off instead of listing the folder every few seconds. All of it is

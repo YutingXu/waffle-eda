@@ -8,7 +8,7 @@ import sys
 from asset_files import write_asset
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGET = ROOT / "app/automation/legacy-command-contract.js"
+TARGET = ROOT / "app/shell/commands-keymap/legacy-command-contract.js"
 sys.path.insert(0, str(ROOT / "mcp"))
 from commands import COMMANDS, allows_locked_revision
 

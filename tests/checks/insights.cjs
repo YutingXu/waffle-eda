@@ -1,5 +1,5 @@
 "use strict";
-// Design Insights (app/checks/insights.js, insights-pcb.js, insights-sch.js): every check finds a crafted case
+// Design Insights (app/packages/insights/insights.js, insights-pcb.js, insights-sch.js): every check finds a crafted case
 // (positive) and stays quiet on the same design built well (negative); fixes are one edit that clears
 // the insight; keys survive moves and change with geometry; dismissals live in project.insights and
 // survive validation and an older/newer store; the incremental engine matches a full run; MCP output;
@@ -29,7 +29,7 @@ const defs = new Map(library.map(d => [d.id, d]));
 const part = (ref, def, x, y, pinNets, extra = {}) => ({id: id("u"), kind: "part", def, ref, value: ref, x, y, angle: 0, pinNets, ...extra});
 function board(items, extra = {}) { const d = A.sheet("pcb", "Board"); d.outline = rect(0, 0, 60, 40); d.stackup = stack4(); d.items.push(...items); return Object.assign(d, extra); }
 // A board's rules in these cases (doc.rules here) are the project's: the rule book (project.rules,
-// app/checks/project-rules.js), and differential pairs signals (project.signals).
+// app/kernel/records/project-rules.js), and differential pairs signals (project.signals).
 const project = (...documents) => {
   const p = {format: "atrium", version: 1, formatVersion: "1.4", name: "Insights", library, documents};
   const b = documents.find(d => d.kind === "pcb" && d.rules);
@@ -239,7 +239,7 @@ test("viaInPad, ringMin and edgeCopper, with fixes", () => {
 });
 
 test("viaInPad reads the flipped face and its actual layer row through Undo", () => {
-  require("../../app/pcb/pcb-edit.js");
+  require("../../app/packages/pcb-editing/pcb-edit.js");
   const {F4,F5,mirroredLandPoint,mirroredTopRow,landContacts} = require("../support/a1-geometry.cjs");
   const U = WaffleUndoStore, history = [], future = [];
   const at = (q,row) => mirroredLandPoint(q,row).map(v=>v+20);
@@ -460,7 +460,7 @@ test("silk tests the entire stroke against placed land", () => {
   assert.equal(observe(open,{closed:true}).length,1,"closing edge crosses the land");
 
   // The editor's graphic item box encloses only points. Stroke reach belongs in the candidate query.
-  require("../../app/editor/nav-common.js");
+  require("../../app/shell/workbench/nav-common.js");
   const thin={...pad,poly:[[.65,-.04],[1.4,-.04],[1.4,.04],[.65,.04]]};
   assert.equal(observe([[11.44,9.8],[11.44,10.2]],{},thin).length,1,"stroke reaches beyond its centreline bounds");
   assert.equal(observe([[11.451,9.8],[11.451,10.2]],{},thin).length,0,"gap exceeds the half-width");
@@ -472,7 +472,7 @@ test("silk tests the entire stroke against placed land", () => {
   assert.equal(observe(tangent(.04995),{},ellipse).length,1,"elliptical tangent enters stroke width");
   assert.equal(observe(tangent(.05005),{},ellipse).length,0,"elliptical tangent clears stroke width");
 
-  require("../../app/pcb/pcb-edit.js");
+  require("../../app/packages/pcb-editing/pcb-edit.js");
   const row={...mirroredTopRow,shape:"custom",poly:offset};
   const def={id:"silk-offset",name:"Offset",footprint:{shapes:[],pads:[
     {...F4.pad,number:"1",drill:0,layer:"Top",stackMode:"full",padStack:{Top:row}}

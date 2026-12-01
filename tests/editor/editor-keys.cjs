@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/editor/keymap.js");
-require("../../app/editor/editor-keys.js");
+require("../../app/shell/commands-keymap/keymap.js");
+require("../../app/shell/commands-keymap/editor-keys.js");
 const events=[],hints=[];
 const handle=WaffleEditorKeys.create((a,p)=>events.push([a,p]),v=>hints.push(v));
 const state={documentId:"s",kind:"schematic",canvas:true,tool:"select"};

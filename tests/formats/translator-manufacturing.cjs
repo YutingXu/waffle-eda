@@ -5,7 +5,7 @@ const fs = require("node:fs"), path = require("node:path");
 for (const m of ["model","parts","spatial","net-intent","signals","altium-rules","component-classes","query","pcb-appearance",
   "pcb-draw","pcb-pours","board-shape","board-shape-sources","stackup","viastack","engine-core","rules","project-rules","polygon-pour","drc-pours",
   "vectorize","pcb-text-rich","pcb-text","designator-place","rigid-flex","flex-fold","zip","variants","bom","fab-outputs",
-  "vendor/zipjs-deflate","panel","odb-eda","odb",
+  "shared/encoding-crypto/vendor/zipjs-deflate","panel","odb-eda","odb",
   "sexpr","step-import","step-export","ipc2581","dxf","mcad-xml","mcad","mcad-idx","mcad-idf","mcad-step","source-file",
   "translator-table","translator-registry","translator-provenance","translator-manufacturing","translators"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const T = WaffleTranslators, GC = require("./gerber-compare.cjs");
@@ -43,7 +43,7 @@ assert.deepEqual(glb.files[0].bytes, WaffleSTEP.build(p, doc, {format:"glb"}).da
 assert.equal(JSON.stringify(p), original);
 const file = (name, data) => ({name, bytes:typeof data === "string" ? new TextEncoder().encode(data) : Uint8Array.from(data)});
 const tray = file("tray.step", fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.step")));
-require("../../app/checks/diagnostics.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 const capture = WaffleDiagnostics.startPerformance();
 const incoming = T.import([tray]);
 assert.deepEqual(T.exportSession()("fabrication", p, opts),fab);
@@ -260,7 +260,7 @@ console.log("Manufacturing translator: " + fab.files.length + " exact fabricatio
 
 // Unmodified PiDP-11 Rev A Gerbers and NC drill in the licensed fixture. Compare source positions,
 // actual pad sizes and drill tools under the same 0.255 µm resolution as the full release oracle.
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["sch-objects","hierarchy","altium-ids","pdf-fonts","altium-typefaces","sch-import","pcb-import","io","connectivity","import-link","import-rules"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const folder = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), originalFilm = ext =>
@@ -394,7 +394,7 @@ assert.deepEqual([changes.details.stats.changed,changes.details.baseline.seq,Waf
 async function workerBindings() {
   const {Worker} = require("node:worker_threads");
   require("../../app/worker-source.js");
-  require("../../app/formats/release.js");
+  require("../../app/shell/project-io-staging/release.js");
   for (const source of [undefined, WaffleImportWorkerSource]) {
     const worker = new Worker(path.join(__dirname, "../workers/import-worker.cjs"), {workerData:{source}});
     let id = 0;

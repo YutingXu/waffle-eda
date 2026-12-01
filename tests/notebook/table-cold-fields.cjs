@@ -1,9 +1,9 @@
 "use strict";
 
 const assert=require("node:assert/strict");
-require("../../app/project/source-file.js");
-require("../../app/notebook/table-data.js");
-require("../../app/history/undo-store.js");
+require("../../app/kernel/format2/source-file.js");
+require("../../app/kernel/records/table-data.js");
+require("../../app/kernel/transactions/undo-store.js");
 const T=WaffleTableData,U=WaffleUndoStore;
 
 let loads=0,workers=0;

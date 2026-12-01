@@ -3,7 +3,7 @@
 // The production journal, staged live queue, native project storage and copper-film
 // generator. The host deliberately has no canvas: exact completion must survive an absent frame.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "impedance",
   "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "altium-rules", "pcb-draw", "component-classes",
   "query", "net-intent", "signals", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io",
@@ -160,7 +160,7 @@ function importedFilms() {
   checkExact(changedSettings, "new zone clearance before first inspection");
   const applied = WaffleImportRules.apply(d, p, defs(p));
   assert.equal(applied.kept, 2); assert.equal(applied.repoured, 0);
-  require("../../app/formats/translator-precision.js");
+  require("../../app/packages/translator-worker/translator-precision.js");
   const before=films(p), {project:saved,provenance}=nativeImported(p,originals);
   const groups=WaffleImportSidecars.manufacturingProvenance([provenance],pcb(saved).id);
   const after=films(saved,groups);

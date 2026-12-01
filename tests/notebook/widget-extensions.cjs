@@ -1,5 +1,5 @@
 "use strict";
-require("../../app/checks/diagnostics.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 const assert=require("node:assert/strict"),root=__dirname+"/../../extensions/examples/",harness=require(root+"harness.cjs");
 for(const m of ["widget-catalogue","sheet-widgets","extension-widgets"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 async function additiveState(h,E,type,p,doc) {
@@ -55,7 +55,7 @@ async function additiveState(h,E,type,p,doc) {
   await assert.rejects(act("increment"),/invalid state/,"merged known and opaque state must still fit the byte limit");
 }
 async function queuedInteractions(E) {
-  require("../../app/notebook/sheet-widget-runtime.js");
+  require("../../app/packages/widgets/sheet-widget-runtime.js");
   const runtime=WaffleSheetWidgetRuntime, priorDocument=globalThis.document, seen=[];
   const record={id:"test.queue",manifest:{id:"test.queue",permissions:["ui:widgets"],contributes:{
     commands:[{command:"queue.render",title:"Render"},{command:"queue.event",title:"Event"}],

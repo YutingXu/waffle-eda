@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 // The command-line JavaScriptCore runner has no Web Crypto global. This test needs unique window
 // identities only; the signed WebKit acceptance exercises real random IDs and native receipts.
 if (!globalThis.crypto) { let id=0; globalThis.crypto={randomUUID:() => "test-window-"+(++id)}; }
-if (!globalThis.WaffleFolderDrafts) require("../../app/project/folder-drafts.js");
+if (!globalThis.WaffleFolderDrafts) require("../../app/shell/project-io-staging/folder-drafts.js");
 const D = globalThis.WaffleFolderDrafts;
 function shelf() {
   const data = new Map();
@@ -59,7 +59,7 @@ async function restoreLayoutBlocks() {
   }
 }
 async function main() {
-  require("../../app/checks/diagnostics.js");
+  require("../../app/shell/problems-diagnostics/diagnostics.js");
   const recording = WaffleDiagnostics.startPerformance();
   const counts = component => WaffleDiagnostics.performanceSnapshot().rows.find(row => row.component === component)?.counts;
   const store = shelf(), disk = new Map([["s1","original"]]), diagnostics = [];

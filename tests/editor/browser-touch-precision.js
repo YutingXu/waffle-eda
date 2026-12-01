@@ -83,7 +83,7 @@ module.exports = async function touchPrecision(browser) {
     await page.evaluate(()=>{
       const head=document.head, append=head.append;
       head.append=function(...nodes){
-        if(nodes[0]?.getAttribute?.("src")==="editor/paste-plan.js"){
+        if(nodes[0]?.getAttribute?.("src")==="packages/editor-tools/paste-plan.js"){
           head.append=append;
           globalThis.allowPastePlanner=()=>head.append(...nodes);
         }else append.apply(this,nodes);

@@ -1,19 +1,19 @@
 "use strict";
-// Violation inspector (app/checks/drc-inspector.js): finding a violation again after online DRC,
+// Violation inspector (app/packages/drc/drc-inspector.js): finding a violation again after online DRC,
 // the values and objects it shows, and Next / Previous Violation (F8 / Shift+F8) stepping
 // through the board's violations with a fly-to, headless (no DOM).
 // Node: node tests/checks/drc-inspector.cjs   JSC: scripts/test-jsc.sh drc-inspector
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/editor/nav-common.js");
-require("../../app/core/spatial.js");
-require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");
-require("../../app/checks/drc.js");
-require("../../app/checks/drc-view.js");
-require("../../app/checks/problem-marks.js");
-require("../../app/checks/drc-markers.js");
-require("../../app/checks/drc-inspector.js");
+require("../../app/kernel/model/model.js");
+require("../../app/shell/workbench/nav-common.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/drc/drc.js");
+require("../../app/packages/drc/drc-view.js");
+require("../../app/shell/problems-diagnostics/problem-marks.js");
+require("../../app/packages/drc/drc-markers.js");
+require("../../app/packages/drc/drc-inspector.js");
 const I = globalThis.WaffleDRCInspector, V = globalThis.WaffleDRCView, R = globalThis.WaffleRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };

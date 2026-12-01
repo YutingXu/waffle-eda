@@ -1,4 +1,4 @@
-// Efficiency mode's signal for the page (app/core/power.js): lowPower is true while Windows saves power,
+// Efficiency mode's signal for the page (app/kernel/runtime/power.js): lowPower is true while Windows saves power,
 // that is while energy saver (Windows 11) or battery saver (Windows 10) is on. MainWindow feeds it
 // GetSystemPowerStatus().SystemStatusFlag and the GUID_POWER_SAVING_STATUS / GUID_ENERGY_SAVER_STATUS
 // notifications (WM_POWERBROADCAST). Running on battery alone is not a signal and is not reported.

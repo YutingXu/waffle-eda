@@ -239,7 +239,7 @@ async function securityAndWorkerRegressions(live) {
 
   // P0-2: WaffleTableQuery.author validates ctx.canReadField and relation permissions at author time.
   const appFile = require("../support/app-source-paths.cjs").appFile;
-  for (const m of ["notebook/table-data.js","notebook/table-query.js","checks/design-query-worker.js"]) require(appFile(m));
+  for (const m of ["kernel/records/table-data.js","packages/tables/table-query.js","packages/query/design-query-worker.js"]) require(appFile(m));
   let colSeq = 0;
   const tableState = WaffleTableData.create(1,2,() => "c" + (++colSeq));
   const [c1,c2] = tableState.columns.map(c => c.id);

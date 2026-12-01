@@ -86,7 +86,7 @@ await api.transaction("Move schematic part", tx => tx.move(p.id, args.dx, args.d
 return {id: p.id, ref: p.ref, from: [p.x, p.y], to: [p.x + args.dx, p.y + args.dy]};"""
 # ---- end Eagle
 # What the binary Altium writer cannot hold. It must say so in its own words and write nothing
-# ("lossless or ask"); any other error is a failed save. app/formats/source-copy.js, pcb-patch.js.
+# ("lossless or ask"); any other error is a failed save. app/packages/translator-worker/source-copy.js, pcb-patch.js.
 LOCKED = "Grouped footprints"  # a union moves as one in Altium
 COPPER_LOCKED = "polygon-generated copper"
 WRITER_REFUSALS = "|".join((LOCKED, COPPER_LOCKED, "Only X/Y translation, quarter turns and board-side flips", "between Altium's 2.54 nm coordinates",

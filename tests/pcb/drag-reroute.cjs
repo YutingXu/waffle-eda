@@ -1,18 +1,18 @@
 "use strict";
-// Dynamic re-route on component drag (app/pcb/drag-reroute.js, WaffleDragReroute). Clearances are verified
+// Dynamic re-route on component drag (app/packages/pcb-routing/drag-reroute.js, WaffleDragReroute). Clearances are verified
 // with an independent geometry checker; DRC runs WaffleRules.drc on the result.
 const assert = require("node:assert/strict");
 const {audit} = require("../support/placed-route-clearance.cjs");
 const {pointSeg} = require("../support/segment-distance.cjs");
 const {publicPiDP} = require("../support/public-pidp.cjs");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");
-require("../../app/checks/drc.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/diffpair.js");
-require("../../app/pcb/drag-reroute.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/drc/drc.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/diffpair.js");
+require("../../app/packages/pcb-routing/drag-reroute.js");
 require("./dense-board.js");
 const {now: timer, retrySamples} = require("../analysis/timing-check.js");
 const R = globalThis.WaffleRouter, D = globalThis.WaffleDragReroute;

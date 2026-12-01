@@ -66,7 +66,7 @@ def write_fixture(folder):
     (folder / "butter-probe.json").write_text(json.dumps(dict(
         feature="probe", title="Test probe", commands=specs, editorActions=editor_actions)))
     (folder / "butter-probe.js").write_text(FEATURE)
-    (folder / "butter.js").symlink_to(ROOT / "app/automation/command-broker.js")
+    (folder / "butter.js").symlink_to(ROOT / "app/shell/commands-keymap/command-broker.js")
     for feature in ("companion", "spare"):
         spec = dict(id="inspect", title="Inspect", kind="read", properties={}, required=[])
         (folder / f"butter-{feature}.json").write_text(json.dumps(dict(feature=feature, title=feature, commands=[spec])))

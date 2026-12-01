@@ -1,5 +1,5 @@
 "use strict";
-// IPC-2152 current capacity (app/analysis/ipc2152.js): the chart fits against NinjaCalc's published worked
+// IPC-2152 current capacity (app/packages/thermal/ipc2152.js): the chart fits against NinjaCalc's published worked
 // example, the Brooks & Adam and IPC-2221 closed forms at well-known points, round trips of the
 // width ↔ current ↔ rise solver, via barrels, the direction of every modifier, and the
 // Current Capacity design rule (positive and negative cases, PDN-driven currents).

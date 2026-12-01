@@ -1,7 +1,7 @@
 "use strict";
-// Split editor tab lists (app/project/split-tabs.js), headless: WaffleSplitTabs.plan keeps each pane's tabs valid.
+// Split editor tab lists (app/shell/navigation/split-tabs.js), headless: WaffleSplitTabs.plan keeps each pane's tabs valid.
 const assert=require("node:assert/strict");
-require("../../app/project/split-tabs.js");
+require("../../app/shell/navigation/split-tabs.js");
 const P=WaffleSplitTabs.plan;
 assert.deepEqual(P([["a","b"],["b"]],["a","b"],["a","b"],0),[["a","b"],["b"]],"a document can be open in both panes");
 assert.deepEqual(P([["a","x"],["b"]],["a","b"],["a","b"],0),[["a"],["b"]],"deleted documents leave every pane");

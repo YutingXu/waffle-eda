@@ -4,7 +4,7 @@
 // filled from a saved project ZIP and closed several times, with the pointer crossing its lists as a
 // user's would. After the first round (which loads the comparison modules and their styles once) the
 // document's node count stays flat and no closed dialog survives as a detached tree. The overlay
-// scrollbars (ui/overlay-scroll.js) used to keep every scroller the pointer had crossed in a Map, so
+// scrollbars (shell/ui/overlay-scroll.js) used to keep every scroller the pointer had crossed in a Map, so
 // each closed Change table stayed in memory with its whole subtree (about 220 nodes on the soak's
 // schematic bench; about 2,000 for each visual comparison, Project › Compare › Compare…). The visual
 // comparison is opened and closed the same way, and a removed scroller whose edge the pointer reached

@@ -1,5 +1,5 @@
 "use strict";
-// Semantic blame (app/history/blame.js engine): the per-object history walk over zero-context patches.
+// Semantic blame (app/packages/history-diff-merge/blame.js engine): the per-object history walk over zero-context patches.
 // Versions are written with the editor's serializer (one object per line); the hunks are what
 // `git log -p -U0` reports (computed here by a small line diff). Checks: last change per part,
 // track and net, added objects, comma-only neighbours, document fields, re-formatted objects,

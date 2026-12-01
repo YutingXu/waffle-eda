@@ -39,7 +39,7 @@ for (const id of ["model.tracks", "model.pads", "model.vias", "model.slots", "mo
   assert(report.results.some(r => r.id === id), id + " did not run");
 
 // Mutations: each must add a gating failure the clean run does not have.
-const canvasText = fs.readFileSync(path.join(ROOT, "app/canvas/canvas.js"), "utf8");
+const canvasText = fs.readFileSync(path.join(ROOT, "app/shell/canvas-host/canvas.js"), "utf8");
 for (const name of ["any-pad-to-round", "track-width", "track-endpoint", "layer-remap", "drop-polygon", "pour-outline-stroke"]) {
   let applied;
   const spec = {fixture, sources, references, roundTrip:false};

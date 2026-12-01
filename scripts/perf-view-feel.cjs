@@ -1,7 +1,7 @@
 "use strict";
 // PCB view feel on an imported Altium board with pours (default: the PiDP-11 I/O expander in
 // tests/fixtures/altium/pidp11-io-expander), in headless Chrome with the GPU, for each board renderer
-// (the WebGL2 renderer of app/canvas/canvas-gpu.js where it is hardware-accelerated, and the 2D canvas):
+// (the WebGL2 renderer of app/shell/canvas-host/canvas-gpu.js where it is hardware-accelerated, and the 2D canvas):
 //
 //   zoom   Pinch and wheel zooms in and out and a two-finger pan, in bursts of input every 16 ms. The
 //          last gesture frame of each burst (the previous rendering moved and scaled while the exact

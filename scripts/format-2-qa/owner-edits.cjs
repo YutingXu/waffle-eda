@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const [product, folder, filename, which, mode, repetitions] = process.argv.slice(2);
-for (const key of ["core/model", "pcb/pcb-appearance", "project/source-file", "formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"])
+for (const key of ["kernel/model/model", "packages/pcb-editing/pcb-appearance", "kernel/format2/source-file", "kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"])
   require(path.resolve(product, "app", key + ".js"));
 require(path.join(__dirname, "..", "format-baseline", "edits.js"));
 const F = WaffleFormat2, M = WaffleFormat2Model;

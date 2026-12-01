@@ -18,7 +18,7 @@
 // --svg prints each routed board as an SVG between "SVG-BEGIN name" and "SVG-END" lines.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
-globalThis.CFB ??= (() => { try { return require("../../app/vendor/cfb.min.js"); } catch { return undefined; } })();
+globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); } catch { return undefined; } })();
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "polygon-pour", "pcb-pours", "import-link", "connectivity", "net-ties", "rules",
   "length-tuning", "router", "diffpair", "teardrops", "autorouter", "fanout", "autorouter-v2"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch (e) { if (["model", "parts", "connectivity", "rules", "autorouter", "fanout"].includes(f)) throw e; } }
 for (const f of ["sexpr", "kicad-export", "import-kicad", "import-eagle", "altium-rules", "sch-import", "pcb-import", "io", "drc"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importers are optional */ } }

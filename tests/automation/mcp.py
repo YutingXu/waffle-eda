@@ -58,7 +58,7 @@ HEADLESS_TOOLS |= {"release", "list_releases"}  # output-jobs-v2: Release page
 HEADLESS_TOOLS |= {"list_insights"}  # Design Insights (read-only advice)
 HEADLESS_TOOLS |= {"footprint_wizard"}  # footprint wizard: list / describe / generate / batch (read-only)
 HEADLESS_TOOLS |= {"library_sources", "library_import"}  # folder libraries and KiCad/Altium library import (mcp/library_sources.py)
-HEADLESS_TOOLS |= {"check", "waive", "waivers"}  # unified checks (app/checks/checks.js); run_drc ... drc_waivers stay as aliases
+HEADLESS_TOOLS |= {"check", "waive", "waivers"}  # unified checks (app/shell/problems-diagnostics/checks.js); run_drc ... drc_waivers stay as aliases
 HEADLESS_TOOLS |= {"notebook_widgets", "list_extensions", "run_extension_command"}  # notebook widgets & sandboxed extensions
 
 class MCPTests(Client, unittest.TestCase):
@@ -2261,7 +2261,7 @@ process.stdout.write(JSON.stringify({report, match, targetId}));
         self.assertEqual(reference_report(cli_import), reference_report(imported))
 
     def test_import_design_pairs_schlib_and_pcblib(self):
-        # SchLib + PcbLib together: complete components (app/library/library-import-altium.js), drafts with provenance.
+        # SchLib + PcbLib together: complete components (app/packages/import-export-altium/library-import-altium.js), drafts with provenance.
         fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "library"
         names = ["Lab.SchLib", "Lab.PcbLib"]
         for name in names:

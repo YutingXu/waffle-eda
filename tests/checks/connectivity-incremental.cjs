@@ -1,5 +1,5 @@
 "use strict";
-// Incremental connectivity (app/checks/connectivity-live.js, through connectivity.js inspect()): after every local edit, inspect() on the same
+// Incremental connectivity (app/packages/connectivity/connectivity-live.js, through connectivity.js inspect()): after every local edit, inspect() on the same
 // document (cached entities, contact graph, pour state and per-net airwires) equals the full pass
 // inspectFull(): nets, shorts (including which contact names each short), airwires, excluded and
 // unassigned. Edits move, add, delete and re-net copper, move parts, change a footprint in place,
@@ -9,7 +9,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const {appFile} = require("../support/app-source-paths.cjs");
 const {F2} = require("../support/a1-geometry.cjs");
 let serial = 0;
-globalThis.CFB = require(appFile("vendor/cfb.min.js"));
+globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const f of ["model", "parts", "net-ties", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "polygon-pour", "component-classes", "query",
   "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "engine-core", "connectivity", "connectivity-live", "undo-store", "rules", "router", "autorouter"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");

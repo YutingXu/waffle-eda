@@ -1,5 +1,5 @@
 "use strict";
-// The display-only pour preview (app/pcb/pour-preview.js) against the exact core on small random
+// The display-only pour preview (app/packages/pcb-pours/pour-preview.js) against the exact core on small random
 // boards (vias, tracks, parts, several pours in pour order on both layers, earlier copper):
 //   - well-formed: Int32 rings of >= 3 vertices, implicitly closed (no repeated vertex, no
 //     zero-length edge), tags one per edge, outers counter-clockwise and holes clockwise,

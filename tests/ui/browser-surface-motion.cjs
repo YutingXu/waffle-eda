@@ -20,8 +20,8 @@ async function run() {
       <div id="popover" class="ui-popover" hidden><button>Options</button></div>
       <div id="document-tabs"></div><div id="canvas-stage"></div>
     `);
-    for (const file of ["style.css", "editor/polish.css", "ui/controls.css"]) await page.addStyleTag({path:path.join(app,file)});
-    for (const file of ["ui/motion.js", "ui/surface-motion.js"]) await page.addScriptTag({path:path.join(app,file)});
+    for (const file of ["style.css", "shell/workbench/polish.css", "shell/ui/controls.css"]) await page.addStyleTag({path:path.join(app,file)});
+    for (const file of ["shell/ui/motion.js", "shell/ui/surface-motion.js"]) await page.addScriptTag({path:path.join(app,file)});
     const result = await page.evaluate(async () => {
       const dialog = document.getElementById("surface"), opener = document.getElementById("opener");
       const file = document.getElementById("file"), edit = document.getElementById("edit");
@@ -101,7 +101,7 @@ async function run() {
     assert.equal(result.menuIn, 120);
     assert.equal(result.menuOut, 80);
 
-    await page.addScriptTag({path:path.join(app,"editor/workbench.js")});
+    await page.addScriptTag({path:path.join(app,"shell/workbench/workbench.js")});
     const workbench = await page.evaluate(() => {
       delete document.documentElement.dataset.motion;
       const menus = [...document.querySelectorAll(".work-menu")], [file, edit] = menus;
@@ -163,8 +163,8 @@ async function run() {
     assert.deepEqual(reduced, {scales:false, fading:true, closed:true, focused:"opener"});
 
     await page.emulateMedia({reducedMotion:"no-preference"});
-    await page.addStyleTag({path:path.join(app,"ui/components.css")});
-    await page.addScriptTag({path:path.join(app,"editor/nav-common.js")});
+    await page.addStyleTag({path:path.join(app,"shell/ui/components.css")});
+    await page.addScriptTag({path:path.join(app,"shell/workbench/nav-common.js")});
     const toast = await page.evaluate(async () => {
       const toast = WaffleToast.show("Design rule check complete", {ms:200});
       const transition = property => toast.getAnimations().find(effect => effect.transitionProperty === property);

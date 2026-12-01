@@ -1,11 +1,11 @@
 "use strict";
-// History panel (app/history/history-panel.js): step labels made from the undo store's changes between two
+// History panel (app/packages/history-diff-merge/history-panel.js): step labels made from the undo store's changes between two
 // states (move, rotate, route, unroute, delete, place, repour, document and settings changes, the
 // action's name for generic edits, explicit labels), and that a label costs only what changed.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh history-panel).
 const assert = require("node:assert/strict");
-require(globalThis.UNDO_STORE_PATH || "../../app/history/undo-store.js");
-require("../../app/history/history-panel.js");
+require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
+require("../../app/packages/history-diff-merge/history-panel.js");
 const U = WaffleUndoStore, P = WaffleHistoryPanel;
 
 function project() {

@@ -9,7 +9,7 @@ import re
 
 from css_style_lint import JS_PART, SCRIPT_ELEMENT, blank, declarations, js_text, sources
 
-RENDERER = "app/ui/shortcut.js"
+RENDERER = "app/shell/ui/shortcut.js"
 MOD = r"(?:Ctrl|Control|Cmd|Command|Meta|Super|Option|Opt|Alt|Shift|Win|Windows)"
 KEY = r"(?:[A-Za-z0-9]+|[+./,;=\[\]\\'\x60_-]|[⇥↩⎋⌫⌦↑↓←→␣])"
 PHYSICAL_KEY = r"(?:[A-Za-z0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Esc(?:ape)?|Enter|Return|Tab|Space|Backspace|Delete|Home|End|PageUp|PageDown|Arrow(?:Left|Right|Up|Down)|[+./,;=\[\]\\'\x60_⇥↩⎋⌫⌦↑↓←→␣-])"

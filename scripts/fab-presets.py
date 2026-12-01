@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the loaders for the fab capability presets (app/fab-presets/<vendor>.json -> <vendor>.js).
+"""Write the loaders for the fab capability presets (app/packages/fab-outputs/presets/<vendor>.json -> <vendor>.js).
 
 The JSON files are the source of truth (values with their source URL and retrieval date). The app
 loads scripts, not JSON, so it works from file:// without fetch; each loader is the JSON wrapped in
@@ -14,7 +14,7 @@ import sys
 from asset_files import write_asset
 
 ROOT = Path(__file__).resolve().parents[1]
-DIR = ROOT / "app" / "fab-presets"
+DIR = ROOT / "app" / "packages" / "fab-outputs" / "presets"
 GLOBAL = {"jlcpcb": "WaffleFabPresetsJLCPCB"}
 
 

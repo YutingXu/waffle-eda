@@ -19,7 +19,7 @@
 // (or a new divergence) fails until the list is updated.
 // Run: node tests/checks/drc-altium-report.cjs   (or scripts/test-jsc.sh drc-altium-report)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "board-shape", "board-shape-sources",

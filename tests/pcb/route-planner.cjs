@@ -1,19 +1,19 @@
 "use strict";
-// Routing and power-plane proposals (app/pcb/route-planner.js, app/pcb/plane-planner.js), and the
-// placement → routing chain with app/pcb/autoplace.js. Run with Node 18+ (node tests/pcb/route-planner.cjs)
+// Routing and power-plane proposals (app/packages/pcb-routing/route-planner.js, app/packages/pcb-pours/plane-planner.js), and the
+// placement → routing chain with app/packages/pcb-placement/autoplace.js. Run with Node 18+ (node tests/pcb/route-planner.cjs)
 // or JavaScriptCore (scripts/test-jsc.sh route-planner).
 const assert = require("node:assert/strict");
 const H = require("./autorouter.cjs");
-require("../../app/pcb/fanout.js");
-require("../../app/pcb/stackup.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/pcb/pcb-pours.js");
-require("../../app/pcb/polygon-pour.js");
-require("../../app/checks/dfa.js");
-require("../../app/pcb/rooms.js");
-require("../../app/pcb/autoplace.js");
-require("../../app/pcb/route-planner.js");
-require("../../app/pcb/plane-planner.js");
+require("../../app/packages/pcb-autorouter/fanout.js");
+require("../../app/packages/pcb-stackup/stackup.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/packages/pcb-pours/pcb-pours.js");
+require("../../app/packages/pcb-pours/polygon-pour.js");
+require("../../app/packages/dfm-dfa/dfa.js");
+require("../../app/packages/pcb-editing/rooms.js");
+require("../../app/packages/pcb-placement/autoplace.js");
+require("../../app/packages/pcb-routing/route-planner.js");
+require("../../app/packages/pcb-pours/plane-planner.js");
 const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter, C = globalThis.WaffleConnectivity;
 const RP = globalThis.WaffleRoutePlanner, PL = globalThis.WafflePlanePlanner, AP = globalThis.WaffleAutoplace;
 

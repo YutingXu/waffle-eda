@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Regenerates the panel fabrication-output goldens (tests/goldens/panel/) after a deliberate change to
-# panel or fabrication output (app/pcb/panel.js, app/formats/fab-outputs.js). Review `git diff tests/goldens/panel`
+# panel or fabrication output (app/packages/panelize/panel.js, app/packages/fab-outputs/fab-outputs.js). Review `git diff tests/goldens/panel`
 # before committing: every changed line there is a change a fabricator will see.
 # Usage: scripts/update-panel-goldens.sh   (macOS JavaScriptCore, or Node when installed)
 set -e

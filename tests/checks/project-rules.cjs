@@ -1,12 +1,12 @@
 "use strict";
-// Project rules (app/checks/project-rules.js): project.rules is the one
+// Project rules (app/kernel/records/project-rules.js): project.rules is the one
 // rule store, for the schematic and the layout. Covered: the default book; each board's view (memoised, what
 // WaffleRules.stored returns); per-board scoping through setBoard and imports (absorb); ERC settings from the
 // ERC rules, a scoped ERC rule kept out of them; validation; a newer book version set aside and restored; a
 // same-version book from a newer minor format set aside rule by rule and written back unchanged; every
 // corpus file's boards read their view of the book.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "net-intent", "signals", "rules", "project-rules", "viastack", "polygon-pour", "import-link", "net-ties", "connectivity", "messages", "erc", "drc",

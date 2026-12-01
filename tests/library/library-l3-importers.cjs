@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const zlib = require("node:zlib");
 const {appFile} = require("../support/app-source-paths.cjs");
 
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of [
   "base64", "uuid-v7", "model", "parts", "sch-objects", "hierarchy",
   "board-shape", "board-shape-sources", "net-intent", "signals", "altium-rules",
@@ -27,23 +27,23 @@ for (const m of [
 }
 // Fallback explicit loads for directory paths used directly by board_runner
 for (const rel of [
-  "vendor/zipjs-deflate.js",
-  "checks/net-ties.js",
-  "checks/drc-pours.js",
-  "pcb/polygon-pour.js",
-  "pcb/board-shape-core.js",
-  "pcb/board-shape.js",
-  "pcb/resolved-geometry-curves.js",
-  "pcb/resolved-geometry.js",
-  "pcb/geometry-material.js",
-  "pcb/land-contours.js",
-  "pcb/mask-openings.js",
-  "pcb/viastack.js",
-  "formats/fab-outputs.js",
-  "formats/translator-registry.js",
-  "formats/translator-provenance.js",
-  "formats/translator-adapters.js",
-  "formats/translators.js"
+  "shared/encoding-crypto/vendor/zipjs-deflate.js",
+  "kernel/model/net-ties.js",
+  "packages/drc/drc-pours.js",
+  "packages/pcb-pours/polygon-pour.js",
+  "kernel/geometry/board-shape-core.js",
+  "packages/pcb-editing/board-shape.js",
+  "kernel/geometry/resolved-geometry-curves.js",
+  "kernel/geometry/resolved-geometry.js",
+  "kernel/geometry/geometry-material.js",
+  "kernel/geometry/land-contours.js",
+  "kernel/geometry/mask-openings.js",
+  "packages/pcb-stackup/viastack.js",
+  "packages/fab-outputs/fab-outputs.js",
+  "shell/project-io-staging/translator-registry.js",
+  "packages/translator-worker/translator-provenance.js",
+  "packages/translator-worker/translator-adapters.js",
+  "packages/translator-worker/translators.js"
 ]) {
   try { require("../../app/" + rel); } catch { /* already loaded */ }
 }

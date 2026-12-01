@@ -12,7 +12,7 @@
 //   scripts/update-goldens.sh        (then review `git diff tests/goldens`)
 // Run: scripts/test-jsc.sh fab-golden   (or node tests/formats/fab-golden.cjs); --emit prints the new goldens.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip", "vectorize",
   "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import",

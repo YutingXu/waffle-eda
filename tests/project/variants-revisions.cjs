@@ -1,14 +1,14 @@
 "use strict";
-// Assembly variants + board revisions as one feature (app/project/revisions.js, app/project/variants.js):
+// Assembly variants + board revisions as one feature (app/packages/history-diff-merge/revisions.js, app/packages/editor-tools/variants.js):
 // the revision model and its content-addressed store, native folder revisions, outputs per
 // variant (BOM, pick and place, assembly drawing, STEP) and per revision (title block, {rev}),
 // the released read-only gate, compare between revisions, and the headless commands.
 const assert = require("node:assert/strict"), fs = require("node:fs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup",
-  "board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",
+  "board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",
   "waivers", "drc-waivers", "output-jobs", "release", "sch-objects", "hierarchy", "sch-appearance", "diff",
-  "automation/legacy-command-contract", "commands-headless", "revisions"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "legacy-command-contract", "commands-headless", "revisions"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, V = WaffleVariants, RV = WaffleRevisions;
 const example = () => WaffleParts.example();
 const part = (doc, ref) => doc.items.find(i => i.kind === "part" && i.ref === ref);
@@ -155,7 +155,7 @@ globalThis.__testDone = (async () => {
     q => { delete q.revisionStore; },
     q => { q.revisionStore[q.revisions[0].root] = 5; },
   ]) { const q = A.clone(p); bad(q); assert.throws(() => RV.validate(q), /Board revisions/); }
-  const integrated = String(A.validationSteps || A.validate).includes("WaffleRevisions") || /WaffleRevisions/.test(require("node:fs").readFileSync(__dirname + "/../../app/core/model.js", "utf8"));
+  const integrated = String(A.validationSteps || A.validate).includes("WaffleRevisions") || /WaffleRevisions/.test(require("node:fs").readFileSync(__dirname + "/../../app/kernel/model/model.js", "utf8"));
   if (integrated) { const q = A.clone(p); q.revisions[0].status = "frozen"; assert.throws(() => A.validate(q), /Board revisions|Invalid Waffle editor model/); }
 
   // Independent native revision files retain their original placements after later edits.

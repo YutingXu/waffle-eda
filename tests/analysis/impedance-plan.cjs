@@ -1,5 +1,5 @@
 "use strict";
-// Impedance plan (app/analysis/impedance-plan.js): per-layer solutions of an impedance spec on a stack-up,
+// Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions of an impedance spec on a stack-up,
 // per-layer targets ("inner 85"), substack zones, binding to a stored profile, and the ranked
 // one-step fixes for an unreachable target, each checked by solving the fixed geometry again.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh impedance-plan).

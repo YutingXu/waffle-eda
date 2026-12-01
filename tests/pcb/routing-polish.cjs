@@ -1,15 +1,15 @@
 "use strict";
 // Three-link gloss, interactive pattern controls and length/delay agreement after commit.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/analysis/impedance.js");
-require("../../app/pcb/stackup.js");
-require("../../app/checks/rules.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/diffpair.js");
-require("../../app/pcb/timing-vision.js");
-require("../../app/pcb/length-tuning.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/impedance/impedance.js");
+require("../../app/packages/pcb-stackup/stackup.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/diffpair.js");
+require("../../app/packages/pcb-routing/timing-vision.js");
+require("../../app/packages/pcb-routing/length-tuning.js");
 
 const R = WaffleRouter, L = WaffleLength, defs = new Map();
 const close = (a, b, tol = 1e-5) => assert.ok(Math.abs(a - b) <= tol, a + " vs " + b);

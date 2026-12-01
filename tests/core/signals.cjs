@@ -1,10 +1,10 @@
 "use strict";
-// Signals (app/core/signals.js): series parts, spanning, stages, paths, tags,
+// Signals (app/kernel/model/signals.js): series parts, spanning, stages, paths, tags,
 // class keys and xSignals as signals and tags (applyClasses, fromLegacy), adoption and class edits.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/checks/rules.js");
-require("../../app/core/signals.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/kernel/model/signals.js");
 const S = WaffleSignals;
 let uid = 0;
 const part = (ref, pinNets, extra = {}) => ({id: "p-" + ref, kind: "part", ref, def: "d", value: "", x: 0, y: 0, pinNets, ...extra});

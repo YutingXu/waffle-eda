@@ -35,7 +35,7 @@ namespace Waffle.Windows
         bool launchFailed;
         bool fullScreen;
         bool active = true;
-        // Efficiency mode's Automatic follows energy saver / battery saver (PowerSaving.cs, app/core/power.js).
+        // Efficiency mode's Automatic follows energy saver / battery saver (PowerSaving.cs, app/kernel/runtime/power.js).
         readonly PowerSaving power = new PowerSaving();
         readonly List<IntPtr> powerNotifications = new List<IntPtr>();
         // Waffle draws its own title bar (window-caption.js): the system caption is removed and the page's

@@ -1,7 +1,7 @@
 "use strict";
 // Independent minimal reader for Altium Designer binary PcbDoc files: the test oracle.
 //
-// It shares no code with the importer (app/formats/pcb-import.js, app/formats/io.js) or the vendored CFB
+// It shares no code with the importer (app/packages/import-export-altium/pcb-import.js, app/packages/import-export-altium/io.js) or the vendored CFB
 // library. The compound-file container and the record layouts are written from the public
 // format descriptions (MS-CFB; the Altium layouts documented by the KiCad and pyAltiumLib
 // readers). It reads only what the end-to-end suite compares: copper primitives, pads with

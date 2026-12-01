@@ -1,6 +1,6 @@
 "use strict";
 
-// Layers (docs/design-system.md › Layers, ui/owner-layer.js): an open app bar menu draws above floating
+// Layers (docs/design-system.md › Layers, shell/ui/owner-layer.js): an open app bar menu draws above floating
 // panels; decorations that belong to one element join that element's layer, so what covers the element
 // covers them, and they follow and are cut to the visible part of it (net-name completion over a field
 // in a scrolled Properties panel, the pin-swap chip and timing readout over the canvas). A select's list

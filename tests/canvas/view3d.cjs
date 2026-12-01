@@ -742,7 +742,7 @@ async function viewerLifetime(){
 
 // ---- lazy loading ---------------------------------------------------------------------
 {
-  const html=fs.readFileSync(path.join(__dirname,"../../app/index.html"),"utf8"),editor=fs.readFileSync(path.join(__dirname,"../../app/editor/editor.js"),"utf8");
+  const html=fs.readFileSync(path.join(__dirname,"../../app/index.html"),"utf8"),editor=fs.readFileSync(path.join(__dirname,"../../app/shell/workbench/editor.js"),"utf8");
   assert.ok(!/<script[^>]+view3d\.js/.test(html),"view3d.js is not loaded at startup");
   assert.ok(!/<link[^>]+view3d\.css/.test(html),"view3d.css is not loaded at startup");
   const at=editor.indexOf("function load3D(then){");

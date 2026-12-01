@@ -1,5 +1,5 @@
 "use strict";
-// The design-diff engine (app/history/diff.js, WaffleDiff): the paired-design corpus with golden change
+// The design-diff engine (app/packages/history-diff-merge/diff.js, WaffleDiff): the paired-design corpus with golden change
 // sets (tests/fixtures/diff/corpus.json, built by make-corpus.py), matching when ids differ
 // (re-import, a KiCad round trip), connectivity semantics, noise rules, rules / DRC deltas,
 // reports with hostile design text, the incremental session, the adapters that call the engine
@@ -212,7 +212,7 @@ for (const c of corpus) {
 
 // ------------------------------------------------------------------ rules, stack-up and the DRC delta
 {
-  // The project rule book (project.rules, app/checks/project-rules.js): a rule edit and a book setting.
+  // The project rule book (project.rules, app/kernel/records/project-rules.js): a rule edit and a book setting.
   const a = base(); a.rules = clone(WaffleProjectRules.book(a));
   const b = clone(a);
   b.rules.list.find(x => x.type === "clearance").gap = 0.25;

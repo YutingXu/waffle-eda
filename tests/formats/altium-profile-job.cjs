@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "parts", "spatial", "source-file", "pcb-pours", "pcb-import", "io", "board-shape","board-shape-sources", "import-link",
   "import-worker-client", "pcb-appearance", "stackup", "rules", "polygon-pour", "fab-outputs", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {parseGerber} = require("./gerber-compare.cjs");

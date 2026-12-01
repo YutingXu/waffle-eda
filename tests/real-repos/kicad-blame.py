@@ -28,7 +28,7 @@ const fp = S.all(root, 'footprint').find(f => S.all(f, 'property').some(p => p[1
 process.stdout.write(JSON.stringify({id: S.val(fp, 'uuid') || S.val(fp, 'tstamp'), xy: S.one(fp, 'at').slice(1,3)}));
 """
     raw = common.git(repo, "show", revision + ":" + BOARD)
-    return json.loads(subprocess.check_output(["node", "-e", script, str(common.ROOT / "app/formats/sexpr.js"), ref], input=raw))
+    return json.loads(subprocess.check_output(["node", "-e", script, str(common.ROOT / "app/shared/parsers/sexpr.js"), ref], input=raw))
 
 
 def main():

@@ -124,7 +124,7 @@ async function mergeAndQuantities(){
   assert.equal(T.get(traces.state,row,width).content.text,"0.2 mm");
   quantity(traces.state,row,width,output,.2,"mm");
 
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const store=WaffleUndoStore,host={project:()=>project,revision:()=>revision};
   const prefs=globalThis.WafflePrefs;
   globalThis.WafflePrefs={get:key=>key==="butter.query"};

@@ -9,7 +9,7 @@ import urllib.request
 import sys
 from asset_files import write_asset
 
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "app" / "vendor" / "notebook-fonts"
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "app" / "packages" / "notebook-authoring" / "notebook-fonts"
 PIN = "06bfe0d62a98375cb09c942fa18e68bd32cff057"
 FACES = {
     "sans": ("karla", "Karla[wght].ttf", "Karla-Italic[wght].ttf"),

@@ -142,8 +142,8 @@ const dual = () => {
 }
 
 {
-  require("../../app/library/library-store.js");
-  require("../../app/library/library-diff.js");
+  require("../../app/packages/library/library-store.js");
+  require("../../app/packages/library/library-diff.js");
   const base = A.clone(WaffleParts.catalogue.find(d => d.id === "std-r")), p = A.project("Update impact", [base]);
   const board = p.documents.find(d => d.kind === "pcb"), lib = {id: "bench", name: "Bench", defs: [base]};
   const users = ["R1", "R2"].map((ref, n) => ({id: "placed-" + n, kind: "part", def: base.id, ref, pinNets: {"1": "GND"}, x: n, y: 0}));
@@ -217,7 +217,7 @@ console.log("PASS identical reordered lands stay current and the second physical
 }
 
 {
-  require("../../app/pcb/pcb-appearance.js"); require("../../app/pcb/pcb-edit.js");
+  require("../../app/packages/pcb-editing/pcb-appearance.js"); require("../../app/packages/pcb-editing/pcb-edit.js");
   const base = A.clone(WaffleParts.catalogue.find(d => d.id === "std-r")), p = A.project("Mirrored variants", [base]);
   const board = p.documents.find(d => d.kind === "pcb"), mirror = WafflePCBEdit.counterpart(p, base);
   const top = {...A.instantiate(p, base, [5, 0]), ref: "R1", pinNets: {"2": "OLD"}};

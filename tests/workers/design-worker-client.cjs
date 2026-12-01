@@ -13,7 +13,7 @@ globalThis.WaffleWorkerPool={script() {
   }};
 }};
 globalThis.WaffleUndoStore={projectDocumentVersions:project=>project.documents.map(()=>({floor:0,assembly:7,pours:2}))};
-require("../../app/workers/design-worker-client.js");
+require("../../app/shell/loader-workers/design-worker-client.js");
 
 function host() {
   const project={library:[],documents:[{id:"doc",items:Array.from({length:512},(_,i)=>({id:String(i)}))}]};

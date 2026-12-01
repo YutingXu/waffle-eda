@@ -1,5 +1,5 @@
 // Document lock and presence sidecars beside the open project (docs/collaboration.md,
-// app/project/collab-lock.js), ported from CollabLocks in native/macos/HostState.swift and native/linux/waffle.py.
+// app/packages/collab-ui/collab-lock.js), ported from CollabLocks in native/macos/HostState.swift and native/linux/waffle.py.
 // Names: "<name>.waffle.<key>.waffle-lock", key 1-64 letters, digits, "-" or "_" starting with a
 // letter or digit; the only names written, always in the project's own folder, never through a
 // link at the final component. The host fills in a random machine id (made once, in the support

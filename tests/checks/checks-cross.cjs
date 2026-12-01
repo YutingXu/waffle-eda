@@ -1,5 +1,5 @@
 "use strict";
-// Cross-domain checks and projection (app/checks/checks-cross.js):
+// Cross-domain checks and projection (app/shell/problems-diagnostics/checks-cross.js):
 // cross.sync (Update PCB differences), cross.pinMatrix (the ERC matrix on board nets the schematic keeps
 // apart), cross.intent (signals missing on the board; the impedance-checks adapter seam),
 // cross.footprintPins (pads without pins and the reverse), and board problems projected onto the sheet

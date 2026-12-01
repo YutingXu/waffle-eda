@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of [
   "model", "parts", "altium-ids", "altium-rules", "source-file", "pcb-pours", "pcb-import",
   "pcb-patch", "source-copy", "io", "pcb-edit", "net-intent", "signals", "length-tuning"

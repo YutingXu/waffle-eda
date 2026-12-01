@@ -1,5 +1,5 @@
 "use strict";
-// EasyEDA import (app/formats/import-easyeda.js): Standard JSON schematics and boards, and the
+// EasyEDA import (app/packages/import-export-eagle-easyeda/import-easyeda.js): Standard JSON schematics and boards, and the
 // Professional line format inside an .epro ZIP. Fixtures in tests/fixtures/import are
 // synthetic documents written for this test (MIT, like the rest of the repository).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");

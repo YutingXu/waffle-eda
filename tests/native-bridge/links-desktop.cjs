@@ -159,7 +159,7 @@ async function lazyFolderLinks() {
   };
   globalThis.WafflePrefs.get = key => ["butter.links","butter.slides"].includes(key);
   const invoke = (feature, id, args, mode = "read") => {
-    const spec = require("../../app/automation/descriptors/" + feature + ".json").commands.find(row=>row.id===id);
+    const spec = require("../../app/shell/commands-keymap/descriptors/" + feature + ".json").commands.find(row=>row.id===id);
     return B.invoke(feature,spec,args,{project:live,scope:live,source:"editor",mode,allowWrite:mode==="write",documentId:active,
       isCurrent:() => globalThis.WaffleNavHost.project() === live},
       receipt => receipt);
@@ -236,7 +236,7 @@ async function graphLifecycle() {
     on(event, fn) {listeners.set(event,fn); return () => listeners.delete(event);}
   };
   const tell = (event, detail) => listeners.get(event)?.(detail);
-  const commands = require("../../app/automation/descriptors/links.json").commands;
+  const commands = require("../../app/shell/commands-keymap/descriptors/links.json").commands;
   const command = (id, args, {captured = project, stale = false, mode = "read"} = {}) => B.invoke("links",
     commands.find(spec => spec.id === id),args,{project:captured,scope:captured,source:"editor",
       mode,allowWrite:mode==="write",isCurrent:() => !stale},receipt=>receipt.result);

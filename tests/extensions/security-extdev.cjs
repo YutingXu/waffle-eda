@@ -124,7 +124,7 @@ async function fixedDevAndProjectGrantKeysAreSeparate(h) {
 // silently turns on update checks (requests to github.com) and developer mode.
 async function fixedSettingsImportHoldsSecuritySwitches(h) {
   const {assert} = h;
-  require(ROOT + "app/editor/prefs.js");
+  require(ROOT + "app/shell/prefs-theme-i18n/prefs.js");
   const P = globalThis.WafflePrefs;
   assert.equal(P.get("extensions.developerMode") === true, false);
   assert.equal(P.get("general.updateCheck") === true, false, "update checks are off by default");
@@ -170,7 +170,7 @@ async function okDevGuards(h) {
 // The update check: with the shipped empty key nothing is fetched or trusted.
 async function okUpdateCheckWithEmptyKey(h) {
   const {assert} = h;
-  require(ROOT + "app/editor/update-check.js");
+  require(ROOT + "app/shell/workbench/update-check.js");
   const U = globalThis.WaffleUpdate;
   assert.equal(U.PUBLIC_KEY, "");
   let fetched = 0;

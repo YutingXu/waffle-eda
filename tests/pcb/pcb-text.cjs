@@ -129,7 +129,7 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
 // ---- Placed project text preserves its authored film geometry through Undo/Redo.
 {
   const {parseGerber}=require("../formats/gerber-compare.cjs");
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const undo=WaffleUndoStore, history=[], future=[];
   const label={kind:"text",text:".Build",x:2,y:1,style:"silk",justify:"bottom-left",size:1.2,width:.2};
   const def={id:"label",footprint:{name:"Marking",pads:[],shapes:[label]}};
@@ -369,7 +369,7 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
   const k=T.kicad({text:"A",size:1,justify:"top-right",layer:"Bottom silk"});
   assert.equal(k.mode,"text");assert.equal(k.justify,"right top mirror");close(k.thickness,1/6);
   assert.equal(T.kicad({text:"A",justify:"center"}).justify,"");
-  require("../../app/formats/kicad-export.js");
+  require("../../app/packages/import-export-kicad/kicad-export.js");
   const project=A.project("Placed lettering"),doc=project.documents.find(d=>d.kind==="pcb");
   const part={id:"placed",kind:"part",def:"part",ref:"R1",value:"H",sourceRecord:"components6/data#0",layer:"Top",x:10,y:8,angle:90,pinNets:{}};
   const annotation={at:[2,3],angle:-90,field:"value",layer:"Bottom silk",size:1,width:.2,mirrored:true,justify:"center",
@@ -383,7 +383,7 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
   const shape=WafflePCBAppearance.annotationText(part,annotation),ink=T.toPrimitives(shape).strokes;
   assert.equal(emitted.length,ink.length);
   emitted.forEach((m,i)=>[...ink[i].points.flat(),ink[i].width].forEach((n,k)=>close(Number(m[k+1]),n,.000001)));
-  require("../../app/pcb/designator-place.js");
+  require("../../app/packages/pcb-placement/designator-place.js");
   part.designator={x:1,y:2,height:1,angle:0};part.showValue=false;
   const auto=WaffleKiCad.exportBoard(project,doc).content;
   assert.match(auto,/\(fp_line[^\n]*"F.SilkS"/,"auto-placed reference plotted on its board side");

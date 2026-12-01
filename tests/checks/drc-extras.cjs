@@ -1,5 +1,5 @@
 "use strict";
-// Incremental DRC extras (app/checks/drc-fixes.js extras()): net antennae
+// Incremental DRC extras (app/packages/drc/drc-fixes.js extras()): net antennae
 // and missing courtyards re-checked per edit, from the undo journal, for the nets of the changed objects
 // (old and new) and the changed components. After random edits (moves, deletes, adds, net changes, pin
 // net changes, track reroutes, library edits) the result always equals the full checks() as a set.

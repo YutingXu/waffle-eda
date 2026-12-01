@@ -4,7 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const [product, manifest] = process.argv.slice(2);
-for (const module of ["formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"]) {
+for (const module of ["kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"]) {
   require(path.join(product, "app", module + ".js"));
 }
 const Model = globalThis.WaffleFormat2Model;

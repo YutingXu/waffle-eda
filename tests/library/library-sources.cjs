@@ -1,5 +1,5 @@
 "use strict";
-// Folder libraries and KiCad library import (app/library/library-sources.js, app/library/library-import-kicad.js):
+// Folder libraries and KiCad library import (app/packages/library/library-sources.js, app/packages/import-export-kicad/library-import-kicad.js):
 // KiCad symbols paired with the footprints their Footprint field names, inside the chosen files only;
 // derived symbols across a KiCad 10 .kicad_symdir; 3D model references; File › Open of library files;
 // the incremental folder index (an edit re-reads only that file; a touched file with the same content is
@@ -7,7 +7,7 @@
 // folder; saving into a writable folder; a fuzz pass over malformed input.
 // Fixtures: tests/fixtures/kicad (hand-written, no KiCad library files).
 const assert = require("node:assert/strict"), fs = require("node:fs");
-for (const m of ["vendor/cfb.min", "model", "parts", "sch-objects", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium",
+for (const m of ["shared/encoding-crypto/vendor/cfb.min", "model", "parts", "sch-objects", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium",
   "sexpr", "import-kicad", "catalogue", "component-families", "library-store", "library-panel", "library-import-kicad", "library-sources", "zip"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, K = WaffleLibraryImportKiCad, S = WaffleLibrarySources, L = WaffleLibrary;
 const {appFile} = require("../support/app-source-paths.cjs");
@@ -379,7 +379,7 @@ const run = async () => {
       const src = fs.readFileSync(appFile(f), "utf8");
       assert.ok(!/\beval\s*\(|new Function\s*\(/.test(src), f + " has no eval");
     }
-    const ui = fs.readFileSync(__dirname + "/../../app/library/library-sources-ui.js", "utf8");
+    const ui = fs.readFileSync(__dirname + "/../../app/packages/library/library-sources-ui.js", "utf8");
     assert.match(ui, /credentials: "omit", referrerPolicy: "no-referrer"/, "downloads send no cookies or referrer");
     assert.ok(!/headers\s*:/.test(ui), "downloads add no custom headers");
     console.log("PASS readers have no eval; the KiCad download sends no credentials, referrer or custom headers");

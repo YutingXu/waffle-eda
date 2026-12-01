@@ -4,7 +4,7 @@ const assert=require("node:assert/strict"), fs=require("node:fs"), path=require(
 const app=name=>require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 for(const name of ["model","parts","net-intent","signals","sch-objects","hierarchy","connectivity","stackup",
     "component-classes","altium-rules","pcb-import","io","query","rules"])app(name);
-globalThis.CFB=app("vendor/cfb.min");
+globalThis.CFB=app("shared/encoding-crypto/vendor/cfb.min");
 const X=WaffleQueryExchange, Q=WaffleQuery, D=WaffleDesignQuery;
 const name="PiDP11IOExpander.PcbDoc", bytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name));
 const original=WaffleIO.read(name,bytes), doc=original.documents[0], project={documents:[doc],library:original.library};

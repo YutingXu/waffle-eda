@@ -26,13 +26,13 @@
   // ---------------------------------------------------------------- the engine
   // waivers.js: the engine lists waivers (added, removed, changed, stale) in their own category.
   // net-intent.js + signals.js: signals and tags (format 1.4) compare as models, as in the app.
-  const GLOBALS = {"core/base64.js": "WaffleBase64", "core/geometry.js": "WaffleGeometry", "core/model.js": "Waffle", "schematic/sch-objects.js": "WaffleSchObjects", "project/hierarchy.js": "WaffleHierarchy", "checks/waivers.js": "WaffleWaivers",
-    "checks/net-intent.js": "WaffleNetIntent", "core/signals.js": "WaffleSignals", "library/component-match.js": "WaffleComponentMatch", "history/diff.js": "WaffleDiff"};
+  const GLOBALS = {"shared/encoding-crypto/base64.js": "WaffleBase64", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/model/model.js": "Waffle", "packages/schematic-authoring/sch-objects.js": "WaffleSchObjects", "kernel/model/hierarchy.js": "WaffleHierarchy", "kernel/records/waivers.js": "WaffleWaivers",
+    "packages/insights/net-intent.js": "WaffleNetIntent", "kernel/model/signals.js": "WaffleSignals", "packages/library/component-match.js": "WaffleComponentMatch", "packages/history-diff-merge/diff.js": "WaffleDiff"};
   function engine() {
     if (globalThis.WaffleDiff && typeof globalThis.WaffleDiff.compare === "function") return globalThis.WaffleDiff;
     const path = require("path"), fs = require("fs");
     for (const dir of [path.join(__dirname, "..", "media", "app"), path.join(__dirname, "..", "..", "..", "app")]) {
-      if (!fs.existsSync(path.join(dir, "history/diff.js"))) continue;
+      if (!fs.existsSync(path.join(dir, "packages/history-diff-merge/diff.js"))) continue;
       // A bundle made before waivers.js joined it still loads (waiver changes then show as raw fields).
       for (const [file, name] of Object.entries(GLOBALS)) if (!globalThis[name] && fs.existsSync(path.join(dir, file))) require(path.join(dir, file));
       if (globalThis.WaffleDiff) return globalThis.WaffleDiff;

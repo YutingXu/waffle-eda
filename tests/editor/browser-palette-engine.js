@@ -30,7 +30,7 @@ module.exports = async function paletteEngine(browser) {
   await require("./browser-palette-labs.js")(browser);
   const page = await browser.newPage({viewport:{width:1400,height:920}});
   const paletteModule = Promise.withResolvers(), paletteView = Promise.withResolvers();
-  const held = new Map([["/editor/palette.js",paletteModule.promise],["/editor/palette-view.js",paletteView.promise]]);
+  const held = new Map([["/shell/palette-search/palette.js",paletteModule.promise],["/shell/palette-search/palette-view.js",paletteView.promise]]);
   const server = await serveApp({cacheControl:"no-store",beforeRead:pathname => held.get(pathname)});
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));

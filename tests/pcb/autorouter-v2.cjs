@@ -3,10 +3,10 @@
 const assert = require("node:assert/strict");
 for (const f of ["stackup", "viastack", "length-tuning", "router", "diffpair"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* optional */ } }
 const H = require("./autorouter.cjs");
-require("../../app/pcb/fanout.js");
-require("../../app/checks/query.js");
-require("../../app/pcb/hdi.js");
-require("../../app/pcb/autorouter-v2.js");
+require("../../app/packages/pcb-autorouter/fanout.js");
+require("../../app/packages/query/query.js");
+require("../../app/packages/pcb-stackup/hdi.js");
+require("../../app/packages/pcb-autorouter/autorouter-v2.js");
 require("./autorouter-bench-boards.js");
 const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter, V2 = globalThis.WaffleAutorouterV2, F = globalThis.WaffleFanout, C = globalThis.WaffleConnectivity, B = globalThis.WaffleBenchBoards;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());

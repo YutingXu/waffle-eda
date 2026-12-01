@@ -151,7 +151,7 @@ async function walk(browser, profile) {
 async function coldStart(browser) {
   let release;
   const held = new Promise(resolve => { release = resolve; });
-  const server = await serveApp({beforeRead:file => file === "/automation/editor-command-host.js" ? held : null});
+  const server = await serveApp({beforeRead:file => file === "/shell/commands-keymap/editor-command-host.js" ? held : null});
   const page = await browser.newPage({viewport:{width:1280, height:820}, reducedMotion:"reduce"});
   page.setDefaultTimeout(10000);
   const errors = [];

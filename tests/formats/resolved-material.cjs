@@ -325,7 +325,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   assert.deepEqual(capFaces(S.step(scene),"Top copper"),[[1,1],[1,1]],"both true STEP shells have separate open bores");
 }
 {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const R = WaffleResolvedGeometry, U = WaffleUndoStore;
   const {project, doc} = design();
   const track = {id:"moved",kind:"track",layer:"Top",width:.2,points:[[2,3],[6,3]]};

@@ -1,5 +1,5 @@
 "use strict";
-// Placeholder components (app/library/placeholder-parts.js): deterministic
+// Placeholder components (app/packages/library/placeholder-parts.js): deterministic
 // definitions with function-tagged pins, provisional footprints, Resolve by function with nets kept,
 // Revert, the BOM status and the Design Insight; a build without the placeholder module keeps them.
 const assert = require("node:assert/strict");
@@ -131,8 +131,8 @@ p.library.push(real);
   // A build without the placeholder module (the 1.3 generic-parts code) keeps the definitions: check()
   // reports them as unknown instead of throwing, prune keeps them while placed, the file validates.
   const saved = JSON.parse(JSON.stringify(p));
-  delete globalThis.WaffleGenericParts; delete require.cache[require.resolve("../../app/library/generic-parts.js")];
-  require("../../app/library/generic-parts.js");
+  delete globalThis.WaffleGenericParts; delete require.cache[require.resolve("../../app/packages/library/generic-parts.js")];
+  require("../../app/packages/library/generic-parts.js");
   const old = globalThis.WaffleGenericParts;
   assert.notEqual(old, GP);
   const states = old.check(saved).map(x => x.state);
@@ -147,7 +147,7 @@ p.library.push(real);
   // no footprint fails; the "Release (placeholders resolved)" set fails on any.
   if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
   for (const m of ["altium-rules", "rules", "connectivity", "drc", "messages", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex", "fab-outputs", "fab-presets",
-    "fab-presets/jlcpcb", "fab-profiles", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs", "release"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+    "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs", "release"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const gate = (proj, set) => WaffleRelease.preflight(proj, set).checks.find(c => c.id === "placeholders");
   assert.equal(gate(p, "Generic fab + assembly").status, "warn", "a provisional footprint only warns");
   assert.equal(gate(p, "Release (placeholders resolved)").status, "fail", "the release set blocks");

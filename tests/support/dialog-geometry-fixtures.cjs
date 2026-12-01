@@ -69,7 +69,7 @@ function cases(page) {
       if (layout.touch) assert.ok(layout.targetHeight >= 44, `${layout.name} touch label height`);
     }
   };
-  const hasReportPrint = existsSync(path.join(__dirname,"../../app/formats/print-report.js"));
+  const hasReportPrint = existsSync(path.join(__dirname,"../../app/packages/fab-outputs/print-report.js"));
   const reportPrint = {
     name:"Print a Bill of Materials using the shared report dialog",
     async open() {

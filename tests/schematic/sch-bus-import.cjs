@@ -6,7 +6,7 @@
 // assertions on the real designs cached by the importer validation when they are present
 // (optional ATRIUM_TEST_FIXTURES directory; skipped when missing).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "multichannel", "messages", "erc", "net-ties", "bom", "board-shape", "board-shape-sources", "stackup", "polygon-pour",
   "sexpr", "import-kicad", "import-eagle", "import-easyeda", "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));

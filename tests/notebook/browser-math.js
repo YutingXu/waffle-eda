@@ -30,7 +30,7 @@ async function run(browser, root, shots) {
         h.canvas().focus();
       }, theme);
       assert.equal(await page.evaluate(() => !!globalThis.WaffleMath || !!globalThis.WaffleMathEditor), false);
-      const fullPalette = fs.existsSync(path.join(root, "app/editor/palette-actions.js")),
+      const fullPalette = fs.existsSync(path.join(root, "app/shell/palette-search/palette-actions.js")),
         at = [-5, 4];
       let expected = at;
       if (fullPalette) {

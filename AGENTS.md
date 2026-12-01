@@ -4,8 +4,8 @@ Read [HANDOFF.md](HANDOFF.md) for the code conventions, the startup budget and t
 
 ## UI
 
-- Build every piece of UI from the [UI library](docs/ui-library.md). This includes buttons, fields, selects, chips, badges, rows, sections, panels, notices, empty states, progress and dialogs. The library lives in `app/ui/`. The lazy builders are in `WaffleUIKit`.
-- Do not invent controls or repaint a library component in feature CSS. If something is missing, add it to the library, to the gallery (`app/ui/gallery.js`) and to the docs in the same change.
+- Build every piece of UI from the [UI library](docs/ui-library.md). This includes buttons, fields, selects, chips, badges, rows, sections, panels, notices, empty states, progress and dialogs. The library lives in `app/shell/ui/`. The lazy builders are in `WaffleUIKit`.
+- Do not invent controls or repaint a library component in feature CSS. If something is missing, add it to the library, to the gallery (`app/shell/ui/gallery.js`) and to the docs in the same change.
 - Settled designs and the [settled rules](docs/ui-library.md#settled-rules) change only with the user's approval. These rules include soft-fill buttons, no boxes inside boxes, compact dialogs, one accent colour and no browser quirks.
 - Look at the living gallery at `app/index.html#ui-gallery` in light, dark and touch.
 

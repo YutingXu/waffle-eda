@@ -3,9 +3,9 @@
 // Exercise the provider at its lazy-loader and native picker boundaries, including a
 // folder/tab switch while either endpoint is still settling.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/schematic/sch-objects.js");
-require("../../app/editor/palette-actions.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/schematic-authoring/sch-objects.js");
+require("../../app/shell/palette-search/palette-actions.js");
 const actions = globalThis.WafflePaletteActions;
 
 async function main() {

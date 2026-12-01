@@ -1,5 +1,5 @@
 "use strict";
-// Golden self-regression of one panel's fabrication outputs (app/pcb/panel.js through fab-outputs.js).
+// Golden self-regression of one panel's fabrication outputs (app/packages/panelize/panel.js through fab-outputs.js).
 // The panel: the sample board, 2 x 2, "Assembly frame, copper thieving" preset (5-sided frame of
 // 7 mm rails, mouse-bite tabs, routing-bit fillets as exact arcs, copper thieving dots on every
 // copper layer, fiducials, tooling holes, rail text), every other column turned 180° and one dragged tab.
@@ -14,7 +14,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "spatial", "stackup", "pcb-pours", "pcb-appearance", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "source-file", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "source-file", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check: gerberCheck} = require("./gerber-check.cjs"), GC = require("./gerber-compare.cjs");
 const P = WafflePanel, F = WaffleFabOutputs, DIR = path.join(__dirname, "../goldens/panel"), EMIT = process.argv.includes("--emit");
 const DATE = new Date(Date.UTC(2026, 5, 15, 12));

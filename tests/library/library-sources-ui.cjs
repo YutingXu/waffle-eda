@@ -1,5 +1,5 @@
 "use strict";
-// Library panel with folder libraries (app/library/library-sources-ui.js) in the LinkeDOM editor: a folder library
+// Library panel with folder libraries (app/packages/library/library-sources-ui.js) in the LinkeDOM editor: a folder library
 // next to the project library in the source list, search across it, a stub row read on selection and
 // added to the project with its provenance, the folder detail (Rescan, Remove folder), the import review
 // for KiCad files (pairing table, Add), and Get KiCad libraries… (an explicit download with no credentials,

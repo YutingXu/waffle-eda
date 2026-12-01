@@ -26,7 +26,7 @@ const platformPanels = [
   {platform:"Windows", source:"native/windows/src/Win/MainWindow.cs", flow:"System file/directory pickers"},
   {platform:"Windows", source:"native/windows/src/Win/Dialogs.cs", flow:"Native confirmation and recovery dialogs"},
 ].map(panel => ({...panel, status:"native-only", evidence:"OS-owned panel, outside Chromium app markup"}));
-const macNetworkWorkflow = {source:"app/project/collab-presence.js", action:"Explain macOS local network permission before starting",
+const macNetworkWorkflow = {source:"app/packages/collab-ui/collab-presence.js", action:"Explain macOS local network permission before starting",
   platform:"MacIntel", unavailableOn:"Win32",
   reason:"explainLocalNetwork() returns immediately unless navigator.platform identifies a Mac. The subsequent system permission is owned by macOS."};
 
@@ -154,7 +154,7 @@ async function preferences(page, session, profile, report, save) {
   if (!await page.locator("#doc-name", {hasText:"Sensor board"}).isVisible()) await demo(page);
   await readyPreferences(page);
   const seen = new Set(), dialog = page.locator(".prf-dialog[open]"), scope = dialog.locator(".prf-page");
-  const surface = (await snapshotSurfaces(page)).find(item => item.sources.includes("app/editor/prefs.js"));
+  const surface = (await snapshotSurfaces(page)).find(item => item.sources.includes("app/shell/prefs-theme-i18n/prefs.js"));
   if (surface) report.dialogs.push({...surface, action:"Preferences", context:"preferences", fields:0, sections:0, failures:[]});
   const builtIn = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard",
     "toolbars", "extensions", "library", "collaboration"];

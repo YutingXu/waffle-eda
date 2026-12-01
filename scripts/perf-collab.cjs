@@ -57,7 +57,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const log = (...a) => { if (!asJSON) console.error("perf-collab:", ...a); };
 
 async function design() {
-  for (const file of ["app/core/model.js", "app/library/parts.js", "tests/pcb/dense-board.js"]) require(path.join(root, file));
+  for (const file of ["app/kernel/model/model.js", "app/packages/library/parts.js", "tests/pcb/dense-board.js"]) require(path.join(root, file));
   const p = Waffle.project("Dense", WaffleParts.catalogue);
   p.documents[1] = makeWaffleBenchmarkBoard().d;
   return JSON.stringify(p);
@@ -108,7 +108,7 @@ function counters() {
   const wrap = (proto, key) => { if (!proto?.send && !proto?.postMessage) return; const name = proto.send ? "send" : "postMessage", f = proto[name];
     proto[name] = function (d, ...a) { sent[key]++; bytes[key] += size(typeof d === "object" && d && !d.byteLength ? JSON.stringify(d) : d); return f.call(this, d, ...a); }; };
   wrap(window.WebSocket?.prototype, "ws"); wrap(window.RTCDataChannel?.prototype, "dc"); wrap(window.BroadcastChannel?.prototype, "bc");
-  // Name the edit pipeline's jobs (app/editor/edit-pipeline.js) among the wake-up sources.
+  // Name the edit pipeline's jobs (app/shell/workbench/edit-pipeline.js) among the wake-up sources.
   let pipeline;
   Object.defineProperty(window, "WaffleEditPipeline", {configurable: true, get: () => pipeline, set(v) {
     pipeline = v && typeof v.create === "function" ? Object.freeze({...v, create(...a) {
@@ -192,7 +192,7 @@ async function session(browser, base, mode, relayInfo, {saveFirst = false} = {})
   for (const page of pages) {
     page.on("pageerror", e => errors.push(e.message));
     await page.goto(base + "/app/index.html");
-    // Design insights (app/checks/insights-ui.js) run a long idle pass on this board with or without a
+    // Design insights (app/packages/insights/insights-ui.js) run a long idle pass on this board with or without a
     // session; they are off unless --insights, so that idle and cost numbers are the session's own.
     await page.evaluate(insights => { WafflePref.set("insights.enabled", insights); }, insightsOn);
     await page.goto(base + "/app/index.html");
@@ -253,7 +253,7 @@ async function setupKinds(page) {
     const part = board.items.find(i => i.kind === "part" && !i.locked), track = board.items.find(i => i.kind === "track" && !i.locked);
     const vias = board.items.filter(i => i.kind === "via" && !i.locked).slice(0, 32).map(i => i.id);
     const big = board.items.filter(i => i.kind === "via" && !i.locked).slice(32, 32 + 4200).map(i => i.id);
-    // A table on the schematic sheet for the cell edit (as app/notebook/table-editor.js edits one).
+    // A table on the schematic sheet for the cell edit (as app/packages/tables/table-editor.js edits one).
     let table = null;
     try {
       await WaffleLazy.need(["WaffleTableData"]);

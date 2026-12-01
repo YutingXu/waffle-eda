@@ -1,5 +1,5 @@
 "use strict";
-// PCB place and draw tools (app/pcb/pcb-draw.js): item plans for pads, fills, regions, keep-outs,
+// PCB place and draw tools (app/packages/pcb-editing/pcb-draw.js): item plans for pads, fills, regions, keep-outs,
 // lines, arcs and dimensions; arc geometry; live and associative dimensions with export
 // primitives; Measure Primitives / Selected; keep-out violations and keep-outs as obstacles in
 // the router, autorouter and polygon pour; polygon vertex edits; key bindings and lazy loading.
@@ -244,7 +244,7 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
     assert.deepEqual(WaffleLazy.forAction(a, "pcb"), needed, a + " loads its modules");
   }
   assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDraw"], "a schematic action switches to the board after loading");
-  assert.ok(WaffleLazy.files().includes("pcb/pcb-draw.js"));
+  assert.ok(WaffleLazy.files().includes("packages/pcb-editing/pcb-draw.js"));
 }
 
 // ---------------------------------------------------------------- review fixes
@@ -305,7 +305,7 @@ if (patched("H2 kicad-export.js", [WaffleKiCad.exportBoard], "keep-out rule area
   assert.deepEqual(D.affectedPours(d, cut).sort(), [a.id, b.id].sort(), "H3: a cutout edit repours the pours on its layer");
 }
 // H5: a dimension is found by the canvas index on its line and text, not only its measured points.
-if (patched("H5 canvas.js", [require("fs").readFileSync(__dirname + "/../../app/canvas/canvas.js", "utf8")], "WafflePCBDraw.dimensionPoints(i)")) {
+if (patched("H5 canvas.js", [require("fs").readFileSync(__dirname + "/../../app/shell/canvas-host/canvas.js", "utf8")], "WafflePCBDraw.dimensionPoints(i)")) {
   const dim = D.dimensionItem("linear", [[5, 3], [15, 3]], {offset: -1.5}), d = pcbDoc([dim]);
   const view = WaffleCanvas.create({getContext: () => ({}), getBoundingClientRect: () => ({width: 700, height: 400})});
   assert.ok(view.query(d, new Map(), [9.9, 1.4, 10.1, 1.6]).includes(dim), "H5: the index holds the dimension line");

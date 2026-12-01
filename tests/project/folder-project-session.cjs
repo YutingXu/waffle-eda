@@ -2,17 +2,17 @@
 // Scope and acknowledgement of the editor's folder session, using the actual save planner and
 // exact native ABI shape with a stub codec. Codec/product integration is covered by the workers.
 const assert = require("node:assert/strict"), crypto = require("node:crypto");
-require("../../app/project/source-file.js");
-require("../../app/formats/format-2-codec.js");
-require("../../app/formats/format-2-units.js");
-require("../../app/formats/format-2-values.js");
-require("../../app/formats/format-2-model.js");
-require("../../app/formats/format-2-closure.js");
-require("../../app/project/folder-project-engine.js");
-require("../../app/project/folder-project.js");
-require("../../app/editor/i18n.js");
-require("../../app/project/editor-files.js");
-require("../../app/checks/diagnostics.js");
+require("../../app/kernel/format2/source-file.js");
+require("../../app/kernel/format2/format-2-codec.js");
+require("../../app/kernel/format2/format-2-units.js");
+require("../../app/kernel/format2/format-2-values.js");
+require("../../app/kernel/format2/format-2-model.js");
+require("../../app/kernel/format2/format-2-closure.js");
+require("../../app/kernel/format2/folder-project-engine.js");
+require("../../app/shell/project-io-staging/folder-project.js");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
+require("../../app/shell/project-io-staging/editor-files.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 
 const F = WaffleFolderProjectEngine, C = WaffleFolderProject;
 const encode = text => new TextEncoder().encode(text);

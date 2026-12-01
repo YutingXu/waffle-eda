@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {appFile}=require("../support/app-source-paths.cjs");
-globalThis.CFB=require(appFile("vendor/cfb.min.js"));
+globalThis.CFB=require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for(const file of ["model","parts","sch-import","io","source-file","sch-patch","source-copy","spatial","pcb-appearance","sch-appearance","canvas"])require(appFile(file+".js"));
 const A=Waffle,appearance=WaffleSchAppearance;
 require(appFile("sch-objects.js"));

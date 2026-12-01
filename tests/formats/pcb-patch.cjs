@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-globalThis.CFB=require('../../app/vendor/cfb.min.js');
+globalThis.CFB=require('../../app/shared/encoding-crypto/vendor/cfb.min.js');
 for(const module of ['model','altium-rules','pcb-import','io','pcb-patch'])require(require("../support/app-source-paths.cjs").appFile(module+'.js'));
 const unit=.00000254;
 function props(text){const p=Buffer.from('|'+text+'\0','latin1'),b=Buffer.alloc(4);b.writeUInt32LE(p.length);return Buffer.concat([b,p]);}

@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "bom-optimiser", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "output-jobs",
+  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "bom-optimiser", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "output-jobs",
   "library-panel", "footprint-wizard", "starter-library"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const O = WaffleBOMOptimiser, J = WaffleOutputJobs, A = Waffle;
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);

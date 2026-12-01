@@ -1,12 +1,12 @@
 "use strict";
-// Real-time co-editing CRDT (app/project/collab-crdt.js): randomised concurrent edits on three replicas
+// Real-time co-editing CRDT (app/kernel/collab/collab-crdt.js): randomised concurrent edits on three replicas
 // converge, and applying the same operations in any order gives the same project; per-user
 // undo; sequences (track and polygon vertices); untrusted remote operations; snapshots and the
 // bounded log. Runs under Node and JavaScriptCore (scripts/test-jsc.sh collab-crdt).
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/formats/format-2-codec.js");
-require("../../app/project/collab-crdt.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/format2/format-2-codec.js");
+require("../../app/kernel/collab/collab-crdt.js");
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
 
 // ---- a deterministic random source -----------------------------------------------------------
@@ -481,7 +481,7 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
 // An independent, full replica must stamp the exact same operations for a settled
 // burst, even when records arrive in a different order from the project lists.
 {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U = globalThis.WaffleUndoStore, p = fixture(), board = p.documents[1], sheet = p.documents[0];
   const scoped = C.create({replica: "mine", project: p}), full = C.create({replica: "mine", project: p});
   const peer = C.create({replica: "peer", project: p}), target = clone(p);

@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-for (const name of ["zip", "source-file", "sexpr", "vendor/zipjs-deflate", "format-2-models"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+for (const name of ["zip", "source-file", "sexpr", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {encode, decode, verify} = WaffleFormat2Models, {sha256} = WaffleSourceFile;
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
 const step = new TextEncoder().encode("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n");

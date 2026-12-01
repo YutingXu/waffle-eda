@@ -1,5 +1,5 @@
 "use strict";
-// Component stress and derating (app/analysis/stress.js): net-name voltages, capacitor voltage derating,
+// Component stress and derating (app/packages/stress/stress.js): net-name voltages, capacitor voltage derating,
 // resistor V²/R with tolerance and temperature derating, LED current through a series resistor,
 // diode reverse voltage, missing ratings, variants, SPICE node voltages and the MCP op.
 const assert = require("node:assert/strict");

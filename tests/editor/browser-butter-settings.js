@@ -7,7 +7,7 @@ const proof = require("../fixtures/design-query/butter-search.json");
 
 // Use the Preferences file picker and download in a disposable native project.
 module.exports = async function settingsOptIn(page, requested, root, menuAction) {
-  const automation = path.join(root,"app","automation");
+  const automation = path.join(root,"app","shell","commands-keymap");
   const descriptorRoot = path.join(automation,"descriptors");
   const descriptors = fs.readdirSync(descriptorRoot).filter(name=>name.endsWith(".json"))
     .map(name=>JSON.parse(fs.readFileSync(path.join(descriptorRoot,name),"utf8")));
@@ -27,7 +27,7 @@ module.exports = async function settingsOptIn(page, requested, root, menuAction)
   const featureAssets = () => requested.filter(name=>butterAssets.has(name));
   // Graduated features (WafflePrefs.GRADUATED) are on in a fresh profile; only the beta ones start cold.
   const graduated = JSON.parse(/const GRADUATED = Object\.freeze\((\[[^\]]*\])\)/.exec(
-    fs.readFileSync(path.join(root,"app","editor","prefs.js"),"utf8"))[1]);
+    fs.readFileSync(path.join(root,"app","shell","prefs-theme-i18n","prefs.js"),"utf8"))[1]);
   const graduatedIds = expected.filter(id=>graduated.includes(id.split(".")[1]));
   const betaFlags = flags.filter(flag=>!graduated.includes(flag.slice(7)));
   const graduatedFlags = flags.filter(flag=>graduated.includes(flag.slice(7)));

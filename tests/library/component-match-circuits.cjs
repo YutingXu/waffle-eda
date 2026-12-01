@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/library/component-match.js");
+require("../../app/packages/library/component-match.js");
 const C = WaffleComponentMatch;
 function part(id, ref, prefix, nets, options = {}) {
   const {version = "", source = "", link = source, x = 0, scope = "sheet", domain = "schematic",

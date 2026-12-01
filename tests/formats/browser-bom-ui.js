@@ -356,9 +356,9 @@ async function gridLayout(browser, url = appUrl, evidence) {
           await dialog.waitFor({state: "detached"});
         }
         const links = await page.locator('link[rel="stylesheet"]').evaluateAll(nodes => nodes.map(n => n.getAttribute("href")));
-        const sheets = {bom:"formats/bom.css", constraints:"checks/constraints.css"};
+        const sheets = {bom:"packages/bom/bom.css", constraints:"packages/drc/constraints.css"};
         assert.deepEqual(links.filter(href => Object.values(sheets).includes(href)), order.map(feature => sheets[feature]));
-        assert.ok(links.filter(href => href === "ui/spreadsheet.css").length <= 1);
+        assert.ok(links.filter(href => href === "shell/ui/spreadsheet.css").length <= 1);
         results[key] = grids;
       } finally { await page.close(); }
     }
