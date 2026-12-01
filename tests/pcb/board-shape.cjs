@@ -186,6 +186,67 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));
   assert.throws(()=>S.deleteVertex(S.fromPolygon([[0,0],[1,0],[0,1]]),{contour:-1,index:0}),/three vertices/);
 }
 
+// Corner fillets and chamfers on any outline (roundCorners, shared corner math with the panel's fillets).
+{
+  const closed=c=>c.every((g,i)=>{const e=S.tail(g),h=S.head(c[(i+1)%c.length]);return Math.hypot(e[0]-h[0],e[1]-h[1])<1e-6;});
+  // L-shaped board: five convex corners and one concave corner at (20,-20).
+  const L=S.normalize(S.fromPolygon([[0,0],[40,0],[40,-20],[20,-20],[20,-40],[0,-40]]));
+  close(S.area(L),1200,1e-9,"L area");
+  const r=S.roundCorners(L,"all",{style:"radius",size:3});
+  assert.equal(r.applied.length,6);assert.deepEqual(r.skipped,[]);
+  const c=r.shape.contour,arcs=c.filter(g=>g.kind==="arc");
+  assert.equal(c.length,12);assert.ok(closed(c),"filleted contour stays closed");
+  assert.ok(arcs.every(g=>Math.abs(g.r-3)<1e-9&&Math.abs(Math.abs(S.sweep(g))-90)<1e-6),"every fillet is a 90 degree arc of radius 3");
+  const inside=arcs.filter(g=>S.contains(r.shape,g.c));
+  assert.equal(inside.length,5,"convex fillets centre inside the board");
+  const concave=arcs.find(g=>!S.contains(r.shape,g.c));
+  close(concave.c[0],23,1e-9);close(concave.c[1],-23,1e-9);
+  assert.ok(inside.every(g=>g.ccw)&&!concave.ccw,"the concave fillet turns the other way");
+  close(S.area(r.shape),1200-4*(1-Math.PI/4)*9,1e-9,"five corners cut, one filled");
+  const doc={outline:[]};S.apply(doc,r.shape);assert.ok(S.fresh(doc),"the result applies as a board shape");
+  // Chamfer: each 90 degree corner moves a 2 x 2 / 2 triangle.
+  const ch=S.roundCorners(L,"all",{style:"chamfer",size:2}).shape;
+  assert.ok(ch.contour.every(g=>g.kind==="line")&&ch.contour.length===12&&closed(ch.contour));
+  close(S.area(ch),1200-5*2+2,1e-9,"chamfered L");
+  // Short edges: neighbours share the edge, a lone corner may take all of it.
+  const bar=S.normalize(S.fromPolygon([[0,0],[30,0],[30,-4],[0,-4]]));
+  const both=S.roundCorners(bar,"all",{style:"radius",size:5}).shape;
+  assert.equal(both.contour.length,6,"the short edges are used up");assert.ok(closed(both.contour));
+  assert.ok(both.contour.filter(g=>g.kind==="arc").every(g=>Math.abs(g.r-2)<1e-9),"each corner gets half the 4 mm edge");
+  const k=bar.contour.findIndex(g=>Math.abs(g.a[0]-30)<1e-9&&Math.abs(g.a[1])<1e-9);
+  const one=S.roundCorners(bar,[{contour:-1,index:k}],{style:"radius",size:5}).shape;
+  assert.ok(one.contour.some(g=>g.kind==="arc"&&Math.abs(g.r-4)<1e-9),"a lone corner takes the whole short edge");
+  // An outline with an arc: the arc's non-tangent ends are refused, smooth joints skipped, the rest cut.
+  const bump=S.convertToArc(S.normalize(S.fromPolygon([[0,0],[10,0],[10,-10],[0,-10]])),{contour:-1,index:0},{bulge:.3});
+  const b=S.roundCorners(bump,"all",{style:"radius",size:1});
+  assert.equal(b.applied.length,2);assert.equal(b.skipped.length,2);assert.ok(b.skipped.every(s=>/two straight edges/.test(s.reason)));
+  assert.ok(closed(b.shape.contour));
+  assert.throws(()=>S.roundCorner(bump,{contour:-1,index:0},{style:"radius",size:1}),/two straight edges/);
+  const rounded=S.rect({x:0,y:0,width:20,height:10,corners:{bl:{style:"radius",size:2},br:{style:"radius",size:2},tr:{style:"radius",size:2},tl:{style:"radius",size:2}}});
+  const smooth=S.roundCorners(rounded,"all",{style:"chamfer",size:1});
+  assert.equal(smooth.applied.length,0);assert.equal(smooth.skipped.length,8);assert.ok(smooth.skipped.every(s=>/already smooth/.test(s.reason)));
+  assert.equal(smooth.shape,rounded,"nothing to cut leaves the shape as it is");
+  // A cutout: its corners are concave for the board, so the fillets add material.
+  const holed=S.addCutout(L,S.fromPolygon([[5,-5],[12,-5],[12,-12],[5,-12]]).contour);
+  const h=S.roundCorners(holed,{contour:0},{style:"radius",size:1});
+  assert.deepEqual(h.applied.map(x=>x.contour),[0,0,0,0]);assert.equal(h.shape.contour,holed.contour,"the outline is untouched");
+  close(S.area(h.shape),S.area(holed)+4*(1-Math.PI/4),1e-9,"cutout fillets");
+  assert.ok(h.shape.cutouts[0].filter(g=>g.kind==="arc").every(g=>!S.contains(h.shape,g.c)),"cutout fillets centre in the hole");
+  // Sharp has no history to restore; bad input throws.
+  assert.equal(S.roundCorners(r.shape,"all",{style:"sharp"}).shape,r.shape);
+  assert.throws(()=>S.roundCorners(L,"all",{style:"radius",size:0}),/above zero/);
+  assert.throws(()=>S.roundCorners(L,[{contour:-1,index:9}],{style:"radius",size:1}),/No such vertex/);
+  // Dimensions: a rectangle stays parametric; other outlines round through roundCorners.
+  const rr=S.rect({x:0,y:0,width:30,height:20}),all={style:"radius",size:2};
+  assert.deepEqual(S.resize(rr,{corners:{all}}).contour,S.resize(rr,{corners:{bl:all,br:all,tr:all,tl:all}}).contour);
+  assert.deepEqual(S.analyze(S.resize(rr,{corners:{all}})).corners.tr,all);
+  close(S.area(S.resize(L,{corners:{all:{style:"chamfer",size:2}}})),1192,1e-9,"L chamfered through resize");
+  close(S.area(S.resize(L,{width:80,corners:[{ref:"all",style:"chamfer",size:2}]})),2400-8,1e-9,"scaled first, then chamfered");
+  // The shared corner math: a 90 degree corner, fillet radius 1.
+  const q=S.cornerCut([0,0],[10,0],[10,-10],1);
+  assert.deepEqual([q.T1,q.T2,q.C].map(p=>p.map(v=>+v.toFixed(9))),[[9,0],[10,-1],[9,-1]]);assert.equal(q.r,1);
+}
+
 // Bulge arcs and three-point arcs.
 {
   const g=S.fromBulge([1,0],[0,-1],Math.tan(Math.PI/8));

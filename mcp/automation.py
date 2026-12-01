@@ -818,12 +818,20 @@ class Automation:
             "r": {"type": "number", "exclusiveMinimum": 0}, "start": NUMBER, "end": NUMBER, "ccw": BOOL}}
         contour_schema = {"type": "array", "items": seg_item, "minItems": 1, "maxItems": 5000}
         tool("set_board_outline", "Set a board's outline and optional cutouts: outer outline as rect [x0, y0, x1, y1], polygon points [[x, y], ...], or exact line/arc contour; "
-             "cutouts as a list of polygons [[x, y], ...], {rect: [x0, y0, x1, y1]}, or line/arc contours (pass cutouts alone to keep the current outer outline).",
+             "cutouts as a list of polygons [[x, y], ...], {rect: [x0, y0, x1, y1]}, or line/arc contours (pass cutouts alone to keep the current outer outline); "
+             "corners rounds or chamfers corners where two straight edges meet (pass corners alone to keep the current shape).",
              dict(document_id=DOC, rect={"type": "array", "items": NUMBER, "minItems": 4, "maxItems": 4},
                   points={"type": "array", "items": XY, "minItems": 3, "maxItems": 5000},
                   contour=contour_schema,
                   cutouts={"type": "array", "maxItems": 200, "items": {"type": ["array", "object"], "maxProperties": 2, "maxItems": 5000}},
-                  replace_cutouts={"type": "boolean", "description": "Allow replacing an exact board shape that has cutouts."}, **author), (), "edit")
+                  replace_cutouts={"type": "boolean", "description": "Allow replacing an exact board shape that has cutouts."},
+                  corners={"type": "array", "minItems": 1, "maxItems": 200, "description": "Applied in order after the outline is set. Each names one corner by at, "
+                           "or by contour and vertex (index of the segment starting there, outline counter-clockwise and cutouts clockwise on screen), "
+                           "a whole contour by contour alone, or every corner of the outline and cutouts when neither is given. Arc corners are skipped with a reason.",
+                           "items": {"type": "object", "additionalProperties": False, "required": ["style"], "properties": {
+                               "style": {"enum": ["radius", "chamfer", "sharp"]}, "size": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "Radius or chamfer set-back in mm."},
+                               "at": XY, "contour": {"type": "integer", "minimum": -1, "maximum": 199, "description": "-1 the outline, else the cutout index."},
+                               "vertex": {"type": "integer", "minimum": 0, "maximum": 4999}}}}, **author), (), "edit")
         tool("update_pcb", "Engineering change order (Update PCB Document): add footprints for new schematic parts beside the board edge (grouped by sheet), "
              "change designators, comments, footprints and parameters, add, rename and remove nets, update pad nets, and create net classes and differential pairs "
              "from directives. Removing footprints without schematic parts is opt-in (remove_extras) and never touches locked ones. "
@@ -2545,7 +2553,7 @@ class Automation:
         mode = self.author_mode(a)
         if mode == "write":
             self.check_source(dict(a, mode=mode))
-        modules = ("sch-author", "board-shape") if name == "set_board_outline" else ("sch-author",)
+        modules = ("sch-author", "board-shape", "board-shape-editing") if name == "set_board_outline" else ("sch-author",)
         result = self.js(op, self.args(a), modules=modules)[0]
         return self.edited(name, dict(a, mode=mode), result)
 
@@ -2605,8 +2613,8 @@ class Automation:
         outer_specs = ("rect" in a) + ("points" in a) + ("contour" in a)
         if outer_specs > 1:
             raise ValueError("Give at most one of rect, points or contour.")
-        if outer_specs == 0 and "cutouts" not in a:
-            raise ValueError("Give rect, points, contour or cutouts.")
+        if outer_specs == 0 and "cutouts" not in a and "corners" not in a:
+            raise ValueError("Give rect, points, contour, cutouts or corners.")
         return self.authored("set_board_outline", "set_board_outline", a)
 
     def tool_update_pcb(self, a):

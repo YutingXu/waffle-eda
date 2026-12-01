@@ -2797,6 +2797,13 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         # Clear cutouts cleanly.
         out3 = self.tool("set_board_outline", {"cutouts": [], "replace_cutouts": True, "mode": "write"})
         self.assertEqual(out3["cutouts"], 0)
+        # Corners alone keep the shape: one chamfer by its point, then fillets on the rest; arc corners are skipped.
+        out4 = self.tool("set_board_outline", {"corners": [{"style": "chamfer", "size": 2, "at": [50, 40]}], "mode": "write"})
+        self.assertEqual([c["at"] for c in out4["corners"]["applied"]], [[50, 40]])
+        self.assertEqual((out4["width"], out4["height"]), (50, 40))
+        out5 = self.tool("set_board_outline", {"corners": [{"style": "radius", "size": 3}], "mode": "write"})
+        self.assertEqual(len(out5["corners"]["applied"]), 5)
+        self.assertIn("already smooth", self.tool("set_board_outline", {"corners": [{"style": "radius", "size": 1}], "mode": "write"}, error=True))
         # Reject unclosed contour ring and cutout outside outer bounds.
         self.assertIn("closed ring", self.tool("set_board_outline", {
             "contour": [{"kind": "line", "a": [0, 0], "b": [10, 0]}, {"kind": "line", "a": [10, 0], "b": [10, 10]}],
