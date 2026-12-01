@@ -194,7 +194,7 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.ok(WaffleKiCadSchematic.exportSheet(p, child).content.includes('(hierarchical_label "VIN" (shape input)'));
 }
 {
-  require("../../app/editor/edit-selection.js");
+  require("../../app/shell/workbench/edit-selection.js");
   const {p,sch}=blank("Move sheet symbol"), child=A.sheet("schematic","Child");
   p.documents.push(child);
   const symbol=add(sch,S.make("sheetsymbol",[0,0],{w:20.32,h:15.24,name:"Child",sheet:child.id,

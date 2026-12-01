@@ -11,8 +11,8 @@ globalThis.Worker = class Worker {
   postMessage(packet) { inbox.push({worker:this, packet}); }
   terminate() { this.ended = true; }
 };
-require("../../app/workers/worker-pool.js");
-require("../../app/checks/diagnostics.js");
+require("../../app/shell/loader-workers/worker-pool.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 const W = WaffleWorkerPool;
 const diagnostics = WaffleDiagnostics;
 const performanceRow = (component, operation) =>

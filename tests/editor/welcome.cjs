@@ -87,7 +87,7 @@ store.set(W.STORE, JSON.stringify({v: 1, seen: true, done: {from: true}, skipped
 assert.deepEqual(W.state().skipped, {}); assert.equal(W.state().from, "");
 W.reset(); assert.equal(W.firstLaunch(), true); assert.equal(store.has(W.STORE), false);
 // Prefs storage registration: per-viewer state (Reset all clears it; an export leaves it out).
-require("../../app/editor/prefs-storage.js");
+require("../../app/shell/prefs-theme-i18n/prefs-storage.js");
 assert.equal(WafflePrefsStorage.kind(W.STORE), "state");
 
 // ---- feature detection ---------------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 "use strict";
-// Browse Extensions (app/extension-host/extension-registry.js), security behaviour:
+// Browse Extensions (app/shell/extension-host/extension-registry.js), security behaviour:
 //  - no request of any kind until the user configures a registry URL (or opens an index file);
 //  - a package whose bytes do not match the index's SHA-256 is rejected before it is parsed,
 //    and nothing is installed or prompted;
@@ -8,8 +8,8 @@
 //  - index and download URLs must be https (http only to localhost), without credentials.
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js"); require("../../app/library/parts.js"); require("../../app/kernel/model/spatial.js"); require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js"); require("../../app/checks/connectivity.js"); require("../../app/shared/encoding-crypto/zip.js"); require("../../app/editor/keymap.js"); require("../../app/kernel/transactions/proposal.js");
-require("../../app/kernel/runtime/atrium-api.js"); require("../../app/kernel/runtime/extension-host-worker.js"); require("../../app/extension-host/extensions.js"); require("../../app/automation/scripting.js");
+require("../../app/checks/rules.js"); require("../../app/checks/connectivity.js"); require("../../app/shared/encoding-crypto/zip.js"); require("../../app/shell/commands-keymap/keymap.js"); require("../../app/kernel/transactions/proposal.js");
+require("../../app/kernel/runtime/atrium-api.js"); require("../../app/kernel/runtime/extension-host-worker.js"); require("../../app/shell/extension-host/extensions.js"); require("../../app/shell/commands-keymap/scripting.js");
 require("../../app/extensions/manifests.js");
 
 // Every request anyone makes is recorded; the registry must make none until configured.
@@ -23,7 +23,7 @@ const fakeFetch = async (url, init) => {
   return {ok: true, status: 200, headers: {get: k => (k.toLowerCase() === "content-length" ? String(bytes.length) : null)}, arrayBuffer: async () => bytes.slice().buffer};
 };
 globalThis.fetch = fakeFetch; // even the default fetch path is observed
-require("../../app/extension-host/extension-registry.js");
+require("../../app/shell/extension-host/extension-registry.js");
 const R = WaffleExtensionRegistry, X = WaffleExtensions;
 assert.equal(requests.length, 0, "loading the module makes no request");
 

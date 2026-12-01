@@ -166,7 +166,7 @@ if (process.versions.node) {
     assert.deepEqual(ids,["analog","control","power","monitor"],"the installed package opens Query proof with all documents in project order");
     const scripts = JSON.parse(fs.readFileSync(path.join(installed,"media","app","viewer-scripts.json"),"utf8"));
     assert.ok(scripts.indexOf("shared/geometry-graphics/stroke-font.js") >= 0 && scripts.indexOf("shared/geometry-graphics/stroke-font.js") < scripts.indexOf("pcb/pcb-text.js"));
-    assert.ok(scripts.indexOf("canvas/pcb-net-labels.js") >= 0 && scripts.indexOf("canvas/pcb-net-labels.js") < scripts.indexOf("canvas/canvas.js"));
+    assert.ok(scripts.indexOf("shell/canvas-host/pcb-net-labels.js") >= 0 && scripts.indexOf("shell/canvas-host/pcb-net-labels.js") < scripts.indexOf("shell/canvas-host/canvas.js"));
     script("bundle-viewer.py","--check");
     fs.writeFileSync(data,JSON.stringify({token:"changed"}));
     assert.throws(()=>script("bundle-viewer.py","--check"),error=>/preview-test-dependency[/\\]value\.json/.test(error.stderr));

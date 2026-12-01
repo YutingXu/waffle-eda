@@ -17,7 +17,7 @@
 .mc-dialog .mc-report {min-height:1.5em;max-height:180px;overflow:auto;font-size:var(--fs-12)}
 .mc-dialog .mc-report ul {margin:4px 0 0;padding-left:18px;color:var(--muted)}
 @media (max-width:620px) {.mc-dialog .mc-form label {grid-template-columns:1fr}.mc-dialog .mc-row {grid-template-columns:1fr 1fr .6fr}.mc-dialog .mc-row span:nth-child(n+4) {display:none}}
-/* A same-row caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md › Field text alignment).
+/* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment).
    Below 621 px the form stacks each caption above its field, where it keeps its line. */
 @supports (text-box: trim-both cap alphabetic) {
   @media (min-width:621px) {:where(

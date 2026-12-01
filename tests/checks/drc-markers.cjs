@@ -5,13 +5,13 @@
 // Node: node tests/checks/drc-markers.cjs   JSC: scripts/test-jsc.sh drc-markers
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/editor/nav-common.js");
+require("../../app/shell/workbench/nav-common.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/checks/connectivity.js");
 require("../../app/checks/rules.js");
 require("../../app/checks/drc.js");
 require("../../app/checks/drc-view.js");
-require("../../app/checks/problem-marks.js");
+require("../../app/shell/problems-diagnostics/problem-marks.js");
 require("../../app/checks/drc-markers.js");
 require("../support/drc-geometry.cjs");
 const M = globalThis.WaffleDRCMarkers, R = globalThis.WaffleRules, V = globalThis.WaffleDRCView, A = globalThis.Waffle;
@@ -877,7 +877,7 @@ test("dense problem hover reuses the current marker boxes without walking the bo
   globalThis.WaffleCanvasHover = {register() {}};
   globalThis.WaffleNavHost = host;
   try {
-    require("../../app/checks/problem-hover.js");
+    require("../../app/shell/problems-diagnostics/problem-hover.js");
     const hover = WaffleProblemHover, hit = () => hover._find(pane, 400, 300);
     const group = V.groupAt(pane, 400, 300);
     assert.equal(group.members.length, nearby.length, "the published violations must share the picked marker");

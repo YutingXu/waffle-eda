@@ -5,7 +5,7 @@ Each command has a strict JSON schema for `args` (no unknown fields), checked he
 the engine is called. scripts/legacy-command-catalog.py projects the worker's base kinds
 and locked revision exceptions from this catalogue. Commands are either:
 
-  - DOM-free model transforms in app/automation/commands-headless.js (align, rotate, teardrops, ...)
+  - DOM-free model transforms in app/shell/commands-keymap/commands-headless.js (align, rotate, teardrops, ...)
   - aliases of existing MCP tools (repour -> pour_polygons, drc -> run_drc, ...)
 
 Editing commands run on the server's private working copy and finish like every other
@@ -46,10 +46,10 @@ for _name, _spec in {
     "dynamic-symbol": _mod("schematic/dynamic-symbol", "model", "library", "footprint-wizard"),
     "query": _mod("checks/query", "geometry", "model", "hierarchy", "component-classes"),
     "legacy-command-contract": _mod("automation/legacy-command-contract", optional=False),
-    "commands-headless": _mod("automation/commands-headless", "model", "legacy-command-contract", optional=False),
-    "checks": _mod("checks/checks", "model", "waivers"),  # unified checks: check, waive, waivers
+    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "legacy-command-contract", optional=False),
+    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("checks/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
-    "checks-cross": _mod("checks/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
+    "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "symbol-wizard": _mod("library/symbol-wizard", "library"),
     "generic-parts": _mod("library/generic-parts", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
     "connector-gen": _mod("library/connector-gen", "generic-parts"),
@@ -455,7 +455,7 @@ COVERAGE = {
     # help
     "about": I(VIEW), "licenses": I(VIEW), "whats-new": I(VIEW), "check-updates": I(VIEW),
     "tutorial": I("an interactive walkthrough in the editor UI; each step it teaches is a tool here: place_part, add_wire, add_power_port, annotate, run_erc, update_pcb, set_board_outline, move_component, route, autoroute, pour_polygons, run_drc, generate_fabrication."),
-    # context menus (app/editor/context-menu.js)
+    # context menus (app/shell/workbench/context-menu.js)
     "select-net": (C, "select"), "highlight-net": I(VIEW + " render highlight draws a net."), "net-properties": I(VIEW + " Nets: list_nets."),
     "delete-net-copper": (T, "delete_items"), "drc-fix": I("suggested fixes are reviewed on the canvas; headless fixes are run_command edits after run_drc."),
     "drc-explain": I(VIEW + " Violations and their measurements come from run_drc."), "drc-ignore": I(VIEW + " Checks run with run_drc."),
@@ -464,7 +464,7 @@ COVERAGE = {
     # keyboard-only
     "select": I(CURSOR), "select-at-pointer": I(CURSOR), "place-at-pointer": I(CURSOR), "cursor-step": I(CURSOR), "tool-properties": I(CURSOR),
     "keep-routing": I(LIVE_ROUTE), "start-wire": (T, "add_wire"),
-    # Altium chords (app/editor/altium-keys.js, app/editor/editor.js)
+    # Altium chords (app/editor/altium-keys.js, app/shell/workbench/editor.js)
     "layer-next": I(VIEW + " The current layer is editor state; headless tools take a layer."), "layer-prev": I(VIEW + " The current layer is editor state; headless tools take a layer."),
     "layer-signal-next": I(VIEW + " The current layer is editor state; headless tools take a layer."),
     "route-width-pick": I(LIVE_ROUTE), "route-via-pick": I(LIVE_ROUTE),
@@ -473,13 +473,13 @@ COVERAGE = {
     "net-click": I(VIEW + " render highlight draws a net."), "highlight-filter-clear": I(VIEW + " A filter mask and net highlight are editor view state."),
     "select-net-pick": (C, "select"), "board-properties": I("opens the Properties panel on a double-clicked object; headless edits use run_command."),
     "unroute-all": (T, "delete_items"), "unroute-connection": (T, "delete_items"), "unroute-component": (T, "delete_items"), "unroute-room": (T, "delete_items"),
-    # Altium chords part 2 (app/schematic/altium-tools.js), split-pane tabs (app/project/split-tabs.js), Design › Simulate (app/analysis/sim-menu.js)
+    # Altium chords part 2 (app/schematic/altium-tools.js), split-pane tabs (app/shell/navigation/split-tabs.js), Design › Simulate (app/analysis/sim-menu.js)
     "select-touching": (C, "select"), "select-connection": (C, "select"), "select-physical": (C, "select"),
     "align-dialog": (T, "move_component"), "spacing-h-more": (T, "move_component"), "spacing-h-less": (T, "move_component"),
     "spacing-v-more": (T, "move_component"), "spacing-v-less": (T, "move_component"), "autoroute-room": (T, "autoroute"),
     "move-corner-mode": I(CURSOR), "move-properties": I(CURSOR),
     "focus-pane-next": I(VIEW), "focus-pane-prev": I(VIEW), "focus-pane-other": I(VIEW),
-    # Workspace layouts and docking (app/editor/dock.js): window chrome only; layouts are user preferences.
+    # Workspace layouts and docking (app/shell/workbench/dock.js): window chrome only; layouts are user preferences.
     "focus-part-next": I(VIEW), "focus-part-prev": I(VIEW), "move-panel": I(VIEW), "zen-mode": I(VIEW), "layout-save": I(VIEW),
     "layout-manage": I(VIEW), "layout-default": I(VIEW), "layout-schematic": I(VIEW), "layout-pcb": I(VIEW), "layout-review": I(VIEW),
     "layout-auto": I(VIEW),
@@ -573,7 +573,7 @@ for _a in ("pcb-pad", "pcb-fill", "pcb-region", "pcb-line", "pcb-arc-center", "p
 PATTERNS = [(re.compile(r"^route-(arc|autoshrink|back|bend|conflict|layer-next|layer-prev|mode|transition|via|via-size|width)$"), I(LIVE_ROUTE)),
             (re.compile(r"^length-(amplitude|gap|miter|rounding|properties)"), I(CURSOR)),
             (re.compile(r"^theme-"), I(VIEW)),
-            # Camera and mouse (app/canvas/camera.js, minimap.js): pans, saved views, view history, last alert.
+            # Camera and mouse (app/shell/canvas-host/camera.js, minimap.js): pans, saved views, view history, last alert.
             (re.compile(r"^(camera-(pan|store|recall)-|view-(back|forward)$|jump-alert$|minimap$)"), I(VIEW + " The camera, saved views and history are per-user view state; render takes a region.")),
             # Selection memory (app/editor/selection-memory.js): stored selections are editor state; select takes IDs.
             (re.compile(r"^(selmem-(store|add|recall)-|selection-memory$)"), I(CURSOR))]

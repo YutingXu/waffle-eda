@@ -13,7 +13,7 @@ const spin = ms => { const t = now(); while (now() - t < ms); };
 const next = fn => new Promise(r => I.idle(d => { fn(d); r(); }, {timeout: 5000}));
 globalThis.__testDone = (async () => {
   assert.equal(I.native, false);
-  require("../../app/checks/diagnostics.js");
+  require("../../app/shell/problems-diagnostics/diagnostics.js");
   const diagnostics = globalThis.WaffleDiagnostics;
   const capture = diagnostics.startPerformance();
   const timers = new Map(), ran = [], later = globalThis.setTimeout, clear = globalThis.clearTimeout;

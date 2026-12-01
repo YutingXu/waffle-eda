@@ -1,5 +1,5 @@
 "use strict";
-require("../../app/checks/diagnostics.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 const assert=require("node:assert/strict"),root=__dirname+"/../../extensions/examples/",harness=require(root+"harness.cjs");
 for(const m of ["widget-catalogue","sheet-widgets","extension-widgets"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 async function additiveState(h,E,type,p,doc) {

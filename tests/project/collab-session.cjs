@@ -45,7 +45,7 @@ const host = {
   on(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); return () => listeners.get(type).delete(fn); },
   registerAction() {}, addRenderer: () => () => {}
 };
-require("../../app/editor/nav-common.js");
+require("../../app/shell/workbench/nav-common.js");
 Object.assign(globalThis.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
 const prefs = new Map([["collab.realtime", true]]), stored = new Map();
 globalThis.localStorage = {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)};

@@ -24,7 +24,7 @@ INSTALLED_APP = APP
 FEATURE_HANDLERS = {
     'ai': 'automation/ai-service.js',
     'datasheets': 'notebook/datasheet-commands.js',
-    'drop': 'automation/design-drop-service.js',
+    'drop': 'shell/commands-keymap/design-drop-service.js',
     'links': 'project/link-commands.js',
     'macros': 'automation/macro-service.js',
     'motion': 'editor/motion-service.js',
@@ -35,7 +35,7 @@ FEATURE_HANDLERS = {
     'slides': 'notebook/slide-commands.js',
     'tables': 'notebook/table-commands.js',
     'visualHistory': 'history/visual-history-commands.js',
-    'windows': 'native-bridge/window-commands.js',
+    'windows': 'shell/project-io-staging/window-commands.js',
 }
 
 
@@ -187,7 +187,7 @@ def module_plan(data, spec, *, load_adapter=True):
         adapter = importlib.import_module(f"butter_{snake}")
         for name, entry in getattr(adapter, "MODULES", {}).items():
             MODULES.setdefault(name, entry)
-    broker = APP / ("automation/command-broker.js" if APP == INSTALLED_APP else "butter.js")
+    broker = APP / ("shell/commands-keymap/command-broker.js" if APP == INSTALLED_APP else "butter.js")
     binding = feature_paths(APP, feature)
     if binding is None:
         return adapter, None

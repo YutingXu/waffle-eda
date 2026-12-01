@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/editor/labs.js");
-require("../../app/editor/prefs.js");
+require("../../app/shell/prefs-theme-i18n/labs.js");
+require("../../app/shell/prefs-theme-i18n/prefs.js");
 const examples=__dirname+"/../../extensions/examples/", harness=require(examples+"harness.cjs");
 async function run() {
   const h=await harness.setup(), X=h.X;

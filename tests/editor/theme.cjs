@@ -5,7 +5,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("n
 const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
 require("../../app/kernel/model/model.js");
-require("../../app/editor/theme.js");
+require("../../app/shell/prefs-theme-i18n/theme.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/schematic/sch-appearance.js");
 const T=WaffleTheme,C=T.color,PCB=WafflePCBAppearance,SCH=WaffleSchAppearance;
@@ -225,13 +225,13 @@ assert.equal(T.bootSnippet,undefined,"pre-paint is theme.js itself (load + apply
 }
 
 // Theme Picker owns label translation. Theme Editor takes its own translator from that factory.
-require("../../app/editor/theme-picker.js");
+require("../../app/shell/prefs-theme-i18n/theme-picker.js");
 const pickerLabels = globalThis.WaffleThemePicker.labelTranslator;
 const editorLabels = [];
 globalThis.WaffleThemePicker = Object.assign({}, globalThis.WaffleThemePicker, {
   labelTranslator() { const t = pickerLabels(); editorLabels.push(t); return t; },
 });
-require("../../app/editor/theme-editor.js");
+require("../../app/shell/prefs-theme-i18n/theme-editor.js");
 assert.equal(editorLabels.length, 1, "Theme Editor asks Theme Picker for one translator");
 const pickerT = pickerLabels(), editorT = editorLabels[0];
 assert.notEqual(pickerT, editorT, "each surface keeps its own translator");

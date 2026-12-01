@@ -58,7 +58,7 @@ HEADLESS_TOOLS |= {"release", "list_releases"}  # output-jobs-v2: Release page
 HEADLESS_TOOLS |= {"list_insights"}  # Design Insights (read-only advice)
 HEADLESS_TOOLS |= {"footprint_wizard"}  # footprint wizard: list / describe / generate / batch (read-only)
 HEADLESS_TOOLS |= {"library_sources", "library_import"}  # folder libraries and KiCad/Altium library import (mcp/library_sources.py)
-HEADLESS_TOOLS |= {"check", "waive", "waivers"}  # unified checks (app/checks/checks.js); run_drc ... drc_waivers stay as aliases
+HEADLESS_TOOLS |= {"check", "waive", "waivers"}  # unified checks (app/shell/problems-diagnostics/checks.js); run_drc ... drc_waivers stay as aliases
 HEADLESS_TOOLS |= {"notebook_widgets", "list_extensions", "run_extension_command"}  # notebook widgets & sandboxed extensions
 
 class MCPTests(Client, unittest.TestCase):

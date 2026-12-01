@@ -11,13 +11,13 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="brand/favicon.svg">
   <link rel="apple-touch-icon" sizes="192x192" href="brand/icon-192.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="ui/controls.css">
-  <link rel="stylesheet" href="ui/components.css">
-  <link rel="stylesheet" href="ui/tooltip.css">
-  <link rel="stylesheet" href="ui/shortcut.css">
-  <link rel="stylesheet" href="project/split-view.css">
-  <link rel="stylesheet" href="editor/workflows.css">
-  <link rel="stylesheet" href="canvas/artwork.css">
+  <link rel="stylesheet" href="shell/ui/controls.css">
+  <link rel="stylesheet" href="shell/ui/components.css">
+  <link rel="stylesheet" href="shell/ui/tooltip.css">
+  <link rel="stylesheet" href="shell/ui/shortcut.css">
+  <link rel="stylesheet" href="shell/navigation/split-view.css">
+  <link rel="stylesheet" href="shell/workbench/workflows.css">
+  <link rel="stylesheet" href="shell/canvas-host/artwork.css">
   <template id="lazy-style:checks/erc.css"></template>
   <link rel="stylesheet" href="schematic/sch-objects.css">
   <template id="lazy-style:pcb/stackup.css"></template>
@@ -25,17 +25,17 @@
   <template id="lazy-style:pcb/viastack.css"></template>
   <template id="lazy-style:checks/rules-editor.css"></template>
   <template id="lazy-style:pcb/polygon-pour.css"></template>
-  <link rel="stylesheet" href="editor/editor-keys.css">
+  <link rel="stylesheet" href="shell/commands-keymap/editor-keys.css">
   <link rel="stylesheet" href="pcb/pcb-edit.css">
-  <link rel="stylesheet" href="editor/nav.css">
+  <link rel="stylesheet" href="shell/workbench/nav.css">
   <template id="lazy-style:project/variants.css"></template>
-  <link rel="stylesheet" href="editor/theme.css">
-  <link rel="stylesheet" href="editor/context-menu.css">
-  <link rel="stylesheet" href="editor/polish.css">
-  <script src="checks/diagnostics.js"></script>
-  <script src="editor/theme.js"></script>
-  <script src="editor/labs.js"></script>
-  <script src="editor/i18n.js"></script>
+  <link rel="stylesheet" href="shell/prefs-theme-i18n/theme.css">
+  <link rel="stylesheet" href="shell/workbench/context-menu.css">
+  <link rel="stylesheet" href="shell/workbench/polish.css">
+  <script src="shell/problems-diagnostics/diagnostics.js"></script>
+  <script src="shell/prefs-theme-i18n/theme.js"></script>
+  <script src="shell/prefs-theme-i18n/labs.js"></script>
+  <script src="shell/prefs-theme-i18n/i18n.js"></script>
 </head>
 <body>
 <script>/* dock: the saved workspace layout's sizes and collapsed side bars before first paint; dock.js (lazy) does the rest */try{const v=JSON.parse(localStorage.getItem("atrium.prefs")||"null")?.values?.["workbench.layout"];if(v){const s=v.sizes||{},r=document.documentElement.style,b=document.body.classList,n=x=>Math.max(0,Math.round(+x)||0);if(s.left)r.setProperty("--sidebar","min("+n(s.left)+"px,45vw)");if(s.right)r.setProperty("--properties","min("+n(s.right)+"px,45vw)");if(s.bottom)r.setProperty("--dock-bottom-h","min("+n(s.bottom)+"px,70vh)");if(v.hide&&v.hide.left)b.add("hide-left");if(v.hide&&v.hide.right)b.add("hide-right");if(v.custom)b.add("dock-pending");}}catch{}</script>
@@ -228,17 +228,17 @@
 <!-- Feature modules (importers, dialogs, routers, outputs, extensions…) are not listed here:
      lazy.js loads each on first use. Its registry (WaffleLazy) names their scripts and CSS. -->
 <script src="kernel/runtime/idle.js"></script>
-<script src="editor/edit-pipeline.js"></script>
+<script src="shell/workbench/edit-pipeline.js"></script>
 <script src="kernel/runtime/power.js"></script>
 <script src="kernel/records/rule-scope-demand.js"></script>
 <script src="lazy.js"></script>
-<script>/* dock */WaffleLazy.register("WaffleDock",{scripts:["editor/dock.js"],css:["editor/dock.css"],deps:["WaffleMotionUI"]},["move-panel","zen-mode","layout-save","layout-manage","layout-default","layout-schematic","layout-pcb","layout-review","layout-auto","focus-part-next","focus-part-prev"]);{const b=document.body.classList,go=()=>WaffleLazy.need("WaffleDock").then(()=>b.remove("dock-pending"),()=>b.remove("dock-pending"));if(b.contains("dock-pending")){go();setTimeout(()=>b.remove("dock-pending"),1500);}}</script>
-<script>WaffleLazy.register("WaffleWhatsNew",{scripts:["editor/whats-new.js"]},["whats-new"]);</script>
-<script>/* start */WaffleLazy.register("WafflePrefsControls",{scripts:["editor/prefs-controls.js"],deps:["WaffleUIKit"]});WaffleLazy.register("WafflePrefs",{scripts:["editor/prefs-routing.js","editor/prefs.js"],css:["editor/prefs.css"],deps:["WaffleI18nCore"]},["start-page","preferences-page","import-settings","export-settings","import-vscode-theme","import-vscode-keybindings"]);WaffleLazy.register("WaffleTemplates",{scripts:["project/templates.js","formats/fab-presets-start.js"]});WaffleLazy.register("WaffleStartPage",{scripts:["editor/start-page.js"],css:["editor/start-page.css"],deps:["WafflePrefs","WaffleTemplates","WaffleBase64"]});WaffleLazy.register("WaffleStarterLibrary",{scripts:["library/starter-library.js"],deps:["WaffleLibrary"]});document.addEventListener("DOMContentLoaded",()=>WaffleLazy.need("WafflePrefs").catch(()=>{}),{once:true});</script>
+<script>/* dock */WaffleLazy.register("WaffleDock",{scripts:["shell/workbench/dock.js"],css:["shell/workbench/dock.css"],deps:["WaffleMotionUI"]},["move-panel","zen-mode","layout-save","layout-manage","layout-default","layout-schematic","layout-pcb","layout-review","layout-auto","focus-part-next","focus-part-prev"]);{const b=document.body.classList,go=()=>WaffleLazy.need("WaffleDock").then(()=>b.remove("dock-pending"),()=>b.remove("dock-pending"));if(b.contains("dock-pending")){go();setTimeout(()=>b.remove("dock-pending"),1500);}}</script>
+<script>WaffleLazy.register("WaffleWhatsNew",{scripts:["shell/workbench/whats-new.js"]},["whats-new"]);</script>
+<script>/* start */WaffleLazy.register("WafflePrefsControls",{scripts:["shell/prefs-theme-i18n/prefs-controls.js"],deps:["WaffleUIKit"]});WaffleLazy.register("WafflePrefs",{scripts:["shell/prefs-theme-i18n/prefs-routing.js","shell/prefs-theme-i18n/prefs.js"],css:["shell/prefs-theme-i18n/prefs.css"],deps:["WaffleI18nCore"]},["start-page","preferences-page","import-settings","export-settings","import-vscode-theme","import-vscode-keybindings"]);WaffleLazy.register("WaffleTemplates",{scripts:["project/templates.js","formats/fab-presets-start.js"]});WaffleLazy.register("WaffleStartPage",{scripts:["shell/workbench/start-page.js"],css:["shell/workbench/start-page.css"],deps:["WafflePrefs","WaffleTemplates","WaffleBase64"]});WaffleLazy.register("WaffleStarterLibrary",{scripts:["library/starter-library.js"],deps:["WaffleLibrary"]});document.addEventListener("DOMContentLoaded",()=>WaffleLazy.need("WafflePrefs").catch(()=>{}),{once:true});</script>
 <script>/* newfix: Place › Power Port › GND/VCC/+3V3/+5V sets the net, then the editor starts sch-power. */document.addEventListener("click",e=>{const b=e.target.closest?.("[data-power-net]");if(!b||!b.dataset.powerNet)return;const net=b.dataset.powerNet,set=P=>{try{P.placed("power",{text:net,style:P.powerStyleFor(net)||"bar"});}catch{}};if(globalThis.WaffleSchPlace)set(WaffleSchPlace);else WaffleLazy.need("WaffleSchPlace").then(set,()=>{});},true);</script>
 <script>/* schplace */WaffleLazy.register("WaffleSchPlace",{scripts:["schematic/sch-place.js"],css:["schematic/sch-place.css"]},["mirror-x","mirror-y","sch-auto-increment","sch-power","sch-port","sch-offsheet","label"]);WaffleLazy.register("WaffleFindReplace",{scripts:["editor/find-replace.js"],css:["schematic/sch-place.css"]},["find-replace","find-text"]);WaffleLazy.register("WafflePasteSpecial",{scripts:["editor/paste-special.js"],css:["schematic/sch-place.css"],deps:["WaffleSchPlace"]},["paste-special","paste-array","rubber-stamp"]);</script>
-<script>WaffleLazy.register("WaffleIPC2581",{scripts:["formats/ipc2581.js"],deps:["WaffleXML","WaffleFabOutputs"]});WaffleLazy.register("WaffleOutputJobs",{scripts:["formats/output-jobs.js"],css:["formats/output-jobs.css"],deps:["WaffleIPC2581","WaffleFabOutputs","WaffleVariants","WafflePDF","WaffleBOM","WaffleKiCad","WaffleDRC","WaffleERC","WaffleFabProfiles","WaffleZip","WaffleSTEP","WafflePanel","WaffleDRCWaivers","WaffleSHA256"]},["output-jobs"]);</script>
-<script>/* constraints */WaffleLazy.register("WaffleConstraints",{scripts:["checks/constraints.js"],css:["ui/spreadsheet.css","checks/constraints.css"],deps:["WaffleRules","WaffleImpedance","WaffleLength","WaffleDFA","WaffleWindowedTable"]},["constraints"]);</script>
+<script>WaffleLazy.register("WaffleIPC2581",{scripts:["formats/ipc2581.js"],deps:["WaffleXML","WaffleFabOutputs"]});WaffleLazy.register("WaffleOutputJobs",{scripts:["shell/project-io-staging/output-jobs.js"],css:["shell/project-io-staging/output-jobs.css"],deps:["WaffleIPC2581","WaffleFabOutputs","WaffleVariants","WafflePDF","WaffleBOM","WaffleKiCad","WaffleDRC","WaffleERC","WaffleFabProfiles","WaffleZip","WaffleSTEP","WafflePanel","WaffleDRCWaivers","WaffleSHA256"]},["output-jobs"]);</script>
+<script>/* constraints */WaffleLazy.register("WaffleConstraints",{scripts:["checks/constraints.js"],css:["shell/ui/spreadsheet.css","checks/constraints.css"],deps:["WaffleRules","WaffleImpedance","WaffleLength","WaffleDFA","WaffleWindowedTable"]},["constraints"]);</script>
 <script>/* calc */WaffleLazy.register("WaffleCalc",{scripts:["library/generic-parts.js","analysis/calculator-context.js","analysis/calculators.js","analysis/calculator-panel.js"],css:["analysis/calculators.css"],deps:["WafflePreferredValues","WaffleStackup","WaffleImpedance","WaffleIPC2152","WaffleProposal","WaffleRevisions","WaffleRigidFlex","WaffleElectricalMaterial"]},["calculators"]);WaffleLazy.register("WafflePourManager",{scripts:["pcb/pour-manager.js"],css:["pcb/pour-manager.css"],deps:["WafflePolygonPour"]},["pour-manager"]);</script>
 <script>/* aiplace */WaffleLazy.register("WaffleAutoplace",{scripts:["pcb/autoplace.js","pcb/route-planner.js","pcb/plane-planner.js"],deps:["WaffleDFA","WaffleRooms","WaffleAutorouter","WafflePolygonPour","WaffleStackup","WafflePCBDraw"]},["autoplace-proposal","plan-power-planes"]);</script>
 <script src="shared/geometry-graphics/path-record.js"></script>
@@ -246,28 +246,28 @@
 <script src="kernel/model/model.js"></script>
 <script src="kernel/model/net-ties.js"></script>
 <script src="library/parts.js"></script>
-<script src="formats/io-browser.js"></script>
+<script src="shell/project-io-staging/io-browser.js"></script>
 <script src="kernel/model/spatial.js"></script>
 <script src="schematic/sch-appearance.js"></script>
 <script src="schematic/sch-objects.js"></script>
 <script src="kernel/model/hierarchy.js"></script>
 <script src="pcb/pcb-appearance.js"></script>
 <script src="kernel/geometry/board-shape-core.js"></script>
-<script src="canvas/canvas.js"></script>
-<script src="ui/pointer-drag.js"></script>
-<script src="ui/shortcut.js"></script>
-<script src="editor/keymap.js"></script>
-<script src="editor/workbench.js"></script>
-<script src="editor/editor-keys.js"></script>
-<script src="editor/edit-selection.js"></script>
-<script src="editor/selection-clipboard.js"></script>
-<script src="editor/nav-common.js"></script>
-<script src="editor/crossprobe-input.js"></script>
-<script src="editor/active-bar.js"></script>
-<script src="project/autosave.js"></script>
-<script src="ui/dialog.js"></script>
-<script src="project/leave-project.js"></script>
-<script src="editor/editor.js"></script>
-<script src="editor/shell.js"></script>
+<script src="shell/canvas-host/canvas.js"></script>
+<script src="shell/ui/pointer-drag.js"></script>
+<script src="shell/ui/shortcut.js"></script>
+<script src="shell/commands-keymap/keymap.js"></script>
+<script src="shell/workbench/workbench.js"></script>
+<script src="shell/commands-keymap/editor-keys.js"></script>
+<script src="shell/workbench/edit-selection.js"></script>
+<script src="shell/workbench/selection-clipboard.js"></script>
+<script src="shell/workbench/nav-common.js"></script>
+<script src="shell/navigation/crossprobe-input.js"></script>
+<script src="shell/workbench/active-bar.js"></script>
+<script src="shell/project-io-staging/autosave.js"></script>
+<script src="shell/ui/dialog.js"></script>
+<script src="shell/project-io-staging/leave-project.js"></script>
+<script src="shell/workbench/editor.js"></script>
+<script src="shell/workbench/shell.js"></script>
 </body>
 </html>

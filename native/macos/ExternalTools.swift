@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 
-/// run:external for connector extensions (app/native-bridge/external-tools.js). The contract is the one in
+/// run:external for connector extensions (app/shell/project-io-staging/external-tools.js). The contract is the one in
 /// native/external_tools.py (the Linux host, with its tests); this file mirrors it with Process.
 ///
 /// - The user chooses each program: an NSOpenPanel, or a detected install path they confirm in an

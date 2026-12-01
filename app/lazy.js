@@ -19,16 +19,16 @@ globalThis.WaffleLazy = (() => {
   // Global -> the files that define it, its stylesheets and the modules it needs first.
   // Files are listed in their original index.html order.
   const MODULES = {
-    WaffleTouchPrecision: {scripts: ["editor/touch-precision.js"], css: ["editor/touch-precision.css"]},
-    // The option list every single-line <select> opens (ui/dialog.js routes presses and keys here).
-    WaffleSelectPopup: {scripts: ["ui/select-popup.js"], deps: ["WaffleLayer"]},
-    WaffleWholePixels: {scripts: ["ui/whole-pixels.js"]},
+    WaffleTouchPrecision: {scripts: ["shell/workbench/touch-precision.js"], css: ["shell/workbench/touch-precision.css"]},
+    // The option list every single-line <select> opens (shell/ui/dialog.js routes presses and keys here).
+    WaffleSelectPopup: {scripts: ["shell/ui/select-popup.js"], deps: ["WaffleLayer"]},
+    WaffleWholePixels: {scripts: ["shell/ui/whole-pixels.js"]},
     // The UI library builders (docs/ui-library.md) and its living gallery (index.html#ui-gallery).
-    WaffleUIKit: {scripts:["ui/kit.js"]},
-    WaffleLayer: {scripts:["ui/owner-layer.js"]},
-    WaffleOverlayScroll: {scripts:["ui/overlay-scroll.js"],deps:["WaffleLayer"]},
-    WaffleTabOverflow: {scripts:["ui/tab-overflow.js"]},
-    WaffleUIGallery: {scripts:["ui/gallery.js"],css:["ui/gallery.css","ui/analysis-panels.css"],deps:["WaffleUIKit"]},
+    WaffleUIKit: {scripts:["shell/ui/kit.js"]},
+    WaffleLayer: {scripts:["shell/ui/owner-layer.js"]},
+    WaffleOverlayScroll: {scripts:["shell/ui/overlay-scroll.js"],deps:["WaffleLayer"]},
+    WaffleTabOverflow: {scripts:["shell/ui/tab-overflow.js"]},
+    WaffleUIGallery: {scripts:["shell/ui/gallery.js"],css:["shell/ui/gallery.css","shell/ui/analysis-panels.css"],deps:["WaffleUIKit"]},
     WafflePlacement: {scripts:["pcb/placement.js"]},
     WafflePastePlan: {scripts:["editor/paste-plan.js"],deps:["WafflePlacement"]},
     WaffleNotebook: {scripts:["kernel/records/notebook.js"],deps:["WaffleNoteFields","WaffleLinkRecord","WaffleMentions"]},
@@ -38,16 +38,16 @@ globalThis.WaffleLazy = (() => {
     WaffleRichTextEditor: {scripts:["notebook/rich-text-editor.js"],css:["notebook/rich-text-editor.css"],deps:["WaffleLayer","WaffleRichText","WaffleMentions"]},
     WaffleWireEdit: {scripts: ["schematic/wire-edit.js"]}, WaffleSchCurves: {scripts: ["schematic/sch-curves.js"]},
     WaffleSchClusters: {scripts: ["schematic/sch-clusters.js"]},
-    WaffleCanvasInput: {scripts: ["canvas/canvas-input.js"], deps:["WaffleWireEdit"]},
-    WaffleActiveBarMenu: {scripts: ["editor/active-bar-menu.js", "editor/bars.js"], deps:["WaffleLayer"]},
-    WaffleToolbarsPage: {scripts: ["editor/toolbars-page.js"], deps: ["WaffleUIKit", "WaffleActiveBarMenu"]},
-    WaffleNavigator: {scripts: ["editor/navigator.js"]},
-    WaffleProjectTree: {scripts: ["project/project-tree.js"], deps:["WaffleSpatialMotion"]},
-    WaffleProjectConnections: {scripts: ["project/project-connections.js"], css: ["project/project-connections.css"]},
-    WaffleDocumentInspector: {scripts: ["project/document-inspector.js"]},
-    WaffleTranslatorRegistry: {scripts: ["translator-table.js", "formats/translator-registry.js"]},
+    WaffleCanvasInput: {scripts: ["shell/canvas-host/canvas-input.js"], deps:["WaffleWireEdit"]},
+    WaffleActiveBarMenu: {scripts: ["shell/workbench/active-bar-menu.js", "shell/workbench/bars.js"], deps:["WaffleLayer"]},
+    WaffleToolbarsPage: {scripts: ["shell/workbench/toolbars-page.js"], deps: ["WaffleUIKit", "WaffleActiveBarMenu"]},
+    WaffleNavigator: {scripts: ["shell/navigation/navigator.js"]},
+    WaffleProjectTree: {scripts: ["shell/navigation/project-tree.js"], deps:["WaffleSpatialMotion"]},
+    WaffleProjectConnections: {scripts: ["shell/navigation/project-connections.js"], css: ["shell/navigation/project-connections.css"]},
+    WaffleDocumentInspector: {scripts: ["shell/navigation/document-inspector.js"]},
+    WaffleTranslatorRegistry: {scripts: ["translator-table.js", "shell/project-io-staging/translator-registry.js"]},
     WaffleLinkRecord: {scripts:["kernel/records/link-record.js"]},
-    WaffleLinksDesktop: {scripts:["project/links.js","native-bridge/links-desktop.js"], deps:["WaffleLinkRecord","WaffleUndoStore","WaffleFormat2Closure","WaffleDatasheetRecord","WaffleDesignQueryRecord","WaffleCalculationRecords"]},
+    WaffleLinksDesktop: {scripts:["project/links.js","shell/project-io-staging/links-desktop.js"], deps:["WaffleLinkRecord","WaffleUndoStore","WaffleFormat2Closure","WaffleDatasheetRecord","WaffleDesignQueryRecord","WaffleCalculationRecords"]},
     WaffleDesignQueryRecord: {scripts:["kernel/records/design-query-record.js"]},
     WaffleSavedViews: {scripts:["project/saved-views.js"],deps:["WaffleFormat2Closure"]},
     WaffleSlides: {scripts:["notebook/slides.js"],deps:["WaffleSavedViews"]},
@@ -55,32 +55,32 @@ globalThis.WaffleLazy = (() => {
     WafflePourMarker: {scripts:["kernel/geometry/pour-marker.js"]},
     WaffleFormat2Closure: {scripts:["kernel/format2/format-2-codec.js","kernel/format2/format-2-units.js","kernel/format2/format-2-values.js","kernel/format2/format-2-model.js","kernel/format2/format-2-closure.js"],deps:["WaffleBase64","WaffleDesignQueryRecord","WaffleLinkRecord","WaffleDatasheetRecord","WaffleSourceFile","WafflePourMarker"]},
     WaffleImportSidecars: {scripts:["formats/import-sidecars.js"],deps:["WaffleSourceFile","WaffleBase64"]},
-    WaffleProjectArchive: {scripts:["project/project-archive.js"],deps:["WaffleImportSidecars","WaffleZip"]},
-    WaffleProjectArchiveUI: {scripts:["project/project-archive-ui.js"],deps:["WaffleProjectArchive","WaffleImportReports"]},
+    WaffleProjectArchive: {scripts:["shell/project-io-staging/project-archive.js"],deps:["WaffleImportSidecars","WaffleZip"]},
+    WaffleProjectArchiveUI: {scripts:["shell/project-io-staging/project-archive-ui.js"],deps:["WaffleProjectArchive","WaffleImportReports"]},
     WaffleFolderProjectWorkerSource: {scripts:["folder-project-worker-source.js"]},
     WaffleFolderCopperWorkerSource: {scripts:["folder-copper-worker-source.js"]},
-    WaffleBrowserProject: {scripts:["project/browser-project.js"],deps:["WaffleProjectArchive","WaffleFormat2Closure",
+    WaffleBrowserProject: {scripts:["shell/project-io-staging/browser-project.js"],deps:["WaffleProjectArchive","WaffleFormat2Closure",
       ...(globalThis.location?.protocol==="file:" ? ["WaffleFolderProjectWorkerSource"] : [])]},
     WaffleAltiumIO: {scripts: ["formats/io.js"]},
     WaffleTranslatorClient: {scripts: ["workers/import-worker-client.js"], deps: ["WaffleTranslatorRegistry", "WaffleAltiumIO"]},
     WaffleImportWorkerSource: {scripts: ["worker-source.js"]},
     WaffleTranslatorProvenance: {scripts: ["formats/translator-provenance.js"]},
-    WaffleDesignReader: {scripts: ["formats/design-reader.js"], deps: ["WaffleTranslatorClient"]},
-    WaffleEditorFiles: {scripts: ["project/editor-files.js"]},
-    WaffleNativeMemberUI: {scripts:["project/native-member-ui.js"],deps:["WaffleFormat2Closure"]},
-    WaffleImportSaveView: {scripts:["formats/import-save-view.js"],css:["formats/import-save-view.css"]},
-    WaffleImportExport: {scripts:["formats/import-export.js"],deps:["WaffleTranslatorRegistry"]},
-    WaffleFolderDrafts: {scripts:["project/folder-drafts.js"],deps:["WaffleBase64"]},
-    WaffleForeignDrafts: {scripts:["project/foreign-draft-ui.js","project/foreign-drafts.js"],deps:["WaffleFolderProjectUI","WaffleProjectArchiveUI","WaffleFormat2Closure"]},
-    WaffleFolderProjectUI: {scripts: ["project/folder-project.js", "project/folder-project-ui.js"], deps: ["WaffleFolderDrafts", "WaffleUndoStore", "WaffleWorkerPool"]},
-    WaffleEditorWorkflows: {scripts: ["editor/editor-workflows.js"]},
-    WaffleEditorDemand: {scripts: ["editor/editor-demand.js"]},
+    WaffleDesignReader: {scripts: ["shell/project-io-staging/design-reader.js"], deps: ["WaffleTranslatorClient"]},
+    WaffleEditorFiles: {scripts: ["shell/project-io-staging/editor-files.js"]},
+    WaffleNativeMemberUI: {scripts:["shell/project-io-staging/native-member-ui.js"],deps:["WaffleFormat2Closure"]},
+    WaffleImportSaveView: {scripts:["shell/project-io-staging/import-save-view.js"],css:["shell/project-io-staging/import-save-view.css"]},
+    WaffleImportExport: {scripts:["shell/project-io-staging/import-export.js"],deps:["WaffleTranslatorRegistry"]},
+    WaffleFolderDrafts: {scripts:["shell/project-io-staging/folder-drafts.js"],deps:["WaffleBase64"]},
+    WaffleForeignDrafts: {scripts:["shell/project-io-staging/foreign-draft-ui.js","shell/project-io-staging/foreign-drafts.js"],deps:["WaffleFolderProjectUI","WaffleProjectArchiveUI","WaffleFormat2Closure"]},
+    WaffleFolderProjectUI: {scripts: ["shell/project-io-staging/folder-project.js", "shell/project-io-staging/folder-project-ui.js"], deps: ["WaffleFolderDrafts", "WaffleUndoStore", "WaffleWorkerPool"]},
+    WaffleEditorWorkflows: {scripts: ["shell/workbench/editor-workflows.js"]},
+    WaffleEditorDemand: {scripts: ["shell/workbench/editor-demand.js"]},
     WaffleConnectivity: {scripts: ["checks/connectivity.js"], deps: ["WaffleGeometryCurves"]},
-    WaffleNetsPanel: {scripts: ["editor/nets-panel.js"]},
-    WaffleCrossProbe: {scripts: ["editor/crossprobe.js"], deps:["WaffleNetsPanel"]},
-    WaffleContextMenu: {scripts: ["editor/context-menu.js"], deps:["WaffleLayer"]},
-    WaffleWindowedTable: {scripts: ["editor/windowed-table.js"]},
-    WaffleNetsTable: {scripts: ["editor/nets-table.js"], deps: ["WaffleCrossProbe", "WaffleWindowedTable", "WaffleDesignQueryRecord", "WaffleLiveSchematic"]},
+    WaffleNetsPanel: {scripts: ["shell/navigation/nets-panel.js"]},
+    WaffleCrossProbe: {scripts: ["shell/navigation/crossprobe.js"], deps:["WaffleNetsPanel"]},
+    WaffleContextMenu: {scripts: ["shell/workbench/context-menu.js"], deps:["WaffleLayer"]},
+    WaffleWindowedTable: {scripts: ["shell/workbench/windowed-table.js"]},
+    WaffleNetsTable: {scripts: ["shell/navigation/nets-table.js"], deps: ["WaffleCrossProbe", "WaffleWindowedTable", "WaffleDesignQueryRecord", "WaffleLiveSchematic"]},
     WafflePartInspector: {scripts: ["library/part-inspector.js"]},
     WaffleFrameConversion: {scripts: ["formats/frame-conversion.js"], deps: ["WaffleERC"]},
     WaffleMath: {scripts: ["shared/pdf-fonts/vendor/stix-two-math.js", "notebook/math-font.js", "notebook/math-tex.js", "notebook/math.js", "notebook/math-pdf.js"], deps: ["WaffleBase64"]},
@@ -95,8 +95,8 @@ globalThis.WaffleLazy = (() => {
     WaffleTableEditor: {scripts:["notebook/table-editor.js"],css:["notebook/table-editor.css"],deps:["WaffleTableVisual","WaffleNotebook","WaffleUndoStore"]},
     WaffleWidgetCatalogue: {scripts:["kernel/records/widget-fallback.js","notebook/widget-catalogue.js"]},
     WaffleSheetWidgets: {scripts:["notebook/sheet-widgets.js"],deps:["WaffleWidgetCatalogue","WaffleNoteFields","WaffleMentions"]},
-    WaffleExtensionWidgetDeclarations: {scripts:["kernel/records/widget-fallback.js","extension-host/extension-widget-declarations.js"]},
-    WaffleExtensionWidgets: {scripts:["extension-host/extension-widgets.js"],deps:["WaffleExtensionWidgetDeclarations","WaffleSheetWidgets"]},
+    WaffleExtensionWidgetDeclarations: {scripts:["kernel/records/widget-fallback.js","shell/extension-host/extension-widget-declarations.js"]},
+    WaffleExtensionWidgets: {scripts:["shell/extension-host/extension-widgets.js"],deps:["WaffleExtensionWidgetDeclarations","WaffleSheetWidgets"]},
     WaffleSheetWidgetRuntime: {scripts:["notebook/sheet-widget-runtime.js"],deps:["WaffleSheetWidgets","WaffleMentions"]},
     WaffleSheetWidgetEditor: {scripts:["notebook/sheet-widget-editor.js"],css:["notebook/sheet-widgets.css"],deps:["WaffleSheetWidgetRuntime","WaffleMentions"]},
     // Placing schematic objects (Place › Power Port, Port, Bus, Sheet Symbol...): sch-objects.js forwards to it.
@@ -106,7 +106,7 @@ globalThis.WaffleLazy = (() => {
     WaffleNotebookMedia: {scripts:["notebook/notebook-image-format.js","notebook/notebook-media.js"], deps:["WaffleBase64","WaffleWorkerPool"]},
     WaffleDatasheetWorkerSource: {scripts:["datasheet-worker-source.js"]},
     WaffleDatasheets: {scripts:["notebook/datasheets.js"], deps:["WaffleDatasheetRecord"]},
-    WaffleDocsFamily: {scripts:["project/docs-family.js"], css:["project/docs-family.css"], deps:["WaffleHistoryArtwork"]},
+    WaffleDocsFamily: {scripts:["shell/navigation/docs-family.js"], css:["shell/navigation/docs-family.css"], deps:["WaffleHistoryArtwork"]},
     // The Datasheet reader: opened from Window › Panels, the inspector row, PDF drops and notebook images.
     WaffleDatasheetReader: {scripts:["notebook/datasheet-reader.js"], deps:["WaffleDocsFamily","WaffleDatasheets"]},
     WaffleNotebookImageUI: {scripts:["notebook/notebook-image-ui.js"], css:["notebook/notebook-image.css"], deps:["WaffleNotebookImages","WaffleNotebookMedia","WaffleSchNoteMarkup"]},
@@ -114,7 +114,7 @@ globalThis.WaffleLazy = (() => {
     WaffleSchObjectInspector: {scripts: ["schematic/sch-object-inspector.js"]},
     WaffleSheetConnections: {scripts: ["schematic/sheet-connections.js"]},
     WaffleConnectionThumbnails: {scripts: ["schematic/connection-thumbnails.js"]},
-    WaffleCanvasHover: {scripts: ["canvas/canvas-hover.js"]},
+    WaffleCanvasHover: {scripts: ["shell/canvas-host/canvas-hover.js"]},
     WaffleConnectionPreview: {scripts: ["schematic/connection-preview.js"], css:["schematic/connection-preview.css"], deps:["WaffleLayer","WaffleSheetConnections","WaffleConnectionThumbnails","WaffleCamera","WaffleCanvasHover","WaffleLiveSchematic"]},
     WaffleSheetInspector: {scripts: ["schematic/sheet-inspector.js"]},
     WaffleStrokeFont: {scripts: ["shared/geometry-graphics/stroke-font.js"]},
@@ -128,7 +128,7 @@ globalThis.WaffleLazy = (() => {
     WaffleFindSimilarDialog: {scripts: ["editor/find-similar-dialog.js"], deps: ["WaffleUIKit"]},
     WafflePCBSelectionInspector: {scripts: ["pcb/pcb-selection-inspector.js"], deps: ["WafflePCBEdit", "WaffleFindSimilarDialog"]},
     WafflePCBPours: {scripts: ["pcb/pcb-pours.js"], deps: ["WaffleBase64"]},
-    WaffleProjectWindows: {scripts: ["native-bridge/project-windows.js"]},
+    WaffleProjectWindows: {scripts: ["shell/project-io-staging/project-windows.js"]},
     WaffleImportLink: {scripts: ["formats/import-link.js"], deps: ["WaffleRules"]},
     WaffleAltiumRecords: {scripts: ["shared/parsers/altium-records.js"]},
     WaffleAltiumRules: {scripts: ["checks/altium-rules.js"], deps: ["WaffleAltiumRecords"]},
@@ -146,7 +146,7 @@ globalThis.WaffleLazy = (() => {
     // Folder libraries and library import (Library panel).
     WaffleKiCadModels: {scripts: ["formats/kicad-models.js"]},
     WaffleCatalogue: {scripts: ["library/catalogue.js"], css: ["library/catalogue.css"], deps: ["WaffleComponentFamilies", "WafflePCBText"]},
-    WaffleReleasePreview: {scripts: ["formats/release-preview.js"]},
+    WaffleReleasePreview: {scripts: ["shell/project-io-staging/release-preview.js"]},
     WaffleLibraryImportDbLib: {scripts: ["library/library-import-dblib.js"], deps: ["WaffleLibrary", "WaffleImport", "WaffleImportFormats", "WaffleReleasePreview", "WaffleXML", "WaffleUIKit"]},
     WaffleLibrarySourcesUI: {scripts: ["library/library-sources.js", "library/library-sources-ui.js"], deps: ["WaffleLibrary", "WaffleImportFormats", "WaffleCatalogue", "WaffleWorkerPool"]},
     WaffleSymbols: {scripts: ["library/symbols.js"]},
@@ -169,12 +169,12 @@ globalThis.WaffleLazy = (() => {
     WaffleLength: {scripts: ["pcb/length-tuning.js"], css: ["pcb/length-tuning.css"], deps: ["WaffleRules", "WaffleTiming", "WaffleXSignals"]},
     WaffleDRCMarkers: {scripts: ["checks/drc-markers.js"], css: ["checks/drc-markers.css"], deps: ["WaffleChecks", "WaffleLandContours"]},
     // Board canvas frame shortcuts (board-layer copy, selection frames, pour index); prefetched first on load.
-    WaffleCanvasBoardBatches: {scripts: ["canvas/canvas-board-batches.js"]},
-    WaffleCanvasFast: {scripts: ["canvas/canvas-fast.js"]},
-    WafflePCBNetLabels: {scripts: ["canvas/pcb-net-labels.js"]},
+    WaffleCanvasBoardBatches: {scripts: ["shell/canvas-host/canvas-board-batches.js"]},
+    WaffleCanvasFast: {scripts: ["shell/canvas-host/canvas-fast.js"]},
+    WafflePCBNetLabels: {scripts: ["shell/canvas-host/pcb-net-labels.js"]},
     // Preferences registers the renderer choice. A visible PCB view asks for the WebGL2 renderer.
-    WaffleCanvasGPU: {scripts: ["canvas/canvas-gpu.js"], deps: ["WaffleCanvasGPUPref", "WafflePCBPours", "WaffleGeometryCurves"]},
-    WaffleCanvasGPUPref: {scripts: ["canvas/canvas-gpu-pref.js"]},
+    WaffleCanvasGPU: {scripts: ["shell/canvas-host/canvas-gpu.js"], deps: ["WaffleCanvasGPUPref", "WafflePCBPours", "WaffleGeometryCurves"]},
+    WaffleCanvasGPUPref: {scripts: ["shell/canvas-host/canvas-gpu-pref.js"]},
     WaffleDRCFixes: {scripts: ["checks/drc-fixes.js"], css: ["checks/drc-fixes.css"], deps: ["WaffleRules"]},
     WaffleWaivers: {scripts: ["kernel/records/waivers.js"]},
     WaffleDRCWaivers: {scripts: ["checks/drc-waivers.js"], css: ["checks/drc-markers.css"], deps: ["WaffleWaivers"]},
@@ -186,17 +186,17 @@ globalThis.WaffleLazy = (() => {
     WaffleDesignators: {scripts: ["pcb/designator-place.js"]},
     // Pressing a part's Designator, Comment or visible parameter on a sheet takes that text (editor.js).
     WaffleSchFields: {scripts: ["schematic/sch-fields.js"]},
-    WaffleTabDrop: {scripts: ["project/tab-drop.js"]},
+    WaffleTabDrop: {scripts: ["shell/navigation/tab-drop.js"]},
     WaffleDesignatorPlan: {scripts: ["pcb/designator-plan.js"], deps: ["WaffleGeometry", "WaffleDesignators"]},
-    WafflePalette: {scripts: ["editor/palette.js"], deps: ["WaffleCrossProbe"]},
-    WafflePalettePersonal: {scripts: ["editor/palette-personal.js"], css: ["editor/palette-personal.css"]},
+    WafflePalette: {scripts: ["shell/palette-search/palette.js"], deps: ["WaffleCrossProbe"]},
+    WafflePalettePersonal: {scripts: ["shell/palette-search/palette-personal.js"], css: ["shell/palette-search/palette-personal.css"]},
     // i18n: plurals, Intl formatting and other locales (the eager i18n.js shim is English only).
-    WaffleI18nCore: {scripts: ["editor/i18n-core.js"]},
+    WaffleI18nCore: {scripts: ["shell/prefs-theme-i18n/i18n-core.js"]},
     // Keyboard shortcuts editor dialog (keymap-editor.js); WaffleKeymap.open() loads it.
-    WaffleKeymapEditor: {scripts: ["editor/keymap-editor.js"], deps: ["WaffleUIKit"]},
-    WaffleEditorKeyDialogs: {scripts: ["editor/editor-key-dialogs.js"]},
+    WaffleKeymapEditor: {scripts: ["shell/commands-keymap/keymap-editor.js"], deps: ["WaffleUIKit"]},
+    WaffleEditorKeyDialogs: {scripts: ["shell/commands-keymap/editor-key-dialogs.js"]},
     // Key-map presets Waffle Classic and KiCad-like (keymap.js loads them when chosen or saved).
-    WaffleKeymapPresets: {scripts: ["editor/keymap-presets.js"]},
+    WaffleKeymapPresets: {scripts: ["shell/commands-keymap/keymap-presets.js"]},
     WaffleEngine: {scripts: ["engine-core.js"]}, // Rust/WebAssembly kernels; callers fall back to JS
     // Altium muscle memory (altium-keys.js): net highlight, pick tools, Un-Route, layer keys.
     WaffleAltiumKeys: {scripts: ["editor/altium-keys.js"], deps: ["WaffleCrossProbe"]},
@@ -209,9 +209,9 @@ globalThis.WaffleLazy = (() => {
     WaffleViaStack: {scripts: ["pcb/viastack.js"], css: ["pcb/viastack.css"], deps: ["WaffleStackup"]},
     WafflePolygonPour: {scripts: ["pcb/polygon-pour.js"], css: ["pcb/polygon-pour.css"], deps: ["WaffleGeometryCurves", "WaffleGeometry", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours", "WafflePourMarker"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
-    WaffleWorkerPool: {scripts: ["workers/worker-pool.js"]},
+    WaffleWorkerPool: {scripts: ["shell/loader-workers/worker-pool.js"]},
     WaffleLiveSchematic: {scripts: ["schematic/schematic-wire.js", "schematic/live-schematic.js"], deps: ["WaffleDesignWorker", "WaffleDesignQueryRecord"]},
-    WaffleDesignWorker: {scripts:["workers/design-worker-client.js"],deps:["WaffleWorkerPool","WaffleUndoStore"]},
+    WaffleDesignWorker: {scripts:["shell/loader-workers/design-worker-client.js"],deps:["WaffleWorkerPool","WaffleUndoStore"]},
     WaffleDesignWorkerSource: {scripts:["design-worker-source.js"]},
     WaffleDRCWorkerSource: {scripts:["drc-worker-source.js"]},
     WaffleLivePourClient: {scripts: ["workers/live-pour-client.js"], deps: ["WaffleWorkerPool"]},
@@ -251,28 +251,28 @@ globalThis.WaffleLazy = (() => {
     WaffleQueryFieldUI: {scripts:["checks/query-field-ui.js"],css:["checks/query-field-ui.css"],deps:["WaffleQueryFields"]},
     WaffleQueryExchange: {scripts:["checks/query-exchange.js"], deps:["WaffleDesignQueryRecord"]},
     WaffleQuery: {scripts: ["checks/query.js"], css: ["checks/query.css"], deps: ["WaffleGeometry", "WaffleDesignQuery", "WaffleQueryExchange"]},
-    WaffleNavigatorPanel: {scripts: ["editor/navigator-panel.js"], css: ["checks/query.css"], deps: ["WaffleQuery", "WaffleCrossProbe", "WaffleLiveSchematic"]},
+    WaffleNavigatorPanel: {scripts: ["shell/navigation/navigator-panel.js"], css: ["checks/query.css"], deps: ["WaffleQuery", "WaffleCrossProbe", "WaffleLiveSchematic"]},
     WafflePCBLayerBar: {scripts: ["pcb/pcb-layer-bar.js"]},
     WaffleLayerSets: {scripts: ["pcb/layer-sets.js"], css: ["checks/query.css"], deps: ["WaffleStackup"]},
     WaffleNetIntent: {scripts: ["checks/net-intent.js", "checks/net-intent-index.js"]},
     WaffleNaming: {scripts: ["schematic/naming.js"], css: ["schematic/naming.css"], deps: ["WaffleLayer","WaffleNetIntent"]},
     WaffleSignals: {scripts: ["kernel/model/signals.js"], deps: ["WaffleNetIntent"]},
-    WaffleDocViews: {scripts: ["project/doc-views.js"], css: ["project/doc-views.css"], deps: ["WaffleSpatialMotion"]},
+    WaffleDocViews: {scripts: ["shell/navigation/doc-views.js"], css: ["shell/navigation/doc-views.css"], deps: ["WaffleSpatialMotion"]},
     WaffleRules: {scripts: ["checks/rules.js", "kernel/records/project-rules.js", "checks/drc-pours.js", "checks/creepage.js"], css: ["checks/rules-editor.css"], deps: ["WaffleLandContours", "WaffleGeometry", "WaffleGeometryCurves", "WaffleDocViews", "WaffleNetIntent", "WaffleSignals", "WaffleAltiumRules", "WaffleDesignQueryRecord", "WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WaffleRooms", "WaffleComponentClasses"]},
     WaffleComponentFamilies: {scripts: ["library/component-families.js"]},
     // Library panel, footprint wizard (+ package families) and editors (the panel opens them).
     WaffleLibraryPairing: {scripts: ["library/library-pairing.js"]},
-    WaffleLibrary: {scripts: ["library/library-store.js", "library/library-ui.js", "library/library-panel.js", "library/library-diff.js", "library/library-families-ui.js", "library/footprint-wizard.js", "library/footprint-packages.js", "library/footprint-editor.js", "library/symbol-editor.js"], css: ["ui/spreadsheet.css", "library/library-panel.css"], deps: ["WaffleComponentFamilies", "WaffleLibraryPairing", "WaffleCamera", "WaffleSpatialMotion", "WafflePCBText", "WaffleSHA256", "WafflePCBEdit", "WaffleUIKit"]},
+    WaffleLibrary: {scripts: ["library/library-store.js", "library/library-ui.js", "library/library-panel.js", "library/library-diff.js", "library/library-families-ui.js", "library/footprint-wizard.js", "library/footprint-packages.js", "library/footprint-editor.js", "library/symbol-editor.js"], css: ["shell/ui/spreadsheet.css", "library/library-panel.css"], deps: ["WaffleComponentFamilies", "WaffleLibraryPairing", "WaffleCamera", "WaffleSpatialMotion", "WafflePCBText", "WaffleSHA256", "WafflePCBEdit", "WaffleUIKit"]},
     WaffleGroupLibraryUI: {scripts: ["library/group-library.js", "library/group-library-local.js", "library/group-library-sync.js", "library/group-library-ui.js"], deps: ["WaffleLibrary", "WaffleNetIntent"]},
     // "New component…" in the component library dialog (editor.js showLibrary).
     WaffleLibraryEditor: {scripts: ["library/library-editor.js"], css: ["library/library-editor.css"], deps: ["WafflePCBText"]},
     // Recovery prompt and File › Recover… (autosave.js keeps the storage side eager).
-    WaffleRecover: {scripts: ["project/recover.js"], css: ["project/recover.css"]},
+    WaffleRecover: {scripts: ["shell/project-io-staging/recover.js"], css: ["shell/project-io-staging/recover.css"]},
     WaffleRouter: {scripts: ["pcb/router.js", "pcb/diffpair.js", "pcb/route-feel.js", "pcb/drag-reroute.js"], css: ["pcb/route-feel.css"], deps: ["WaffleRules"]},
-    WaffleViewConfig: {scripts: ["project/view-config.js"], css: ["project/view-config.css"]},
+    WaffleViewConfig: {scripts: ["shell/navigation/view-config.js"], css: ["shell/navigation/view-config.css"]},
     WaffleComponentMatch: {scripts: ["library/component-match.js"], deps: ["WaffleWorkerPool"]},
     WaffleECO: {scripts: ["schematic/eco.js"], css: ["schematic/eco.css"], deps: ["WaffleNetIntent", "WaffleMultichannel", "WaffleComponentMatch"]},
-    WaffleSyncStatus: {scripts: ["project/sync-status.js"], css: ["project/sync.css"]},
+    WaffleSyncStatus: {scripts: ["shell/navigation/sync-status.js"], css: ["shell/navigation/sync.css"]},
     WaffleSupportPlace: {scripts: ["editor/support-placement.js"], css: ["editor/support-placement.css"], deps: ["WaffleNetIntent"]},
     WaffleArrange: {scripts: ["pcb/arrange.js"], deps: ["WaffleGeometry"]},
     WaffleAnnotate: {scripts: ["notebook/annotate.js"], css: ["notebook/annotate.css"], deps: ["WaffleECO"]},
@@ -280,22 +280,22 @@ globalThis.WaffleLazy = (() => {
     WaffleFabProfiles: {scripts: ["formats/fab-profiles.js"], deps: ["WaffleRules", "WaffleFabPresetsJLCPCB"]},
     WaffleViaStubs: {scripts: ["pcb/via-stubs.js"], css: ["pcb/via-stubs.css"], deps: ["WaffleRules"]},
     WaffleRuleSets: {scripts: ["checks/rule-sets.js"], css: ["checks/rule-sets.css"], deps: ["WaffleFabProfiles", "WaffleRuleGroups"]},
-    WaffleRuleGroups: {scripts: ["checks/rule-groups.js"], css: ["ui/rule-set-lists.css", "checks/rule-groups.css"], deps: ["WaffleRules"]},
+    WaffleRuleGroups: {scripts: ["checks/rule-groups.js"], css: ["shell/ui/rule-set-lists.css", "checks/rule-groups.css"], deps: ["WaffleRules"]},
     WaffleZClearance: {scripts: ["checks/z-clearance.js"], deps: ["WaffleGeometry", "WaffleRules", "WaffleStackup"]},
     WaffleDRC: {scripts: ["checks/drc.js"], deps: ["WaffleConnectivity", "WaffleImpedance", "WaffleRules", "WafflePCBDraw", "WaffleZClearance", "WaffleFlexDRC", "WafflePCBTextRich", "WaffleMaskOpenings"]},
     // DFA spacing matrix (dfa.js): the dfaSpacing DRC rule and the live placement overlay.
     WaffleDFA: {scripts: ["checks/dfa.js"], deps: ["WaffleRules"]},
     WaffleViaFence: {scripts: ["pcb/via-fence.js"], css: ["pcb/via-fence.css"], deps: ["WaffleRouter", "WaffleBoardShapeAuthoring"]},
     WaffleProposal: {scripts: ["kernel/transactions/proposal.js"]},
-    WaffleButter: {scripts: ["automation/command-broker.js"]},
-    WaffleDrop: {scripts: ["project/drop-receiver.js"]},
-    WaffleDropData: {scripts: ["project/drop-data.js"], deps:["WaffleDrop","WaffleWidgetCatalogue","WaffleTableExchange"]},
+    WaffleButter: {scripts: ["shell/commands-keymap/command-broker.js"]},
+    WaffleDrop: {scripts: ["shell/project-io-staging/drop-receiver.js"]},
+    WaffleDropData: {scripts: ["shell/project-io-staging/drop-data.js"], deps:["WaffleDrop","WaffleWidgetCatalogue","WaffleTableExchange"]},
     WaffleDropEditor: {scripts: ["editor/drop-editor.js"], deps:["WaffleDrop","WaffleDropData"]},
     WaffleButterCatalog: {scripts: ["automation/command-catalog.js"]},
-    WaffleButterEditor: {scripts: ["automation/editor-command-host.js"], deps: ["WaffleButter", "WaffleButterCatalog"]},
+    WaffleButterEditor: {scripts: ["shell/commands-keymap/editor-command-host.js"], deps: ["WaffleButter", "WaffleButterCatalog"]},
     WaffleAIProvidersDesktop: {scripts:["automation/ai-provider-desktop.js"], deps:["WaffleExtensions","WaffleLinkRecord","WaffleAbout"]},
-    WaffleWindowWorkspace: {scripts: ["native-bridge/window-workspace.js"]},
-    WaffleProjectWindowClient: {scripts: ["native-bridge/project-window-client.js"], deps:["WaffleWindowWorkspace"]},
+    WaffleWindowWorkspace: {scripts: ["shell/project-io-staging/window-workspace.js"]},
+    WaffleProjectWindowClient: {scripts: ["shell/project-io-staging/project-window-client.js"], deps:["WaffleWindowWorkspace"]},
     WaffleAI: {scripts: ["automation/ai.js"], deps: ["WaffleProposal"]},
     WaffleSchematicOutput: {scripts: ["formats/schematic-output.js"], deps: ["WaffleSchCurves"]},
     WaffleKiCad: {scripts: ["formats/kicad-export.js", "formats/kicad-schematic.js"], deps: ["WaffleSchematicOutput", "WaffleRules", "WafflePCBDraw", "WaffleZip", "WaffleVariants", "WafflePCBTextRich"]},
@@ -303,7 +303,7 @@ globalThis.WaffleLazy = (() => {
     WaffleDesignReview: {scripts: ["history/design-review.js"], css: ["formats/fab-outputs.css", "history/design-review.css"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput", "WaffleConnectivity"]},
     WaffleZip: {scripts: ["shared/encoding-crypto/zip.js"]},
     WaffleFormat2Models: {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "kernel/format2/format-2-models.js"], deps: ["WaffleBase64", "WaffleZip", "WaffleSourceFile"]},
-    WaffleBOM: {scripts: ["formats/bom.js", "formats/bom-optimiser.js"], css: ["ui/spreadsheet.css", "formats/bom.css", "formats/bom-optimiser.css"], deps: ["WaffleZip", "WaffleVariants", "WaffleMultichannel"]},
+    WaffleBOM: {scripts: ["formats/bom.js", "formats/bom-optimiser.js"], css: ["shell/ui/spreadsheet.css", "formats/bom.css", "formats/bom-optimiser.css"], deps: ["WaffleZip", "WaffleVariants", "WaffleMultichannel"]},
     WaffleSTEP: {scripts: ["shared/parsers/sexpr.js", "formats/step-export.js"], css: ["formats/fab-outputs.css"], deps: ["WaffleBase64", "WaffleRigidFlex", "WaffleVariants", "WaffleBoardShapeAuthoring", "WaffleGeometryMaterial", "WaffleSTEPImport"]},
     // STEP component models for the 3D view (step-import.js: bounded reader and tessellator, run in a
     // worker) and 3D component clearance (collision-3d.js: the componentClearance rule, 3D view collisions).
@@ -312,8 +312,8 @@ globalThis.WaffleLazy = (() => {
     WaffleMaskOpenings: {scripts: ["kernel/geometry/mask-openings.js"], deps: ["WaffleRules", "WaffleViaStack"]},
     WaffleFabOutputs: {scripts: ["formats/fab-outputs.js"], css: ["formats/fab-outputs.css"], deps: ["WaffleBoardShapeSources", "WaffleZip", "WaffleVariants", "WaffleBOM", "WaffleRigidFlex", "WaffleSTEP", "WaffleResolvedGeometry"]},
     WaffleLogo: {scripts: ["editor/logo-creator.js"], deps: ["WaffleVectorize"]},
-    WaffleMessages: {scripts: ["editor/messages.js"], css: ["checks/erc.css"], deps: ["WaffleSpatialMotion"]},
-    WaffleChecks: {scripts: ["checks/problem-marks.js", "checks/checks.js", "schematic/sch-markers.js", "checks/eco-findings.js", "checks/checks-cross.js", "checks/problem-hover.js"], deps: ["WaffleCanvasHover"]},
+    WaffleMessages: {scripts: ["shell/problems-diagnostics/messages.js"], css: ["checks/erc.css"], deps: ["WaffleSpatialMotion"]},
+    WaffleChecks: {scripts: ["shell/problems-diagnostics/problem-marks.js", "shell/problems-diagnostics/checks.js", "schematic/sch-markers.js", "checks/eco-findings.js", "shell/problems-diagnostics/checks-cross.js", "shell/problems-diagnostics/problem-hover.js"], deps: ["WaffleCanvasHover"]},
     WaffleERC: {scripts: ["checks/erc.js"], deps: ["WaffleMessages", "WaffleMultichannel"]},
     WaffleNoteFields: {scripts: ["kernel/records/note-fields.js"]},
     WaffleMentions: {scripts: ["notebook/mentions.js"], css: ["notebook/mentions.css"], deps: ["WaffleNoteFields", "WaffleLinkRecord"]},
@@ -335,15 +335,15 @@ globalThis.WaffleLazy = (() => {
     WaffleCalculationSheet: {scripts: ["notebook/calculation-sheet.js"], css: ["notebook/calculation-sheet.css"],
       deps: ["WaffleCalculations", "WaffleCalculationDisplay", "WaffleRules"]},
     WaffleSwap: {scripts: ["library/component-swap.js"]},
-    WaffleExtensionPaletteDeclarations: {scripts:["extension-host/extension-palette-declarations.js"]},
-    WaffleExtensionPalette: {scripts:["extension-host/extension-palette.js"],deps:["WaffleExtensionPaletteDeclarations"]},
-    WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "history/diff-props.js", "native-bridge/external-tools.js", "extension-host/extensions.js", "automation/scripting.js"], css: ["history/diff-props.css", "extension-host/extensions.css"], deps: ["WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64"]},
+    WaffleExtensionPaletteDeclarations: {scripts:["shell/extension-host/extension-palette-declarations.js"]},
+    WaffleExtensionPalette: {scripts:["shell/extension-host/extension-palette.js"],deps:["WaffleExtensionPaletteDeclarations"]},
+    WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "history/diff-props.js", "shell/project-io-staging/external-tools.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js"], css: ["history/diff-props.css", "shell/extension-host/extensions.css"], deps: ["WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64"]},
     WaffleTeardrops: {scripts: ["pcb/teardrops.js"], deps: ["WaffleRouter"]},
-    WaffleAbout: {scripts: ["editor/about.js"], deps: ["WaffleCanvasGPUPref"]},
-    WaffleInputDiagnostics: {scripts:["canvas/input-diagnostics.js"]},
-    WafflePerformanceDiagnostics: {scripts:["checks/performance-diagnostics.js"]},
-    WaffleFrameMonitor: {scripts:["canvas/frame-monitor.js"], deps:["WafflePerformanceDiagnostics"]},
-    WaffleUpdate: {scripts: ["editor/update-check.js"], css: ["editor/compat.css"]},
+    WaffleAbout: {scripts: ["shell/workbench/about.js"], deps: ["WaffleCanvasGPUPref"]},
+    WaffleInputDiagnostics: {scripts:["shell/canvas-host/input-diagnostics.js"]},
+    WafflePerformanceDiagnostics: {scripts:["shell/problems-diagnostics/performance-diagnostics.js"]},
+    WaffleFrameMonitor: {scripts:["shell/canvas-host/frame-monitor.js"], deps:["WafflePerformanceDiagnostics"]},
+    WaffleUpdate: {scripts: ["shell/workbench/update-check.js"], css: ["shell/workbench/compat.css"]},
     WafflePCBDraw: {scripts: ["pcb/pcb-draw.js"], css: ["pcb/pcb-draw.css"], deps: ["WaffleRules", "WaffleDesignators", "WafflePCBText"]},
     // Panelization (Tools › Panelize…): panel documents, panel outputs and order notes.
     WafflePanel: {scripts: ["pcb/panel.js"], css: ["pcb/panel.css"], deps: ["WaffleFabOutputs", "WaffleFabProfiles"]},
@@ -368,8 +368,8 @@ globalThis.WaffleLazy = (() => {
     "pcb/fanout.js": "WaffleFanout", "automation/ai.js": "WaffleAI", "formats/kicad-export.js": "WaffleKiCad",
     "formats/kicad-schematic.js": "WaffleKiCadSchematic", "history/revision-review.js": "WaffleRevisionReview", "history/revision-present.js": "WaffleRevisionPresent",
     "history/revision-geometry.js": "WaffleRevisionGeometry", "history/revision-panel.js": "WaffleRevisionPanel", "formats/bom.js": "WaffleBOM", "formats/bom-optimiser.js": "WaffleBOMOptimiser",
-    "native-bridge/external-tools.js": "WaffleExternalTools",
-    "kernel/runtime/atrium-api.js": "WaffleAPI", "extensions/manifests.js": "WaffleBuiltinExtensionManifests", "extension-host/extension-palette.js": "WaffleExtensionPalette", "extension-host/extensions.js": "WaffleExtensions", "automation/scripting.js": "WaffleScripting",
+    "shell/project-io-staging/external-tools.js": "WaffleExternalTools",
+    "kernel/runtime/atrium-api.js": "WaffleAPI", "extensions/manifests.js": "WaffleBuiltinExtensionManifests", "shell/extension-host/extension-palette.js": "WaffleExtensionPalette", "shell/extension-host/extensions.js": "WaffleExtensions", "shell/commands-keymap/scripting.js": "WaffleScripting",
     "library/library-panel.js": "WaffleLibrary", "library/footprint-wizard.js": "WaffleFootprintWizard", "library/footprint-editor.js": "WaffleFootprintEditor", "library/symbol-editor.js": "WaffleSymbolEditor", "checks/net-intent.js": "WaffleNetIntent", "checks/net-intent-index.js": "WaffleNetIntentIndex"};
   for (const [name, m] of Object.entries(MODULES)) if (m.scripts.length === 1) DEFINES[m.scripts[0]] ??= name;
   Object.assign(DEFINES, {"shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "formats/drawing-views.js": "WaffleDrawingViews", "formats/drawing.js": "WaffleDrawing"});
@@ -424,7 +424,7 @@ globalThis.WaffleLazy = (() => {
   // Design › HDI Via Setup… (hdi.js; the HDI model and checks are in viastack.js). hdi-ui
   register("WaffleHDI", {scripts: ["pcb/hdi.js"], css: ["pcb/hdi.css"], deps: ["WaffleViaStack", "WaffleRules"]}, ["hdi-setup"]);
   // SI-lite and component stress (si.js, stress.js): Tools menu, loaded on first use.
-  register("WaffleSI", {scripts: ["analysis/si.js"], css: ["ui/analysis-panels.css", "analysis/si.css"], deps: ["WaffleRules", "WaffleImpedance", "WaffleRigidFlex", "WaffleUIKit"]}, ["si-analysis"]);
+  register("WaffleSI", {scripts: ["analysis/si.js"], css: ["shell/ui/analysis-panels.css", "analysis/si.css"], deps: ["WaffleRules", "WaffleImpedance", "WaffleRigidFlex", "WaffleUIKit"]}, ["si-analysis"]);
   // High-speed suite (docs/high-speed.md); DRC loads the checks.
   register("WaffleXSignals", {scripts: ["pcb/xsignals.js"], css: ["pcb/xsignals.css"], deps: ["WaffleRules"]}, ["xsignal-wizard"]);
   register("WaffleSignalsPanel", {scripts: ["editor/signals-panel.js"], css: ["editor/signals-panel.css"], deps: ["WaffleRules", "WaffleCrossProbe"]}, ["signals-panel"]);
@@ -437,18 +437,18 @@ globalThis.WaffleLazy = (() => {
   register("WaffleInsightsUI", {scripts: ["checks/insights-ui.js"], css: ["checks/insights.css"], deps: ["WaffleInsights", "WaffleChecks", "WaffleDesignWorker"]}, ["insights-next", "insights-prev", "insights-panel", "insights-markers"]);
   register("WaffleRelated", {scripts: ["library/related-parts.js"], css: ["library/related-parts.css"], deps: []}, ["related-components"]);
   register("WaffleFieldSolver", {scripts: ["analysis/field-solver.js"], deps: ["WaffleWorkerPool", "WaffleImpedance"]});
-  register("WaffleStress", {scripts: ["analysis/stress.js"], css: ["ui/analysis-panels.css", "analysis/stress.css"], deps: ["WaffleNetIntent", "WaffleVariants", "WaffleUIKit", "WaffleElectricalMaterial"]}, ["component-stress"]);
+  register("WaffleStress", {scripts: ["analysis/stress.js"], css: ["shell/ui/analysis-panels.css", "analysis/stress.css"], deps: ["WaffleNetIntent", "WaffleVariants", "WaffleUIKit", "WaffleElectricalMaterial"]}, ["component-stress"]);
   // PDN Analyzer (pdn.js solver + worker, pdn-view.js panel and heat map): Tools menu, loaded on first use.
   register("WafflePDN", {scripts: ["analysis/pdn.js"], deps: ["WaffleWorkerPool", "WaffleNetIntent", "WaffleLandContours", "WaffleElectricalMaterial"]});
-  register("WafflePDNView", {scripts: ["analysis/pdn-view.js"], css: ["ui/analysis-panels.css", "analysis/pdn.css"], deps: ["WafflePDN", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
+  register("WafflePDNView", {scripts: ["analysis/pdn-view.js"], css: ["shell/ui/analysis-panels.css", "analysis/pdn.css"], deps: ["WafflePDN", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
   // Thermal (docs/thermal.md).
   register("WaffleIPC2152", {scripts: ["analysis/ipc2152.js"], deps: ["WaffleRules", "WafflePDN"]});
   register("WaffleThermal", {scripts: ["analysis/thermal.js"], deps: ["WafflePDN", "WaffleStackup", "WaffleVariants"]});
-  register("WaffleThermalView", {scripts: ["analysis/thermal-view.js"], css: ["ui/analysis-panels.css", "analysis/thermal.css"], deps: ["WaffleIPC2152", "WaffleThermal", "WaffleMessages", "WaffleMotion", "WaffleUIKit"]}, ["thermal-current-check", "thermal-map", "rules-current-capacity"]);
+  register("WaffleThermalView", {scripts: ["analysis/thermal-view.js"], css: ["shell/ui/analysis-panels.css", "analysis/thermal.css"], deps: ["WaffleIPC2152", "WaffleThermal", "WaffleMessages", "WaffleMotion", "WaffleUIKit"]}, ["thermal-current-check", "thermal-map", "rules-current-capacity"]);
   // File › Import › Altium Project / Document… (altium-bridge.js) and schematic Find Similar
   // (sch-similar.js plus editor/find-similar-dialog.js; boards still match in pcb-edit.js,
   // so the schematic module loads only for the action on a sheet).
-  register("WaffleImportReports", {scripts: ["formats/import-reports.js"], css: ["formats/import-reports.css"], deps: ["WaffleDocViews","WaffleTranslatorRegistry"]}, ["import-report"]);
+  register("WaffleImportReports", {scripts: ["shell/project-io-staging/import-reports.js"], css: ["shell/project-io-staging/import-reports.css"], deps: ["WaffleDocViews","WaffleTranslatorRegistry"]}, ["import-report"]);
   register("WaffleAltiumBridge", {scripts: ["formats/altium-bridge.js"], deps:["WaffleTranslatorRegistry"]}, ["import-altium"]);
   register("WaffleAltiumExport", {scripts: ["shared/parsers/sexpr.js", "formats/altium-export.js"], deps: ["WaffleBase64", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleZip", "WaffleRules", "WafflePCBDraw"]});
   register("WaffleAltiumProjectExport", {scripts: ["formats/altium-project-export.js"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput"]}, ["export-altium"]);
@@ -460,7 +460,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleMarkup", {scripts:["history/review-notes-model.js"], deps:["WaffleRichText","WaffleReviewComments","WaffleSheetWidgets","WaffleSchNoteInk","WaffleSchNoteLeader","WaffleSchNoteLayer"]});
   register("WaffleSketchShapes", {scripts:["notebook/sketch-shapes.js"]});
   register("WaffleReviewNotes", {scripts:["history/review-notes.js"], css:["history/review-notes.css"], deps:["WaffleMarkup","WaffleCanvasInput","WaffleSheetWidgetRuntime"]}, ["review-notes"]);
-  register("WaffleReviewComments", {scripts: ["history/review-comments.js"], css: ["ui/history-panels.css", "history/review.css"], deps: ["WaffleMentions"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
+  register("WaffleReviewComments", {scripts: ["history/review-comments.js"], css: ["shell/ui/history-panels.css", "history/review.css"], deps: ["WaffleMentions"]}, ["comments-panel", "comment-add", "comment-add-area", "comments-show"]);
   // Annotate mode (review-annotate.js): click or drag to comment; C M, right-click › Add Comment.
   register("WaffleReviewAnnotate", {scripts: ["history/review-annotate.js"], css: ["history/review.css"], deps: ["WaffleGeometry", "WaffleReviewComments", "WaffleCrossProbe", "WaffleMentions"]}, ["comment-mode"]);
   // The design-diff engine (diff.js; diff-worker.js runs it off the UI thread).
@@ -484,18 +484,18 @@ globalThis.WaffleLazy = (() => {
   // records successful copies on demand. The visual panels mount only when opened.
   register("WaffleClipboardMedia",{scripts:["notebook/clipboard-media.js"]});
   register("WaffleHistoryArtwork", {scripts:["history/history-artwork.js"],css:["history/history-artwork.css"],deps:["WafflePCBText"]});
-  register("WaffleClipHistory", {scripts: ["history/clip-history.js"], css: ["ui/history-panels.css", "history/clip-history.css"], deps:["WaffleHistoryArtwork"]}, ["clipboard-panel", "clipboard-picker"]);
+  register("WaffleClipHistory", {scripts: ["history/clip-history.js"], css: ["shell/ui/history-panels.css", "history/clip-history.css"], deps:["WaffleHistoryArtwork"]}, ["clipboard-panel", "clipboard-picker"]);
   // History panel (history-panel.js): undo steps, branches and the local history timeline.
   register("WaffleUndoStore", {scripts: ["kernel/transactions/undo-store.js"]});
   register("WaffleConnectivityLive", {scripts: ["checks/connectivity-live.js"], deps: ["WaffleConnectivity"]});
-  register("WaffleHistoryPanel", {scripts:["history/history-panel.js"], css:["ui/history-panels.css", "history/history-panel.css"], deps:["WaffleUndoStore"]}, ["history-panel"]);
+  register("WaffleHistoryPanel", {scripts:["history/history-panel.js"], css:["shell/ui/history-panels.css", "history/history-panel.css"], deps:["WaffleUndoStore"]}, ["history-panel"]);
   register("WaffleVisualHistory", {scripts:["history/history-edits.js","history/visual-history.js"], deps:["WaffleHistoryArtwork"]});
   register("WaffleHistorySession", {scripts:["history/history-session.js"], deps:["WaffleHistoryPanel","WaffleVisualHistory","WaffleClipHistory","WafflePastePlan","WaffleProposal"]});
   // Git for designs: the revision picker and WaffleGit (git-picker.js), file history,
   // semantic blame, and the visual three-way merge of project revisions.
   register("WaffleGitPicker", {scripts: ["history/git-picker.js"], css: ["history/git.css"]}, ["compare-branches", "changes-since-opened", "git-merge-driver", "git-commit", "review-changes"]);
   register("WaffleProjectHistoryData", {scripts: ["history/project-history-summary.js", "history/project-history-data.js"], deps: ["WaffleWorkerPool"]});
-  register("WaffleCommitGraph", {scripts: ["ui/commit-graph.js"]});
+  register("WaffleCommitGraph", {scripts: ["shell/ui/commit-graph.js"]});
   register("WaffleHistoryEntry", {scripts: ["history/history-entry.js"], css: ["history/history.css"]},
     ["history", "history-working", "history-object", "project-history", "file-history", "object-history"]);
   register("WaffleSourceHistory", {scripts: ["history/source-history.js"], deps: ["WaffleGitPicker", "WaffleProjectHistoryData"]});
@@ -508,10 +508,10 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleExtensions"], "extensions", "scripting-console");
   // Browse Extensions (extension-registry.js), opened from the Extensions manager. Off until the user
   // sets a registry URL or opens an index file: loading it makes no request.
-  register("WaffleExtensionRegistry", {scripts: ["extension-host/extension-registry.js"], css: ["extension-host/extension-registry.css"], deps: ["WaffleExtensions"]});
+  register("WaffleExtensionRegistry", {scripts: ["shell/extension-host/extension-registry.js"], css: ["shell/extension-host/extension-registry.css"], deps: ["WaffleExtensions"]});
   // Extension developer tools (extension-dev.js): the Preferences page for developer mode, New Extension…
   // (scaffold zip) and Load unpacked…; WaffleExtensions loads only when used.
-  register("WaffleExtensionDev", {scripts: ["extension-template.js", "extension-host/extension-dev.js"], css: ["extension-host/extension-dev.css"]});
+  register("WaffleExtensionDev", {scripts: ["extension-template.js", "shell/extension-host/extension-dev.js"], css: ["shell/extension-host/extension-dev.css"]});
   on(["WaffleFabOutputs"], "fab", "fab-outputs");
   on(["WaffleSTEP"], "step");
   register("Waffle3D", {scripts:["canvas/view3d.js"], deps:["WaffleGeometry","WaffleCamera"]});
@@ -535,9 +535,9 @@ globalThis.WaffleLazy = (() => {
   register("WaffleAltiumTools", {scripts: ["schematic/altium-tools.js"], css: ["schematic/altium-tools.css"], deps: ["WaffleGeometry", "WaffleAltiumKeys", "WaffleGuides"]},
     ["select-touching", "select-connection", "select-physical", "align-dialog", "spacing-h-more", "spacing-h-less", "spacing-v-more", "spacing-v-less",
       "autoroute-room", "layer-next", "layer-prev", "move-corner-mode", "move-properties"]);
-  register("WaffleSplitTabs", {scripts: ["project/split-tabs.js"], deps: ["WaffleSpatialMotion"]}, ["focus-pane-next", "focus-pane-prev", "focus-pane-other"]);
+  register("WaffleSplitTabs", {scripts: ["shell/navigation/split-tabs.js"], deps: ["WaffleSpatialMotion"]}, ["focus-pane-next", "focus-pane-prev", "focus-pane-other"]);
   // Schematic | Board split with Follow (split-follow.js), loaded with a split.
-  register("WaffleSplitFollow", {scripts: ["project/split-follow.js"], css: ["project/split-follow.css"], deps: ["WaffleCamera", "WaffleCrossProbe"]}, ["split-counterpart", "split-follow"]);
+  register("WaffleSplitFollow", {scripts: ["shell/navigation/split-follow.js"], css: ["shell/navigation/split-follow.css"], deps: ["WaffleCamera", "WaffleCrossProbe"]}, ["split-counterpart", "split-follow"]);
   register("WaffleSimMenu", {scripts: ["analysis/sim-menu.js"], css: ["schematic/altium-tools.css"], deps: ["WaffleExtensions"]}, ["simulate", "simulate-op", "simulate-dc", "simulate-ac", "simulate-tran"]);
   // Netlists (netlist.js), multi-routing and bus routing (multi-route.js, bus-route.js; Route menu).
   register("WaffleRuleLint", {scripts: ["checks/rule-lint.js"], deps: ["WaffleRules"]});
@@ -562,31 +562,31 @@ globalThis.WaffleLazy = (() => {
   // Camera and mouse (camera.js; Preferences › Mouse): wheel presets, view history, saved views, fly-to, arrow/WASD pan,
   // edge scroll and jump to the last alert. Selection memory (Mod/Alt+1…9) and the minimap build on it.
   // The camera loads when the editor is first idle, so the wheel preset applies from then on.
-  register("WaffleCamera", {scripts: ["canvas/camera.js"], css: ["canvas/camera.css"], deps:["WaffleMotion"]}, ["view-back", "view-forward", "jump-alert",
+  register("WaffleCamera", {scripts: ["shell/canvas-host/camera.js"], css: ["shell/canvas-host/camera.css"], deps:["WaffleMotion"]}, ["view-back", "view-forward", "jump-alert",
     "camera-zoom-selection", "camera-turn-left", "camera-turn-right", "camera-turn-reset",
     ...["left", "right", "up", "down"].flatMap(d => ["camera-pan-" + d, "camera-pan-" + d + "-fast"]),
     ...[..."123456789"].flatMap(n => ["camera-store-" + n, "camera-recall-" + n])]);
-  register("WaffleSelectionMemory", {scripts: ["editor/selection-memory.js"], css: ["canvas/camera.css"], deps: ["WaffleCamera"]},
+  register("WaffleSelectionMemory", {scripts: ["editor/selection-memory.js"], css: ["shell/canvas-host/camera.css"], deps: ["WaffleCamera"]},
     ["selection-memory", ...[..."123456789"].flatMap(n => ["selmem-store-" + n, "selmem-add-" + n, "selmem-recall-" + n])]);
-  register("WaffleMinimap", {scripts: ["canvas/minimap.js"], css: ["canvas/camera.css"], deps: ["WaffleCamera", "WaffleSchClusters"]}, ["minimap"]);
-  register("WaffleMotionUI", {scripts: ["ui/motion.js"]});
-  register("WaffleSpatialMotion", {scripts: ["ui/spatial-motion.js"], css: ["ui/spatial-motion.css"], deps: ["WaffleMotionUI"]});
-  register("WaffleTooltip", {scripts:["ui/tooltip.js"],deps:["WaffleMotionUI","WaffleCanvasHover"]});
-  register("WaffleSurfaceMotion", {scripts:["ui/surface-motion.js"], deps:["WaffleMotionUI"]});
-  register("WaffleMotion", {scripts: ["editor/editor-motion.js"], deps:["WaffleSurfaceMotion"]});
+  register("WaffleMinimap", {scripts: ["shell/canvas-host/minimap.js"], css: ["shell/canvas-host/camera.css"], deps: ["WaffleCamera", "WaffleSchClusters"]}, ["minimap"]);
+  register("WaffleMotionUI", {scripts: ["shell/ui/motion.js"]});
+  register("WaffleSpatialMotion", {scripts: ["shell/ui/spatial-motion.js"], css: ["shell/ui/spatial-motion.css"], deps: ["WaffleMotionUI"]});
+  register("WaffleTooltip", {scripts:["shell/ui/tooltip.js"],deps:["WaffleMotionUI","WaffleCanvasHover"]});
+  register("WaffleSurfaceMotion", {scripts:["shell/ui/surface-motion.js"], deps:["WaffleMotionUI"]});
+  register("WaffleMotion", {scripts: ["shell/workbench/editor-motion.js"], deps:["WaffleSurfaceMotion"]});
   register("WaffleMotionDiagnostics", {scripts:["editor/motion-service.js"], deps:["WaffleMotion","WaffleButter","WaffleButterCatalog"]});
   // Colour themes (docs/themes.md): the theme library (schema, built-in themes, registry), the picker
   // (Ctrl/⌘+K Ctrl/⌘+T) with the Appearance gallery, and the theme editor. theme.js stays eager and tiny.
-  register("WaffleThemes", {scripts: ["editor/theme-library.js"]});
-  register("WaffleThemePicker", {scripts: ["editor/theme-picker.js"], css: ["editor/theme-ui.css"], deps: ["WaffleThemes"]}, ["theme-picker"]);
-  register("WaffleThemeEditor", {scripts: ["editor/theme-editor.js"], css: ["editor/theme-ui.css"], deps: ["WaffleThemes", "WaffleThemePicker"]}, ["theme-editor"]);
+  register("WaffleThemes", {scripts: ["shell/prefs-theme-i18n/theme-library.js"]});
+  register("WaffleThemePicker", {scripts: ["shell/prefs-theme-i18n/theme-picker.js"], css: ["shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes"]}, ["theme-picker"]);
+  register("WaffleThemeEditor", {scripts: ["shell/prefs-theme-i18n/theme-editor.js"], css: ["shell/prefs-theme-i18n/theme-ui.css"], deps: ["WaffleThemes", "WaffleThemePicker"]}, ["theme-editor"]);
   // VS Code keys (vscode-keys.js): quick open, the Ctrl+Tab switcher, close/reopen document, focus, F2 rename and
   // the cheat sheet overlay. Prefetched when idle so the document history starts with the session.
   register("WaffleVSKeys", {scripts: ["editor/vscode-keys.js"], css: ["editor/vscode-keys.css"], deps: ["WaffleUIKit"]}, ["quick-open", "doc-next", "doc-prev", "close-document",
     "reopen-document", "focus-projects", "rename-object", "shortcuts", "cheatsheet"]);
   // Closing document tabs (doc-tabs.js): the tab menu's Close commands and the unsaved-changes prompt; idle-prefetched
   // (editor-demand.js) so each document's saved state is known.
-  register("WaffleDocTabs", {scripts: ["project/doc-tabs.js"], css: ["project/doc-tabs.css"], deps: ["WaffleVSKeys", "WaffleSpatialMotion"]});
+  register("WaffleDocTabs", {scripts: ["shell/navigation/doc-tabs.js"], css: ["shell/navigation/doc-tabs.css"], deps: ["WaffleVSKeys", "WaffleSpatialMotion"]});
   on(["WafflePinSwap"], "pin-swap", "gate-swap", "swap-optimise");
   on(["WafflePanel"], "panelize");
   on(["WaffleAI"], "mcp");

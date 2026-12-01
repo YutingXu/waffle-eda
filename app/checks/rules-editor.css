@@ -149,7 +149,7 @@ td .rules-query { display: inline; }
 .rules-hints li {border-top:1px solid var(--line);padding:var(--s-8) 0}
 .rules-hints strong {margin-right:var(--s-8);color:var(--ink)}
 .rules-hints li p {margin:var(--s-4) 0 0;color:var(--muted);line-height:var(--lh);overflow-wrap:anywhere}
-/* A same-row caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md › Field text alignment).
+/* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment).
    Below 721 px the form stacks each caption above its field, where it keeps its line. */
 @supports (text-box: trim-both cap alphabetic) {
   @media (min-width:721px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) .rules-form > label.rules-field > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}

@@ -514,7 +514,7 @@ globalThis.WaffleTiming = (() => {
       hud.innerHTML = '<strong></strong><span class="timing-hud-line"></span><span class="timing-hud-line timing-hud-sub"></span><span class="timing-hud-bar"><i class="timing-hud-band"></i><b class="timing-hud-mark"></b></span>';
     }
     // The readout belongs to the canvas under the pointer: it joins that canvas's layer
-    // (ui/owner-layer.js), so a context menu or floating panel opened over the canvas covers it.
+    // (shell/ui/owner-layer.js), so a context menu or floating panel opened over the canvas covers it.
     const layer = globalThis.WaffleLayer, canvas = host?.canvas?.();
     if (!canvas) { hud.hidden = true; return; }
     layer.attach(hud, canvas);

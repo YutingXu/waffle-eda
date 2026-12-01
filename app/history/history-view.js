@@ -7,7 +7,7 @@
 //   Commits    the Git history of every branch, with commit-graph lanes, refs, authors and times
 //
 // One list, one selection, one details pane. The list is virtual (only rows in view exist) and the
-// graph is one canvas (ui/commit-graph.js). Git is read in pages: a small first page paints at once,
+// graph is one canvas (shell/ui/commit-graph.js). Git is read in pages: a small first page paints at once,
 // the rest loads at idle. Design summaries (project-history-data.js, worker) are read for the selected
 // commit first, then for rows in view while the list is still. Compare opens the visual diff; Restore
 // as copy opens the revision as a new unsaved project; nothing here writes the project or the repository

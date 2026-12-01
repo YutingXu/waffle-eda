@@ -51,7 +51,7 @@ async function performanceBoundaries() {
       return {end(...status) {rows.push([...tokens,...status]);}};
     }}};
     context.WaffleHost = window.WaffleHost;
-    vm.runInNewContext(appSource("formats/io-browser.js"), context);
+    vm.runInNewContext(appSource("shell/project-io-staging/io-browser.js"), context);
     const reply = (result, error) => host({id:calls.at(-1).id, result, error});
     const support = context.WaffleHost.supportDiagnostics();
     reply({platform:"macos"}); await support;
@@ -193,7 +193,7 @@ async function currentFolderActions(mac) {
 // same real bridge handles delayed host messages and the final single-use placement.
 async function notebookDrops() {
   const {window, windowEvents, calls, host, context} = load();
-  vm.runInNewContext(appSource("editor/labs.js"),context);
+  vm.runInNewContext(appSource("shell/prefs-theme-i18n/labs.js"),context);
   const sheets = [{kind:"schematic", id:"cover"}, {kind:"schematic", id:"gallery"}], session = {grant:"folder"};
   let doc = sheets[0], currentSession = session, inputLoads = 0, imageLoads = 0, resumeLoad;
   const events = new EventTarget(), placed = [];
@@ -287,7 +287,7 @@ async function typedDrops() {
     }
   };
   context.WaffleDropData={table(_item,bytes){return {state:new TextDecoder().decode(bytes)};}};
-  for (const name of ["project/drop-receiver.js","editor/drop-editor.js"]) vm.runInNewContext(appSource(name),context);
+  for (const name of ["shell/project-io-staging/drop-receiver.js","editor/drop-editor.js"]) vm.runInNewContext(appSource(name),context);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const last=action=>calls.findLast(row=>row.action===action);
   function offer(token) {

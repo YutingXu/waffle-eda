@@ -1,6 +1,6 @@
 "use strict";
-// Camera and mouse (app/canvas/camera.js), selection memory (app/editor/selection-memory.js), the minimap mapping
-// (app/canvas/minimap.js), per-layer opacity (pcb-appearance.js + canvas.js) and their keys (keymap.js).
+// Camera and mouse (app/shell/canvas-host/camera.js), selection memory (app/editor/selection-memory.js), the minimap mapping
+// (app/shell/canvas-host/minimap.js), per-layer opacity (pcb-appearance.js + canvas.js) and their keys (keymap.js).
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh camera).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

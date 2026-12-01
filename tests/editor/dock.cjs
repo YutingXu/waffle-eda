@@ -1,5 +1,5 @@
 "use strict";
-// Panel docking and workspace layouts (app/editor/dock.js): the pure layout model, the built-in layouts,
+// Panel docking and workspace layouts (app/shell/workbench/dock.js): the pure layout model, the built-in layouts,
 // and the wiring in the shared files (the eager snippet, the lazy registration, Window › Layouts,
 // keys, preferences, headless coverage). The DOM side is checked in headless Chrome and WKWebView
 //.
@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const root = path.join(__dirname, "../.."), read = f => fs.readFileSync(path.join(root, f), "utf8");
 
-require("../../app/editor/dock.js");
+require("../../app/shell/workbench/dock.js");
 const D = globalThis.WaffleDock;
 const ids = L => Object.fromEntries(["left", "right", "bottom"].map(a => [a, L.areas[a].map(g => g.panels.join("+"))]));
 const previousDefault = {v:1, name:"Default", custom:false, areas:{
@@ -95,12 +95,12 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   for (const a of ["layout-save", "layout-manage", "layout-default", "layout-schematic", "layout-pcb", "layout-review", "layout-auto", "move-panel", "zen-mode", "focus-pane-other"])
     assert.ok(html.includes('data-action="' + a + '"'), "Window menu has " + a);
   assert.ok(html.includes("<hr data-dock-user>"), "saved layouts have a place in Window › Layouts");
-  const km = read("app/editor/keymap.js");
+  const km = read("app/shell/commands-keymap/keymap.js");
   assert.ok(km.includes('["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"]'));
   assert.ok(!/\["F6","focus-pane-other"\]/.test(km), "F6 cycles parts (panes included), not only panes");
-  const dock = read("app/editor/dock.js");
-  assert.ok(dock.includes('"general.layoutByKind"') && read("app/editor/prefs.js").includes('"general.layoutByKind": ["editor/dock.js"]'), "Preferences reader for the auto switch");
+  const dock = read("app/shell/workbench/dock.js");
+  assert.ok(dock.includes('"general.layoutByKind"') && read("app/shell/prefs-theme-i18n/prefs.js").includes('"general.layoutByKind": ["shell/workbench/dock.js"]'), "Preferences reader for the auto switch");
   for (const a of ["move-panel", "zen-mode", "layout-save", "focus-part-next"]) assert.ok(read("mcp/commands.py").includes('"' + a + '": I(VIEW)'), "headless coverage: " + a);
-  assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(read("app/editor/dock.css")), "dock.css uses tokens only");
+  assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(/i.test(read("app/shell/workbench/dock.css")), "dock.css uses tokens only");
 }
 console.log("dock ok");

@@ -3,10 +3,10 @@
 // resolution, Nets panel summary, PCB List bulk edit, online DRC, shortcut contexts.
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");require("../../app/checks/drc.js");require("../../app/editor/keymap.js");require("../../app/pcb/length-tuning.js");
-require("../../app/editor/keymap-editor.js");
-require("../../app/editor/nav-common.js");require("../../app/editor/palette.js");require("../../app/editor/crossprobe.js");
-require("../../app/checks/drc-view.js");require("../../app/editor/nets-panel.js");require("../../app/pcb/pcb-list.js");
+require("../../app/checks/rules.js");require("../../app/checks/drc.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/pcb/length-tuning.js");
+require("../../app/shell/commands-keymap/keymap-editor.js");
+require("../../app/shell/workbench/nav-common.js");require("../../app/shell/palette-search/palette.js");require("../../app/shell/navigation/crossprobe.js");
+require("../../app/checks/drc-view.js");require("../../app/shell/navigation/nets-panel.js");require("../../app/pcb/pcb-list.js");
 require("../support/drc-geometry.cjs");
 const A=Waffle,C=WaffleNavCommon,P=WafflePalette,X=WaffleCrossProbe,N=WaffleNetsPanel,L=WafflePCBList,D=WaffleDRCView;
 const now=()=>globalThis.performance?.now?.()??Date.now();

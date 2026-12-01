@@ -9,7 +9,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DESKTOP_RELEASE = ROOT / "app/editor/update-check.js"
+DESKTOP_RELEASE = ROOT / "app/shell/workbench/update-check.js"
 CORPUS = ROOT / "tests" / "fixtures" / "compat"
 GUARD = CORPUS / "guard.json"
 NATIVE_CORPUS = ROOT / "tests/fixtures/format-2"

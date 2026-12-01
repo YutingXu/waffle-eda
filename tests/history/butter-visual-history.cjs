@@ -1,11 +1,11 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-require("../../app/automation/command-broker.js");
+require("../../app/shell/commands-keymap/command-broker.js");
 for (const name of ["uuid-v7","model","proposal","undo-store","history-panel","history-edits",
     "visual-history","nav-common","history-session","selection-clipboard","paste-plan","edit-selection",
     "clip-history","butter-visualHistory"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const descriptor = require("../../app/automation/descriptors/visual-history.json");
+const descriptor = require("../../app/shell/commands-keymap/descriptors/visual-history.json");
 const p = Waffle.project("Session test"), doc = p.documents[0], id = Waffle.id();
 doc.items.push({kind:"label", id, x:0, y:0, text:"Filter reference", size:2.5});
 const input = JSON.stringify(p);

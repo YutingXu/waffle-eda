@@ -305,7 +305,7 @@ if (patched("H2 kicad-export.js", [WaffleKiCad.exportBoard], "keep-out rule area
   assert.deepEqual(D.affectedPours(d, cut).sort(), [a.id, b.id].sort(), "H3: a cutout edit repours the pours on its layer");
 }
 // H5: a dimension is found by the canvas index on its line and text, not only its measured points.
-if (patched("H5 canvas.js", [require("fs").readFileSync(__dirname + "/../../app/canvas/canvas.js", "utf8")], "WafflePCBDraw.dimensionPoints(i)")) {
+if (patched("H5 canvas.js", [require("fs").readFileSync(__dirname + "/../../app/shell/canvas-host/canvas.js", "utf8")], "WafflePCBDraw.dimensionPoints(i)")) {
   const dim = D.dimensionItem("linear", [[5, 3], [15, 3]], {offset: -1.5}), d = pcbDoc([dim]);
   const view = WaffleCanvas.create({getContext: () => ({}), getBoundingClientRect: () => ({width: 700, height: 400})});
   assert.ok(view.query(d, new Map(), [9.9, 1.4, 10.1, 1.6]).includes(dim), "H5: the index holds the dimension line");

@@ -18,7 +18,7 @@ from native_sample import ensure_native_host
 from folder_files import FolderError, FolderFiles
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMANDS = {c["id"]:c for c in json.loads((ROOT / "app/automation/descriptors/tables.json").read_text())["commands"]}
+COMMANDS = {c["id"]:c for c in json.loads((ROOT / "app/shell/commands-keymap/descriptors/tables.json").read_text())["commands"]}
 COMMAND_KINDS = {name: spec["kind"] for name, spec in COMMANDS.items()}
 
 

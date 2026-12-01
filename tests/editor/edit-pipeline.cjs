@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/editor/edit-pipeline.js");
+require("../../app/shell/workbench/edit-pipeline.js");
 require("../../app/kernel/transactions/undo-store.js");
 
 function harness() {
@@ -231,7 +231,7 @@ for (const [contactTime, projectionTime, firstTurn, secondTurn] of [
 }
 
 {
-  require("../../app/checks/diagnostics.js");
+  require("../../app/shell/problems-diagnostics/diagnostics.js");
   const diagnostics = globalThis.WaffleDiagnostics, capture = diagnostics.startPerformance();
   const h = harness(), p = h.pipeline, called = [];
   const cancel = p.stage("pours", "private-board", () => assert.fail("cancelled callback ran"));

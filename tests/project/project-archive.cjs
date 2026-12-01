@@ -113,7 +113,7 @@ async function main(){
 
   // The saved PDF and optional attached ZIP share an opaque read lease. A PDF-only lease
   // must not visit original inputs, models or release payloads until their use is requested.
-  require("../../app/project/project-archive-ui.js");
+  require("../../app/shell/project-io-staging/project-archive-ui.js");
   const expandedLF=enc.encode(prior.join("\n")+"\n"),expandedCRLF=enc.encode(prior.join("\r\n")+"\r\n");
   const physical=new Map([[olderRef.path,expandedCRLF],[S.IGNORE,enc.encode(S.ignoreText)]]);
   const oldEntry=S.restore(S.parse(expandedCRLF,olderRef));

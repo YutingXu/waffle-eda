@@ -59,7 +59,7 @@ later. Older Linux WebKitGTK versions show the entrance instantly, which is acce
   Never animate width, margin, padding, top or left. A thumb that changes both place and size, such as the
   segmented control's raised face, spans its track and moves a rounded `clip-path: inset()`.
 - **One exception for input glyphs:** the library's checkbox tick and radio dot grow in with
-  `background-size` (`ui/controls.css`). WebKit paints no pseudo-element on an `<input>`, so there is no
+  `background-size` (`shell/ui/controls.css`). WebKit paints no pseudo-element on an `<input>`, so there is no
   layer to scale, and the change repaints only the 14 px box (approved by the owner, 2026-11-27). No other
   rule may transition `background-size` or `background-position`; background colour may fade as any colour does.
 - **Never start from `scale(0)`.** Start at 0.95–0.97 with opacity 0.
@@ -182,7 +182,7 @@ This keeps your view continuous; it isn't decoration.
 - no `scale(0)`;
 - no ease-in curves;
 - every UI duration under 300 ms (camera tokens and the library's looping loaders excepted);
-- nothing loops except `.ui-spinner` and `.ui-progress[data-indeterminate]` in `ui/components.css`,
+- nothing loops except `.ui-spinner` and `.ui-progress[data-indeterminate]` in `shell/ui/components.css`,
   and each of those has a still path for both Reduced and the system setting;
 - every `:hover` rule that changes a transform sits inside the pointer media query;
 - a reduced-motion path for every keyframe that moves something, and for every transition that moves

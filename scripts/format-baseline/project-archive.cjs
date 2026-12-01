@@ -7,7 +7,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("nod
 const {execFileSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../.."),native=path.join(root,"native");
 require("./import-sidecars.cjs");
-for(const script of ["shared/encoding-crypto/zip","shared/encoding-crypto/vendor/zipjs-deflate","kernel/format2/format-2-models","kernel/format2/format-2-closure","project/project-archive"])
+for(const script of ["shared/encoding-crypto/zip","shared/encoding-crypto/vendor/zipjs-deflate","kernel/format2/format-2-models","kernel/format2/format-2-closure","shell/project-io-staging/project-archive"])
   require(path.join(root,"app",script+".js"));
 const F=WaffleFormat2,S=WaffleImportSidecars,Z=WaffleProjectArchive;
 const encoder=new TextEncoder();

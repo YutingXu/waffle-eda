@@ -2,8 +2,8 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/schematic/sch-objects.js");
-require("../../app/editor/nav-common.js");
-require("../../app/editor/crossprobe.js");
+require("../../app/shell/workbench/nav-common.js");
+require("../../app/shell/navigation/crossprobe.js");
 require("../../app/editor/altium-keys.js");
 require("../../app/kernel/transactions/undo-store.js");
 

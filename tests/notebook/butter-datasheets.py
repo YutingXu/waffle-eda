@@ -41,7 +41,7 @@ def coverage(project, pdf, identity, definition):
         "list-annotations": ({"id":identity}, "read"),
         "snip": (crop, "plan"),
     }
-    descriptor = json.loads((ROOT / "app/automation/descriptors/datasheets.json").read_text())
+    descriptor = json.loads((ROOT / "app/shell/commands-keymap/descriptors/datasheets.json").read_text())
     kinds = {entry["id"]:entry["kind"] for entry in descriptor["commands"]}
     assert set(cases) == set(kinds)
     prior = A["authored_files"](project.parent)
@@ -83,7 +83,7 @@ def verify_portable(project, digest, original):
 const fs = require("node:fs/promises"), path = require("node:path"), assert = require("node:assert/strict");
 for (const name of ["kernel/model/model","kernel/format2/source-file","shared/parsers/sexpr","project/revisions",
   "kernel/format2/format-2-codec","kernel/format2/format-2-units","kernel/format2/format-2-values","kernel/format2/format-2-model",
-  "kernel/format2/format-2-closure","formats/import-sidecars","shared/encoding-crypto/zip","project/project-archive"]) {
+  "kernel/format2/format-2-closure","formats/import-sidecars","shared/encoding-crypto/zip","shell/project-io-staging/project-archive"]) {
   require("./app/"+name+".js");
 }
 (async () => {

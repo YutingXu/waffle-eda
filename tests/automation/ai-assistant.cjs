@@ -6,9 +6,9 @@
 // No real network: every response below is a fixture.
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js"); require("../../app/library/parts.js"); require("../../app/kernel/model/spatial.js"); require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js"); require("../../app/checks/connectivity.js"); require("../../app/editor/keymap.js"); require("../../app/kernel/transactions/proposal.js");
+require("../../app/checks/rules.js"); require("../../app/checks/connectivity.js"); require("../../app/shell/commands-keymap/keymap.js"); require("../../app/kernel/transactions/proposal.js");
 require("../../app/checks/drc.js"); require("../../app/checks/erc.js"); require("../../app/formats/bom.js"); require("../../app/notebook/annotate.js");
-require("../../app/kernel/runtime/atrium-api.js"); require("../../app/kernel/runtime/extension-host-worker.js"); require("../../app/extension-host/extensions.js");
+require("../../app/kernel/runtime/atrium-api.js"); require("../../app/kernel/runtime/extension-host-worker.js"); require("../../app/shell/extension-host/extensions.js");
 require("../../app/extensions/manifests.js"); require("../../app/automation/ai.js");
 const agent = require("../../extensions/ai-assistant/agent.js");
 const tools = require("../../extensions/ai-assistant/tools.js");

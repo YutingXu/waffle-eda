@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
-if (!globalThis.WaffleReleasePreview && typeof require === "function") require("../formats/release-preview.js");
+if (!globalThis.WaffleReleasePreview && typeof require === "function") require("../shell/project-io-staging/release-preview.js");
 if (!globalThis.WaffleXML && typeof require === "function") require("../shared/parsers/mcad-xml.js");
 
 // Altium Database Library (.DbLib / .SVNDbLib) CSV/XLSX migration wizard.

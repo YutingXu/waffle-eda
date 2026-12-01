@@ -56,7 +56,7 @@
   .sig-row {min-block-size:var(--ctl-h-touch);justify-content:center}
 }
 
-/* A same-row caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md › Field text alignment). */
+/* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment). */
 @supports (text-box: trim-both cap alphabetic) {
   .sig-value-row > .sig-input-label, .sig-name, .sig-group > span:first-child {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
 }

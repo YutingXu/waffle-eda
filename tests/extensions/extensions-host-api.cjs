@@ -7,9 +7,9 @@
 // Extension code runs in a separate realm (tests/extensions/extension-realm.js), joined to the host only by JSON.
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/editor/keymap.js");require("../../app/kernel/transactions/proposal.js");
-require("../../app/history/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/extension-host/extensions.js");
-require("../../app/extensions/manifests.js");require("../../app/native-bridge/external-tools.js");
+require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
+require("../../app/history/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");
+require("../../app/extensions/manifests.js");require("../../app/shell/project-io-staging/external-tools.js");
 const {realmWorker}=require("./extension-realm.js");
 const X=WaffleExtensions;
 const pkg=(manifest,main)=>({"waffle-extension.json":JSON.stringify({version:"1.0.0",apiVersion:1,main:"main.js",name:manifest.id,...manifest}),"main.js":main});
@@ -243,16 +243,16 @@ const done=(async()=>{
   const files = Object.fromEntries(["waffle-extension.json", "main.js"].map(name => [name, fs.readFileSync(source + name, "utf8")]));
   const manifest = JSON.parse(files["waffle-extension.json"]), motionId = manifest.id;
   for (const name of ["motion-inspector.js", "motion-inspector.css"]) assert.equal(fs.existsSync(__dirname + "/../../app/editor/" + name),false);
-  for (const name of ["editor/theme-picker.js","automation/editor-command-host.js"]) {
+  for (const name of ["shell/prefs-theme-i18n/theme-picker.js","shell/commands-keymap/editor-command-host.js"]) {
     const former = fs.readFileSync(__dirname + "/../../app/" + name,"utf8");
     assert.doesNotMatch(former,/WaffleMotionInspector|motion-inspector/);
   }
   assert.deepEqual(manifest.permissions,["read:motion","ui:command","ui:panel"]);
   assert.equal(WaffleBuiltinExtensionManifests.some(e=>e.manifest.id===motionId),false);
-  require("../../app/editor/editor-motion.js");
-  require("../../app/automation/command-broker.js");
+  require("../../app/shell/workbench/editor-motion.js");
+  require("../../app/shell/commands-keymap/command-broker.js");
   require("../../app/editor/motion-service.js");
-  globalThis.WaffleButterCatalog={motion:require("../../app/automation/descriptors/motion.json")};
+  globalThis.WaffleButterCatalog={motion:require("../../app/shell/commands-keymap/descriptors/motion.json")};
   const {inspect}=WaffleMotionDiagnostics;
   let motionReads=0;
   globalThis.WaffleMotionDiagnostics={inspect(action,args){ motionReads++; return inspect(action,args); }};

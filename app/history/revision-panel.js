@@ -22,7 +22,7 @@ globalThis.WaffleRevisionPanel = (() => {
     const controls=el("div",null,"rev-controls"),area=select("Revision area"),change=select("Change type");
     const search=named(el("input", null, "ui-field"),"Find revision changes");
     search.type="search";search.placeholder="Find a designator, net or value";
-    // The library search field (ui/components.css): magnifier, match count, and the kit's clear button on focus.
+    // The library search field (shell/ui/components.css): magnifier, match count, and the kit's clear button on focus.
     const finder=el("div",null,"ui-search rev-search"),found=el("span",null,"ui-search-count");
     finder.append(WaffleNavCommon.icon("search"),search,found);
     controls.append(finder,area,change);

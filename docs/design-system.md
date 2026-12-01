@@ -8,7 +8,7 @@ these tokens. `tests/maintenance/css-tokens.py` checks authored stylesheets and 
 
 - **Colour tokens.** `app/theme.js` (`WaffleTheme.PRESETS`) is the source of truth. Dark
   is the `:root` block in `app/style.css`; Light, High Contrast and Classic are the blocks
-  in `app/editor/theme.css`. `tests/editor/theme.cjs` checks that the three files agree.
+  in `app/shell/prefs-theme-i18n/theme.css`. `tests/editor/theme.cjs` checks that the three files agree.
   `app/vscode-theme.js` maps VS Code workbench colours onto the same tokens (its `MAP`,
   `derived()` and `TEXT` tables). The other built-in themes (Ember, Fjord, Obsidian,
   Clearview, Soldermask, Haze, Vellum, High Contrast Light), user themes and extension
@@ -74,7 +74,7 @@ layer.
 
 A decoration that belongs to one element (a scroll thumb, the net-name completion over a field, the
 pin-swap hint, the timing readout, the connection flash and the note editor over a canvas) joins its
-owner's layer through `ui/owner-layer.js` (`WaffleLayer.attach`, `at`, `clip`). It is never
+owner's layer through `shell/ui/owner-layer.js` (`WaffleLayer.attach`, `at`, `clip`). It is never
 appended to the body at a high z-index: whatever is drawn over its owner then covers it too, and it is
 cut to the part of its owner that can be seen. Its own z-index only orders it among its owner's
 neighbours. The layer can outlive the owner (a menu in a body portal closes, a row is replaced), so a
@@ -83,12 +83,12 @@ with `{leave}`): `leave` runs as soon as the owner leaves the document or is hid
 `<details>`, dialog or popover, `hidden`, `display: none`), not on a later pointer event.
 A pointer drag ends when its capture ends (`pointerup`, `pointercancel` or `lostpointercapture`), even
 when its handle is removed mid-drag: every handle drags through `WafflePointerDrag.follow`
-(`ui/pointer-drag.js`), and the few canvas tools that capture the pointer themselves are listed in
+(`shell/ui/pointer-drag.js`), and the few canvas tools that capture the pointer themselves are listed in
 `layer_lint.py` with the code that ends them.
 
 Numbers above 9 are not layers. `tests/maintenance/layer_lint.py` (run by `css-tokens.py`) rejects
 them, keeps `--z-top` and `--z-alert` to the surfaces named above, and requires every resize handle to
-be one of the shared handles in `ui/components.css` (they all light in `--focus` on hover, drag and
+be one of the shared handles in `shell/ui/components.css` (they all light in `--focus` on hover, drag and
 keyboard focus).
 
 ## Shared patterns
@@ -118,7 +118,7 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   Native form submission, Escape and modal focus containment remain available.
 - **Buttons and fields.** Use `WaffleUI.button(node, variant, size)` for an ordinary
   action. Properties sections can use `host.ui.button(text, action)`. Both use the
-  Button rules in `app/ui/controls.css`. Feature styles handle placement and grouping.
+  Button rules in `app/shell/ui/controls.css`. Feature styles handle placement and grouping.
   Static markup uses `.ui-button` with `data-variant="primary"`, `"secondary"`,
   `"quiet"` or `"danger"`. Secondary is the default. Set `data-size="sm"`, `"md"`
   or `"lg"` on buttons. Use `.ui-field` on form controls
@@ -147,7 +147,7 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   control on a separate row and is not centred: it keeps its own line box (no
   cap-height trim, no field-height slot) and its place at the start of its
   row. The dialog label rule lists the label layouts that stack
-  (`ui/controls.css`), and a layout that stacks only when narrow (Preferences
+  (`shell/ui/controls.css`), and a layout that stacks only when narrow (Preferences
   and its theme fields, the footprint wizard, Multichannel, the Rules form and
   the sheet widget editor) trims its captions only while they are side by
   side. Associate the caption through a native label,
@@ -187,7 +187,7 @@ The [UI library](ui-library.md) is the full component reference. The notes below
 - **Chips, pills and badges.** Chips are `.ui-chip`: 22 px, the control radius, a hairline when off and a raised
   neutral fill when on. Badges are `.ui-badge`: `--r-pill`, `--fs-11`, `--s-6` inline padding, status ink on its
   tint (`--success` on `--tint-success`, and so on). See the [UI library](ui-library.md#chip).
-- **Close buttons.** `.ui-close` in `ui/components.css` draws the `--icon-close` mask at 16 px. Fifteen feature
+- **Close buttons.** `.ui-close` in `shell/ui/components.css` draws the `--icon-close` mask at 16 px. Fifteen feature
   close buttons (BOM, Constraints, Find and Replace, Library, Nets, Messages, PCB List, Navigator, Filter,
   Scripting, View Configuration, Selection Memory, Minimap, Variants, Clipboard and History) carry it beside
   their own class, which keeps only placement. Small remove buttons inside chips and rows (`.km-chip-x`,
@@ -359,7 +359,7 @@ component; extend the policy or add an exception here. `tests/editor/browser-no-
 | Browser shortcuts | Reload (⌘R, F5), find (⌘F, ⌘G, F3), history (⌘[, ⌘], Backspace and Alt+arrows outside fields), print, save, open, address bar, bookmarks, downloads, view source, caret browsing and page zoom are cancelled when the keymap does not handle them. On macOS the menu bar's own key equivalents are left to `main.swift`. Windows also turns off browser accelerator keys. | `shell.js`, Windows host |
 | Cursors | The arrow everywhere, as on macOS: buttons, rows and tabs never use the pointing hand. Only text links (`a[href]`, underlined link buttons) use it. Fields and selectable text show the I-beam; static text never does. Resize, move and crosshair cursors are unchanged. | `style.css` and module CSS |
 | Fields | Single-line fields never check spelling, autocorrect or autocapitalise (identifiers, numbers, net names, queries, paths) unless they set `spellcheck="true"`. Multi-line and rich text are prose and keep spelling unless they set `spellcheck="false"` (code, CSV, JSON, pin lists). macOS also turns off smart quotes, smart dashes, text replacement and link detection in every field. Inputs without an `autocomplete` attribute get `autocomplete="off"`, and autofill and password saving are off in the hosts. | `shell.js`, hosts |
-| Tooltips | `title` never shows the native tooltip: `ui/tooltip.js` moves it to the app's tooltip, which stays hidden while the control's own label is fully visible. | `ui/tooltip.js` |
+| Tooltips | `title` never shows the native tooltip: `shell/ui/tooltip.js` moves it to the app's tooltip, which stays hidden while the control's own label is fully visible. | `shell/ui/tooltip.js` |
 | Links | External http(s) links open in the system browser through `WaffleHost.openURL` (macOS, Linux); the window never navigates and no host shows a link status bubble or a force-click link preview. | `shell.js`, `bridge.js`, hosts |
 | Touch and paint | No tap highlight, no touch callout outside text, no text-size adjustment. The macOS window paints the theme background until the page's first frame, so there is no white flash. | `style.css`, macOS host |
 

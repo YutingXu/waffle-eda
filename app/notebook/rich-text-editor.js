@@ -200,7 +200,7 @@ globalThis.WaffleRichTextEditor = (() => {
     const c=globalThis.WaffleRichText.colours();s.root.style.color=c.ink;s.root.style.setProperty("--swatch", i.fill || c.paper);
     s.root.style.setProperty("--rn-field",c.field);s.root.style.setProperty("--rn-broken",c.broken);
     const w=Math.max(55,Math.abs(i.w)*scale),h=Math.max(40,Math.abs(i.h)*scale);
-    // Viewport points, less the origin of the canvas layer the editor joined (ui/owner-layer.js).
+    // Viewport points, less the origin of the canvas layer the editor joined (shell/ui/owner-layer.js).
     const o=globalThis.WaffleLayer.origin(s.root.parentElement);
     Object.assign(s.root.style,{left:sx-o.x+"px",top:sy-o.y+"px",width:w+"px",height:h+"px",maxHeight:Math.max(44,bottom-sy-7)+"px",padding:1.25*scale+"px",
       fontSize:(i.size||2.7)*scale+"px",fontFamily:'"'+F.familyName(s.font===i.richText.font?F.fontFor(i):s.font)+'"'});
@@ -269,7 +269,7 @@ globalThis.WaffleRichTextEditor = (() => {
     s.root.spellcheck=true;s.root.setAttribute("aria-autocomplete","list");s.root.setAttribute("aria-controls",s.list.id);
     s.url.dataset.fieldFace="paper";s.url.hidden=s.bar.hidden=true;s.tools.classList.add("rn-tools");toolset(s,kit);
     // The editor, its tools and field list belong to the canvas: they join its layer, so menus, floating
-    // panels and dialogs over the canvas cover them (ui/owner-layer.js).
+    // panels and dialogs over the canvas cover them (shell/ui/owner-layer.js).
     for(const n of [s.root,s.tools,s.list])globalThis.WaffleLayer.attach(n,s.host.canvas());for(const b of item.richText.blocks)s.root.append(blockNode(b));s.initial=JSON.stringify(readBody(s));
     function input(e){if(e.isComposing)return;shortcuts(s);suggestions(s);position(s,false);}
     s.root.addEventListener("beforeinput",e=>{
@@ -306,7 +306,7 @@ globalThis.WaffleRichTextEditor = (() => {
     globalThis.addEventListener("resize",()=>position(s),{signal});const release=["change","document","replace","panes"].map(t=>host.on?.(t,()=>position(s,false)));s.unsub=()=>release.forEach(fn=>fn?.());
     position(s);s.root.focus({preventScroll:true});endAt(s.root.lastElementChild);return true;
   }
-  // Leaving the project (project/leave-project.js): an unfinished note asks once, as a review note (a sticky note or
+  // Leaving the project (shell/project-io-staging/leave-project.js): an unfinished note asks once, as a review note (a sticky note or
   // a callout) or as a notebook note, and closes unsaved at the commit.
   function unfinished(review) {
     const s=session;

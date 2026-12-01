@@ -1,5 +1,5 @@
 "use strict";
-// Output job sets (app/formats/output-jobs.js): format and validation, presets with
+// Output job sets (app/shell/project-io-staging/output-jobs.js): format and validation, presets with
 // board-house layouts, the headless runner, manifest checksums, DRC/ERC
 // thresholds, ZIP packaging, path safety and the asynchronous runner.
 require("../support/utc.cjs");   // job folders carry the local date of a fixed instant
@@ -248,7 +248,7 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
 // ---- Asynchronous runner with progress and an asynchronous PDF -----------------
 globalThis.__testDone = (async () => {
   const p = project(), events = [];
-  require("../../app/checks/diagnostics.js");
+  require("../../app/shell/problems-diagnostics/diagnostics.js");
   const one = {name:"Synthetic",outputs:[{kind:"readme"}]}, original = J.run(p, one, {date});
   const recording = WaffleDiagnostics.startPerformance();
   try {

@@ -1,11 +1,11 @@
 "use strict";
-// WaffleI18n (app/editor/i18n.js): define/t, ICU plurals and selects, Intl formatting, locale choice,
+// WaffleI18n (app/shell/prefs-theme-i18n/i18n.js): define/t, ICU plurals and selects, Intl formatting, locale choice,
 // English fallback; the extracted catalogues (app/locales/*.js); and WaffleI18nDOM's text
-// matching (app/editor/i18n-dom.js) for the shell's menus, status bar and dialog buttons.
+// matching (app/shell/prefs-theme-i18n/i18n-dom.js) for the shell's menus, status bar and dialog buttons.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh i18n).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const app = path.join(__dirname, "../../app");
-require("../../app/editor/i18n.js");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 // The eager shim: English and {name} only, no catalogue.
 {
   const S = WaffleI18n;
@@ -16,9 +16,9 @@ require("../../app/editor/i18n.js");
   assert.equal(S.text("Ready", "status"), "Ready");
   assert.equal(S.locale(), "en");
   assert.equal(S.available, undefined, "the locale list lives in the core");
-  assert.ok(fs.readFileSync(path.join(app, "editor/i18n.js")).length <= 1024, "the eager shim stays small");
+  assert.ok(fs.readFileSync(path.join(app, "shell/prefs-theme-i18n/i18n.js")).length <= 1024, "the eager shim stays small");
 }
-require("../../app/editor/i18n-core.js");
+require("../../app/shell/prefs-theme-i18n/i18n-core.js");
 const I = WaffleI18n;
 assert.ok(I.core && I === WaffleI18nCore, "the core replaces the shim");
 assert.equal(I.t("shim.hi", {name: "Bo"}), "Hi Bo", "and keeps its English");
@@ -105,7 +105,7 @@ assert.equal(I.catalogue("en-XA")["menu.file"], xa["menu.file"]);
   assert.equal(I.t("menu.file"), xa["menu.file"]);
 
   // ---- WaffleI18nDOM text matching ------------------------------------------------------------------
-  require("../../app/editor/i18n-dom.js");
+  require("../../app/shell/prefs-theme-i18n/i18n-dom.js");
   const D = WaffleI18nDOM;
   D.apply("en", "en-XA");
   assert.equal(D.translate("New Project…", ["menu"]), xa["menu.new_project_more"], "menu label");
@@ -130,7 +130,7 @@ assert.equal(I.catalogue("en-XA")["menu.file"], xa["menu.file"]);
   assert.deepEqual(seen, ["en>en-XA", "en-XA>en"]);
   off();
   // Keymap command titles are extracted per id (cmd.<id>, cmd.<id>.<kind>, cmd.<id>.short).
-  const km = fs.readFileSync(path.join(app, "editor/keymap.js"), "utf8");
+  const km = fs.readFileSync(path.join(app, "shell/commands-keymap/keymap.js"), "utf8");
   assert.ok(km.includes('["new","' + en["cmd.new"] + '"'), "cmd.new is the keymap title");
   assert.equal(en["cmd.route.pcb"], "Route track");
   console.log("i18n ok:", keys.length, "keys");

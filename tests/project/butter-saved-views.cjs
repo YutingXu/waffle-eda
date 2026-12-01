@@ -17,7 +17,7 @@ for (const member of members) {
   if (member.kind === "library") project.library.push(M.library(file));
   else project.documents.push(M.document(file,{name:member.name}));
 }
-const descriptor = require("../../app/automation/descriptors/saved-views.json"), [copper, schematic] = project.savedViews;
+const descriptor = require("../../app/shell/commands-keymap/descriptors/saved-views.json"), [copper, schematic] = project.savedViews;
 const command = (name, args, context = {}) => B.invoke("savedViews", descriptor.commands.find(s => s.id === name), args,
   {project, source:"mcp", revision:1, scope:project, ...context}, (receipt, {ops, file, commit}) => {commit();return {...receipt, ops, file};});
 

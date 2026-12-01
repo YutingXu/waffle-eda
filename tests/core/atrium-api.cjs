@@ -4,7 +4,7 @@
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/checks/altium-rules.js");
 require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/formats/bom.js");require("../../app/pcb/length-tuning.js");
-require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/automation/scripting.js");
+require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
 const A=Waffle,API=WaffleAPI,S=WaffleScripting;
 const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
 const ref=(p,doc,r)=>p.documents.find(d=>d.id===doc.id).items.find(i=>i.ref===r);

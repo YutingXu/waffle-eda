@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 for (const name of ["uuid-v7","model","link-record","design-query-record","calculation-records","datasheet-record","links","undo-store","proposal","butter","butter-links"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const A = globalThis.Waffle, L = globalThis.WaffleLinks, B = globalThis.WaffleButter, U = globalThis.WaffleUndoStore;
-const descriptors = require("../../app/automation/descriptors/links.json").commands;
+const descriptors = require("../../app/shell/commands-keymap/descriptors/links.json").commands;
 const project = A.project("Project links", []);
 const [sheet, board] = project.documents;
 const part = {id:A.id(),kind:"part",ref:"U1",def:A.id(),x:4,y:8,pinNets:{}};

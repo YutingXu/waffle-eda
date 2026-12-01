@@ -124,7 +124,7 @@ globalThis.WaffleCollabPresence = (() => {
     }
     node.replaceChildren(icon.cloneNode(true));
   }
-  // A library avatar (ui/components.css): 14 px, an identity hue, editing (active), viewing (away) or a stale lock.
+  // A library avatar (shell/ui/components.css): 14 px, an identity hue, editing (active), viewing (away) or a stale lock.
   function avatar(name, state, title, key) {
     const a = el("span", null, "ui-avatar collab-badge");
     a.dataset.size = "sm"; a.dataset.hue = String(colourIndex(key || name)); a.dataset.state = state;

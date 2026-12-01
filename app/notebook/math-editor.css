@@ -1,4 +1,4 @@
-/* A centred sheet in the dialog safe area (ui/controls.css); narrow windows dock it to the top. */
+/* A centred sheet in the dialog safe area (shell/ui/controls.css); narrow windows dock it to the top. */
 .math-editor {
   box-sizing: border-box;
   width: min(46rem, var(--dialog-avail-w));

@@ -1,5 +1,5 @@
 "use strict";
-// WaffleThemes (app/editor/theme-library.js): the atrium-theme v1 schema and its validation (untrusted
+// WaffleThemes (app/shell/prefs-theme-i18n/theme-library.js): the atrium-theme v1 schema and its validation (untrusted
 // input: colours only), derivation from a few base colours, the built-in themes, user and extension
 // themes, the pre-paint cache in WaffleTheme, and the copper-layer ΔE report.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh theme-library).
@@ -7,10 +7,10 @@ const assert = require("node:assert/strict");
 const store = new Map(), storage = {getItem:k => store.has(k) ? store.get(k) : null, setItem:(k, v) => store.set(k, String(v)), removeItem:k => store.delete(k)};
 Object.defineProperty(globalThis, "localStorage", {value:storage, configurable:true, writable:true});
 require("../../app/kernel/model/model.js");
-require("../../app/editor/theme.js");
+require("../../app/shell/prefs-theme-i18n/theme.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/schematic/sch-appearance.js");
-require("../../app/editor/theme-library.js");
+require("../../app/shell/prefs-theme-i18n/theme-library.js");
 const T = WaffleTheme, L = WaffleThemes, C = T.color, PCB = WafflePCBAppearance;
 T.useStorage(storage);
 

@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/canvas/canvas-input.js");
-require("../../app/editor/editor-motion.js");
+require("../../app/shell/canvas-host/canvas-input.js");
+require("../../app/shell/workbench/editor-motion.js");
 const input=WaffleCanvasInput;
 globalThis.window=globalThis;
 class EventData {

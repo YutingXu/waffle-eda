@@ -12,7 +12,7 @@ async function fresh(browser, run, settings) {
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => {
     if (request.url().endsWith("/automation/legacy-command-contract.js")) legacyContractRequests.push(request.url());
-    if (request.url().endsWith("/ui/commit-graph.js")) graphRequests.push(request.url());
+    if (request.url().endsWith("/shell/ui/commit-graph.js")) graphRequests.push(request.url());
     if (request.url().endsWith("/checks/connectivity.js")) pcbConnectivityRequests.push(request.url());
   });
   page.setDefaultTimeout(8000);
@@ -61,7 +61,7 @@ async function editingCommandDemand(browser) {
   try {
     await page.addInitScript(() => {
       const pending = new Map(), append = Element.prototype.append;
-      const held = new Set(["pcb/smart-guides.js","schematic/sch-place.js","editor/context-menu.js"]);
+      const held = new Set(["pcb/smart-guides.js","schematic/sch-place.js","shell/workbench/context-menu.js"]);
       globalThis.releaseCommandModule = name => {
         const load = pending.get(name);
         if (!load) return false;
@@ -141,7 +141,7 @@ async function editingCommandDemand(browser) {
     assert.equal(await more.getAttribute("aria-expanded"),"false");
     await more.press("ArrowDown");
     assert.equal(await page.evaluate(() => !!globalThis.WaffleContextMenu),false,"the first status use waits for Context Menu");
-    await page.waitForFunction(() => releaseCommandModule("editor/context-menu.js"));
+    await page.waitForFunction(() => releaseCommandModule("shell/workbench/context-menu.js"));
     const menu = page.getByRole("menu",{name:"More status controls",exact:true});
     for (let presses = 1; presses <= 2; presses++) {
       await menu.waitFor();

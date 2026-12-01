@@ -10,7 +10,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/editor/about.js | modal | 1 | About Waffle EDA and Licenses and notices |
+| app/shell/workbench/about.js | modal | 1 | About Waffle EDA and Licenses and notices |
 | app/automation/ai.js | modal | 1 | AI integration and proposed edit review |
 | app/formats/altium-project-export.js | modal | 1 | Export Altium project |
 | app/notebook/annotate.js | modal | 1 | Annotate schematics |
@@ -35,29 +35,29 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/checks/drc-fixes.js | popover | 1 | Suggested fixes |
 | app/schematic/dynamic-symbol.js | modal | 1 | Dynamic Connector Pins |
 | app/schematic/eco.js | modal | 1 | Update PCB, Update Schematics, Sync Settings and ECO file review |
-| app/project/editor-files.js | modal | 1 | Import report, text prompt and file compatibility confirmation |
-| app/editor/editor-key-dialogs.js | modal | 1 | Grid picker |
+| app/shell/project-io-staging/editor-files.js | modal | 1 | Import report, text prompt and file compatibility confirmation |
+| app/shell/commands-keymap/editor-key-dialogs.js | modal | 1 | Grid picker |
 | app/checks/erc.js | modal | 1 | Project options |
-| app/extension-host/extension-dev.js | modal | 1 | Set up an extension development server |
-| app/extension-host/extension-dev.js | modeless | 1 | Extension development console |
-| app/extension-host/extension-registry.js | modal | 1 | Extension gallery |
-| app/extension-host/extensions.js | modal | 2 | Extension UI prompts and extension manager |
-| app/extension-host/extensions.js | modeless | 1 | Extension-contributed dialogs |
+| app/shell/extension-host/extension-dev.js | modal | 1 | Set up an extension development server |
+| app/shell/extension-host/extension-dev.js | modeless | 1 | Extension development console |
+| app/shell/extension-host/extension-registry.js | modal | 1 | Extension gallery |
+| app/shell/extension-host/extensions.js | modal | 2 | Extension UI prompts and extension manager |
+| app/shell/extension-host/extensions.js | modeless | 1 | Extension-contributed dialogs |
 | app/formats/fab-outputs.js | modal | 1 | Fabrication outputs |
 | app/formats/fab-presets.js | modal | 1 | Fab preset |
 | app/formats/fab-profiles.js | modal | 1 | Fab profiles |
 | app/pcb/fanout.js | modal | 1 | Fanout |
 | app/editor/find-replace.js | modeless | 1 | Find and Replace Text |
-| app/project/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
+| app/shell/project-io-staging/foreign-draft-ui.js | modal | 1 | Close or restore a foreign project draft |
 | app/history/git-picker.js | modal | 2 | Choose a revision and set up the Waffle merge driver |
 | app/pcb/hdi.js | modal | 1 | HDI Via Setup |
 | app/history/history-panel.js | modal | 2 | Restore a version and Restore for everyone |
 | app/workers/import-worker-client.js | modal | 1 | Choose design files |
-| app/canvas/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
+| app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input Diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 2 | Command palette in palette.js and Component library in editor.js |
 | app/checks/insights-ui.js | popover | 1 | Insight details |
 | app/editor/find-similar-dialog.js | modal | 1 | Find Similar Objects on boards and schematics |
-| app/editor/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
+| app/shell/commands-keymap/keymap-editor.js | modal | 1 | Keyboard shortcuts editor |
 | app/pcb/layer-sets.js | modal | 1 | Layer sets |
 | app/pcb/length-tuning.js | modal | 2 | Length properties and Length tuning |
 | app/library/library-editor.js | modal | 1 | New component |
@@ -77,14 +77,14 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/analysis/pdn-view.js | modeless | 1 | PDN Analyzer |
 | app/pcb/pin-swap.js | modeless | 1 | Automatic Net/Pin Optimizer |
 | app/pcb/polygon-pour.js | modal | 1 | Polygon Pour |
-| app/editor/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/editor/toolbars-page.js, registered by app/editor/bars.js) |
+| app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/formats/print.js | modal | 1 | Print and Export PDF |
 | app/formats/print-report.js | modal | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
-| app/project/project-archive-ui.js | modal | 2 | Archive and project file selection |
-| app/native-bridge/project-windows.js | modal | 1 | Project window location |
-| app/project/recover.js | modal | 1 | Recover unsaved work, Recover and Crash Diagnostics |
+| app/shell/project-io-staging/project-archive-ui.js | modal | 2 | Archive and project file selection |
+| app/shell/project-io-staging/project-windows.js | modal | 1 | Project window location |
+| app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work, Recover and Crash Diagnostics |
 | app/library/related-parts.js | modal | 1 | Related components |
-| app/formats/release-ui.js | modal | 1 | Release |
+| app/shell/project-io-staging/release-ui.js | modal | 1 | Release |
 | app/history/review-annotate.js | popover | 1 | Add comment on canvas |
 | app/history/review-comments.js | modal | 1 | Add Comment to a review |
 | app/history/revision-panel.js | modal | 1 | Change table |
@@ -93,27 +93,27 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/checks/rules.js | modal | 1 | Rules and Constraints Editor |
 | app/schematic/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
 | app/schematic/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
-| app/automation/scripting.js | modal | 1 | Save script |
+| app/shell/commands-keymap/scripting.js | modal | 1 | Save script |
 | app/editor/selection-memory.js | popover | 1 | Selection Memory |
 | app/notebook/sheet-widget-editor.js | modal | 1 | Edit sheet widget |
 | app/analysis/si.js | modeless | 1 | Signal Integrity Analyzer |
 | app/pcb/stackup.js | modal | 1 | Layer Stack Manager |
-| app/editor/start-page.js | modal | 1 | New project and project templates |
+| app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
 | app/formats/step-export.js | modal | 1 | Export 3D model |
 | app/analysis/stress.js | modal | 1 | Component Stress |
 | app/editor/support-placement.js | popover | 1 | Support component placement |
 | app/library/symbols.js | modal | 1 | Symbol styles and skipped mappings report |
 | app/notebook/table-editor.js | modal | 1 | Edit full table |
 | app/pcb/teardrops.js | modal | 1 | Teardrops |
-| app/editor/theme-editor.js | modal | 1 | Theme editor and customization |
-| app/editor/theme-picker.js | modal | 1 | Quick theme picker |
+| app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
+| app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
 | app/analysis/thermal-view.js | modeless | 1 | Thermal Analyzer |
-| app/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
+| app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
 | app/project/variants.js | modal | 1 | Variants |
 | app/pcb/via-fence.js | modeless | 1 | Via fencing |
 | app/pcb/via-stubs.js | modal | 1 | Via stub report |
 | app/pcb/viastack.js | modal | 2 | Via stack and Via templates |
-| app/project/view-config.js | popover | 1 | View Configuration |
+| app/shell/navigation/view-config.js | popover | 1 | View Configuration |
 | app/canvas/view3d.js | popover | 1 | 3D view options |
 | app/history/visual-history.js | modal | 1 | Create Git branch from a selected commit |
 | app/editor/vscode-keys.js | modal | 1 | Import VS Code keybindings |
@@ -126,33 +126,33 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | --- | --- | ---: | --- |
 | app/schematic/altium-tools.js | shell | 1 | Align Objects |
 | app/automation/ai-ui.js | shell | 2 | Ask AI: clear activity and forget a provider key |
-| app/editor/workspace-tools.js | shell | 1 | Review changes, shared by AI suggestions and macro replays |
+| app/shell/workbench/workspace-tools.js | shell | 1 | Review changes, shared by AI suggestions and macro replays |
 | app/project/links-ui.js | shell | 4 | Links: target picker, remove link, broken link and open link |
 | app/automation/macros-ui.js | shell | 4 | Macros: delete, import, run parameters and export |
 | app/checks/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |
-| app/native-bridge/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
-| app/editor/context-menu.js | shell | 2 | Save before closing a project and DRC rule explanation |
+| app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
+| app/shell/workbench/context-menu.js | shell | 2 | Save before closing a project and DRC rule explanation |
 | app/notebook/datasheet-reader.js | shell | 2 | Download a datasheet and Embed a datasheet |
-| app/project/doc-tabs.js | shell | 1 | Save before closing one or more document tabs |
-| app/editor/dock.js | shell | 3 | Save current layout, Workspace layouts and Move panel |
+| app/shell/navigation/doc-tabs.js | shell | 1 | Save before closing one or more document tabs |
+| app/shell/workbench/dock.js | shell | 3 | Save current layout, Workspace layouts and Move panel |
 | app/checks/drc-inspector.js | shell | 1 | Waive Problem |
 | app/checks/drc-waivers.js | shell | 2 | Waive Violation and DRC Waivers |
 | app/editor/drop-ui.js | shell | 1 | Approve drop (butter.drop): large files and STEP models that change a shared footprint |
-| app/project/folder-project-ui.js | shell | 2 | Private draft recovery, missing or externally changed files, dependent saves and saved conflict review |
+| app/shell/project-io-staging/folder-project-ui.js | shell | 2 | Private draft recovery, missing or externally changed files, dependent saves and saved conflict review |
 | app/history/git-picker.js | shell | 2 | Commit staged project files and retry a comparison |
 | app/history/history-entry.js | shell | 1 | Retry opening History |
 | app/history/history-view.js | shell | 1 | Create Git branch at a commit |
-| app/formats/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
-| app/project/native-member-ui.js | shell | 1 | Standalone library component details and editing |
-| app/editor/prefs-controls.js | shell | 2 | Confirm Restore Defaults and enable selected settings from imports |
-| app/editor/prefs-storage.js | shell | 1 | Confirm Reset all settings |
-| app/project/project-connections.js | shell | 1 | Project connections |
+| app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
+| app/shell/project-io-staging/native-member-ui.js | shell | 1 | Standalone library component details and editing |
+| app/shell/prefs-theme-i18n/prefs-controls.js | shell | 2 | Confirm Restore Defaults and enable selected settings from imports |
+| app/shell/prefs-theme-i18n/prefs-storage.js | shell | 1 | Confirm Reset all settings |
+| app/shell/navigation/project-connections.js | shell | 1 | Project connections |
 | app/formats/release-odb.js | shell | 1 | ODB++ fidelity report (butter.odb) |
 | app/analysis/sim-menu.js | shell | 1 | Simulate |
-| app/editor/start-page.js | shell | 1 | Offline Getting started guide |
-| app/editor/update-check.js | shell | 1 | Check for Updates |
+| app/shell/workbench/start-page.js | shell | 1 | Offline Getting started guide |
+| app/shell/workbench/update-check.js | shell | 1 | Check for Updates |
 | app/editor/welcome.js | shell | 1 | Customise Waffle |
-| app/editor/whats-new.js | shell | 1 | What’s New |
+| app/shell/workbench/whats-new.js | shell | 1 | What’s New |
 
 ## Library dialog workflows
 

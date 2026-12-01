@@ -460,7 +460,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     }
     async function archiveSaved({record,read,readBatch,strictModels,snapshotId}) {
       if (!globalThis.WaffleProjectArchive && typeof importScripts === "function")
-        importScripts("../../formats/import-sidecars.js","./format-2-closure.js","../../shared/encoding-crypto/zip.js","../../project/project-archive.js");
+        importScripts("../../formats/import-sidecars.js","./format-2-closure.js","../../shared/encoding-crypto/zip.js","../../shell/project-io-staging/project-archive.js");
       const archive = globalThis.WaffleProjectArchive, side = globalThis.WaffleImportSidecars;
       const {path:manifestPath} = record;
       let refs;

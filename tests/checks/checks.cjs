@@ -1,5 +1,5 @@
 "use strict";
-// The unified check engine (app/checks/checks.js):
+// The unified check engine (app/shell/problems-diagnostics/checks.js):
 //   - the registry covers every DRC rule type, ERC check, DFM check and Design Insight, under stable ids;
 //   - the adapters turn each engine's own output into the one violation shape without losing or merging
 //     anything, on the native design corpus and original public PiDP board (keys are stable, positions are not part of them, and a
@@ -274,8 +274,8 @@ function drain(budget = 100, order = []) {
 }
 
 test("one scheduler: layout rules first, hints and live ERC at idle, abandon, slices, covered windows", () => {
-  require("../../app/canvas/canvas-hover.js");
-  require("../../app/checks/problem-marks.js");
+  require("../../app/shell/canvas-host/canvas-hover.js");
+  require("../../app/shell/problems-diagnostics/problem-marks.js");
   require("../../app/checks/insights-ui.js");
   const pkg = {id: "pkg", footprint: {pads: [{kind: "pad", number: "1", layer: "Top", x: 0, y: 0, w: .5, h: 1, shape: "rect"}], shapes: []}};
   const res = {id: "res", name: "R", prefix: "R", symbol: {pins: [{number: "1", name: "1", x: 0, y: 0, electrical: 4}, {number: "2", name: "2", x: 10, y: 0, electrical: 4}]}, footprint: pkg.footprint};

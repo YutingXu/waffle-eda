@@ -167,7 +167,7 @@ globalThis.__testDone = (async () => {
   // ---- The Fabrication Outputs dialog (a minimal DOM): opened on stale pours, it fills them and its
   // analysis refreshes by itself; a download waits for the fill; closing it mid-fill saves nothing.
   {
-    require("../../app/editor/nav-common.js");
+    require("../../app/shell/workbench/nav-common.js");
     class Node {
       constructor(tag) {
         this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.dataset = {}; this.hidden = false;
@@ -211,7 +211,7 @@ globalThis.__testDone = (async () => {
     }
     globalThis.document = {createElement: tag => new Node(tag), body: new Node("body")};
     globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
-    require("../../app/ui/dialog.js");
+    require("../../app/shell/ui/dialog.js");
     globalThis.WaffleShell = {adoptDialog: WaffleUI.adoptDialog};
     const p = project(), H = editor(p);
     PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(H);

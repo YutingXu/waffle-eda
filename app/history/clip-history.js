@@ -513,7 +513,7 @@ globalThis.WaffleClipHistory = (() => {
   }
   const ICON = {pin: "M9 4h6M10 4v5l-3 4h10l-3-4V4M12 13v7", rename: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4"};
   function iconButton(cls, label, path, fn) {
-    // A small library icon button (ui/components.css); the pin's pressed state is the library's.
+    // A small library icon button (shell/ui/components.css); the pin's pressed state is the library's.
     const b = el("button", "ui-icon-button clip-btn " + cls); b.type = "button"; b.dataset.size = "sm"; b.tabIndex = -1; b.title = label; b.setAttribute("aria-label", label);
     if (path) b.append(icon(path));
     b.addEventListener("click", ev => { ev.stopPropagation(); fn(); });

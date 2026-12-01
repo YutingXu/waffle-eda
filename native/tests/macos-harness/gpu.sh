@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Hardware-accelerated board renderer (app/canvas/canvas-gpu.js; docs/design/gpu-renderer.md) in WKWebView:
+# Hardware-accelerated board renderer (app/shell/canvas-host/canvas-gpu.js; docs/design/gpu-renderer.md) in WKWebView:
 # the 2D canvas against WebGL2 on the 25.6k-object board with nets and ten pours, through the real Desktop
 # class (tests/canvas/perf-gpu.js; the Chrome run is scripts/perf-gpu.sh). Prints the JSON; nothing is budgeted.
 # Usage: native/tests/macos-harness/gpu.sh [work-folder]   (numbers: <work-folder>/gpu-bench.json)

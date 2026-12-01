@@ -5,7 +5,7 @@ require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/pcb/pcb-appearance.js");
-require("../../app/canvas/canvas.js");
+require("../../app/shell/canvas-host/canvas.js");
 require("../../app/kernel/transactions/undo-store.js");
 const A=Waffle, spatial=WaffleSpatial;
 const argv=new Set(process.argv.slice(2));

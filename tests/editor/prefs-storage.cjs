@@ -10,8 +10,8 @@ const storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.se
   key:i=>[...store.keys()][i]??null,get length(){return store.size;}};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
 require("../../app/kernel/model/model.js");
-require("../../app/editor/prefs.js");
-require("../../app/editor/prefs-storage.js");
+require("../../app/shell/prefs-theme-i18n/prefs.js");
+require("../../app/shell/prefs-theme-i18n/prefs-storage.js");
 const P=WafflePrefs,S=WafflePrefsStorage;
 
 // Kinds, prefixes and registration.
@@ -34,7 +34,7 @@ S.register("waffle.test.tool.v1","state");assert.equal(S.kind("waffle.test.tool.
 S.register("atrium.test.tool.v1","setting");assert.equal(S.kind("atrium.test.tool.v1"),"setting");
 
 // Every registered key gets a distinctive value (prefixes get two members).
-const SOURCE=fs.readFileSync(path.join(__dirname,"../../app/editor/prefs-storage.js"),"utf8");
+const SOURCE=fs.readFileSync(path.join(__dirname,"../../app/shell/prefs-theme-i18n/prefs-storage.js"),"utf8");
 const registered=[...new Set([...SOURCE.matchAll(/"((?:atrium|waffle)[.\-][A-Za-z0-9._:\-]*)"/g)].map(m=>m[1]))].filter(k=>S.kind(k));
 registered.push("atrium.test.tool.v1");
 assert.ok(registered.length>=45,"registered keys found: "+registered.length);
@@ -122,9 +122,9 @@ for(const {file,src} of SOURCES){
   for(const line of src.split("\n"))if(cand.test(line))for(const m of line.matchAll(lit)){const k=m[1];if(!S.kind(k)&&!(k in LEFT_OUT))missing.push(file+": "+k);}
 }
 if(missing.length)console.log("MISSING "+missing.join(" | "));
-assert.deepEqual(missing,[],"register these in app/editor/prefs-storage.js or list them in LEFT_OUT");
+assert.deepEqual(missing,[],"register these in app/shell/prefs-theme-i18n/prefs-storage.js or list them in LEFT_OUT");
 // Every current key has a producer. Older path-indexed Git history remains eligible for reset.
-const all=SOURCES.filter(m=>m.file!=="editor/prefs-storage.js").map(m=>m.src).join("\n");
+const all=SOURCES.filter(m=>m.file!=="shell/prefs-theme-i18n/prefs-storage.js").map(m=>m.src).join("\n");
 assert.ok(!all.includes('"'+gitSeenV1+'"'),"the old path-indexed history is retained only for reset");
 for(const k of registered)if(k!=="atrium.test.tool.v1"&&k!==gitSeenV1)assert.ok(all.includes('"'+k+'"'),k+" is registered but no module uses it");
 console.log("SHIM-OK prefs-storage");

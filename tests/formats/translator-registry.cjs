@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const app = path.resolve(__dirname,"../../app"), fixture = name => fs.readFileSync(path.join(__dirname,"../fixtures",name));
 require("../../app/translator-table.js");
-require("../../app/formats/translator-registry.js");
+require("../../app/shell/project-io-staging/translator-registry.js");
 require("../../app/formats/translators.js");
 
 const R = WaffleTranslatorRegistry, table = JSON.parse(fs.readFileSync(path.join(app,"translators.json"),"utf8"));

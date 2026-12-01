@@ -22,8 +22,8 @@ globalThis.WaffleReleaseWorkerModules = Object.freeze((/** @type {[string, strin
   ["WaffleFabProfiles", "../formats/fab-profiles.js"], ["WaffleMaskOpenings", "../kernel/geometry/mask-openings.js"],
   ["WaffleGeometryMaterial", "../kernel/geometry/geometry-material.js"], ["WaffleResolvedGeometry", "../kernel/geometry/resolved-geometry.js"],
   ["WaffleFabOutputs", "../formats/fab-outputs.js"], ["WaffleBOM", "../formats/bom.js"],
-  ["WaffleWorkerPool", "../workers/worker-pool.js"], ["WaffleSTEPImport", "../formats/step-import.js"], ["Waffle3D", "../canvas/view3d.js"], ["WaffleSTEP", "../formats/step-export.js"],
+  ["WaffleWorkerPool", "../shell/loader-workers/worker-pool.js"], ["WaffleSTEPImport", "../formats/step-import.js"], ["Waffle3D", "../canvas/view3d.js"], ["WaffleSTEP", "../formats/step-export.js"],
   ["WaffleSchAppearance", "../schematic/sch-appearance.js"], ["WaffleSchematicOutput", "../formats/schematic-output.js"],
   ["WaffleKiCad", "../formats/kicad-export.js"], ["WaffleKiCadSchematic", "../formats/kicad-schematic.js"], ["WaffleXML", "../shared/parsers/mcad-xml.js"], ["WaffleIPC2581", "../formats/ipc2581.js"],
-  ["WafflePanel", "../pcb/panel.js"], ["WaffleSHA256", "../shared/encoding-crypto/sha256.js"], ["WaffleOutputJobs", "../formats/output-jobs.js"]
+  ["WafflePanel", "../pcb/panel.js"], ["WaffleSHA256", "../shared/encoding-crypto/sha256.js"], ["WaffleOutputJobs", "../shell/project-io-staging/output-jobs.js"]
 ])).map(entry => Object.freeze(entry)));

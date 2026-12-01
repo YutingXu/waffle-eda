@@ -1,5 +1,5 @@
 "use strict";
-// Search everything (app/editor/search-index.js + palette.js searchAll): golden ranking queries (typos,
+// Search everything (app/shell/palette-search/search-index.js + palette.js searchAll): golden ranking queries (typos,
 // transpositions, acronyms, synonyms, designators, pins), Unicode normalisation, kind and usage
 // ranking, incremental re-indexing after edits, and per-keystroke latency on the 25.6k-object
 // board with a 50,000-part library.

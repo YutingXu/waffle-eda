@@ -1379,7 +1379,7 @@ globalThis.__uiProbes = (() => {
       out[theme] = states;
       for (const [state, list] of Object.entries(states)) {
         const fonts = new Set(list.map(m => m.font)), glyphs = new Set(list.map(m => m.glyph[0] + "/" + m.glyph[1])), scaled = list.filter(m => Math.abs(m.scale - 1) > .001);
-        // The same pixel phase for every title: WebKit rounds the boxes in ui/whole-pixels.js (no calc-size()).
+        // The same pixel phase for every title: WebKit rounds the boxes in shell/ui/whole-pixels.js (no calc-size()).
         const phase = new Set(list.map(m => (((m.left % 1) + 1) % 1).toFixed(3)));
         log(list.length > 5 && fonts.size === 1 && glyphs.size === 1 && !scaled.length && phase.size === 1, "every top-level menu title renders with identical font metrics on the same pixel phase (" + theme + ", " + state + ")", {fonts: [...fonts], glyphs: [...glyphs], scaled, phase: [...phase]});
       }
@@ -1388,7 +1388,7 @@ globalThis.__uiProbes = (() => {
     if (scaled) await post("ink-raster-scale", {scale: 0});
     act("theme-dark"); await wait(150); await cleanup();
   }
-  // WebKit has no calc-size(), so ui/whole-pixels.js rounds content-sized chrome up instead: menu titles,
+  // WebKit has no calc-size(), so shell/ui/whole-pixels.js rounds content-sized chrome up instead: menu titles,
   // document tabs, dock tabs and context menus have whole-pixel edges, so every label after the first
   // starts on a whole pixel, and no label is cut short.
   async function wholePixelChrome() {

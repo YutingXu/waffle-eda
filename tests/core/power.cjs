@@ -19,7 +19,7 @@ let batteryAsked = 0;
 const setNavigator = v => Object.defineProperty(globalThis, "navigator", {value: v, configurable: true, writable: true});
 setNavigator({platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)",
   getBattery: () => { batteryAsked++; return Promise.resolve({charging: false, addEventListener() {}}); }});
-require("../../app/editor/theme.js");
+require("../../app/shell/prefs-theme-i18n/theme.js");
 require("../../app/kernel/runtime/power.js");
 const P = WafflePower;
 
@@ -137,7 +137,7 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
 
 // ---- motion: no canvas effects in Efficiency mode, unless Animations is Full ------------------------
 {
-  require("../../app/editor/editor-motion.js");
+  require("../../app/shell/workbench/editor-motion.js");
   P.setMode("always");
   assert.equal(WaffleMotion.level(), "off");
   P.setMode("off");

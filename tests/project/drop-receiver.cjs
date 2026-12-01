@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/project/drop-receiver.js");
+require("../../app/shell/project-io-staging/drop-receiver.js");
 const D = WaffleDrop;
 const content = new TextEncoder().encode("%PDF-1.7\nexample");
 const source = (bytes = content) => ({files:[{name:"About PCB.pdf", mime:"application/pdf", size:bytes.length, bytes}]});

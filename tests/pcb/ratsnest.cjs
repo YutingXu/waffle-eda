@@ -4,7 +4,7 @@ require("../../app/kernel/model/model.js");
 require("../../app/checks/connectivity.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/pcb/pcb-appearance.js");
-require("../../app/canvas/canvas.js");
+require("../../app/shell/canvas-host/canvas.js");
 
 const actualInspect=WaffleConnectivity.inspect;
 let inspections=0;

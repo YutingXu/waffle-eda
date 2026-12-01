@@ -1,5 +1,5 @@
 "use strict";
-// Net names on tracks and pours (app/canvas/pcb-net-labels.js through canvas.js paintTop): placed for the view,
+// Net names on tracks and pours (app/shell/canvas-host/pcb-net-labels.js through canvas.js paintTop): placed for the view,
 // repeated along long tracks, kept on screen while panning, hidden when too small, upright, and drawn.
 const assert = require("node:assert/strict");
 const store = new Map();

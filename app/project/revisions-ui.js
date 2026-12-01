@@ -75,7 +75,7 @@ globalThis.WaffleRevisionsUI = (() => {
     const R = RV(), w = R.working(p);
     if (!R.locked(p)) { banner?.remove(); banner = null; return; }
     if (!banner) {
-      // A floating library notice over the canvas (ui/components.css): dot, text, actions.
+      // A floating library notice over the canvas (shell/ui/components.css): dot, text, actions.
       banner = el("div", null, "ui-notice revision-banner", {role: "status", "data-floating": "", "data-tone": "success"});
       document.body.append(banner);
     }

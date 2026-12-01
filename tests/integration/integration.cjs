@@ -492,7 +492,7 @@ async function run(){
   console.log("PASS pour intent follows the command palette and ignores unrelated editor input");
   const diagnostics = await WaffleLazy.need("WaffleMotionDiagnostics");
   assert.equal(diagnostics.inspect("sample", {from:0, to:80, elapsedMs:50, durationMs:200, curve:"linear"}).value, 20);
-  assert.ok(!WaffleLazy.files(["WaffleMotionDiagnostics"]).includes("automation/editor-command-host.js"), "diagnostics need the broker without opening the Butter editor");
+  assert.ok(!WaffleLazy.files(["WaffleMotionDiagnostics"]).includes("shell/commands-keymap/editor-command-host.js"), "diagnostics need the broker without opening the Butter editor");
   console.log("PASS cold developer diagnostics load their registered providers on demand");
 }
 

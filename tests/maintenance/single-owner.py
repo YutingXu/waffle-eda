@@ -84,31 +84,31 @@ DELEGATES = {
             "app/pcb/length-tuning.js": (("padRecord",), "padPlanes"),
             "app/pcb/router.js": (("addItem",), "padPlanes"),
             "app/pcb/autorouter.js": (("eachCopper", "pad"), "padPlanes"),
-            "app/canvas/canvas-board-batches.js": (("batchPad",), "hasPadRows"),
-            "app/canvas/canvas-gpu.js": (("stacked",), "hasPadRows")},
+            "app/shell/canvas-host/canvas-board-batches.js": (("batchPad",), "hasPadRows"),
+            "app/shell/canvas-host/canvas-gpu.js": (("stacked",), "hasPadRows")},
     "G09": {"app/checks/dfm.js": (("maskCandidates",), "maskSeeds"), FAB: (("analyse",), "maskSeeds")},
 }
 ROWS = {
-    "G01": {MODEL: "", "app/pcb/router.js": "triangulate", "app/canvas/canvas-gpu.js": "triangulate", CONNECTIVITY: "", "app/checks/rules.js": ""},
+    "G01": {MODEL: "", "app/pcb/router.js": "triangulate", "app/shell/canvas-host/canvas-gpu.js": "triangulate", CONNECTIVITY: "", "app/checks/rules.js": ""},
     "G02": dict.fromkeys((CURVES, *G02), ""),
     "G03": G03,
     "G05": dict.fromkeys((APPEARANCE, *DELEGATES["G05"]), ""),
     "G09": dict.fromkeys((FILM, *DELEGATES["G09"]), ""),
     "G17": {**{f"app/pcb/{name}.js": "segSeg2 segSeg" for name in ("router", "autorouter", "length-tuning", "polygon-pour")},
-            "app/canvas/canvas.js": "inside", "app/checks/rules.js": "insidePolygon"},
+            "app/shell/canvas-host/canvas.js": "inside", "app/checks/rules.js": "insidePolygon"},
     "G08": {APPEARANCE: "", CONNECTIVITY: "layerIndex", "app/pcb/length-tuning.js": "layerIndex"},
     "T01": T01, "T02": T02,
     "T03": {"tests/formats/fab-outputs.cjs": "gerber excellon"},
     "T04": {f"tests/formats/{path}.cjs": "check" for path in ("step-export", "step-fold")},
-    "SUI01": {"app/editor/theme-picker.js": "openDialog", "app/editor/theme.css": ""},
+    "SUI01": {"app/shell/prefs-theme-i18n/theme-picker.js": "openDialog", "app/shell/prefs-theme-i18n/theme.css": ""},
     "SUI02": {
-        "app/editor/editor-key-dialogs.js": "help", "app/editor/editor-keys.js": "help",
-        "app/editor/editor-keys.css": "", "app/editor/editor.js": "", "app/index.html": "",
+        "app/shell/commands-keymap/editor-key-dialogs.js": "help", "app/shell/commands-keymap/editor-keys.js": "help",
+        "app/shell/commands-keymap/editor-keys.css": "", "app/shell/workbench/editor.js": "", "app/index.html": "",
     },
-    "SUI03": dict.fromkeys(("app/editor/prefs.js", "app/editor/editor.js", "app/checks/drc-inspector.js", "app/checks/drc-view.js"), ""),
+    "SUI03": dict.fromkeys(("app/shell/prefs-theme-i18n/prefs.js", "app/shell/workbench/editor.js", "app/checks/drc-inspector.js", "app/checks/drc-view.js"), ""),
     "SUI04": dict.fromkeys((*REMOVED["SUI04"], *REVIEW_CALLERS, "app/history/review.css", "app/lazy.js"), ""),
     "SUI05": {**HISTORY_SHELLS, **dict.fromkeys(REMOVED["SUI05"], "")},
-    "SUI07": dict.fromkeys((*REMOVED["SUI07"], "app/automation/editor-command-host.js", "app/editor/theme-picker.js",
+    "SUI07": dict.fromkeys((*REMOVED["SUI07"], "app/shell/commands-keymap/editor-command-host.js", "app/shell/prefs-theme-i18n/theme-picker.js",
                             "app/lazy.js", MOTION_INSPECTOR + "/main.js", MOTION_INSPECTOR + "/waffle-extension.json"), ""),
     "M3": dict.fromkeys(REMOVED["M3"], ""),
     "F03": {HISTORY_PANEL: "paintLegacy"},
@@ -127,7 +127,7 @@ ADAPTER_OWNERS = {("BR01", PDN): ("WafflePDNServe", "WaffleSolverClient")}
 ADAPTER_OWNERS["LA04", "app/notebook/table-visual.js"] = ("projectedCell",)
 
 LIBRARY_PANEL = "app/library/library-panel.js"
-RELEASE = "app/formats/release.js"
+RELEASE = "app/shell/project-io-staging/release.js"
 PORTABLE_PROJECTION = r"\b(?:inflate|portableModels|portableSource)\s*\(|\bmirrorSig\b"
 ADAPTER_SCOPES = {
     ("PF02", RELEASE): ("generate", "release"),
@@ -146,17 +146,17 @@ ADAPTERS = {
     "M2Bounds": {**adapter_sites("C.edgeBounds(", r"\bfunction edgeBounds\b|\bconst mapArea\b", "app/kernel/geometry/resolved-geometry.js"), **adapter_sites("placeArea(ink.aperture", r"\bfunction (?:edgeBounds|placedArea|inside)\b|let winding = 0;", "app/kernel/geometry/geometry-material.js")},
     "M2ODB": adapter_sites("orient(e.a,e.b,b.a)", r"\bconst turn=\(a,b,c\)=>", "app/formats/odb.js"),
     "M2STEPFaces": {**adapter_sites("triangulateFace(rings)", r"\bfunction earcut\b|if \(left >= 3\)", "app/formats/step-import.js"), **adapter_sites("{triangulate, TriangulationError} = reader", r"\bfunction triangulate\b", "app/formats/step-export.js")},
-    "M2Path": adapter_sites(".pathPoints(", r"\bcurves\.flatten\(\[curves\.arcEdge\(|\binsidePolygon\s*\(", "app/canvas/canvas-gpu.js app/checks/connectivity.js app/checks/dfm.js app/checks/rules.js app/pcb/autorouter.js app/pcb/router.js"),
+    "M2Path": adapter_sites(".pathPoints(", r"\bcurves\.flatten\(\[curves\.arcEdge\(|\binsidePolygon\s*\(", "app/shell/canvas-host/canvas-gpu.js app/checks/connectivity.js app/checks/dfm.js app/checks/rules.js app/pcb/autorouter.js app/pcb/router.js"),
     "M2Print": adapter_sites("WaffleStackup.copperLayers(doc,", r"\bfunction innerLayers\b", "app/formats/print.js"),
     "M2PrintCopper": adapter_sites("M.clip(stock,cutters,z)", r"\bfunction\s+(?:hiddenFor|layersOf)\b", "app/formats/print.js"),
-    "M2Captions": {**adapter_sites("opts.netNames", r"\bopts\.padNets\b", "app/canvas/canvas.js app/canvas/canvas-gpu.js app/pcb/pcb-appearance.js"), **adapter_sites("netNames:false", r"\bpadNets\s*:", "app/formats/print.js app/history/history-artwork.js")},
+    "M2Captions": {**adapter_sites("opts.netNames", r"\bopts\.padNets\b", "app/shell/canvas-host/canvas.js app/shell/canvas-host/canvas-gpu.js app/pcb/pcb-appearance.js"), **adapter_sites("netNames:false", r"\bpadNets\s*:", "app/formats/print.js app/history/history-artwork.js")},
     "M2Assembly": adapter_sites("S.placeContour(contour, place", r"\bA\.transformArc\((?:g, place|arc, p => A\.world)|bodyPts\.push\(A\.world", "app/formats/fab-outputs.js"),
-    "M2PadCaptionPose": {**adapter_sites("WaffleResolvedLand.place(g,parent)", r"\blocalAngle\b", "app/canvas/canvas.js"), **adapter_sites("I.padText(ctx, p, g,", r"parent\?\.mirror\s*\?\s*g\s*:\s*p\b|\bPCB\.padTurn\(p,parent\)", "app/canvas/canvas-gpu.js")},
+    "M2PadCaptionPose": {**adapter_sites("WaffleResolvedLand.place(g,parent)", r"\blocalAngle\b", "app/shell/canvas-host/canvas.js"), **adapter_sites("I.padText(ctx, p, g,", r"parent\?\.mirror\s*\?\s*g\s*:\s*p\b|\bPCB\.padTurn\(p,parent\)", "app/shell/canvas-host/canvas-gpu.js")},
     "M2PourPath": {**adapter_sites(".arcRuns(", r"\bfunction (?:base64|unbase64|rings|encode|edgeIndex)\b", "app/pcb/polygon-pour.js"), **adapter_sites("P().edgeBands(", r"\bfunction bandsOf\b", "app/checks/drc-pours.js")},
     "M2Drill": adapter_sites("material.visitPad(pad, parent, stack", r"\bdrillOperations\([vp], parent, \(member, bore,", "app/formats/fab-outputs.js"),
     "PF01": adapter_sites("createPreparation(",
         r"\b(?:ctx|scope)\.(?:writers|panelPreparation)\b|\bscope\.(?:boards|panel)\b|\bmodelWithoutIsolatedLands\b|\.\s*(?:analyse|prepare)\(\s*(?:ctx\.)?project\b",
-        "app/formats/output-jobs.js app/formats/translator-manufacturing.js"),
+        "app/shell/project-io-staging/output-jobs.js app/formats/translator-manufacturing.js"),
     "PF02": adapter_sites("captureRun(",
         r"\b(?:currentDesign|interceptor|workerFor)\s*\(|\bJ\(\)\.(?:runAsync|settle)\s*(?:\?\.)?\(",
         RELEASE),
@@ -185,8 +185,8 @@ ADAPTERS = {
         "app/checks/drc-markers.js app/schematic/sch-markers.js"),
     "BR03": adapter_sites("pipe-frames.js", r'\b(?:readSync|writeSync)\s*\(',
         """mcp/board-runner.js mcp/headless.js"""),
-    "CQ01": adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/editor/keymap-presets.js"),
-    "HS06": adapter_sites("labelTranslator", r'\bfunction\s+t\s*\(', "app/editor/theme-editor.js"),
+    "CQ01": adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
+    "HS06": adapter_sites("labelTranslator", r'\bfunction\s+t\s*\(', "app/shell/prefs-theme-i18n/theme-editor.js"),
     "QA01": adapter_sites("chrome_cdp", r'Sec-WebSocket-Key|\b0x81\b',
         """scripts/collab-demo.py scripts/gpu-pixels.sh scripts/perf-canvas.sh scripts/perf-gpu.sh
            scripts/perf-pour.sh scripts/perf-route.py scripts/perf-sch.sh scripts/perf-ui.sh
@@ -222,19 +222,19 @@ ADAPTERS = {
     "QT03": adapter_sites("sampleHistoryScroll", r'\bsamples\.push\s*\(\s*stamp\s*-\s*last\s*\)',
         """tests/history/browser-butter-history.cjs tests/history/browser-project-history.js"""),
     "UI01": adapter_sites("WaffleUI.searchField(", r'\bfunction\s+(?:searchBox|searchField)\s*\(|\badoptSearch\s*\(',
-        """app/checks/constraints.js app/checks/rules.js app/editor/keymap-editor.js app/editor/prefs.js
-           app/editor/signals-panel.js app/editor/start-page.js app/editor/theme-editor.js
+        """app/checks/constraints.js app/checks/rules.js app/shell/commands-keymap/keymap-editor.js app/shell/prefs-theme-i18n/prefs.js
+           app/editor/signals-panel.js app/shell/workbench/start-page.js app/shell/prefs-theme-i18n/theme-editor.js
            app/editor/vscode-keys.js app/formats/bom.js app/history/diff-view.js app/history/git-picker.js
            app/history/review-comments.js app/library/component-swap.js
            app/notebook/calculation-sheet.js app/project/variants.js app/schematic/eco.js"""),
     "UI03": adapter_sites("WaffleUI.nativeButton(", r'\bfunction\s+button\s*\(',
         """app/analysis/pdn-view.js app/analysis/si.js app/analysis/stress.js app/analysis/thermal-view.js
-           app/editor/start-page.js app/editor/welcome.js app/formats/fab-profiles.js
-           app/formats/release-ui.js app/pcb/board-shape-ui.js app/pcb/stackup.js"""),
+           app/shell/workbench/start-page.js app/editor/welcome.js app/formats/fab-profiles.js
+           app/shell/project-io-staging/release-ui.js app/pcb/board-shape-ui.js app/pcb/stackup.js"""),
 }
 
 ADAPTERS["BR03"].update(adapter_sites("_frame_header(", r"""struct\.(?:unpack|pack)\(\s*["']<3I["']""", "mcp/board_runner.py"))
-ADAPTERS["UI03"].update(adapter_sites("WaffleUI.nativeButton(", r"""\bel\(\s*["']button["']\s*,\s*["']ui-button["']""", "app/ui/kit.js"))
+ADAPTERS["UI03"].update(adapter_sites("WaffleUI.nativeButton(", r"""\bel\(\s*["']button["']\s*,\s*["']ui-button["']""", "app/shell/ui/kit.js"))
 
 
 ADAPTERS.update({
@@ -269,34 +269,34 @@ ADAPTERS.update({
     },
     "CQ02": {
         **adapter_sites("WaffleKeymap.documentFitEntry(", r'\[\s*"Fit Document"\s*,\s*"(?:fit|fit-document)"',
-            "app/editor/context-menu.js"),
-        **adapter_sites("WaffleKeymap.documentFitRegistration(", r'\bcommand\(view,\s*"Fit Document"|appendingPathComponent\("editor/keymap\.js"\)',
+            "app/shell/workbench/context-menu.js"),
+        **adapter_sites("WaffleKeymap.documentFitRegistration(", r'\bcommand\(view,\s*"Fit Document"|appendingPathComponent\("shell/commands-keymap/keymap\.js"\)',
             "native/macos/main.swift"),
     },
     "ED04": adapter_sites("A.moveItem(", r'\b\w+\.item\.(?:points|arc|x|y)\s*=(?!=)',
-        "app/editor/edit-selection.js"),
+        "app/shell/workbench/edit-selection.js"),
     "CQ04": adapter_sites("projectSimilar(", r'\bpropValue\s*\(|\badd\(\s*"drill"\s*,\s*"Drill"\s*,\s*item\.drill\s*\|\|\s*0',
         "app/pcb/pcb-edit.js"),
-    "CQ06": adapter_sites("ui.probe(", r'\b(?:resolveLocal|activateInstance)\s*\(', "app/editor/palette.js"),
+    "CQ06": adapter_sites("ui.probe(", r'\b(?:resolveLocal|activateInstance)\s*\(', "app/shell/palette-search/palette.js"),
     "HS01": {
-        **adapter_sites(".envelope(storage)", r'JSON\.parse\(storage\?\.getItem\(STORE\)', "app/editor/prefs.js"),
+        **adapter_sites(".envelope(storage)", r'JSON\.parse\(storage\?\.getItem\(STORE\)', "app/shell/prefs-theme-i18n/prefs.js"),
         **adapter_sites("?.legacyValue?.(", r"""localStorage\?\.getItem\(["']atrium\.prefs["']""", "app/pcb/route-feel.js"),
         **adapter_sites(".legacyValue(key, storage)", r"""storage\?\.getItem\(["']atrium\.prefs["']""", "app/history/clip-history.js"),
     },
     "MH01": {
         **adapter_sites("I.exposedPanStrips(", r'vx\s*\+\s*W|\bconst top\s*=\s*ay\s*>\s*0\s*\?\s*ay',
-            "app/canvas/canvas-gpu.js"),
-        **adapter_sites("I.exposedPanStrips(", r'if\s*\(ay\s*[<>]\s*0\)\s*paint\(', "app/canvas/canvas.js"),
+            "app/shell/canvas-host/canvas-gpu.js"),
+        **adapter_sites("I.exposedPanStrips(", r'if\s*\(ay\s*[<>]\s*0\)\s*paint\(', "app/shell/canvas-host/canvas.js"),
     },
     "MH02": {
-        **adapter_sites(".firstFit(", r'\bconst horizontal\s*=\s*\[bounds\.left', "app/ui/tooltip.js"),
-        **adapter_sites(".firstFit(", r'\bconst sides\s*=\s*\(base, ends\)', "app/checks/problem-hover.js"),
+        **adapter_sites(".firstFit(", r'\bconst horizontal\s*=\s*\[bounds\.left', "app/shell/ui/tooltip.js"),
+        **adapter_sites(".firstFit(", r'\bconst sides\s*=\s*\(base, ends\)', "app/shell/problems-diagnostics/problem-hover.js"),
         **adapter_sites(".firstFit(", r'\bconst choices\s*=\s*\[\[r\s*\+\s*gap', "app/schematic/connection-preview.js"),
     },
     "MH03": adapter_sites("appendMarkerInterior(", r'\bctx\.arc\(at\[0\], at\[1\], r, 0|const inner = st\.sev',
         "app/checks/drc-markers.js"),
     "UI02": adapter_sites("WaffleShell.openDialog(", r'\bd\.showModal\s*\(',
-        """app/editor/about.js app/formats/altium-project-export.js app/formats/fab-presets.js app/formats/fab-profiles.js
+        """app/shell/workbench/about.js app/formats/altium-project-export.js app/formats/fab-presets.js app/formats/fab-profiles.js
            app/formats/mcad-panel.js app/history/diff-view.js app/history/git-picker.js app/history/merge-ui.js"""),
     "UI04": {
         **adapter_sites("WaffleUIKit.analysisTable(", r'colspan:\s*String\(cols\.length\)',
@@ -305,7 +305,7 @@ ADAPTERS.update({
             "app/analysis/stress.js"),
     },
     "UI06": {
-        **adapter_sites("ui/history-panels.css", r'ui/history-close\.css', "app/lazy.js"),
+        **adapter_sites("shell/ui/history-panels.css", r'ui/history-close\.css', "app/lazy.js"),
         **adapter_sites(".clip-item", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/history/clip-history.css"),
         **adapter_sites(".hist-row", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/history/history-panel.css"),
         **adapter_sites(".rc-thread", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/history/review.css"),
@@ -332,9 +332,9 @@ ADAPTERS.update({
     "HS04": adapter_sites(".recoverySnapshots?", r"titles\s*=\s*\{saved:", "app/history/history-panel.js app/history/history-view.js"),
     "HS05": adapter_sites("netTransition(", r"""\b(?:objects\.push|e\.objects\.push)\([^\n]*["'] joined["']""",
         "app/history/blame.js"),
-    "MH05": adapter_sites(".badgeAt", r"\.badgeUnder\s*\(", "app/checks/problem-hover.js app/schematic/sch-markers.js"),
-    "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/checks/checks-cross.js app/schematic/sch-markers.js"),
-    "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.WaffleDRC\?", "app/formats/output-jobs.js app/formats/release.js"),
+    "MH05": adapter_sites(".badgeAt", r"\.badgeUnder\s*\(", "app/shell/problems-diagnostics/problem-hover.js app/schematic/sch-markers.js"),
+    "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/shell/problems-diagnostics/checks-cross.js app/schematic/sch-markers.js"),
+    "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.WaffleDRC\?", "app/shell/project-io-staging/output-jobs.js app/shell/project-io-staging/release.js"),
     "PK03": {
         **adapter_sites("first_matching_row(", r"csv\.DictReader\(", "scripts/format-2-qa/archive.py"),
         **adapter_sites("input_table(", r"csv\.DictReader\(", "scripts/format-2-qa/prepare.py scripts/format-2-qa/reimport.py scripts/format-2-qa/sidecars.py"),
@@ -369,7 +369,7 @@ ADAPTERS.update({
         **adapter_sites(".rebaseTarget(", r'\binstances\?\.forTarget\?\.\(',"app/notebook/sheet-widgets.js"),
     },
     "ED03": adapter_sites(".hits(", r'\bout\.length\s*<\s*limit.*?\bv\.hit\(',
-        "app/editor/editor.js"),
+        "app/shell/workbench/editor.js"),
     "LA09": {
         **adapter_sites("WaffleElectricalMaterial", r'\b1\.7241e-[58]\b|\bALPHA\s*=\s*0\.00393\b',
             "app/analysis/calculators.js app/analysis/pdn.js app/analysis/thermal.js"),
@@ -391,13 +391,13 @@ ADAPTERS.update({
     "PK02": adapter_sites("materialize_choices(", r'\bchoices\.append\(\{"name":\s*name,\s*"selectedPath"',
         "scripts/format-2-qa/archive.py scripts/format-2-qa/sidecars.py"),
     "CR01": adapter_sites("WaffleSHA256", r'\b0x6a09e667\b|\bfunction\s+sha256\s*\(',
-        "app/extension-host/extensions.js app/extension-host/extension-registry.js"),
+        "app/shell/extension-host/extensions.js app/shell/extension-host/extension-registry.js"),
     "CR02": {
         **adapter_sites("WaffleBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
-            "app/extension-host/extensions.js app/native-bridge/external-tools.js app/history/diff.js app/notebook/datasheet-commands.js app/notebook/math-font.js app/notebook/notebook-fonts.js"
+            "app/shell/extension-host/extensions.js app/shell/project-io-staging/external-tools.js app/history/diff.js app/notebook/datasheet-commands.js app/notebook/math-font.js app/notebook/notebook-fonts.js"
             " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/kernel/format2/format-2-model.js app/pcb/pcb-pours.js app/notebook/notebook-media.js"),
         **adapter_sites("WaffleBase64.pngDataUri", r'0x49484452|IHDR',
-            "app/editor/palette-view.js app/editor/start-page.js app/extension-host/extension-palette-view.js"),
+            "app/shell/palette-search/palette-view.js app/shell/workbench/start-page.js app/shell/extension-host/extension-palette-view.js"),
     },
     "M2Geom": {
         **adapter_sites("WaffleGeometry", r'\bfunction\s+(?:inside|inPoly|insidePoly|insidePolygon|segDist|segSeg|segSeg2)\s*\(',
@@ -408,7 +408,7 @@ ADAPTERS.update({
         **adapter_sites("WaffleGeometry", r'\bfunction\s+segSegDist\s*\(', "app/pcb/rigid-flex.js"),
     },
     "UI07": adapter_sites("WaffleUIKit.adoptStepper(", r'\bfunction\s+stepNumber\s*\(',
-        "app/editor/prefs-controls.js"),
+        "app/shell/prefs-theme-i18n/prefs-controls.js"),
 })
 
 ROWS.update({row: dict.fromkeys(sites, "") for row, sites in ADAPTERS.items()})
@@ -512,7 +512,7 @@ def function_scope(source, names):
 def piece_owner(path, source):
     if path == MODEL:
         function_scope(source, ("triangulateRing",))
-    elif path in ("app/pcb/router.js", "app/canvas/canvas-gpu.js"):
+    elif path in ("app/pcb/router.js", "app/shell/canvas-host/canvas-gpu.js"):
         if "Waffle.triangulateRing(" not in space.sub("", source):
             yield 0, "route obstacles and GPU fills must use the shared polygon triangulation"
     else:
@@ -834,8 +834,8 @@ def controls():
     owners = (
         ("G05", CONNECTIVITY, "function builder() { padPlanes(p); }", False),
         ("G05", CONNECTIVITY, "function builder() { padPlanes(p); if (p.padStack && p.stackMode) select(); }", True),
-        ("G05", "app/canvas/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.kind === "via" && p.stackMode && p.stackMode !== "simple"; }', False),
-        ("G05", "app/canvas/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.stackMode && p.stackMode !== "simple" && (p.padStack || p.kind === "via"); }', True),
+        ("G05", "app/shell/canvas-host/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.kind === "via" && p.stackMode && p.stackMode !== "simple"; }', False),
+        ("G05", "app/shell/canvas-host/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.stackMode && p.stackMode !== "simple" && (p.padStack || p.kind === "via"); }', True),
         ("G05", "app/pcb/autorouter.js", "function eachCopper() { function pad(p) { padPlanes(p); } } function other(q) { return q.padStack &&\n q.stackMode; }", True),
         ("G09", "app/checks/dfm.js", "function maskCandidates() { M.maskSeeds(p); }", False),
         ("G09", "app/checks/dfm.js", "function maskCandidates() { M.maskSeeds(p); M.padLand(p); }", True),
@@ -858,22 +858,22 @@ def controls():
     git_owner = ("function openComparison(open) { return open(WaffleDiffView); }"
                  "function reviewChanges() { return openComparison(viewer => viewer.sinceSave()); }")
     ui = (
-        ("SUI01", "app/editor/theme-picker.js", 'function openDialog() { return el("dialog", "thp-dialog"); }', True),
-        ("SUI01", "app/editor/theme-picker.js", 'attach("theme-gallery", () => Pref.show("appearance"));', False),
-        ("SUI02", "app/editor/editor-key-dialogs.js", 'function help() { return container("keys-dialog"); }', True),
-        ("SUI02", "app/editor/editor.js", 'case "cheatsheet": return WaffleEditorKeys.help(doc.kind);', True),
-        ("SUI02", "app/editor/editor.js", 'registerAction("cheatsheet", () => ShortcutReference.open());', False),
+        ("SUI01", "app/shell/prefs-theme-i18n/theme-picker.js", 'function openDialog() { return el("dialog", "thp-dialog"); }', True),
+        ("SUI01", "app/shell/prefs-theme-i18n/theme-picker.js", 'attach("theme-gallery", () => Pref.show("appearance"));', False),
+        ("SUI02", "app/shell/commands-keymap/editor-key-dialogs.js", 'function help() { return container("keys-dialog"); }', True),
+        ("SUI02", "app/shell/workbench/editor.js", 'case "cheatsheet": return WaffleEditorKeys.help(doc.kind);', True),
+        ("SUI02", "app/shell/workbench/editor.js", 'registerAction("cheatsheet", () => ShortcutReference.open());', False),
         ("SUI02", "app/index.html", '<button data-action = "cheatsheet">Keyboard Cheat Sheet</button>', True),
         ("SUI02", "app/index.html", '<!-- deleted data-action="cheatsheet" --><button data-action="shortcuts">Keyboard Shortcuts</button>', False),
-        ("SUI03", "app/editor/prefs.js", 'if (key === "pcb.violationDetails") return "click";', True),
-        ("SUI03", "app/editor/prefs.js", 'if (!(key in DEFAULTS)) return v; // keeps legacy pcb.violationDetails too', False),
+        ("SUI03", "app/shell/prefs-theme-i18n/prefs.js", 'if (key === "pcb.violationDetails") return "click";', True),
+        ("SUI03", "app/shell/prefs-theme-i18n/prefs.js", 'if (!(key in DEFAULTS)) return v; // keeps legacy pcb.violationDetails too', False),
         ("SUI05", FILE_HISTORY, 'function open(h) { make("dialog", "fh-dialog"); }', True),
         ("SUI05", "app/history/blame.js", 'function run() { G.WaffleFileHistory?.["open"](host); }', True),
         ("SUI05", "app/lazy.js", 'register("history", spec, ["project-history", "file-history", "object-history"]);', False),
         ("SUI05", FILE_HISTORY, 'return {mount}; // .fh-dialog retired', False),
         ("SUI05", HISTORY_PANEL, 'return G.WaffleBlame?.showHistory(host, target);', True),
         ("SUI05", HISTORY_PANEL, 'return G.WaffleBlame.inspector(box, host, target);', False),
-        ("SUI07", "app/automation/editor-command-host.js", 'L.need("WaffleMotionInspector").then(M => M.open());', True),
+        ("SUI07", "app/shell/commands-keymap/editor-command-host.js", 'L.need("WaffleMotionInspector").then(M => M.open());', True),
         ("SUI07", "app/lazy.js", 'register("WaffleMotionDiagnostics", spec);', False),
         ("SUI07", MOTION_INSPECTOR + "/waffle-extension.json", '{"main":"main.js","enabledByDefault":false}', False),
         ("SUI07", MOTION_INSPECTOR + "/waffle-extension.json", '{"main":"main.js","enabledByDefault":true}', True),
@@ -906,17 +906,17 @@ def controls():
         ("LA04", "app/notebook/table-visual.js",
          "function projectedCell(s,rows,r,c){return T.merged(s,rows[r].id,s.columns[c].id);} function draw(){return projectedCell(s,rows,r,c);}",
          "const merge=T.merged(s,shown.rows[r].id,s.columns[c].id);"),
-        ("CQ02", "app/editor/context-menu.js", "WaffleKeymap.documentFitEntry()",
+        ("CQ02", "app/shell/workbench/context-menu.js", "WaffleKeymap.documentFitEntry()",
          '["Fit Document", "fit-document"]'),
         ("CQ02", "native/macos/main.swift", 'webView.evaluateJavaScript("window.WaffleKeymap.documentFitRegistration()")',
          'command(view, "Fit Document", "0", "fit")'),
-        ("ED04", "app/editor/edit-selection.js", "for (const v of owned) A.moveItem(v.item,dx,dy,v);",
+        ("ED04", "app/shell/workbench/edit-selection.js", "for (const v of owned) A.moveItem(v.item,dx,dy,v);",
          "for (const v of owned) { if (v.points) v.item.points = v.points.map(move); else v.item.x = v.x + dx; }"),
         ("CQ04", "app/pcb/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
          "function propValue(doc, defs, i, key) { return read(i, key); }"),
         ("CQ04", "app/pcb/pcb-edit.js", "return projectSimilar(doc, defs, item, fields);",
          'function padDrill(item) { add("drill", "Drill", item.drill || 0); }'),
-        ("PF01", "app/formats/output-jobs.js", "const preparation = F.createPreparation(); return preparation.board(ctx.project,ctx.board,options);",
+        ("PF01", "app/shell/project-io-staging/output-jobs.js", "const preparation = F.createPreparation(); return preparation.board(ctx.project,ctx.board,options);",
          "function localModel(ctx) { return F.analyse(ctx.project,ctx.board,options); }"),
         ("XF01", step, "const parseBody = src => reader.readWriter(src, limits, true);",
          r"function findRecords(text) { return text.search(/\bDATA\s*;/); }"),

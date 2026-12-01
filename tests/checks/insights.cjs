@@ -460,7 +460,7 @@ test("silk tests the entire stroke against placed land", () => {
   assert.equal(observe(open,{closed:true}).length,1,"closing edge crosses the land");
 
   // The editor's graphic item box encloses only points. Stroke reach belongs in the candidate query.
-  require("../../app/editor/nav-common.js");
+  require("../../app/shell/workbench/nav-common.js");
   const thin={...pad,poly:[[.65,-.04],[1.4,-.04],[1.4,.04],[.65,.04]]};
   assert.equal(observe([[11.44,9.8],[11.44,10.2]],{},thin).length,1,"stroke reaches beyond its centreline bounds");
   assert.equal(observe([[11.451,9.8],[11.451,10.2]],{},thin).length,0,"gap exceeds the half-width");

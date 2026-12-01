@@ -236,7 +236,7 @@ async function graphLifecycle() {
     on(event, fn) {listeners.set(event,fn); return () => listeners.delete(event);}
   };
   const tell = (event, detail) => listeners.get(event)?.(detail);
-  const commands = require("../../app/automation/descriptors/links.json").commands;
+  const commands = require("../../app/shell/commands-keymap/descriptors/links.json").commands;
   const command = (id, args, {captured = project, stale = false, mode = "read"} = {}) => B.invoke("links",
     commands.find(spec => spec.id === id),args,{project:captured,scope:captured,source:"editor",
       mode,allowWrite:mode==="write",isCurrent:() => !stale},receipt=>receipt.result);

@@ -157,7 +157,7 @@ def canonical_tokens(path, decl):
         return False
     if path == "app/style.css":
         return decl.context == (":root",)
-    if path == "app/editor/theme.css" and len(decl.context) == 1:
+    if path == "app/shell/prefs-theme-i18n/theme.css" and len(decl.context) == 1:
         selector = decl.context[0]
         if re.fullmatch(THEME_SELECTOR, selector):
             return True
@@ -165,7 +165,7 @@ def canonical_tokens(path, decl):
             return True
     if path == "app/checks/erc.css" and decl.prop in SEVERITY_TOKENS:
         return decl.context == (".msg-panel,.erc-options",)
-    return path == "app/extension-host/extensions.css" and decl.context == (":root",) and decl.prop in PLOT_TOKENS
+    return path == "app/shell/extension-host/extensions.css" and decl.context == (":root",) and decl.prop in PLOT_TOKENS
 
 
 def geometry_roles(prop):
@@ -407,7 +407,7 @@ def self_test():
         "--other": 1, "--depth": 1,
     })
     assert Counter(key[1] for key, _, _ in findings("app/style.css", css)) == expect
-    assert len(list(findings("app/editor/theme.css", ":root[data-theme=light] { --panel: #fff; color: #bbb }"))) == 1
+    assert len(list(findings("app/shell/prefs-theme-i18n/theme.css", ":root[data-theme=light] { --panel: #fff; color: #bbb }"))) == 1
 
     html = """<!-- <div style="color:#abc"></div> -->
       <style>.m { background-color: #abcd; }</style>

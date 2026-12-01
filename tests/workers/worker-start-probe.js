@@ -65,7 +65,7 @@ globalThis.atriumWorkerProbe = (() => {
       return {...r, ok: r.ok && r.detail === JSON.stringify({type: "ready", globals})};
     }],
     ["diff-worker.js", "file", async () => { await L().need("WaffleDiff"); return answer(fileWorker("workers/diff-worker.js"), w => w.postMessage({before: {documents: []}, after: {documents: []}, opts: {validate: false}})); }],
-    ["design-worker.js", "file", async () => findInDesign(fileWorker("workers/design-worker.js"))],
+    ["design-worker.js", "file", async () => findInDesign(fileWorker("shell/loader-workers/design-worker.js"))],
     ["route-suggest-worker.js", "file", async () => { await L().need("WaffleRouteSuggest"); return answer(fileWorker("workers/route-suggest-worker.js"), w => w.postMessage({type: "ping"}), 15000); }],
     ["import-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/import-worker.js"))],
     ["pdn-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/pdn-worker.js"))],

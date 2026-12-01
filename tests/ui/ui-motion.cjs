@@ -34,7 +34,7 @@ globalThis.getComputedStyle = el => ({
   transformOrigin:"20px 10px",
   getPropertyValue:name => computedToken(name.slice(2)),
 });
-require("../../app/ui/motion.js");
+require("../../app/shell/ui/motion.js");
 const UI = globalThis.WaffleMotionUI;
 
 function element(left = 0) {

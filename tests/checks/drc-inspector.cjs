@@ -5,13 +5,13 @@
 // Node: node tests/checks/drc-inspector.cjs   JSC: scripts/test-jsc.sh drc-inspector
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/editor/nav-common.js");
+require("../../app/shell/workbench/nav-common.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/checks/connectivity.js");
 require("../../app/checks/rules.js");
 require("../../app/checks/drc.js");
 require("../../app/checks/drc-view.js");
-require("../../app/checks/problem-marks.js");
+require("../../app/shell/problems-diagnostics/problem-marks.js");
 require("../../app/checks/drc-markers.js");
 require("../../app/checks/drc-inspector.js");
 const I = globalThis.WaffleDRCInspector, V = globalThis.WaffleDRCView, R = globalThis.WaffleRules;

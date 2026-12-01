@@ -43,7 +43,7 @@
 #            frames, part-drag work per move), then scripts/perf-ui.sh (UI-shell p95 budgets) and scripts/perf-sch.sh
 #            (30-sheet schematic budgets) and scripts/perf-sch.sh --board (idle on the 25.6k-object board, Efficiency
 #            mode) and --board pours (small edits on it with ten poured polygons); the last five skipped without a browser
-#   gpu      GPU board renderer (app/canvas/canvas-gpu.js): the pixel test against the 2D renderer in Chrome with
+#   gpu      GPU board renderer (app/shell/canvas-host/canvas-gpu.js): the pixel test against the 2D renderer in Chrome with
 #            its GPU (scripts/gpu-pixels.sh) and in WKWebView (native/tests/macos-harness/gpu-pixels.sh,
 #            needs a logged-in GUI session), geometry on each moving frame, isolated WebKit GPU-process recovery, and then click-through
 #            pcb with Renderer: GPU. The self-hosted job requires hardware for the retained copper

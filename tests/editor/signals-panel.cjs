@@ -71,8 +71,8 @@ assert.equal(S.effective(p), p.signals);
   try { ({parseHTML} = require("linkedom")); } catch { console.log("SKIP signals panel DOM: linkedom is not installed"); return; }
   const {document, window} = parseHTML('<html><body><aside id="properties"></aside></body></html>');
   globalThis.document = document; globalThis.window = window;
-  require("../../app/editor/nav-common.js");
-  require("../../app/ui/dialog.js");
+  require("../../app/shell/workbench/nav-common.js");
+  require("../../app/shell/ui/dialog.js");
   let edits = 0, info = "";
   const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {},
     registerAction() {}, on() {}, canvas: () => null};

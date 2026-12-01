@@ -492,14 +492,14 @@ globalThis.WaffleHeadless = (() => {
   // ---------------------------------------------------------------- output job sets
   // List saved output job sets and run one in the disposable translation worker.
   function outputJobs(a={}) {
-    const J = need("WaffleOutputJobs", "formats/output-jobs.js"), p = project();
+    const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = project();
     const brief = s => ({name: s.name, description: s.description || "", folder: s.folder, zip: s.zip,
       outputs: s.outputs.map(o => ({id: o.id, kind: o.kind, enabled: o.enabled, label: o.label || J.KINDS[o.kind]?.label || o.kind, options: o.options}))});
     return {job_sets: J.list(p).map(s => brief(J.normalise(s))), presets: J.presets(a).map(brief), legacy_presets: (J.presets({legacy: true}) || []).filter(s => s.legacy).map(brief),
       kinds: Object.fromEntries(J.ORDER.filter(k=>k!=="odb"||a.odbEnabled===true).map(k => [k, {label: J.KINDS[k].label, folder: J.KINDS[k].folder, options: J.KINDS[k].fields.map(f => f[0])}]))};
   }
   function translatedJob(a, body) {
-    const J = need("WaffleOutputJobs", "formats/output-jobs.js"), p = JSON.parse(body);
+    const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = JSON.parse(body);
     let ref = a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition.");
     if (a.board != null) { board(p, a.board); ref = {...J.resolve(p, ref, a), board: a.board}; }
     if (a.panel != null) ref = {...J.resolve(p, ref, a), panel: a.panel};
@@ -927,7 +927,7 @@ globalThis.WaffleHeadless = (() => {
       const r = F.assembly(F.analyse(p, doc.id), side, F.settle({date: dateOf(a.date)}));
       return [{name: name + "-Assembly-" + side + ".svg", kind: "assembly", stats: r.stats || {}}, r.content];
     }
-    const C = need("WaffleCanvas", "canvas/canvas.js"), SVG = need("WaffleSVGCanvas", "svg-canvas.js");
+    const C = need("WaffleCanvas", "shell/canvas-host/canvas.js"), SVG = need("WaffleSVGCanvas", "svg-canvas.js");
     let b = a.region;
     if (!b) {
       b = doc.kind === "pcb" && doc.outline?.length >= 3 ? Waffle.bounds(doc.outline) : Waffle.docBounds(doc, defs);
@@ -1063,10 +1063,10 @@ globalThis.WaffleHeadless = (() => {
     move_component: author("moveComponent", "move_component"), delete_items: author("deleteItems", "delete_items", {document_id: "document"}), update_pcb: updatePcb};
 
   // ---------------------------------------------------------------- editor commands (headless-parity)
-  // WaffleCommandsHeadless (app/automation/commands-headless.js) runs on a copy that replaces the working
+  // WaffleCommandsHeadless (app/shell/commands-keymap/commands-headless.js) runs on a copy that replaces the working
   // copy only when the command succeeds; plan runs on a scratch copy and counts the changes.
   function editorCommand(a) {
-    const C = need("WaffleCommandsHeadless", "automation/commands-headless.js");
+    const C = need("WaffleCommandsHeadless", "shell/commands-keymap/commands-headless.js");
     const kind = C.kind(a.command, a.args);
     if (!kind) fail("Unknown command " + a.command + ".");
     const wrap = (out, extra) => Array.isArray(out) ? [{result: out[0], kind, ...extra}, out[1]] : {result: out, kind, ...extra};
@@ -1083,7 +1083,7 @@ globalThis.WaffleHeadless = (() => {
   let butterWorkspace;
   const butterError = error => ({error:String(error?.message || error), code:error?.code || "tool_failed"});
   function butterCommand(a) {
-    const B = need("WaffleButter", "automation/command-broker.js"), P = WaffleProposal, p = project(), revision = S.version;
+    const B = need("WaffleButter", "shell/commands-keymap/command-broker.js"), P = WaffleProposal, p = project(), revision = S.version;
     if (!butterWorkspace || butterWorkspace.id !== p.id) butterWorkspace = {id:p.id, scope:{}};
     const scope = butterWorkspace.scope, enabledFeatures = new Set(a.enabled), enabled = feature => enabledFeatures.has(feature);
     const sourceRevision = S.work ? a.sourceRevision + ":" + revision : a.sourceRevision;
@@ -1213,7 +1213,7 @@ globalThis.WaffleHeadless = (() => {
   }
   function saveFolder(a) {
     if (!S.work) fail("There are no changes to save.");
-    const folder = need("WaffleMCPFolder", "project/folder-project.js").saved();
+    const folder = need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").saved();
     if (folder.version !== S.digest) fail("The folder snapshot differs from the current edit base.");
     // The saved manifest's header determines validation of this edit, including script edits.
     const mode = folder.manifest.project.atriumCompat;
@@ -1601,7 +1601,7 @@ globalThis.WaffleHeadless = (() => {
     return {...out, ext_items: extItems};
   }
 
-  const OPS = {load, notebook_output_modules: notebookOutputModules, folder_project: (a, body) => need("WaffleMCPFolder", "project/folder-project.js").run(a, body),
+  const OPS = {load, notebook_output_modules: notebookOutputModules, folder_project: (a, body) => need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").run(a, body),
     constraints: a => need("WaffleConstraints", "checks/constraints.js").headless(a, {project, mutable, board, defsOf, touched, page}), via_stubs: viaStubs, drc_waivers: drcWaivers, rule_sets: ruleSets, library_create_footprint: libraryCreateFootprint, library_create_symbol: libraryCreateSymbol,
     library_validate: libraryValidate, library_update_parts: libraryUpdateParts, info, erc, drc, rules_list: rulesList, rule_get: ruleGet, rule_change: ruleChange,
     panelize, fab_file: fabFile, output_jobs: outputJobs, translated_job: translatedJob, fab_done: () => { S.fab = null; return {}; }, bom, bom_optimise: bomOptimise, annotate,
@@ -1747,12 +1747,12 @@ globalThis.WaffleHeadless = (() => {
   OPS.generic_part = a => need("WaffleGenericParts", "library/generic-parts.js").headless(a.op, a.args || {}, {project, mutable, touched}); // generic parts (place/edit/list_generic_parts)
   OPS.support_place = a => need("WaffleSupportPlace", "editor/support-placement.js").headless(a, {project, mutable, board, touched}); // sync-placement
   OPS.review_comments = a => need("WaffleReviewComments", "history/review-comments.js").headless(a, {project, mutable, touched, page}); // review comments (review.py)
-  for (const op of ["release_plan", "release_run", "release_file", "release_done", "list_releases"]) OPS[op] = a => need("WaffleRelease", "formats/release.js").headless(op, a, {project, board, dateOf, text, state: S}); // releases (release.js)
+  for (const op of ["release_plan", "release_run", "release_file", "release_done", "list_releases"]) OPS[op] = a => need("WaffleRelease", "shell/project-io-staging/release.js").headless(op, a, {project, board, dateOf, text, state: S}); // releases (release.js)
   for (const op of ["fab_presets_list", "fab_preset_apply"]) OPS[op] = a => need("WaffleFabPresets", "formats/fab-presets.js").headless(op, a, {project, mutable, touched}); // fab-presets
   OPS.dfm_check = a => need("WaffleDFM", "checks/dfm.js").headless(a, {project}); // fab-presets
   OPS.list_insights = a => need("WaffleInsights", "checks/insights.js").headless(a, {project}); // Design Insights (read-only advice)
-  // Unified checks (app/checks/checks.js): view and waive findings from the same batch as run_drc.
-  for (const op of ["check", "waive", "waivers"]) OPS[op] = a => need("WaffleChecks", "checks/checks.js").headless(op, a,
+  // Unified checks (app/shell/problems-diagnostics/checks.js): view and waive findings from the same batch as run_drc.
+  for (const op of ["check", "waive", "waivers"]) OPS[op] = a => need("WaffleChecks", "shell/problems-diagnostics/checks.js").headless(op, a,
     {project, mutable, touched, drcOf:(doc, options) => drcOf(doc, {...options, antennae:true})});
   for (const [op, g, f] of [["autoplace", "WaffleAutoplace", "pcb/autoplace.js"], ["route_plan", "WaffleRoutePlanner", "pcb/route-planner.js"], ["plane_plan", "WafflePlanePlanner", "pcb/plane-planner.js"]]) OPS[op] = a => need(g, f).headless(a, {project, mutable, board, defsOf, touched, page}); // AI placement, routing, planes
   OPS.read_netlist = a => {

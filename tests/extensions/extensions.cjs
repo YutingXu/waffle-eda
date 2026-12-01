@@ -7,10 +7,10 @@
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/editor/keymap.js");require("../../app/kernel/transactions/proposal.js");
-require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/extension-host/extensions.js");require("../../app/automation/scripting.js");
+require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
+require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");require("../../app/shell/commands-keymap/scripting.js");
 require("../../app/extensions/manifests.js");
-require("../../app/checks/diagnostics.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 const A=Waffle,X=WaffleExtensions;
 const loadedBuiltins=()=>WaffleBuiltinExtensionManifests.map(({manifest})=>manifest.id).filter(id=>
   !!require.cache[require.resolve("../../app/extensions/packages/"+id+".js")]);

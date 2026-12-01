@@ -1,5 +1,5 @@
 {
-  "app/canvas/artwork.css": [
+  "app/shell/canvas-host/artwork.css": [
     [".logo-swatch", "box-shadow", "inset 0 0 0 1px var(--shadow-md)"]
   ],
   "app/pcb/autoplace.js": [
@@ -101,7 +101,7 @@
   "app/checks/erc.css": [
     [":root[data-focus-nav=keys] .msg-grid:focus-visible", "box-shadow", "inset 0 0 0 1px var(--focus)"]
   ],
-  "app/extension-host/extensions.css": [
+  "app/shell/extension-host/extensions.css": [
     [".script-editor:focus-within", "box-shadow", "inset 0 0 0 1px var(--focus)"]
   ],
   "app/checks/insights.css": [
@@ -114,16 +114,16 @@
     [".math-source-area, .math-live-preview", "border-radius", "6px"],
     [".math-source-mark mark", "border-radius", "1px"]
   ],
-  "app/editor/messages.js": [
+  "app/shell/problems-diagnostics/messages.js": [
     ["<style> / th,td", "border-bottom", "1px solid #8884"],
     ["<style> / tr.fatal td:first-child,tr.error td:first-child", "color", "#d33"],
     ["<style> / tr.info td:first-child", "color", "#37c"],
     ["<style> / tr.warning td:first-child", "color", "#c80"]
   ],
-  "app/editor/nav.css": [
+  "app/shell/workbench/nav.css": [
     [".pl-grid td.active", "box-shadow", "inset 0 0 0 1px var(--focus)"]
   ],
-  "app/formats/output-jobs.js": [
+  "app/shell/project-io-staging/output-jobs.js": [
     ["<style> / th,td", "border-bottom", "1px solid #8884"]
   ],
   "app/project/revisions.css": [
@@ -136,7 +136,7 @@
   "app/notebook/sheet-widgets.css": [
     [".sw-body fieldset", "border-radius", "5px"]
   ],
-  "app/project/split-view.css": [
+  "app/shell/navigation/split-view.css": [
     [".pane-caption i", "border-radius", "50%"]
   ],
   "app/pcb/stackup.css": [
@@ -147,7 +147,7 @@
     [".stk-x-trace", "fill", "#e0a050"],
     [".stk-x-trace", "stroke", "#7a4b16"]
   ],
-  "app/editor/start-page.js": [
+  "app/shell/workbench/start-page.js": [
     ["JS declaration list", "fill", "#d9a521"],
     ["JS declaration list", "stroke", "#7a5a00"],
     ["JS declaration list", "stroke", "#c8a050"]
@@ -158,12 +158,12 @@
   "app/library/symbol-wizard.css": [
     [".sw-grid tr.sw-error td:first-child", "box-shadow", "inset 3px 0 0 var(--error)"]
   ],
-  "app/editor/theme-ui.css": [
+  "app/shell/prefs-theme-i18n/theme-ui.css": [
     [".the-pairs i", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thg-thumb", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thq-strip", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],
-  "app/editor/theme.css": [
+  "app/shell/prefs-theme-i18n/theme.css": [
     [".thp-chip", "border-radius", "50%"],
     [".thp-chip", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"],
     [".thp-swatch", "border-radius", "50%"],
@@ -179,7 +179,7 @@
     [".timing-hud[data-state=\"short\"]", "border-left-color", "#3d8bff"],
     [".timing-hud[data-state=\"short\"] .timing-hud-mark", "background", "#3d8bff"]
   ],
-  "app/editor/touch-precision.css": [
+  "app/shell/workbench/touch-precision.css": [
     [".touch-loupe", "border-radius", "50%"],
     [".touch-loupe i", "border-radius", "50%"]
   ],
@@ -199,7 +199,7 @@
     [".wl-mock-side b", "border-radius", "2px"],
     [".wl-state", "border-radius", "50%"]
   ],
-  "app/editor/workflows.css": [
+  "app/shell/workbench/workflows.css": [
     [".symbol-previews canvas", "box-shadow", "inset 0 0 0 1px var(--preview-edge)"]
   ],
   "brand/tools/sheet.css": [

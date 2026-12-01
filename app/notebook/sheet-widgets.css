@@ -9,7 +9,7 @@
 .sw-check {display:flex;align-items:center;gap:8px;min-height:44px;font-weight:600}.sw-check input {min-width:22px;accent-color:var(--accent)}
 .sw-table,.sw-result {display:grid;gap:8px}.sw-table fieldset {row-gap:var(--s-12)}.sw-result pre {white-space:pre-wrap}.sw-status {margin:0 16px 12px;color:var(--danger,var(--ink))}.sw-status:empty {display:none}
 @media (max-width:420px) {.sw-field {grid-template-columns:1fr;gap:2px}.sw-body {padding:10px}}
-/* A same-row caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md › Field text alignment).
+/* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment).
    Below 421 px a field stacks its caption above the control, where it keeps its line. */
 @supports (text-box: trim-both cap alphabetic) {
   @media (min-width:421px) {:where(:is(.ui-dialog,.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,.ui-popover) label.sw-field > span:first-child:not([aria-hidden=true],.icon):has(+ :is(input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),select:not([multiple],[size]:not([size="1"])),.ui-field-measure))) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}}

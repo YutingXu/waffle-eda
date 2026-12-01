@@ -1,11 +1,11 @@
 "use strict";
-// Autosave and crash recovery v2 (app/project/autosave.js): snapshot retention, the startup decision,
+// Autosave and crash recovery v2 (app/shell/project-io-staging/autosave.js): snapshot retention, the startup decision,
 // IndexedDB and localStorage storage, rewriting the newest snapshot while editing, quota
 // handling, isolated native folders, restore / open as copy and recent projects.
 // Runs under Node and under JavaScriptCore (scripts/test-jsc.sh autosave). No DOM is needed.
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/project/autosave.js");
+require("../../app/shell/project-io-staging/autosave.js");
 const AS = globalThis.WaffleAutosave, {KEEP, MAX_PER_SLOT} = AS.constants;
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 
@@ -119,7 +119,7 @@ function fakeHost(p) {
 async function nativeLaunchRecovery(now) {
   const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
   const read = name => fs.readFileSync(path.join(__dirname, "../..", name), "utf8");
-  const swift = read("native/macos/main.swift"), autosave = read("app/project/autosave.js");
+  const swift = read("native/macos/main.swift"), autosave = read("app/shell/project-io-staging/autosave.js");
   const launch = swift.match(/static let launchSettleScript = """([\s\S]*?)"""/)?.[1];
   assert.ok(launch, "the native launch script is available to the test");
   // WKWebView presentation itself is exercised by the native first-frame suite. Pin the
@@ -453,7 +453,7 @@ async function main() {
     assert.equal(h.p.name,"Untitled");
   }
   {
-    require("../../app/checks/diagnostics.js");
+    require("../../app/shell/problems-diagnostics/diagnostics.js");
     const recording = WaffleDiagnostics.startPerformance();
     const counts = component => WaffleDiagnostics.performanceSnapshot().rows.find(row => row.component === component)?.counts;
     const A = AS.create({indexedDB:null,localStorage:fakeStorage(),now,serializer:null,schedule() {}});

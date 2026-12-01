@@ -26,7 +26,7 @@
     }
   }
   try {
-    scripts(["translator-table.js", "formats/translator-registry.js", "translator-worker-modules.js", "formats/translators.js"]);
+    scripts(["translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "formats/translators.js"]);
   } catch (error) {
     self.postMessage({type: "unavailable", message: error.message});
     return;

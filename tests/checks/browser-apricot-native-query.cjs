@@ -577,7 +577,7 @@ async function run(){
     const folder=nativeFolder(work);
     browser=await chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:"chrome"}),args:["--allow-file-access-from-files"]});
     result.browser=browser.version();
-    if (include("settings") && fs.existsSync(path.join(root,"app/automation/descriptors/query.json"))) {
+    if (include("settings") && fs.existsSync(path.join(root,"app/shell/commands-keymap/descriptors/query.json"))) {
       const opened=await openPage(browser,dir,commits,folder);
       try { result.settings=await require("../editor/browser-butter-settings.js")(opened.page,opened.requested,root,menuAction); }
       finally { await opened.page.close(); }

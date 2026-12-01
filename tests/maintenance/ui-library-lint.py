@@ -9,7 +9,7 @@ Fails when feature code adds an ad hoc control instead of using the library in a
   cursor    cursor:pointer or grab/grabbing on anything except a link (a[href], role=link, *-link);
   select    a select opts out of WaffleSelectPopup ([data-native-select]) or a stylesheet restyles
             a select's appearance;
-  listbox   a script builds its own option list or dropdown (role "listbox") outside ui/select-popup.js.
+  listbox   a script builds its own option list or dropdown (role "listbox") outside shell/ui/select-popup.js.
             The library contract passes: the listbox element is a .ui-list (with .ui-row options) or a
             .ui-select-list (with .ui-select-option rows), created within the three lines before the role;
   raw-css   a script assigns a face (background, border, borderRadius, boxShadow) through .style, or sets one
@@ -92,7 +92,7 @@ def css_rules(text):
 # Fixed surfaces at the top of the window that are fine, and why. (file, selector) -> reason.
 # Menu buttons that open a menu of their own, reviewed: file -> reason.
 MENU_OK = {
-    "app/editor/palette-view.js": "the command palette's Actions button switches the palette's own list to its actions view (Mod+K) and back",
+    "app/shell/palette-search/palette-view.js": "the command palette's Actions button switches the palette's own list to its actions view (Mod+K) and back",
 }
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}
 MENU_ATTR = re.compile(r"""aria-haspopup["']?\s*(?:,|=)\s*["'](?:menu|true)["']""")
@@ -119,12 +119,12 @@ def menu_findings(rel, text, html=False):
 
 
 TITLEBAR_OK = {
-    ("app/ui/components.css", ":is(.ui-fullwindow)"): "the full-window library part; its .ui-fullwindow-bar takes the caption insets",
+    ("app/shell/ui/components.css", ":is(.ui-fullwindow)"): "the full-window library part; its .ui-fullwindow-bar takes the caption insets",
     ("app/formats/bom.css", ".bom-clip"): "an off-screen, transparent clipboard helper (left:-9999px)",
     ("app/history/history-artwork.css", ".history-art-stage"): "an off-screen, hidden render stage (left:-10000px)",
-    ("app/project/view-config.css", ".vc-picker"): "a 1 px transparent anchor for the native colour picker",
-    ("app/editor/dock.css", ".dock-ghost"): "drag feedback that a transform moves with the pointer",
-    ("app/project/split-view.css", ".split-drop"): "a drop preview that script sizes and places over the target pane",
+    ("app/shell/navigation/view-config.css", ".vc-picker"): "a 1 px transparent anchor for the native colour picker",
+    ("app/shell/workbench/dock.css", ".dock-ghost"): "drag feedback that a transform moves with the pointer",
+    ("app/shell/navigation/split-view.css", ".split-drop"): "a drop preview that script sizes and places over the target pane",
     ("app/style.css", ".window-controls"): "the window controls Waffle draws on Windows (native/windows/window-caption.js); the band is theirs",
     ("app/style.css", ".window-resize-edge"): "the top resizing edge Waffle draws on Windows; transparent, and hidden when maximised",
 }
@@ -177,7 +177,7 @@ def titlebar_findings():
 
 # The swatch shows an authored layer colour. Its edge provides hover feedback while the fill
 # continues to show the exact colour the user is about to edit.
-HOVER_OK = {("app/project/view-config.css", ".vc-swatch:hover", "border-color")}
+HOVER_OK = {("app/shell/navigation/view-config.css", ".vc-swatch:hover", "border-color")}
 HOVER = re.compile(r":hover(?![\w-])", re.I)
 HOVER_BORDER = re.compile(r"border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?$")
 HOVER_MOTION = re.compile(r"(?:-webkit-)?(?:transition|animation)(?:-(?:duration|delay))?$")

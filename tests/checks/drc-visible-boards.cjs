@@ -1,7 +1,7 @@
 "use strict";
 // A split pane can display a PCB while the user edits a different sheet or its shared library.
 const assert = require("node:assert/strict");
-for (const m of ["model","nav-common","spatial","connectivity","rules","drc","checks","drc-view","checks/problem-marks","drc-markers","drc-certs","waivers",
+for (const m of ["model","nav-common","spatial","connectivity","rules","drc","checks","drc-view","shell/problems-diagnostics/problem-marks","drc-markers","drc-certs","waivers",
   "drc-waivers","undo-store","pcb-appearance","stackup","viastack","board-shape","pcb-pours","polygon-pour","stroke-font","vectorize",
   "pcb-text-rich","pcb-text","pcb-draw","kernel/geometry/mask-openings","kernel/geometry/resolved-geometry-curves","kernel/geometry/geometry-material","kernel/geometry/resolved-geometry"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));

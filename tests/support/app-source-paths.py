@@ -22,17 +22,17 @@ CHECK = textwrap.dedent(
     const bases = ["/first app root", "/second app root"];
     const table = real.inventoryFrom();
     assert.equal(real.inventoryFrom(), table, "one walk per checkout");
-    assert.equal(table.get("motion.js"), "ui/motion.js");
+    assert.equal(table.get("motion.js"), "shell/ui/motion.js");
     for (const base of bases) {
       assert.equal(real.appFileFrom(base, "zip.js"), real.appFileFrom(base, "zip"));
       assert.equal(real.appFileFrom(base, "zip.js"), path.join(base, "shared/encoding-crypto/zip.js"));
-      assert.equal(real.appFileFrom(base, "motion.js"), path.join(base, "editor/editor-motion.js"));
+      assert.equal(real.appFileFrom(base, "motion.js"), path.join(base, "shell/workbench/editor-motion.js"));
       assert.notEqual(real.appFileFrom(base, "motion.js"), path.join(base, table.get("motion.js")));
       assert.equal(real.appFileFrom(base, "butter-catalog.js"), path.join(base, "automation/command-catalog.js"));
       assert.equal(real.appFileFrom(base, "butter-ai-ui"), path.join(base, "automation/ai-ui.js"));
-      assert.equal(real.appFileFrom(base, "butter-intel-ui.css"), path.join(base, "editor/workspace-tools.css"));
+      assert.equal(real.appFileFrom(base, "butter-intel-ui.css"), path.join(base, "shell/workbench/workspace-tools.css"));
       assert.equal(real.appFileFrom(base, "vendor", "cfb.min.js"), path.join(base, "shared/encoding-crypto/vendor/cfb.min.js"));
-      assert.equal(real.appFileFrom(base, "ui", "motion.js"), path.join(base, "ui/motion.js"));
+      assert.equal(real.appFileFrom(base, "ui", "motion.js"), path.join(base, "shell/ui/motion.js"));
       assert.equal(real.appFileFrom(base, "editor", "unknown.js"), path.join(base, "editor/unknown.js"));
     }
     assert.equal(fs.existsSync(real.appFile("zip.js")), true);
@@ -56,7 +56,7 @@ CHECK = textwrap.dedent(
 
     const app = path.join(fixture, "app");
     const support = path.join(fixture, "tests/support");
-    for (const relative of ["ui/motion.js", "editor/editor-motion.js", "shared/encoding-crypto/zip.js"])
+    for (const relative of ["shell/ui/motion.js", "shell/workbench/editor-motion.js", "shared/encoding-crypto/zip.js"])
       emptyFile(app, relative);
     const clean = load(source, support);
     assert.equal(clean.inventoryFrom().has("command-catalog.js"), false, "clean fixture has no generated catalog");
@@ -66,7 +66,7 @@ CHECK = textwrap.dedent(
     const prepared = load(source, support);
     assert.equal(prepared.inventoryFrom().get("command-catalog.js"), "automation/command-catalog.js");
     assert.equal(prepared.appFileFrom(bases[0], "butter-catalog.js"), path.join(bases[0], "automation/command-catalog.js"));
-    assert.equal(prepared.appFileFrom(bases[0], "motion.js"), path.join(bases[0], "editor/editor-motion.js"));
+    assert.equal(prepared.appFileFrom(bases[0], "motion.js"), path.join(bases[0], "shell/workbench/editor-motion.js"));
 
     const mutatedSource = source.replace(JSON.stringify("automation/ai-ui.js"), JSON.stringify("butter-ai-ui.js"));
     assert.notEqual(mutatedSource, source);

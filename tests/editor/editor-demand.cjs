@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/schematic/sch-objects.js");
-require("../../app/editor/editor-demand.js");
+require("../../app/shell/workbench/editor-demand.js");
 
 const listeners = new Map(), hostEvents = new Map(), loaded = [], queue = [];
 let cancelled = 0, shown = true, efficient = true;

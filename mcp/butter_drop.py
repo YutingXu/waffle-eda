@@ -2,8 +2,8 @@
 from board_runner import APP
 
 MODULES = {
-    "drop-receiver": (APP / "project/drop-receiver.js", (), False),
-    "drop-data": (APP / "project/drop-data.js", (), False),
+    "drop-receiver": (APP / "shell/project-io-staging/drop-receiver.js", (), False),
+    "drop-data": (APP / "shell/project-io-staging/drop-data.js", (), False),
     "step-io": (APP / "formats/io.js", (), False),
 }
 

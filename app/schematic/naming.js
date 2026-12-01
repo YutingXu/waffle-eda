@@ -193,7 +193,7 @@ globalThis.WaffleNaming = (() => {
             paddingLeft: (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.borderLeftWidth) || 0) + "px", lineHeight: box.height + "px", textIndent: -(input.scrollLeft || 0) + "px"});
         }
         typed.textContent = input.value; rest.textContent = c.name.slice(input.value.length);
-        // The ghost joins the field's own layer (ui/owner-layer.js): a menu or dialog over the field covers
+        // The ghost joins the field's own layer (shell/ui/owner-layer.js): a menu or dialog over the field covers
         // it too, and it is cut to the part of the field that can be seen.
         const layer = G.WaffleLayer;
         if (layer?.attach) {

@@ -47,7 +47,7 @@ globalThis.WaffleDiffWorker = (() => {
         // {warm}: load the scripts now, while the page paints; the comparison follows.
         if (e.data?.warm) { load(!!e.data.drc); return; }
         if (e.data?.gitGraph) {
-          if (!globalThis.WaffleCommitGraph) importScripts("../ui/commit-graph.js");
+          if (!globalThis.WaffleCommitGraph) importScripts("../shell/ui/commit-graph.js");
           self.postMessage({result: WaffleCommitGraph.revisionPage(e.data.gitGraph)});
           return;
         }

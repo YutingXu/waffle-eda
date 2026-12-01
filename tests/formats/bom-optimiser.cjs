@@ -116,7 +116,7 @@ assert.equal(typeof B.optimise,"function");assert.ok(B.optimise(nb).proposals);
 
 // ------------------------------------------------------------ inline hints (bom.js Lines grid)
 {
-  require("../../app/editor/prefs-storage.js");
+  require("../../app/shell/prefs-theme-i18n/prefs-storage.js");
   const hp=WaffleParts.example(),[hs,hb]=hp.documents;
   const put=(ref,base,value,params)=>{
     const s={...A.clone(hs.items.find(i=>i.ref===base)),id:"s-"+ref,ref,link:"link-"+ref,value};if(params)s.parameters=params;

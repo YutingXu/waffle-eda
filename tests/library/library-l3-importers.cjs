@@ -40,7 +40,7 @@ for (const rel of [
   "kernel/geometry/mask-openings.js",
   "pcb/viastack.js",
   "formats/fab-outputs.js",
-  "formats/translator-registry.js",
+  "shell/project-io-staging/translator-registry.js",
   "formats/translator-provenance.js",
   "formats/translator-adapters.js",
   "formats/translators.js"

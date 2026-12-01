@@ -11,7 +11,7 @@ Object.defineProperty(globalThis, "localStorage", {value:storage, configurable:t
 const app = path.join(__dirname, "../../app"), read = f => fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(app, f), "utf8");
 
 require("../../app/kernel/model/model.js");
-require("../../app/editor/theme.js");
+require("../../app/shell/prefs-theme-i18n/theme.js");
 
 // ---- WafflePref before prefs.js has loaded -----------------------------------------------------------
 store.set("atrium.snap.v1", JSON.stringify({objects:false}));
@@ -21,7 +21,7 @@ WafflePref.set("pcb.smartGuides", false);
 assert.equal(WafflePref.get("pcb.smartGuides", true), false);
 assert.equal(JSON.parse(store.get("atrium.prefs")).migrate, true, "a store written early still migrates");
 
-require("../../app/editor/prefs.js");
+require("../../app/shell/prefs-theme-i18n/prefs.js");
 const P = WafflePrefs;
 assert.equal(P.get("pcb.smartGuides"), false, "the early write survives");
 assert.equal(P.get("pcb.snapObjects"), false, "and the old snap key still migrated");
@@ -106,7 +106,7 @@ assert.equal(WafflePref.get("general.autoIncrement", true), false, "WafflePref r
 
 // ---- autosave: the enable flag and the interval ------------------------------------------------------------
 async function checkAutosave() {
-  require("../../app/project/folder-drafts.js");
+  require("../../app/shell/project-io-staging/folder-drafts.js");
   const {shelf} = require("../project/folder-drafts.cjs");
   const fixture = require("../support/native-save-session.cjs"), store = shelf();
   const real = {now:Date.now,set:setTimeout,clear:clearTimeout,host:globalThis.WaffleNavHost};
@@ -231,7 +231,7 @@ async function checkAutosave() {
 
 // ---- settings bundle -------------------------------------------------------------------------------------------
 {
-  require("../../app/editor/keymap.js");
+  require("../../app/shell/commands-keymap/keymap.js");
   WaffleKeymap.useStorage(storage); WaffleTheme.useStorage(storage);
   P.set("general.units", "mil");
   WaffleTheme.set({preset:"light", accent:"#2bb3a3"});

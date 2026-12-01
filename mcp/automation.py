@@ -431,7 +431,7 @@ class Automation:
              "label when one exists. Insights dismissed in the project (project.insights) are left out unless include_dismissed.",
              dict(document_id=DOC, check={"type": "string", "maxLength": 40}, severity={"enum": ["tip", "advice"]}, include_dismissed=BOOL,
                   sensitivity={"enum": ["low", "normal", "high"]}, all_signals=BOOL, **page))
-        # Unified checks (app/checks/checks.js, docs/design/unified-rules-and-checks.md): one tool for every check; run_drc, run_erc,
+        # Unified checks (app/shell/problems-diagnostics/checks.js, docs/design/unified-rules-and-checks.md): one tool for every check; run_drc, run_erc,
         # dfm_check, list_insights and drc_waivers stay as they are (permanent aliases with pinned output).
         CHECK_IDS = {"type": "array", "uniqueItems": True, "maxItems": 100, "items": {"type": "string", "maxLength": 80}}
         tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab) and Design Insights (severity hint) in one list, "
@@ -1830,7 +1830,7 @@ class Automation:
         result = self.js("list_insights", a, modules=("insights", "insights-intent", "creepage"))[0]
         return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
 
-    # Unified checks (app/checks/checks.js): check (read), waive and waivers (edits: a proposal or a write).
+    # Unified checks (app/shell/problems-diagnostics/checks.js): check (read), waive and waivers (edits: a proposal or a write).
     CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", "dfm", "insights", "insights-intent", "checks", "checks-cross")
 
     def tool_check(self, a):
@@ -2253,7 +2253,7 @@ class Automation:
         if version:
             return version
         try:
-            m = re.search(r'const VERSION = "([\w.+-]{1,40})"', (APP / "editor/about.js").read_text(encoding="utf-8"))
+            m = re.search(r'const VERSION = "([\w.+-]{1,40})"', (APP / "shell/workbench/about.js").read_text(encoding="utf-8"))
         except OSError:
             m = None
         return m.group(1) if m else "dev"

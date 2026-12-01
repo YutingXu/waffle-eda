@@ -6,7 +6,7 @@
 // and no listeners or renderer while the mode is off.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-for (const m of ["model", "nav-common", "keymap", "ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "nav-common", "keymap", "shell/ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const C = WaffleReviewComments, N = WaffleReviewAnnotate;
 
 function project() {

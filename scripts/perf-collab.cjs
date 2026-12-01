@@ -108,7 +108,7 @@ function counters() {
   const wrap = (proto, key) => { if (!proto?.send && !proto?.postMessage) return; const name = proto.send ? "send" : "postMessage", f = proto[name];
     proto[name] = function (d, ...a) { sent[key]++; bytes[key] += size(typeof d === "object" && d && !d.byteLength ? JSON.stringify(d) : d); return f.call(this, d, ...a); }; };
   wrap(window.WebSocket?.prototype, "ws"); wrap(window.RTCDataChannel?.prototype, "dc"); wrap(window.BroadcastChannel?.prototype, "bc");
-  // Name the edit pipeline's jobs (app/editor/edit-pipeline.js) among the wake-up sources.
+  // Name the edit pipeline's jobs (app/shell/workbench/edit-pipeline.js) among the wake-up sources.
   let pipeline;
   Object.defineProperty(window, "WaffleEditPipeline", {configurable: true, get: () => pipeline, set(v) {
     pipeline = v && typeof v.create === "function" ? Object.freeze({...v, create(...a) {

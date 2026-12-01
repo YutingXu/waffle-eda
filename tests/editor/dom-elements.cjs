@@ -11,7 +11,7 @@ assert.equal(globalThis.WaffleNavCommon, undefined);
 assert.equal(WaffleBOM.compress(["R1", "R2", "R3"]), "R1-R3");
 assert.equal(WaffleDiffProps.valueText(false), "false");
 
-require("../../app/editor/nav-common.js");
+require("../../app/shell/workbench/nav-common.js");
 const {el, elementIn, classedElement, elWithAttributes} = WaffleNavCommon;
 const makeDocument = () => ({createElement(tag) {
   const writes = [];

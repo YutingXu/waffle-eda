@@ -7,9 +7,9 @@ const assert = require("node:assert/strict");
 const store = new Map(), storage = {getItem:k => store.has(k) ? store.get(k) : null, setItem:(k, v) => store.set(k, String(v)), removeItem:k => store.delete(k)};
 Object.defineProperty(globalThis, "localStorage", {value:storage, configurable:true, writable:true});
 require("../../app/kernel/model/model.js");
-require("../../app/editor/theme.js");
+require("../../app/shell/prefs-theme-i18n/theme.js");
 require("../../app/pcb/pcb-appearance.js");
-require("../../app/editor/keymap.js");
+require("../../app/shell/commands-keymap/keymap.js");
 require("../../app/editor/vscode-theme.js");
 const V = WaffleVSCode, T = WaffleTheme, K = WaffleKeymap, c = T.color;
 T.useStorage(storage); K.useStorage(storage);
@@ -120,7 +120,7 @@ assert.deepEqual(presets, ["dark", "light", "hc"]);
 
 // ---- atrium-theme v1 documents (docs/themes.md)
 {
-  require("../../app/editor/theme-library.js");
+  require("../../app/shell/prefs-theme-i18n/theme-library.js");
   const Lib = globalThis.WaffleThemes;
   for (const ex of V.EXAMPLES) {
     const r = V.toDocument(ex.json, {canvas:true});

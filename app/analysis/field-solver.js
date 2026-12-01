@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleWorkerPool && typeof require === "function") require("../workers/worker-pool.js");
+if (!globalThis.WaffleWorkerPool && typeof require === "function") require("../shell/loader-workers/worker-pool.js");
 // WaffleFieldSolver: 2D quasi-static (quasi-TEM) transmission-line field solver.
 // Clean-room implementation from textbook physics (no third-party solver code).
 //

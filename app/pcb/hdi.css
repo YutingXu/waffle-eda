@@ -35,7 +35,7 @@
 .hdi-bad {color:var(--error)}
 .hdi-findings {margin:0;padding-left:18px;font-size:var(--fs-12);line-height:var(--lh-loose)}
 @media (max-width:760px) {.hdi-body {grid-template-columns:minmax(0,1fr)}}
-/* A same-row caption is centred on its field by its cap height (ui/controls.css, docs/design-system.md › Field text alignment). */
+/* A same-row caption is centred on its field by its cap height (shell/ui/controls.css, docs/design-system.md › Field text alignment). */
 @supports (text-box: trim-both cap alphabetic) {
   .hdi-field > .hdi-k:first-child:has(+ :is(.hdi-pair,select,input)) {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
 }

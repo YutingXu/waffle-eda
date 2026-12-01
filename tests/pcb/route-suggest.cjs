@@ -9,7 +9,7 @@ globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-cryp
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-pours", "import-link", "connectivity", "net-ties", "rules", "router", "keymap"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 for (const f of ["sexpr", "altium-rules", "source-file", "sch-import", "pcb-import", "io"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importer optional */ } }
 require("../../app/pcb/route-suggest-engine.js"); require("../../app/pcb/route-habits.js"); require("../../app/pcb/route-suggest.js");
-require("../../app/checks/diagnostics.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 require("./autorouter-bench-boards.js");
 const H = require("./autorouter.cjs");
 const A = globalThis.Waffle, E = globalThis.WaffleRouteSuggestEngine, HB = globalThis.WaffleRouteHabits, RS = globalThis.WaffleRouteSuggest, R = globalThis.WaffleRouter;
@@ -318,7 +318,7 @@ test("differential pairs: a coupled single-layer ghost with both tracks legal", 
 });
 
 test("every key preset binds the suggestion keys (table presets too) with no new conflicts", () => {
-  require("../../app/editor/keymap-presets.js");
+  require("../../app/shell/commands-keymap/keymap-presets.js");
   const K = globalThis.WaffleKeymap, before = K.preset();
   try {
     for (const p of K.presets()) {

@@ -44,7 +44,7 @@ globalThis.WaffleNavHost = {
   doc: () => board, defs: () => new Map(), view: () => ({pourState: () => "source"}),
   redraw: () => { redraws++; }, redrawOverlay: () => { overlays++; },
 };
-require("../../app/editor/editor-motion.js");
+require("../../app/shell/workbench/editor-motion.js");
 require("../../app/pcb/pour-anim.js");
 const A = globalThis.WafflePourAnim;
 const ids = ["a", "b", "c"];

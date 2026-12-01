@@ -1,5 +1,5 @@
 "use strict";
-// Render stage: what the editor draws is the copper. Waffle's own 2D board renderer (app/canvas/canvas.js,
+// Render stage: what the editor draws is the copper. Waffle's own 2D board renderer (app/shell/canvas-host/canvas.js,
 // the code path the editor paints with) draws one copper layer at a time into a recording 2D
 // context. Every fill and stroke in that layer's copper colour becomes a vector shape in board
 // millimetres, which is rasterised on the same grid as the plots and compared with the original

@@ -10,7 +10,7 @@ module.exports = async function libraryPreview(browser) {
       '<style>#library-list,.lib-list{max-height:400px;overflow:auto}.cat-pv-pics canvas{width:90px;height:58px}</style>');
     for (const file of [
       "shared/encoding-crypto/uuid-v7.js", "kernel/model/model.js", "library/parts.js", "library/component-families.js", "library/library-pairing.js", "pcb/pcb-appearance.js",
-      "canvas/canvas.js", "library/catalogue.js", "editor/keymap.js", "ui/dialog.js", "ui/kit.js", "editor/nav-common.js", "kernel/transactions/undo-store.js",
+      "shell/canvas-host/canvas.js", "library/catalogue.js", "shell/commands-keymap/keymap.js", "shell/ui/dialog.js", "shell/ui/kit.js", "shell/workbench/nav-common.js", "kernel/transactions/undo-store.js",
       "library/library-ui.js", "library/library-panel.js",
     ]) {
       await page.addScriptTag({path: path.join(__dirname, "../../app", file)});

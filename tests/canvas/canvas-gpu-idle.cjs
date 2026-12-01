@@ -37,7 +37,7 @@ const world = {
     return {style: {}, setAttribute() {}, getContext() { contexts++; return null; }};
   }},
 };
-const file = process.argv[2] || path.join(__dirname, "../../app/canvas/canvas-gpu.js");
+const file = process.argv[2] || path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js");
 const sandbox = vm.createContext(world);
 // Expose the production scene updater inside this Node VM only. The idle
 // cases still use render(), including its normal GPU preparation path.
@@ -438,7 +438,7 @@ console.log("GPU region fills keep their cutouts open");
     view.render(panel,definitions,opts);
     return rec.list.slice(start).filter(op=>op.k==="p").map(op=>[op.layer?.name,op.d,op.fill]);
   }
-  require("../../app/checks/diagnostics.js");
+  require("../../app/shell/problems-diagnostics/diagnostics.js");
   rec.canvas.isConnected = true; opts.editorPane = true;
   const recording = WaffleDiagnostics.startPerformance();
   const initialInk = fitForPaint(), flat = view.internals().cache.doc, projection = WafflePanel.projectionOf(flat);
@@ -2523,7 +2523,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   if (hz !== 60) continue;
   {
     // A deterministic delivery delay stays separate from row work and stops at the recorder boundary.
-    const source=fs.readFileSync(path.join(__dirname,"../../app/checks/performance-diagnostics.js"),"utf8");
+    const source=fs.readFileSync(path.join(__dirname,"../../app/shell/problems-diagnostics/performance-diagnostics.js"),"utf8");
     vm.runInContext(source,sliceVM);
     const diagnostics=sliceVM.WaffleDiagnostics=sliceVM.WafflePerformanceDiagnostics;
     const stage=name=>diagnostics.performanceSnapshot().rows.find(row=>row.operation===name);
@@ -2857,7 +2857,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   // Drive the LOD publisher through the editor's draw/settle route. The prior
   // generic redraw scheduled a stationary frame during a retained camera move.
   const appFile = name => path.join(__dirname,"../../app",name);
-  const editor = fs.readFileSync(appFile("editor/editor.js"),"utf8");
+  const editor = fs.readFileSync(appFile("shell/workbench/editor.js"),"utf8");
   const from = editor.indexOf("  function draw(){activeDirty=true;"), to = editor.indexOf("  // perf1:",from);
   assert.ok(from >= 0 && to > from);
   const hostForLOD = vm.runInContext(`({view,panes,activePane,schedule})=>{
@@ -2883,7 +2883,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   }`,sliceVM);
   const canvasStub = sliceVM.WaffleCanvas;
   sliceVM.Waffle = Waffle;
-  vm.runInContext(fs.readFileSync(appFile("canvas/canvas.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("shell/canvas-host/canvas.js"),"utf8"),sliceVM);
   const createView = sliceVM.WaffleCanvas.create;
   sliceVM.WaffleCanvas = canvasStub;
   for (const kind of ["queued movement", "programmatic camera", "unowned motion", "changed revision"]) {

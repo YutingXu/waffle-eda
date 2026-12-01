@@ -80,9 +80,9 @@ function installDOM() {
   return body;
 }
 const body = installDOM();
-require("../../app/editor/nav-common.js");
-require("../../app/ui/dialog.js");
-require("../../app/editor/shell.js");
+require("../../app/shell/workbench/nav-common.js");
+require("../../app/shell/ui/dialog.js");
+require("../../app/shell/workbench/shell.js");
 const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 
 // ------------------------------------------------------------------ 1. keymap-editor.js
@@ -90,10 +90,10 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 // api.display), so the first key pressed threw a ReferenceError and nothing was recorded.
 {
   globalThis.setTimeout = () => 0; globalThis.clearTimeout = () => {};
-  require("../../app/editor/keymap.js");
-  require("../../app/ui/shortcut.js");
-  require("../../app/ui/kit.js"); // WaffleKeymapEditor depends on WaffleUIKit (lazy.js) for its icon buttons
-  require("../../app/editor/keymap-editor.js");
+  require("../../app/shell/commands-keymap/keymap.js");
+  require("../../app/shell/ui/shortcut.js");
+  require("../../app/shell/ui/kit.js"); // WaffleKeymapEditor depends on WaffleUIKit (lazy.js) for its icon buttons
+  require("../../app/shell/commands-keymap/keymap-editor.js");
   const keymap = globalThis.WaffleKeymap;
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);

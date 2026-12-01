@@ -151,7 +151,7 @@ h1,h2,h3,h4,p {margin:0}
 :root[data-atrium-native-titlebar=windows] .window-caption {display:contents}
 .window-controls {position:fixed;inset:0 0 auto auto;z-index:var(--z-top);display:flex;block-size:var(--windows-caption-height);
   margin:0;padding:0;border:0;background:transparent;color:inherit;overflow:visible}
-/* Library buttons (app/ui/controls.css) with a caption button's size and glyphs; Close fills with the theme's danger colour. */
+/* Library buttons (app/shell/ui/controls.css) with a caption button's size and glyphs; Close fills with the theme's danger colour. */
 .window-controls > .ui-button {--ui-button-fill:transparent;--ui-button-border:transparent;--ui-button-hover:var(--button-face-hover,var(--hover));
   --ui-button-active:var(--button-face-pressed,var(--pressed));--ui-control-height:var(--windows-caption-height);
   display:grid;place-items:center;inline-size:var(--windows-caption-button-width);block-size:100%;padding:0;border-radius:0;

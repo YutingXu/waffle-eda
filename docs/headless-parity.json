@@ -14,7 +14,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -64,8 +64,8 @@
    "reason": "adds files through the editor's file panel; headless, import_design converts a design file.",
    "sources": [
     "index.html",
-    "editor/context-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/context-menu.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -83,7 +83,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_document"
@@ -102,7 +102,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_document"
@@ -121,7 +121,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "align"
@@ -141,7 +141,7 @@
    "sources": [
     "index.html",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "move_component"
@@ -160,7 +160,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "align_to_grid"
@@ -179,7 +179,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "align"
@@ -198,7 +198,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "align"
@@ -217,7 +217,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "align"
@@ -236,7 +236,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "align"
@@ -255,7 +255,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "align"
@@ -274,7 +274,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "annotate"
@@ -324,7 +324,7 @@
    "sources": [
     "index.html",
     "pcb/autoplace.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "propose_placement"
@@ -343,7 +343,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "autoroute"
@@ -362,7 +362,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "autoroute"
@@ -381,7 +381,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "autoroute"
@@ -400,7 +400,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "route_connection"
@@ -419,7 +419,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "autoroute"
@@ -439,7 +439,7 @@
    "sources": [
     "index.html",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "autoroute"
@@ -459,7 +459,7 @@
    "reason": "layout block library dialog; block placement is scripted with run_script (WaffleAPI).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -492,7 +492,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "set_board_outline"
@@ -552,7 +552,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "generate_bom"
@@ -653,7 +653,7 @@
    "sources": [
     "index.html",
     "analysis/calculator-panel.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "calculate"
@@ -665,7 +665,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "canvas/camera.js registerAction"
+    "shell/canvas-host/camera.js registerAction"
    ],
    "status": "interactive"
   },
@@ -680,7 +680,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -695,7 +695,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -710,7 +710,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -725,7 +725,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -740,7 +740,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -755,7 +755,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -770,7 +770,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -785,7 +785,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -796,7 +796,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "canvas/camera.js registerAction"
+    "shell/canvas-host/camera.js registerAction"
    ],
    "status": "interactive"
   },
@@ -811,7 +811,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -826,7 +826,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -841,7 +841,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -856,7 +856,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -871,7 +871,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -886,7 +886,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -901,7 +901,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -916,7 +916,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -931,7 +931,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -942,7 +942,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "canvas/camera.js registerAction"
+    "shell/canvas-host/camera.js registerAction"
    ],
    "status": "interactive"
   },
@@ -957,7 +957,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -972,7 +972,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -987,7 +987,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1002,7 +1002,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1017,7 +1017,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1032,7 +1032,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1047,7 +1047,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1062,7 +1062,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1077,7 +1077,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1156,7 +1156,7 @@
    "sources": [
     "index.html",
     "history/git-picker.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "diff_designs"
@@ -1172,7 +1172,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The key map is per-user; docs/shortcuts.md lists it.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1186,8 +1186,8 @@
     "tools"
    ],
    "sources": [
-    "checks/checks.js menuItem",
-    "checks/checks.js registerAction"
+    "shell/problems-diagnostics/checks.js menuItem",
+    "shell/problems-diagnostics/checks.js registerAction"
    ],
    "status": "tool",
    "target": "check"
@@ -1204,7 +1204,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/update-check.js registerAction"
+    "shell/workbench/update-check.js registerAction"
    ],
    "status": "interactive"
   },
@@ -1224,7 +1224,7 @@
    "sources": [
     "index.html",
     "history/clip-history.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1244,7 +1244,7 @@
    "sources": [
     "index.html",
     "history/clip-history.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1274,7 +1274,7 @@
    "reason": "navigation between documents; headless tools take document_id. Closing hides the tab; the document stays in the project.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1293,8 +1293,8 @@
    "reason": "the server binds one saved project (--project) for its lifetime; projects are closed in the editor.",
    "sources": [
     "index.html",
-    "editor/context-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/context-menu.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1374,8 +1374,8 @@
    "sources": [
     "editor/command-bar.js menuItem",
     "editor/command-bar.js registerAction",
-    "editor/keymap-presets.js menuItem",
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js menuItem",
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -1390,7 +1390,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1409,7 +1409,7 @@
    "sources": [
     "index.html",
     "history/review-comments.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "add_comment"
@@ -1429,7 +1429,7 @@
    "sources": [
     "index.html",
     "history/review-comments.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "add_comment"
@@ -1451,7 +1451,7 @@
    "sources": [
     "index.html",
     "history/review-annotate.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "add_comment"
@@ -1471,7 +1471,7 @@
    "sources": [
     "index.html",
     "history/review-comments.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "list_comments"
@@ -1493,7 +1493,7 @@
    "sources": [
     "index.html",
     "history/review-comments.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1511,7 +1511,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "compare_git_head"
@@ -1531,7 +1531,7 @@
    "sources": [
     "index.html",
     "history/git-picker.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "diff_designs"
@@ -1551,7 +1551,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "run_erc"
@@ -1571,7 +1571,7 @@
    "sources": [
     "pcb/component-classes.js menuItem",
     "pcb/component-classes.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "component_classes"
@@ -1607,8 +1607,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Component definitions are available through list_library.",
    "sources": [
     "index.html",
-    "editor/workbench.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/workbench.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1626,7 +1626,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "board_connectivity"
@@ -1658,8 +1658,8 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/crossprobe.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/crossprobe.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1677,7 +1677,7 @@
    "reason": "system clipboard; covered by duplicate.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1693,7 +1693,7 @@
    "reason": "reads diagnostics kept in the local editor and desktop host.",
    "sources": [
     "index.html",
-    "project/autosave.js registerAction"
+    "shell/project-io-staging/autosave.js registerAction"
    ],
    "status": "interactive"
   },
@@ -1711,9 +1711,9 @@
    ],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/crossprobe-input.js menuItem",
-    "editor/crossprobe.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/crossprobe-input.js menuItem",
+    "shell/navigation/crossprobe.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1731,9 +1731,9 @@
    ],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/crossprobe-input.js menuItem",
-    "editor/crossprobe.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/crossprobe-input.js menuItem",
+    "shell/navigation/crossprobe.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1762,8 +1762,8 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -1781,8 +1781,8 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "editor/bars.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/bars.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1816,7 +1816,7 @@
    "reason": "system clipboard; covered by duplicate and delete_items.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1834,7 +1834,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "delete_items"
@@ -1853,8 +1853,8 @@
    ],
    "sources": [
     "index.html",
-    "editor/context-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/context-menu.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "delete_items"
@@ -1870,7 +1870,7 @@
    "menus": [],
    "sources": [
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "delete_items"
@@ -1886,8 +1886,8 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -1906,8 +1906,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*.",
    "sources": [
     "index.html",
-    "editor/workspace-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/workspace-tools.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1926,7 +1926,7 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1944,7 +1944,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "place_designators"
@@ -1995,7 +1995,7 @@
    "sources": [
     "index.html",
     "history/diff-view.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "diff_designs"
@@ -2011,7 +2011,7 @@
    "menus": [],
    "sources": [
     "history/diff-view.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "diff_designs"
@@ -2030,7 +2030,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "diffpair_gloss"
@@ -2049,7 +2049,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "diffpair_retrace"
@@ -2083,7 +2083,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "distribute"
@@ -2102,7 +2102,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "distribute"
@@ -2122,7 +2122,7 @@
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2137,7 +2137,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2152,7 +2152,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2167,7 +2167,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2182,7 +2182,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2197,7 +2197,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2212,7 +2212,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2227,7 +2227,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2242,7 +2242,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2257,7 +2257,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2272,7 +2272,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2287,7 +2287,7 @@
    "menus": [],
    "sources": [
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "move_component"
@@ -2307,7 +2307,7 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2524,7 +2524,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "run_drc"
@@ -2545,7 +2545,7 @@
    "sources": [
     "checks/drc-view.js menuItem",
     "checks/drc-view.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2556,7 +2556,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their measurements come from run_drc.",
    "sources": [
-    "editor/context-menu.js registerAction"
+    "shell/workbench/context-menu.js registerAction"
    ],
    "status": "interactive"
   },
@@ -2567,7 +2567,7 @@
    "menus": [],
    "reason": "suggested fixes are reviewed on the canvas; headless fixes are run_command edits after run_drc.",
    "sources": [
-    "editor/context-menu.js registerAction"
+    "shell/workbench/context-menu.js registerAction"
    ],
    "status": "interactive"
   },
@@ -2578,7 +2578,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc.",
    "sources": [
-    "editor/context-menu.js registerAction"
+    "shell/workbench/context-menu.js registerAction"
    ],
    "status": "interactive"
   },
@@ -2614,7 +2614,7 @@
    "sources": [
     "checks/drc-inspector.js registerAction",
     "checks/drc-view.js menuItem",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2633,7 +2633,7 @@
    "sources": [
     "checks/drc-view.js menuItem",
     "checks/drc-view.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2653,7 +2653,7 @@
    "sources": [
     "checks/drc-inspector.js registerAction",
     "checks/drc-view.js menuItem",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2663,7 +2663,7 @@
    "labels": [],
    "menus": [],
    "sources": [
-    "editor/context-menu.js registerAction"
+    "shell/workbench/context-menu.js registerAction"
    ],
    "status": "tool",
    "target": "waive"
@@ -2697,7 +2697,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "duplicate"
@@ -2780,7 +2780,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "update_pcb"
@@ -2799,7 +2799,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "update_pcb"
@@ -2818,7 +2818,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "run_erc"
@@ -2834,8 +2834,8 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -2851,7 +2851,7 @@
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
     "editor/command-bar.js registerAction",
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2867,7 +2867,7 @@
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
     "editor/command-bar.js registerAction",
-    "editor/keymap-presets.js"
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -2885,7 +2885,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "export_kicad"
@@ -2906,7 +2906,7 @@
     "index.html",
     "formats/altium-export.js registerAction",
     "formats/altium-project-export.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "export_altium"
@@ -3048,7 +3048,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "export_pdf"
@@ -3064,7 +3064,7 @@
    "menus": [],
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
-    "editor/prefs.js"
+    "shell/prefs-theme-i18n/prefs.js"
    ],
    "status": "interactive"
   },
@@ -3083,7 +3083,7 @@
    "reason": "extension manager; extensions run in their own sandboxed host.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3101,7 +3101,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "generate_fabrication"
@@ -3150,7 +3150,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "fanout"
@@ -3261,7 +3261,7 @@
    "sources": [
     "index.html",
     "history/history-entry.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3280,7 +3280,7 @@
    "reason": "Opens the palette scoped to objects in the open project. For saved designs, use list_components, inspect_component, list_nets and list_notebook.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3299,7 +3299,7 @@
    "sources": [
     "index.html",
     "editor/find-replace.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "find_replace"
@@ -3318,7 +3318,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "find_similar"
@@ -3338,7 +3338,7 @@
    "sources": [
     "index.html",
     "editor/find-replace.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "find_replace"
@@ -3357,7 +3357,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3375,8 +3375,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -3395,8 +3395,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -3415,7 +3415,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render side=bottom draws the flipped board.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3433,7 +3433,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "flip_side"
@@ -3453,8 +3453,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "project/split-tabs.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/split-tabs.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3473,8 +3473,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "project/split-tabs.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/split-tabs.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3493,8 +3493,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "project/split-tabs.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/split-tabs.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3509,7 +3509,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3524,7 +3524,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3539,7 +3539,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3595,7 +3595,7 @@
    "reason": "Measures animation callbacks and canvas draws in the active editor window.",
    "sources": [
     "index.html",
-    "canvas/frame-monitor.js registerAction"
+    "shell/canvas-host/frame-monitor.js registerAction"
    ],
    "status": "interactive"
   },
@@ -3615,7 +3615,7 @@
    "sources": [
     "index.html",
     "pcb/pin-swap.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3878,7 +3878,7 @@
    "sources": [
     "index.html",
     "formats/gerber-diff.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3898,7 +3898,7 @@
    "sources": [
     "index.html",
     "formats/gerber-overlay.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3919,7 +3919,7 @@
    "sources": [
     "index.html",
     "formats/gerber-view.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3955,7 +3955,7 @@
    "sources": [
     "index.html",
     "history/git-picker.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3970,7 +3970,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -3985,7 +3985,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4005,7 +4005,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4023,8 +4023,8 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "command",
    "target": "set_grid"
@@ -4045,8 +4045,8 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "command",
    "target": "set_grid"
@@ -4067,8 +4067,8 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "command",
    "target": "set_grid"
@@ -4111,8 +4111,8 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net.",
    "sources": [
-    "editor/context-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/context-menu.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4128,7 +4128,7 @@
    "reason": "Combines the open design, undo steps and local snapshots with Git commits. Headless project_history reads the committed history.",
    "sources": [
     "history/history-entry.js button",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4148,7 +4148,7 @@
    "sources": [
     "index.html",
     "history/history-panel.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4179,7 +4179,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4198,7 +4198,7 @@
    "sources": [
     "index.html",
     "formats/altium-bridge.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "import_design"
@@ -4278,8 +4278,8 @@
    ],
    "sources": [
     "index.html",
-    "formats/import-reports.js registerAction",
-    "editor/keymap.js"
+    "shell/project-io-staging/import-reports.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "import_design"
@@ -4310,7 +4310,7 @@
    "menus": [],
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
-    "editor/prefs.js"
+    "shell/prefs-theme-i18n/prefs.js"
    ],
    "status": "interactive"
   },
@@ -4355,7 +4355,7 @@
    "menus": [],
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
-    "editor/prefs.js"
+    "shell/prefs-theme-i18n/prefs.js"
    ],
    "status": "interactive"
   },
@@ -4370,7 +4370,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/prefs.js"
+    "shell/prefs-theme-i18n/prefs.js"
    ],
    "status": "interactive"
   },
@@ -4386,7 +4386,7 @@
    "reason": "Shows events from the active editor and desktop host. Sharing them requires copying the diagnostics from the dialog.",
    "sources": [
     "index.html",
-    "canvas/input-diagnostics.js registerAction"
+    "shell/canvas-host/input-diagnostics.js registerAction"
    ],
    "status": "interactive"
   },
@@ -4406,7 +4406,7 @@
    "reason": "Search at the editor pointer. Headless placement takes a document and coordinates through place_part and the object tools.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4426,7 +4426,7 @@
    "sources": [
     "checks/insights-ui.js menuItem",
     "checks/insights-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4446,7 +4446,7 @@
    "sources": [
     "checks/insights-ui.js menuItem",
     "checks/insights-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4465,7 +4465,7 @@
    "sources": [
     "checks/insights-ui.js menuItem",
     "checks/insights-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "list_insights"
@@ -4486,7 +4486,7 @@
    "sources": [
     "checks/insights-ui.js menuItem",
     "checks/insights-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4505,8 +4505,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
     "index.html",
-    "canvas/camera.js registerAction",
-    "editor/keymap.js"
+    "shell/canvas-host/camera.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4526,8 +4526,8 @@
    "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port).",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -4542,8 +4542,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -4562,7 +4562,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4583,8 +4583,8 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "tool",
    "target": "add_net_label"
@@ -4604,7 +4604,7 @@
    "sources": [
     "index.html",
     "editor/lasso.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "select"
@@ -4623,9 +4623,9 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/editor.js menuItem",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/workbench/editor.js menuItem",
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -4644,7 +4644,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4661,7 +4661,7 @@
    "sources": [
     "editor/altium-keys.js registerAction",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4678,7 +4678,7 @@
    "sources": [
     "editor/altium-keys.js registerAction",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4698,7 +4698,7 @@
    "sources": [
     "index.html",
     "pcb/layer-sets.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4714,7 +4714,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4733,7 +4733,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4752,7 +4752,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4771,7 +4771,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4790,7 +4790,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4809,7 +4809,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4828,7 +4828,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4847,7 +4847,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4865,7 +4865,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "matched_length_report"
@@ -4897,8 +4897,8 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -4916,7 +4916,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "length_tune"
@@ -4935,7 +4935,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "length_tune"
@@ -4954,7 +4954,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "length_tune"
@@ -4973,7 +4973,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "length_tune"
@@ -4993,7 +4993,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "place_part"
@@ -5012,7 +5012,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "place_part"
@@ -5151,7 +5151,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5169,7 +5169,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "set_locked"
@@ -5203,7 +5203,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "make_array"
@@ -5222,7 +5222,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "make_array"
@@ -5276,7 +5276,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "project_summary"
@@ -5297,8 +5297,8 @@
    "reason": "pointer measurement; positions come from list_components and select, lengths from net_lengths.",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -5317,7 +5317,7 @@
    "reason": "pointer measurement; clearances come from run_drc.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5335,7 +5335,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "net_lengths"
@@ -5356,7 +5356,7 @@
    "sources": [
     "index.html",
     "history/merge-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5376,7 +5376,7 @@
    "sources": [
     "index.html",
     "history/merge-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5395,7 +5395,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5413,8 +5413,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
     "index.html",
-    "canvas/minimap.js registerAction",
-    "editor/keymap.js"
+    "shell/canvas-host/minimap.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5432,7 +5432,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "mirror"
@@ -5451,7 +5451,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "mirror"
@@ -5468,7 +5468,7 @@
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5482,7 +5482,7 @@
    ],
    "menus": [],
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "move_component"
@@ -5502,7 +5502,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5518,7 +5518,7 @@
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5533,7 +5533,7 @@
    "menus": [],
    "sources": [
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "move_component"
@@ -5571,8 +5571,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Navigator: list_nets, list_components and query.",
    "sources": [
     "index.html",
-    "editor/navigator-panel.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/navigator-panel.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5602,8 +5602,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/nets-panel.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/nets-panel.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5618,8 +5618,8 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Nets: list_nets.",
    "sources": [
-    "editor/context-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/context-menu.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5654,8 +5654,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Nets: list_nets.",
    "sources": [
     "index.html",
-    "editor/nets-panel.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/nets-panel.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5674,7 +5674,7 @@
    "reason": "the server binds one saved project (--project); create projects in the editor, or convert with import_design.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5692,8 +5692,8 @@
    ],
    "reason": "the server binds one saved project; templates are applied in the editor.",
    "sources": [
-    "editor/prefs.js menuItem",
-    "editor/prefs.js"
+    "shell/prefs-theme-i18n/prefs.js menuItem",
+    "shell/prefs-theme-i18n/prefs.js"
    ],
    "status": "interactive"
   },
@@ -5721,8 +5721,8 @@
    ],
    "menus": [],
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "tool",
    "target": "move_component"
@@ -5744,7 +5744,7 @@
    "reason": "semantic blame of the selected object from Git history; headless: git log -p on the project file, one object per line.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5764,7 +5764,7 @@
    "reason": "the server binds one saved project (--project); other formats convert with import_design.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5781,7 +5781,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "run_output_job"
@@ -5801,8 +5801,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -5817,8 +5817,8 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -5853,7 +5853,7 @@
    "reason": "system clipboard; covered by duplicate and add_items.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -5872,7 +5872,7 @@
    "sources": [
     "index.html",
     "editor/paste-special.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "duplicate"
@@ -5892,7 +5892,7 @@
    "sources": [
     "index.html",
     "editor/paste-special.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "duplicate"
@@ -5911,7 +5911,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -5930,7 +5930,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -5949,7 +5949,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -5968,7 +5968,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -5987,7 +5987,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6006,7 +6006,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6025,7 +6025,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6044,7 +6044,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6063,7 +6063,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6082,7 +6082,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6101,7 +6101,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6120,7 +6120,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6139,7 +6139,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6162,7 +6162,7 @@
     "index.html",
     "pcb/pcb-list.js menuItem",
     "pcb/pcb-list.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6180,7 +6180,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6199,7 +6199,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -6219,7 +6219,7 @@
    "sources": [
     "index.html",
     "analysis/pdn-view.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "pdn_analyze"
@@ -6238,7 +6238,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "length_tune"
@@ -6259,7 +6259,7 @@
    "sources": [
     "index.html",
     "pcb/pin-swap.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6274,8 +6274,8 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -6358,7 +6358,7 @@
    "sources": [
     "index.html",
     "pcb/autoplace.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "propose_planes"
@@ -6378,7 +6378,7 @@
    "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port). Pour with pour_polygons.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6415,7 +6415,7 @@
    "sources": [
     "index.html",
     "pcb/pour-manager.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "pour_polygons"
@@ -6434,8 +6434,8 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "editor/theme.js menu",
-    "editor/prefs.js"
+    "shell/prefs-theme-i18n/theme.js menu",
+    "shell/prefs-theme-i18n/prefs.js"
    ],
    "status": "interactive"
   },
@@ -6446,7 +6446,7 @@
    "menus": [],
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
-    "editor/prefs.js registerAction"
+    "shell/prefs-theme-i18n/prefs.js registerAction"
    ],
    "status": "interactive"
   },
@@ -6457,7 +6457,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/editor.js executeKey"
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -6474,7 +6474,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "export_pdf"
@@ -6493,7 +6493,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "project_history"
@@ -6511,7 +6511,7 @@
    "sources": [
     "checks/query.js registerAction",
     "editor/altium-keys.js button",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6530,7 +6530,7 @@
    "sources": [
     "index.html",
     "checks/query.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "query"
@@ -6546,7 +6546,7 @@
    "menus": [],
    "reason": "navigation between documents; headless tools take document_id. Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts).",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6564,7 +6564,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "place_part"
@@ -6580,8 +6580,8 @@
    ],
    "reason": "recovers browser autosave storage, which only exists in the editor.",
    "sources": [
-    "project/autosave.js menuItem",
-    "project/autosave.js registerAction"
+    "shell/project-io-staging/autosave.js menuItem",
+    "shell/project-io-staging/autosave.js registerAction"
    ],
    "status": "interactive"
   },
@@ -6600,7 +6600,7 @@
    "reason": "headless edits are proposals reviewed before they apply, so there is nothing to redo.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6634,7 +6634,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "rename_document"
@@ -6654,7 +6654,7 @@
    "reason": "focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.",
    "sources": [
     "editor/vscode-keys.js menuItem",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6673,7 +6673,7 @@
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -6691,7 +6691,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "pour_polygons"
@@ -6719,7 +6719,7 @@
    "menus": [],
    "reason": "shows the project file in the desktop file manager, which only the desktop host has.",
    "sources": [
-    "editor/context-menu.js registerAction"
+    "shell/workbench/context-menu.js registerAction"
    ],
    "status": "interactive"
   },
@@ -6738,7 +6738,7 @@
    "sources": [
     "index.html",
     "history/git-picker.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "diff_designs"
@@ -6774,7 +6774,7 @@
    "sources": [
     "index.html",
     "project/revisions-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "compare_revisions"
@@ -6794,7 +6794,7 @@
    "sources": [
     "index.html",
     "project/revisions-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "new_revision"
@@ -6814,7 +6814,7 @@
    "sources": [
     "index.html",
     "project/revisions-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "release_revision"
@@ -6834,7 +6834,7 @@
    "sources": [
     "index.html",
     "project/revisions-ui.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "list_revisions"
@@ -6948,7 +6948,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "rotate"
@@ -6963,8 +6963,8 @@
    ],
    "menus": [],
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "command",
    "target": "rotate"
@@ -6979,8 +6979,8 @@
    ],
    "menus": [],
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "command",
    "target": "rotate"
@@ -7005,8 +7005,8 @@
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7023,8 +7023,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7039,8 +7039,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7055,8 +7055,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7071,8 +7071,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7107,8 +7107,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7127,7 +7127,7 @@
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -7163,8 +7163,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7179,8 +7179,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7195,8 +7195,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7320,7 +7320,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "route_tabs"
@@ -7339,7 +7339,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "route_tabs"
@@ -7355,8 +7355,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7371,8 +7371,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7388,7 +7388,7 @@
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -7405,8 +7405,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7423,8 +7423,8 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -7440,7 +7440,7 @@
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -7459,7 +7459,7 @@
    "sources": [
     "index.html",
     "editor/paste-special.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "duplicate"
@@ -7493,7 +7493,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "propose_rule_change"
@@ -7531,7 +7531,7 @@
    "reason": "headless edits save with mode write (--allow-write), else as reviewable .waffle-ai proposals.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -7565,8 +7565,8 @@
    "reason": "chooses a new project file in the native save panel; headless tools write the bound project (--project).",
    "sources": [
     "index.html",
-    "project/autosave.js menuItem",
-    "editor/keymap-presets.js"
+    "shell/project-io-staging/autosave.js menuItem",
+    "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
   },
@@ -7599,7 +7599,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7620,7 +7620,7 @@
    "sources": [
     "index.html",
     "schematic/sch-place.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -7638,7 +7638,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7657,7 +7657,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7677,7 +7677,7 @@
    "reason": "places an authored calculation block on the sheet. calculate evaluates saved blocks and list_notebook reads them.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -7695,7 +7695,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7715,7 +7715,7 @@
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -7734,7 +7734,7 @@
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -7752,7 +7752,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "set_hop_overs"
@@ -7771,7 +7771,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7790,7 +7790,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7809,7 +7809,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7843,7 +7843,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7862,7 +7862,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7881,7 +7881,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7900,7 +7900,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7926,8 +7926,8 @@
    ],
    "sources": [
     "index.html",
-    "editor/bars.js button",
-    "editor/keymap.js"
+    "shell/workbench/bars.js button",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "add_power_port"
@@ -7946,7 +7946,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7965,7 +7965,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -7984,7 +7984,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -8003,7 +8003,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "sync_sheet_entries"
@@ -8022,7 +8022,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -8041,7 +8041,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "add_items"
@@ -8060,7 +8060,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "run_script"
@@ -8079,7 +8079,7 @@
    "reason": "Opens the editor palette across project content, commands, preferences, help and recent files in the current session.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8098,7 +8098,7 @@
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8116,7 +8116,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "select"
@@ -8132,8 +8132,8 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -8152,7 +8152,7 @@
    "sources": [
     "index.html",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "select"
@@ -8168,7 +8168,7 @@
    "menus": [],
    "sources": [
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "select"
@@ -8187,8 +8187,8 @@
    ],
    "sources": [
     "index.html",
-    "editor/context-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/context-menu.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "select"
@@ -8215,7 +8215,7 @@
    "menus": [],
    "sources": [
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "select"
@@ -8235,7 +8235,7 @@
    "sources": [
     "index.html",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "select"
@@ -8255,7 +8255,7 @@
    "sources": [
     "index.html",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "select"
@@ -8276,7 +8276,7 @@
    "sources": [
     "index.html",
     "editor/selection-memory.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8302,7 +8302,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8317,7 +8317,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8332,7 +8332,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8347,7 +8347,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8362,7 +8362,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8377,7 +8377,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8392,7 +8392,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8407,7 +8407,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8422,7 +8422,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8448,7 +8448,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8463,7 +8463,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8478,7 +8478,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8493,7 +8493,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8508,7 +8508,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8523,7 +8523,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8538,7 +8538,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8553,7 +8553,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8568,7 +8568,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8594,7 +8594,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8609,7 +8609,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8624,7 +8624,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8639,7 +8639,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8654,7 +8654,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8669,7 +8669,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8684,7 +8684,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8699,7 +8699,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8714,7 +8714,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8732,7 +8732,7 @@
    "reason": "Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8751,7 +8751,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8767,7 +8767,7 @@
    "reason": "Opens the editor\u2019s live Problems view, which includes findings from unsaved edits. Use check for findings on the saved project.",
    "sources": [
     "index.html",
-    "checks/checks.js registerAction"
+    "shell/problems-diagnostics/checks.js registerAction"
    ],
    "status": "interactive"
   },
@@ -8802,7 +8802,7 @@
    "sources": [
     "index.html",
     "editor/signals-panel.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "signals"
@@ -8823,7 +8823,7 @@
    "sources": [
     "index.html",
     "analysis/sim-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8843,7 +8843,7 @@
    "sources": [
     "index.html",
     "analysis/sim-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8863,7 +8863,7 @@
    "sources": [
     "index.html",
     "analysis/sim-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8883,7 +8883,7 @@
    "sources": [
     "index.html",
     "analysis/sim-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8903,7 +8903,7 @@
    "sources": [
     "index.html",
     "analysis/sim-menu.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8982,7 +8982,7 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9001,7 +9001,7 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9020,7 +9020,7 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9039,7 +9039,7 @@
    "sources": [
     "index.html",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "move_component"
@@ -9059,7 +9059,7 @@
    "sources": [
     "index.html",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "move_component"
@@ -9079,7 +9079,7 @@
    "sources": [
     "index.html",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "move_component"
@@ -9099,7 +9099,7 @@
    "sources": [
     "index.html",
     "schematic/altium-tools.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "move_component"
@@ -9119,7 +9119,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9140,8 +9140,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Cross-probing is headless: list_components and select match parts by link and designator.",
    "sources": [
     "index.html",
-    "project/split-follow.js registerAction",
-    "editor/keymap.js"
+    "shell/navigation/split-follow.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9160,7 +9160,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9179,9 +9179,9 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "project/split-follow.js registerAction",
-    "project/split-follow.js button",
-    "editor/keymap.js"
+    "shell/navigation/split-follow.js registerAction",
+    "shell/navigation/split-follow.js button",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9215,7 +9215,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9234,7 +9234,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9253,7 +9253,7 @@
    "reason": "pointer edit of one wire; covered by delete_items and add_wire.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9271,7 +9271,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "stackup_propose"
@@ -9290,7 +9290,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/prefs.js"
+    "shell/prefs-theme-i18n/prefs.js"
    ],
    "status": "interactive"
   },
@@ -9304,7 +9304,7 @@
    ],
    "menus": [],
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "add_wire"
@@ -9338,7 +9338,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "swap_components"
@@ -9353,7 +9353,7 @@
    ],
    "menus": [],
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "swap_components"
@@ -9372,7 +9372,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "swap_footprint"
@@ -9393,7 +9393,7 @@
    "sources": [
     "index.html",
     "pcb/pin-swap.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9411,7 +9411,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "swap_footprint"
@@ -9426,7 +9426,7 @@
    ],
    "menus": [],
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "swap_footprint"
@@ -9445,7 +9445,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "swap_footprint"
@@ -9485,7 +9485,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "create_symbol_from_table"
@@ -9505,7 +9505,7 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9538,7 +9538,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "teardrops"
@@ -9554,7 +9554,7 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/theme.js menu"
+    "shell/prefs-theme-i18n/theme.js menu"
    ],
    "status": "interactive"
   },
@@ -9569,7 +9569,7 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/theme.js menu"
+    "shell/prefs-theme-i18n/theme.js menu"
    ],
    "status": "interactive"
   },
@@ -9588,8 +9588,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/theme-editor.js registerAction",
-    "editor/keymap.js"
+    "shell/prefs-theme-i18n/theme-editor.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9607,7 +9607,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/theme.js menu"
+    "shell/prefs-theme-i18n/theme.js menu"
    ],
    "status": "interactive"
   },
@@ -9622,7 +9622,7 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/theme.js menu"
+    "shell/prefs-theme-i18n/theme.js menu"
    ],
    "status": "interactive"
   },
@@ -9637,7 +9637,7 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/theme.js menu"
+    "shell/prefs-theme-i18n/theme.js menu"
    ],
    "status": "interactive"
   },
@@ -9656,8 +9656,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/theme-picker.js registerAction",
-    "editor/keymap.js"
+    "shell/prefs-theme-i18n/theme-picker.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9676,7 +9676,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/theme.js registerCommand"
+    "shell/prefs-theme-i18n/theme.js registerCommand"
    ],
    "status": "interactive"
   },
@@ -9695,8 +9695,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/theme.js registerCommand",
-    "editor/theme.js menu"
+    "shell/prefs-theme-i18n/theme.js registerCommand",
+    "shell/prefs-theme-i18n/theme.js menu"
    ],
    "status": "interactive"
   },
@@ -9779,7 +9779,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9798,7 +9798,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9816,7 +9816,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "set_units"
@@ -9832,8 +9832,8 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -9853,7 +9853,7 @@
    "sources": [
     "index.html",
     "editor/tutorial.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9869,7 +9869,7 @@
    "reason": "shows the UI library's component specimens in the editor window; no design change.",
    "sources": [
     "index.html",
-    "ui/gallery.js registerAction"
+    "shell/ui/gallery.js registerAction"
    ],
    "status": "interactive"
   },
@@ -9888,7 +9888,7 @@
    "reason": "Review a proposal before applying it. A committed write records the preceding member bytes in its backup ZIP.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -9906,7 +9906,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "union"
@@ -9925,7 +9925,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "union"
@@ -9944,7 +9944,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "union"
@@ -9963,7 +9963,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "set_locked"
@@ -9983,7 +9983,7 @@
    "sources": [
     "index.html",
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "delete_items"
@@ -10003,7 +10003,7 @@
    "sources": [
     "index.html",
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "delete_items"
@@ -10023,7 +10023,7 @@
    "sources": [
     "index.html",
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "delete_items"
@@ -10043,7 +10043,7 @@
    "sources": [
     "index.html",
     "editor/altium-keys.js registerAction",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "delete_items"
@@ -10063,7 +10063,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Airwires: board_connectivity section airwires.",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -10099,8 +10099,8 @@
    "reason": "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port).",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -10164,8 +10164,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -10184,8 +10184,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). 3D models export with export_step.",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -10204,8 +10204,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
     "index.html",
-    "canvas/camera.js registerAction",
-    "editor/keymap.js"
+    "shell/canvas-host/camera.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -10224,8 +10224,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -10244,8 +10244,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region.",
    "sources": [
     "index.html",
-    "canvas/camera.js registerAction",
-    "editor/keymap.js"
+    "shell/canvas-host/camera.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -10264,8 +10264,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -10280,7 +10280,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -10295,7 +10295,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -10310,7 +10310,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -10336,7 +10336,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Window \u203a Panels \u203a Views (or Slides) opens the Saved views and Slides panel; headless, run_command butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents.",
    "sources": [
-    "automation/editor-command-host.js button",
+    "shell/commands-keymap/editor-command-host.js button",
     "project/views-panel.js registerAction"
    ],
    "status": "interactive"
@@ -10386,8 +10386,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/whats-new.js registerAction",
-    "editor/keymap.js"
+    "shell/workbench/whats-new.js registerAction",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -10438,7 +10438,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -10459,8 +10459,8 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "editor/keymap.js",
-    "editor/editor.js executeKey"
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
   },
@@ -10480,7 +10480,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -10500,7 +10500,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
     "index.html",
-    "editor/keymap.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   }

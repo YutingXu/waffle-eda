@@ -2,7 +2,7 @@
 // Benchmark the released check engines on the built-in demo and deterministic public workloads.
 const assert = require("node:assert/strict");
 const {appFile} = require("../tests/support/app-source-paths.cjs");
-for (const file of ["kernel/model/model.js", "library/parts.js", "schematic/sch-objects.js", "kernel/model/hierarchy.js", "editor/nav-common.js", "kernel/model/spatial.js", "lazy.js"])
+for (const file of ["kernel/model/model.js", "library/parts.js", "schematic/sch-objects.js", "kernel/model/hierarchy.js", "shell/workbench/nav-common.js", "kernel/model/spatial.js", "lazy.js"])
   require(appFile(file));
 
 const samples = 7;

@@ -137,7 +137,7 @@ globalThis.WaffleConnectionPreview = (() => {
     if (!pane) {clearFlash(); return;}
     const [x,y,right,bottom]=screenBox(flash.target,pane);
     // The flash belongs to its pane's canvas: it joins that canvas's layer and is cut to the canvas, so it
-    // never draws over panels beside it or menus over it (ui/owner-layer.js).
+    // never draws over panels beside it or menus over it (shell/ui/owner-layer.js).
     const layer=G.WaffleLayer;layer.attach(flash.node,pane.canvas);
     Object.assign(flash.node.style,{width:(right-x+8)+"px",height:(bottom-y+8)+"px"});
     layer.at(flash.node,x-4,y-4);layer.clip(flash.node,pane.canvas);

@@ -43,7 +43,7 @@ assert.deepEqual(glb.files[0].bytes, WaffleSTEP.build(p, doc, {format:"glb"}).da
 assert.equal(JSON.stringify(p), original);
 const file = (name, data) => ({name, bytes:typeof data === "string" ? new TextEncoder().encode(data) : Uint8Array.from(data)});
 const tray = file("tray.step", fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.step")));
-require("../../app/checks/diagnostics.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 const capture = WaffleDiagnostics.startPerformance();
 const incoming = T.import([tray]);
 assert.deepEqual(T.exportSession()("fabrication", p, opts),fab);
@@ -394,7 +394,7 @@ assert.deepEqual([changes.details.stats.changed,changes.details.baseline.seq,Waf
 async function workerBindings() {
   const {Worker} = require("node:worker_threads");
   require("../../app/worker-source.js");
-  require("../../app/formats/release.js");
+  require("../../app/shell/project-io-staging/release.js");
   for (const source of [undefined, WaffleImportWorkerSource]) {
     const worker = new Worker(path.join(__dirname, "../workers/import-worker.cjs"), {workerData:{source}});
     let id = 0;
