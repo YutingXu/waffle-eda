@@ -140,7 +140,7 @@ Choose the proposal filename beside the bound project. `apply_proposal` defaults
 
 After approving those changes, call `apply_proposal` with the same filename, both reviewed digests and explicit `mode: "write"` on a server started with `--allow-write`. It applies the guarded operations in that file, including its original object IDs. A changed proposal or saved source requires a fresh review. The prior project bytes are backed up and the audit record includes the applied proposal digest. Direct authoring tools retain their previous modes and also bind their calculations to the effective saved bytes.
 
-Strict `--read-only` connections offer inspection tools (including `run_command` for pure read commands, and read-only actions of `pour_polygons`, `constraints`, `signals`, and `waivers`). The default command line supports generating outputs and proposals. The editor starts new client setup at the read-only setting. Existing configuration files keep their previous behavior.
+Strict `--read-only` connections offer inspection tools (including `run_command` for pure read commands and the `drc`, `erc` and `via_stubs` aliases of read tools, and read-only actions of `pour_polygons`, `constraints`, `signals`, and `waivers`). The default command line supports generating outputs and proposals. The editor starts new client setup at the read-only setting. Existing configuration files keep their previous behavior.
 
 ## Writing in place
 
