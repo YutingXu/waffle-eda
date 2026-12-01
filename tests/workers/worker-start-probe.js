@@ -78,8 +78,8 @@ globalThis.atriumWorkerProbe = (() => {
       return findInDesign(WaffleWorkerPool.blobWorker(WaffleDesignWorkerSource));
     }],
     ["import (bundled worker-source.js)", "blob", async () => { await L().need("WaffleImportWorkerSource"); return answer(new Worker(blob(globalThis.WaffleImportWorkerSource))); }],
-    ["pdn (Blob of WafflePDNCore)", "blob", async () => { await L().need("WafflePDN"); return answer(new Worker(blob('"use strict";\n' + WafflePDNCore + "\n" + WafflePDNServe + "\nWafflePDNServe(self, WafflePDNCore());\n"))); }],
-    ["thermal (Blob of WaffleThermalCore)", "blob", async () => { await L().need("WaffleThermal"); return answer(new Worker(blob('"use strict";\n' + WafflePDNCore + "\n" + WaffleThermalCore + "\n" + WafflePDNServe + "\nWafflePDNServe(self, WaffleThermalCore(WafflePDNCore()));\n")), w => w.postMessage({type: "solve", id: 1, job: null})); }],
+    ["pdn (Blob of WafflePDNCore)", "blob", async () => { await L().need("WafflePDN"); return answer(new Worker(blob('"use strict";\n' + WaffleCopperRasterCore + "\n" + WafflePDNCore + "\n" + WaffleSolverServe + "\nWaffleSolverServe(self, WafflePDNCore(WaffleCopperRasterCore()));\n"))); }],
+    ["thermal (Blob of WaffleThermalCore)", "blob", async () => { await L().need("WaffleThermal"); return answer(new Worker(blob('"use strict";\n' + WaffleCopperRasterCore + "\n" + WaffleThermalCore + "\n" + WaffleSolverServe + "\nWaffleSolverServe(self, WaffleThermalCore(WaffleCopperRasterCore()));\n")), w => w.postMessage({type: "solve", id: 1, job: null})); }],
     ["autorouter (production Blob)", "blob", async ({fault}) => {
       await L().need("WaffleAutorouter");
       const source = WaffleAutorouter.workerSource();

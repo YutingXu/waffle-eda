@@ -150,7 +150,7 @@ const part = (id, ref, def, x, y, extra = {}) => ({id, kind: "part", ref, def, x
     setTimeout(fn, ms) { deadlines.set(++timer, ms); return timer; },
     clearTimeout(id) { deadlines.delete(id); }
   });
-  for (const name of ["worker-pool", "electrical-material", "pdn", "thermal"]) vm.runInContext(fs.readFileSync(files.appFile(name + ".js"), "utf8"), realm);
+  for (const name of ["worker-pool", "electrical-material", "copper-solver", "pdn", "thermal"]) vm.runInContext(fs.readFileSync(files.appFile(name + ".js"), "utf8"), realm);
   Promise.all([realm.WafflePDN, realm.WaffleThermal].flatMap(api => [false, true].map(ready => {
     const request = api.run({meta: {}, q: []});
     if (ready) worker.onmessage({data: {type: "ready"}});
