@@ -423,8 +423,11 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (!linked) group.byDefinition.set(item.def, linked = new Set());
     linked.add(item.id);
   }
+  // Board fields outside the items that geometry can read. Stored meander records are counted
+  // apart by the Undo store and shape no ink, bore or placement.
+  const outside = v => v.outer - (v.meanders || 0);
   function changedPlacement(doc, old, next) {
-    return !old || !next || old.floor !== next.floor || old.outer !== next.outer || old.project !== next.project ||
+    return !old || !next || old.floor !== next.floor || outside(old) !== outside(next) || old.project !== next.project ||
       (doc.kind === "pcb" && !doc.outline?.length && (old.items !== next.items || old.library !== next.library));
   }
   function samePolygonGeometry(before, after) {
@@ -473,7 +476,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => {
       const old = previous.versions.get(doc);
-      return !old || old.outer !== v.outer || old.project !== v.project || old.parameters !== v.parameters;
+      return !old || outside(old) !== outside(v) || old.project !== v.project || old.parameters !== v.parameters;
     });
     if (broadChange) {
       const old = binding.groups;

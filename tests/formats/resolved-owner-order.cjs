@@ -86,7 +86,52 @@ try {
   assert.equal(revised.owner(key(right.id)).features[0].ink.width, .45);
   assert.equal(revised.owner(key(left.id)), first);
   snapshotsAgree(revised);
-  console.log("PASS authored geometry order, identity and preview overlays through append, insertion and history");
+
+  // A tuning commit reshapes its track and stores a meander record. The first one also creates
+  // the board's length-tuning store. Neither is a board-wide change: the other owners keep
+  // their resolved geometry, through Undo and Redo as well.
+  const versions = () => U.documentVersions(board, project, true), second = revised.owner(key(right.id));
+  const meander = (id, trackId) => ({id, kind:"single", net:"SIGNAL", layer:"Top", source:{trackId}});
+  const straight = left.points, tunedPoints = [[2,2], [3,2], [3,2.6], [4,2.6], [4,2], [6,2]];
+  let since = revised.revision, at = versions();
+  const tuned = edit(() => {
+    left.points = tunedPoints;
+    board.lengthTuning = {version:1, groups:[], targets:{}, meanders:[meander("m1", left.id)]};
+  }, [left]);
+  assert.deepEqual(tuned.changes(since).owners, [key(left.id)], "the first meander changes its track alone");
+  assert.equal(tuned.owner(key(right.id)), second);
+  assert.equal(versions().outer - at.outer, versions().meanders - at.meanders, "creating the store counts as meander records");
+  assert.ok(versions().outer > at.outer, "outer still counts meander records for its other readers");
+  snapshotsAgree(tuned);
+  since = tuned.revision; at = versions();
+  const retuned = edit(() => {
+    tail.points = [[2,6], [3,6], [3,6.6], [4,6.6], [4,6], [6,6]];
+    board.lengthTuning.meanders = [...board.lengthTuning.meanders, meander("m2", tail.id)];
+  }, [tail]);
+  assert.deepEqual(retuned.changes(since).owners, [key(tail.id)], "a later meander changes its track alone");
+  assert.equal(retuned.owner(key(right.id)), second);
+  assert.equal(versions().outer - at.outer, versions().meanders - at.meanders);
+  since = retuned.revision;
+  const untuned = step(-2);
+  assert.deepEqual(left.points, straight);
+  assert.equal(board.lengthTuning, undefined);
+  assert.deepEqual(untuned.changes(since).owners.map(owner => owner.id).sort(), [left.id, tail.id].sort(), "Undo restores the two tracks alone");
+  assert.equal(untuned.owner(key(right.id)), second);
+  since = untuned.revision;
+  const again = step(2);
+  assert.deepEqual(left.points, tunedPoints);
+  assert.deepEqual(board.lengthTuning.meanders.map(m => m.id), ["m1", "m2"]);
+  assert.equal(again.owner(key(right.id)), second);
+  snapshotsAgree(again);
+  // Targets and groups feed length rules. They stay ordinary board changes.
+  at = versions();
+  edit(() => { board.lengthTuning.targets = {"group:Bus": 12}; });
+  assert.ok(versions().outer > at.outer);
+  assert.equal(versions().meanders, at.meanders, "a target is not a meander record");
+  at = versions();
+  edit(() => { board.lengthTuning = {version:1, groups:[{name:"Bus", members:["SIGNAL"]}], targets:{}}; });
+  assert.equal(versions().meanders, at.meanders, "replacing a store that holds groups is not a meander record");
+  console.log("PASS authored geometry order, identity and preview overlays through append, insertion, tuning and history");
 } finally {
   U.reset();
 }

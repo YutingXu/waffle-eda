@@ -200,6 +200,30 @@ try {
   assert.equal(work.size,0,"a closed pane cancels its unfinished grid");
 } finally { globalThis.WaffleIdle = previousIdle; }
 
+// A tuning commit reshapes its track and stores a meander record (the first one creates the
+// length-tuning store). The scene keeps its cache and takes the track as an item change.
+{
+  const track = (id, y) => ({id,kind:"track",layer:"Top",width:.2,points:[[0,y],[6,y]]});
+  const tuned = track("tuned",0), board = {id:"tuning",kind:"pcb",items:[tuned,track("other",3)]};
+  const pane = WaffleCanvas.create({getContext:() => ({})}), all = [-1,-1,7,4];
+  assert.deepEqual(pane.query(board, defs, all), board.items);
+  const scene = pane.internals().cache;
+  tuned.points = [[0,0],[2,0],[2,-9],[3,-9],[3,0],[6,0]];
+  board.lengthTuning = {version:1,groups:[],targets:{},meanders:[{id:"m1",kind:"single",source:{trackId:"tuned"}}]};
+  WaffleCanvas.edited(false);
+  assert.deepEqual(pane.query(board, defs, [1.5,-9.5,3.5,-8.5]), [tuned], "the meander's copper is found");
+  assert.equal(pane.internals().cache, scene, "the first meander keeps the scene");
+  board.lengthTuning.meanders = [...board.lengthTuning.meanders, {id:"m2",kind:"single",source:{trackId:"other"}}];
+  WaffleCanvas.edited(false);
+  assert.deepEqual(pane.query(board, defs, all), board.items);
+  assert.equal(pane.internals().cache, scene, "a later meander record keeps the scene");
+  // Other length-tuning data is still a document change.
+  board.lengthTuning.groups = [{name:"Bus",members:["A"]}];
+  WaffleCanvas.edited(false);
+  assert.deepEqual(pane.query(board, defs, all), board.items);
+  assert.notEqual(pane.internals().cache, scene, "a group edit is not a meander record");
+}
+
 // Compare unjournaled edits and Undo with a new exact canvas while idle preparation is held.
 require("../../app/kernel/transactions/undo-store.js");
 {

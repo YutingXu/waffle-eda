@@ -980,13 +980,26 @@ globalThis.WaffleCanvas = (() => {
   }
   // Poured copper and its signatures are left out: no item cache reads them, and hashing every
   // pour's encoded contours on each edit was slow. pourPrint() tracks them by identity instead.
+  // Stored meander records are left out too: the tracks a meander reshapes arrive as item
+  // changes, and no item cache, pour state or connectivity reads the records. A length-tuning
+  // store with nothing else in it hashes as no store, so the first meander rebuilds nothing.
   const POUR_KEYS=new Set(["pours","pourSignatures","pourSignatureVersion","importedPourSignature","sourceHatchSignature"]);
   function docPrint(doc){
     let h=0x811c9dc5;
     for(const k in doc){
       if(k==="items" || k==="sourcePourSignature")continue;
-      h=hashInto(h,k,0);
       const v=doc[k];
+      if(k==="lengthTuning" && v && typeof v==="object" && !Array.isArray(v)){
+        let c=0;
+        for(const n in v){
+          const x=v[n];
+          if(n==="meanders" || n==="version" || n==="groups"&&Array.isArray(x)&&!x.length || n==="targets"&&x&&typeof x==="object"&&!Object.keys(x).length)continue;
+          c++;h=hashInto(hashInto(h,n,2),x,2);
+        }
+        if(c)h=Math.imul(hashInto(h,k,0)^c,FNV);
+        continue;
+      }
+      h=hashInto(h,k,0);
       if(k==="pcbDrawing" && v && typeof v==="object" && !Array.isArray(v)){
         let c=0;for(const n in v)if(!POUR_KEYS.has(n)&&!globalThis.WafflePourMarker?.isKey(n)){c++;h=hashInto(hashInto(h,n,2),v[n],2);}
         h=Math.imul(h^c,FNV);
