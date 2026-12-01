@@ -842,11 +842,13 @@ class Automation:
              dict(document_id=DOC, component={"type": "string", "minLength": 1, "maxLength": 256, "description": "Designator or ID."},
                   x=NUMBER, y=NUMBER, dx=NUMBER, dy=NUMBER, rotation=NUMBER, **author), ["component"], "edit")
         tool("delete_items", "Delete objects by ID, components by designator, or the objects a where query selects in document_id. Designators need "
-             "document_id, or all_documents to delete the schematic symbol and the board footprint alike. Locked objects are refused." + UNTRUSTED_NOTE,
+             "document_id, or all_documents to delete the schematic symbol and the board footprint alike. Locked objects are refused. "
+             "Mode plan lists what would be removed without writing anything." + UNTRUSTED_NOTE,
              dict(document_id={"type": "string", "maxLength": 256, "description": "Document ID or name. Defaults to every document."},
                   ids={"type": "array", "items": {"type": "string", "maxLength": 256}, "minItems": 1, "maxItems": 5000, "uniqueItems": True},
                   designators={"type": "array", "items": {"type": "string", "maxLength": 64}, "minItems": 1, "maxItems": 5000, "uniqueItems": True},
-                  where=__import__("commands").WHERE, expect_count=__import__("commands").EXPECT, all_documents=BOOL, **author), (), "edit")
+                  where=__import__("commands").WHERE, expect_count=__import__("commands").EXPECT, all_documents=BOOL,
+                  **dict(author, mode=plan_mode)), (), "edit")
         variants_arg = {"oneOf": [{"enum": ["active", "base", "all"]}, {"type": "array", "items": {"type": "string", "maxLength": 80}, "minItems": 1, "maxItems": 64, "uniqueItems": True}],
                         "description": "active (default: the project's active variant), base, all (one package per variant), or variant names."}
         tool("release", "Make a versioned release package from an output job set (File > Release... in Waffle): pre-flight checks (DRC with waivers, ERC, BOM "
@@ -2548,6 +2550,8 @@ class Automation:
         modules = ("sch-author", "board-shape") if name == "set_board_outline" else ("sch-author",)
         if "where" in a:
             modules += __import__("commands").WHERE_MODULES
+        if mode == "plan":  # delete_items: what would be removed, on a copy; nothing is kept
+            return dict(self.js(op, dict(self.args(a), plan=True), modules=modules)[0], mode="plan", file_revision=self.server.digest)
         result = self.js(op, self.args(a), modules=modules)[0]
         return self.edited(name, dict(a, mode=mode), result)
 

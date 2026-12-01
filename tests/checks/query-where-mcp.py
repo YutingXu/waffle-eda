@@ -123,6 +123,13 @@ def main():
             assert "Name the document" in delete(dict(where=THIN), error=True)
             assert "not both" in delete(dict(where=THIN, document_id="analog", ids=thin[:1]), error=True)
             assert "not the expected" in delete(dict(where=THIN, document_id="analog", expect_count=1), error=True)
+            # A plan lists the same objects and keeps nothing, directly and through the run_command alias.
+            planned = delete(dict(where=THIN, document_id="analog", mode="plan"))
+            assert sorted(row["id"] for row in planned["removed"]) == sorted(thin) and planned["changes"] == len(thin), planned
+            assert planned["mode"] == "plan" and "proposal_file" not in planned, planned
+            alias = mcp.run("delete", dict(where=THIN, document_id="analog"))
+            assert alias["removed"] == planned["removed"] and alias["mode"] == "plan", alias
+            assert not list(folder.glob("*.waffle-ai")) and authored_files(folder) == original
             removed = delete(dict(where=THIN, document_id="analog", expect_count=len(thin)))
             assert sorted(row["id"] for row in removed["removed"]) == sorted(thin) and removed["changes"] == len(thin), removed
             Path(removed["proposal_file"]).unlink()

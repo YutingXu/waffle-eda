@@ -1015,12 +1015,15 @@ globalThis.WaffleHeadless = (() => {
       untrusted_design_text: {designators: Object.fromEntries(r.removed.filter(x => x.ref).map(x => [x.id, x.ref]))}})
   };
   function author(fn, op, rename = {}) {
-    return a => {
-      const W = need("WaffleSchAuthor", "packages/schematic-authoring/sch-author.js"), p = mutable(), args = {};
+    return ({plan, ...a}) => {
+      // A plan runs on a throwaway copy and reports the change count, as editorCommand does.
+      const W = need("WaffleSchAuthor", "packages/schematic-authoring/sch-author.js"), args = {};
+      const p = plan ? JSON.parse(JSON.stringify(project())) : mutable();
       for (const [k, v] of Object.entries(a)) args[rename[k] || AUTHOR_KEYS[k] || k] = v;
-      const r = W[fn](p, args);
-      touched();
-      return UNTRUSTED[op] ? UNTRUSTED[op](r) : r;
+      const r = W[fn](p, args), out = UNTRUSTED[op] ? UNTRUSTED[op](r) : r;
+      if (!plan) { touched(); return out; }
+      Waffle.validate(p);
+      return {...out, changes: WaffleProposal.build(S.base, p, {allowV1: false}).ops || 0};
     };
   }
   function updatePcb(a) {
