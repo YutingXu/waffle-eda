@@ -11,7 +11,7 @@ globalThis.WaffleDropUI = (() => {
   const G = globalThis, L = G.WaffleLazy, MiB = 1024 * 1024;
   const WAFFLE = "application/x-waffle-drop", CLIP = "application/x-atrium-clip";
   const CONSENT_BYTES = 16 * MiB, SHOW_AFTER = 300, LINGER = 4000;
-  let installed = false, K = null, item = null, lit = null, dropped = null, transfer = null, mixed = null;
+  let installed = false, K = null, item = null, lit = null, dropped = null, transfer = null, mixed = null, nativeDenied = null;
   const enabled = () => G.WafflePrefs?.get("butter.drop") === true;
   const host = () => G.WaffleNavHost;
   const size = bytes => bytes == null ? "" : bytes >= MiB ? (bytes / MiB).toFixed(bytes >= 100 * MiB ? 0 : 1) + " MB"
@@ -63,21 +63,50 @@ globalThis.WaffleDropUI = (() => {
   const fade = () => { const n = item; if (n) n.linger = setTimeout(() => { if (n === item) say(""); }, LINGER); };
 
   // ------------------------------------------------------------------ while dragging
+  const UNSUPPORTED_MIME = new Map([
+    ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "Waffle exports PowerPoint (.pptx) slides, but cannot open .pptx files."],
+    ["application/vnd.ms-powerpoint", "Waffle exports PowerPoint (.pptx) slides, but cannot open PowerPoint files."],
+    ["application/msword", "Waffle cannot open Word documents."],
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Waffle cannot open Word documents."],
+    ["text/html", "Waffle cannot open HTML files."]
+  ]);
   function offerOf(dt) {
     const types = [...(dt?.types ?? [])];
     if (types.includes(WAFFLE)) return {ref:true, count:1};
     if (types.includes(CLIP)) return {clip:true, count:1};
     if (!types.includes("Files")) return null;
     const mimes = [...(dt.items ?? [])].filter(i => i.kind === "file").map(i => (i.type || "").toLowerCase());
-    return {files:true, count:mimes.length || 1, mimes};
+    const names = [...(dt.files ?? [])].map(f => f?.name || "").filter(Boolean);
+    return {files:true, count:Math.max(mimes.length, names.length) || 1, mimes, names};
   }
-  const fileKind = mime => mime === "text/csv" ? "csv" : mime === "application/pdf" ? "pdf" : mime.startsWith("image/") ? "image"
-    : mime === "model/step" ? "step" : "other";
+  function classifyItem(mime, name, directory) {
+    if (directory) return {kind:"design", reason:null};
+    const D = G.WaffleDrop;
+    if (name && D) {
+      const ext = name.lastIndexOf(".") > 0 ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
+      if (ext && D.gerberExtensions?.has(ext)) return {kind:"gerber", reason:D.unsupportedReason(name)};
+      if (ext === "txt") return {kind:"other", reason:null};
+      try { return {kind:D.fileMetadata({name, size:1, mime:mime || ""}).kind, reason:null}; }
+      catch (error) {
+        if (error.code === "unsupported_type") return {kind:"unsupported", reason:D.unsupportedReason(name)};
+      }
+    }
+    const low = (mime || "").toLowerCase();
+    if (UNSUPPORTED_MIME.has(low)) return {kind:"unsupported", reason:UNSUPPORTED_MIME.get(low)};
+    if (low.startsWith("video/") || low.startsWith("audio/")) return {kind:"unsupported", reason:"Waffle cannot open media files of this type."};
+    if (low === "text/csv") return {kind:"csv", reason:null};
+    if (low === "application/pdf") return {kind:"pdf", reason:null};
+    if (low.startsWith("image/")) return {kind:"image", reason:null};
+    if (low === "model/step") return {kind:"step", reason:null};
+    return {kind:"other", reason:null};
+  }
+  const fileKind = (mime, name, directory) => classifyItem(mime, name, directory).kind;
 
   // What a drop here would do: {state, text}. Ready says the window takes it; over names the exact target.
   function preview(offer, event) {
     const H = host(), doc = H?.doc(), canvas = H?.canvas();
-    const onCanvas = event.target === canvas || event.target?.closest?.("#editor-panes .split-pane");
+    const targetCanvas = event.target?.tagName === "CANVAS" && event.target.closest?.("#editor-panes") ? event.target : canvas;
+    const onCanvas = event.target === targetCanvas || event.target?.closest?.("#editor-panes .split-pane");
     const hit = event.target === canvas ? H.hit(canvas, event.clientX, event.clientY) : null, item = hit?.item;
     const kind = doc?.kind, name = target => target?.ref || target?.name || target?.widget?.title || "the table";
     if (offer.ref) {
@@ -86,20 +115,47 @@ globalThis.WaffleDropUI = (() => {
         : {state:"denied", text:"Parts go on schematics and boards"};
     }
     if (offer.clip) return onCanvas ? {state:"over", text:"Drop to paste here"} : {state:"ready", text:"Drop on the canvas to paste"};
-    if (offer.count > 1) return {state:onCanvas ? "over" : "ready", text:"Drop to open " + plural(offer.count, "file")};
-    const k = fileKind(offer.mimes[0] ?? ""), datasheets = G.WafflePrefs?.get("butter.datasheets") === true;
-    if (k === "pdf" && datasheets && event.target?.closest?.(".panel-datasheet"))
+    const entries = Array.from({length:offer.count}, (_, i) => classifyItem(offer.mimes?.[i] ?? "", offer.names?.[i] ?? "", offer.directories?.[i] === true));
+    const onGerber = !!event.target?.closest?.(".gv-stage");
+    const onLogo = !!event.target?.closest?.(".logo-stage");
+    if (onGerber && entries.every(e => e.kind === "gerber" || e.kind === "design" || e.kind === "other"))
+      return {state:"over", text:"Drop to open in Gerber Viewer"};
+    if (onLogo && offer.count === 1 && (entries[0].kind === "image" || /\.(gif|bmp)$/i.test(offer.names?.[0] || "")))
+      return {state:"over", text:"Drop to load logo image"};
+    const usable = entries.filter(e => e.kind !== "unsupported" && e.kind !== "gerber");
+    if (!usable.length) return {state:"denied", text:entries[0]?.reason || "Waffle cannot accept that type of file here."};
+    if (offer.count > 1) {
+      const skipped = offer.count - usable.length;
+      const suffix = skipped ? " (" + skipped + " not supported)" : "";
+      return {state:onCanvas ? "over" : "ready", text:"Drop to open " + plural(usable.length, "file") + suffix};
+    }
+    const {kind:k} = entries[0], datasheets = G.WafflePrefs?.get("butter.datasheets") === true;
+    const firstName = offer.names?.[0] || "";
+    if (k === "pdf" && datasheets) {
+      if (event.target?.closest?.(".panel-datasheet")) return {state:"over", text:"Drop to open in Datasheet Reader"};
+      if (onCanvas && kind === "schematic") return {state:"over", text:"Drop to reference the datasheet"};
       return {state:"over", text:"Drop to open in Datasheet Reader"};
-    if (!onCanvas) return {state:"ready", text:k === "other" ? "Drop to open the file" : "Drop on the canvas to use the file"};
+    }
+    if (!onCanvas) return {state:"ready", text:k === "other" || k === "design" || k === "library" ? "Drop to open the file" : "Drop on the canvas to use the file"};
     if (k === "csv") return kind === "schematic" && item?.widget?.type === "table" ? {state:"over", text:"Drop to add rows to " + name(item)}
       : {state:"denied", text:"CSV files go into a schematic table"};
     if (k === "pdf") return kind === "schematic"
-      ? {state:"over", text:datasheets ? "Drop to reference the datasheet" : "Drop to add the PDF to the sheet"}
+      ? {state:"over", text:"Drop to add the PDF to the sheet"}
       : {state:"denied", text:"PDFs go on schematic sheets"};
     if (k === "image") return kind === "schematic" ? {state:"over", text:"Drop to add the image to the sheet"}
       : {state:"denied", text:"Images go on schematic sheets"};
-    if (kind === "pcb" && item?.kind === "part") return {state:"over", text:"Drop a STEP model to attach it to " + name(item)};
+    if (k === "design") return {state:"over", text:firstName ? "Drop to open " + firstName : "Drop to open the design"};
+    if (k === "library") return {state:"over", text:["schematic", "pcb"].includes(kind) ? "Drop to place or import " + (firstName || "the library") : "Drop to import " + (firstName || "the library")};
+    if ((k === "step" || k === "other") && kind === "pcb" && item?.kind === "part")
+      return {state:"over", text:"Drop a STEP model to attach it to " + name(item)};
     return {state:"over", text:"Drop to open designs and libraries, or a library part to place it"};
+  }
+
+  function stageFor(offer, event) {
+    const firstKind = offer.files && offer.count === 1 ? fileKind(offer.mimes?.[0] ?? "", offer.names?.[0] ?? "", offer.directories?.[0] === true) : null;
+    const onReader = firstKind === "pdf" && G.WafflePrefs?.get("butter.datasheets") === true;
+    const selector = onReader ? ".panel-datasheet, #editor-panes .split-pane" : ".gv-stage, #editor-panes .split-pane";
+    return event.target?.closest?.(selector) ?? null;
   }
 
   function light(stage, state) {
@@ -110,6 +166,52 @@ globalThis.WaffleDropUI = (() => {
   function clearDrag() {
     light(null);
     if (!transfer) say("");
+  }
+
+  function nativeHover(phase, clientX, clientY, files) {
+    if (!enabled() || transfer?.busy) return;
+    if (phase === "leave") {
+      light(null);
+      if (nativeDenied && !transfer) {
+        const message = nativeDenied;
+        nativeDenied = null;
+        say(message, {tone:"warning"});
+        fade();
+      } else {
+        nativeDenied = null;
+        clearDrag();
+      }
+      return;
+    }
+    const list = Array.isArray(files) ? files : [];
+    if (!list.length) return;
+    const offer = {
+      files:true,
+      count:list.length,
+      mimes:list.map(f => (f?.mime || "").toLowerCase()),
+      names:list.map(f => f?.name || ""),
+      directories:list.map(f => f?.directory === true)
+    };
+    const target = document.elementFromPoint(clientX, clientY);
+    const event = {target, clientX, clientY};
+    const p = preview(offer, event);
+    const stage = stageFor(offer, event);
+    light(stage, stage ? p.state : null);
+    nativeDenied = p.state === "denied" ? p.text : null;
+    say(p.text, {tone:p.state === "denied" ? "warning" : null});
+  }
+
+  function unsupported(files) {
+    const list = Array.isArray(files) ? files : [];
+    const names = list.map(f => typeof f === "string" ? f : f?.name).filter(Boolean);
+    const D = G.WaffleDrop;
+    const message = names.length === 1 && D?.unsupportedReason ? D.unsupportedReason(names[0])
+      : names.length ? "Waffle cannot open " + names.slice(0, 2).join(", ") + (names.length > 2 ? "…" : "") + "."
+      : "Waffle cannot accept that type of file here.";
+    light(null);
+    nativeDenied = null;
+    say(message, {tone:"warning"});
+    fade();
   }
 
   function install() {
@@ -125,9 +227,7 @@ globalThis.WaffleDropUI = (() => {
       if (!enabled() || transfer?.busy) return;
       offer ??= offerOf(event.dataTransfer);
       if (!offer) return;
-      const p = preview(offer, event),
-        onReader = offer.files && offer.count === 1 && fileKind(offer.mimes?.[0] ?? "") === "pdf" && G.WafflePrefs?.get("butter.datasheets") === true,
-        stage = event.target?.closest?.(onReader ? "#editor-panes .split-pane, .panel-datasheet" : "#editor-panes .split-pane") ?? null;
+      const p = preview(offer, event), stage = stageFor(offer, event);
       light(stage, stage ? p.state : null);
       if (p.state === "denied") { event.preventDefault(); event.dataTransfer.dropEffect = "none"; }
       say(p.text, {tone:p.state === "denied" ? "warning" : null});
@@ -138,8 +238,8 @@ globalThis.WaffleDropUI = (() => {
       const {clientX:x, clientY:y} = event;
       if (x <= 0 || y <= 0 || x >= G.innerWidth || y >= G.innerHeight) { offer = null; clearDrag(); }
     }, true);
-    document.addEventListener("drop", () => { offer = null; dropped = lit; light(null); }, true);
-    document.addEventListener("dragend", () => { offer = null; clearDrag(); }, true);
+    document.addEventListener("drop", () => { offer = null; nativeDenied = null; dropped = lit; light(null); }, true);
+    document.addEventListener("dragend", () => { offer = null; nativeDenied = null; clearDrag(); }, true);
   }
 
   // ------------------------------------------------------------------ after the drop
@@ -150,6 +250,7 @@ globalThis.WaffleDropUI = (() => {
   const subject = p => p.files?.length ? (p.files.length === 1 ? p.files[0].name : plural(p.files.length, "file")) : "the item";
   function targetName(p) {
     const t = p.target, doc = host()?.doc(), found = t.id && doc?.items.find(i => i.id === t.id);
+    if (t.kind === "reader") return "Datasheet Reader";
     if (t.kind === "part") return found?.ref || "the part";
     if (t.kind === "table") return found?.widget?.title || "the table";
     return doc?.name || "the document";
@@ -220,7 +321,7 @@ globalThis.WaffleDropUI = (() => {
       else say(error.message, {tone:"danger"});
     } else if (outcome === false) say("Drop cancelled", {tone:"info"});
     else {
-      const into = {"import-table":" into ", "attach-model":" to ", "place-library":" on ", "insert-image":" to ", "insert-pdf":" to "}[p.route];
+      const into = {"import-table":" into ", "attach-model":" to ", "place-library":" on ", "insert-image":" to ", "insert-pdf":" to ", "open-pdf":" in "}[p.route];
       say(done + " " + subject(p) + (into ? into + targetName(p) : ""), {tone:"success"});
     }
     fade();
@@ -241,5 +342,5 @@ globalThis.WaffleDropUI = (() => {
     fade();
   }
 
-  return Object.freeze({install, track, settle, summary, preview, consent, say});
+  return Object.freeze({install, track, settle, summary, unsupported, nativeHover, preview, consent, say});
 })();

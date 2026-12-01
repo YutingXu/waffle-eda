@@ -263,7 +263,7 @@ globalThis.WaffleLibraryView = (() => {
       const def = entry.def;
       tr.className = "lib-ws-row";
       tr.dataset.def = def.id;
-      tr.draggable = ROWS().dropReceiver();
+      tr.draggable = false;
       tr.setAttribute("aria-selected", String(S.selected === def.id));
       const cIcons = el("td", "lib-ws-col-icons");
       cIcons.append(ROWS().presenceIcons(def));

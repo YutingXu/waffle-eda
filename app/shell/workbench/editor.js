@@ -1040,7 +1040,7 @@
           const angle=ghostAngle;
           for(const click of clicks){
             if(tool!=="place"||pending!==def)break;
-            ghostAngle=click.angle;clickTool(click.at);
+            ghostAngle=click.angle;clickTool(click.at,{amend:click.amend});
             if(click.once){if(tool==="place")setTool("select");return;}
           }
           if(tool==="place"&&pending===def){ghostAngle=angle;draw();}
@@ -1309,7 +1309,7 @@
     change();
     info(pcb()?"Track placed":"Wire placed");
   }
-  function clickTool(p){
+  function clickTool(p,opts){
     if(tool==="pick-point"){const r=pickResolve;pickResolve=null;setTool("select");r?.(p);return;}
     if(tool==="sch-place"){Promise.resolve(globalThis.WaffleSchObjects?.click(p)).catch(e=>info(e.message));return;}
     if(tool.startsWith?.("length-tune")){lengthClick(p);return;}
@@ -1345,7 +1345,7 @@
       if(plan.changed)edit(()=>plan.apply());info(plan.message);return;
     }
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
-    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}checkpoint();const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project);
+    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}if(!opts?.amend)checkpoint();const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project);
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
       doc().items.push(part);pcbEdit?.commitGhost(part);if(repeat){change();info(part.ref+" placed. Click to place "+WaffleSchPlace.ghostPart(pending,project).ref+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change();info(part.ref+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
@@ -2637,11 +2637,11 @@
     // activate it, so a library drag that merely crosses a pane leaves it alone; the release activates it.
     canvasAt(x,y,activate=false){const el=document.elementFromPoint(x,y),p=panes.find(p=>p.view&&p.canvas===el);if(!p||p!==activePane&&!activate)return null;if(p!==activePane)activatePane(p);return canvas;},
     // A library drag ends with one part where the pointer was released, then returns to Select.
-    placeAt(x,y){
+    placeAt(x,y,opts){
       if(tool!=="place"||!pending)return false;
       const p=snapAt(pointer=view.screenToWorld(screen({clientX:x,clientY:y})));
-      if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,once:true});return true;}
-      clickTool(p);if(tool==="place")setTool("select");return true;
+      if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,once:true,amend:!!opts?.amend});return true;}
+      clickTool(p,opts);if(tool==="place")setTool("select");return true;
     },
     canvasGeometryRoots:()=>panes.map(visibleBoardForPaint).filter(Boolean),
     hasBoardArtwork:d=>d?.kind==="panel"||d?.kind==="pcb"&&!!(d.items?.length||d.outline?.length||d.boardShape||d.pcbDrawing?.pours?.length),

@@ -73,7 +73,7 @@ globalThis.WaffleLibraryRows = (() => {
     if (o.extraClass) row.classList.add(o.extraClass);
     row.dataset.def = def.id;
     row.tabIndex = o.selected ? 0 : -1;
-    row.draggable = o.draggable !== undefined ? !!o.draggable : dropReceiver();
+    row.draggable = o.draggable === true;
     if (o.variant) {
       row.dataset.packageChoice = "";
       row.querySelector(".ui-row-text")?.append(k.el("span", "visually-hidden", o.variant.context));
@@ -154,9 +154,9 @@ globalThis.WaffleLibraryRows = (() => {
       if (ev.pointerId !== id) return;
       end();
       if (placing && !host?.placing?.()) return abandon();
-      if (placing && onCanvas(ev)) return void host.placeAt(ev.clientX, ev.clientY);
+      if (placing && onCanvas(ev)) return void host.placeAt(ev.clientX, ev.clientY, {amend: added != null && host.revision() === added});
       abandon(); placing = false; added = null; at = [ev.clientX, ev.clientY];
-      if (begin(true) && host?.placing?.()) host.placeAt(ev.clientX, ev.clientY);
+      if (begin(true) && host?.placing?.()) host.placeAt(ev.clientX, ev.clientY, {amend: added != null && host.revision() === added});
     }
     function cancel(ev) { if (ev.pointerId === id) { end(); abandon(); } }
     function key(ev) { if (ev.key === "Escape" && !placing) end(); }

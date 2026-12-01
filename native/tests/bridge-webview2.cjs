@@ -318,6 +318,58 @@ async function typedDrops() {
   assert.equal(edits,1);
   assert.equal(item.widget.state,"a,b");
   assert.deepEqual(last("butterDropFinish"),{action:"butterDropFinish",token:"applied",handled:true});
+
+  // Dropping a PDF onto the Datasheet Reader panel (.panel-datasheet) must work on native hosts.
+  let readerOpened = null, hoverEvents = [], unsupportedEvents = [];
+  context.WafflePrefs={get:key=>key==="butter.drop" || key==="butter.datasheets",on:()=>()=>{}};
+  context.WaffleDropUI={
+    track(){return ()=>true;},
+    settle(){},
+    nativeHover(phase,x,y,files){hoverEvents.push({phase,x,y,files});},
+    unsupported(files){unsupportedEvents.push({files});},
+    summary(info){unsupportedEvents.push(info);}
+  };
+  const realNeed = context.WaffleLazy.need;
+  context.WaffleLazy.need = async name => {
+    if (name === "WaffleDatasheets") return {async referenceBytes({name}){return {id:"ds-1", name};}};
+    if (name === "WaffleDatasheetReader") return {async show(id, page){readerOpened = {id, page};}};
+    if (name === "WaffleDropUI") return context.WaffleDropUI;
+    return realNeed(name);
+  };
+  target = {closest: sel => sel === ".panel-datasheet" ? {} : null};
+  host({type:"butterDropOffer",token:"pdf-reader",x:.8,y:.4,file:{name:"LMV321.pdf",mime:"application/pdf",size:12}});
+  await tick();
+  const pdfTake = last("butterDropTake");
+  assert.equal(pdfTake.token, "pdf-reader");
+  host({id:pdfTake.id, result:{name:"LMV321.pdf", mime:"application/pdf", data:Buffer.from("%PDF-1.7\nabc").toString("base64")}});
+  await tick();
+  assert.deepEqual(readerOpened, {id:"ds-1", page:1});
+  assert.deepEqual(last("butterDropFinish"), {action:"butterDropFinish", token:"pdf-reader", handled:true});
+
+  // Dropping an image onto Logo Creator (.logo-stage) and Gerber onto Gerber Viewer (.gv-stage) works natively.
+  let logoFile = null, gerberFiles = null;
+  const logoStage = {__waffleReceiveFile: f => { logoFile = f; }};
+  target = {closest: sel => sel === ".logo-stage" ? logoStage : null};
+  host({type:"butterDropOffer",token:"logo-img",x:.5,y:.5,file:{name:"mark.png",mime:"image/png",size:4}});
+  await tick();
+  host({id:last("butterDropTake").id, result:{name:"mark.png", mime:"image/png", data:Buffer.from([137,80,78,71]).toString("base64")}});
+  await tick();
+  assert.equal(logoFile?.name, "mark.png");
+  const gerberStage = {__waffleReceiveFiles: list => { gerberFiles = list; }};
+  target = {closest: sel => sel === ".gv-stage" ? gerberStage : null};
+  host({type:"butterDropOffer",token:"gerber-top",x:.5,y:.5,file:{name:"top.gtl",mime:"application/octet-stream",size:4}});
+  await tick();
+  host({id:last("butterDropTake").id, result:{name:"top.gtl", mime:"application/octet-stream", data:Buffer.from("G04*").toString("base64")}});
+  await tick();
+  assert.equal(gerberFiles?.[0]?.name, "top.gtl");
+
+  // Native drag hover and unsupported drop notifications reach WaffleDropUI.
+  host({type:"butterDropHover", phase:"over", x:.5, y:.5, files:[{name:"slides.pptx", mime:"", directory:false}]});
+  host({type:"butterDropUnsupported", files:["slides.pptx"], accepted:0});
+  assert.equal(hoverEvents.length, 1);
+  assert.equal(hoverEvents[0].files[0].name, "slides.pptx");
+  assert.equal(unsupportedEvents.length, 1);
+  assert.deepEqual(unsupportedEvents[0].files, ["slides.pptx"]);
 }
 
 async function main() {

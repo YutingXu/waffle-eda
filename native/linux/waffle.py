@@ -129,7 +129,7 @@ class TranslatorFiles:
     """The bundled registry is authoritative for native design Opens."""
 
     def __init__(self, path):
-        self.types = {".zip", ".waffle", *DOCUMENT_KINDS}
+        self.types = {".zip", ".waffle", ".stackup", ".rul", *DOCUMENT_KINDS}
         self.libraries = set()
         try:
             rows = json.loads(path.read_text(encoding="utf-8"))
@@ -3174,11 +3174,20 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return pdf_drop
         return None
 
-    def drag_motion(_view, context, _x, _y, timestamp):
-        if not drop_target(context):
+    def drag_motion(view, context, _x, _y, timestamp):
+        target = drop_target(context)
+        if not target:
             return False
+        if butter_drop_enabled:
+            meta = [{"name": "Dropped.pdf", "mime": "application/pdf", "directory": False}] if target == pdf_drop else [{"name": "", "mime": "", "directory": False}]
+            drop_script(view, "window.__waffleNativeDropHover?.(...v);",
+                        ["over", _x / max(1, view.get_allocated_width()), _y / max(1, view.get_allocated_height()), meta])
         Gdk.drag_status(context, Gdk.DragAction.COPY, timestamp)
         return True
+
+    def drag_leave(view, _context, _timestamp):
+        if butter_drop_enabled:
+            drop_script(view, "window.__waffleNativeDropHover?.(...v);", ["leave", 0, 0, []])
 
     pending_drop = None
 
@@ -3272,11 +3281,16 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         """
         drop_script(view, script, [token,x/max(1,view.get_allocated_width()),y/max(1,view.get_allocated_height()),file])
 
+    gerber_extensions = {
+        ".gbr",".gtl",".gbl",".gto",".gbo",".gts",".gbs",".gtp",".gbp",".gko",".gm1",".gml",".gd1",".gd2",".gp1",".drl",".xln",".ncd",
+        *{f".g{layer}" for layer in range(1, 31)},
+    }
     typed_extensions = {
         ".step":"model/step",".stp":"model/step",".csv":"text/csv",".pdf":"application/pdf",
         ".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",
-        ".heic":"image/heic",".heif":"image/heif",".svg":"image/svg+xml",
-        **{suffix:"application/octet-stream" for suffix in (".wlib",".atrlib",".schlib",".pcblib",".kicad_sym",".kicad_mod")},
+        ".heic":"image/heic",".heif":"image/heif",".svg":"image/svg+xml",".gif":"image/gif",".bmp":"image/bmp",
+        **{suffix:"application/octet-stream" for suffix in (".wlib",".atrlib",".schlib",".pcblib",".intlib",".kicad_sym",".kicad_mod",".lbr")},
+        **{suffix:"application/octet-stream" for suffix in gerber_extensions},
     }
 
     def drag_drop(view, context, _x, _y, timestamp):
@@ -3337,6 +3351,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if intent:
             pending_drop=None
         paths = []
+        unsupported = []
         uris = data.get_uris() or []
         for uri in uris:
             try:
@@ -3381,7 +3396,11 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                         paths.append(path)
                 elif path.is_dir() or ((TRANSLATORS.accepts(path) or native_project_name(path)) and path.is_file()):
                     paths.append(path)
+                elif path.name:
+                    unsupported.append(path.name)
         finish_notebook_drop(view,intent)
+        if unsupported:
+            drop_script(view, "window.__waffleNativeDropUnsupported?.(v[0], v[1]);", [unsupported, len(paths)])
         Gtk.drag_finish(context, bool(paths), False, timestamp)
         if project_open.has_project:
             documents = [path for path in paths if path.suffix.lower() in DOCUMENT_KINDS]
@@ -3397,8 +3416,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             startup = paths
             view.run_javascript("window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}))", None, None, None)
 
-    editor_handlers.extend([editor.connect("drag-motion", drag_motion), editor.connect("drag-drop", drag_drop),
-                            editor.connect("drag-data-received", drag_received)])
+    editor_handlers.extend([editor.connect("drag-motion", drag_motion), editor.connect("drag-leave", drag_leave),
+                            editor.connect("drag-drop", drag_drop), editor.connect("drag-data-received", drag_received)])
     window.set_opacity(0)
     launch_timer = GLib.timeout_add(15000 if workspace else 2000, launch_timeout)
     if map_on_reveal:

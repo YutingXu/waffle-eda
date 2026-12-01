@@ -123,7 +123,8 @@ globalThis.WaffleDropEditor = (() => {
     const result = await client.import([input],{translator:"step",transferInput:true,signal});
     const read = result.provenance?.files?.[0], mesh = result.provenance?.mechanical?.mesh;
     if (!read?.bytes || mesh?.error) throw Error(mesh?.error || "The STEP model could not be read.");
-    const next = G.WaffleDropData.model(def.footprint.model3d,input.name,new TextDecoder().decode(read.bytes));
+    const data = G.WaffleDropData || await L.need("WaffleDropData");
+    const next = data.model(def.footprint.model3d,input.name,new TextDecoder().decode(read.bytes));
     const step = await L.need("WaffleSTEPImport");
     if (mesh) step.remember(next.stepText,mesh);
     return editPlan(()=>host.edit(()=>{def.footprint.model3d = next;},"Attach STEP model"));
@@ -132,25 +133,39 @@ globalThis.WaffleDropEditor = (() => {
   async function prepareLibrary(host,doc,point,file,signal,check,load) {
     await L.need(["WaffleDesignReader","WaffleLibrary"]);
     check();
+    let readable = file;
     if (load) {
       const input = await D.readBytes(file,{signal,load:signal=>load(file,signal)});
       check();
-      file = {name:input.name,size:input.size,arrayBuffer:async()=>input.bytes.buffer};
+      readable = typeof File === "function"
+        ? new File([input.bytes], input.name, {type: input.mime || ""})
+        : {name:input.name,size:input.size,arrayBuffer:async()=>input.bytes.buffer};
     }
-    const library = await G.WaffleDesignReader.readLibrary(file,{signal,check});
+    const library = await G.WaffleDesignReader.readLibrary(readable,{signal,check});
     const candidates = library.defs.filter(def=>G.Waffle.geometries(def,doc.kind));
-    if (candidates.length !== 1) throw Error(candidates.length ? "Open the library and drag a single component onto the canvas." :
-      "The library has no component for this editor.");
-    return editPlan(()=>place(host,doc,point,candidates[0],library));
+    if (candidates.length === 1) return editPlan(()=>place(host,doc,point,candidates[0],library));
+    if (library.defs.length) {
+      return {apply:({signal,commit,check})=>host.openFiles([readable],{drop:true,signal,beforeCommit:commit,current:check})};
+    }
+    throw Error("The library has no component for this editor.");
   }
 
   function destination(event,host,attachments,kinds) {
     const datasheets = G.WafflePrefs?.get("butter.datasheets") === true;
     if (datasheets && kinds.length === 1 && kinds[0] === "pdf" && event.target?.closest?.(".panel-datasheet"))
       return {target:{kind:"reader"},hit:null,datasheets};
-    const {clientX,clientY} = event, doc = host.doc(), canvas = host.canvas();
+    const {clientX,clientY} = event;
+    let canvas = host.canvas();
+    if (event.target !== canvas && event.target?.tagName === "CANVAS" && event.target.closest?.("#editor-panes")) {
+      canvas = host.canvasAt?.(clientX,clientY,true) || canvas;
+    }
+    const doc = host.doc();
     const hit = event.target === canvas && canvas && host.hit(canvas,clientX,clientY);
-    if (!hit || hit.doc !== doc) return {target:{kind:"workspace"}};
+    if (!hit || hit.doc !== doc) {
+      if (datasheets && kinds.length === 1 && kinds[0] === "pdf")
+        return {target:{kind:"reader"},hit:null,datasheets};
+      return {target:{kind:"workspace"}};
+    }
     const editable = host.folderProject?.()?.canEdit?.(doc.id) !== false;
     if (kinds.every(kind=>kind === "library") && editable && ["pcb","schematic"].includes(doc.kind))
       return {target:{kind:doc.kind === "pcb" ? "board" : "sheet",point:hit.point},hit};
@@ -164,6 +179,8 @@ globalThis.WaffleDropEditor = (() => {
       if (doc.kind === "schematic" && (kind === "pdf" && (datasheets || notebook) || kind === "image" && notebook))
         return {target:{kind:"sheet",point:hit.point},hit,datasheets};
     }
+    if (datasheets && kinds.length === 1 && kinds[0] === "pdf")
+      return {target:{kind:"reader"},hit:null,datasheets};
     return {target:{kind:"workspace"},hit};
   }
 
@@ -182,7 +199,14 @@ globalThis.WaffleDropEditor = (() => {
     }
     try {kinds = files.map(file=>D.fileMetadata(file,!!load).kind);}
     catch (error) {
-      if (error.code === "unsupported_type") return false;
+      if (error.code === "unsupported_type") {
+        // Leave .txt to importFiles so Protel/CSV netlists can still be detected by header.
+        if (files.some(file => /\.txt$/i.test(file?.name || ""))) return false;
+        const message = D.unsupportedReason(files[0]?.name);
+        if (ui()?.unsupported) ui().unsupported(files);
+        else host.info(message);
+        return true;
+      }
       report(host,error);
       return true;
     }
@@ -211,8 +235,9 @@ globalThis.WaffleDropEditor = (() => {
       "insert-image":media,
       "place-library":({signal,check})=>prepareLibrary(host,doc,hit.point,files[0],signal,check,load),
       "attach-model":({inputs,signal})=>prepareModel(host,hit,inputs[0],signal),
-      "import-table":({inputs})=>{
-        const item = hit.item, prepared = G.WaffleDropData.table(item,inputs[0].bytes);
+      "import-table":async ({inputs})=>{
+        const data = G.WaffleDropData || await L.need("WaffleDropData");
+        const item = hit.item, prepared = data.table(item,inputs[0].bytes);
         return editPlan(()=>host.edit(()=>{item.widget.state=prepared.state;},"Import CSV into table",[item],
           {documents:[doc.id],items:[item.id]}));
       }
