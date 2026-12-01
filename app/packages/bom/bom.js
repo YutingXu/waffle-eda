@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 // Bill of Materials: an Altium-style grouped BOM grid with CSV, Excel, HTML and
 // printed / PDF output (print-report.js). The data and search functions are DOM-free.
 globalThis.WaffleBOM = (() => {
@@ -2137,6 +2138,21 @@ globalThis.WaffleBOM = (() => {
   }
   const optimise = (project, options = {}) => optimiser().analyse(project, options);
   const applyOptimisation = (project, analysis, ids) => optimiser().apply(project, analysis, ids);
+
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: "waffle.bom",
+        slot: "bom.generate",
+        packageId: "waffle.bom",
+        name: "Bill of Materials",
+        standard: true,
+        impl: {
+          run(input, ctx) { return report(ctx.project, input?.settings || {}, ctx.collected); },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
 
   return {open, collect, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, rowHints, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
     editable: editableKey, planEdit, applyChanges, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xlsxFiles, xlsx, html, printable, fileName,

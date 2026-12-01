@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 // Calculators (Tools → Calculators…, a dock panel in the right pane): track width for current,
 // via current and resistance, controlled impedance, E-series values and combinations, regulator
 // feedback dividers, RC/LC, unit conversion, track resistance, Ohm's law, power derating and
@@ -498,8 +499,25 @@ globalThis.WaffleCalc = (() => {
       const doc = a.document_id ? board?.(p, a.document_id) : p.documents.find(d => d.kind === "pcb");
       if (doc?.kind === "pcb") ctx = {doc, defs: new Map(p.library.map(d => [d.id, d]))};
     }
-    return calculate(a.calculator, a.inputs || {}, ctx);
+    const S = globalThis.WaffleSlots;
+    if (!S?.runSync) throw Error("WaffleSlots is unavailable for calculators.compute.");
+    return S.runSync("calculators.compute", {calculator: a.calculator, inputs: a.inputs || {}}, {context: {boardCtx: ctx}}).result;
   }
+
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: "waffle.calculators",
+        slot: "calculators.compute",
+        packageId: "waffle.calculators",
+        name: "Engineering Calculators",
+        standard: true,
+        impl: {
+          run(input, ctx) { return calculate(input.calculator, input.inputs || {}, ctx.boardCtx || {}); },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
 
   // Browser UI is loaded with the math module only when someone opens the tool.
   const panel = () => globalThis.WaffleCalculatorPanel;

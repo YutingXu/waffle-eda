@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 // Compile Project / Electrical Rules Check. Checks every schematic sheet in the
 // project and reports through WaffleMessages. Its settings are the ERC rules of the project rule book
 // (project-rules.js, project.rules): the unscoped erc<Check> rules set each check's report mode,
@@ -1219,6 +1220,21 @@ globalThis.WaffleERC = (() => {
     globalThis.WaffleShell?.adoptDialog?.(d, {title: titleEl, body: bodyWrap, actions: foot});
     render(); d.showModal();
   }
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: "waffle.erc",
+        slot: "erc.check",
+        packageId: "waffle.erc",
+        name: "Schematic ERC",
+        standard: true,
+        impl: {
+          run(input, ctx) { return run(ctx.project, input?.options); },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
+
   return {CHECKS, LEVELS, PIN_TYPES, MATRIX, SCOPES, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps, compile,
     options, pinType, loadCalculations, prepareCalculations,
     open:compile};

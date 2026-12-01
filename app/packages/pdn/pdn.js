@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 if (!globalThis.WaffleWorkerPool && typeof require === "function") require("../../shell/loader-workers/worker-pool.js");
@@ -858,6 +859,21 @@ globalThis.WafflePDN = (() => {
   // Perceptually ordered, colour-blind safe (blue-violet to yellow, monotonic lightness).
   const RAMP = [[68, 1, 84], [72, 36, 117], [65, 68, 135], [53, 95, 141], [42, 120, 142], [33, 145, 140], [34, 168, 132], [68, 191, 112], [122, 209, 81], [189, 223, 38], [253, 231, 37]];
   const {ramp, rgb, gradient} = paletteRamp(RAMP);
+
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: "waffle.pdn",
+        slot: "analysis.pdn",
+        packageId: "waffle.pdn",
+        name: "PDN Analyzer",
+        standard: true,
+        impl: {
+          run(input, ctx) { return headless(input || {}, ctx.env || {}); },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
 
   return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
     copperStack, padRing, job: (...a) => decorate(job(...a)), solve, run, analyze, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,

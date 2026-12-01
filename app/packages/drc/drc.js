@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 // Design Rule Check panel (Tools › Design Rule Check). The rule engine lives in
 // rules.js (WaffleRules.drc) so the MCP runner can use it without the UI. This
 // panel lists violations grouped by rule, like Altium's Messages panel, locates
@@ -94,5 +95,25 @@ globalThis.WaffleDRC = (() => {
       "<p class=total>Rule violations: <b>"+result.total+"</b></p><table><thead><tr><th>Rule</th><th class=n>Count</th></tr></thead><tbody>"+rows+"</tbody></table>"+
       (result.notes.length?"<ul>"+result.notes.map(n=>"<li>"+esc(n)+"</li>").join("")+"</ul>":"")+sections+"</body></html>";
   }
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: "waffle.drc",
+        slot: "drc.check",
+        packageId: "waffle.drc",
+        name: "PCB DRC",
+        standard: true,
+        impl: {
+          run(input, ctx) {
+            return batch(ctx.doc, ctx.defs, ctx.rules, {
+              types: input?.types, limit: input?.limit, connections: ctx.connections,
+              project: ctx.project, checkMode: input?.checkMode,
+            });
+          },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
+
   return {run,batch,prepare,report,message};
 })();

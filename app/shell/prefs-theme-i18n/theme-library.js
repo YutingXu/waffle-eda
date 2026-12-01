@@ -18,6 +18,9 @@
 // style.setProperty("--token", value) after validation. No CSS text, selector, url() or name
 // from a file ever reaches a stylesheet.
 globalThis.WaffleThemes = (() => {
+  if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") {
+    require("../../kernel/slots/slot-registry.js");
+  }
   const T = globalThis.WaffleTheme, C = T.color;
   const FORMAT = 1, MAX_TEXT = 512 * 1024, MAX_USER = 50;
   const TYPES = Object.freeze(["dark", "light", "hc-dark", "hc-light"]);
@@ -243,9 +246,17 @@ globalThis.WaffleThemes = (() => {
   const SURFACES = Object.freeze(["app", "chrome", "panel", "panel-head", "raised", "hover", "pressed", "field", "menu-bg", "tab-bg", "tab-hover", "button", "button-hover", "layer-on", "ls-bg"]);
   const opaque = (v, under) => { const a = C.rgba(v); return a && a[3] < 1 ? C.over(v, under) : C.hex(v); };
 
-  // ------------------------------------------------------------------ registry
-  const registry = new Map();   // id -> {id, doc, source, ext?}
+  // ------------------------------------------------------------------ slot catalog & cache
   const resolved = new Map();   // id -> resolve() result
+  const ephemeral = new Map();  // transient preview/flatten docs
+  const userThemes = new Map(); // id -> {id, doc}
+  const extSlotHandles = new Map(); // extId -> {disposer, ids}
+  let catalogCache = null;
+
+  function invalidateCatalog() {
+    catalogCache = null;
+    resolved.clear();
+  }
   function legacyDoc(id) {
     const P = T.PRESETS[id], t = {...P.tokens};
     if (t.divider === "var(--app)") t.divider = t.app;
@@ -401,11 +412,132 @@ globalThis.WaffleThemes = (() => {
       iconTint: "#d8ecd9"}
   ].map(d => Object.freeze({"atrium-theme": FORMAT, ...d}));
   const BUILTIN_IDS = Object.freeze(BUILTIN.map(d => d.id));
+  const PKG_ID_RE = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$/i;
 
-  function add(id, doc, source, extra) { registry.set(id, {id, doc, source, ...extra}); resolved.delete(id); }
-  for (const id of T.PRESET_IDS) add(id, Object.freeze(legacyDoc(id)), "builtin", {legacy: true});
-  for (const d of BUILTIN) add(d.id, d, "builtin");
-  const docOf = id => registry.get(id)?.doc || null;
+  function ensureStandardProviders() {
+    const S = globalThis.WaffleSlots;
+    if (!S?.register || !S?.providers) return;
+    const existing = new Set(S.providers("theme.preset").map(p => p.id));
+    if (!existing.has("waffle.themes.builtin")) {
+      S.register({
+        id: "waffle.themes.builtin",
+        slot: "theme.preset",
+        packageId: "waffle.themes",
+        name: "Waffle Built-in Themes",
+        standard: true,
+        priority: 0,
+        impl: {
+          read() {
+            return {
+              source: "builtin",
+              themes: [
+                ...T.PRESET_IDS.map(id => ({id, doc: Object.freeze(legacyDoc(id)), legacy: true})),
+                ...BUILTIN.map(d => ({id: d.id, doc: d})),
+              ],
+            };
+          },
+        },
+      });
+    }
+    if (!existing.has("waffle.themes.user")) {
+      S.register({
+        id: "waffle.themes.user",
+        slot: "theme.preset",
+        packageId: "waffle.themes",
+        name: "User Themes",
+        standard: true,
+        priority: 20,
+        impl: {
+          read() {
+            return {
+              source: "user",
+              themes: [...userThemes.values()].map(row => ({id: row.id, doc: row.doc})),
+            };
+          },
+        },
+      });
+    }
+  }
+
+  function fallbackIfActive(docType, {persist = true} = {}) {
+    const cur = T.effectivePreset();
+    const cat = catalog();
+    if (typeof cur !== "string") return;
+    if (!/^(ext|user):/.test(cur) || cat.has(cur) || (cur === PREVIEW_ID && ephemeral.has(cur))) return;
+    const s = T.get();
+    const light = docType === "light" || docType === "hc-light";
+    const fallback = light
+      ? (s.systemLight && cat.has(s.systemLight) ? s.systemLight : "light")
+      : (s.systemDark && cat.has(s.systemDark) ? s.systemDark : "dark");
+    if (s.followSystem) {
+      const patch = {followSystem: true};
+      if (s.systemDark === cur) patch.systemDark = "dark";
+      if (s.systemLight === cur) patch.systemLight = "light";
+      if (s.preset === cur) patch.preset = fallback;
+      T.set(patch, {persist});
+    } else {
+      T.set({preset: fallback, followSystem: false}, {persist});
+    }
+  }
+
+  try {
+    globalThis.WaffleSlots?.onChange?.(ev => {
+      if (ev?.slot === "theme.preset" || ev?.type === "safeMode" || ev?.type === "reset") {
+        const cur = T.effectivePreset();
+        const prevType = catalogCache?.get?.(cur)?.doc?.type;
+        invalidateCatalog();
+        if (ev?.type === "safeMode" || ev?.type === "reset") fallbackIfActive(prevType, {persist: ev?.type !== "safeMode"});
+      }
+    });
+  } catch {}
+
+  function catalog() {
+    if (catalogCache) return catalogCache;
+    ensureStandardProviders();
+    const map = new Map();
+    const entries = globalThis.WaffleSlots?.read?.("theme.preset") || [];
+    for (const pack of entries) {
+      const data = pack?.data;
+      if (!data || typeof data !== "object") continue;
+      const standard = !!pack.standard;
+      const trustedExt = typeof data.ext === "string" && extSlotHandles.has(data.ext) && pack.providerId === "ext:" + data.ext;
+      if (Array.isArray(data.themes)) {
+        const src = standard && (data.source === "builtin" || data.source === "user") ? data.source : "extension";
+        const ext = src === "extension" ? ((standard || trustedExt) ? (data.ext || pack.packageId || null) : (pack.packageId || null)) : undefined;
+        for (const item of data.themes) {
+          if (!item || typeof item !== "object" || !item.id || !item.doc) continue;
+          const id = String(item.id);
+          if (src === "extension") {
+            const owner = ext || pack.packageId;
+            if (!owner) continue;
+            if (id.startsWith("ext:") && !id.startsWith("ext:" + owner + "/")) continue;
+            const local = id.startsWith("ext:") ? id.slice(("ext:" + owner + "/").length) : id;
+            if (!ID.test(local)) continue;
+            const fullId = "ext:" + owner + "/" + local;
+            const v = validate(item.doc);
+            if (!v.ok) continue;
+            map.set(fullId, {id: fullId, doc: Object.freeze(v.doc), source: "extension", ext: owner});
+          } else {
+            map.set(id, {id, doc: item.doc, source: src, ...(ext ? {ext} : {}), ...(item.legacy ? {legacy: true} : {})});
+          }
+        }
+      } else if ("atrium-theme" in data) {
+        const v = validate(data);
+        if (!v.ok) continue;
+        const local = String(data.id || slug(v.doc.name));
+        if (!ID.test(local)) continue;
+        const ext = pack.packageId;
+        if (!ext) continue;
+        const fullId = "ext:" + ext + "/" + local;
+        map.set(fullId, {id: fullId, doc: Object.freeze(v.doc), source: "extension", ext});
+      }
+    }
+    catalogCache = map;
+    return map;
+  }
+
+  const entryGet = id => ephemeral.get(id) || catalog().get(id) || null;
+  const docOf = id => entryGet(id)?.doc || null;
   function resolvedOf(id) {
     if (!resolved.has(id)) { const d = docOf(id); if (!d) return null; resolved.set(id, resolve(d)); }
     return resolved.get(id);
@@ -419,7 +551,7 @@ globalThis.WaffleThemes = (() => {
   }
   function list({family} = {}) {
     const out = [];
-    for (const e of registry.values()) {
+    for (const e of catalog().values()) {
       if (e.id.startsWith("user:__")) continue;
       const type = e.doc.type, fam = type === "dark" || type === "hc-dark" ? "dark" : "light";
       if (family && fam !== family) continue;
@@ -433,16 +565,18 @@ globalThis.WaffleThemes = (() => {
   const USER = "waffle.themes.user";
   const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
   function loadUser() {
+    userThemes.clear();
     let rows = [];
     try { rows = JSON.parse(store()?.getItem(USER) || "[]"); } catch {}
     for (const row of Array.isArray(rows) ? rows.slice(0, MAX_USER) : []) {
       if (!row || typeof row.id !== "string" || !/^user:[\w.-]{1,64}$/.test(row.id)) continue;
       const v = validate(row.doc);
-      if (v.ok) add(row.id, Object.freeze(v.doc), "user");
+      if (v.ok) userThemes.set(row.id, {id: row.id, doc: Object.freeze(v.doc)});
     }
+    invalidateCatalog();
   }
   function saveUserStore() {
-    const rows = [...registry.values()].filter(e => e.source === "user").map(e => ({id: e.id, doc: e.doc}));
+    const rows = [...userThemes.values()].map(e => ({id: e.id, doc: e.doc}));
     try { store()?.setItem(USER, JSON.stringify(rows)); } catch {}
   }
   const slug = s => String(s || "theme").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "theme";
@@ -451,22 +585,24 @@ globalThis.WaffleThemes = (() => {
     const v = validate(input);
     if (!v.ok) throw Error(v.errors.join(" "));
     if (id != null && !/^user:[\w.-]{1,64}$/.test(id)) throw Error("A user theme id starts with user:.");
-    if (!id) { const base = "user:" + slug(v.doc.name); id = base; for (let n = 2; registry.has(id); n++) id = base + "-" + n; }
-    if (!registry.has(id) && [...registry.values()].filter(e => e.source === "user").length >= MAX_USER) throw Error("At most " + MAX_USER + " themes of your own; remove one first.");
-    add(id, Object.freeze(v.doc), "user"); saveUserStore(); refreshApplied(id);
+    const cat = catalog();
+    if (!id) { const base = "user:" + slug(v.doc.name); id = base; for (let n = 2; cat.has(id); n++) id = base + "-" + n; }
+    if (!userThemes.has(id) && userThemes.size >= MAX_USER) throw Error("At most " + MAX_USER + " themes of your own; remove one first.");
+    userThemes.set(id, {id, doc: Object.freeze(v.doc)});
+    saveUserStore(); invalidateCatalog(); refreshApplied(id);
     return id;
   }
   function removeUser(id) {
-    const e = registry.get(id); if (!e || e.source !== "user") return false;
-    registry.delete(id); resolved.delete(id); saveUserStore();
-    if (T.effectivePreset() === id) T.set({preset: e.doc.type === "light" || e.doc.type === "hc-light" ? "light" : "dark"});
+    const e = userThemes.get(id); if (!e) return false;
+    userThemes.delete(id); saveUserStore(); invalidateCatalog();
+    if (T.effectivePreset() === id) fallbackIfActive(e.doc?.type);
     return true;
   }
   // Extensions contribute themes as data only (contributes.themes): no code runs for them. Each
   // entry is a Waffle theme document or a VS Code colour theme (converted when the importer is loaded).
   function registerExtension(extId, themes) {
     unregisterExtension(extId, true);
-    const ids = [], errors = [];
+    const ids = [], errors = [], items = [];
     if (!/^[\w.-]{1,80}$/.test(String(extId))) return {ids, errors: ["Bad extension id."]};
     for (const t of (Array.isArray(themes) ? themes : []).slice(0, 20)) {
       try {
@@ -478,16 +614,40 @@ globalThis.WaffleThemes = (() => {
         const v = validate(doc);
         if (!v.ok) throw Error(v.errors[0]);
         const id = "ext:" + extId + "/" + local;
-        add(id, Object.freeze(v.doc), "extension", {ext: extId}); ids.push(id);
+        items.push({id, doc: Object.freeze(v.doc)});
+        ids.push(id);
       } catch (e) { errors.push((t?.id || t?.label || "theme") + ": " + e.message); }
+    }
+    if (items.length && globalThis.WaffleSlots?.register) {
+      ensureStandardProviders();
+      const packageId = PKG_ID_RE.test(extId) ? extId : "ext." + slug(extId);
+      const disposer = globalThis.WaffleSlots.register({
+        id: "ext:" + extId,
+        slot: "theme.preset",
+        packageId,
+        name: extId,
+        standard: false,
+        priority: 10,
+        impl: {read: () => ({source: "extension", ext: extId, themes: items})},
+      });
+      extSlotHandles.set(extId, {disposer, count: items.length});
+      invalidateCatalog();
     }
     for (const id of ids) refreshApplied(id);
     return {ids, errors};
   }
   function unregisterExtension(extId, quiet) {
+    const rec = extSlotHandles.get(extId);
+    const cur = T.effectivePreset();
+    const prevType = catalogCache?.get?.(cur)?.doc?.type;
     let n = 0;
-    for (const [id, e] of [...registry]) if (e.source === "extension" && e.ext === extId) { registry.delete(id); resolved.delete(id); n++; }
-    if (!quiet && n && /^ext:/.test(T.effectivePreset()) && !registry.has(T.effectivePreset())) T.set({preset: T.get().systemDark && registry.has(T.get().systemDark) ? T.get().systemDark : "dark"});
+    if (rec) {
+      n = rec.count || 0;
+      extSlotHandles.delete(extId);
+      try { rec.disposer?.dispose?.(); } catch {}
+      invalidateCatalog();
+    }
+    if (!quiet && n && /^ext:/.test(cur)) fallbackIfActive(prevType);
     return n;
   }
   function vscodeDoc(json, label) {
@@ -521,18 +681,31 @@ globalThis.WaffleThemes = (() => {
   // A self-contained document from an unsaved one (the theme editor's Export).
   function flatten(input) {
     const v = validate(input); if (!v.ok) throw Error(v.errors.join(" "));
-    const PREVIEW = "user:__flatten"; add(PREVIEW, Object.freeze(v.doc), "user");
-    try { return themeDocument(PREVIEW); } finally { registry.delete(PREVIEW); resolved.delete(PREVIEW); }
+    const PREVIEW = "user:__flatten";
+    ephemeral.set(PREVIEW, {id: PREVIEW, doc: Object.freeze(v.doc), source: "user"}); resolved.delete(PREVIEW);
+    try { return themeDocument(PREVIEW); } finally { ephemeral.delete(PREVIEW); resolved.delete(PREVIEW); }
   }
   // Show an unsaved document live (the theme editor); nothing is stored. Returns its resolution.
   const PREVIEW_ID = "user:__preview";
+  let previewOff = null;
+  function clearPreviewOnLeave() {
+    if (previewOff || typeof T.onChange !== "function") return;
+    previewOff = T.onChange(() => {
+      if (T.effectivePreset() !== PREVIEW_ID) {
+        ephemeral.delete(PREVIEW_ID);
+        resolved.delete(PREVIEW_ID);
+        const off = previewOff; previewOff = null;
+        try { off?.(); } catch {}
+      }
+    });
+  }
   function preview(input) {
     const v = validate(input); if (!v.ok) throw Error(v.errors.join(" "));
-    add(PREVIEW_ID, Object.freeze(v.doc), "user");
+    ephemeral.set(PREVIEW_ID, {id: PREVIEW_ID, doc: Object.freeze(v.doc), source: "user"}); resolved.delete(PREVIEW_ID);
     const e = entryFor(PREVIEW_ID); T.register(PREVIEW_ID, e, false);
     if (T.effectivePreset() !== PREVIEW_ID) T.set({preset: PREVIEW_ID}, {persist: false, reason: "preview"}); else T.apply();
-    const r = resolvedOf(PREVIEW_ID); registry.delete(PREVIEW_ID);
-    return r;
+    clearPreviewOnLeave();
+    return resolvedOf(PREVIEW_ID);
   }
   // Waffle theme JSON, a Waffle appearance-settings file, or a VS Code colour theme (JSON with
   // comments). Returns the saved user theme, or {settings:true} for a settings file.
@@ -559,7 +732,7 @@ globalThis.WaffleThemes = (() => {
   // Use a theme. When the OS light/dark setting is followed, a theme of the current kind becomes
   // that kind's preferred theme; one of the other kind stops the following (so the choice shows).
   function select(id, {persist = true, reason = "change"} = {}) {
-    if (!registry.has(id)) throw Error("Unknown theme " + id + ".");
+    if (!catalog().has(id)) throw Error("Unknown theme " + id + ".");
     const e = entryFor(id); if (e) T.register(id, e);
     const s = T.get(), fam = familyOf(id);
     if (s.followSystem && fam === T.PRESETS[T.baseOf(T.effectivePreset())]?.family)
@@ -569,12 +742,13 @@ globalThis.WaffleThemes = (() => {
   const familyOf = id => { const t = docOf(id)?.type; return t === "light" || t === "hc-light" ? "light" : "dark"; };
 
   // ------------------------------------------------------------------ boot
+  ensureStandardProviders();
   loadUser();
   T.useResolver?.(entryFor);
   // Themes the settings name are registered with WaffleTheme (and cached for the next start).
   try { const s = T.get(); for (const id of new Set([T.effectivePreset(), s.preset, s.systemLight, s.systemDark])) { const e = entryFor(id); if (e) T.register(id, e); } T.apply(); } catch {}
 
   return Object.freeze({FORMAT, TYPES, PALETTE, SYNTAX, SYSTEM, NAMED_LAYERS, COPPER, TEXT: CONTRAST, BUILTIN_IDS, validate, derive, resolve, layerReport, deltaE, deuteranopia, lab,
-    list, has: id => registry.has(id), get: id => registry.get(id) || null, document: themeDocument, resolved: resolvedOf, entryFor, familyOf, exportJSON, importText, select,
+    list, has: id => Boolean(entryGet(id)), get: id => entryGet(id), document: themeDocument, resolved: resolvedOf, entryFor, familyOf, exportJSON, importText, select,
     flatten, preview, PREVIEW_ID, saveUser, removeUser, registerExtension, unregisterExtension, builtin: () => BUILTIN.slice(), legacyDoc});
 })();

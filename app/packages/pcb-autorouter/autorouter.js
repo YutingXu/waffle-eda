@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
@@ -1981,7 +1982,22 @@ globalThis.WaffleAutorouter = (() => {
   // Engine choice (Route › Auto Route dialog, MCP "engine"). v1 stays the default until v2 wins
   // every benchmark (tests/autorouter-bench.cjs).
   const ENGINE_KEY = "waffle.autorouter.engine", DEFAULT_ENGINE = "v1";
-  function engineDefault() { try { const v = localStorage.getItem(ENGINE_KEY); if (v === "v1" || v === "v2") return v; } catch { /* storage optional */ } return DEFAULT_ENGINE; }
+  const SLOT_ID = "autorouter.solve", SLOT_STD_ID = "waffle.autorouter.v1", SLOT_V2_ID = "waffle.autorouter.v2";
+  const providerIdForEngine = value => value === "v1" ? SLOT_STD_ID : value === "v2" ? SLOT_V2_ID : value;
+  const engineForProviderId = pid => pid === SLOT_STD_ID ? "v1" : pid === SLOT_V2_ID ? "v2" : pid;
+  function engineDefault() {
+    const active = globalThis.WaffleSlots?.active?.(SLOT_ID)?.id;
+    if (active) return engineForProviderId(active);
+    try { const v = localStorage.getItem(ENGINE_KEY); if (v === "v1" || v === "v2") return v; } catch { /* storage optional */ }
+    return DEFAULT_ENGINE;
+  }
+  try {
+    globalThis.WaffleSlots?.onChange?.(ev => {
+      if ((ev?.type === "recover" && ev.slot === SLOT_ID) || ev?.type === "reset") {
+        try { localStorage.removeItem(ENGINE_KEY); } catch { /* storage optional */ }
+      }
+    });
+  } catch {}
   const V2_PASSES = ["Fanout v2 (escape layers, via-in-pad on HDI, plane vias)", "Criticality order (pairs, length groups, short first)", "Short connections",
     "Main (negotiated rip-up and reroute, hole-to-hole aware)", "Completion", "Via minimisation", "Straighten, recorner, 45° pad entries", "Clearance verify",
     "Retry (finer grid, global routing guides) if incomplete", "Push-and-shove completion", "Gloss, length tuning, teardrops", "Proposal preview"];
@@ -2074,11 +2090,26 @@ globalThis.WaffleAutorouter = (() => {
     // proposal previewed on the board until Accept). The choice is remembered.
     const engineSel = el("select", null, "ui-field");
     engineSel.setAttribute("aria-label", "Routing engine");
-    engineSel.add(new Option("Engine v1 (classic)", "v1"));
-    engineSel.add(new Option("Engine v2 (proposal, fewer vias)", "v2"));
-    engineSel.value = engineDefault();
+    function syncEngines() {
+      const current = engineSel.value || engineDefault();
+      const rows = globalThis.WaffleSlots?.providers?.(SLOT_ID) || [];
+      engineSel.replaceChildren();
+      const optsList = rows.length
+        ? rows.map(r => [engineForProviderId(r.id), r.name])
+        : [["v1", "Engine v1 (classic)"], ["v2", "Engine v2 (proposal, fewer vias)"]];
+      if (!optsList.some(([v]) => v === "v2")) optsList.push(["v2", "Engine v2 (proposal, fewer vias)"]);
+      for (const [val, label] of optsList) engineSel.add(new Option(label, val));
+      engineSel.value = optsList.some(([v]) => v === current) ? current : optsList[0][0];
+    }
+    syncEngines();
+    v2Ready.then(syncEngines);
     engineSel.title = "v2: fanout v2, criticality order, fine-grid rip-up and retry with hole-to-hole aware vias, via minimisation, 45° pad entries, retries, push-and-shove completion, gloss and length tuning. The result is previewed on the board until you accept it (one undo step).";
-    engineSel.onchange = () => { try { localStorage.setItem(ENGINE_KEY, engineSel.value); } catch { /* storage optional */ } showStrategy(); };
+    engineSel.onchange = () => {
+      const pid = providerIdForEngine(engineSel.value);
+      try { globalThis.WaffleSlots?.select?.(SLOT_ID, pid); } catch {}
+      try { if (engineSel.value === "v1" || engineSel.value === "v2") localStorage.setItem(ENGINE_KEY, engineSel.value); } catch { /* storage optional */ }
+      showStrategy();
+    };
     passWrap.append(el("span", "Passes", "ar-label"), passes, el("span", "Engine", "ar-label ar-engine-label"), engineSel);
     stratWrap.append(list, passWrap);
     body.append(stratWrap);
@@ -2254,6 +2285,29 @@ globalThis.WaffleAutorouter = (() => {
           return;
         }
       }
+      if (engineSel.value !== "v1" && engineSel.value !== "v2" && globalThis.WaffleSlots?.run) {
+        const stSlot = STRATEGIES.find(s => s.id === strategy);
+        const usedSlot = layers.filter((_, i) => dirSel[i].value !== "off");
+        if (!usedSlot.length) { message("Enable at least one layer.", "ar-warn"); return; }
+        const dirsSlot = layers.map((_, i) => dirSel[i].value).filter(v => v !== "off").map(Number);
+        const revSlot = ctx.revision?.(), t0Slot = Date.now();
+        go.disabled = true; stop.disabled = true; bar.hidden = false; bar.value = 0.5;
+        report.replaceChildren();
+        message("Starting " + stSlot.name + " with slot provider " + engineSel.value + ".");
+        globalThis.WaffleSlots.run(SLOT_ID, {
+          scope: sc, layers: usedSlot, directions: dirsSlot, fanout: stSlot.fanout && usedSlot.length > 2,
+          diffPairs: pairs.checked, router: {...stSlot.router, timeLimit: Math.max(5, +limit.value || 120) * 1000},
+        }, {providerId: engineSel.value, fallbackToStandard: true, context: {doc, defs, project: ctx.project}}).then(res => {
+          const out = res.result;
+          if (revSlot !== undefined && ctx.revision?.() !== revSlot) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); return; }
+          if (res.recoveredFrom) message("Provider " + res.recoveredFrom + " faulted; recovered with standard router.", "ar-warn");
+          if (out?.add?.length || out?.remove?.length) ctx.edit(() => apply(ctx.doc, out));
+          if (out?.report) { showReport(out.report, Date.now() - t0Slot); ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + " connections."); }
+        }).catch(e => {
+          message("Routing failed: " + e.message, "ar-warn");
+        }).finally(() => { go.disabled = false; stop.disabled = true; bar.hidden = true; phase.textContent = "Ready."; });
+        return;
+      }
       const st = STRATEGIES.find(s => s.id === strategy);
       const used = layers.filter((_, i) => dirSel[i].value !== "off");
       if (!used.length) { message("Enable at least one layer.", "ar-warn"); return; }
@@ -2341,6 +2395,27 @@ globalThis.WaffleAutorouter = (() => {
   const scoped = scope => ({open: ctx => open({...ctx, scope})});
   const workflows = {autoroute: {open}, "autoroute-all": scoped("all"), "autoroute-net": scoped("net"), "autoroute-connection": scoped("connection"),
     "autoroute-component": scoped("component"), "autoroute-area": scoped("area"), fanout: {open: ctx => globalThis.WaffleFanout?.open(ctx)}};
+
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: SLOT_STD_ID,
+        slot: SLOT_ID,
+        packageId: "waffle.autorouter.v1",
+        name: "Engine v1 (classic)",
+        standard: true,
+        impl: {
+          run(input, ctx) {
+            return routeBoard(ctx.doc, ctx.defs, {
+              project: ctx.project, scope: input.scope, layers: input.layers,
+              directions: input.directions, fanout: input.fanout,
+              diffPairs: input.diffPairs, router: input.router,
+            });
+          },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
 
   return {core, WaffleRouteCore, WaffleRouteServe, workerSource, STRATEGIES, POWER, rulesFor, netStyle, outlineOf, open, workflows, fromSelection, unlockedRoutes, rulesSummary, planeLayers, boardLayers, padShape, eachCopper, copperMask, prepare, plan, apply, run, routeBoard, copperIndex, defaultDirections, engineDefault, DEFAULT_ENGINE, V2_PASSES};
 })();

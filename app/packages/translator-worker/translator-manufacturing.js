@@ -11,10 +11,13 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   function reference(files, mechanical) {
     const model = G.Waffle.project(files[0].name);
     model.documents = [];
-    return {model, provenance: {version: 1, files: files.map(f => ({
-      name: f.name, ...(f.path ? {path: f.path} : {}), bytes: f.bytes,
-      sha256: G.WaffleSourceFile.sha256(f.bytes), documents: [], library: []
-    })), mechanical}};
+    return {model, provenance: {version: 1, files: files.map(f => {
+      const bytes = new Uint8Array(f.bytes);
+      return {
+        name: f.name, ...(f.path ? {path: f.path} : {}), bytes,
+        sha256: G.WaffleSourceFile.sha256(bytes), documents: [], library: []
+      };
+    }), mechanical}};
   }
   function one(files, limit) {
     if (files.length !== 1) throw Error("Choose one mechanical file for this operation.");

@@ -26,7 +26,7 @@
     }
   }
   try {
-    scripts(["translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js"]);
+    scripts(["kernel/slots/slot-catalogue.js", "kernel/slots/slot-registry.js", "translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js"]);
   } catch (error) {
     self.postMessage({type: "unavailable", message: error.message});
     return;

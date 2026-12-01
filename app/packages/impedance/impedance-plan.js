@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 
 // Impedance plan (docs/design/impedance-directives.md, sections 6 and 10). For one impedance spec,
 // the solution on each targeted copper layer (and each rigid-flex substack) of a board's stack-up:
@@ -258,6 +259,21 @@ globalThis.WaffleImpedancePlan = (() => {
     const out = plan(stack, spec, {limits: ST.fabLimits(doc), clearance: a.clearance});
     return {document_id: doc.id, read_only: true, units: {length: "mm", z: "ohm", delay: "ps/mm"}, derived_stack: !!stack.derived, ...out};
   }
+
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: "waffle.impedance",
+        slot: "analysis.impedance",
+        packageId: "waffle.impedance",
+        name: "Impedance Planner",
+        standard: true,
+        impl: {
+          run(input, ctx) { return headless(input || {}, ctx.env || {}); },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
 
   return Object.freeze({plan, cleanSpec, headless});
 })();

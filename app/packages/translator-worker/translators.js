@@ -3,6 +3,9 @@
 // Synchronous inside a worker / isolated headless process. The browser client sends data-only
 // requests. No open document, DOM or host bridge is consulted by this dispatcher.
 globalThis.WaffleTranslators = (() => {
+  if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") {
+    require("../../kernel/slots/slot-registry.js");
+  }
   const R = globalThis.WaffleTranslatorRegistry;
   const limits = R.limits;
   const providers = Object.freeze({
@@ -10,6 +13,44 @@ globalThis.WaffleTranslators = (() => {
     exchange: {global: "WaffleTranslatorExports", script: "packages/translator-worker/translator-exports.js"},
     manufacturing: {global: "WaffleTranslatorManufacturing", script: "packages/translator-worker/translator-manufacturing.js"}
   });
+  function ensureImportProvider() {
+    const S = globalThis.WaffleSlots;
+    if (!S?.register || !S?.providers) return;
+    if (S.providers("translator.import").some(p => p.id === "waffle.translators.import")) return;
+    S.register({
+      id: "waffle.translators.import",
+      slot: "translator.import",
+      packageId: "waffle.translators",
+      name: "Waffle Translators Import",
+      standard: true,
+      priority: 0,
+      impl: {
+        run(input, ctx) {
+          return adapter(ctx.main, "import")(ctx.files, ctx.options, ctx.sink);
+        },
+      },
+    });
+  }
+  function ensureExportProvider() {
+    const S = globalThis.WaffleSlots;
+    if (!S?.register || !S?.providers) return;
+    if (S.providers("translator.export").some(p => p.id === "waffle.translators.export")) return;
+    S.register({
+      id: "waffle.translators.export",
+      slot: "translator.export",
+      packageId: "waffle.translators",
+      name: "Waffle Translators Export",
+      standard: true,
+      priority: 0,
+      impl: {
+        run(input, ctx) {
+          return adapter(ctx.descriptor, "export")(ctx.model, ctx.options, ctx.sink, ctx.prepared);
+        },
+      },
+    });
+  }
+  ensureImportProvider();
+  ensureExportProvider();
   // notApplicable: source bookkeeping with no Waffle meaning (an Altium pin UniqueID, a container record, the
   // duplicate copy of a part imported where it is placed). The original file keeps it; it is not a loss.
   // Rows carry the notApplicable count only when it is nonzero, so older reports read unchanged.
@@ -187,9 +228,20 @@ globalThis.WaffleTranslators = (() => {
     if (!hasMain || !members.every(allowed)) throw Error("The selected files cannot be opened together by the " + main.label + " translator.");
     // Design sets may mix Altium, KiCad, Eagle and EasyEDA, for example a board and its
     // library. Companion STEP files are read only as references by the design importer.
-    for (const row of members) if (row !== main && row.group && row.group === main.group) load(row, "import");
+    for (const row of members) if (row !== main && row.group && row.group === main.group && row.adapter?.import) load(row, "import");
     const formats = detected.map(row => row.id), sink = fidelity(main, "import", members.map(row => row.id));
-    const result = adapter(main, "import")(files, {...options, formats}, sink);
+    const S = globalThis.WaffleSlots;
+    if (!S?.runSync) throw Error("WaffleSlots is unavailable for translator.import.");
+    ensureImportProvider();
+    const safe = S.safeMode?.();
+    const rawId = main.importProviderId || main.providerId
+      || (!main.adapter?.import && S.providers("translator.import").some(p => p.id === main.id) ? main.id : undefined);
+    const explicitId = safe && rawId && !S.providers("translator.import").find(p => p.id === rawId)?.standard ? undefined : rawId;
+    const result = S.runSync(
+      "translator.import",
+      {translator: main.id, formats, files: files.map(f => ({name: f.name, byteLength: f.bytes.byteLength}))},
+      {...(explicitId ? {providerId: explicitId} : {}), context: {main, files, options: {...options, formats}, sink}}
+    ).result;
     if (!result?.model || !Array.isArray(result.model.documents) || !Array.isArray(result.model.library) || !result.provenance)
       throw Error(main.label + " returned an incomplete import.");
     return {model: result.model, report: sink.report(options.referencePage), provenance: result.provenance};
@@ -201,7 +253,18 @@ globalThis.WaffleTranslators = (() => {
     const descriptor = format(id, "export");
     if (!model || !Array.isArray(model.documents) || !Array.isArray(model.library)) throw Error("A project snapshot is required for export.");
     const sink = fidelity(descriptor, "export");
-    const result = adapter(descriptor, "export")(model, options, sink, prepared);
+    const S = globalThis.WaffleSlots;
+    if (!S?.runSync) throw Error("WaffleSlots is unavailable for translator.export.");
+    ensureExportProvider();
+    const safe = S.safeMode?.();
+    const rawId = descriptor.exportProviderId || descriptor.providerId
+      || (!descriptor.adapter?.export && S.providers("translator.export").some(p => p.id === descriptor.id) ? descriptor.id : undefined);
+    const explicitId = safe && rawId && !S.providers("translator.export").find(p => p.id === rawId)?.standard ? undefined : rawId;
+    const result = S.runSync(
+      "translator.export",
+      {translator: descriptor.id, documentCount: model.documents.length, libraryCount: model.library.length},
+      {...(explicitId ? {providerId: explicitId} : {}), context: {descriptor, model, options, sink, prepared}}
+    ).result;
     const files = Array.isArray(result) ? result : result?.files;
     if (!Array.isArray(files) || files.length > limits.files) throw Error(descriptor.label + " returned an invalid output file list.");
     const names = new Set();

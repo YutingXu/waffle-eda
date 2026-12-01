@@ -67,7 +67,7 @@ MODULES = {
     "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
     "preferred-values": _app("shared/engineering-constants/preferred-values"),
     "electrical-material": _app("shared/engineering-constants/electrical-material"),
-    "calculators": _app("packages/calculators/calculators", "preferred-values", "electrical-material"),
+    "calculators": _app("packages/calculators/calculators", "slots", "preferred-values", "electrical-material"),
     "calculation-records": _app("kernel/records/calculation-records", "note-fields"),
     "calculation-display": _app("packages/calculations/calculation-display", "calculation-records", "calculation-core"),
     "calculation-intent": _app("packages/calculations/calculation-intent"),
@@ -126,7 +126,7 @@ MODULES = {
     "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry"),
     # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
     "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
-    "bom": _app("packages/bom/bom", "model", "zip"),
+    "bom": _app("packages/bom/bom", "slots", "model", "zip"),
     "bom-optimiser": _app("packages/bom/bom-optimiser", "bom", optional=True),
     "component-match": _app("packages/library/component-match"),
     "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match"),
@@ -134,7 +134,7 @@ MODULES = {
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", optional=True),
     "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "parts", "eco", "pcb-edit"),
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
-    "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
+    "erc": _app("packages/erc/erc", "slots", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
     "polygon-pour": _app("packages/pcb-pours/polygon-pour", "rule-scope-demand", "geometry", "model", "pour-marker", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour"),
@@ -247,28 +247,28 @@ MODULES = {
     "mcad-idf": _app("packages/mcad-dxf/mcad-idf", "mcad", "mcad-idx", optional=True),
     "mcad-step": _app("packages/mcad-dxf/mcad-step", "mcad", "step-import", "collision-3d", optional=True),
     "translator-table": _app("translator-table"),
-    "translator-registry": _app("shell/project-io-staging/translator-registry", "translator-table"),
+    "translator-registry": _app("shell/project-io-staging/translator-registry", "slots", "translator-table"),
     "translator-precision": _app("packages/translator-worker/translator-precision", "format-2-model"),
     "translator-provenance": _app("packages/translator-worker/translator-provenance"),
     "import-export": _app("shell/project-io-staging/import-export", "model", "translator-registry"),
     "translator-adapters": _app("packages/translator-worker/translator-adapters"),
     "translator-exports": _app("packages/translator-worker/translator-exports"),
     "translator-manufacturing": _app("packages/translator-worker/translator-manufacturing"),
-    "translators": _app("packages/translator-worker/translators", "translator-registry", "translator-provenance"),
+    "translators": _app("packages/translator-worker/translators", "slots", "translator-registry", "translator-provenance"),
     "viastack": _app("packages/pcb-stackup/viastack", "stackup", optional=True),
     "via-fence": _app("packages/pcb-editing/via-fence", "geometry", "rules", "stackup", optional=True),
     "via-stubs": _app("packages/pcb-stackup/via-stubs", "rules", "stackup", "viastack", optional=True),
     "si": _app("packages/si/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", optional=True),
     "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", "land-contours", optional=True),
-    "pdn": _app("packages/pdn/pdn", "model", "copper-solver", "stackup", "pcb-pours", optional=True),
+    "pdn": _app("packages/pdn/pdn", "slots", "model", "copper-solver", "stackup", "pcb-pours", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
     "ipc2152": _app("packages/thermal/ipc2152", "rules", "stackup", "copper-solver", optional=True),
-    "thermal": _app("packages/thermal/thermal", "model", "stackup", "pcb-pours", "copper-solver", "variants", "board-shape", optional=True),
-    "stress": _app("packages/stress/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
+    "thermal": _app("packages/thermal/thermal", "slots", "model", "stackup", "pcb-pours", "copper-solver", "variants", "board-shape", optional=True),
+    "stress": _app("packages/stress/stress", "slots", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
     "rule-sets": _app("packages/drc/rule-sets", "rules", "fab-profiles", optional=True),
     "impedance": _app("packages/impedance/impedance", optional=True),
     # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
-    "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
+    "impedance-plan": _app("packages/impedance/impedance-plan", "slots", "stackup", "impedance", "rigid-flex", optional=True),
     "dfa": _app("packages/dfm-dfa/dfa", "rules", optional=True),
     "constraints": _app("packages/drc/constraints", "rules", "stackup", "impedance", "dfa", "length", optional=True),
     # Optional modules: skipped when this build does not include them.
@@ -278,7 +278,7 @@ MODULES = {
     "collision-3d": _app("packages/view3d/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
     # Creepage and clearance by voltage (app/packages/drc/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
     "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
-    "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
+    "drc": _app("packages/drc/drc", "slots", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("packages/drc/drc-fixes", "rules"),
     "waivers": _app("kernel/records/waivers", "model", optional=True),
@@ -292,7 +292,7 @@ MODULES = {
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
-    "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
+    "fab-presets": _app("packages/fab-outputs/fab-presets", "slots", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
     "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-presets-jlcpcb", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
     # Design Insights (list_insights): the engine and its board and schematic checks; si/return-path/ipc2152 when present.
@@ -326,7 +326,7 @@ MODULES = {
     "route-habits": _app("packages/pcb-routing/route-habits", optional=True),
     "route-suggest": _app("packages/pcb-routing/route-suggest-engine", "geometry", "router", "route-habits", "stackup", "viastack", optional=True),
     "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", optional=True),
-    "autorouter": _app("packages/pcb-autorouter/autorouter", "geometry", "rules", "connectivity", "pcb-appearance", "fanout", optional=True),
+    "autorouter": _app("packages/pcb-autorouter/autorouter", "slots", "geometry", "rules", "connectivity", "pcb-appearance", "fanout", optional=True),
     "autorouter-v2": _app("packages/pcb-autorouter/autorouter-v2", "autorouter", "fanout", "router", "length", "viastack", optional=True),
     "api": _app("kernel/runtime/atrium-api", "model", "rules", "proposal", optional=True),
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),

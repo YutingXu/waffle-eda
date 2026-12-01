@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // Temperature Rise Map (Tools › Thermal › Temperature Rise Map…): a steady-state estimate of the
 // board's temperature rise above ambient, per copper layer, from component power and the PDN
@@ -635,6 +636,21 @@ globalThis.WaffleThermal = (() => {
   const ramp = (t, dark) => palette(dark).ramp(t);
   const rgb = (t, dark) => palette(dark).rgb(t);
   const gradient = (dark, dir) => palette(dark).gradient(dir);
+
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: "waffle.thermal",
+        slot: "analysis.thermal",
+        packageId: "waffle.thermal",
+        name: "Temperature Rise Map",
+        standard: true,
+        impl: {
+          run(input, ctx) { return headless(input || {}, ctx.env || {}); },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
 
   return Object.freeze({VERSION, DEFAULTS, AIR, K_CU, ASSUMPTIONS, normalize, read, write, material, stack, powers, parsePower, job, depositPDN, solve, run, report, hotspots, sample, analyze, pdnResults, headless,
     ramp, rgb, gradient, RAMP_LIGHT, RAMP_DARK, core: () => core()});

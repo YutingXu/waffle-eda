@@ -637,5 +637,25 @@ globalThis.WaffleAutorouterV2 = (() => {
     };
   })();
 
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: "waffle.autorouter.v2",
+        slot: "autorouter.solve",
+        packageId: "waffle.autorouter.v2",
+        name: "Engine v2 (proposal, fewer vias)",
+        standard: false,
+        impl: {
+          run(input, ctx) {
+            return routeBoard(ctx.doc, ctx.defs, {
+              project: ctx.project, scope: input.scope, layers: input.layers,
+              fanout: input.fanout, router: input.router,
+            });
+          },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
+
   return Object.freeze({VERSION, routeBoard, start, setup, finish, strategy, applyPlan, preview, quality, changes, checker, fixedNets, ALTERNATES});
 })();

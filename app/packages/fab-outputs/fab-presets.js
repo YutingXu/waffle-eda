@@ -26,14 +26,27 @@
 // dataVersion, hash}. It is an optional field (older Waffle keeps it untouched) and has no dates, so
 // applying twice writes the same bytes. WaffleCompat.stores lists it as "fab-preset".
 globalThis.WaffleFabPresets = (() => {
+  if (!globalThis.WaffleSlots && typeof require === "function") require("../../kernel/slots/slot-registry.js");
   const FORMAT = "atrium-fab-preset", VERSION = 1, MIL = .0254, DASH = " – ";
   const VENDORS = Object.freeze([{vendor: "JLCPCB", global: "WaffleFabPresetsJLCPCB", script: "packages/fab-outputs/presets/jlcpcb.js"}]);
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const val = x => plain(x) && "v" in x ? x.v : x;
   const round = v => Math.round(v * 1e6) / 1e6 + 0;
   const clone = o => JSON.parse(JSON.stringify(o));
-  const data = new Map();
+  const handles = new Map(), cache = new Map();
+  try { globalThis.WaffleSlots?.onChange?.(ev => { if (ev?.slot === "fab.preset") cache.clear(); }); } catch {}
   const fail = m => { throw Error(m); };
+  const slugOf = name => String(name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "custom";
+  function allData() {
+    const S = globalThis.WaffleSlots;
+    if (!S?.read) return [];
+    const out = [];
+    for (const entry of S.read("fab.preset")) {
+      try { out.push(readData(entry.data)); } catch {}
+    }
+    return out;
+  }
+  const vendorData = vendor => allData().find(d => d.vendor === vendor) || null;
 
   // ---------------------------------------------------------------- data files
   function readData(raw) {
@@ -49,22 +62,32 @@ globalThis.WaffleFabPresets = (() => {
     }
     return raw;
   }
-  function define(raw) {
-    const d = readData(raw);
-    data.set(d.vendor, Object.freeze(d));
+  function define(raw, opts = {}) {
+    const d = Object.freeze(readData(raw));
+    const slug = slugOf(d.vendor);
+    const standard = opts.standard ?? (d.vendor === "JLCPCB");
+    const id = opts.id || (standard ? "waffle.fab-presets." + slug : "fab.preset." + slug);
+    const packageId = opts.packageId || (standard ? "waffle.fab-presets." + slug : "custom.fab-" + slug);
+    const prev = handles.get(d.vendor);
+    if (prev) { try { prev.dispose(); } catch {} handles.delete(d.vendor); }
+    const S = globalThis.WaffleSlots;
+    if (!S?.register) throw Error("WaffleSlots is unavailable for fab.preset.");
+    handles.set(d.vendor, S.register({id, slot: "fab.preset", packageId, name: d.vendor + " Fab Presets", standard, impl: d}));
+    cache.clear();
     return d;
   }
   function load(vendor) {
+    const existing = vendorData(vendor);
+    if (existing) return Promise.resolve(existing);
     const v = VENDORS.find(x => x.vendor === vendor);
     if (!v) return Promise.reject(Error("Unknown fab " + vendor + "."));
-    if (data.has(vendor)) return Promise.resolve(data.get(vendor));
     const L = globalThis.WaffleLazy;
     if (!L) return Promise.reject(Error("The " + vendor + " presets are not loaded."));
     if (!L.modules?.().includes(v.global)) L.register(v.global, {scripts: [v.script], deps: ["WaffleFabPresets"]});
-    return L.need(v.global).then(() => data.get(vendor));
+    return L.need(v.global).then(() => vendorData(vendor));
   }
   const loadAll = () => Promise.all(VENDORS.map(v => load(v.vendor)));
-  const vendors = () => VENDORS.map(v => v.vendor);
+  const vendors = () => [...new Set([...VENDORS.map(v => v.vendor), ...allData().map(d => d.vendor)])];
 
   // ---------------------------------------------------------------- resolving
   function merge(a, b) {
@@ -84,7 +107,6 @@ globalThis.WaffleFabPresets = (() => {
     if (child.sourceNotes) st.sourceNotes = [...child.sourceNotes, ...(st.sourceNotes || []).filter(n => !child.sourceNotes.some(c => c.key === n.key))];
     return st;
   }
-  const cache = new Map();
   function resolveIn(d, id, depth = 0) {
     const raw = d.presets.find(p => p.id === id);
     if (!raw || depth > 8) return null;
@@ -108,7 +130,7 @@ globalThis.WaffleFabPresets = (() => {
   }
   function get(id) {
     if (plain(id) && id.id) id = id.id;
-    for (const d of data.values()) {
+    for (const d of allData()) {
       if (!d.presets.some(p => p.id === id)) continue;
       const key = d.vendor + "|" + d.dataVersion + "|" + id;
       if (!cache.has(key)) {
@@ -122,7 +144,7 @@ globalThis.WaffleFabPresets = (() => {
     }
     return null;
   }
-  const list = () => [...data.values()].flatMap(d => d.presets.map(p => get(p.id)));
+  const list = () => allData().flatMap(d => d.presets.map(p => get(p.id)));
   function canon(v) {
     if (Array.isArray(v)) return v.map(canon);
     if (!plain(v)) return v;
@@ -362,7 +384,7 @@ globalThis.WaffleFabPresets = (() => {
   // ---------------------------------------------------------------- outputs
   // The upload layout output-jobs.js (vendor bundles) and fab-profiles.js read.
   function outputLayout(vendor) {
-    const d = data.get(vendor);
+    const d = vendorData(vendor);
     if (!d) return null;
     const o = d.outputs?.[d.presets[0].outputs] || Object.values(d.outputs || {})[0];
     if (!o) return null;
@@ -401,7 +423,7 @@ globalThis.WaffleFabPresets = (() => {
       const doc = env.project ? (env.project().documents || []).find(d => d.kind === "pcb" && (!a.document_id || d.id === a.document_id || d.name === a.document_id)) : null;
       const up = doc ? update(env.project(), doc) : null;
       return {presets: rows.map(p => presetRow(p, a.detail === true || a.id === p.id)).filter(r => !a.id || r.id === a.id), board_preset: doc?.fabPreset || null,
-        update_available: !!up?.outdated, notice: [...data.values()][0]?.notice || ""};
+        update_available: !!up?.outdated, notice: allData()[0]?.notice || ""};
     }
     if (op === "fab_preset_apply") {
       const p = get(a.preset) || fail("Unknown fab preset " + a.preset + ". list_fab_presets lists them.");

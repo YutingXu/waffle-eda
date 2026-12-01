@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 // Component stress and derating check (Tools › Component Stress…), after PSpice's smoke
 // analysis: every fitted capacitor, resistor and diode/LED of the active assembly variant is
 // checked against its ratings from the part parameters, with the net voltages it sees.
@@ -434,6 +435,21 @@ globalThis.WaffleStress = (() => {
     host.registerAction("component-stress", () => open(host));
   }
   if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
+
+  try {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      globalThis.WaffleSlots.register({
+        id: "waffle.stress",
+        slot: "analysis.stress",
+        packageId: "waffle.stress",
+        name: "Component Stress Check",
+        standard: true,
+        impl: {
+          run(input, ctx) { return headless(input || {}, ctx.env || {}); },
+        },
+      });
+    }
+  } catch { /* slot already registered or unavailable */ }
 
   return Object.freeze({DEFAULTS, check, netVoltage, parseValue, derate, capClass, headless, open, install});
 })();

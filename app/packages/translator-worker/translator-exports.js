@@ -322,7 +322,8 @@ globalThis.WaffleTranslatorExports = (() => {
   }
   function provenanceOf(f, model) {
     const library = model.library.map(d => d.id), documents = model.documents.map(d => d.id);
-    return {version:1,files:[{name:f.name,...(f.path ? {path:f.path} : {}),bytes:f.bytes,sha256:WaffleSourceFile.sha256(f.bytes),documents,library}]};
+    const bytes = new Uint8Array(f.bytes);
+    return {version:1,files:[{name:f.name,...(f.path ? {path:f.path} : {}),bytes,sha256:WaffleSourceFile.sha256(bytes),documents,library}]};
   }
   function libraryFeatures(fidelity, file, defs) {
     for (const d of defs) {

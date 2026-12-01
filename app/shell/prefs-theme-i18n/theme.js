@@ -159,7 +159,7 @@ globalThis.WaffleTheme = (() => {
   const CACHE = "waffle.theme.cache", LEGACY_CACHE = "atrium.theme.cache";
   const LIBRARY = Object.freeze({ember:["dark","Ember"],fjord:["dark","Fjord"],obsidian:["dark","Obsidian"],clearview:["dark","Clearview"],
     soldermask:["dark","Soldermask"],haze:["light","Haze"],vellum:["light","Vellum"],"hc-light":["light","High Contrast Light"]});
-  const OTHER_ID = /^(user|ext):[\w.:/-]{1,120}$/;
+  const OTHER_ID = /^(user|ext):[\w.:/-]{1,160}$/;
   const isThemeId = id => typeof id === "string" && (Object.hasOwn(PRESETS, id) || Object.hasOwn(LIBRARY, id) || OTHER_ID.test(id));
   const ACCENTS = Object.freeze([
     {id:"amber",label:"Amber",hex:"#f0a32e"},{id:"blue",label:"Blue",hex:"#3794ff"},{id:"teal",label:"Teal",hex:"#2bb3a3"},

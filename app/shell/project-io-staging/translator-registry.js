@@ -3,30 +3,100 @@
 // File filters and capability discovery work offline in the browser and the desktop hosts.
 // translator-table.js is the generated script form of translators.json.
 globalThis.WaffleTranslatorRegistry = (() => {
+  if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") {
+    require("../../kernel/slots/slot-registry.js");
+  }
   const limits = Object.freeze({sniffBytes: 8192, files: 500, fileBytes: 256 * 1048576, totalBytes: 1024 * 1048576});
   const directions = ["import", "export"];
-  const rows = globalThis.WaffleTranslatorTable;
   const suffix = name => /\.[^./\\]+$/.exec(String(name || "").toLowerCase())?.[0] || "";
-  const byId = new Map(), byExtension = new Map(), libraries = new Set(), projects = new Set([".waffle",".zip"]);
-  for (const row of rows) {
-    for (const value of Object.values(row.modules)) Object.freeze(value);
-    for (const value of Object.values(row)) if (value && typeof value === "object") Object.freeze(value);
-    Object.freeze(row);
-    byId.set(row.id, row);
-    for (const ext of row.extensions) {
-      if (!byExtension.has(ext)) byExtension.set(ext, []);
-      byExtension.get(ext).push(row);
-    }
-    if (row.import) {
-      for (const ext of row.libraryExtensions || []) libraries.add(ext);
-      for (const ext of row.projectExtensions || []) projects.add(ext);
-    }
+  let cached = null;
+
+  function ensureStandardDescriptors() {
+    const S = globalThis.WaffleSlots;
+    if (!S?.register || !S?.providers) return;
+    if (S.providers("translator.descriptor").some(p => p.id === "waffle.translators.descriptors")) return;
+    S.register({
+      id: "waffle.translators.descriptors",
+      slot: "translator.descriptor",
+      packageId: "waffle.translators",
+      name: "Waffle Translators",
+      standard: true,
+      priority: 0,
+      impl: {read: () => globalThis.WaffleTranslatorTable || []},
+    });
   }
-  Object.freeze(rows);
-  const list = direction => direction == null ? rows.slice() : directions.includes(direction) ? rows.filter(row => row[direction]) : [];
-  const get = id => byId.get(id) || null;
+
+  try {
+    globalThis.WaffleSlots?.onChange?.(ev => {
+      if (ev?.type === "reset" || ev?.type === "safeMode" || ev?.slot === "translator.descriptor") cached = null;
+    });
+  } catch {}
+
+  function normalizeRow(raw) {
+    if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !raw.id) return null;
+    const row = {...raw};
+    if (!Array.isArray(row.extensions)) row.extensions = [];
+    if (row.modules && typeof row.modules === "object") {
+      row.modules = {...row.modules};
+      for (const [k, value] of Object.entries(row.modules)) {
+        if (Array.isArray(value)) row.modules[k] = Object.freeze([...value]);
+        else if (value && typeof value === "object") Object.freeze(value);
+      }
+      Object.freeze(row.modules);
+    }
+    for (const value of Object.values(row)) if (value && typeof value === "object" && !Object.isFrozen(value)) Object.freeze(value);
+    return Object.freeze(row);
+  }
+
+  function index() {
+    if (cached) return cached;
+    ensureStandardDescriptors();
+    const S = globalThis.WaffleSlots;
+    const packs = S?.read ? S.read("translator.descriptor") : [{data: globalThis.WaffleTranslatorTable || []}];
+    const rows = [], byId = new Map(), byExtension = new Map();
+    const libraries = new Set(), projects = new Set([".waffle", ".zip"]);
+    for (const pack of packs) {
+      const data = pack?.data;
+      const items = Array.isArray(data) ? data
+        : Array.isArray(data?.descriptors) ? data.descriptors
+        : (data && typeof data === "object" && typeof data.id === "string") ? [data] : [];
+      for (const raw of items) {
+        if (!raw || typeof raw !== "object") continue;
+        const normInput = {
+          ...raw,
+          ...(Array.isArray(raw.extensions) ? {extensions: raw.extensions.map(e => String(e).toLowerCase())} : {}),
+          ...(Array.isArray(raw.libraryExtensions) ? {libraryExtensions: raw.libraryExtensions.map(e => String(e).toLowerCase())} : {}),
+          ...(Array.isArray(raw.projectExtensions) ? {projectExtensions: raw.projectExtensions.map(e => String(e).toLowerCase())} : {}),
+        };
+        const row = normalizeRow(normInput);
+        if (!row) continue;
+        byId.set(row.id, row);
+      }
+    }
+    for (const row of byId.values()) {
+      rows.push(row);
+      for (const ext of row.extensions) {
+        const key = String(ext).toLowerCase();
+        if (!byExtension.has(key)) byExtension.set(key, []);
+        byExtension.get(key).push(row);
+      }
+      if (row.import) {
+        for (const ext of row.libraryExtensions || []) libraries.add(String(ext).toLowerCase());
+        for (const ext of row.projectExtensions || []) projects.add(String(ext).toLowerCase());
+      }
+    }
+    Object.freeze(rows);
+    cached = {rows, byId, byExtension, libraries, projects};
+    return cached;
+  }
+
+  const list = direction => {
+    const rows = index().rows;
+    return direction == null ? rows.slice() : directions.includes(direction) ? rows.filter(row => row[direction]) : [];
+  };
+  const get = id => index().byId.get(id) || null;
   const forName = (name, direction = "import") =>
-    (byExtension.get(suffix(name)) || []).find(row => direction == null || directions.includes(direction) && row[direction]) || null;
+    (index().byExtension.get(suffix(name)) || []).find(row => direction == null || directions.includes(direction) && row[direction]) || null;
   const extensions = (direction = "import") => [...new Set(list(direction).flatMap(row => row.extensions))];
   const accept = direction => extensions(direction).join(",");
 
@@ -134,5 +204,5 @@ globalThis.WaffleTranslatorRegistry = (() => {
   }
 
   return Object.freeze({limits, references, referencePage, get, list, forName, detect, extensions, accept,
-    isLibrary: name => libraries.has(suffix(name)), isProject: name => projects.has(suffix(name))});
+    isLibrary: name => index().libraries.has(suffix(name)), isProject: name => index().projects.has(suffix(name))});
 })();

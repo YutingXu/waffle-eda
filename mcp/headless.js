@@ -233,7 +233,9 @@ globalThis.WaffleHeadless = (() => {
   function erc(a) {
     const p = project(), documentId = a.document_id;
     if (documentId != null) documentFor(p,documentId);
-    const r = need("WaffleERC", "packages/erc/erc.js").run(p);
+    need("WaffleERC", "packages/erc/erc.js");
+    const Slots = globalThis.WaffleSlots || need("WaffleSlots", "kernel/slots/slot-registry.js");
+    const r = Slots.runSync("erc.check", {}, {context: {project: p}}).result;
     const want = new Set(a.classes || ["Fatal", "Error", "Warning", "Info"]), limit = a.limit ?? 50, checks = a.checks ? new Set(a.checks) : null;
     const classes = {}, byCheck = {};
     const counts = documentId == null ? {...r.counts,Info:Math.max(0,r.counts.Info - 1)} :
@@ -272,7 +274,9 @@ globalThis.WaffleHeadless = (() => {
       if (doc.pcbDrawing?.sourceFill) globalThis.WafflePolygonPour?.adopt(doc, defs, {project:p});
       const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, ruleSet) : R.stored(doc, p) || R.defaults();
       const connections = () => globalThis.WaffleConnectivity ? cached("conn|" + doc.id, () => WaffleConnectivity.inspect(doc, defs, undefined, {project:p})) : null;
-      const result = need("WaffleDRC", "packages/drc/drc.js").batch(doc, defs, rules, {types, limit, connections, project:p, checkMode:mode});
+      need("WaffleDRC", "packages/drc/drc.js");
+      const Slots = globalThis.WaffleSlots || need("WaffleSlots", "kernel/slots/slot-registry.js");
+      const result = Slots.runSync("drc.check", {types, limit, checkMode: mode}, {context: {doc, defs, rules, connections, project: p}}).result;
       if (antennae) need("WaffleDRCFixes", "packages/drc/drc-fixes.js").augment(result, doc, defs, {types:["netAntennae"], limit, checkMode:mode});
       return result;
     });
@@ -536,7 +540,8 @@ globalThis.WaffleHeadless = (() => {
     const known = new Set(B.columns(collected).map(c => c.key));
     for (const k of [...(a.columns || []), ...(a.group_by || []), ...(a.sort ? [a.sort.key] : [])])
       if (!known.has(k)) fail("Unknown BOM column " + k + ". Available: " + [...known].join(", ") + ".");
-    const r = B.report(p, settings, collected), format = a.format || "csv";
+    const Slots = globalThis.WaffleSlots || need("WaffleSlots", "kernel/slots/slot-registry.js");
+    const r = Slots.runSync("bom.generate", {settings}, {context: {project: p, collected}}).result, format = a.format || "csv";
     const head = {name: B.fileName(p.name, format), format, view: view?.name || null, variant: variantName(p), source: r.source, line_count: r.lineCount, total_parts: r.totalParts,
       excluded: r.excluded, columns: r.columns.map(c => c.key), available_columns: [...known]};
     if (a.preview) head.preview = r.rows.slice(0, a.preview);
@@ -611,7 +616,9 @@ globalThis.WaffleHeadless = (() => {
       if (!tag?.impedance) fail("Tag " + a.tag + " has no impedance spec.");
       spec = impedanceSpec(tag.impedance); source = {tag: tag.name};
     }
-    const out = need("WaffleImpedancePlan", "packages/impedance/impedance-plan.js").headless({...a, spec}, {project, board, defsOf});
+    need("WaffleImpedancePlan", "packages/impedance/impedance-plan.js");
+    const Slots = globalThis.WaffleSlots || need("WaffleSlots", "kernel/slots/slot-registry.js");
+    const out = Slots.runSync("analysis.impedance", {...a, spec}, {context: {env: {project, board, defsOf}}}).result;
     // Every row names its layer, solved width, Z and reason (null when reachable); the top-level
     // suggestions start with the reachable layers (use_layer), then each unreachable row's ranked fixes.
     for (const r of out.layers) Object.assign(r, {layer: r.key, width: r.width ?? null, z: r.z ?? null, reason: r.reason ?? null});
@@ -788,16 +795,20 @@ globalThis.WaffleHeadless = (() => {
   }
   function autoroute(a) {
     const AR = need("WaffleAutorouter", "packages/pcb-autorouter/autorouter.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
+    const Slots = globalThis.WaffleSlots || need("WaffleSlots", "kernel/slots/slot-registry.js");
     const strategy = AR.STRATEGIES.find(x => x.id === (a.strategy || (AR.boardLayers(doc, defs).length > 2 ? "multi" : "default2"))) || fail("Unknown strategy " + a.strategy + ".");
     const scope = {};
     if (a.nets) scope.nets = a.nets;
     if (a.components) scope.components = a.components.map(c => doc.items.find(i => i.kind === "part" && (i.id === c || i.ref === c))?.id || fail("No component " + c + " is on this board."));
-    /* autorouter-v2 */ const engine = a.engine === "v2" ? "v2" : "v1";
-    const plan = engine === "v2"
-      ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers: a.layers, fanout: strategy.fanout ? undefined : false,
-        router: {timeLimit: a.time_limit_ms ?? 30000, ...(strategy.router.gridDiv ? {gridDiv: strategy.router.gridDiv} : {}), ...(strategy.router.vias === false ? {vias: false} : {})}})
-      : AR.routeBoard(doc, defs, {project: p, scope, layers: a.layers, fanout: !!strategy.fanout,
-        router: {...strategy.router, timeLimit: a.time_limit_ms ?? 30000}});
+    const requested = a.engine === "v2" ? "waffle.autorouter.v2" : a.engine === "v1" ? "waffle.autorouter.v1" : (a.engine || Slots.active("autorouter.solve")?.id || "waffle.autorouter.v1");
+    if (requested === "waffle.autorouter.v2") need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js");
+    const engine = requested === "waffle.autorouter.v2" ? "v2" : requested === "waffle.autorouter.v1" ? "v1" : requested;
+    const jobInput = requested === "waffle.autorouter.v2"
+      ? {scope, layers: a.layers, fanout: strategy.fanout ? undefined : false,
+         router: {timeLimit: a.time_limit_ms ?? 30000, ...(strategy.router.gridDiv ? {gridDiv: strategy.router.gridDiv} : {}), ...(strategy.router.vias === false ? {vias: false} : {})}}
+      : {scope, layers: a.layers, fanout: !!strategy.fanout,
+         router: {...strategy.router, timeLimit: a.time_limit_ms ?? 30000}};
+    const plan = Slots.runSync("autorouter.solve", jobInput, {providerId: requested, context: {doc, defs, project: p}}).result;
     const counts = applyPlan(doc, plan);
     touched();
     const r = plan.report || {};
@@ -1737,10 +1748,22 @@ globalThis.WaffleHeadless = (() => {
     out.units = {time: "s", voltage: "V", length: "mm", z: "ohm"};
     return out;
   };
-  OPS.pdn_analyze = a => need("WafflePDN", "packages/pdn/pdn.js").headless(a, {project, board, defsOf, page}); // PDN Analyzer (DC drop)
-  OPS.thermal_map = a => need("WaffleThermal", "packages/thermal/thermal.js").headless(a, {project, board, defsOf}); // Temperature Rise Map (estimate)
+  OPS.pdn_analyze = a => {
+    need("WafflePDN", "packages/pdn/pdn.js");
+    const Slots = globalThis.WaffleSlots || need("WaffleSlots", "kernel/slots/slot-registry.js");
+    return Slots.runSync("analysis.pdn", a || {}, {context: {env: {project, board, defsOf, page}}}).result;
+  };
+  OPS.thermal_map = a => {
+    need("WaffleThermal", "packages/thermal/thermal.js");
+    const Slots = globalThis.WaffleSlots || need("WaffleSlots", "kernel/slots/slot-registry.js");
+    return Slots.runSync("analysis.thermal", a || {}, {context: {env: {project, board, defsOf}}}).result;
+  };
   OPS.current_capacity_check = a => need("WaffleIPC2152", "packages/thermal/ipc2152.js").headless(a, {project, board, defsOf}); // IPC-2152 current capacity
-  OPS.stress_check = a => need("WaffleStress", "packages/stress/stress.js").headless(a, {project, page}); // component stress
+  OPS.stress_check = a => {
+    need("WaffleStress", "packages/stress/stress.js");
+    const Slots = globalThis.WaffleSlots || need("WaffleSlots", "kernel/slots/slot-registry.js");
+    return Slots.runSync("analysis.stress", a || {}, {context: {env: {project, page}}}).result;
+  };
   for (const op of ["library_folder_update", "library_import"]) OPS[op] = (a, body) => need("WaffleLibrarySources", "packages/library/library-sources.js").headless(op, a, body, {project, mutable, touched}); // folder libraries, library import
   OPS.symbol_from_table = a => need("WaffleSymbolWizard", "packages/library/symbol-wizard.js").headless(a, {project, mutable, touched}); // Symbol Wizard (create_symbol_from_table)
   OPS.footprint_wizard = a => need("WaffleFootprintWizard", "packages/library/footprint-wizard.js").headless(a); // read-only: list / describe / generate / batch
