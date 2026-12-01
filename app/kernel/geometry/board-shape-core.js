@@ -61,6 +61,29 @@ globalThis.WaffleBoardShape = (() => {
   }
 
   // ---------------------------------------------------------------------------
+  // One line–line corner at p (edge a→p, then p→b) cut by a fillet of radius
+  // `size` or (o.style "chamfer") a chamfer set back `size` along each edge. The
+  // set-back t is clamped to o.limit (default: half the shorter edge), which
+  // shrinks the radius. T1 and T2 are where the cut leaves and rejoins the edges;
+  // cross is the turn's sign, so a concave corner's arc runs the other way.
+  // Values are unrounded. null for a degenerate, straight or folded corner.
+  function cornerCut(a, p, b, size, o = {}) {
+    const e1 = [p[0] - a[0], p[1] - a[1]], e2 = [b[0] - p[0], b[1] - p[1]], cross = e1[0] * e2[1] - e1[1] * e2[0];
+    const la = Math.hypot(e1[0], e1[1]), lb = Math.hypot(e2[0], e2[1]);
+    if (la < 1e-9 || lb < 1e-9) return null;
+    const u = [-e1[0] / la, -e1[1] / la], v = [e2[0] / lb, e2[1] / lb], th = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
+    if (th < 1e-3 || th > Math.PI - 1e-3) return null;
+    const chamfer = o.style === "chamfer", lim = o.limit ?? .5 * Math.min(la, lb);
+    let t = chamfer ? size : size / Math.tan(th / 2), r = size;
+    if (t > lim) { t = lim; r = chamfer ? t : t * Math.tan(th / 2); }
+    const T1 = [p[0] + u[0] * t, p[1] + u[1] * t], T2 = [p[0] + v[0] * t, p[1] + v[1] * t];
+    if (chamfer) return {style: "chamfer", T1, T2, t, cross};
+    const bl = Math.hypot(u[0] + v[0], u[1] + v[1]), k = r / Math.sin(th / 2), C = [p[0] + (u[0] + v[0]) / bl * k, p[1] + (u[1] + v[1]) / bl * k];
+    const ang = q => Math.atan2(C[1] - q[1], q[0] - C[0]) * 180 / Math.PI, start = ang(T1), end = ang(T2);
+    return {style: "radius", T1, T2, C, r, start, end, ccw: n360(end - start) <= 180, t, cross};
+  }
+
+  // ---------------------------------------------------------------------------
   // Contours
   function flattenContour(contour, tol = TOL) {
     const out = [];
@@ -325,7 +348,7 @@ globalThis.WaffleBoardShape = (() => {
 
   return {
     TOL, CHAIN_TOL, roundPoint:P, roundScalar:r6, validSegment:validSeg, validPoint:pt, boundsOf, mapCutoutRegions,
-    line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt:at,
+    line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt:at, cornerCut,
     flatten, flattenContour, signedArea, polyArea, contourLength, contourBounds, area, perimeter, bounds, contains, crossings, polyContains,
     orient, translate, validate, signature, fresh, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
     toUser, fromUser, traceContour, open, properties

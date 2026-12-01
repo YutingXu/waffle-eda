@@ -541,20 +541,10 @@ globalThis.WafflePanel = (() => {
   function fillet(loop, r) {
     const n = loop.length, cut = [];
     for (let i = 0; i < n; i++) {
-      const P = loop[i], A0 = loop[(i - 1 + n) % n], B = loop[(i + 1) % n];
-      const e1 = [P[0] - A0[0], P[1] - A0[1]], e2 = [B[0] - P[0], B[1] - P[1]], cr = e1[0] * e2[1] - e1[1] * e2[0];
-      const la = Math.hypot(e1[0], e1[1]), lb = Math.hypot(e2[0], e2[1]);
-      if (cr <= 1e-12 || la < 1e-9 || lb < 1e-9) { cut.push(null); continue; }
-      const u = [-e1[0] / la, -e1[1] / la], v = [e2[0] / lb, e2[1] / lb], th = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
-      if (th < 1e-3 || th > Math.PI - 1e-3) { cut.push(null); continue; }
-      let t = r / Math.tan(th / 2), rr = r;
-      const lim = .5 * Math.min(la, lb);
-      if (t > lim) { t = lim; rr = t * Math.tan(th / 2); }
-      if (rr < 1e-3) { cut.push(null); continue; }
-      const T1 = [P[0] + u[0] * t, P[1] + u[1] * t], T2 = [P[0] + v[0] * t, P[1] + v[1] * t];
-      const bl = Math.hypot(u[0] + v[0], u[1] + v[1]), k = rr / Math.sin(th / 2), C = [P[0] + (u[0] + v[0]) / bl * k, P[1] + (u[1] + v[1]) / bl * k];
-      const ang = p => Math.atan2(C[1] - p[1], p[0] - C[0]) * 180 / Math.PI, start = ang(T1), end = ang(T2), ccw = n360(end - start) <= 180;
-      cut.push({T1: T1.map(r6), T2: T2.map(r6), C: C.map(r6), r: r6(rr), start: r6(start), end: r6(end), ccw});
+      // The corner math is the board shape's (WaffleBoardShape.cornerCut); only inside corners are cut.
+      const c = WaffleBoardShape.cornerCut(loop[(i - 1 + n) % n], loop[i], loop[(i + 1) % n], r);
+      if (!c || c.cross <= 1e-12 || c.r < 1e-3) { cut.push(null); continue; }
+      cut.push({T1: c.T1.map(r6), T2: c.T2.map(r6), C: c.C.map(r6), r: r6(c.r), start: r6(c.start), end: r6(c.end), ccw: c.ccw});
     }
     const points = [], segs = [], entry = i => cut[i] ? cut[i].T1 : loop[i], exit = i => cut[i] ? cut[i].T2 : loop[i];
     for (let i = 0; i < n; i++) {
