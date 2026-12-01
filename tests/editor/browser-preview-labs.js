@@ -78,7 +78,9 @@ async function run(browser,url,oldProfile) {
     await page.waitForFunction(scale=>AtriumNavHost.view().scale()>scale,beforeWheel.scale);
     assert.deepEqual([...scripts].filter(s => notebookRuntime(s) && (!oldProfile || s !== "palette-personal.js")),[],
       "the active board's wheel zoom keeps Notebook-specific code dormant");
-    assert.equal(workers.length,0);
+    // An open board checks itself off the editor thread: the design worker compares it with the
+    // schematic (status bar, Problems) and the board worker runs Online DRC. Nothing else may start.
+    assert.ok(workers.length<=2,"an open, zoomed board starts at most its design and DRC workers: "+workers.join(", "));
     if (oldProfile) assert.equal(await page.evaluate(()=>AtriumPref.get("general.units")),"mil");
     assert.equal(scripts.has("paste-plan.js"),false);
     const parts = await page.evaluate(()=>{
@@ -157,7 +159,7 @@ async function run(browser,url,oldProfile) {
     await page.waitForFunction(x=>Math.abs(AtriumNavHost.view().camera().cx-x)>0.1,beforeTouch.cx);
     assert.deepEqual(errors,[]);
     console.log("Notebook cold start",oldProfile?"existing profile":"fresh profile",new URL(url).protocol,
-      "keeps cold startup, basic input, DRC, calculation authoring, Smart PDF and touch pan, idle workers 0, after DRC",drcWorkers);
+      "keeps cold startup, basic input, DRC, calculation authoring, Smart PDF and touch pan, board workers after DRC",drcWorkers);
   } finally {await context.close();}
 }
 

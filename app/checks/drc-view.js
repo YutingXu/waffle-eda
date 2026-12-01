@@ -418,7 +418,13 @@ globalThis.AtriumDRCView = (() => {
       } catch (error) {return finish(error);}
       function publishResult(checked) {
         const {result,seeded,wantsStore} = checked;
-        if (!active() || versionAtStart !== stamp(d)) return finish();
+        if (!active()) return finish();
+        // The authored board is unchanged, but its journal versions moved while the check ran (a just-opened
+        // project settles its journal floor and library once): that result is stale, so check again.
+        if (versionAtStart !== stamp(d)) {
+          request.retries = (request.retries || 0) + 1;
+          return request.retries > 2 ? finish() : complete();
+        }
         const [list, pours] = adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
         manual = null;
         last = {doc:d, result, stamp:versionAtStart, options};

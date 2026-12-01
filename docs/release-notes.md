@@ -146,6 +146,7 @@ These were rebuilt on shared layouts, most with a live preview of the open board
 - A very large Altium board (tens of megabytes) may still exceed the headless importer's memory limit, and a project imported from one may not reopen in the browser build because its import report exceeds the reader's limit.
 - Meanders have no dedicated editing panel yet; they are retuned through Length Tuning.
 - Large boards still miss the 8 ms per-frame target for dense-board gestures under heavy CPU load.
+- With Online DRC on and thousands of open findings on a board, corrected copper next to an edit can take about 80 ms to appear instead of under 50 ms.
 - On some runs, the GPU view shades lettering and the edges of copper openings slightly differently from the 2D view.
 - Physical pen input, foreground 120 Hz Mac input and same-network live sessions hosted on Windows remain unverified.
 
