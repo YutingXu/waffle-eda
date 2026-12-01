@@ -271,4 +271,41 @@ test("mid-segment same-net track snap for T-junctions; rotated pad bounds in sta
   delete prefs["routing.pushVias"];
 });
 
+test("Gloss Selected and Retrace Selected: one undo step, counts, pair tracks left to the pair commands", () => {
+  require("../../app/packages/pcb-routing/diffpair.js");
+  const doc = {kind: "pcb", rules: {defaults: {trackWidth: .6, clearance: .2}}, items: [
+    {id: "w", kind: "track", points: [[0, 5], [2, 5], [2, 6], [4, 6], [4, 5], [8, 5]], width: .25, layer: "Top", net: "Y"},
+    {id: "t", kind: "track", points: [[0, 0], [10, 0]], width: .15, layer: "Top", net: "S"},
+    {id: "n", kind: "track", points: [[0, 2], [1.5, .5], [8.5, .5], [10, 2]], width: .15, layer: "Top", net: "A"},
+    {id: "p", kind: "track", points: [[0, -3], [10, -3]], width: .15, layer: "Top", net: "CLK_P"},
+    {id: "q", kind: "track", points: [[0, -3.6], [10, -3.6]], width: .15, layer: "Top", net: "CLK_N"}]};
+  let sel = [], edits = 0, text = "", mode;
+  const host = {doc: () => doc, defs: () => new Map(), selection: () => sel, project: () => null, revision: () => 0,
+    info: t => { text = t; }, edit: fn => { edits++; fn(); return true; }};
+  const run = (action, ids) => { sel = ids; edits = 0; F.editTracks(action, host, {mode: () => mode}); return text; };
+  try {
+    // Weak (the default) keeps the deliberate wiggle; strong straightens it. Off has nothing to do.
+    assert.equal(run("route-gloss", ["w", "p"]), "Nothing to gloss · 1 pair track left to Smooth Pair Transitions");
+    assert.equal(edits, 0);
+    prefs["routing.glossEffort"] = "off";
+    assert.match(run("route-gloss", ["w"]), /^Gloss on finish is Off/);
+    prefs["routing.glossEffort"] = "strong";
+    assert.equal(run("route-gloss", ["w"]), "Glossed 1 track");
+    assert.equal(edits, 1);
+    assert.deepEqual(doc.items[0].points, [[0, 5], [8, 5]]);
+    assert.match(run("route-gloss", ["p", "q"]), /^Differential pair tracks: use Route › Differential Pairs › Smooth Pair Transitions/);
+    // Retrace at the rule's 0.6 mm: walkaround (the last mode) goes round the neighbour; the push preference shoves it.
+    mode = "walkaround";
+    assert.equal(run("route-retrace", ["t"]), "Retraced 1 track");
+    assert.equal(doc.items[1].width, .6);
+    assert.equal(doc.items[2].points[1][1], .5, "the neighbour stays put");
+    doc.items[1].points = [[0, 0], [10, 0]];
+    prefs["routing.conflictMode"] = "push";
+    assert.equal(run("route-retrace", ["t", "q"]), "Retraced 1 track · pushed 1 · 1 pair track left to Retrace Differential Pair");
+    assert.equal(edits, 1);
+    assert.deepEqual(doc.items[1].points, [[0, 0], [10, 0]]);
+    assert.ok(doc.items[2].points[1][1] > .5, "the neighbour was pushed");
+  } finally { delete prefs["routing.glossEffort"]; delete prefs["routing.conflictMode"]; }
+});
+
 if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " route-feel test(s) failed"); }

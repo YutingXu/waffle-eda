@@ -270,6 +270,7 @@ globalThis.WaffleKeymap = (() => {
     ["route-transition","Cycle width/gap transitions (mitered, rounded, step)","Routing",{when:"pcb"}],
     ["diffpair-retrace","Retrace differential pair…","Routing",{when:"pcb"}],
     ["diffpair-gloss","Smooth pair width and gap transitions","Routing",{when:"pcb"}],
+    ["route-gloss","Gloss selected tracks","Routing",{when:"pcb"}],["route-retrace","Retrace selected tracks","Routing",{when:"pcb"}],
     ["route-tabs","Add T tabs (tabbed routing)","Routing",{when:"pcb"}],
     ["route-tabs-trapezoid","Add trapezoid tabs (tabbed routing)","Routing",{when:"pcb"}],
     ["drag-reroute-toggle","Toggle re-route on component drag","Routing",{when:"pcb"}],

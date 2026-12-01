@@ -513,6 +513,18 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (plan.modify.length || plan.add.length) R.apply(doc, plan);
       return {document_id: doc.id, runs: plan.runs, gap: round(plan.gap), modified: plan.modify.length, added: plan.add.length};
     }},
+    route_gloss: {run(p, a) {
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a), paired = new Set(R.pairTracks(doc, ids));
+      const plan = R.gloss(doc, defsOf(p), {ids: ids.filter(id => !paired.has(id)), effort: a.effort || "strong", project: p});
+      if (plan.modify.length || plan.remove.length) R.apply(doc, plan);
+      return {document_id: doc.id, modified: plan.modify.length, merged: plan.remove.length, pair_tracks: [...paired]};
+    }},
+    route_retrace: {run(p, a) {
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a), paired = new Set(R.pairTracks(doc, ids));
+      const plan = R.retrace(doc, defsOf(p), {ids: ids.filter(id => !paired.has(id)), mode: a.mode || "walkaround", width: a.width, project: p});
+      if (plan.modify.length) R.apply(doc, plan);
+      return {document_id: doc.id, retraced: plan.modify.length - plan.pushed.length, pushed: plan.pushed, failed: plan.failed, pair_tracks: [...paired]};
+    }},
     route_tabs: {run(p, a) {
       const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       if (typeof R.tabs !== "function") fail("Tabbed routing is not available in this build.");

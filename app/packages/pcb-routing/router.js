@@ -1263,6 +1263,14 @@ globalThis.WaffleRouter = (() => {
     } catch { m = null; }
     return W.pairs = m;
   }
+  // Ids among `ids` of tracks on a differential pair's nets (WaffleDiffPair, when loaded), which the
+  // pair commands retrace and gloss.
+  function pairTracks(board, ids) {
+    let nets;
+    try { nets = new Set((globalThis.WaffleDiffPair?.pairs?.(board) || []).flatMap(p => [p.positive, p.negative])); } catch { return []; }
+    const want = new Set(ids || []);
+    return board.items.filter(i => i.kind === "track" && want.has(i.id) && i.net && nets.has(i.net)).map(i => i.id);
+  }
   // Shoves other-net tracks and vias out of the way of `heads`. Mutates the scene.
   function shove(_unused, ctx, heads, budget) {
     const W = ctx.W, sc = W.scene, rules = ctx.rules, deadline = Math.min(ctx.deadline, now() + budget.ms);
@@ -2409,7 +2417,8 @@ globalThis.WaffleRouter = (() => {
 
   // ---------------------------------------------------------------- gloss / retrace
   // Tidies tracks: merges end-to-end pieces, drops redundant vertices and shortcuts
-  // wiggles where the clearance allows. Returns an edit plan.
+  // wiggles where the clearance allows. effort "weak" (Preferences › Routing › Gloss on
+  // finish) only tidies jogs, as a weak gloss does on commit. Returns an edit plan.
   function gloss(board, defs, o = {}) {
     const W = worldFor(board, defs, o), rules = rulesFor(board, o.rules, o.project, defs);
     W.scene.reset();
@@ -2448,7 +2457,7 @@ globalThis.WaffleRouter = (() => {
         const c = makeContext(W, rules, {layer:t.layer, hw:t.width / 2, net:nid, netName:t.net || "", dirs:8});
         c.deadline = now() + (o.budgetMs || 20);
         const style = o.corner ? baseCorner(o.corner) : isOctilinear(pts, 0.01) ? (isOrthogonal(pts) ? "90" : "45") : "any";
-        pts = optimize(c, pts, style, 300);
+        pts = o.effort === "weak" ? optimize(c, pts, style, 120, false, (2 * t.width + c.maxClr) ** 2 * 2) : optimize(c, pts, style, 300);
       }
       const changed = pts.length !== t.points.length || pts.some((p, i) => Math.abs(p[0] - t.points[i][0]) > 1e-9 || Math.abs(p[1] - t.points[i][1]) > 1e-9);
       if (changed) modify.push({id:t.id, points:pts.map(p => [round6(p[0]), round6(p[1])])});
@@ -2914,6 +2923,6 @@ globalThis.WaffleRouter = (() => {
 
   const core = {routeHeap, viaFitsSpan,layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify};
-  return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs,
+  return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});
 })();

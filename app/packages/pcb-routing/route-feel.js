@@ -856,16 +856,44 @@ globalThis.WaffleRouteFeel = (() => {
     } catch (error) {host.info(error.message);}
   }
 
+  // Gloss Selected and Retrace Selected (Altium) for single-ended tracks: gloss at the Gloss on finish
+  // effort, retrace at the rule's preferred width in the current conflict mode. One undo step.
+  function singleTracks(action, host, ui, doc, selected) {
+    const R = globalThis.WaffleRouter, glossing = action === "route-gloss";
+    const ids = doc.items.filter(item => item.kind === "track" && selected.has(item.id)).map(item => item.id);
+    const paired = new Set(R.pairTracks(doc, ids)), own = ids.filter(id => !paired.has(id)), plural = n => n === 1 ? "" : "s";
+    const pairCommand = glossing ? "Smooth Pair Transitions" : "Retrace Differential Pair";
+    const note = paired.size ? " · " + paired.size + " pair track" + plural(paired.size) + " left to " + pairCommand : "";
+    if (!own.length) {host.info("Differential pair tracks: use Route › Differential Pairs › " + pairCommand + "."); return;}
+    const o = routeOptions(null, ui.mode?.());
+    try {
+      if (glossing) {
+        if (o.glossEffort === "off") {host.info("Gloss on finish is Off (Preferences › Routing): nothing to gloss." + note); return;}
+        const plan = R.gloss(doc, host.defs(), {...trackOptions(host), ids: own, effort: o.glossEffort});
+        if (plan.modify.length || plan.remove.length) host.edit(() => R.apply(doc, plan));
+        host.info((plan.modify.length ? "Glossed " + plan.modify.length + " track" + plural(plan.modify.length) : "Nothing to gloss") +
+          (plan.remove.length ? " · merged " + plan.remove.length : "") + note);
+      } else {
+        const plan = R.retrace(doc, host.defs(), {...trackOptions(host), ids: own, mode: o.mode || "walkaround"});
+        if (plan.modify.length) host.edit(() => R.apply(doc, plan));
+        const changed = plan.modify.length - plan.pushed.length;
+        host.info("Retraced " + changed + " track" + plural(changed) + (plan.pushed.length ? " · pushed " + plan.pushed.length : "") +
+          (plan.failed.length ? " · " + plan.failed.length + " failed (no room at the rule width)" : "") + note);
+      }
+    } catch (error) {host.info(error.message);}
+  }
+
   function editTracks(action, host, ui) {
     const retracing = action === "diffpair-retrace", smoothing = action === "diffpair-gloss", doc = host.doc();
+    const single = action === "route-gloss" ? "gloss" : action === "route-retrace" ? "retrace" : "";
     if (doc.kind !== "pcb") {
-      host.info(retracing ? "Select tracks of a differential pair to retrace." : smoothing ? "Select tracks of a differential pair." : "Select the tracks to add tabs to.");
+      host.info(single ? "Select tracks to " + single + "." : retracing ? "Select tracks of a differential pair to retrace." : smoothing ? "Select tracks of a differential pair." : "Select the tracks to add tabs to.");
       return;
     }
     const selected = new Set(host.selection());
     if (!selected.size || !doc.items.some(item => item.kind === "track" && selected.has(item.id))) {
       // A track can sit inside a footprint's courtyard. Reuse the editor's track-only hit test.
-      const label = retracing ? "Click a track of the differential pair to retrace." : smoothing ? "Click a track of the differential pair to smooth." : "Click the track to add tabs to.";
+      const label = single ? "Click a track to " + single + "." : retracing ? "Click a track of the differential pair to retrace." : smoothing ? "Click a track of the differential pair to smooth." : "Click the track to add tabs to.";
       host.pickPoint(label).then(point => {
         if (!point || doc !== host.doc()) return;
         const track = ui.trackHit(host.pointer() || point);
@@ -875,6 +903,7 @@ globalThis.WaffleRouteFeel = (() => {
       });
       return;
     }
+    if (single) {singleTracks(action, host, ui, doc, selected); return;}
     if (retracing) {
       ui.promptValue("Retrace gap: min, max, preferred, current, or a gap such as 0.12mm", "preferred", text => retraceTracks(host, ui, text));
       return;
