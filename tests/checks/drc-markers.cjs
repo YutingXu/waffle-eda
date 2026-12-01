@@ -158,6 +158,46 @@ test("one footprint transformation serves all related violation projections in a
   } finally { A.pins = pins; U.reset(); }
 });
 
+test("a new publication keeps the rows of the findings it kept", () => {
+  const U = WaffleUndoStore, p = part("p", "U1", 10, 3, {}), q = part("q", "U2", 30, 3, {}), b = board([p, q]);
+  const lib = new Map([[r2.id, r2]]), project = {library:[r2], documents:[b]};
+  const finding = (item, i) => ({id:item.id, type:"clearance", at:[item.x + (i % 2) * 2.54, item.y]});
+  let list = [...Array.from({length:40}, (_, i) => finding(p, i)), ...Array.from({length:40}, (_, i) => finding(q, i))];
+  const pins = A.pins;
+  let transformed = 0;
+  // Each pass transforms a footprint once per part whose rows it builds.
+  function check(publication, parts, why) {
+    const expected = list.map(v => M.shapes(b, lib, v));
+    transformed = 0;
+    const rows = M.visibleList(b, lib, list, {rev:1, publication});
+    assert.deepEqual(rows.map(row => row.shapes), expected, why);
+    assert.equal(transformed, parts, why);
+    return rows.map(row => row.row);
+  }
+  U.reset();
+  A.pins = (...args) => { transformed++; return pins(...args); };
+  try {
+    U.record(project);
+    const first = check(() => 1, 2, "the first publication builds every row");
+    list = list.slice();
+    const second = check(() => 2, 0, "a new list of the same findings builds none");
+    assert.ok(second.every((row, i) => row === first[i]), "the rows themselves carry over");
+    // The check replaced one finding and the journal moved one part: only their rows are rebuilt.
+    list = list.slice(); list[41] = finding(q, 0);
+    p.x += .5;
+    U.record(project, {doc:b, items:[p]});
+    for (let i = 0; i < 40; i++) list[i] = {...list[i], at:[list[i].at[0] + .5, list[i].at[1]]};
+    const third = check(() => 3, 2, "a moved part and a replaced finding are rebuilt");
+    assert.ok(third.slice(42).every((row, i) => row === second[i + 42]) && third[40] === second[40], "the other rows carry over");
+    // Findings kept across a move of their object do not reuse the row made before it.
+    list = list.slice();
+    q.x += .5;
+    U.record(project, {doc:b, items:[q]});
+    const fourth = check(() => 4, 1, "rows of a part moved since they were made are rebuilt");
+    assert.ok(fourth.slice(0, 40).every((row, i) => row === third[i]));
+  } finally { A.pins = pins; U.reset(); }
+});
+
 test("dense cached marker paths draw the same ordered strokes as a fresh immediate overlay", () => {
   for (const mod of ["path-record", "pdf", "print"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
   const U = globalThis.WaffleUndoStore, items = [], list = [], waived = [];

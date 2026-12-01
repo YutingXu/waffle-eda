@@ -167,6 +167,25 @@ globalThis.WaffleDRCMarkers = (() => {
     return {v, all, box: boundsOf(all, v), id: v.id, other: v.otherId, x: v.at?.[0], y: v.at?.[1], ox: v.otherAt?.[0], oy: v.otherAt?.[1],
       type: v.type, warning: v.warning, waived: v.waived, value: v.delay?.actual ?? v.actual};
   }
+  // A new publication is a new list, but the check keeps the finding objects it did not replace
+  // (drc-view.js adopt()). Their rows carry over from the publication before, unless the journal
+  // moved one of their objects since those rows were made. One earlier publication is held for this.
+  const NONE = new Set();
+  function carried(g, doc, publication, wanted) {
+    if (g.recent?.publication !== publication) { g.prior = g.recent; g.recent = {publication, entries: new Map()}; }
+    const prior = g.prior;
+    if (!wanted || !prior?.entries.size) return null;
+    if (prior.carry?.seq === g.seq) return prior.carry.rows;
+    const rows = new Map();
+    for (const e of prior.entries.values()) {
+      if (e.preview) continue;
+      const ids = e.seq === g.seq ? NONE : g.store?.recordedChanges(doc, e.seq)?.ids;
+      if (!ids) continue;
+      for (const r of e.rows) if (r && !ids.has(r.id) && !ids.has(r.other)) rows.set(r.v, r);
+    }
+    prior.carry = {seq: g.seq, rows};
+    return rows;
+  }
   // Only live DRC publications carry a snapshot identity. Ad-hoc lists may change entries in place.
   function rowsOf(doc, defs, list, rev, preview, publication = null) {
     if (!list?.length) return null;
@@ -177,11 +196,12 @@ globalThis.WaffleDRCMarkers = (() => {
     const advanced = c && c.seq !== g.seq, changed = advanced ? g.store?.recordedChanges(doc, c.seq) : null;
     const rows = c && (!advanced || changed?.ids) ? c.rows : [];
     const dirty = preview || c?.preview ? new Set([...(changed?.ids || []), ...(c?.preview || []), ...(preview || [])]) : changed?.ids;
+    const kept = publication && !preview ? carried(g, doc, publication, !c) : null;
     // Each violation still selects its own nearest pad. The transformed footprint
     // is shared only inside this pass, including when a live drag bypasses Undo.
     let partPins;
     for (let k = 0; k < list.length; k++) {
-      const v = list[k], r = rows[k];
+      const v = list[k], r = kept ? kept.get(v) : rows[k];
       if (!v || v.type === "unrouted") { rows[k] = null; continue; }
       // DRC results can be reordered, replaced, or have their points edited in place independently
       // of the board. Reuse only the actual row at this position with the same shape inputs.
@@ -189,11 +209,12 @@ globalThis.WaffleDRCMarkers = (() => {
           r.ox !== v.otherAt?.[0] || r.oy !== v.otherAt?.[1] || r.type !== v.type || r.warning !== v.warning ||
           r.waived !== v.waived || r.value !== (v.delay?.actual ?? v.actual) || dirty?.has(v.id) || dirty?.has(v.otherId)) {
         rows[k] = makeRow(doc, defs, g.ids, v, partPins ??= new Map());
-      }
+      } else if (kept) rows[k] = r;
     }
     rows.length = list.length;
     const entry = {rows, seq: g.seq, preview, publication};
     lists.set(list, entry);
+    if (publication) g.recent?.entries.set(list, entry);
     return entry;
   }
   function context(host, doc, defs, frame) {
