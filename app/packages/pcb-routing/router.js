@@ -2063,12 +2063,7 @@ globalThis.WaffleRouter = (() => {
           if (points.length > 1) add.push({id:idOf(), kind:"track", points, width:l.width, layer:l.layer, net});
         }
         for (const v of st.vias) add.push(...viaItems(v, idOf, net));
-        const modify = [];
-        if (add.length) for (const [o, g] of st.base) {
-          const rec = W.owners[o];
-          if (g.kind === "track") modify.push({id:rec.id, points:g.points.map(p => [round6(p[0]), round6(p[1])])});
-          else modify.push({id:rec.id, x:round6(g.x), y:round6(g.y)});
-        }
+        const modify = add.length ? shovedModify(W, st.base) : [];
         const remove = opt.removeLoops === false ? [] : loops(W, netId, add.filter(i => i.kind === "track"), new Set(modify.map(m => m.id)));
         W.scene.reset();
         let length = 0; for (const t of add) if (t.points) length += pathLength(t.points);
@@ -2081,6 +2076,16 @@ globalThis.WaffleRouter = (() => {
     return api;
   }
   const round6 = v => Math.round(v * 1e6) / 1e6;
+  // Shoved copper (scene geometry by owner, as in W.scene.mods) as `modify` plan entries.
+  function shovedModify(W, mods) {
+    const modify = [];
+    for (const [o, g] of mods) {
+      const rec = W.owners[o];
+      if (g.kind === "track") modify.push({id:rec.id, points:g.points.map(p => [round6(p[0]), round6(p[1])])});
+      else modify.push({id:rec.id, x:round6(g.x), y:round6(g.y)});
+    }
+    return modify;
+  }
   // Geometry that coincides at the stored precision cannot form a track.
   function trackPoints(path) {
     const points = [];
@@ -2851,7 +2856,7 @@ globalThis.WaffleRouter = (() => {
   }
 
   const core = {routeHeap, viaFitsSpan,layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
-    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
+    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify};
   return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});
 })();
