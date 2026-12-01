@@ -9,9 +9,11 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // Clearance against other nets is checked with the router's world (WaffleRouter.world /
 // check) over the whole filled area, outline and interior, and violating teardrops are
 // skipped. Removal and regeneration find teardrops by their tag and leave locked ones.
-// A teardrop whose track or anchor later changes is stale (WaffleRules.staleTeardrops):
-// DRC reports it and WafflePCBEdit.settle removes it after the edit. plan() is DOM-free;
-// open() is the dialog.
+// Each teardrop remembers the settings it was made with (teardropStyle: {style, length,
+// width, clearance:false when unchecked}). A teardrop whose track or anchor later changes is
+// stale (WaffleRules.staleTeardrops): DRC reports it and WafflePCBEdit.settle removes it
+// after the edit and calls rebuild() to make it again with those settings; one made before
+// teardropStyle existed is only removed. plan() and rebuild() are DOM-free; open() is the dialog.
 globalThis.WaffleTeardrops = (() => {
   const A = () => globalThis.Waffle;
   const DEFAULTS = {style: "curved", length: 100, width: 90, pads: true, vias: true, tjunctions: false, scope: "all", clearance: true};
@@ -67,26 +69,34 @@ globalThis.WaffleTeardrops = (() => {
     return [...side(1), ...side(-1).reverse()];
   }
   const round = p => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5];
+  // The settings a teardrop is made with, as stored on it (teardropStyle).
+  const styleOf = o => { const s = {style: o.style === "straight" ? "straight" : "curved", length: +(o.length ?? 100), width: +(o.width ?? 90)}; if (o.clearance === false) s.clearance = false; return s; };
+  const validStyle = s => !!s && typeof s === "object" && (s.style === "curved" || s.style === "straight") && s.length > 0 && s.width > 0 && Number.isFinite(s.length) && Number.isFinite(s.width) && (s.clearance == null || typeof s.clearance === "boolean");
+  // A teardrop's anchor for pairing: the pad or via id, or the junction track id of "<track>@x,y".
+  const anchorKey = a => { a = String(a ?? ""); const j = a.indexOf("@"); return j < 0 ? a : a.slice(0, j); };
   /**
    * Plan teardrops. o: {scope:"all"|"selection", selection:[ids], style, length, width, pads, vias,
    * tjunctions, clearance, project}. Returns {add:[items], remove:[ids], skipped:[{at, reason}], ms}.
+   * rebuild() also passes pairs (["<track id>|<anchorKey>"]: only these, nothing removed) and rules.
    */
   function plan(doc, defs, options = {}) {
     const t0 = Date.now(), o = {...DEFAULTS, ...options};
     if (doc.kind !== "pcb") throw Error("Open a PCB layout to add teardrops.");
+    if (o.style === "line") o.style = "straight";
+    const made = styleOf(o), pairs = o.pairs ? new Set(o.pairs) : null, pairTracks = pairs && new Set([...pairs].map(k => k.slice(0, k.indexOf("|"))));
     const sel = o.scope === "selection" ? new Set(o.selection || []) : null;
     const inScope = (...ids) => !sel || ids.some(id => id && sel.has(id));
     const list = anchors(doc, defs, o), maxR = Math.max(.5, ...list.map(a => a.r));
     const near = grid(list, maxR * 2 + .01);
     const tracks = doc.items.filter(i => i.kind === "track" && copper(i.layer) && Array.isArray(i.points) && i.points.length > 1 && i.width > 0);
     // Existing teardrops in scope are replaced; locked ones stay, and no copy is added next to them.
-    const remove = doc.items.filter(i => isTeardrop(i) && i.locked !== true && (!sel || sel.has(i.id) || sel.has(i.teardropTrack) || sel.has(i.teardropAnchor) || sel.has(String(i.teardropAnchor || "").split(":")[0]))).map(i => i.id);
+    const remove = pairs ? [] : doc.items.filter(i => isTeardrop(i) && i.locked !== true && (!sel || sel.has(i.id) || sel.has(i.teardropTrack) || sel.has(i.teardropAnchor) || sel.has(String(i.teardropAnchor || "").split(":")[0]))).map(i => i.id);
     const kept = new Set(doc.items.filter(i => isTeardrop(i) && i.locked === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
     const add = [], skipped = [];
     let world = null, rules = null;
     const R = globalThis.WaffleRouter;
     if (o.clearance && R?.world && R?.check) {
-      try { const gone = new Set(remove); const base = remove.length ? {...doc, items: doc.items.filter(i => !gone.has(i.id))} : doc; world = R.world(base, defs, {}); rules = R.core?.rulesFor ? R.core.rulesFor(base, {}, o.project || null) : null; } catch { world = null; }
+      try { const gone = new Set(remove); const base = remove.length ? {...doc, items: doc.items.filter(i => !gone.has(i.id))} : doc; world = R.world(base, defs, {}); rules = o.rules || (R.core?.rulesFor ? R.core.rulesFor(base, {}, o.project || null) : null); } catch { world = null; }
     }
     // Copper of another net (or a keep-out or hole) lying wholly inside the teardrop: the
     // outline check alone cannot see it. Any such feature with a point inside is a short.
@@ -110,15 +120,17 @@ globalThis.WaffleTeardrops = (() => {
       try { return R.check(world, rules, {points: [...pts, pts[0]], width: .002, layer, net}).ok && !(C?.candidates && interior(pts, layer, net)); } catch { return false; }
     };
     const emit = (anchorId, owner, c, r, track, end, u, room) => {
+      if (pairs && !pairs.has(track.id + "|" + anchorKey(anchorId))) return;
       if (kept.has(track.id + "|" + anchorId)) { skipped.push({at: c, reason: "locked", track: track.id}); return; }
       const pts = shape(c, r, u, track.width, room, o);
       if (!pts) return;
       const poly = pts.map(round);
       if (!legal(poly, track.layer, track.net || "")) { skipped.push({at: c, reason: "clearance", track: track.id}); return; }
       add.push({id: A().id(), kind: "graphic", points: poly, closed: true, fill: true, width: 0, layer: track.layer, net: track.net || "",
-        teardrop: true, teardropTrack: track.id, teardropAnchor: anchorId, groupId: "teardrop:" + (owner || anchorId)});
+        teardrop: true, teardropTrack: track.id, teardropAnchor: anchorId, groupId: "teardrop:" + (owner || anchorId), teardropStyle: {...made}});
     };
     for (const t of tracks) {
+      if (pairTracks && !pairTracks.has(t.id)) continue;
       for (const end of [0, t.points.length - 1]) {
         const p = t.points[end], q = t.points[end === 0 ? 1 : end - 1], len = dist(p, q);
         if (len < 1e-6) continue;
@@ -156,6 +168,86 @@ globalThis.WaffleTeardrops = (() => {
       }
     }
     return {add, remove, skipped, ms: Date.now() - t0};
+  }
+  // Conservative bounds of the objects the clearance world reads (parts by footprint radius).
+  const WORLD = new Set(["part", "track", "via", "pad", "graphic"]), radii = new WeakMap();
+  function footprintRadius(fp) {
+    let r = radii.get(fp);
+    if (r != null) return r;
+    r = 0;
+    for (const p of fp.pads || []) r = Math.max(r, Math.hypot(p.x || 0, p.y || 0) + Math.hypot(p.w || 0, p.h || 0) / 2 + (p.diameter || 0) / 2);
+    for (const s of fp.shapes || []) {
+      const m = (s.width || 0) / 2 + (s.r || 0) + (s.arc?.r || 0);
+      for (const q of s.points || (Number.isFinite(s.x) ? [[s.x, s.y]] : [])) r = Math.max(r, Math.hypot(q[0], q[1]) + m);
+      if (Array.isArray(s.arc?.c)) r = Math.max(r, Math.hypot(s.arc.c[0], s.arc.c[1]) + m);
+    }
+    radii.set(fp, r);
+    return r;
+  }
+  function boundsOf(i, defs) {
+    if (i.kind === "part") { const fp = defs.get(i.def)?.footprint, r = fp ? footprintRadius(fp) : 0; return [i.x - r, i.y - r, i.x + r, i.y + r]; }
+    const arc = i.arc && typeof i.arc === "object" ? i.arc : null, c = arc && (Array.isArray(arc.c) ? arc.c : [arc.x, arc.y]);
+    const pts = Array.isArray(i.points) && i.points.length ? i.points : Number.isFinite(i.x) ? [[i.x, i.y]] : c ? [] : null;
+    if (!pts) return null;
+    const m = (i.width || 0) / 2 + Math.hypot(i.w || 0, i.h || 0) / 2 + (i.diameter || 0) / 2 + (i.r || 0);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const take = (x, y, e) => { x0 = Math.min(x0, x - e); y0 = Math.min(y0, y - e); x1 = Math.max(x1, x + e); y1 = Math.max(y1, y + e); };
+    for (const q of pts) take(q[0], q[1], m);
+    if (c && Number.isFinite(c[0]) && Number.isFinite(c[1])) take(c[0], c[1], m + (arc.r || 0));
+    return Number.isFinite(x0) ? [x0, y0, x1, y1] : null;
+  }
+  const overlaps = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+  /**
+   * Make stale teardrops again (WafflePCBEdit.settle, inside the edit's undo step). drops: the
+   * stale teardrop items, already taken out of doc; each one with valid teardropStyle is rebuilt
+   * with those settings for the same track and pad, via or junction track, and keeps its id.
+   * A drop whose track or anchor is gone or whose track changed net is not rebuilt; neither is
+   * one whose track no longer ends on its anchor. Only the objects within reach of the drops'
+   * tracks build the clearance world, so the work follows the drops, not the board, apart from
+   * two linear passes over doc.items (find the tracks and anchors, gather nearby objects).
+   * o: {project}. Returns {add:[items], skipped:[{at, reason}]}.
+   */
+  function rebuild(doc, defs, drops, o = {}) {
+    const out = {add: [], skipped: []}, list = (drops || []).filter(t => validStyle(t.teardropStyle));
+    if (!list.length || doc?.kind !== "pcb") return out;
+    const owner = a => { const k = anchorKey(a); return String(a ?? "").includes("@") || k.indexOf(":") < 0 ? k : k.slice(0, k.indexOf(":")); };
+    const need = new Set(list.flatMap(t => [t.teardropTrack, owner(t.teardropAnchor)])), byId = new Map();
+    for (const i of doc.items) if (need.has(i.id)) byId.set(i.id, i);
+    const R = globalThis.WaffleRouter;
+    let rules = null;
+    if (list.some(t => t.teardropStyle.clearance !== false) && R?.core?.rulesFor) try { rules = R.core.rulesFor(doc, {}, o.project || null); } catch { rules = null; }
+    const gap = rules?.maxClearance?.(), margin = (Number.isFinite(gap) ? gap : 2) + .1;
+    const ids = new Map(), groups = new Map(), boxes = [];
+    for (const t of list) {
+      const tr = byId.get(t.teardropTrack), an = byId.get(owner(t.teardropAnchor));
+      if (!tr || tr.kind !== "track" || !an || (tr.net || "") !== (t.net || "") || !Array.isArray(tr.points) || tr.points.length < 2) continue;
+      const pair = tr.id + "|" + anchorKey(t.teardropAnchor);
+      if (ids.has(pair)) continue;
+      ids.set(pair, t.id);
+      const s = t.teardropStyle, key = [s.style, s.length, s.width, s.clearance !== false].join("|");
+      if (!groups.has(key)) groups.set(key, {style: s, pairs: []});
+      groups.get(key).pairs.push(pair);
+      // How far the teardrop (and copper it must clear) can lie from the track's ends.
+      const number = String(t.teardropAnchor).slice(String(t.teardropAnchor).indexOf(":") + 1);
+      const pad = an.kind === "part" ? defs.get(an.def)?.footprint?.pads?.find(p => String(p.number) === number) : null;
+      const size = an.kind === "track" ? (an.width || 0) * 1.4 : an.kind === "via" ? an.diameter || 0 : Math.max((pad || an).w || 0, (pad || an).h || 0);
+      const reach = size / 2 * (1 + 2 * s.length / 100) + (tr.width || 0) + margin;
+      for (const p of [tr.points[0], tr.points.at(-1)]) boxes.push([p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach]);
+    }
+    if (!groups.size) return out;
+    const all = boxes.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+    const near = doc.items.filter(i => { if (!WORLD.has(i.kind)) return false; const b = boundsOf(i, defs); return !b || overlaps(b, all) && boxes.some(x => overlaps(b, x)); });
+    const sub = {...doc, items: near}, used = new Set();
+    for (const g of groups.values()) {
+      const p = plan(sub, defs, {...g.style, clearance: g.style.clearance !== false, scope: "all", pads: true, vias: true, tjunctions: true, pairs: g.pairs, rules, project: o.project || null});
+      for (const i of p.add) {
+        const id = ids.get(i.teardropTrack + "|" + anchorKey(i.teardropAnchor));
+        if (id == null || used.has(id)) continue;
+        used.add(id); i.id = id; out.add.push(i);
+      }
+      out.skipped.push(...p.skipped);
+    }
+    return out;
   }
   function removePlan(doc, options = {}) {
     const sel = options.scope === "selection" ? new Set(options.selection || []) : null;
@@ -217,5 +309,5 @@ globalThis.WaffleTeardrops = (() => {
     globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: scope, actions, defaultAction: false});
     d.showModal();
   }
-  return Object.freeze({DEFAULTS, isTeardrop, shape, plan, removePlan, apply, open});
+  return Object.freeze({DEFAULTS, isTeardrop, shape, plan, rebuild, removePlan, apply, open});
 })();

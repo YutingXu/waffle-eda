@@ -595,4 +595,137 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   const add = T.plan(d, new Map(), {}).add;
   assert.deepEqual(add.map(i => i.layer), ["Top"], "no teardrop on Bottom for a Top→Inner 1 via");
 }
+// 19. Teardrops remember their settings and settle rebuilds them after an edit (last: it loads
+// the undo store and the native format, which other blocks run without).
+{
+  for (const m of ["undo-store", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const U = WaffleUndoStore, M = WaffleFormat2Model, STYLE = {style: "straight", length: 120, width: 80};
+  const make = () => {
+    const proj = A.project("rb", []), d = board(proj), defs = new Map();
+    d.outline = [[0, 0], [30, 0], [30, 30], [0, 30]];
+    d.items.push({id: "v1", kind: "via", x: 5, y: 5, diameter: 1, drill: .4, net: "A", layer: "Multi"},
+      {id: "t1", kind: "track", points: [[5, 5], [7, 5], [10, 5], [12, 5]], width: .2, layer: "Top", net: "A"},
+      {id: "p1", kind: "pad", x: 12, y: 5, w: 1.6, h: 1.6, layer: "Top", net: "A", shape: "round"},
+      {id: "t3", kind: "track", points: [[6, 12], [6, 5]], width: .2, layer: "Top", net: "A"});
+    T.apply(d, T.plan(d, defs, {...STYLE, tjunctions: true}));
+    const at = (track, anchor) => d.items.find(i => T.isTeardrop(i) && i.teardropTrack === track && String(i.teardropAnchor).startsWith(anchor));
+    return {proj, d, defs, at, item: id => d.items.find(i => i.id === id), drops: () => d.items.filter(T.isTeardrop)};
+  };
+  // What a fresh Add (same settings, no teardrops yet) makes for one track and anchor.
+  const fresh = (d, track, anchor) => { const c = {...d, items: A.clone(d.items.filter(i => !T.isTeardrop(i)))}; return T.plan(c, new Map(), {...STYLE, tjunctions: true}).add.find(i => i.teardropTrack === track && String(i.teardropAnchor).startsWith(anchor)); };
+  const same = (a, b, msg) => assert.deepEqual([a.points, a.layer, a.net, a.teardropAnchor, a.groupId, a.teardropStyle], [b.points, b.layer, b.net, b.teardropAnchor, b.groupId, b.teardropStyle], msg);
+  {
+    const {d, drops} = make();
+    assert.equal(drops().length, 3, "t1 at the via and the pad, t3 at its T junction on t1");
+    assert.ok(drops().every(i => JSON.stringify(i.teardropStyle) === JSON.stringify(STYLE)), "every teardrop stores the settings it was made with");
+    assert.deepEqual(T.plan(d, new Map(), {style: "line"}).add[0].teardropStyle.style, "straight", "the MCP style name line means straight");
+    assert.equal(T.plan(d, new Map(), {clearance: false}).add[0].teardropStyle.clearance, false, "an unchecked clearance is remembered");
+  }
+  { // Move the track next to its pad end: rebuilt there, same id and settings; a second settle changes nothing.
+    const {proj, d, at, item} = make(), old = at("t1", "p1"), others = at("t1", "v1");
+    item("t1").points[2] = [10.2, 5.4];
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, [old.id], "the pad-end teardrop is rebuilt"); assert.deepEqual(r.teardrops, [old.id]);
+    const now = at("t1", "p1");
+    assert.ok(now !== old && now.id === old.id && JSON.stringify(now.points) !== JSON.stringify(old.points), "a new outline under the same id");
+    same(now, fresh(d, "t1", "p1"), "the rebuilt teardrop equals a fresh one with the stored settings");
+    assert.equal(at("t1", "v1"), others, "the current teardrop at the other end is untouched");
+    assert.deepEqual(WaffleRules.staleTeardrops(d, new Map()), []);
+    const snap = JSON.stringify(d.items), again = E.settle(d, proj);
+    assert.deepEqual([again.teardrops, again.rebuilt, JSON.stringify(d.items)], [[], [], snap], "settling again is a no-op");
+  }
+  { // Move a via with the track end on it: its teardrop follows; the junction teardrop on t1 is gone.
+    const {proj, d, at, item} = make(), via = at("t1", "v1"), pad = at("t1", "p1"), tj = at("t3", "t1@");
+    item("v1").y = 6; item("t1").points[0] = [5, 6];
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, [via.id]); assert.equal(at("t1", "p1"), pad, "the pad end's segment did not move");
+    assert.ok(!d.items.some(i => i.id === tj.id), "t3 no longer ends on t1: its junction teardrop is removed");
+    same(at("t1", "v1"), fresh(d, "t1", "v1"), "rebuilt at the moved via");
+    assert.equal(r.teardrops.length - r.rebuilt.length, 1, "one removed, one rebuilt");
+  }
+  { // Slide a T junction along its track: rebuilt at the new junction.
+    const {proj, d, at, item} = make(), tj = at("t3", "t1@");
+    item("t3").points = [[6.5, 12], [6.5, 5]];
+    E.settle(d, proj);
+    const now = at("t3", "t1@");
+    assert.equal(now.id, tj.id); assert.equal(now.teardropAnchor, "t1@6.5,5"); same(now, fresh(d, "t3", "t1@"));
+  }
+  { // Delete the track: its teardrops go and nothing is added.
+    const {proj, d, drops} = make();
+    d.items = d.items.filter(i => i.id !== "t1");
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, []); assert.equal(r.teardrops.length, 3);
+    assert.equal(drops().length, 0, "no teardrop is left on or at t1");
+  }
+  { // Net change: removed, not rebuilt on either net.
+    const {proj, d, item, drops} = make();
+    item("t1").net = "B";
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, []);
+    assert.ok(!drops().some(i => i.teardropTrack === "t1" || String(i.teardropAnchor).startsWith("t1@")));
+  }
+  { // A teardrop made before the settings were stored is only removed; a locked one is left alone.
+    const {proj, d, at, item} = make(), legacy = at("t1", "p1"), locked = at("t1", "v1"), lockedPoints = A.clone(locked.points);
+    delete legacy.teardropStyle; locked.locked = true;
+    item("t1").points[2] = [10.2, 5.4]; item("v1").x = 5.1; item("t1").points[0] = [5.1, 5];
+    const r = E.settle(d, proj);
+    assert.deepEqual(r.rebuilt, []); assert.ok(!at("t1", "p1"), "a legacy teardrop is removed, not guessed");
+    assert.equal(at("t1", "v1"), locked); assert.deepEqual(locked.points, lockedPoints, "the locked teardrop is untouched");
+  }
+  { // Copper of another net where the rebuilt teardrop would go: it is skipped, so the stale one is just removed.
+    const {proj, d, at, item} = make(), old = at("t1", "p1");
+    d.items.push({id: "x", kind: "via", x: 10.994, y: 4.882, diameter: .2, drill: .1, net: "C", layer: "Multi"});
+    item("p1").y = 6; item("t1").points[3] = [12, 6];
+    assert.equal(fresh(d, "t1", "p1"), undefined, "Add would skip it too");
+    const r = E.settle(d, proj);
+    assert.ok(r.teardrops.includes(old.id) && !r.rebuilt.includes(old.id) && !d.items.some(i => i.id === old.id), "no teardrop that breaks clearance");
+  }
+  { // Rebuilding reads only the objects near the stale teardrops, yet decides exactly as a fresh
+    // Add over the whole board would for the same tracks and anchors (dense other-net vias).
+    let seed = 11, checked = 0;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, key = i => i.teardropTrack + "|" + i.teardropAnchor;
+    for (let b = 0; b < 12; b++) {
+      const proj = A.project("f", []), d = board(proj); d.outline = [[-1, -1], [31, -1], [31, 31], [-1, 31]];
+      for (let k = 0; k < 18; k++) {
+        const x = 2 + rnd() * 26, y = 2 + rnd() * 26, R = .4 + rnd() * 1.8, net = "N" + k, ang = rnd() * Math.PI * 2, L = 2 + rnd() * 4;
+        d.items.push(rnd() < .5 ? {id: "a" + k, kind: "via", x, y, diameter: 2 * R, drill: R * .6, net} : {id: "a" + k, kind: "pad", x, y, w: 2 * R, h: 2 * R, shape: "round", layer: "Top", net},
+          {id: "t" + k, kind: "track", points: [[x, y], [x + Math.cos(ang) * L, y + Math.sin(ang) * L]], width: .1 + rnd() * .3, layer: "Top", net});
+      }
+      for (let k = 0; k < 140; k++) d.items.push({id: "o" + k, kind: "via", x: rnd() * 30, y: rnd() * 30, diameter: .2 + rnd() * .3, drill: .1, net: "X" + (k % 9)});
+      const o = {style: rnd() < .5 ? "curved" : "straight", length: Math.round(100 + rnd() * 100), width: Math.round(60 + rnd() * 30)};
+      T.apply(d, T.plan(d, new Map(), o));
+      const made = new Set(d.items.filter(T.isTeardrop).map(key));
+      for (const i of d.items) if (/^[at]\d/.test(i.id)) { if (i.points) i.points = i.points.map(q => [q[0] + .37, q[1] - .21]); else { i.x += .37; i.y -= .21; } }
+      const r = E.settle(d, proj);
+      assert.equal(r.teardrops.length, made.size, "every teardrop went stale");
+      const want = T.plan({...d, items: d.items.filter(i => !T.isTeardrop(i))}, new Map(), o).add.filter(i => made.has(key(i)));
+      assert.deepEqual(d.items.filter(T.isTeardrop).map(i => key(i) + JSON.stringify(i.points)).sort(), want.map(i => key(i) + JSON.stringify(i.points)).sort(), "board " + b);
+      checked += want.length;
+    }
+    assert.ok(checked > 20, checked + " teardrops rebuilt");
+  }
+  { // Undo restores the original teardrop exactly; redo brings back the rebuilt one.
+    const {proj, d, at, item} = make(), before = JSON.stringify(at("t1", "p1"));
+    const history = [], future = [], mark = U.mark(proj);
+    item("t1").points[2] = [10.2, 5.4]; E.settle(d, proj);
+    U.record(proj, {doc: d, items: [item("t1")]}); U.checkpoint(history, future, mark);
+    const after = JSON.stringify(at("t1", "p1"));
+    assert.notEqual(after, before, "the edit rebuilt it");
+    U.jump(history, future, U.mark(proj), -1);
+    assert.equal(JSON.stringify(at("t1", "p1")), before, "undo gives back the original teardrop");
+    U.jump(history, future, U.mark(proj), 1);
+    assert.equal(JSON.stringify(at("t1", "p1")), after, "redo gives the rebuilt teardrop");
+    U.reset();
+  }
+  { // The native format keeps the settings, and a reopened board rebuilds the same way.
+    const {proj, d} = make();
+    const reopened = M.document(M.parse(WaffleFormat2.serialize(M.createDocument(d))));
+    assert.deepEqual(reopened.items.filter(T.isTeardrop).map(i => i.teardropStyle), d.items.filter(T.isTeardrop).map(i => i.teardropStyle));
+    proj.documents[proj.documents.indexOf(d)] = reopened; assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
+    reopened.items.find(i => i.id === "t1").points[2] = [10.2, 5.4];
+    assert.equal(E.settle(reopened, proj).rebuilt.length, 1);
+    const bad = JSON.parse(JSON.stringify(proj)); bad.documents.find(x => x.id === reopened.id).items.find(T.isTeardrop).teardropStyle = {style: "curved", length: -1, width: 90};
+    assert.throws(() => A.validate(bad), /Invalid/, "teardropStyle is checked");
+  }
+}
 console.log("PASS pcb-edit");
