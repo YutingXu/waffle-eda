@@ -351,7 +351,7 @@ globalThis.WaffleRooms = (() => {
     if (!needBoard()) return;
     const doc = H.doc(), rooms = list(doc);
     if (a === "rooms-show") {shown = !shown; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", shown); H.info(shown ? "Rooms shown." : "Rooms hidden."); H.redraw(); return;}
-    if (!rooms.length) {H.info("This board has no rooms. Use Design → Update Board from Channels to create channel rooms."); return;}
+    if (!rooms.length) {H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room, or use Design › Update Board from Channels for channel rooms."); return;}
     if (a === "room-move") {mode = "move"; shown = true; H.info("Click inside a room and drag it; its components and copper move with it. Esc cancels."); H.redraw(); return;}
     if (a === "rooms-fit") {
       const sel = new Set(H.selection()), picked = rooms.filter(r => members(doc, r).some(p => sel.has(p.id))).map(r => r.id);

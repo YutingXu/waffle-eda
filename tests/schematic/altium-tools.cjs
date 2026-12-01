@@ -1,7 +1,7 @@
 "use strict";
 // Altium selection, align and room tools (app/packages/schematic-authoring/altium-tools.js), headless.
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shell/workbench/nav-common.js");require("../../app/packages/pcb-editing/smart-guides.js");require("../../app/packages/schematic-authoring/altium-tools.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shell/workbench/nav-common.js");require("../../app/packages/pcb-editing/smart-guides.js");require("../../app/packages/schematic-authoring/altium-tools.js");require("../../app/packages/pcb-editing/rooms.js");
 const T=WaffleAltiumTools,defs=new Map();
 const pad=(id,x,y=0,net="N")=>({id,kind:"pad",x,y,w:1,h:1,net,layer:"Top"});
 const track=(id,pts,layer="Top",net="N")=>({id,kind:"track",points:pts,width:.25,layer,net});
@@ -43,9 +43,10 @@ parts.items[2].locked=true;assert.deepEqual(T.alignPlan(parts,defs,["a","b","c"]
 
 // ------------------------------------------------------------ rooms, corner modes, layer cycle
 const rb={id:"r",kind:"pcb",items:[{id:"u1",kind:"part",x:1,y:1},{id:"u2",kind:"part",x:9,y:9},{id:"u3",kind:"part",x:50,y:50}],
-  rooms:[{id:"r1",name:"Left",points:[[0,0],[10,0],[10,10],[0,10]]}]};
-assert.deepEqual(T.roomParts(rb,defs,rb.rooms[0]).sort(),["u1","u2"]);
+  rooms:[{id:"r1",name:"Left",points:[[0,0],[10,0],[10,10],[0,10]],members:["u1","u2"]}]};
+assert.deepEqual(T.roomParts(rb,defs,rb.rooms[0]).sort(),["u1","u2"],"a room's components are its members (WaffleRooms.members)");
 assert.equal(T.roomAt(rb,defs,[],[5,5]).id,"r1");assert.equal(T.roomAt(rb,defs,["u3"],null),null);
+assert.equal(T.roomAt(rb,defs,["u2"],null).id,"r1","a selected member picks its room");
 assert.deepEqual(T.constrain("90",[0,0],[5,2]),[5,0]);assert.deepEqual(T.constrain("90",[0,0],[1,4]),[0,4]);
 const d45=T.constrain("45",[0,0],[4,3.6]);assert.ok(Math.abs(d45[0]-d45[1])<1e-9,"45° snaps to the diagonal");
 assert.deepEqual(T.constrain(null,[0,0],[4,3]),[4,3]);
