@@ -1652,6 +1652,8 @@ globalThis.waffleGpuPixels = async function (o = {}) {
   function panStripUpload() {
     const key = "panStripUpload";
     if (!/(?:Chrome|Chromium)\//.test(navigator.userAgent)) { okLifecycle(key,"skipped: Chromium direct strip path"); return; }
+    // The direct strips come from Chrome's accelerated canvas: scripts/gpu-pixels.sh gives this check its own launch.
+    if (!o.acceleratedCanvas) { okLifecycle(key,"skipped: runs in the accelerated-canvas launch"); return; }
     const canvas = document.createElement("canvas");
     canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:257px;height:183px";
     document.body.append(canvas);
@@ -2213,6 +2215,25 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       }
     } catch (e) { out.failures.push("stroke probes: " + e.message); }
   }
+  // Every case compares frames read back from the editor's canvas, which must use the same rasteriser as a
+  // canvas made for reading: an accelerated one draws one-pixel lines differently, in both frames. Chrome has
+  // kept the editor's canvas accelerated in some launches despite willReadFrequently (scripts/gpu-pixels.sh
+  // turns accelerated 2D canvases off); this catches a launch where it does so again. WebKit's frames do not
+  // vary this way.
+  if (/(?:Chrome|Chromium)\//.test(navigator.userAgent)) try {
+    const mark = g => {
+      g.reset(); g.strokeStyle = "#fff"; g.lineWidth = 1; g.beginPath();
+      for (let k = 0; k < 6; k++) { g.moveTo(1.3, 2.7 + k * .4); g.lineTo(60.2, 41.9 + k * .4); }
+      g.stroke();
+      const d = g.getImageData(0, 0, 64, 64).data; let h = 0;
+      for (let i = 0; i < d.length; i++) h = (h * 31 + d[i]) >>> 0;
+      return h;
+    };
+    const c = document.createElement("canvas"); c.width = c.height = 64;
+    const reading = mark(c.getContext("2d", {willReadFrequently: true})), editor = mark(cv().getContext("2d"));
+    out.canvasBackend = {editor, reading};
+    if (editor !== reading && !o.acceleratedCanvas) out.failures.push("canvas backend: the editor's canvas does not rasterise like a canvas made for reading");
+  } catch (e) { out.failures.push("canvas backend: " + e.message); }
   if (o.fault) { delete globalThis.__waffleGpuFault; GPU().reset(); }
   return out;
 };

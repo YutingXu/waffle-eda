@@ -494,6 +494,12 @@ scale. Set `DPR=2` or `DPR=native` to view results at another scale using the ge
 - **Determinism.** Connection lines are computed before each view and the 2D path's idle-time indexes are built
   first. Selecting `CASES` still runs prior paints and readbacks to keep the browser's Canvas raster backend
   consistent with a full run. Selecting `BOARDS` can change the window layout after fixture import.
+  - **Chrome's canvas backend.** The Chrome run turns accelerated 2D canvases off
+    (`--disable-accelerated-2d-canvas`). Asking for a read-back canvas was not enough: in most launches Chrome
+    158 kept the editor's canvas accelerated, which rasterises one-pixel lines differently in both frames, so
+    the dense board measured an edge mean of 9.41 in some launches and 6.15 in others. With the switch, ten
+    launches in a row gave identical numbers, and the test fails if the editor's canvas does not rasterise like
+    a read-back canvas. `panStripUpload` needs the accelerated canvas and runs in a second launch with it on.
 
 ### Metrics (2026-11-20)
 
