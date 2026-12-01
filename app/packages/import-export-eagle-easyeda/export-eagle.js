@@ -485,26 +485,45 @@ globalThis.WaffleEagleExport = (() => {
     return {content:out,catalogue,layers:[...new Set([...usedLayers,...Object.keys(palette).map(Number).filter(l=>l>16&&l<91)])].sort((a,b)=>a-b)};
   }
   const direction = ["in","io","out","oc","pas","hiz","pas","pwr"], POWER_GATE = "P";
-  const HIDDEN_PWR_REASON = "Hidden power pins not on the net named after the pin were written as EAGLE passive pins, so EAGLE does not join them to that global net.";
-  function pinSymbols(geo,pkg,gate,doc,id,sink,def,passive) {
-    const reserve = names(), groups = new Map(), byNumber = new Map(), nodes = [], connects = [];
+  const POWER_PIN_REASON = "Power pins not on the net named after the pin were written as EAGLE passive pins, so EAGLE does not join them to that global net.";
+  // The gates a device is written with: each unit's pins and shapes, and the pins every unit of a
+  // multi-gate symbol shares, which go to a separate power gate.
+  function gateViews(def,alternate) {
+    const multi = (def.symbol.parts || 1) > 1, inStyle = row => row.alt == null || !!row.alt === alternate;
+    const shared = multi ? (def.symbol.pins || []).filter(row=>!row.part && inStyle(row)) : [];
+    const units = [];
+    for (let unit=1;unit<=Math.max(1,def.symbol.parts || 1);unit++) {
+      const ofView = row => (!row.part || row.part === unit) && inStyle(row);
+      units.push({unit,pins:(def.symbol.pins || []).filter(row=>ofView(row) && !shared.includes(row)),shapes:(def.symbol.shapes || []).filter(ofView)});
+    }
+    return {units,shared};
+  }
+  // One gate's EAGLE pins: stacked pins with one label share a pin, and each gets the name it is written with.
+  function pinGroups(pins,pkg,def) {
+    const reserve = names(), groups = new Map();
     const mapped = number => globalThis.Waffle?.padsForPin && def ? Waffle.padsForPin(def, number) : [number];
-    for (const pin of geo.pins || []) {
+    for (const pin of pins) {
       const number = String(pin.number ?? ""), label = String(pin.name || number || "Pin");
-      const demoted = !!passive?.has(pin);
-      const key = JSON.stringify([label,pin.x,pin.y,pin.electrical,demoted]);
-      if (!groups.has(key)) groups.set(key,{pin,label,demoted,numbers:[]});
+      const key = JSON.stringify([label,pin.x,pin.y,pin.electrical]);
+      if (!groups.has(key)) groups.set(key,{pin,label,members:[],numbers:[]});
+      groups.get(key).members.push(pin);
       groups.get(key).numbers.push(number);
     }
-    for (const [index,{pin,label,demoted,numbers}] of [...groups.values()].entries()) {
-      const pads = [...new Set(numbers.flatMap(number=>mapped(number).flatMap(padNum=>pkg?.pads.get(padNum) || [])))];
-      const name = reserve(pads.length ? label : numbers[0] || label,"Pin");
+    return [...groups.values()].map(group=>{
+      const pads = [...new Set(group.numbers.flatMap(number=>mapped(number).flatMap(padNum=>pkg?.pads.get(padNum) || [])))];
+      return {...group,pads,name:reserve(pads.length ? group.label : group.numbers[0] || group.label,"Pin")};
+    });
+  }
+  function pinSymbols(groups,pkg,gate,doc,id,sink,passive) {
+    const byNumber = new Map(), nodes = [], connects = [];
+    for (const [index,{pin,label,members,numbers,pads,name}] of groups.entries()) {
+      const demoted = members.some(member=>passive?.has(member));
       for (const number of numbers) if (!byNumber.has(number)) byNumber.set(number,name);
       nodes.push(el("pin",{name,...pos(pin.x,pin.y),visible:"off",length:"point",direction:demoted ? "pas" : direction[pin.electrical] || "pas"}));
       if (pads.length) connects.push(el("connect",{gate,pin:name,pad:pads.join(" ")}));
       const approx = demoted || !!pin.hidden || !pads.length && name !== label || !!pkg && !pads.length || pin.electrical === 6;
       say(sink,doc,{id:id+"/"+gate+"/pin/"+(index+1)},approx ? "approximated" : "kept",
-        demoted ? HIDDEN_PWR_REASON :
+        demoted ? POWER_PIN_REASON :
         approx ? "The pin connection point is preserved. Some pin naming, display, or pad mapping cannot be carried into this device." : undefined,"Symbol pin");
     }
     return {nodes,byNumber,connects};
@@ -580,6 +599,16 @@ globalThis.WaffleEagleExport = (() => {
       }
       return {package:importedPackages.get(preferred)};
     };
+    // Each device's gates and EAGLE pin names, which depend only on the symbol, its package and the style.
+    const layouts = new Map();
+    function layout(def,pkg,alternate) {
+      const key = JSON.stringify([def.id,pkg?.name || "",alternate]);
+      if (!layouts.has(key)) {
+        const {units,shared} = gateViews(def,alternate);
+        layouts.set(key,{units:units.map(view=>({...view,groups:pinGroups(view.pins,pkg,def)})),shared:pinGroups(shared,pkg,def)});
+      }
+      return layouts.get(key);
+    }
     function device(def,pkg,doc,alternate,passive) {
       const passiveIdx = passive?.size ? (def.symbol.pins || []).flatMap((p,i)=>passive.has(p) ? [i] : []) : [];
       const key = JSON.stringify([def.id,pkg?.name || "",alternate,...(passiveIdx.length ? [passiveIdx] : [])]), saved = devices.get(key);
@@ -587,15 +616,12 @@ globalThis.WaffleEagleExport = (() => {
       const name = reserveSet(def.name,"Device"), gates = [], connects = [], pinMaps = new Map();
       // A pad connects to one gate pin. Pins shared by every gate of a multi-gate symbol go to a
       // separate power gate (EAGLE's supply-pin pattern) that is placed with one of the part's gates.
-      const multi = (def.symbol.parts || 1) > 1, inStyle = row => row.alt == null || !!row.alt === alternate;
-      const shared = multi ? (def.symbol.pins || []).filter(row=>!row.part && inStyle(row)) : [];
-      for (let unit=1;unit<=Math.max(1,def.symbol.parts || 1);unit++) {
+      const {units,shared} = layout(def,pkg,alternate);
+      for (const {unit,shapes:drawn,groups} of units) {
         const gate = "G$"+unit, symbol = reserveSymbol(def.name+"-"+unit,"Symbol");
-        const ofView = row => (!row.part || row.part === unit) && inStyle(row);
-        const geo = {pins:(def.symbol.pins || []).filter(row=>ofView(row) && !shared.includes(row)),shapes:(def.symbol.shapes || []).filter(ofView)};
-        const {nodes,byNumber,connects:links} = pinSymbols(geo,pkg,gate,doc,def.id,sink,def,passive);
+        const {nodes,byNumber,connects:links} = pinSymbols(groups,pkg,gate,doc,def.id,sink,passive);
         connects.push(...links);
-        const shapes = geo.shapes.flatMap((shape,index)=>{
+        const shapes = drawn.flatMap((shape,index)=>{
           const output = art(shape.kind === "text" && /^\.designator$/i.test(shape.text) ? {...shape,text:">NAME"} :
             shape.kind === "text" && /^\.comment$/i.test(shape.text) ? {...shape,text:">VALUE"} : shape,94);
           const reason = !output.length ? "The symbol graphic has no EAGLE counterpart." :
@@ -612,7 +638,7 @@ globalThis.WaffleEagleExport = (() => {
       let power = null;
       if (shared.length) {
         const symbol = reserveSymbol(def.name+"-"+POWER_GATE,"Symbol");
-        const {nodes,byNumber,connects:links} = pinSymbols({pins:shared},pkg,POWER_GATE,doc,def.id,sink,def,passive);
+        const {nodes,byNumber,connects:links} = pinSymbols(shared,pkg,POWER_GATE,doc,def.id,sink,passive);
         connects.push(...links);
         symbols.push(el("symbol",{name:symbol},nodes));
         gates.push(el("gate",{name:POWER_GATE,symbol,x:0,y:0,addlevel:"request"}));
@@ -655,9 +681,10 @@ globalThis.WaffleEagleExport = (() => {
       const approx = !!item.style && item.style !== inferred || inferred === "earth";
       say(sink,doc,item,approx ? "approximated" : "kept",approx ? "The named supply is represented using a standard EAGLE symbol." : undefined);
     }
-    // EAGLE joins a pwr pin to the net named after the pin; Waffle leaves a hidden power pin on
-    // whatever net it is wired to. Keep direction="pwr" on a hidden power pin only where the two agree.
-    const conns = new Map(docs.map(doc=>[doc,A.connectivity(doc,defs)]));
+    // EAGLE joins a pwr pin to the net named after the pin, whether or not the pin is shown; Waffle
+    // leaves a power pin on whatever net it is wired to. Keep direction="pwr" only where the two agree,
+    // comparing the pin name and the net name as they are written (EAGLE ignores their case).
+    const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
     const partGroups = new Map();
     for (const doc of docs) for (const item of doc.items) {
       if (item.kind !== "part") continue;
@@ -667,20 +694,18 @@ globalThis.WaffleEagleExport = (() => {
       if (!partGroups.has(k)) partGroups.set(k,[]);
       partGroups.get(k).push({doc,item,unit:item.unit || item.part || 1});
     }
-    const passiveFor = (item,def) => {
+    const passiveFor = (item,def,pkg) => {
       const value = item.value ?? def.value ?? "", group = partGroups.get(JSON.stringify([def.id,item.ref,value,!!item.alt])) || [];
-      const multi = (def.symbol.parts || 1) > 1, inStyle = row => row.alt == null || !!row.alt === !!item.alt;
-      const out = new Set();
-      for (const pin of def.symbol.pins || []) {
-        if (!pin.hidden || pin.electrical !== 7 || !inStyle(pin)) continue;
+      const {units,shared} = layout(def,pkg,!!item.alt), out = new Set();
+      const written = [...units.flatMap(view=>view.groups.map(g=>[g,false])),...shared.map(g=>[g,true])];
+      for (const [{members,name},common] of written) for (const pin of members) {
+        if (pin.electrical !== 7) continue;
         const placed = group.filter(g=>!pin.part || pin.part === g.unit);
         if (!placed.length) continue;
-        const nets = placed.map(g=>conns.get(g.doc).byPin.get(g.item.id+"/"+pin.number));
-        const shared = multi && !pin.part;
-        const matches = !!pin.name && (shared
-          ? nets.some(net=>net === pin.name) && nets.every(net=>net == null || net === pin.name)
-          : nets.every(net=>net === pin.name));
-        if (!matches) out.add(pin);
+        // A pin reference is written only on a net the graph keeps, under that net's name.
+        const nets = placed.map(g=>graphs.get(g.doc).byPin.get(g.item.id+"/"+pin.number));
+        const on = net => net != null && net.toUpperCase() === name.toUpperCase();
+        if (!(common ? nets.some(on) && nets.every(net=>net == null || on(net)) : nets.every(on))) out.add(pin);
       }
       return out;
     };
@@ -690,7 +715,7 @@ globalThis.WaffleEagleExport = (() => {
       const def = defs.get(item.def);
       if (!def?.symbol) {say(sink,doc,item,"dropped","The component has no schematic symbol geometry.");continue;}
       const match = packageFor(item,def,doc), unit = item.unit || item.part || 1;
-      const passive = passiveFor(item,def);
+      const passive = passiveFor(item,def,match?.package);
       const value = item.value ?? def.value ?? "", chosen = device(def,match?.package,doc,!!item.alt,passive);
       const pins = chosen.pinMaps.get(unit);
       if (!pins) {say(sink,doc,item,"dropped","The placed gate does not exist in its library definition.");continue;}
@@ -711,7 +736,7 @@ globalThis.WaffleEagleExport = (() => {
       const approximation = Math.abs(nativeAngle-angle) > 1e-6 ? "EAGLE schematic instances can only rotate in 90-degree steps." :
         part.name !== item.ref ? "The reference was assigned a unique EAGLE name." :
         item.alt ? "The placed alternate symbol was written as a separate EAGLE device." :
-        passive.size ? HIDDEN_PWR_REASON : undefined;
+        passive.size ? POWER_PIN_REASON : undefined;
       say(sink,doc,item,approximation ? "approximated" : "kept",approximation);
     }
     const library = el("library",{name:libraryName},[container("packages",[...packages.values()]),container("symbols",symbols),
@@ -721,7 +746,6 @@ globalThis.WaffleEagleExport = (() => {
     for (const library of list(body(source?.drawing,"schematic","libraries"),"library")) for (const set of list(get(library,"devicesets"),"deviceset"))
       for (const gate of list(get(set,"gates"),"gate")) if (parseFloat(gate.attrs.x) || parseFloat(gate.attrs.y))
         say(sink,docs[0],{id:"source/"+gate.sourceOffset},"approximated","The gate's offset from its device origin (where EAGLE places it when the device is added) is written as 0, 0.","Original EAGLE gate offset");
-    const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
     powerGates(placements,graphs);
     const sheetNodes = docs.map(doc=>sheet(doc,defs,sink,placements,source,graphs.get(doc)));
     return el("schematic",retained.crossReferences,[
