@@ -1086,8 +1086,8 @@ class Automation:
             cmd = args.get("command")
             if isinstance(cmd, str) and cmd.startswith("butter."):
                 return True
-            from commands import PURE_READ_COMMANDS
-            return cmd in PURE_READ_COMMANDS and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
+            from commands import read_commands
+            return cmd in read_commands(self) and args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
         if name == "run_extension_command":
             return args.get("mode", "read") in ("read", "plan") and "source_sha256" not in args
         spec = self.READ_ONLY_ACTIONS.get(name)
@@ -1101,8 +1101,8 @@ class Automation:
         description, props, required, kind = self.tools[name]
         if name == "run_command":
             if self.server.read_only:
-                from commands import PURE_READ_COMMANDS
-                names = [*PURE_READ_COMMANDS, *(self.butter_read_commands() if self.butter_enabled else [])]
+                from commands import read_commands
+                names = [*read_commands(self), *(self.butter_read_commands() if self.butter_enabled else [])]
                 props = {k: v for k, v in props.items() if k != "source_sha256"}
                 props["command"] = {"enum": names}
                 props["mode"] = {"enum": ["read", "plan"]}

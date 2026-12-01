@@ -632,6 +632,12 @@ def coverage(action):
 PURE_READ_COMMANDS = sorted(n for n, s in COMMANDS.items() if s["kind"] == "read" and n != "export_dxf")
 
 
+def read_commands(automation):
+    """Commands that take mode read and run under --read-only: the pure read commands and the
+    aliases of read tools (drc, erc, via_stubs), which behave as the tool they forward to."""
+    return PURE_READ_COMMANDS + sorted(n for n, tool in ALIASES.items() if automation.tools[tool][3] == "read")
+
+
 # ---------------------------------------------------------------- MCP tools
 def tools(edit):
     """(name, description, props, required, kind) rows for automation.build_tools."""
@@ -702,7 +708,8 @@ def run_command(automation, a):
         raise ValueError("Set mode and source_sha256 on run_command, not in args.")
     validate(schema(name, automation), args, "args")
     mode = a.get("mode")
-    if mode == "read" and name not in PURE_READ_COMMANDS:
+    reads = read_commands(automation)
+    if mode == "read" and name not in reads:
         raise ValueError("Read mode is available only to read-only commands.")
     if name in ALIASES:
         tool = ALIASES[name]
@@ -711,6 +718,8 @@ def run_command(automation, a):
         if automation.pipeline is not None and tool in ("annotate", "stackup_propose", "replicate_layout"):
             forward["mode"] = "proposal"  # as run_pipeline does for these plan-by-default tools
         for k in ("mode", "source_sha256"):
+            if k == "mode" and name in reads and a.get(k) in ("read", "plan"):
+                continue  # a read tool takes no mode; read and plan run it as it is, like the pure read commands
             if k in a and automation.pipeline is None:
                 if k not in props:
                     raise ValueError("The %s command does not take %s." % (name, k))

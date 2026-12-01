@@ -58,7 +58,7 @@ TOOLS = [
         "mode": {"enum": ["write"]}, "plan": STRING, "message": {"type": "string", "minLength": 1, "maxLength": 256},
         "paths": {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": True, "items": STRING},
     }, ["mode", "plan", "message", "paths"]),
-    ("project_summary", "Inspect the saved project, document IDs, object counts, configured rules and library size.", {}, []),
+    ("project_summary", "Inspect the saved project, document IDs, object counts, configured rules and library size." + UNTRUSTED_TEXT_NOTE, {}, []),
     ("list_documents", "List saved document IDs, kinds and names. Folder projects only need the manifest for this query.", {}, []),
     ("inspect_board", "Inspect a PCB layout's board outline, exact boardShape (with flattened cutout_polygons in mm), bounds, grid, origin, rooms, component classes and counts. document_id accepts ID or name and defaults to the first PCB." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING), []),
     ("list_items", "Page full primitive items (tracks, arcs, vias, pads, labels, graphics, keepouts, polygons, parts, wires, junctions, net labels, power ports, ports, etc.) on a document. Strips heavy polygon pour geometry unless include_pour_geometry is true. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE,
@@ -76,9 +76,9 @@ TOOLS = [
     ("compare_git_head", "Compare the bound saved design to its committed Git HEAD. Page changes or per-area categories, search field values, or inspect before/after fields using a change key.",
      dict(section={"enum":["changes","categories","fields"]}, area={"enum":REVIEW_AREAS},
           status={"enum":REVIEW_STATUSES}, query=STRING, key=STRING, **PAGES), []),
-    ("list_components", "Read a page of components with stable IDs, positions and schematic/PCB links. document_id accepts ID or name and defaults to the first PCB (else first document).", dict(document_id=STRING, query=STRING, **PAGES), []),
-    ("inspect_component", "Inspect one placed component with its symbol pins or footprint pads. document_id accepts ID or name.", dict(component_id=STRING, document_id=STRING), ["component_id"]),
-    ("list_nets", "Read PCB pad and route net assignments, or schematic labels and wire annotations. Schematic net compilation is available in the editor. document_id accepts ID or name and defaults to the first PCB (else first document).", dict(document_id=STRING, **PAGES), []),
+    ("list_components", "Read a page of components with stable IDs, positions and schematic/PCB links. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, query=STRING, **PAGES), []),
+    ("inspect_component", "Inspect one placed component with its symbol pins or footprint pads. document_id accepts ID or name." + UNTRUSTED_TEXT_NOTE, dict(component_id=STRING, document_id=STRING), ["component_id"]),
+    ("list_nets", "Read PCB pad and route net assignments, or schematic labels and wire annotations. Schematic net compilation is available in the editor. document_id accepts ID or name and defaults to the first PCB (else first document)." + UNTRUSTED_TEXT_NOTE, dict(document_id=STRING, **PAGES), []),
     ("board_connectivity", "Inspect copper connectivity on a saved PCB. Page net islands, ratsnest airwires, shorted islands or source-geometry notes. document_id accepts ID or name and defaults to the first PCB.", dict(document_id=STRING, section={"enum":["nets","airwires","shorts","source_notes"]}, **PAGES), []),
     ("list_source_rules", "Inspect imported Altium rules, original fields, scope, priority and transferable minimums in mm. Search names, kinds and both scope expressions. A null candidate requires source-tool interpretation. document_id accepts ID or name and defaults to the first PCB.", dict(document_id=STRING, query=STRING, priority={"type":["string","integer"]}, **PAGES), []),
     ("check_board_rules", "Page clearance, track-width and via-drill findings from the editor's PCB checker. Board-specific rules override project defaults. document_id accepts ID or name and defaults to the first PCB.", dict(document_id=STRING, **PAGES), []),
@@ -448,7 +448,7 @@ class Server:
             scoped_doc_id = self._pick_doc(manifest_docs, scoped_doc_id, require_pcb=pcb_only)["id"]
         p = self.design(document_id=scoped_doc_id, libraries=name in ("list_library", "inspect_library_def"), source_rules=name == "list_source_rules")
         if name == "project_summary":
-            return {"name": p["name"], "file_revision": self.digest, "library_entries": len(self.defs), "git": repository_info(self.path), "rules": p.get("rules"),
+            return {"name": p["name"], "file_revision": self.digest, "library_entries": len(self.defs), "git": repository_info(self.path), "rules": p.get("rules"), "untrusted_design_text": True,
                     "documents": [self.document_summary(d, p) for d in self.documents.values()],
                     **({"opaque_documents":self.folder.last["opaque_documents"]} if self.folder and self.folder.last["opaque_documents"] else {}),
                     **({"format_diagnostics":self.folder.last["format_diagnostics"]}
@@ -476,7 +476,7 @@ class Server:
                 d = doc
             else:
                 d, i = self.parts[a["component_id"]]
-            return {"document": d["id"], "component": i, "definition": self.defs[i["def"]]}
+            return {"document": d["id"], "component": i, "definition": self.defs[i["def"]], "untrusted_design_text": True}
         if name == "inspect_item":
             include_pour = bool(a.get("include_pour_geometry"))
             if "document_id" in a:
@@ -535,7 +535,7 @@ class Server:
             return self.board_report(name, d, a)
         if name == "list_components":
             q = str(a.get("query","")).casefold()
-            return page([i for i in d["items"] if i["kind"] == "part" and q in (i["ref"] + " " + i["value"]).casefold()], a)
+            return dict(page([i for i in d["items"] if i["kind"] == "part" and q in (i["ref"] + " " + i["value"]).casefold()], a), untrusted_design_text=True)
         nets = {}
         for i in d["items"]:
             pairs = list((i.get("pinNets") or {}).items())
@@ -545,7 +545,7 @@ class Server:
                 if not net: continue
                 row = nets.setdefault(net, {"name": net, "pad_assignments": 0, "objects": 0})
                 row["pad_assignments" if pin is not None else "objects"] += 1
-        return page(sorted(nets.values(), key=lambda n:n["name"]), a)
+        return dict(page(sorted(nets.values(), key=lambda n:n["name"]), a), untrusted_design_text=True)
 
     def document_summary(self, document, project):
         summary = {"id":document["id"], "name":document["name"], "kind":document["kind"],

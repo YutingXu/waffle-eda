@@ -1628,7 +1628,24 @@ class HeadlessToolTests(HeadlessFixture):
         inspection = {name for name, kind in graduated.items() if kind in ("read", "state")}
         self.assertEqual({name.split(".")[1] for name in inspection}, set(GRADUATED_BUTTER))
         self.assertLessEqual({"butter.tables.list", "butter.tables.describe", "butter.slides.list", "butter.slides.presenter"}, inspection)
-        self.assertEqual({c for c in cmd_enum if c not in PURE_READ_COMMANDS}, inspection)
+        read_aliases = {"drc", "erc", "via_stubs"}  # run_command aliases of run_drc, run_erc and via_stub_report
+        self.assertEqual({c for c in cmd_enum if c not in PURE_READ_COMMANDS}, inspection | read_aliases)
+        # An alias behaves as the tool it forwards to: aliases of read tools run (no mode, read or plan),
+        # aliases of edit and output tools stay refused and unadvertised.
+        from commands import ALIASES
+        self.assertEqual({n for n, t in ALIASES.items() if server.automation.tools[t][3] == "read"}, read_aliases)
+        drc_total = server.call("run_drc", {})["total"]
+        for mode in (None, "read", "plan"):
+            mode_arg = {"mode": mode} if mode else {}
+            self.assertEqual(server.call("run_command", {"command": "drc", **mode_arg})["total"], drc_total, mode)
+            self.assertIn("classes", server.call("run_command", {"command": "erc", **mode_arg}))
+            self.assertIn("items", server.call("run_command", {"command": "via_stubs", **mode_arg}))
+        for alias in sorted(set(ALIASES) - read_aliases):
+            self.assertNotIn(alias, cmd_enum)
+            for mode_arg in ({}, {"mode": "read"}, {"mode": "plan"}):
+                with self.assertRaisesRegex(ValueError, "read-only") as denied:
+                    server.call("run_command", {"command": alias, **mode_arg})
+                self.assertEqual(denied.exception.code, "read_only", alias)
         for read_q in ("butter.query.plan", "butter.query.search", "butter.query.count",
                        "butter.query.list-saved", "butter.query.get-saved", "butter.query.rule-applicability"):
             self.assertIn(read_q, cmd_enum)
@@ -1678,6 +1695,23 @@ class HeadlessToolTests(HeadlessFixture):
             with self.assertRaisesRegex(ValueError, "read-only"):
                 server.call(name, args)
         self.assertEqual(self.proposals(), [])
+
+    def test_read_aliases_take_read_and_plan_modes_like_read_commands(self):
+        from server import Server
+        server = Server(self.path)
+        self.addCleanup(server.close)
+        drc_total = server.call("run_drc", {})["total"]
+        for mode in ("read", "plan"):
+            self.assertEqual(server.call("run_command", {"command": "drc", "mode": mode})["total"], drc_total, mode)
+            self.assertIn("classes", server.call("run_command", {"command": "erc", "mode": mode}))
+            self.assertIn("items", server.call("run_command", {"command": "via_stubs", "mode": mode}))
+        with self.assertRaisesRegex(ValueError, "does not take mode"):
+            server.call("run_command", {"command": "drc", "mode": "proposal"})
+        for alias, args in (("repour", {}), ("annotate", {"action": "update"})):
+            with self.assertRaisesRegex(ValueError, "Read mode is available only to read-only commands"):
+                server.call("run_command", {"command": alias, "args": args, "mode": "read"})
+        self.assertEqual(self.proposals(), [])
+        self.assertEqual(authored_files(self.dir), self.fixture)
 
     def test_write_refuses_a_file_changed_after_it_was_read(self):
         sys.path.insert(0, str(ROOT / "mcp"))
@@ -2623,8 +2657,15 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
 
         # inspect_board: omitted document_id, by ID, by name, and Format 2.0 scoped provenance + untrusted_design_text notes.
         listed_tools = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
-        for tname in ("inspect_board", "list_items", "inspect_item", "inspect_library_def"):
+        for tname in ("inspect_board", "list_items", "inspect_item", "inspect_library_def",
+                      "project_summary", "list_components", "inspect_component", "list_nets"):
             self.assertIn("untrusted_design_text", listed_tools[tname]["description"])
+        # Every inspection result that carries design text (names, refs, values, net names) flags it.
+        part = next(i for i in pcb["items"] if i["kind"] == "part")
+        for tname, targs in (("project_summary", {}), ("list_components", {}), ("list_nets", {}),
+                             ("inspect_component", {"component_id": part["id"]}),
+                             ("inspect_component", {"component_id": part["id"], "document_id": pcb["id"]})):
+            self.assertIs(self.tool(tname, targs)["untrusted_design_text"], True, tname)
         board_default = self.tool("inspect_board")
         self.assertEqual(board_default["document_id"], pcb["id"])
         self.assertIsNone(board_default["file_revision"])
