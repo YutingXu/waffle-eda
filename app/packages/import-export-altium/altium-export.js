@@ -647,23 +647,40 @@ globalThis.WaffleAltiumExport = (() => {
     for (const l of copper) mark(l.key);
     const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k <= 30).map(k => "Inner " + k), "Bottom"];
     if ([...inner].some(k => k > 30)) report("Inner layers beyond 30 have no Altium mid layer and were left out.");
-    // A layer with plane pours is an internal plane: the source PLANE<n>, or the next free one for
-    // a plane made in Waffle. Its pullback is the largest board edge clearance of its pours.
+    // A layer with plane pours is an internal plane, numbered by its pours' PLANE<n>. In stack order a
+    // layer keeps its number unless an earlier layer has it (a copied pour, a layer change, two editors
+    // picking one free number); that layer, and one with no usable number, takes the next free one.
     const planePours = doc.items.filter(i => i.kind === "polygon" && i.powerPlane);
-    const planes = new Map(planePours.filter(i => i.powerPlane.sourceLayer).map(i => [i.layer, i.powerPlane.sourceLayer]));
-    const unplaced = new Set();
-    for (const i of planePours) if (!planes.has(i.layer)) {
-      const used = new Set(planes.values()), free = Array.from({length:16}, (_, k) => "PLANE" + (k + 1)).find(n => !used.has(n));
-      if (free) planes.set(i.layer, free); else unplaced.add(i.layer);
+    const depth = l => +(/^Inner (\d+)$/.exec(l || "")?.[1] || 0);
+    const planes = new Map(), used = new Set(), later = [], unplaced = [];
+    for (const l of [...new Set(planePours.map(i => i.layer))].sort((a, b) => depth(a) - depth(b))) {
+      const n = planePours.find(i => i.layer === l && /^PLANE(?:[1-9]|1[0-6])$/.test(i.powerPlane.sourceLayer || ""))?.powerPlane.sourceLayer;
+      if (n && !used.has(n)) { planes.set(l, n); used.add(n); } else later.push([l, n]);
     }
-    if (unplaced.size) report("Altium has 16 internal planes: the plane pours on " + [...unplaced].join(", ") + " were left out.");
+    for (const [l, n] of later) {
+      const free = Array.from({length:16}, (_, k) => "PLANE" + (k + 1)).find(x => !used.has(x));
+      if (!free) { unplaced.push(l); continue; }
+      planes.set(l, free); used.add(free);
+      if (n) report("Internal plane " + n + " is set on more than one layer: " + l + " exports as " + free + ".");
+    }
+    if (unplaced.length) report("Altium has 16 internal planes: the plane pours on " + unplaced.join(", ") + " were left out.");
+    // The pullback is the board edge clearance the layer's plane pours set (the largest), left out
+    // when none sets one. Altium has no signal copper on a plane layer.
+    const pullback = new Map();
+    for (const l of planes.keys()) {
+      const pours = planePours.filter(i => i.layer === l), values = [...new Set(pours.map(i => +i.boardClearance || 0))].sort((a, b) => a - b);
+      if (pours.some(i => typeof i.boardClearance === "number" && Number.isFinite(i.boardClearance))) pullback.set(l, values.at(-1));
+      if (pullback.has(l) && values.length > 1) report("The plane pours on " + l + " have different board edge clearances (" + values.map(v => +v.toFixed(4) + " mm").join(", ") + "); its pullback is the largest.");
+      const signal = doc.items.filter(i => i.layer === l && (i.kind === "track" || i.kind === "graphic" || i.kind === "polygon" && !i.powerPlane && !i.cutout)).length;
+      if (signal) report(l + " is internal plane " + planes.get(l) + " but also holds " + signal + " track(s), shape(s) or positive pour(s); they are written to " + layerOf(l) + ", which is not in the layer stack.");
+    }
     const planeOf = zone => zone.powerPlane ? planes.get(zone.layer) : undefined;
     const idOf = key => planes.has(key) ? 38 + Number(planes.get(key).slice(5)) : key === "Top" ? 1 : key === "Bottom" ? 32 : +key.slice(6) + 1;
     chain.forEach((key, k) => {
       const id = idOf(key), next = k < chain.length - 1 ? idOf(chain[k + 1]) : 0, layer = copper.find(l => l.key === key);
       board.push(["LAYER" + id + "NAME", text(layer?.name || (key === "Top" ? "Top Layer" : key === "Bottom" ? "Bottom Layer" : "Mid-Layer " + key.slice(6)))], ["LAYER" + id + "NEXT", next],
         ["LAYER" + id + "PREV", k ? idOf(chain[k - 1]) : 0], ["LAYER" + id + "MECHENABLED", "TRUE"], ["LAYER" + id + "COPTHICK", mil(layer?.thickness || .035)]);
-      if (planes.has(key)) board.push([planes.get(key) + "PULLBACK", mil(Math.max(0, ...planePours.filter(i => i.layer === key).map(i => +i.boardClearance || 0)))]);
+      if (pullback.has(key)) board.push([planes.get(key) + "PULLBACK", mil(pullback.get(key))]);
       if (next) {
         const list = stack?.layers || [], a = list.indexOf(layer), b = list.findIndex(l => l.key === chain[k + 1]);
         const diel = a >= 0 && b > a ? list.slice(a + 1, b).filter(l => l.type === "Dielectric") : [];
