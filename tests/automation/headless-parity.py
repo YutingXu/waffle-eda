@@ -198,7 +198,7 @@ class Smoke(unittest.TestCase):
         return r
 
     def test_cli_omits_editor_session_actions(self):
-        listing = self.cli("list_commands", {})
+        listing = self.cli("list_commands", {"detail": "full"})
         self.assertEqual(listing.returncode, 0, listing.stderr)
         editor_actions = {"collab-live", "collab-ask", "collab-release", "collab-status", "show-problems",
                           "components-panel", "input-diagnostics", "frame-monitor"}

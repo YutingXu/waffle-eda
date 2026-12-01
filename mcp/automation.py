@@ -191,7 +191,10 @@ def validate(schema, value, where="arguments", *, butter=False):
             if key in props:
                 validate(props[key], item, where + "." + key, butter=butter)
             elif extra is False:
-                raise ToolError(where + " has the unknown field " + key + ".", "invalid_arguments")
+                known = sorted(props)
+                raise ToolError(where + " has the unknown field " + key + "." + (
+                    " It takes " + ", ".join(known[:40]) + ("" if len(known) <= 40 else ", …") + "." if known else " It takes no fields."),
+                    "invalid_arguments")
             elif isinstance(extra, dict) or butter:
                 validate(extra if isinstance(extra, dict) else {}, item, where + "." + key, butter=butter)
 
@@ -252,6 +255,25 @@ class Automation:
 
         def tool(name, description, props, required=(), kind="read"):
             T.append((name, description, props, list(required), kind))
+        if "query" in self.butter_enabled:
+            # The Design Query read commands (butter.query.search and count) under their own tool name, with the
+            # argument names the other tools use. Agents choose tools by name; a sub-command of run_command is not found.
+            tool("query", "Find and read design objects with one query instead of listing everything and filtering it yourself. "
+                 "Examples: track where width < 0.2 mm; part where value = \"10k\"; resistor where value < 1k; via in net GND; "
+                 "pad on layer Top near U3 within 2 mm; net where name = \"CLK\"; part where designator like \"C*\". "
+                 "Form: a kind (object, part, resistor, capacitor, inductor, led, track, arc, via, pad, pin, hole, net, wire, polygon, …), then "
+                 "where field tests and in / on layer / near relations, joined by and, or, not. A bare number takes the field's unit. "
+                 "Each match has its document, id and kind, plus the fields you name (designator, value, width, length, net.name, "
+                 "layer.name, …; a quantity comes as magnitude and unit). count_only returns only the count. "
+                 "Edit commands (run_command, delete_items) take the same expression as where." + UNTRUSTED_NOTE,
+                 dict(query={"type": "string", "minLength": 1, "maxLength": 2000, "description": "The query, for example track where width < 0.2 mm."},
+                      document_id={"type": "string", "minLength": 1, "maxLength": 256,
+                                   "description": "Document ID or name to search in (see project_summary). Defaults to every document."},
+                      fields={"type": "array", "maxItems": 48, "uniqueItems": True, "items": {"type": "string", "minLength": 1, "maxLength": 512},
+                              "description": "Fields to return for each match, for example [\"designator\", \"value\"] or [\"name\", \"length\"]."},
+                      limit={"type": "integer", "minimum": 0, "maximum": 200, "description": "Matches per page (default 50)."},
+                      cursor={"type": "object", "description": "The cursor of the previous page, to continue it."},
+                      count_only={"type": "boolean", "description": "Return only how many objects match."}), ["query"])
         tool("list_notebook", "Read notebook notes, resolved design fields and broken references for this project. Each row identifies its document and object.",
              dict(document_id={"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional document ID (schematic or PCB) to filter by. Defaults to all documents in the project."}, item_id=STRING, **page))
         tool("apply_proposal", "Inspect the exact edits in a saved .waffle-ai file beside this project. Plan returns one page and both SHA-256 digests. "
@@ -1212,6 +1234,9 @@ class Automation:
             raise ToolError("Unknown tool or invalid arguments.", "invalid_arguments")
         if args.get("mode") == "write" and not self.allow_write:
             raise ToolError("Writing the project needs the server to run with --allow-write.", "write_not_allowed")
+        if name == "query":
+            validate(self.schema(name), args)
+            return self.query_result(self.call("run_command", self.query_command(args)))
         butter = name == "run_command" and isinstance(args.get("command"), str) and args["command"].startswith("butter.")
         butter_binding = __import__("butter_commands").preflight(self, args) if butter else None
         if self.server.read_only and butter_binding is not None and butter_binding[1]["kind"] not in ("read", "state"):
@@ -1243,6 +1268,33 @@ class Automation:
             if self.pipeline is None and runner.alive():
                 runner.headless("reset")
                 self.settle()
+
+    def query_command(self, a):
+        """The query tool's arguments as the Design Query read command they stand for."""
+        args = {"source": a["query"]}
+        if "document_id" in a:
+            folder = self.server.folder
+            if folder:
+                try:
+                    args["documentId"] = self.server._pick_doc(folder.list_documents()["documents"], a["document_id"])["id"]
+                except KeyError:
+                    raise ToolError("The project has no document " + a["document_id"] + ".", "not_found") from None
+            else:
+                args["documentId"] = a["document_id"]
+        if a.get("count_only"):
+            return {"command": "butter.query.count", "args": args, "mode": "read"}
+        return {"command": "butter.query.search", "mode": "read", "args": dict(args, **{k: a[k] for k in ("fields", "limit", "cursor") if k in a})}
+
+    @staticmethod
+    def query_result(result):
+        """A quantity as its magnitude in the field's own unit; butter.query.search keeps the SI value and dimensions."""
+        text = result.get("untrusted_design_text")
+        for row in (text.get("rows") or []) if isinstance(text, dict) else []:
+            fields = row.get("fields")
+            if isinstance(fields, dict):
+                row["fields"] = {k: {"magnitude": float("%.12g" % v["magnitude"]), "unit": v.get("unit", "")}
+                                 if isinstance(v, dict) and isinstance(v.get("magnitude"), (int, float)) else v for k, v in fields.items()}
+        return result
 
     def call_step(self, name, args):
         result = getattr(self, "tool_" + name)(args)

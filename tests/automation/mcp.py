@@ -32,6 +32,7 @@ HEADLESS_TOOLS |= {"calculate"}
 HEADLESS_TOOLS |= {"panelize"}  # panelization
 HEADLESS_TOOLS |= {"edit_drawing", "export_drawing"}  # draftsman drawings
 HEADLESS_TOOLS |= {"run_command", "list_commands"}  # headless-parity
+HEADLESS_TOOLS |= {"query"}  # Design Query search and count as a tool
 
 HEADLESS_TOOLS |= {"via_stub_report", "list_rule_sets"}
 HEADLESS_TOOLS |= {"constraints"}
