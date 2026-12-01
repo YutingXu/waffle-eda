@@ -335,9 +335,11 @@ globalThis.WaffleUIKit = (() => {
     if (boxed) list.dataset.boxed = "";
     list.setAttribute("role", "tablist"); if (label) list.setAttribute("aria-label", label);
     const buttons = items.map(o => {
-      const [v, text] = Array.isArray(o) ? o : [o, o];
+      const [v, text, count] = Array.isArray(o) ? o : [o, o];
       const b = /** @type {HTMLButtonElement} */ (el("button", "ui-tab", String(text)));
       b.type = "button"; b.value = String(v); b.setAttribute("role", "tab");
+      // A count after the label: shown, and read as the tab's description (the name stays the label).
+      if (count != null && count !== "") { const n = el("span", "ui-count", String(count)); n.setAttribute("aria-hidden", "true"); b.append(n); b.setAttribute("aria-description", String(count)); }
       const on = String(v) === String(value);
       b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
       b.addEventListener("click", () => {

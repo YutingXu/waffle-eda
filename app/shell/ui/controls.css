@@ -463,6 +463,9 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 .ui-tabs[data-boxed] {display:flex;gap:var(--s-2);padding:var(--s-2);border:1px solid var(--line);border-radius:var(--r-md);background:var(--field)}
 @keyframes ui-tab-indicator {from {opacity:0;scale:calc(1 - .6 * var(--motion-move)) 1}}
 .editor-chrome-tab {min-block-size:var(--chrome-tab-height)}
+/* A tab's count (K.tabs([[value, label, count]]); a dock tab mirrors its panel's count): after the label, on the label's line. */
+:where(.ui-tab):has(> .ui-count) {display:inline-flex;align-items:center;gap:var(--s-6)}
+:where(.ui-tab) > .ui-count[hidden] {display:none}
 .editor-chrome-tab::after {inset-inline:var(--s-8);animation:none}
 
 :where(.ui-segmented) {display:inline-flex;align-items:stretch;max-width:100%}

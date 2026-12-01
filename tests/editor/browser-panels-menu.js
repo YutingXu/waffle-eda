@@ -48,9 +48,9 @@ async function insightsMenu(page) {
   await action.click();
   await showsInsights("Tools menu click");
 
-  // Keep Messages open behind Properties, with the right dock collapsed.
+  // Keep Messages open behind Properties, with the right dock collapsed (Properties panel, toggle-right).
   await windowPanel(page, "properties");
-  await windowPanel(page, "properties");
+  await page.evaluate(() => WaffleNavHost.act("toggle-right"));
   assert.equal(await open(page, "messages"), true);
   assert.equal(await front(page, "messages"), false);
   assert.equal(await page.locator("body").evaluate(el => el.classList.contains("hide-right")), true);
@@ -97,7 +97,7 @@ module.exports = async function panelsMenu(browser) {
     assert.ok(items.length >= 10, "Window › Panels lists the docked panels (" + items.map(i => i.label).join(", ") + ")");
     assert.ok(items.some(item => item.id === PCB_LIST_MODULE), "Window › Panels lists PCB List");
     for (const {id, label} of items) {
-      if (id === "properties" || id === "components") continue;
+      if (id === "projects" || id === "properties" || id === "components") continue; // the startup panels: below
       if (await open(page, id)) await windowPanel(page, id);
       assert.equal(await open(page, id), false, label + " starts closed");
       assert.equal(await panelChecked(page, id), false, label + " is unchecked while closed");
@@ -126,18 +126,101 @@ module.exports = async function panelsMenu(browser) {
       assert.equal(await panelChecked(page, id), false, label + " is unchecked once closed");
     }
 
-    // Core panels: Components comes to the front; Properties in front collapses the side bar and returns.
+    // The startup panels close like every other panel (2026-12-01): from Window › Panels, their tab's × and Delete on
+    // their tab. A side bar left with nothing open folds away; Window › Panels and the Projects panel / Properties
+    // panel commands open them again where they were, and the layout remembers which are closed.
+    const isOpen = id => page.evaluate(id => !!WaffleDock.panels().find(p => p.id === id)?.open, id);
+    const closed = (id, want = true) => page.waitForFunction(([id, want]) => !WaffleDock.panels().find(p => p.id === id)?.open === want, [id, want]);
+    const side = () => page.evaluate(() => ({right:Math.round(document.getElementById("properties").getBoundingClientRect().width),
+      left:Math.round(document.getElementById("navigator").getBoundingClientRect().width),
+      emptyRight:document.body.classList.contains("dock-empty-right"), emptyLeft:document.body.classList.contains("dock-empty-left"),
+      hideRight:document.body.classList.contains("hide-right"), editor:Math.round(document.getElementById("editor-area").getBoundingClientRect().width),
+      focus:document.activeElement?.id || document.activeElement?.localName}));
+    const savedClosed = () => page.waitForTimeout(250).then(() => page.evaluate(() => WafflePref.get("workbench.layout")?.closed || []));
     await windowPanel(page, "components");
     assert.ok(await front(page, "components"), "Components comes to the front");
     assert.equal(await page.locator("dialog[open]").count(), 0, "Components opens without a dialog");
     assert.equal(await panelChecked(page, "components"), true, "Components is checked in front");
-    assert.equal(await panelChecked(page, "properties"), false, "Properties behind a tab is unchecked");
-    await windowPanel(page, "properties");
-    assert.ok(await front(page, "properties"), "Properties comes back to the front");
-    await windowPanel(page, "properties");
-    assert.ok(await page.evaluate(() => document.body.classList.contains("hide-right")), "Properties in front collapses the side bar");
-    await windowPanel(page, "properties");
-    assert.ok(await front(page, "properties"), "Properties reopens the side bar");
+    assert.equal(await panelChecked(page, "properties"), true, "Properties behind a tab is open, so it is checked");
+    await windowPanel(page, "components");
+    await closed("components");
+    assert.ok(await front(page, "properties"), "Window › Panels closes Components in front; Properties takes the group");
+    assert.equal(await panelChecked(page, "components"), false, "a closed Components is unchecked");
+    assert.deepEqual(await savedClosed(), ["components"], "the layout remembers that Components is closed");
+    await windowPanel(page, "components");
+    await closed("components", false);
+    assert.ok(await front(page, "components"), "Window › Panels reopens Components in its group");
+    assert.deepEqual(await savedClosed(), [], "and the layout forgets it was closed");
+    await page.locator('.dock-tab-close[data-dock-close="components"]').click();
+    await closed("components");
+    await page.locator('[data-dock-tab="properties"]').focus();
+    await page.keyboard.press("Delete");
+    await closed("properties");
+    await page.waitForFunction(() => document.body.classList.contains("dock-empty-right"));
+    await page.waitForFunction(() => document.activeElement !== document.body, null, {timeout:2000}).catch(() => {});
+    const folded = await side();
+    assert.equal(folded.right, 0, "closing every panel on the right folds its side bar: " + JSON.stringify(folded));
+    assert.equal(folded.focus, "canvas", "the keyboard goes back to the editor");
+    assert.ok(folded.hideRight, "the emptied side bar also counts as collapsed, so the commands that show Properties (F2, Show in Properties) open it again");
+    await page.evaluate(() => WaffleNavHost.act("toggle-right"));
+    await closed("properties", false);
+    assert.ok(await front(page, "properties"), "the Properties panel command reopens a closed Properties");
+    const unfolded = await side();
+    assert.ok(unfolded.right > 0 && !unfolded.emptyRight && !unfolded.hideRight && unfolded.editor < folded.editor, "the right side bar comes back: " + JSON.stringify(unfolded));
+    await windowPanel(page, "components");
+    await closed("components", false);
+    // Projects: its tab's × closes it, and Window › Panels › Projects and the Projects panel command reopen it.
+    assert.equal(await panelChecked(page, "projects"), true, "Projects is checked while open");
+    await page.locator('.dock-tab-close[data-dock-close="projects"]').click();
+    await closed("projects");
+    const noLeft = await side();
+    assert.ok(noLeft.emptyLeft && noLeft.left === 0, "closing Projects alone on the left folds that side bar: " + JSON.stringify(noLeft));
+    assert.equal(await panelChecked(page, "projects"), false, "a closed Projects is unchecked");
+    await windowPanel(page, "projects");
+    await closed("projects", false);
+    assert.ok(await front(page, "projects") && (await side()).left > 0, "Window › Panels reopens Projects");
+    await windowPanel(page, "projects");
+    await closed("projects");
+    await page.evaluate(() => WaffleNavHost.act("toggle-left"));
+    await closed("projects", false);
+    assert.ok(await isOpen("projects") && (await side()).left > 0, "the Projects panel command reopens a closed Projects");
+    assert.deepEqual(await savedClosed(), [], "nothing is left closed");
+
+    // Every command that needs Properties shows it through one helper (WaffleWorkbench.revealPanel → WaffleDock.reveal):
+    // closed while Components keeps the right side bar open, F2 rename and the Properties context-menu item bring it
+    // back to the front. Properties panel (toggle-right) keeps its meaning: an open side bar folds, and unfolding a
+    // side bar whose Properties is closed opens Properties with it.
+    const closeProperties = async () => {
+      await page.locator('[data-dock-tab="properties"]').focus();
+      await page.keyboard.press("Delete");
+      await closed("properties");
+      const st = await side();
+      assert.ok(st.right > 0 && !st.hideRight && await front(page, "components"), "Components keeps the right side bar open: " + JSON.stringify(st));
+    };
+    await page.locator('#document-tabs [data-kind="pcb"]').first().click();
+    await closeProperties();
+    await page.evaluate(() => WaffleNavHost.act("toggle-right"));
+    assert.ok((await side()).hideRight && !await isOpen("properties"), "Properties panel folds an open side bar, even with Properties closed");
+    await page.evaluate(() => WaffleNavHost.act("toggle-right"));
+    await closed("properties", false);
+    assert.ok(await front(page, "properties") && !(await side()).hideRight, "unfolding the side bar opens the closed Properties in front");
+    await closeProperties();
+    const part = await page.evaluate(() => {const h = WaffleNavHost, p = h.doc().items.find(i => i.kind === "part" && i.ref === "R1"); h.select([p.id], p.id); return p.id;});
+    await page.locator("#canvas").focus();
+    await page.keyboard.press("F2");
+    await closed("properties", false);
+    await page.waitForFunction(() => document.activeElement?.closest?.("#inspector") && document.activeElement.matches("input"));
+    assert.ok(await front(page, "properties"), "F2 rename reopens Properties in front and focuses its field");
+    await page.keyboard.press("Escape");
+    await closeProperties();
+    const at = await page.evaluate(id => {
+      const h = WaffleNavHost, p = h.doc().items.find(i => i.id === id), r = h.canvas().getBoundingClientRect(), [x, y] = h.view().worldToScreen([p.x, p.y]);
+      return {x:r.left + x, y:r.top + y};
+    }, part);
+    await page.mouse.click(at.x, at.y, {button:"right"});
+    await page.locator(".nav-menu [role^=menuitem]").filter({hasText:/^Properties/}).first().click();
+    await closed("properties", false);
+    assert.ok(await front(page, "properties") && !(await side()).hideRight, "the Properties context-menu item reopens Properties in front");
 
     // A narrow dock, VS Code style: tabs keep their full labels, the ones that do not fit leave the strip for
     // the ⋯ menu at its end, and the active tab always shows.
@@ -233,7 +316,7 @@ module.exports = async function panelsMenu(browser) {
     const listed = await rows();
     const titles = await page.evaluate(ids => ids.map(id => globalThis.WaffleDock.panels().find(p => p.id === id).title), st.hidden);
     const panelList = () => page.evaluate(() => {
-      const ids = ["projects", ...[...document.querySelectorAll(".menubar [data-dock-target]")].map(b => b.dataset.dockTarget)];
+      const ids = [...new Set(["projects", ...[...document.querySelectorAll(".menubar [data-dock-target]")].map(b => b.dataset.dockTarget)])];
       return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
     });
     const everyPanel = await panelList();

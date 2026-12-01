@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 
 async function assertCatalog(picker) {
   const ids = await picker.locator("option").evaluateAll(options => options.map(option => option.value));
@@ -103,11 +104,8 @@ module.exports = async function calculators(browser) {
     assert.deepEqual(Object.fromEntries(imported.map(d => [d.kind, d.source])), sources);
     assert.ok(imported.every(d => d.translator === "altium"));
     const ids = Object.fromEntries(imported.map(d => [d.kind, d.id]));
-    async function tab(kind) {
-      const el = page.locator('#document-tabs [data-tab="'+ids[kind]+'"]');
-      if (await el.count()) await el.click(); else await page.locator('#documents [data-doc="'+ids[kind]+'"]').first().click();
-      await page.waitForFunction(id => WaffleNavHost.currentId() === id, ids[kind]);
-    }
+    // The import shows only its report: a document opens from its tab once open, else from the Projects panel.
+    const tab = kind => openDocument(page, ids[kind]);
     await tab("pcb");
     const entry = '[data-action="calculators"]', label = /^Calculators$/;
     assert.equal(await page.locator('details[data-menu=tools] '+entry).filter({hasText:label}).count(),1,"Tools offers one calculator shortcut");

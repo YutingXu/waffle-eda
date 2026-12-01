@@ -413,12 +413,51 @@ globalThis.Waffle = (() => {
     if (Array.isArray(pins) && !pins.some(q => String(q?.number ?? "") === p)) return null;
     return p;
   }
-  // Library text ".Designator" and ".Comment" shows the placed part's designator and value.
-  function special(s, item) {
-    if (s?.kind !== "text" || typeof s.text !== "string" || s.text[0] !== ".") return s;
-    const field = s.text.toLowerCase();
-    const t = field === ".designator" ? item?.ref : field === ".comment" ? item?.value : null;
-    return t ? {...s, text: String(t)} : s;
+  // Part text: library text (symbol or footprint) that names a field of the placed part. It is kept
+  // as the source spells it and resolved where it is drawn, measured and hit, so an edit to the part
+  // shows at once. The spellings:
+  //   .Designator  .Comment                     Altium library special strings
+  //   =Name  ="Two words"  ='Two words'          Altium parameter references (whole text)
+  //   ={Name}                                   EasyEDA Pro attribute references (whole text)
+  //   >NAME  >VALUE  >ATTR                      Eagle attribute texts (whole text)
+  //   ${REFERENCE}  ${VALUE}  ${Field}           KiCad text variables, also inside a sentence
+  // A name resolves from the placed part, then its library part (case and spacing compared as
+  // partParameters compares them). Designator and Reference (Eagle NAME and PART) are the designator,
+  // Comment and Value the part's value. A name that resolves to nothing stays as written.
+  const WHOLE_REFERENCE = /^(?:\.(designator|comment)|=\s*(?:"([^"]+)"|'([^']+)'|\{([^{}]+)\}|([^\s"'{}=]+))|>([A-Za-z_][\w\-]*))$/i;
+  const TEXT_VARIABLE = /\$\{([^{}$]+)\}/g;
+  function fieldReference(text) {
+    if (typeof text !== "string" || !text) return null;
+    const m = WHOLE_REFERENCE.exec(text.trim());
+    if (m) {
+      const name = (m[1] || m[2] || m[3] || m[4] || m[5] || m[6]).trim();
+      return name ? {name, whole: true, eagle: !!m[6]} : null;
+    }
+    return /\$\{[^{}$]+\}/.test(text) ? {whole: false} : null;
+  }
+  function fieldValue(name, item, def, eagle = false) {
+    const key = paramKey(name);
+    if (!key) return null;
+    if (key === "DESIGNATOR" || key === "REFERENCE" || eagle && (key === "NAME" || key === "PART")) return item?.ref ? String(item.ref) : null;
+    if (key === "COMMENT" || key === "VALUE") {
+      const v = item?.value ?? def?.value;
+      if (v != null && v !== "") return String(v);
+    }
+    const v = parameters(item, def)[key];
+    return v != null && v !== "" ? v : null;
+  }
+  // The text a part shows for library text: partText("=\"Capacitance\"", part, def) is "22µF".
+  function partText(text, item, def) {
+    const reference = fieldReference(text);
+    if (!reference) return text;
+    if (reference.whole) return fieldValue(reference.name, item, def, reference.eagle) ?? text;
+    return text.replace(TEXT_VARIABLE, (token, name) => fieldValue(name.trim(), item, def) ?? token);
+  }
+  // A library text shape as the placed part shows it (the shape itself when nothing changes).
+  function special(s, item, def) {
+    if (s?.kind !== "text" || typeof s.text !== "string") return s;
+    const text = partText(s.text, item, def);
+    return text === s.text ? s : {...s, text};
   }
   // A board string can contain project parameters, including tokens inside a sentence.
   function projectText(project, text) {
@@ -1450,5 +1489,5 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,padsForPin,pinForPad,special,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireTaps,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireTaps,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
 })();

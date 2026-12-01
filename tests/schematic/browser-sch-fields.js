@@ -2,11 +2,13 @@
 // Part text and pens on an imported Altium schematic (run by integration-browser.cjs, --fields-only):
 // pressing a Designator or a visible parameter drags that text only, with its part outlined, in one
 // undo step; Space turns the text. Pin numbers sit above their pin lines with Altium's gap. On the
-// imported board, a component's designator silkscreen moves without the component.
+// imported board, a component's designator silkscreen moves without the component. Symbol text that names a
+// parameter (="Voltage Rating") shows its value and is hit where it is painted, so one press drags the part.
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 
 async function openFixture(browser) {
   const page = await browser.newPage({viewport: {width: 1400, height: 900}}), errors = [];
@@ -16,7 +18,8 @@ async function openFixture(browser) {
   await page.locator('dialog.sp-dialog[open] [data-start-action="import"]').click();
   await (await chooser).setFiles(path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc"));
   await page.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.kind === "schematic" && d.items.length > 10));
-  await page.locator("button.document-tab", {hasText: "PiDP11IOExpander"}).first().click();
+  // The import shows only its report: the sheet opens from the Projects panel.
+  await openDocument(page, {kind: "schematic"});
   await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && !!globalThis.WaffleSchFields);
   return {page, errors};
 }
@@ -101,6 +104,69 @@ async function parameterDrag(page) {
   assert.deepEqual(after.refAt, before.refAt, "only the pressed text moved");
   await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.deepEqual(await partState(page, at.id), before);
+}
+
+// Part text on an imported Altium symbol: Text=="Voltage Rating" names the part's parameter, shows its value,
+// and is the part's own drawing where it is painted. One plain mouse press on the drawn text drags the part,
+// a click selects it, and the document hit (hover cards, taps) agrees with the glyph boxes a press picks.
+async function partTextPress(browser) {
+  const os = require("node:os"), fs = require("node:fs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-part-text-")), file = path.join(dir, "Cap.SchDoc");
+  fs.writeFileSync(file, ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0",
+    "|RECORD=31|FontIdCount=1|Size1=10|FontName1=Times New Roman|SystemFont=1",
+    "|RECORD=1|LibReference=CAP|Location.X=100|Location.Y=100|PartCount=1|CurrentPartId=1",
+    "|RECORD=13|OwnerIndex=1|OwnerPartId=1|Location.X=95|Location.Y=100|Corner.X=105|Corner.Y=102",
+    '|RECORD=4|OwnerIndex=1|OwnerPartId=1|Location.X=110|Location.Y=105|FontID=1|Text=="Capacitance"',
+    '|RECORD=4|OwnerIndex=1|OwnerPartId=1|Location.X=110|Location.Y=95|FontID=1|Text=="Voltage Rating"',
+    "|RECORD=41|OwnerIndex=1|Location.X=110|Location.Y=90|FontID=1|IsHidden=T|Text=22uF|Name=Capacitance",
+    "|RECORD=41|OwnerIndex=1|Location.X=110|Location.Y=90|FontID=1|IsHidden=T|Text=25V|Name=Voltage Rating",
+    "|RECORD=34|OwnerIndex=1|Location.X=90|Location.Y=110|FontID=1|Text=C82|Name=Designator"].join("\r\n"));
+  const page = await browser.newPage({viewport: {width: 1400, height: 900}}), errors = [];
+  page.on("pageerror", err => errors.push(err.message));
+  try {
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    const chooser = page.waitForEvent("filechooser");
+    await page.locator('dialog.sp-dialog[open] [data-start-action="import"]').click();
+    await (await chooser).setFiles(file);
+    await page.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.kind === "schematic" && d.items.some(i => i.ref === "C82")));
+    await openDocument(page, {kind: "schematic"});
+    await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && !!globalThis.WaffleSchFields);
+    await page.evaluate(() => {const c = WaffleNavHost.doc().items.find(i => i.ref === "C82"); WaffleNavHost.zoomTo([c.x - 10, c.y - 12, c.x + 22, c.y + 12], {margin: .02});});
+    await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
+    // What the sheet paints, and the screen point at the middle of each symbol text's glyph box.
+    const drawn = await page.evaluate(() => {
+      const H = WaffleNavHost, d = H.doc(), defs = H.defs(), A = Waffle, seen = [], fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (t, ...rest) { seen.push(String(t)); return fill.call(this, t, ...rest); };
+      try { H.view().render(d, defs, {}); } finally { CanvasRenderingContext2D.prototype.fillText = fill; }
+      const c = d.items.find(i => i.ref === "C82"), def = defs.get(c.def), r = H.canvas().getBoundingClientRect();
+      const texts = def.symbol.shapes.filter(s => s.kind === "text").map(s => {
+        const t = A.special(s, c, def), q = WaffleSchAppearance.textQuad(t.text, [t.x, t.y], t.schPaint).map(p => A.world(p, c));
+        const sc = H.view().worldToScreen([(q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2]);
+        return {text: t.text, x: sc[0] + r.left, y: sc[1] + r.top};
+      });
+      const f = WaffleSchFields.quad(WaffleSchFields.find(d, defs, {id: c.id, key: "ref"})), fc = H.view().worldToScreen([(f[0][0] + f[2][0]) / 2, (f[0][1] + f[2][1]) / 2]);
+      return {seen, texts, id: c.id, ref: {x: fc[0] + r.left, y: fc[1] + r.top}};
+    });
+    assert.deepEqual(drawn.texts.map(t => t.text), ["22uF", "25V"], "the symbol text shows the parameter values");
+    assert.ok(drawn.seen.includes("25V") && !drawn.seen.some(t => t.startsWith("=")), "no reference is painted as written: " + drawn.seen);
+    const hitId = (x, y) => page.evaluate(([x, y]) => WaffleNavHost.hit(WaffleNavHost.canvas(), x, y)?.item?.id, [x, y]);
+    for (const t of [...drawn.texts, drawn.ref]) assert.equal(await hitId(t.x, t.y), drawn.id, "the document hit finds C82 under " + (t.text || "its Designator"));
+    const at = () => page.evaluate(id => {const c = WaffleNavHost.doc().items.find(i => i.id === id); return [c.x, c.y];}, drawn.id);
+    // One plain mouse press on the drawn text drags the part.
+    const before = await at(), t = drawn.texts[1];
+    await page.mouse.move(t.x, t.y);
+    await page.mouse.down();
+    for (let k = 1; k <= 8; k++) await page.mouse.move(t.x + k * 6, t.y + k * 4);
+    await page.mouse.up();
+    assert.notDeepEqual(await at(), before, "the first press on the part's text moves the part");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.deepEqual(await at(), before);
+    // A click on the text selects the part.
+    await page.evaluate(() => WaffleNavHost.select([]));
+    await page.mouse.click(drawn.texts[0].x, drawn.texts[0].y);
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [drawn.id]);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); fs.rmSync(dir, {recursive: true, force: true}); }
 }
 
 // Pin numbers in Chrome's own glyphs, all four pin directions: ink above a horizontal pin (left of a
@@ -240,4 +306,5 @@ module.exports = async function schFields(browser) {
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
   await boardLabelDrag(browser);
+  await partTextPress(browser);
 };

@@ -649,7 +649,9 @@ globalThis.WaffleSCH = (() => {
         // Gates of a multi-part library symbol: Altium counts part 0 (shared) in PARTCOUNT.
         if(libraryStream && c.partCount>2){const top=Math.max(c.partCount-1,...c.symbol.pins.map(p=>p.part||0),...c.symbol.shapes.map(s=>s.part||0));if(top>1)c.symbol.parts=top;}
         let value=param("Value")||param("Comment")||param("Part Number")||c.name;
-        if(value.startsWith("="))value=param(value.slice(1))||param("Part Number")||c.name;
+        // "=Name" and "=\"Two words\"" name another parameter (A.fieldReference).
+        const named=text=>text.startsWith("=")?A.fieldReference?.(text)?.name??text.slice(1):null;
+        if(value.startsWith("="))value=param(named(value))||param("Part Number")||c.name;
         // Undo the placed instance rotation, and its mirror, before sharing its library geometry:
         // a SchDoc stores a component's records where they are drawn on the sheet. Waffle places a
         // part by reflecting its local X and then turning it (part.mirror, part.angle; see
@@ -715,7 +717,7 @@ globalThis.WaffleSCH = (() => {
           if(c.refAt)item.refAt=normalize(c.refAt);if(c.valueAt)item.valueAt=normalize(c.valueAt);
           if(c.showRef!==undefined)item.showRef=c.showRef;if(c.showValue!==undefined)item.showValue=c.showValue;
           if(c.captions.length){
-            const resolved=caption=>caption.text.startsWith("=")?param(caption.text.slice(1))||caption.text:caption.text;
+            const resolved=caption=>caption.text.startsWith("=")?param(named(caption.text))||caption.text:caption.text;
             const valueFields=c.captions.filter(p=>p.field==="VALUE"||p.field==="COMMENT");
             const primary=valueFields.find(p=>!p.showName && resolved(p)===value);
             if(primary){
@@ -762,7 +764,7 @@ globalThis.WaffleSCH = (() => {
         sheetParams.set("DOCUMENTNAME",name);
         sheetParams.set("DOCUMENTFULLPATHANDNAME",name);
         for(const caption of settings.frame)if(caption.kind==="text"&&caption.text.startsWith("=")){
-          const value=sheetParams.get(caption.text.slice(1).toUpperCase());
+          const value=sheetParams.get((A.fieldReference?.(caption.text)?.name??caption.text.slice(1)).toUpperCase());
           caption.text=value&&value!=="*"?value:"";
         }
       }

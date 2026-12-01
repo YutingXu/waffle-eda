@@ -8,6 +8,7 @@ const {execFile} = require("node:child_process");
 const {pathToFileURL} = require("node:url");
 const exec = require("node:util").promisify(execFile);
 const serveApp = require("../support/browser-app-server.cjs");
+const {openDocument} = require("../support/open-document.cjs");
 
 const root = path.resolve(__dirname, "../..");
 const partId = "15a74096-22a5-4f23-9d9b-14f2cb390881";
@@ -37,8 +38,8 @@ async function clickBoard(page, point) {
 
 async function activateBoard(page) {
   await page.locator(".import-report:visible").waitFor();
-  const boardName = await page.evaluate(() => WaffleNavHost.project().documents.find(doc => doc.kind === "pcb").name);
-  await page.getByRole("tab", {name: boardName, exact: true}).click();
+  // The import shows only its report: the board opens from the Projects panel.
+  await openDocument(page, {kind: "pcb"});
   await page.evaluate(async () => {
     await WaffleLazy.need(["WaffleBlame", "WaffleTranslatorProvenance"]);
     const host = WaffleNavHost;

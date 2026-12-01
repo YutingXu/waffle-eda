@@ -163,6 +163,20 @@ globalThis.WaffleImportReports = (() => {
     view.querySelector("article")?.focus({preventScroll: true});
     return view;
   }
+  // An imported project opens on its report alone: no document opens a tab. The documents are in the Projects
+  // panel, where choosing one opens it, and in Close Document's list for Reopen Closed Document. The tabs
+  // hide at once, without the strip's motion, so none flashes; closing the report shows the tab of the
+  // document under it (doc-views.js). keys: WaffleVSKeys, loaded before the project was adopted.
+  function showImport(entry, keys) {
+    const view = show(entry), strip = globalThis.document?.getElementById("document-tabs");
+    if (!view || !strip) return view;
+    const ids = [];
+    for (const tab of strip.querySelectorAll(":scope > [data-tab]")) { tab.hidden = true; ids.push(tab.dataset.tab); }
+    // The document under the report is reopened last: Reopen Closed Document then always shows the document it opens.
+    const now = host.currentId();
+    keys?.hide([...ids.filter(id => id === now), ...ids.filter(id => id !== now)]);
+    return view;
+  }
   function setSourceRules(doc, rows, source) {
     const session = host.fileSession();
     let owner;
@@ -488,5 +502,5 @@ globalThis.WaffleImportReports = (() => {
     h.registerAction("import-report", () => openDocument());
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({remember, show, recent, available, retained, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
+  return Object.freeze({remember, show, showImport, recent, available, retained, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
 })();

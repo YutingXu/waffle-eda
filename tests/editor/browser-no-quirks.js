@@ -72,7 +72,7 @@ module.exports = async function noQuirks(browser) {
     const base = await page.evaluate(() => {
       const css = node => getComputedStyle(node), html = css(document.documentElement);
       const pick = sel => [...document.querySelectorAll(sel)].find(n => n.getClientRects().length && getComputedStyle(n).visibility === "visible");
-      const chrome = ["#status", ".appbar", ".document-tab", ".pane-heading h2", "#documents button, #documents summary", "#coord-x", "#zoom-value", "button"]
+      const chrome = ["#status", ".appbar", ".document-tab", ".dock-tab", ".pane-heading h2", "#documents button, #documents summary", "#coord-x", "#zoom-value", "button"]
         .map(sel => [sel, pick(sel)]).filter(([, n]) => n);
       const area = document.body.appendChild(document.createElement("textarea")), pre = document.body.appendChild(document.createElement("pre"));
       const out = {
@@ -96,7 +96,8 @@ module.exports = async function noQuirks(browser) {
     assert.equal(base.titles, 0, "no element keeps a native title tooltip");
 
     // Double- and triple-click on chrome select nothing.
-    for (const sel of ["#status", ".pane-heading h2", ".document-tab"]) {
+    // Every docked panel is titled by its tab (2026-12-01); a panel heading shows only beside other controls.
+    for (const sel of ["#status", ".dock-tab", ".document-tab"]) {
       const box = await page.locator(sel).filter({visible:true}).first().boundingBox();
       await page.mouse.click(box.x + 6, box.y + box.height / 2, {clickCount:3});
       assert.equal(await page.evaluate(() => getSelection().toString()), "", "triple-click on " + sel + " selects no text");

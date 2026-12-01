@@ -1,7 +1,6 @@
 /* Calculators panel (calculator-panel.js): docked right-pane engineering calculators built on the UI library. */
 .panel-calc {flex:1 1 0;min-height:160px;border-block-start:1px solid var(--divider);background:var(--surface);color:var(--ink);container-type:inline-size}
 .panel-calc[hidden] {display:none}
-.panel-calc.dock-tabbed > .calc-head {display:none}
 .calc-head h2 {flex:1}
 .calc-tools {display:flex;align-items:center;gap:var(--s-6);flex:none;padding:var(--s-6) var(--s-8);border-block-end:1px solid var(--line);background:var(--chrome)}
 .calc-pick {flex:1 1 auto;width:0;min-width:0}

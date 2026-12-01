@@ -107,6 +107,10 @@ globalThis.WaffleUIGallery = (() => {
     const tableScope = k.select(["All objects", "Selected objects"], {label: "Rows"}); tableScope.className = "ui-compact-field";
     const tableToolbar = k.toolbar([k.el("h2", null, "PCB List"), tableScope], {label: "PCB List"}); tableToolbar.dataset.table = "";
     const editorTabs = k.tabs(["Sensor board", "Power"], {value: "Sensor board", label: "Pane tabs"}); editorTabs.classList.add("ui-editor-tab-strip"); editorTabs.dataset.tabStrip = "pane";
+    // A dock group's strip (dock.js): one face for every group; a panel's count rides on its tab.
+    const dockTabs = k.tabs([["properties", "Properties"], ["components", "Components", 7], ["comments", "Comments", 2]], {value: "components", label: "Dock tabs"});
+    dockTabs.classList.add("ui-editor-tab-strip"); dockTabs.dataset.tabStrip = "dock";
+    for (const t of dockTabs.children) t.classList.add("editor-chrome-tab");
     // More documents than fit: the end fades and ⋯ lists them all (shell/ui/tab-overflow.js watches the strip once it is shown).
     const overflowTabs = k.tabs(["Sensor board", "Power", "USB", "CAN", "Accelerometer", "Main board"], {value: "Sensor board", label: "Documents"});
     overflowTabs.classList.add("ui-editor-tab-strip"); overflowTabs.dataset.tabStrip = "documents";
@@ -224,7 +228,8 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Editor strip", editorTabs),
         specimen("Overflowing strip", overflowBar),
         specimen("Boxed", k.tabs([["lines", "Lines"], ["optimise", "Optimise"]], {value: "lines", label: "BOM views", boxed: true})),
-        specimen("Strip", k.tabs([["bom", "Bill of Materials"], ["parts", "Parts"], ["check", "Check"]], {value: "bom", label: "Views", strip: true}))),
+        specimen("Strip", k.tabs([["bom", "Bill of Materials"], ["parts", "Parts"], ["check", "Check"]], {value: "bom", label: "Views", strip: true})),
+        specimen("Dock strip with counts", dockTabs)),
       family("chip", "Chips", "22 px, control radius; hairline off, raised neutral fill on. Never a pill or an accent fill.",
         specimen("Toggle", k.chip("Parts", {onToggle: () => {}, pressed: true}), k.chip("Wires", {onToggle: () => {}}), k.chip("Labels", {onToggle: () => {}})),
         specimen("Token", k.chip("net:GND", {onRemove: () => {}}), k.chip("layer:Top", {onRemove: () => {}}), k.chip("bad:value", {invalid: true})),
