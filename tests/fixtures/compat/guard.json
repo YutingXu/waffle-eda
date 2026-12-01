@@ -16,7 +16,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "b97dd1f21ec1e21e4c92a9a7472011c6802affed79d930f8c762318fc57e4e5d",
+  "contract": "b6e6c6051c093a7cbeefcb571667f9fca279592c660ce08fe0ead72e2ff30588",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -159,6 +159,11 @@
    "contract": "b97dd1f21ec1e21e",
    "version": "2.0",
    "why": "optional schematic curve and directive fields; schematic-curves fixture"
+  },
+  {
+   "contract": "b6e6c6051c093a7c",
+   "version": "2.0",
+   "why": "move kernel format2 and records modules into app/kernel/"
   }
  ],
  "history": [

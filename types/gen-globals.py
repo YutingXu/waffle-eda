@@ -30,12 +30,17 @@ ASSIGN = re.compile(r'^([ \t]*)globalThis\.(Waffle\w*)\s*=(?!=)\s*(\(\s*\(\s*\)\
 
 
 def scan_globals():
-    """[(name, file, start offset of the IIFE body or None)] for every top-level globalThis.WaffleX = ..."""
+    """[(name, file, src, start offset of the IIFE body or None)] for every top-level globalThis.WaffleX = ..."""
     out = []
-    directories = ('', 'analysis', 'automation', 'canvas', 'checks', 'core', 'editor', 'extension-host', 'formats', 'history', 'library', 'native-bridge', 'notebook', 'pcb', 'project', 'schematic', 'ui', 'workers')
-    paths = [path for folder in directories for path in glob.glob(os.path.join(APP, folder, "*.js"))]
+    skip_dirs = {"vendor", "pdfjs", "notebook-fonts", "presets", "locales", "fab-presets", "node_modules", "extensions"}
+    paths = []
+    for root, dirs, files in os.walk(APP):
+        dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+        for name in sorted(files):
+            if name.endswith(".js"):
+                paths.append(os.path.join(root, name))
     for path in sorted(paths):
-        base = os.path.relpath(path, APP)
+        base = os.path.relpath(path, APP).replace(os.sep, "/")
         if base in SKIP:
             continue
         src = open(path, encoding="utf-8").read()
@@ -221,7 +226,7 @@ def generate():
         names = members(bsrc[m.end():end]) if end > 0 else None
         if names:
             union = " | ".join(f'"{n}"' for n in names)
-            checks.append(f'type WaffleExportCheck_AtriumHost = WaffleExpectNone<"native/bridge.js provides members WaffleHostAPI lacks", '
+            checks.append(f'type WaffleExportCheck_WaffleHost = WaffleExpectNone<"native/bridge.js provides members WaffleHostAPI lacks", '
                           f'Exclude<{union}, keyof WaffleHostAPI>>;')
     # Globals not yet in globals.d.ts are declared here so a new module never breaks the check;
     # --check (a note in scripts/typecheck.sh) and --add list and add them.

@@ -526,7 +526,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     g.importScripts = (...names) => {
       for (const name of names) {
         const module = require(path.resolve(workerDir, name));
-        if (name === "../vendor/cfb.min.js") g.CFB = module;
+        if (name.endsWith("/cfb.min.js")) g.CFB = module;
       }
     };
     new Function(src("import-worker.js"))();
@@ -920,7 +920,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
       terminate() { this.dead = true; }
     }
     const saved = {Worker: g.Worker, document: g.document, URL: g.URL};
-    g.Worker = FakeWorker; g.document = {currentScript: {src: "file:///app/workers/import-worker-client.js"}}; g.URL ??= class { constructor(u, b) { this.href = b + "/../" + u; } };
+    g.Worker = FakeWorker; g.document = {currentScript: {src: "file:///app/packages/translator-worker/import-worker-client.js"}}; g.URL ??= class { constructor(u, b) { this.href = b + "/../" + u; } };
     const realReadSet = I.readSet; I.readSet = (...a) => { fallbackCalls++; return realReadSet(...a); };
     delete g.WaffleImport; new Function(clientSrc)();
     const Imp = g.WaffleImport, f1 = [file("demo.kicad_pcb", fixture("demo.kicad_pcb"))];

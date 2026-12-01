@@ -12,7 +12,7 @@ const vm = require("node:vm");
 const {nativeCAD} = require("../support/native-cad.cjs");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 // diff.js finds diff-worker.js beside its own script; the fake Worker stands in for it.
-globalThis.document = {currentScript: {src: "file:///atrium/app/history/diff.js"}};
+globalThis.document = {currentScript: {src: "file:///atrium/app/packages/history-diff-merge/diff.js"}};
 require("../../app/packages/history-diff-merge/diff.js");
 delete globalThis.document;
 const D = WaffleDiff;

@@ -175,16 +175,18 @@ test("ASCII PCB copper retains dimensions, layer and assigned net", () => {
 
 test("Project History summarises Altium revisions with a net identifier scope", async () => {
   const vm = require("node:vm");
-  const workerDir = path.join(__dirname, "../app/workers");
+  const stack = [path.join(__dirname, "../app/packages/history-diff-merge")];
   const worker = vm.createContext({TextDecoder, TextEncoder, atob, btoa, crypto: crypto.webcrypto});
   worker.self = worker;
   worker.importScripts = (...names) => {
     for (const name of names) {
-      const filename = path.resolve(workerDir, name);
-      vm.runInContext(fs.readFileSync(filename, "utf8"), worker, {filename});
+      const filename = path.resolve(stack[stack.length - 1], name);
+      stack.push(path.dirname(filename));
+      try { vm.runInContext(fs.readFileSync(filename, "utf8"), worker, {filename}); }
+      finally { stack.pop(); }
     }
   };
-  worker.importScripts("diff-worker.js");
+  worker.importScripts("./diff-worker.js");
 
   function revision(wireEnd) {
     const manifest = "[Design]\r\nHierarchyMode=3\r\n[Document1]\r\nDocumentPath=Main.SchDoc\r\n";

@@ -317,13 +317,15 @@ def style_declarations(path, source):
 
 def authored(path):
     suffix = Path(path).suffix
+    vendored = ("/vendor/", "/pdfjs/", "/notebook-fonts/", "/presets/")
     if suffix in {".css", ".scss", ".less"}:
-        return "/vendor/" not in path
+        return not any(v in path for v in vendored)
     return (
         path.startswith(SOURCE_ROOTS)
         and suffix in {".js", ".mjs", ".cjs", ".html", ".svelte"}
         and path not in GENERATED
-        and not path.startswith(("app/vendor/", "app/locales/", "app/extensions/packages/"))
+        and not any(v in path for v in vendored)
+        and not path.startswith(("app/locales/", "app/extensions/packages/"))
     )
 
 

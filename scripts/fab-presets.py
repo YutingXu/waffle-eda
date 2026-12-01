@@ -14,7 +14,7 @@ import sys
 from asset_files import write_asset
 
 ROOT = Path(__file__).resolve().parents[1]
-DIR = ROOT / "app" / "fab-presets"
+DIR = ROOT / "app" / "packages" / "fab-outputs" / "presets"
 GLOBAL = {"jlcpcb": "WaffleFabPresetsJLCPCB"}
 
 

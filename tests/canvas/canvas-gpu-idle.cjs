@@ -396,7 +396,7 @@ console.log("GPU region fills keep their cutouts open");
 {
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const name of ["pcb-text","stackup","viastack","board-shape","pcb-pours","panel","undo-store"]) require(appFile(name+".js"));
-  for (const name of ["mask-openings","geometry-material","resolved-geometry"]) require("../../app/pcb/"+name+".js");
+  for (const name of ["mask-openings","geometry-material","resolved-geometry"]) require(appFile(name+".js"));
   const U = WaffleUndoStore, R = WaffleResolvedGeometry;
   const project = Waffle.project("Repeated panel sources",[]), source = project.documents.find(d=>d.kind==="pcb");
   source.outline = [[0,0],[24,0],[24,16],[0,16]];
@@ -3206,7 +3206,7 @@ function renderStageAttribution() {
     return code.replace(declaration, "$1 return G.stageLeaves." + name + "(...arguments);");
   }, gpuCode).replace(sceneExport, "{render, damage, stats, views, pourCoverage, scene, L,");
   const diagnostics = ["performance-diagnostics.js", "diagnostics.js"].map(file =>
-    fs.readFileSync(path.join(__dirname, "../../app/checks", file), "utf8")).join("\n");
+    fs.readFileSync(path.join(__dirname, "../../app/shell/problems-diagnostics", file), "utf8")).join("\n");
   function rendererContext(userAgent, realText = false) {
     const context = vm.createContext({
       WafflePCBAppearance, WaffleResolvedLand, WaffleCanvasGPUPref:{decision:() => ({use:true})}, stageLeaves:leaf,

@@ -3,7 +3,7 @@
 // The standalone broker accepts the same feature declarations that the editor and MCP compile.
 const assert = require("node:assert/strict");
 require("../../app/shell/commands-keymap/command-broker.js");
-require("../../app/automation/command-catalog.js");
+require("../../app/shell/commands-keymap/command-catalog.js");
 const broker = globalThis.WaffleButter;
 const catalogue = globalThis.WaffleButterCatalog;
 const sources = ["editor", "extension", "macro", "mcp", "mcp-macro"];

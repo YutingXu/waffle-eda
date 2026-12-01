@@ -39,7 +39,7 @@ import commands as C  # noqa: E402  (mcp/commands.py)
 
 DOC_MD = ROOT / "docs" / "headless-parity.md"
 DOC_JSON = ROOT / "docs" / "headless-parity.json"
-NON_EDITOR_DIRS = {"fab-presets", "locales", "node_modules", "vendor"}
+NON_EDITOR_DIRS = {"fab-presets", "locales", "node_modules", "notebook-fonts", "pdfjs", "presets", "vendor"}
 EXTENSION_ASSETS = {("extensions", "bundled.js"), ("extensions", "manifests.js"), ("extensions", "packages")}
 NON_EDITOR_SCRIPTS = {
     "command-catalog.js", "commands-headless.js", "legacy-command-contract.js", "engine-core.js", "engine-mvp.js", "engine-simd128.js",

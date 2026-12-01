@@ -17,7 +17,7 @@ WORKERS = (
 )
 FAB_PRESET = "packages/fab-outputs/presets/jlcpcb.js"
 GUIDE = "getting-started-guide.js"
-LEGACY_COMMAND_CONTRACT = "automation/legacy-command-contract.js"
+LEGACY_COMMAND_CONTRACT = "shell/commands-keymap/legacy-command-contract.js"
 FIDELITY_MANIFEST = "tests/e2e/modules.cjs"
 
 

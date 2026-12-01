@@ -50,7 +50,7 @@ APP = ROOT / "app"
 LEGACY = ROOT / "tests/maintenance/ui-library-legacy.json"
 DATASHEET_BUNDLE = "app/datasheet-worker-source.js"
 # The library itself, theme token blocks and generated or vendored sources.
-LIBRARY = {"ui"}
+LIBRARY = ("shell", "ui")
 SKIP_FILES = {"theme.css", "worker-source.js", "engine-core.js", "engine-mvp.js", "engine-simd128.js"}
 CONTROL_CLASS = re.compile(r"\.[\w-]+-(?:btn|button|close|chip|badge|pill|tag|toggle|switch|segment|tab)s?(?![\w-])")
 CONTROL_ELEMENT = re.compile(r"(?:^|[\s>+~(,])(?:button|select|summary|input(?:\[type=(?:button|submit|reset)\])?)(?![\w-])|\[role=button\]")
@@ -163,7 +163,7 @@ def titlebar_findings():
     found = []
     for path in sorted(APP.rglob("*.css")):
         rel = str(path.relative_to(ROOT))
-        if path.relative_to(APP).parts[0] == "vendor":
+        if any(p in ("vendor", "pdfjs", "notebook-fonts", "presets") for p in path.relative_to(APP).parts):
             continue
         for sel, decls, _ in css_rules(path.read_text(encoding="utf-8")):
             props = dict(decls)
@@ -230,15 +230,19 @@ def hover_findings(stylesheets):
 def feature_css():
     for path in sorted(APP.rglob("*.css")):
         rel = path.relative_to(APP)
-        if rel.parts[0] in LIBRARY or rel.parts[0] == "vendor" or path.name in SKIP_FILES:
+        if rel.parts[:2] == LIBRARY or any(p in ("vendor", "pdfjs", "notebook-fonts", "presets") for p in rel.parts) or path.name in SKIP_FILES:
             continue
         yield path
 
 
 def feature_js():
-    directories = ('', 'analysis', 'automation', 'canvas', 'checks', 'core', 'editor', 'extension-host', 'formats', 'history', 'library', 'native-bridge', 'notebook', 'pcb', 'project', 'schematic', 'workers')
+    skip_dirs = {"vendor", "pdfjs", "notebook-fonts", "presets", "locales", "fab-presets", "node_modules", "extensions"}
     assets = runpy.run_path(str(ROOT / "scripts/prepare-assets.py"))["APP_ASSETS"]
-    paths = [p for folder in directories for ext in ("js", "mjs") for p in (APP / folder).glob("*." + ext)]
+    paths = [
+        p for ext in ("js", "mjs") for p in APP.rglob("*." + ext)
+        if not (set(p.relative_to(APP).parts[:-1]) & skip_dirs)
+        and p.relative_to(APP).parts[:2] != LIBRARY
+    ]
     for path in sorted(paths + [APP / "index.html"]):
         # The datasheet worker's authored modules are in this scan; its bundle also embeds pinned vendor code.
         if str(path.relative_to(ROOT)) == DATASHEET_BUNDLE and DATASHEET_BUNDLE in assets:
@@ -431,7 +435,7 @@ def main():
     for rel, sel in sorted(set(TITLEBAR_OK) - {(r, s) for r, s, _ in pinned}):
         problems.append(f"FAIL stale TITLEBAR_OK entry in tests/maintenance/ui-library-lint.py (the rule moved or changed): {rel} {sel}")
     authored_css = ((path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8"))
-                    for path in sorted(APP.rglob("*.css")) if "vendor" not in path.relative_to(APP).parts)
+                    for path in sorted(APP.rglob("*.css")) if not any(p in ("vendor", "pdfjs", "notebook-fonts", "presets") for p in path.relative_to(APP).parts))
     hover = set()
     for rel, sel, prop, line, why in hover_findings(authored_css):
         entry = (rel, sel, prop)

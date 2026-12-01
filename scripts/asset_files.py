@@ -30,7 +30,7 @@ APP_TOOLKIT_SOURCES = {
     'shell/ui/whole-pixels.js',
 }
 _APP_RENAMED_SOURCES = {
-    'automation/command-catalog.js': 'butter-catalog.js',
+    'shell/commands-keymap/command-catalog.js': 'butter-catalog.js',
     'packages/ai-assistant/ai-ui.js': 'butter-ai-ui.js',
     'packages/ai-assistant/ai-service.js': 'butter-ai.js',
     'packages/datasheets/datasheet-commands.js': 'butter-datasheets.js',
@@ -71,7 +71,7 @@ def app_source_files(app, pattern, *, include_toolkit=False):
     for path in app.rglob("*." + pattern.rsplit(".", 1)[-1]):
         relative = path.relative_to(app)
         parts = relative.parts
-        if not path.is_file() or parts[0] in ("vendor", "locales", "fab-presets"):
+        if not path.is_file() or any(p in ("vendor", "pdfjs", "notebook-fonts", "presets") for p in parts) or parts[0] in ("locales", "fab-presets"):
             continue
         if parts[0] == "extensions" and (len(parts) < 3 or parts[1] != "host"):
             continue

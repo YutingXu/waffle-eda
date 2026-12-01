@@ -94,7 +94,7 @@ ROWS = {
     "G03": G03,
     "G05": dict.fromkeys((APPEARANCE, *DELEGATES["G05"]), ""),
     "G09": dict.fromkeys((FILM, *DELEGATES["G09"]), ""),
-    "G17": {**{f"app/pcb/{name}.js": "segSeg2 segSeg" for name in ("router", "autorouter", "length-tuning", "polygon-pour")},
+    "G17": {**{f"app/packages/{pkg}.js": "segSeg2 segSeg" for pkg in ("pcb-routing/router", "pcb-autorouter/autorouter", "pcb-routing/length-tuning", "pcb-pours/polygon-pour")},
             "app/shell/canvas-host/canvas.js": "inside", "app/packages/drc/rules.js": "insidePolygon"},
     "G08": {APPEARANCE: "", CONNECTIVITY: "layerIndex", "app/packages/pcb-routing/length-tuning.js": "layerIndex"},
     "T01": T01, "T02": T02,

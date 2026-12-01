@@ -159,7 +159,7 @@ async function lazyFolderLinks() {
   };
   globalThis.WafflePrefs.get = key => ["butter.links","butter.slides"].includes(key);
   const invoke = (feature, id, args, mode = "read") => {
-    const spec = require("../../app/automation/descriptors/" + feature + ".json").commands.find(row=>row.id===id);
+    const spec = require("../../app/shell/commands-keymap/descriptors/" + feature + ".json").commands.find(row=>row.id===id);
     return B.invoke(feature,spec,args,{project:live,scope:live,source:"editor",mode,allowWrite:mode==="write",documentId:active,
       isCurrent:() => globalThis.WaffleNavHost.project() === live},
       receipt => receipt);

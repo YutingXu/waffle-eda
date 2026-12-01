@@ -50,7 +50,7 @@ def feature_paths(app, feature):
     if handler is None:
         return None
     slug = re.sub(r"[A-Z]", lambda match: "-" + match[0].lower(), feature)
-    return app / "automation/descriptors" / (slug + ".json"), app / handler
+    return app / "shell/commands-keymap/descriptors" / (slug + ".json"), app / handler
 
 
 def check_schema(schema, command):

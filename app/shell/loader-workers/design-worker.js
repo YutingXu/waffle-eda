@@ -142,7 +142,7 @@
   function load(...files) {
     const pending=files.filter(file=>!loaded.has(file));
     if (!pending.length) return;
-    importScripts(...pending.map(file=>"../"+file));
+    importScripts(...pending.map(file=>"../../"+file));
     for (const file of pending) loaded.add(file);
   }
   function loadModel() {
@@ -151,7 +151,7 @@
   }
   function loadCompiler() {
     load("packages/query/design-query-worker-modules.js");
-    load(...G.WaffleDesignQueryWorkerModules.map(([,file])=>file.slice(3)));
+    load(...G.WaffleDesignQueryWorkerModules.map(([,file])=>file.replace(/^(?:\.\.\/)+/,"")));
   }
   function loadRules() {
     loadModel();loadCompiler();
