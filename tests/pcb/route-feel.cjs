@@ -271,6 +271,23 @@ test("mid-segment same-net track snap for T-junctions; rotated pad bounds in sta
   delete prefs["routing.pushVias"];
 });
 
+test("Ctrl+Shift+G cycles the gloss effort of the route in progress and the preference", () => {
+  globalThis.WafflePrefs.set = (k, v) => { prefs[k] = v; };
+  try {
+    const items = [{id: "a", kind: "pad", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Top", net: "SIG"}];
+    const s = RT.begin({kind: "pcb", items}, new Map(), {net: "SIG", layer: "Top", start: [0, 0], interactive: true, width: .25});
+    assert.equal(F.glossKey(s), "Gloss on finish: Strong");
+    assert.equal(prefs["routing.glossEffort"], "strong");
+    // The route commits with the cycled effort: strong straightens the clicked jog.
+    s.move([5, 0]); s.click(); s.move([9, 4]); s.click(); s.move([10, 4]); s.click();
+    assert.equal(s.commit().add[0].points.length, 3);
+    assert.equal(F.glossKey(s), "Gloss on finish: Off");
+    // Without a session (or in a pair session) the preference cycles: off -> weak.
+    assert.equal(F.glossKey(null), "Gloss on finish: Weak (keep clicks)");
+    assert.equal(prefs["routing.glossEffort"], "weak");
+  } finally { delete globalThis.WafflePrefs.set; delete prefs["routing.glossEffort"]; }
+});
+
 test("Gloss Selected and Retrace Selected: one undo step, counts, pair tracks left to the pair commands", () => {
   require("../../app/packages/pcb-routing/diffpair.js");
   const doc = {kind: "pcb", rules: {defaults: {trackWidth: .6, clearance: .2}}, items: [

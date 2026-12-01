@@ -7151,6 +7151,22 @@
    "target": "route_gloss"
   },
   {
+   "action": "route-gloss-effort",
+   "commands": [
+    "route-gloss-effort"
+   ],
+   "labels": [
+    "Cycle gloss effort (weak, strong, off)"
+   ],
+   "menus": [],
+   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "sources": [
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "route-habits",
    "commands": [
     "route-habits"
@@ -10630,9 +10646,9 @@
  "summary": {
   "command": 123,
   "headless": 283,
-  "interactive": 319,
+  "interactive": 320,
   "missing": 0,
   "tool": 160,
-  "total": 602
+  "total": 603
  }
 }

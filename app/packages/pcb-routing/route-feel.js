@@ -553,6 +553,15 @@ globalThis.WaffleRouteFeel = (() => {
     S.glyph = {corner: st.corner, t0: clock()};
     return "Arc radius " + fmt(r) + (r <= lo + 1e-9 && want < lo ? " (minimum)" : r >= ARC_MAX - 1e-9 && want > ARC_MAX ? " (maximum)" : "");
   }
+  // Ctrl+Shift+G while routing (Altium): cycles Gloss on finish (weak, strong, off) for the route in
+  // progress and in Preferences › Routing, which later routes and Gloss Selected follow.
+  const GLOSS_NAMES = {weak: "Weak (keep clicks)", strong: "Strong", off: "Off"};
+  function glossKey(session) {
+    const list = Object.keys(GLOSS_NAMES), cur = routeOptions().glossEffort;
+    const next = session?.cycleGloss ? session.cycleGloss(1) : list[(list.indexOf(cur) + 1) % list.length];
+    try { globalThis.WafflePref?.set?.("routing.glossEffort", next); } catch { /* storage */ }
+    return "Gloss on finish: " + GLOSS_NAMES[next];
+  }
   // Timing Vision's live numbers while routing (timing-vision.js hands them over instead of a pop-up).
   function timing(m) {
     const t = !m ? "" : m.bar || !/no target/.test(m.lines?.[1] || "") ? m.lines?.[0] || "" : (m.lines?.[1] || "").replace(/ · no target$/, "");
@@ -929,6 +938,6 @@ globalThis.WaffleRouteFeel = (() => {
   // For tests and probes.
   function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}}; }
 
-  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, arcRadius, timing, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
+  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, glossKey, arcRadius, timing, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
     interpolate: (from, to, k) => mixPts(pairs(from, to), easeOut(k)), CORNER_NAMES, GLYPH_PATH});
 })();

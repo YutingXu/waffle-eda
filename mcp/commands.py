@@ -576,7 +576,7 @@ for _a in ("pcb-pad", "pcb-fill", "pcb-region", "pcb-line", "pcb-arc-center", "p
            "pcb-keepout-fill", "pcb-keepout-region", "pcb-dim-linear", "pcb-dim-aligned", "pcb-dim-radial", "pcb-dim-angular"):
     COVERAGE[_a] = (C, "add_items")
 # Keys of a live routing or tuning session.
-PATTERNS = [(re.compile(r"^route-(arc|autoshrink|back|bend|conflict|layer-next|layer-prev|mode|transition|via|via-size|width)$"), I(LIVE_ROUTE)),
+PATTERNS = [(re.compile(r"^route-(arc|autoshrink|back|bend|conflict|gloss-effort|layer-next|layer-prev|mode|transition|via|via-size|width)$"), I(LIVE_ROUTE)),
             (re.compile(r"^length-(amplitude|gap|miter|rounding|properties)"), I(CURSOR)),
             (re.compile(r"^theme-"), I(VIEW)),
             # Camera and mouse (app/shell/canvas-host/camera.js, minimap.js): pans, saved views, view history, last alert.

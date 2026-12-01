@@ -2443,6 +2443,7 @@
         routeMode=modes[(modes.indexOf(routeMode||modes[0])+1)%modes.length];
         info(routeMode==="free"?"Free-angle routing":routeMode+"° routing");draw();return;}
       case "route-conflict":if(routeArm)routeArm.steps++;else cycleConflict(1);return;
+      case "route-gloss-effort":if(globalThis.WaffleRouteFeel){info(WaffleRouteFeel.glossKey(routeSession));draw();}return;
       case "route-layer-next":case "route-layer-prev":{
         if(!routeSession)return;const ls=currentLayers();if(ls.length<2)return;
         const k=ls.indexOf(layer),step=action==="route-layer-next"?1:-1;routerLayer(ls[(k+step+ls.length)%ls.length]);return;}

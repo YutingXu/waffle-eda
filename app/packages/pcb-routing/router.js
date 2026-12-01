@@ -2020,6 +2020,8 @@ globalThis.WaffleRouter = (() => {
       },
       cycleCorner(step = 1) { st.corner = CORNERS[(CORNERS.indexOf(st.corner) + CORNERS.length + step) % CORNERS.length]; st.last = null; return st.corner; },
       toggleBend() { st.bend = !st.bend; st.bendLockedAt = legEnd(); st.last = null; return st.bend; },
+      // Altium Ctrl+Shift+G: cycles the gloss effort this route commits with (weak, strong, off).
+      cycleGloss(step = 1) { const E = ["weak", "strong", "off"]; st.glossEffort = E[(E.indexOf(st.glossEffort) + E.length + step) % E.length]; return st.glossEffort; },
       cycleMode(step = 1) { st.mode = MODES[(MODES.indexOf(st.mode) + MODES.length + step) % MODES.length]; st.last = null; return st.mode; },
       setMode(m) { if (MODES.includes(m)) { st.mode = m; st.last = null; } return st.mode; },
       setCorner(c) { if (CORNERS.includes(c)) { st.corner = c; st.last = null; } return st.corner; },

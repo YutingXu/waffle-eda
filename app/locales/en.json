@@ -471,6 +471,7 @@
   "cmd.route-diffpair": "Interactive differential pair routing",
   "cmd.route-diffpair.short": "Differential pair",
   "cmd.route-gloss": "Gloss selected tracks",
+  "cmd.route-gloss-effort": "Cycle gloss effort (weak, strong, off)",
   "cmd.route-layer-next": "Next routing layer",
   "cmd.route-layer-prev": "Previous routing layer",
   "cmd.route-mode": "Cycle 90°, 45° and free-angle modes",
