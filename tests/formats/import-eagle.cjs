@@ -208,8 +208,8 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
 }
 
 // Eagle joins a power pin (direction pwr) that no net references to the net named after the pin, on
-// every sheet and ignoring case; a power pin wired to another net stays there. The join is a
-// zero-length named wire on the pin, as the KiCad importer makes for hidden power inputs.
+// every sheet and ignoring case; a power pin wired to another net stays there, without a review row.
+// The join is a zero-length named wire on the pin, as the KiCad importer makes for hidden power inputs.
 {
   const sch = `<?xml version="1.0"?><eagle version="9.6.2"><drawing><schematic><libraries><library name="L">
     <packages><package name="SO8">${[1, 2, 3, 4, 5, 6, 7].map(n => `<smd name="${n}" x="${n}" y="0" dx="0.5" dy="0.5" layer="1"/>`).join("")}</package>
@@ -253,13 +253,66 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.equal(nets.netOf(s1.id, U1.id, "1"), nets.netOf(s2.id, R1.id, "2"), "the joined VCC is the VCC of sheet 2");
   assert.notEqual(nets.netOf(s1.id, U1.id, "1"), nets.netOf(s1.id, U1.id, "3"));
   const review = kind => rows.filter(x => x.kind === kind && /review/.test(x.reason || ""));
-  assert.equal(rows.filter(x => /review/.test(x.reason || "")).length, 2, "one row for the wired-elsewhere pin, one for the unplaced power gate");
-  assert.equal(review("pinref")[0]?.status, "approximated");
-  assert.match(review("pinref")[0].reason, /Power pin VDD is wired to net VCC_3V3, not to the net named after it/);
+  assert.equal(rows.filter(x => /review/.test(x.reason || "")).length, 1, "one row, for the unplaced power gate; the pin wired elsewhere is no review");
   assert.equal(review("part")[0]?.status, "approximated");
   assert.match(review("part")[0].reason, /Gate P \(add level request\) is not placed; Eagle joins its power pins VBAT, AGND to the nets named after them/);
-  assert.ok(["Unwired power pins joined", "Power pins wired to a net with another name", "Power pins of gates that are not placed"].every(t => r.notes.some(n => n.startsWith(t))));
-  console.log("PASS Eagle power pins: unwired pins join their named nets across sheets; wired-elsewhere pins and unplaced power gates are reported");
+  assert.ok(["Unwired power pins joined", "Power pins of gates that are not placed"].every(t => r.notes.some(n => n.startsWith(t))));
+  assert.ok(!r.notes.some(n => /another name/.test(n)));
+  console.log("PASS Eagle power pins: unwired pins join their named nets across sheets; unplaced power gates are reported");
+}
+
+// Eagle connects by pin reference, not by where things lie. An unwired power pin that the end of
+// another net's wire touches gets no join (it would merge that net into GND) and is reported; a shared
+// power gate (add level request, placed on gate A) joins its pins on every gate, once per place.
+{
+  const sch = `<?xml version="1.0"?><eagle version="9.6.2"><drawing><schematic><libraries><library name="L">
+    <packages><package name="DIP14">${[1, 2, 3, 4, 5, 6, 7, 14].map(n => `<pad name="${n}" x="${n}" y="0" drill="0.8"/>`).join("")}</package>
+      <package name="SO3">${[1, 2, 3].map(n => `<smd name="${n}" x="${n}" y="0" dx="0.5" dy="0.5" layer="1"/>`).join("")}</package>
+      <package name="R0603"><smd name="1" x="-0.8" y="0" dx="0.9" dy="0.9" layer="1"/><smd name="2" x="0.8" y="0" dx="0.9" dy="0.9" layer="1"/></package></packages>
+    <symbols>
+      <symbol name="NAND"><pin name="I1" x="-7.62" y="2.54" length="short" direction="in"/><pin name="I2" x="-7.62" y="-2.54" length="short" direction="in"/><pin name="O" x="7.62" y="0" length="short" direction="out" rot="R180"/></symbol>
+      <symbol name="PWRN"><pin name="VCC" x="0" y="7.62" length="short" direction="pwr" rot="R270"/><pin name="GND" x="0" y="-7.62" length="short" direction="pwr" rot="R90"/></symbol>
+      <symbol name="ODD"><pin name="VDD" x="-7.62" y="2.54" length="short" direction="pwr"/><pin name="GND" x="-7.62" y="-2.54" length="short" direction="pwr"/><pin name="X" x="7.62" y="0" length="short" rot="R180"/></symbol>
+      <symbol name="R"><pin name="1" x="-5.08" y="0" length="short" direction="pas"/><pin name="2" x="5.08" y="0" length="short" direction="pas" rot="R180"/></symbol>
+    </symbols>
+    <devicesets>
+      <deviceset name="7400" prefix="IC"><gates><gate name="A" symbol="NAND" x="0" y="0"/><gate name="B" symbol="NAND" x="0" y="0"/><gate name="P" symbol="PWRN" x="0" y="0" addlevel="request"/></gates>
+        <devices><device name="N" package="DIP14"><connects><connect gate="A" pin="I1" pad="1"/><connect gate="A" pin="I2" pad="2"/><connect gate="A" pin="O" pad="3"/><connect gate="B" pin="I1" pad="4"/>
+          <connect gate="B" pin="I2" pad="5"/><connect gate="B" pin="O" pad="6"/><connect gate="P" pin="GND" pad="7"/><connect gate="P" pin="VCC" pad="14"/></connects></device></devices></deviceset>
+      <deviceset name="ODD" prefix="U"><gates><gate name="G$1" symbol="ODD" x="0" y="0"/></gates>
+        <devices><device name="" package="SO3"><connects><connect gate="G$1" pin="VDD" pad="1"/><connect gate="G$1" pin="GND" pad="2"/><connect gate="G$1" pin="X" pad="3"/></connects></device></devices></deviceset>
+      <deviceset name="R" prefix="R"><gates><gate name="G$1" symbol="R" x="0" y="0"/></gates>
+        <devices><device name="" package="R0603"><connects><connect gate="G$1" pin="1" pad="1"/><connect gate="G$1" pin="2" pad="2"/></connects></device></devices></deviceset>
+    </devicesets></library></libraries>
+    <parts><part name="IC1" library="L" deviceset="7400" device="N"/><part name="U5" library="L" deviceset="ODD" device=""/><part name="R2" library="L" deviceset="R" device=""/></parts>
+    <sheets><sheet><instances>
+      <instance part="IC1" gate="A" x="50.8" y="50.8"/><instance part="IC1" gate="P" x="50.8" y="50.8"/><instance part="IC1" gate="B" x="101.6" y="50.8" rot="R90"/>
+      <instance part="U5" gate="G$1" x="50.8" y="101.6"/><instance part="R2" gate="G$1" x="25.4" y="99.06"/></instances>
+      <nets><net name="SIG"><segment><pinref part="R2" gate="G$1" pin="2"/><wire x1="43.18" y1="99.06" x2="30.48" y2="99.06" width="0.1524" layer="91"/></segment></net></nets>
+    </sheet></sheets></schematic></drawing></eagle>`;
+  const rows = [];
+  const [r] = I.readSet([{name: "power-overlap.sch", bytes: enc.encode(sch)}], {fidelity: {add: (kind, status, source, reason) => rows.push({kind, status, source, reason})}});
+  const p = A.project("Eagle"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+  const [s] = r.documents, defs = new Map(r.library.map(d => [d.id, d])), c = A.connectivity(s, defs);
+  const part = (ref, unit) => s.items.find(i => i.ref === ref && (unit == null || i.unit === unit)), U5 = part("U5"), R2 = part("R2");
+  // U5 GND (no pin reference) lies on the end of SIG's wire: no join, so SIG stays apart from GND.
+  assert.equal(c.byPin.get(U5.id + "/1"), "VDD", "the untouched power pin is joined");
+  assert.ok(!s.items.some(i => i.implicitNet && i.net === "GND" && nearP(i.points[0], A.world([-7.62, 2.54], U5))), "the touched power pin gets no join");
+  assert.ok(!c.nets.some(n => n.conflict), "no net carries two names");
+  const nets = WaffleHierarchy.compile(p, {defs});
+  assert.notEqual(nets.netOf(s.id, R2.id, "2"), nets.netOf(s.id, part("IC1", 1).id, "7"), "SIG is not merged into GND");
+  const touched = rows.filter(x => x.kind === "instance" && /touches/.test(x.reason || ""));
+  assert.equal(touched.length, 1);
+  assert.equal(touched[0].status, "approximated");
+  assert.match(touched[0].reason, /Power pin GND is on no net, so Eagle joins it to GND, but net SIG touches it there; .*review the connection\./);
+  assert.ok(r.notes.some(n => n.startsWith("Unwired power pins that another net touches are not joined")));
+  // The shared power pins VCC (14) and GND (7) join on gate A and on gate B (turned), once each.
+  for (const unit of [1, 2]) assert.deepEqual(["14", "7"].map(n => c.byPin.get(part("IC1", unit).id + "/" + n)), ["VCC", "GND"], "shared power pins join on unit " + unit);
+  const joins = s.items.filter(i => i.implicitNet).map(i => i.net + " " + A.pointKey(i.points[0]));
+  assert.equal(joins.length, 5, "VCC and GND on each gate, and U5 VDD");
+  assert.equal(new Set(joins).size, joins.length, "no place is joined twice");
+  assert.ok(!rows.some(x => /not placed/.test(x.reason || "")), "the shared power gate is placed with its part");
+  console.log("PASS Eagle power pins: a pin touched by another net's wire is not joined and is reported; shared power pins join on every gate");
 }
 
 assert.throws(() => I.read("lib.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library/></drawing></eagle>')), /No supported documents/);
