@@ -273,7 +273,7 @@ function probeGpuStrokes(GPU, PCB, doc) {
 
 globalThis.waffleGpuPixels = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, padCaptions, emptyBandPan, partLettering, textObjects, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
+  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, padCaptions, emptyBandPan, partLettering, textObjects, guides, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
   const selected = o.robustness && new Set(o.robustness);
   if (selected) for (const name of selected) {
     if (!Object.hasOwn(lifecycle,name)) throw new Error("Unknown GPU robustness check: " + name);
@@ -1847,6 +1847,85 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       else okLifecycle(key,"a pan to a text object uploads no texture and matches the settled frame; selection and the small-text box show");
     } catch (error) { failLifecycle(key,String(error?.message || error)); }
     finally { view.dispose(); canvas.remove(); }
+  }
+
+  // Keep-outs, footprint cutouts and dimensions are retained geometry: a pan to them uploads no texture, and
+  // they sit where the 2D engine paints them, at two scales and on a flipped board.
+  async function guides() {
+    const key = "guides", priorFault = globalThis.__waffleGpuFault;
+    const setFault = fault => { if (fault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = fault; };
+    await WaffleLazy.need("WafflePCBText"); await WaffleLazy.need("WafflePCBDraw");
+    const D = WafflePCBDraw, board = Waffle.sheet("pcb","Guides");
+    board.outline = [[-16,-12],[16,-12],[16,12],[-16,12]];
+    const part = (id,x,y,angle,mirror) => ({id,kind:"part",def:"guide-part",layer:mirror?"Bottom":"Top",x,y,angle,mirror,showRef:false,showValue:false});
+    board.items = [
+      {id:"area",kind:"graphic",layer:"Top",keepout:true,fill:true,closed:true,points:[[-9,-6],[-3.5,-6.4],[-2.2,-2.1],[-5.5,-.6],[-9.4,-2.3]]},
+      {id:"band",kind:"graphic",layer:"Top",keepout:true,width:.7,points:[[-9,1.2],[-5.2,2.9],[-2.1,1.1],[-2.4,4.6]]},
+      part("upright",2.6,-3.4,18,false), part("turned",2.9,3.2,112,true),
+      D.dimensionItem("linear",[[5.6,-5.8],[9.3,-4.9]],{id:"linear",layer:"Mechanical 2",offset:-1.4,textHeight:.9}),
+      D.dimensionItem("aligned",[[5.4,-1.2],[8.9,.9]],{id:"aligned",layer:"Mechanical 2",offset:.9,textHeight:.8}),
+      D.dimensionItem("radial",[[6.4,3.6],[7.5,4.5]],{id:"radial",layer:"Mechanical 2",textHeight:.8}),
+      D.dimensionItem("angular",[[-12.6,3.2],[-10.4,3.3],[-11.6,5.6]],{id:"angular",layer:"Mechanical 2",textHeight:.7})
+    ];
+    const defs = new Map([["guide-part",{footprint:{pads:[{number:"1",layer:"Top",shape:"rect",x:-1.2,y:0,w:.7,h:.9}],shapes:[
+      {kind:"path",layer:"Mechanical 2",cutout:true,closed:true,points:[[-.2,-1],[1.5,-1],[1.5,.2],[-.2,.2]]},
+      {kind:"path",layer:"Top",keepout:true,fill:true,closed:true,points:[[-2,.5],[.4,.5],[1.1,1.6],[-2,1.6]]}
+    ]}}]]);
+    const rest = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:false,netNames:false,layer:"Top"};
+    const stages = [], make = () => {
+      const stage = document.createElement("div"), canvas = document.createElement("canvas");
+      stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:520px;height:360px";
+      canvas.style.cssText = "display:block;width:100%;height:100%";
+      stage.append(canvas); document.body.append(stage);
+      const view = WaffleCanvas.create(canvas);
+      stages.push({stage,view});
+      return {canvas,view,I:view.internals()};
+    };
+    // One view holds the retained guides, the other the 2D engine's.
+    const retained = make(), painted = make();
+    const surface = ({view,I}, pose, fault, opts = {}) => {
+      setFault(fault);
+      view.restoreCamera({cx:0,cy:0,...pose}); view.render(board,defs,{...rest,...opts});
+      const c = GPU().composite(I);
+      if (!c) throw Error("no GPU frame for guides");
+      return c;
+    };
+    const frame = (...args) => { const c = surface(...args); return c.getContext("2d").getImageData(0,0,c.width,c.height).data; };
+    // Pixels whose largest channel moves by more than 96 levels: a guide's ink present in one frame only.
+    const strong = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2])) > 96) n++; return n; };
+    const none = {hidden:new Set(["Top","Bottom","Mechanical 2"])};
+    try {
+      const rows = [];
+      for (const [id,pose] of [["near",{scale:22,referenceScale:22}],["flipped",{scale:22,referenceScale:22,flipped:true}],["far",{scale:9,referenceScale:9}]]) {
+        const shown = frame(retained,pose), bare = frame(retained,pose,undefined,none), reference = frame(painted,pose,"guides2D");
+        // Thin dashes and hatch lines move edge pixels. Guides out of place would differ by about twice their ink.
+        rows.push({id,ink:strong(shown,bare),referenceInk:strong(reference,bare),apart:strong(shown,reference)});
+        if (o.images === true) (out.images ??= {})["guides." + id] = {"2d":surface(painted,pose,"guides2D").toDataURL("image/png"),gpu:surface(retained,pose).toDataURL("image/png"),diff:surface(retained,pose,undefined,none).toDataURL("image/png")};
+      }
+      setFault(undefined);
+      const {view,I,canvas} = retained, opts = {...rest,noReuse:false};
+      view.restoreCamera({cx:40,cy:0,scale:22,referenceScale:22}); view.render(board,defs,rest);
+      const gl = canvas.previousElementSibling?.getContext("webgl2");
+      if (!gl) throw Error("no GPU drawing context");
+      const upload = gl.texSubImage2D, shot = () => GPU().composite(I)?.toDataURL();
+      let textures = 0, moving;
+      gl.texSubImage2D = function (...args) {
+        if (args.at(-1) === canvas || args.at(-1) instanceof ImageData) textures++;
+        return upload.apply(this,args);
+      };
+      try { view.pan(880,0); view.moving(); view.render(board,defs,opts); moving = shot(); }
+      finally { gl.texSubImage2D = upload; }
+      const at = view.camera(), exact = extra => { view.restoreCamera(at); view.render(board,defs,{...rest,...extra}); return shot(); };
+      const settled = exact(), selected = ["area","band","upright","linear"].every(id => exact({selected:id}) !== settled);
+      out.guides = {textures,textUpload:GPU().resourceCounters(I).textUpload,retained:!!moving && moving === settled,selected,rows};
+      const placed = rows.every(row => row.ink > 400 && row.referenceInk > 400 && row.apart < row.referenceInk * .6);
+      if (textures || !moving || moving !== settled || !selected || !placed) failLifecycle(key,JSON.stringify(out.guides));
+      else okLifecycle(key,"keep-outs, cutouts and dimensions upload no texture, sit where the 2D engine paints them at two scales and flipped, and take the selection colour");
+    } catch (error) { failLifecycle(key,String(error?.message || error)); }
+    finally {
+      setFault(priorFault);
+      for (const {stage,view} of stages) { view.dispose(); stage.remove(); }
+    }
   }
 
   async function drcMarkerPan() {

@@ -286,6 +286,48 @@ void main(){
 }`, HEAD + KIND + `
 flat in float v_k, v_st, v_kind, v_fade; uniform vec3 u_color, u_sel, u_board; uniform float u_alpha; out vec4 o;
 void main(){float a=u_alpha*v_fade*kindAlpha(v_kind);o=vec4((v_k>.5?u_board:v_st>.5?u_sel:u_color)*a,a);}`],
+    // A dashed guide line (a keep-out's boundary or spine, a footprint cutout's outline), as Canvas dashes it:
+    // a, b | width (mm), least width (CSS px), the path's length before this segment (mm), dash (CSS px) |
+    // gap (CSS px), alpha, 1 on a cutout guide (hidden with u_guides 0). Dashes have round ends.
+    dash: [HEAD + CLIP + `
+layout(location=0) in vec4 i_a; layout(location=1) in vec4 i_b; layout(location=2) in vec4 i_c; layout(location=3) in vec2 i_st;
+uniform float u_guides;
+out vec2 v_uv; flat out float v_len, v_hw, v_st; flat out vec4 v_dash;
+void main(){
+  vec2 a=i_a.xy, d=i_a.zw-a; float len=length(d);
+  vec2 t=len>0.?d/len:vec2(1.,0.), n=vec2(-t.y,t.x);
+  float hw=.5*max(i_b.x,i_b.y/u_scale), e=hw+1.5/u_cam.z;
+  float along=(gl_VertexID&1)==1?len+e:-e, side=(gl_VertexID&2)==2?1.:-1.;
+  v_uv=vec2(along,side*e); v_len=len; v_hw=hw; v_st=i_st.x;
+  v_dash=vec4(i_b.w/u_scale,i_c.x/u_scale,i_b.z,i_c.y);
+  gl_Position=i_st.x<-.5||i_c.z>.5&&u_guides<.5?vec4(2.,2.,2.,1.):clip(a+t*along+n*side*e);
+}`, HEAD + `
+in vec2 v_uv; flat in float v_len, v_hw, v_st; flat in vec4 v_dash;
+uniform vec4 u_cam; uniform vec3 u_color, u_sel; uniform float u_alpha; out vec4 o;
+void main(){
+  float px=1./u_cam.z, x=clamp(v_uv.x,0.,v_len), period=v_dash.x+v_dash.y;
+  float m=mod(v_dash.z+x,period);
+  // Along the path to the nearest dash; past a path end, to that end.
+  float gap=m<=v_dash.x?0.:min(m-v_dash.x,period-m);
+  float c=clamp(.5-(length(vec2(gap+abs(v_uv.x-x),v_uv.y))-v_hw)/px,0.,1.);
+  float a=c*u_alpha*v_dash.w; if(a<=0.)discard;
+  o=vec4((v_st>.5?u_sel:u_color)*a,a);
+}`],
+    // A hatched keep-out area (WafflePCBDraw.drawKeepout): vertex | hatch coordinate (mm: x + y from the
+    // area's box corner, in the shape's own axes) | the box's width plus height. One-pixel lines at 45 degrees,
+    // 8 CSS px apart, or a 400th of the box where that is wider.
+    hatch: [HEAD + CLIP + `
+layout(location=0) in vec4 a_p; layout(location=1) in vec2 a_st;
+out float v_c; flat out float v_st, v_extent;
+void main(){v_c=a_p.z;v_extent=a_p.w;v_st=a_st.x;gl_Position=a_st.x<-.5?vec4(2.,2.,2.,1.):clip(a_p.xy);}`, HEAD + `
+in float v_c; flat in float v_st, v_extent;
+uniform vec4 u_cam; uniform float u_scale, u_alpha; uniform vec3 u_color, u_sel; out vec4 o;
+void main(){
+  float pitch=max(8./u_scale,v_extent/400.), px=1./u_cam.z;
+  float d=abs(v_c-pitch*floor(v_c/pitch+.5))*.70710678;
+  float a=clamp(.5-(d-.5/u_scale)/px,0.,1.)*u_alpha; if(a<=0.)discard;
+  o=vec4((v_st>.5?u_sel:u_color)*a,a);
+}`],
     // A pad caption's glyph, one cell of the distance-field atlas (glyphCell): pad centre, the cell's top-left
     // from it (mm, y down, never mirrored) | mm per atlas pixel, the scales it shows between, 1 on a via |
     // the cell's atlas origin. The caption stays upright and unmirrored on a flipped board, as padText draws it.
@@ -598,9 +640,13 @@ void main(){
   const TEXT = ["xtri", "xseg"];
   // Pad captions (number and net name), drawn after the layer's lands and under its lettering.
   const CAPTIONS = ["cap"];
+  // Keep-out and cutout guides: hatched areas, translucent bands, dashed lines.
+  const GUIDES = ["kfill", "kband", "kdash"];
+  const displayUnits = () => { try { return G.WaffleNavHost?.units?.() === "mil" ? "mil" : "mm"; } catch { return "mm"; } };
   // Whether pad captions show net names (opts.netNames), for the scene being built or updated.
   let captionNets = true;
-  // Objects the 2D canvas keeps (text, keepouts, dimensions).
+  // Objects the 2D canvas can keep (text, keepouts, dimensions): retained here once their modules have loaded
+  // (S.vectorText), until then painted by drawBoard in the text bands.
   const twoD = i => i.kind === "label" || i.kind === "netlabel" || i.kind === "part" || i.dimension || (i.keepout === true && i.points);
   const marked = i => i.kind === "via" && (i.ipc4761 || i.backdrill);
   const {boardLayer, layerRank} = PCB;
@@ -612,7 +658,24 @@ void main(){
   const projectedId = (c,owner) => c.panel ? G.WafflePanel.projectedItem(c.panel,owner) :
     owner.kind==="item" && owner.documentId===c.doc.id && !owner.instancePath.length ? owner.id : undefined;
   // Lettering depends on modules that can load after the first scene.
-  const textModules = () => [G.WafflePCBText, G.WafflePCBTextRich, G.WaffleDesignators];
+  const textModules = () => [G.WafflePCBText, G.WafflePCBTextRich, G.WaffleDesignators, G.WafflePCBDraw];
+  // Keep-outs, cutouts and dimensions are retained geometry once WafflePCBDraw, which defines their look, has
+  // loaded. (Faults "guides2D" and "text2D" keep them with the 2D engine, for the tests of that path: "text2D"
+  // stands for a page whose lettering and drawing modules have not loaded.)
+  const retainGuides = () => !fault("guides2D") && !fault("text2D") && !!G.WafflePCBDraw;
+  // A dimension's lines, arrowheads and value (WafflePCBDraw.drawDimension) as lettering rows; null while its
+  // value needs the 2D engine's font.
+  function dimensionLettering(i) {
+    const g = G.WafflePCBDraw.dimensionGeometry(i, {units: displayUnits()}), layer = boardLayer(i), width = i.width || .1;
+    const rows = [{layer, net: "", minScale: 0, strokes: g.lines.map(points => ({points, width, minPx: 1})), regions: g.arrows}];
+    if (g.text) {
+      const size = g.text.size, strokes = G.WafflePCBText?.strokeText?.(g.text.label, g.text.at, g.text.angle, size, "center")?.strokes;
+      if (!strokes?.length) return null;
+      // Shown above 2.5 px tall.
+      rows.push({layer, net: "", minScale: size > 0 ? 2.5 / size : 0, strokes: strokes.map(points => ({points, width: size * .12, minPx: 1})), regions: []});
+    }
+    return rows;
+  }
   function scene(c, geometry) {
     return {id: ++nextScene, cache: c, rev: c.rev, lib: c.lib, defs: c.defs, geometry, geometryRevision: geometry?.revision,
       geometryProvider: G.WaffleResolvedGeometry, layers: new Map(), recs: new Map(), nets: new Map([["", 0]]), netNames: [""],
@@ -620,6 +683,7 @@ void main(){
       outline: null, docSig: null, stKey: null, stSel: null, fresh: [], two: null, byId: c.byId, built: 0, active: "Top", dep: new Map(), awaitingMarks: null, maxPad: 0,
       textRev: c.rev, padRev: c.rev, stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null,
       vectorText: new Set(), plainParts: new Set(), textBoxes: new Map(), textModules: textModules(),
+      guides: retainGuides(), units: displayUnits(),
       // Captions are glyph instances where the page can rasterize the caption font, else the 2D engine's.
       // (Fault "captions2D" keeps them there, for the tests of that path.)
       captions: !fault("captions2D") && !!glyphCell(600, "0"), captionNets};
@@ -633,14 +697,14 @@ void main(){
       const rep = span === layer ? null : {fromLayer: item.fromLayer, toLayer: item.toLayer};
       l = {layer, rep, blind: !!rep && PCB.partialSpan(rep),
         tri: buffer("tri"), seg: buffer("seg", 1), blob: buffer("blob"), viaMarks: buffer("blob"), ptri: buffer("tri"), pseg: buffer("seg"), pblob: buffer("blob"),
-        xtri: buffer("tri"), xseg: buffer("seg"), cap: buffer("blob")};
-      for (const name of [...ITEMS, ...PARTS, ...TEXT, ...CAPTIONS]) l[name].geometry = true;
+        xtri: buffer("tri"), xseg: buffer("seg"), cap: buffer("blob"), kfill: buffer("tri"), kband: buffer("seg"), kdash: buffer("blob")};
+      for (const name of [...ITEMS, ...PARTS, ...TEXT, ...CAPTIONS, ...GUIDES]) l[name].geometry = true;
       S.layers.set(span, l);
     }
     return l;
   }
   const netOf = (S, n) => { if (!n) return 0; let v = S.nets.get(n); if (v == null) { v = S.nets.size; S.nets.set(n, v); S.netNames.push(n); } return v; };
-  function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; for (const k of TEXT) yield l[k]; for (const k of CAPTIONS) yield l[k]; } yield S.edge; yield S.air; }
+  function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; for (const k of TEXT) yield l[k]; for (const k of CAPTIONS) yield l[k]; for (const k of GUIDES) yield l[k]; } yield S.edge; yield S.air; }
 
   // The ring a filled shape triangulates. An exact region's cutouts stay open, as in the 2D
   // even-odd fill: each hole joins the ring by a slit to the first edge to its right.
@@ -755,11 +819,38 @@ void main(){
         if (!(t.minScale >= l.xseg.textFrom)) l.xseg.textFrom = l.xtri.textFrom = t.minScale;
         for (const stroke of t.strokes) {
           const pts = stroke.points;
-          if (pts.length === 1) put(l.xseg, [pts[0][0], pts[0][1], pts[0][0], pts[0][1], stroke.width, .8, kind, 0], net);
-          else segs(l.xseg, pts, false, stroke.width, .8, kind, net, id);
+          const least = stroke.minPx ?? .8;
+          if (pts.length === 1) put(l.xseg, [pts[0][0], pts[0][1], pts[0][0], pts[0][1], stroke.width, least, kind, 0], net);
+          else segs(l.xseg, pts, false, stroke.width, least, kind, net, id);
         }
         for (const ring of t.regions) if (ring.length > 2) fill(l.xtri, ring, false, kind, net, id);
         if (t.preview) { l.xtri.textBoxes = true; fill(l.xtri, t.preview, false, -kind, net, id); }
+      }
+    };
+    // A dashed one-pixel-or-wider line along a path: dash and gap in CSS px, the phase running on along the path.
+    const dashes = (l, pts, closed, width, dash, gap, cutout, net, tf) => {
+      let along = 0;
+      for (let k = 1; k < pts.length + (closed ? 1 : 0); k++) {
+        const a = tf(pts[k - 1]), b = tf(pts[k % pts.length]);
+        put(l.kdash, [a[0], a[1], b[0], b[1], width, 1, along, dash, gap, 1, cutout ? 1 : 0, 0], net);
+        along += Math.hypot(b[0] - a[0], b[1] - a[1]);
+      }
+    };
+    // WafflePCBDraw.drawKeepout: an area is hatched inside a dashed boundary; a line or arc is a band at 35 %
+    // with a dashed spine.
+    const keepout = (l, s, net, tf) => {
+      const pts = s.points || [];
+      if (pts.length < 2) return;
+      if (s.fill && pts.length > 2) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const q of pts) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+        for (const triangle of G.Waffle.triangulateRing(pts, undefined, "paint")) for (const q of triangle) {
+          const at = tf(q); put(l.kfill, [at[0], at[1], q[0] + q[1] - x0 - y0, x1 - x0 + y1 - y0], net);
+        }
+        dashes(l, pts, true, 0, 6, 4, false, net, tf);
+      } else {
+        segs(l.kband, pts, !!s.closed, s.width || 0, 1, 0, net, tf);
+        dashes(l, pts, !!s.closed, 0, 6, 4, false, net, tf);
       }
     };
     // After the lands, so an object's slots stay in a few runs.
@@ -778,7 +869,14 @@ void main(){
       for (const group of PCB.footprintLayers(i, fp)) {
         const l = L(S, group.layer);
         for (const s of group.shapes) {
-          if (s.kind === "text" || s.cutout || s.keepout) continue;
+          if (s.kind === "text") continue;
+          // drawShape: a keep-out shape, else a cutout's dashed outline.
+          if (s.cutout || s.keepout) {
+            if (!S.guides) continue;
+            if (s.keepout) keepout(l, s, netOf(S, s.net), tf);
+            else if (s.points?.length > 1) dashes(l, s.points, true, s.width || 0, 4, 3, true, netOf(S, s.net), tf);
+            continue;
+          }
           // Native style-only overlay outlines use the beta GPU hairline.
           // The ordinary 2D pen also drives the vector print output.
           const legacySilk = s.style === "silk" && !s.layer && s.width == null && (s.closed || s.fill);
@@ -803,10 +901,19 @@ void main(){
       const lettering = fault("text2D") ? null : G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
       if (lettering) {
         letters(lettering);
-        // With its lettering here, only a part's cutouts and keepouts are left for the 2D engine.
-        if (!PCB.footprintLayers(i, fp).some(group => group.shapes.some(shape => shape.cutout || shape.keepout))) S.plainParts.add(i.id);
+        // With its lettering here, only cutouts and keepouts that are not retained are left for the 2D engine.
+        if (S.guides || !PCB.footprintLayers(i, fp).some(group => group.shapes.some(shape => shape.cutout || shape.keepout))) S.plainParts.add(i.id);
       }
     } else if (twoD(i)) {
+      // drawItem: a keep-out, else a dimension. Both are retained whole.
+      if (i.kind !== "label" && i.kind !== "netlabel" && S.guides) {
+        if (i.keepout === true && i.points) { keepout(L(S, boardLayer(i)), i, netOf(S, i.net), id); S.vectorText.add(i.id); S.plainParts.add(i.id); }
+        else if (i.dimension) {
+          const rows = dimensionLettering(i);
+          if (rows) { letters(rows); S.plainParts.add(i.id); }
+        }
+        return out;
+      }
       // A text object's lettering is retained like a part's. Its selection box goes on the overlay.
       const lettering = i.kind === "label" && !fault("text2D") ? G.WaffleCanvas?.itemVectorText?.(i, S.cache.doc) : null;
       if (lettering) {
@@ -981,9 +1088,17 @@ void main(){
       !!c.panel && c.panel.revision!==S.geometryRevision;
     const modules = textModules();
     if (modules.some((m, k) => m !== S.textModules[k])) {
-      // A lettering module arrived: the parts' text moves between the text bands and the retained geometry.
-      S.textModules = modules; S.textRev = c.rev;
-      for (const item of S.textItems) if ((item.kind === "part" || item.kind === "label") && c.byId.get(item.id) === item) replace(S, item);
+      // A lettering or drawing module arrived: text, keep-outs and dimensions move between the text bands
+      // and the retained geometry.
+      S.textModules = modules; S.textRev = c.rev; S.guides = retainGuides();
+      for (const item of S.textItems) if (c.byId.get(item.id) === item) replace(S, item);
+      reorder(S);
+    }
+    const units = displayUnits();
+    if (units !== S.units) {
+      // A dimension's value is lettered in the display units.
+      S.units = units;
+      for (const item of S.textItems) if (item.dimension && c.byId.get(item.id) === item) replace(S, item);
       reorder(S);
     }
     if (S.rev === c.rev && S.active === active && !stackChanged && !providerChanged && S.transient === transient) return S;
@@ -2378,6 +2493,32 @@ void main(){
       gl.uniform3f(u.u_xf, 1, 0, 0); gl.uniform1f(u.u_wrap, 0); gl.uniform2f(u.u_tsize, W, H);
       gl.bindVertexArray(st.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
+    // Keep-out and cutout guides of a layer: hatch, bands, then the dashed lines over both.
+    const inView = b => {
+      if (!zoomed) return true;
+      const pages = b.pages || (b.pages = []);
+      for (let s = 0; s < b.n; s += PAGE) {
+        const q = pages[s / PAGE] || (pages[s / PAGE] = pageBounds(b, s, c.boxes));
+        if (q[2] >= x0 && q[3] >= y0 && q[0] <= x1 && q[1] <= y1) return true;
+      }
+      return false;
+    };
+    const guides = (l, color, alpha) => {
+      if (l.kfill.n) {
+        bytes += upload(st, l.kfill);
+        const u = use(P.hatch ||= program(gl, SRC.hatch));
+        v3(u.u_color, color); gl.uniform1f(u.u_alpha, alpha);
+        geometry(l.kfill);
+      }
+      // A band is one Canvas stroke at 35 %: its segments are unioned, and only when one is in view.
+      if (l.kband.n && inView(l.kband)) unionSegs(l.kband, color, alpha * .35, {});
+      if (l.kdash.n) {
+        bytes += upload(st, l.kdash);
+        const u = use(P.dash ||= program(gl, SRC.dash));
+        v3(u.u_color, color); gl.uniform1f(u.u_alpha, alpha); gl.uniform1f(u.u_guides, opts.hideRegionGuides ? 0 : 1);
+        geometry(l.kdash);
+      }
+    };
     if (substrate) segs(S.edge, sys.edge, 1);
     ui(I, st, opts, cam, doc, segs, blobs);
     // Poured copper, as canvas.js decides to show it.
@@ -2524,6 +2665,7 @@ void main(){
       tris(l.ptri, ink, base);
       if (base < 1) unionSegs(l.pseg, ink, base, {}); else segs(l.pseg, ink, base);
       blobs(l.pblob, ink, base, l);
+      guides(l, ink, base);
       glyphs(l.cap, layer, l, base);
       // Lettering below its smallest readable size submits nothing (its boxes aside).
       const readable = scale > l.xseg.textFrom;
@@ -2843,7 +2985,7 @@ void main(){
     while (bands.length > need.length) { gl.deleteTexture(bands.pop().tex); st.checkMemory = true; }
     if (T.w !== W || T.h !== H) { releaseTextBands(st, T); bands.length = 0; T.w = W; T.h = H; }
     const g = T.ctx, o = I.worldToScreen([0, 0]);
-    const textOptions = {...o3, skipPartBoxes: true, gpu: i => !twoD(i) || i.kind === "label" && !!S.vectorText?.has(i.id), gpuText: i => !!S.vectorText?.has(i.id)};
+    const textOptions = {...o3, skipPartBoxes: true, gpu: i => !twoD(i) || i.kind !== "part" && !!S.vectorText?.has(i.id), gpuText: i => !!S.vectorText?.has(i.id), gpuGuides: !!S.guides};
     const freshRows = !!job || fresh && !planning;
     let prepared;
     if ((freshRows || !area && !local && need.length > 1) && !exact.size && I.collectBoardLayers &&
@@ -3268,7 +3410,7 @@ void main(){
       const t = now(); drew = true;
       const gone = V.items ? null : new Set(goneIds(opts));
       const items = V.items || I.query(doc, defs, viewport).filter(i => twoD(i) && !gone.has(i.id));
-      I.drawBoard(ctx, items, doc, defs, scale, {...V.o2, layerMode: "single", skipPartBoxes: true, gpu: i => !twoD(i) || i.kind === "label" && !!S.vectorText?.has(i.id), gpuText: i => !!S.vectorText?.has(i.id)}, null, viewport, null);
+      I.drawBoard(ctx, items, doc, defs, scale, {...V.o2, layerMode: "single", skipPartBoxes: true, gpu: i => !twoD(i) || i.kind !== "part" && !!S.vectorText?.has(i.id), gpuText: i => !!S.vectorText?.has(i.id), gpuGuides: !!S.guides}, null, viewport, null);
       st.stats.acc.board += now() - t;
     }
     // Selection boxes above the layered geometry. Text and track handles stay with their layers.

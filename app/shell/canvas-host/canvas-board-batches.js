@@ -66,7 +66,7 @@ globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer
   // cutout-bearing footprint uses the same geometry and batching at every zoom.
   function lodGroups(info,scale,opts){
     const out=info.maxText*scale>=TEXT_MIN?info.texts.slice():[];
-    if(info.guides&&!opts.hideRegionGuides)out.push(...info.guides);
+    if(info.guides&&!opts.hideRegionGuides&&!opts.gpuGuides)out.push(...info.guides);
     if(info.maxPad*scale>PAD_TEXT){
       const by=new Map();
       for(const q of info.pads){if(q.min*scale<=PAD_TEXT)break;if(!by.has(q.layer))by.set(q.layer,[]);by.get(q.layer).push(q.p);}

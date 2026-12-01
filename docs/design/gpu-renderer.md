@@ -41,9 +41,10 @@ Eleven edit and selection cases, including insertion, deletion, undo, redo, a gr
 - **The GPU draws** the workspace, line grid, board area and edge, origin marker, board-shape edit handles, poured
   copper (live pour tile patches included), tracks, pads and vias (pad stacks, via stacks, blind and buried drill
   colours), custom pads, footprint line art and bodies, filled graphics, connection lines and net colours.
-- **Text stays with the 2D engine** (designators, labels, footprint text, keepouts, dimensions): drawn on the view's
-  canvas, copied into one texture per gap between GPU passes and composited by the GPU in layer order. The copy is
-  cached: pointer, tool, selection frames and every pan or zoom gesture frame reuse it (§2, "Text layer"). Pad numbers, net names and selected part lettering keep their original layer order. Via marks, selection boxes and tools use the top overlay.
+- **Lettering, pad captions, keepouts, cutout guides and dimensions are retained geometry** (§2, "Static
+  geometry"). What the 2D engine still paints (§2, "Text layer") is drawn on the view's canvas, copied into one
+  texture per gap between GPU passes and composited by the GPU in layer order. The copy is cached: pointer, tool,
+  selection frames and every pan or zoom gesture frame reuse it. Pad numbers, net names and selected part lettering keep their original layer order. Via marks, selection boxes and tools use the top overlay.
 - **Pixel test** (§5): GPU against 2D on five boards × three views × thirteen cases (Board Planning and a live pour
   drag included), Chrome and WKWebView. Edge-tolerant comparison with strict interiors, per-object-class masks and
   per-case budgets from the real GPU output; a fault-injection suite of ten deliberate faults (hole colours, a layer
@@ -130,12 +131,13 @@ WebGPU when WebKitGTK ships it, or if GPU compute becomes useful, for example:
 
 Lettering (text objects, footprint text, designator and value labels) and pad captions are retained geometry
 in their layer's buffers ([Static geometry](#static-geometry-per-layer-instance-buffers)). The rest of this
-section covers what the 2D engine still paints: keepouts, dimensions, a copper layer where net-coloured tracks
-share it with a filled graphic, and lettering while its font module is still loading. A layer below full opacity
+section covers what the 2D engine still paints: a copper layer where net-coloured tracks share it with a filled
+graphic, a layer with a pad caption that later copper covers, Board Planning's tints, and lettering, keepouts
+and dimensions while the module that lays them out is still loading. A layer below full opacity
 is not among them: it draws from its retained geometry ([Additions for parity](#additions-for-parity)). A view with none of these plans no text texture, and its idle
 job after a gesture goes straight to pour coverage.
 
-canvas.js's `drawBoard` of the objects the 2D engine keeps (labels, keepouts, dimensions) is
+canvas.js's `drawBoard` of the objects the 2D engine keeps is
 drawn on the view's own 2D canvas, copied into a texture (`texSubImage2D` from the canvas) and composited by the GPU
 in layer order. A layer painted above everything (the active layer in dim and single-layer modes, or an active
 non-copper layer) has its text on the top 2D layer instead, and the text of other layers is in the textures under it.
@@ -181,9 +183,9 @@ fence, guides, DRC markers and caller overlays, route feel, marquee, measure, pa
 
 ### Static geometry: per-layer instance buffers
 
-Each layer has nine buffers: item triangles, segments and blobs, the same three for parts, caption glyphs, and
-triangles and segments for part lettering. Within a pass, part geometry draws after item geometry, as in
-`drawBoard`, then captions, then lettering.
+Each layer has twelve buffers: item triangles, segments and blobs, the same three for parts, three for keepout
+and cutout guides, caption glyphs, and triangles and segments for lettering. Within a pass, part geometry draws
+after item geometry, as in `drawBoard`, then guides, then captions, then lettering.
 
 - **Segments** (8 floats an instance): `ax, ay, bx, by, width, minimum width in CSS px, kind, butt`.
   - Tracks, graphics, footprint line art, the board edge and connection lines all use this.
@@ -226,6 +228,24 @@ triangles and segments for part lettering. Within a pass, part geometry draws af
     2D engine's captions in the text bands.
   - **Look.** The glyphs follow the font's true outline. macOS thickens small system text, so small captions
     are slightly thinner than the 2D engine's.
+- **Keepouts and cutout guides** follow `WafflePCBDraw.drawKeepout` and `drawShape`, for keepout objects on a
+  copper layer and for a footprint's keepout and cutout shapes.
+  - **Hatched area.** The area's triangles carry a hatch coordinate (x + y from its box corner, in the shape's
+    own axes, so a rotated or mirrored footprint turns its hatch). The fragment shader draws one-pixel lines at
+    45 degrees, 8 CSS px apart or a 400th of the box where that is wider, so the pitch follows the zoom with
+    no new geometry.
+  - **Band.** A line or arc keepout is one stroke at 35 %: its segments are unioned through the same texture
+    as translucent tracks, and only when a band is in view.
+  - **Dashes.** A boundary, a band's spine and a cutout's outline are dashed in CSS pixels (6 on 4 off, or 4 on
+    3 off for a cutout). Each segment instance carries the path's length before it, and the fragment shader
+    places round-ended dashes from that, so the phase runs on around corners as Canvas dashes it.
+  - On the 2D engine's frame of the same objects at two scales and on a flipped board, 2 to 5 pixels out of
+    1,200 to 8,400 inked differed by more than 96 levels (`guides` check).
+- **Dimensions.** A dimension's lines, arrowheads and value (`WafflePCBDraw.dimensionGeometry`, the value in
+  `WafflePCBText` strokes) go in its layer's lettering buffers: lines at least one pixel wide, the value shown
+  above 2.5 px tall. Changing the display units letters the values again.
+- **Until the modules load.** Keepouts, cutouts and dimensions stay with the 2D engine until `WafflePCBDraw`
+  has loaded, and move over when it arrives, as lettering does with its font.
 - **Lettering.** `WaffleCanvas.partVectorText` returns a part's footprint text and its designator and value
   labels, and `itemVectorText` a text object's, as the strokes and filled rings `WafflePCBText` lays out, in
   board coordinates. Strokes become round segments with a 0.8 px minimum width and fills become triangles,
@@ -684,7 +704,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 | Origin marker above copper | Done (GPU, under copper) |
 | Track joint double-blend below opacity 1 | Done (union pass); overlapping tracks differ, §5.4 |
 | Selected objects' layering | Done (drawn once in their layer, track handles too; pad, via and part boxes above) |
-| Text | Lettering (text objects and part text) and pad captions are retained geometry. Dimensions and keepouts stay on the 2D engine, cached, in bands between GPU passes (§2) |
+| Text | Lettering (text objects and part text), pad captions, dimensions, keepouts and cutout guides are retained geometry. The 2D engine paints them in bands between GPU passes only until their modules load (§2) |
 
 ## 8. What remains
 

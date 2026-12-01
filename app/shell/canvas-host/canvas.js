@@ -665,7 +665,7 @@ globalThis.WaffleCanvas = (() => {
       const groups=batched && !skip && !batches.special(i,batched,opts,scale)?batches.groups(batched,scale,opts):PCB.footprintLayers(i,fp);
       for(const group of groups){
         if(!PCB.visible(group.layer,null,opts))continue;
-        if(!opts.gpu || group.shapes.some(s=>s.kind==="text"?!retained:s.cutout||s.keepout))bucket(group.layer)?.parts.push(i,group);
+        if(!opts.gpu || group.shapes.some(s=>s.kind==="text"?!retained:(s.cutout||s.keepout)&&!opts.gpuGuides))bucket(group.layer)?.parts.push(i,group);
         if(selectedParts)shown=shown || group.shapes.length>0 || group.pads.some(p=>PCB.visible(group.layer,p,opts));
       }
       if(names){
@@ -725,7 +725,7 @@ globalThis.WaffleCanvas = (() => {
         const i=pass.parts[n],group=pass.parts[n+1],selected=chosen(i,opts),retained=!!opts.gpuText?.(i);
         ctx.save();ctx.translate(i.x,i.y);ctx.rotate(A.rad(i.angle||0));if(i.mirror)ctx.scale(-1,1);
         for(const s of group.shapes){
-          if(opts.hideRegionGuides&&s.cutout || opts.gpu && s.kind!=="text"&&!s.cutout&&!s.keepout || retained&&s.kind==="text")continue;
+          if(opts.hideRegionGuides&&s.cutout || opts.gpu && s.kind!=="text"&&(opts.gpuGuides||!s.cutout&&!s.keepout) || retained&&s.kind==="text")continue;
           const lit=opts.highlight && s.net===opts.highlight,ink=PCB.ink(pass.layer,s,opts,selected||lit);
           const shape=footprintText(s,i,doc);
           // One visible glyph proves this band contains ink. Keep drawing its remaining glyphs.
