@@ -28,6 +28,8 @@
 .ui-gallery-drop {display:grid;place-items:center;inline-size:96px;block-size:48px;border-radius:var(--r-md);background:var(--panel-head);color:var(--muted);font-size:var(--fs-11)}
 .ui-gallery-stage > .ui-drop-line {flex:0 0 160px}
 .ui-gallery-stage > .ui-panel {max-inline-size:360px;block-size:300px;border-radius:var(--r-md);box-shadow:var(--elev-1)}
+.ui-gallery-stage > .ui-tool-surface {flex:1 1 100%;max-inline-size:480px;border:1px solid var(--line-strong);border-radius:var(--r-md);box-shadow:var(--elev-1)}
+.ui-gallery-stage > .ui-tool-surface.ui-gallery-tool-narrow {max-inline-size:320px}
 .ui-gallery-canvas {position:relative;box-sizing:border-box;min-block-size:72px;padding:var(--s-12);border-radius:var(--r-md);
   background:repeating-linear-gradient(135deg,var(--line) 0 1px,transparent 1px 8px),var(--paper)}
 /* Commit graph specimen (proposed): the canvas over the rows' leading edge, as in History. */

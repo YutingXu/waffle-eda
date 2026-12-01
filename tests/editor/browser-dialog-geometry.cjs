@@ -107,6 +107,16 @@ async function openFixture(browser, profile) {
       if (name === "role" && value === "dialog" && this.tagName !== "DIALOG") observe(this, "popover");
       return attribute.call(this, name, value);
     };
+    const watchTool = node => {
+      if (node?.nodeType !== 1) return;
+      if (node.matches?.("[data-tool-surface]") && !node.dataset.geometrySurface) observe(node, "tool");
+      for (const tool of node.querySelectorAll?.("[data-tool-surface]") || []) {
+        if (!tool.dataset.geometrySurface) observe(tool, "tool");
+      }
+    };
+    new MutationObserver(records => {
+      for (const record of records) for (const added of record.addedNodes) watchTool(added);
+    }).observe(document, {childList:true, subtree:true});
   }, profile.platform);
   await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleTheme && globalThis.WaffleNavHost);
@@ -601,6 +611,9 @@ async function snapshotSurfaces(page) {
 async function dismiss(page) {
   await page.keyboard.press("Escape");
   await page.locator(modal).evaluateAll(dialogs => dialogs.reverse().forEach(dialog => dialog.close()));
+  await page.evaluate(() => {
+    for (const id of globalThis.WaffleToolSurface?.list?.() || []) WaffleToolSurface.get(id)?.close();
+  });
 }
 
 async function auditDialogs(page, session, report, action, context, original) {
@@ -714,6 +727,7 @@ async function probeDialog(page, session, report, action, context, open, require
       if (opened || required) await dismiss(page);
       else await page.evaluate(() => {
         for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+        for (const id of globalThis.WaffleToolSurface?.list?.() || []) WaffleToolSurface.get(id)?.close();
         if (WaffleNavHost.tool?.() !== "select") WaffleNavHost.act("select");
       });
     }

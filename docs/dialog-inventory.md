@@ -17,14 +17,13 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-placement/autoplace.js | modal | 1 | Auto Place proposal and Plan Power Planes |
 | app/packages/pcb-autorouter/autorouter.js | modal | 1 | Autorouter |
 | app/packages/schematic-authoring/blocks.js | modal | 1 | Layout blocks, Save layout block and Place layout block |
-| app/packages/pcb-editing/board-shape-ui.js | modal | 2 | Board Shape and Board perimeter |
+| app/packages/pcb-editing/board-shape-ui.js | modal | 1 | Board perimeter |
 | app/packages/bom/bom.js | modal | 1 | Bill of Materials |
 | app/packages/pcb-routing/bus-route.js | modal | 1 | Interactive bus routing |
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part, Place calculation and Edit calculation |
 | app/packages/editor-tools/clip-history.js | modal | 1 | Clipboard history |
 | app/packages/collab-ui/collab-presence.js | modal | 2 | People here, Collaboration, save before joining, local network access, Live Session and host restore progress |
 | app/packages/editor-tools/command-bar.js | modeless | 1 | Coordinate entry |
-| app/packages/pcb-editing/component-classes.js | modal | 1 | Component Classes |
 | app/packages/library/component-swap.js | modal | 1 | Swap component, library replacement and variant picker |
 | app/packages/drc/constraints.js | modeless | 1 | Constraint Manager |
 | app/packages/datasheets/datasheet-reader.js | popover | 1 | Datasheet snip preview |
@@ -34,7 +33,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/drawings/drawing.js | modal | 1 | New drawing, drawing view or table, and place or edit drawing text |
 | app/packages/drc/drc-fixes.js | popover | 1 | Suggested fixes |
 | app/packages/schematic-authoring/dynamic-symbol.js | modal | 1 | Dynamic Connector Pins |
-| app/packages/eco-netlist/eco.js | modal | 1 | Update PCB, Update Schematics, Sync Settings and ECO file review |
+| app/packages/eco-netlist/eco.js | modal | 1 | Sync Settings |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report, text prompt and file compatibility confirmation |
 | app/shell/commands-keymap/editor-key-dialogs.js | modal | 1 | Grid picker |
 | app/packages/erc/erc.js | modal | 1 | Project options |
@@ -69,12 +68,10 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/history-diff-merge/merge-ui.js | modal | 2 | Resolve merge conflicts and conflict load error |
 | app/packages/schematic-authoring/multichannel.js | modal | 1 | Multichannel Manager and Copy Room Formats |
 | app/packages/notebook-authoring/notebook-image-ui.js | modal | 1 | Image or PDF region selection and Edit image |
-| app/packages/panelize/panel-ui.js | modeless | 1 | Panelize |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Paste Special and Paste Array |
 | app/packages/pcb-editing/pcb-draw.js | modal | 1 | PCB placement properties |
 | app/packages/pcb-editing/pcb-selection-inspector.js | modal | 1 | Design rule checks |
 | app/packages/pcb-editing/pcb-selection-inspector.js | popover | 1 | Snap options |
-| app/packages/pdn/pdn-view.js | modeless | 1 | PDN Analyzer |
 | app/packages/pcb-editing/pin-swap.js | modeless | 1 | Automatic Net/Pin Optimizer |
 | app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon Pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
@@ -96,7 +93,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/shell/commands-keymap/scripting.js | modal | 1 | Save script |
 | app/packages/editor-tools/selection-memory.js | popover | 1 | Selection Memory |
 | app/packages/widgets/sheet-widget-editor.js | modal | 1 | Edit sheet widget |
-| app/packages/si/si.js | modeless | 1 | Signal Integrity Analyzer |
 | app/packages/pcb-stackup/stackup.js | modal | 1 | Layer Stack Manager |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
 | app/packages/mcad-dxf/step-export.js | modal | 1 | Export 3D model |
@@ -107,10 +103,8 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/pcb-editing/teardrops.js | modal | 1 | Teardrops |
 | app/shell/prefs-theme-i18n/theme-editor.js | modal | 1 | Theme editor and customization |
 | app/shell/prefs-theme-i18n/theme-picker.js | modal | 1 | Quick theme picker |
-| app/packages/thermal/thermal-view.js | modeless | 1 | Thermal Analyzer |
 | app/shell/ui/dialog.js | factory | 1 | Shared dialog builder for the shell workflows listed below |
 | app/packages/editor-tools/variants.js | modal | 1 | Variants |
-| app/packages/pcb-editing/via-fence.js | modeless | 1 | Via fencing |
 | app/packages/pcb-stackup/via-stubs.js | modal | 1 | Via stub report |
 | app/packages/pcb-stackup/viastack.js | modal | 2 | Via stack and Via templates |
 | app/shell/navigation/view-config.js | popover | 1 | View Configuration |
@@ -132,6 +126,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/query/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
 | app/shell/workbench/context-menu.js | shell | 2 | Save before closing a project and DRC rule explanation |
+| app/packages/pcb-editing/component-classes.js | shell | 1 | Rename component class |
 | app/packages/datasheets/datasheet-reader.js | shell | 2 | Download a datasheet and Embed a datasheet |
 | app/shell/navigation/doc-tabs.js | shell | 1 | Save before closing one or more document tabs |
 | app/shell/workbench/dock.js | shell | 3 | Save current layout, Workspace layouts and Move panel |

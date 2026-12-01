@@ -25,7 +25,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   const board = inspector.locator("details.inspector-disclosure > summary[data-t='Board Shape']");
   const pick = inspector.getByRole("button", {name:"Pick point…", exact:true});
   const filter = inspector.getByRole("combobox", {name:"Component class filter"});
-  const classes = page.getByRole("dialog", {name:"Component Classes", exact:true});
+  const classes = page.locator('[data-tool-surface="component-classes"]');
   const fixture = await page.evaluate(async () => {
     await WaffleLazy.need("WaffleComponentClasses");
     const host = WaffleNavHost, board = host.doc();
@@ -39,7 +39,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   await classes.getByLabel("New class name").fill("Fixture members");
   await classes.getByRole("button", {name:"New", exact:true}).click();
   assert.match(await classes.getByRole("status").textContent(), /1 selected components/);
-  await classes.getByRole("button", {name:"Done", exact:true}).click();
+  await classes.getByRole("button", {name:"Close Component Classes", exact:true}).click();
   await page.evaluate(({included, excluded}) => WaffleNavHost.select([included, excluded]), fixture);
   const filterToggle = inspector.locator(".pcb-edit-filter-section .section-toggle");
   if (await filterToggle.getAttribute("aria-expanded") === "false") await filterToggle[touch ? "tap" : "click"]();
@@ -123,8 +123,8 @@ async function inspectorControls(page, {touch = false} = {}) {
   // not one: the library sizes a manager side-foot Button to the field height.
   const reference = classes.getByRole("button", {name:"Design Rules…", exact:true});
   await reference.waitFor();
-  // Compare settled faces: the sheet's opening transition scales it for a moment.
-  await classes.evaluate(dialog => Promise.allSettled(dialog.getAnimations({subtree:true}).map(animation => animation.finished)));
+  // Compare settled faces: the float host's opening transition scales it for a moment.
+  await classes.evaluate(panel => Promise.allSettled((panel.closest(".dock-float") || panel).getAnimations({subtree:true}).map(animation => animation.finished)));
   const compare = async () => assert.deepEqual(await pick.evaluate(buttonFace), await reference.evaluate(buttonFace),
     "Board Shape actions use the same face as an existing secondary Button");
   await compare();
@@ -147,7 +147,7 @@ async function inspectorControls(page, {touch = false} = {}) {
       if (value) style.setProperty("--button-face", value); else style.removeProperty("--button-face");
     }, oldToken);
   }
-  await classes.getByRole("button", {name:"Done", exact:true}).click();
+  await classes.getByRole("button", {name:"Close Component Classes", exact:true}).click();
 }
 
 module.exports = async function inspectorLayout(browser) {

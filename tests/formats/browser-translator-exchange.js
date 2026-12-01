@@ -24,13 +24,13 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
     // A first visit to Dimensions uses only the eager geometry. Defining an outline
     // loads its constructor once. The DXF adapter must load it independently in its worker.
     await page.evaluate(() => WaffleNavHost.act("board-dimensions"));
-    const outlineDialog = page.getByRole("dialog",{name:"Board Shape"});
+    const outlineDialog = page.locator('[data-tool-surface="board-shape"]');
     await outlineDialog.getByRole("tab",{name:"Dimensions & Corners"}).waitFor();
     assert.equal(await page.evaluate(()=>!!globalThis.WaffleBoardShapeSources),false);
     await outlineDialog.getByRole("tab",{name:"Define from Selection"}).click();
     await outlineDialog.getByRole("button",{name:"Define Board Shape"}).waitFor();
     assert.equal(await page.evaluate(()=>typeof WaffleBoardShapeSources.fromSegments),"function");
-    await outlineDialog.getByRole("button",{name:"Close",exact:true}).click();
+    await outlineDialog.getByRole("button",{name:"Close Board Shape",exact:true}).click();
     const area=await page.evaluate(async()=>{
       const pairs=[0,"SECTION",2,"ENTITIES"], points=[[0,0],[12,0],[12,6],[0,6]];
       points.forEach(([x,y],i)=>{const [a,b]=points[(i+1)%points.length];pairs.push(0,"LINE",8,"EDGE",10,x,20,y,11,a,21,b);});
@@ -87,7 +87,7 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
       const sheet = WaffleNavHost.project().documents.find(d => d.items.some(i => i.ref === "ZX990"));
       return globalThis.WaffleImportReports?.recent(sheet?.id)?.names?.includes("Unique.csv");
     });
-    await page.getByRole("dialog",{name:"Engineering change order"}).waitFor();
+    await page.locator('[data-tool-surface="eco"]').waitFor();
     const summary = await page.evaluate(() => {
       const p = WaffleNavHost.project(), d = p.documents.find(d => d.items.some(i => i.ref === "ZX990"));
       const result = WaffleImportReports.recent(d.id);
@@ -100,13 +100,13 @@ module.exports = async function exchange(browser, {url = pathToFileURL(path.join
       assert.ok(summary.requests.some(([type,translator]) => type === op && translator === id),op+" "+id);
     }
     assert.ok(summary.requests.filter(([type])=>type==="translate-import").length >= 2);
-    await page.getByRole("dialog", {name: "Engineering change order"}).getByRole("button", {name: "Close", exact: true}).click();
+    await page.locator('[data-tool-surface="eco"] .ui-tool-close-btn').click();
     await page.locator('#document-tabs [data-tab="' + boardId + '"]').click();
 
     const layerGraphics = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "graphic" && i.layer === "Mechanical 7").length);
     const before = await layerGraphics();
     await action("file", "import", "import-dxf");
-    const shape = page.getByRole("dialog", {name: "Board Shape"});
+    const shape = page.locator('[data-tool-surface="board-shape"]');
     const [drawing] = await Promise.all([page.waitForEvent("filechooser"), shape.getByRole("button", {name: "Choose DXF file…"}).click()]);
     const line = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOUTLINE\n10\n0\n20\n0\n11\n20\n21\n8\n0\nENDSEC\n0\nEOF\n";
     await drawing.setFiles({name: "Bracket.dxf", mimeType: "application/dxf", buffer: Buffer.from(line)});

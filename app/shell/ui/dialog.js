@@ -1,10 +1,17 @@
 "use strict";
 
 globalThis.WaffleUI = (() => {
-  const doc = globalThis.document;
+  const G = globalThis, doc = G.document;
+  const docOf = n => G.WaffleHostDocuments?.docOf ? G.WaffleHostDocuments.docOf(n) : (n?.ownerDocument || (n?.nodeType === 9 ? n : doc) || null);
+  const winOf = n => G.WaffleHostDocuments?.winOf ? G.WaffleHostDocuments.winOf(n) : (docOf(n)?.defaultView || G.window || G);
+  const onDoc = fn => {
+    if (G.WaffleHostDocuments?.onDocument) return G.WaffleHostDocuments.onDocument(fn);
+    if (doc) fn({type: "attach", doc, win: G.window || G});
+    return () => {};
+  };
   const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color]),select";
   const FOCUSABLE = "button, a[href], input:not([type=hidden]), select, textarea, details > summary, [contenteditable=true], [tabindex]";
-  const visible = n => !!(n?.getClientRects?.().length && getComputedStyle(n).visibility === "visible");
+  const visible = n => !!(n?.getClientRects?.().length && (winOf(n)?.getComputedStyle || getComputedStyle)(n).visibility === "visible");
   const focusableFromMarkup = n => !n.matches(":disabled")
     && !n.closest("[hidden],[inert],[aria-hidden=true],details:not([open]) > :not(summary)");
   const available = n => visible(n) && focusableFromMarkup(n);
@@ -20,7 +27,8 @@ globalThis.WaffleUI = (() => {
   }
   // Native action button. PDN's local button is the donor; button() still owns class and variant.
   function nativeButton(text, act, cls, title, options = {}) {
-    const node = doc.createElement("button");
+    const targetDoc = options.doc || doc;
+    const node = targetDoc.createElement("button");
     if (text != null) node.textContent = text;
     if (cls) node.className = cls;
     node.type = "button";
@@ -41,18 +49,19 @@ globalThis.WaffleUI = (() => {
   const defaultButton = buttons => buttons.find(b => b.matches("[data-ui-default]:not([data-ui-default=false])"))
     || buttons.find(b => preferred(b) && b.dataset.uiDefault !== "false");
 
-  function orderActions(footer, buttons) {
+  function orderActions(footer, buttons = buttonsOf(footer)) {
     const primary = buttons.filter(b => preferred(b) || b.matches("[data-variant=danger][data-ui-default]:not([data-ui-default=false])"));
     if (!primary.length || primary.length === buttons.length) return;
     const secondary = buttons.filter(b => !primary.includes(b));
-    const platform = globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || "";
+    const platform = G.navigator?.userAgentData?.platform || G.navigator?.platform || "";
     const ordered = /Win/i.test(platform) ? [...primary, ...secondary] : [...secondary, ...primary];
     if (ordered.every((b, i) => b === buttons[i])) return;
-    const focused = buttons.find(b => b === doc.activeElement);
+    const d = docOf(footer) || doc;
+    const focused = buttons.find(b => b === d.activeElement);
     // Keep other footer content in its original slots.
     if (footer.children.length === buttons.length) footer.append(...ordered);
     else {
-      const slots = buttons.map(b => { const slot = doc.createComment(""); b.replaceWith(slot); return slot; });
+      const slots = buttons.map(b => { const slot = d.createComment(""); b.replaceWith(slot); return slot; });
       slots.forEach((slot, i) => slot.replaceWith(ordered[i]));
     }
     focused?.focus({preventScroll:true});
@@ -102,23 +111,23 @@ globalThis.WaffleUI = (() => {
       d.remove();
       onClose?.();
     }, {once:true});
-    doc.body.append(d);
+    (docOf(d) || doc).body.append(d);
     d.showModal();
     return d;
   }
 
   function dialog({title, body = [], actions = [{label:"Close", primary:true}], className = "", label,
-    onClose, sheet = false, order = "platform"} = {}) {
-    const d = doc.createElement("dialog");
+    onClose, sheet = false, order = "platform", doc: targetDoc = doc} = {}) {
+    const d = targetDoc.createElement("dialog");
     d.className = ("work-dialog shell-dialog " + className).trim();
     if (label) d.setAttribute("aria-label", label);
-    const heading = doc.createElement("h2");
+    const heading = targetDoc.createElement("h2");
     heading.textContent = title || "";
-    const footer = doc.createElement("div");
+    const footer = targetDoc.createElement("div");
     footer.className = "work-actions";
     let result = null, running = false, initialFocus;
     for (const action of actions) {
-      const b = button(doc.createElement("button"), action.variant || (action.primary ? "primary" : "secondary"), action.size);
+      const b = button(targetDoc.createElement("button"), action.variant || (action.primary ? "primary" : "secondary"), action.size);
       b.textContent = action.label;
       if (action.title) b.title = action.title;
       if (action.primary) b.classList.add("is-primary");
@@ -154,7 +163,7 @@ globalThis.WaffleUI = (() => {
       });
     });
     openDialog(d, {title:heading, body:sections, actions:footer, sheet, order, onClose:settle});
-    const active = doc.activeElement;
+    const active = targetDoc.activeElement;
     if (!available(initialFocus) && footer.contains(active)) {
       initialFocus = [...d.querySelectorAll(FIELD + ",textarea")].find(available)
         || actions.find(a => a.button.dataset.variant !== "danger" && !preferred(a.button) && available(a.button))?.button
@@ -165,160 +174,204 @@ globalThis.WaffleUI = (() => {
     return d;
   }
 
+  let setupDialogsOff = null;
   function setupDialogs(focusEditor) {
-    // Track the topmost modal through focus; DOM order can differ from the native stack.
-    const modals = new WeakMap();
-    doc.addEventListener("focusin", event => {
-      const d = event.target.closest?.("dialog:modal");
-      if (!d || modals.has(d)) return;
-      const from = event.relatedTarget;
-      const state = {from, parent:from?.closest?.("dialog[open]"), escaped:false};
-      modals.set(d, state);
-      d.addEventListener("close", () => {
-        modals.delete(d);
-        requestAnimationFrame(() => {
-          if (d.open) return;
-          const current = doc.activeElement;
-          const modal = current?.closest?.("dialog:modal");
-          if (modal || doc.querySelector("dialog:modal")) {
-            if ((!modal || modal === state.parent) && state.parent?.matches(":modal") && available(state.from)) state.from.focus({preventScroll:true});
-            return;
-          }
-          const lost = current === doc.body || !available(current);
-          const returnToOpener = d.dataset.returnFocus === "opener" || (state.parent?.open && available(state.from));
-          if (state.escaped && !returnToOpener && (lost || current === state.from)) focusEditor();
-          else if (lost && state.from !== doc.body && available(state.from)) state.from.focus({preventScroll:true});
-          else if (lost) focusEditor();
-        });
-      }, {once:true});
-      const preferredFocus = dialogOptions.get(d)?.initialFocus;
-      const target = (typeof preferredFocus === "function" ? preferredFocus() : preferredFocus)
-        || d.querySelector("[data-ui-initial-focus]");
-      if (available(target)) target.focus({preventScroll:true});
-    });
-    doc.addEventListener("keydown", event => {
-      if (event.defaultPrevented || event.isComposing) return;
-      const d = event.target.closest?.("dialog:modal");
-      if (!d) return;
-      if (event.key === "Escape") {
-        const state = modals.get(d);
-        if (state && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-          state.escaped = true;
-          // An inline menu or search input may consume Escape and leave the dialog open.
-          setTimeout(() => { if (d.open) state.escaped = false; }, 0);
-        }
+    setupDialogsOff?.();
+    const cleanups = new WeakMap();
+    setupDialogsOff = onDoc(({type, doc: d}) => {
+      if (!d?.addEventListener) return;
+      if (type === "detach") {
+        cleanups.get(d)?.();
+        cleanups.delete(d);
         return;
       }
-      if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
-      const at = doc.activeElement;
-      const items = [...d.querySelectorAll(FOCUSABLE)].filter(n => n.tabIndex >= 0 && available(n));
-      const tabbable = items.filter(node => {
-        if (node.type !== "radio" || !node.name) return true;
-        const group = items.filter(other => other.type === "radio" && other.name === node.name && other.form === node.form);
-        const entry = group.find(n => n.checked) || (group.includes(at) ? at : event.shiftKey ? group.at(-1) : group[0]);
-        return entry === node;
-      });
-      tabbable.sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity));
-      const first = tabbable[0], last = tabbable.at(-1);
-      const dest = at === d ? (event.shiftKey ? last : first) : event.shiftKey && at === first ? last : !event.shiftKey && at === last ? first : null;
-      if (dest || !tabbable.length) {
+      if (cleanups.has(d)) return;
+      // Track the topmost modal through focus; DOM order can differ from the native stack.
+      const modals = new WeakMap();
+      const onFocusIn = event => {
+        const dlg = event.target.closest?.("dialog:modal");
+        if (!dlg || modals.has(dlg)) return;
+        const from = event.relatedTarget;
+        const state = {from, parent:from?.closest?.("dialog[open]"), escaped:false};
+        modals.set(dlg, state);
+        dlg.addEventListener("close", () => {
+          modals.delete(dlg);
+          (winOf(d).requestAnimationFrame || requestAnimationFrame)(() => {
+            if (dlg.open) return;
+            const current = d.activeElement;
+            const modal = current?.closest?.("dialog:modal");
+            if (modal || d.querySelector("dialog:modal")) {
+              if ((!modal || modal === state.parent) && state.parent?.matches(":modal") && available(state.from)) state.from.focus({preventScroll:true});
+              return;
+            }
+            const lost = current === d.body || !available(current);
+            const returnToOpener = dlg.dataset.returnFocus === "opener" || (state.parent?.open && available(state.from));
+            if (d !== doc) {
+              if (lost && state.from && state.from !== d.body && available(state.from)) state.from.focus({preventScroll:true});
+              return;
+            }
+            if (state.escaped && !returnToOpener && (lost || current === state.from)) focusEditor();
+            else if (lost && state.from !== d.body && available(state.from)) state.from.focus({preventScroll:true});
+            else if (lost) focusEditor();
+          });
+        }, {once:true});
+        const preferredFocus = dialogOptions.get(dlg)?.initialFocus;
+        const target = (typeof preferredFocus === "function" ? preferredFocus() : preferredFocus)
+          || dlg.querySelector("[data-ui-initial-focus]");
+        if (available(target)) target.focus({preventScroll:true});
+      };
+      const onModalKey = event => {
+        if (event.defaultPrevented || event.isComposing) return;
+        const dlg = event.target.closest?.("dialog:modal");
+        if (!dlg) return;
+        if (event.key === "Escape") {
+          const state = modals.get(dlg);
+          if (state && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+            state.escaped = true;
+            // An inline menu or search input may consume Escape and leave the dialog open.
+            setTimeout(() => { if (dlg.open) state.escaped = false; }, 0);
+          }
+          return;
+        }
+        if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+        const at = d.activeElement;
+        const items = [...dlg.querySelectorAll(FOCUSABLE)].filter(n => n.tabIndex >= 0 && available(n));
+        const tabbable = items.filter(node => {
+          if (node.type !== "radio" || !node.name) return true;
+          const group = items.filter(other => other.type === "radio" && other.name === node.name && other.form === node.form);
+          const entry = group.find(n => n.checked) || (group.includes(at) ? at : event.shiftKey ? group.at(-1) : group[0]);
+          return entry === node;
+        });
+        tabbable.sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity));
+        const first = tabbable[0], last = tabbable.at(-1);
+        const dest = at === dlg ? (event.shiftKey ? last : first) : event.shiftKey && at === first ? last : !event.shiftKey && at === last ? first : null;
+        if (dest || !tabbable.length) {
+          event.preventDefault();
+          (dest || dlg).focus();
+        }
+      };
+      const onTablistKey = event => {
+        if (!/^(Arrow|Home$|End$)/.test(event.key) || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const group = event.target.closest?.(".ui-tabs[role=tablist],.ui-segmented[role=radiogroup]");
+        if (!group) return;
+        const role = group.getAttribute("role"), radio = role === "radiogroup";
+        const selector = radio ? "button[role=radio]" : "[role=tab]";
+        const items = () => [...group.querySelectorAll(selector)].filter(n =>
+          n.closest("[role=" + role + "]") === group && available(n) && n.getAttribute("aria-disabled") !== "true");
+        const choices = items(), at = choices.indexOf(event.target.closest(selector));
+        if (at < 0) return;
+        const vertical = group.getAttribute("aria-orientation") === "vertical";
+        let step = (vertical || radio) && ({ArrowDown:1, ArrowUp:-1}[event.key] || 0);
+        if (!vertical && !step) {
+          step = {ArrowRight:1, ArrowLeft:-1}[event.key] || 0;
+          if (step && (winOf(group).getComputedStyle || getComputedStyle)(group).direction === "rtl") step *= -1;
+        }
+        const next = step ? (at + step + choices.length) % choices.length
+          : event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1 : -1;
+        if (next < 0) return;
         event.preventDefault();
-        (dest || d).focus();
-      }
-    }, true);
-
-    doc.addEventListener("keydown", event => {
-      if (!/^(Arrow|Home$|End$)/.test(event.key) || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      const group = event.target.closest?.(".ui-tabs[role=tablist],.ui-segmented[role=radiogroup]");
-      if (!group) return;
-      const role = group.getAttribute("role"), radio = role === "radiogroup";
-      const selector = radio ? "button[role=radio]" : "[role=tab]";
-      const items = () => [...group.querySelectorAll(selector)].filter(n =>
-        n.closest("[role=" + role + "]") === group && available(n) && n.getAttribute("aria-disabled") !== "true");
-      const choices = items(), at = choices.indexOf(event.target.closest(selector));
-      if (at < 0) return;
-      const vertical = group.getAttribute("aria-orientation") === "vertical";
-      let step = (vertical || radio) && ({ArrowDown:1, ArrowUp:-1}[event.key] || 0);
-      if (!vertical && !step) {
-        step = {ArrowRight:1, ArrowLeft:-1}[event.key] || 0;
-        if (step && getComputedStyle(group).direction === "rtl") step *= -1;
-      }
-      const next = step ? (at + step + choices.length) % choices.length
-        : event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1 : -1;
-      if (next < 0) return;
-      event.preventDefault();
-      choices[next].click();
-      const state = radio ? "aria-checked" : "aria-selected";
-      const live = items(), target = live.find(n => n.getAttribute(state) === "true") || live[next];
-      for (const n of live) n.tabIndex = n === target ? 0 : -1;
-      target?.focus();
+        choices[next].click();
+        const state = radio ? "aria-checked" : "aria-selected";
+        const live = items(), target = live.find(n => n.getAttribute(state) === "true") || live[next];
+        for (const n of live) n.tabIndex = n === target ? 0 : -1;
+        target?.focus();
+      };
+      d.addEventListener("focusin", onFocusIn);
+      d.addEventListener("keydown", onModalKey, true);
+      d.addEventListener("keydown", onTablistKey);
+      cleanups.set(d, () => {
+        d.removeEventListener("focusin", onFocusIn);
+        d.removeEventListener("keydown", onModalKey, true);
+        d.removeEventListener("keydown", onTablistKey);
+      });
     });
   }
 
   // Single-line selects open Waffle's option list (shell/ui/select-popup.js, loaded on first use) instead of
   // the platform pop-up, which is placed from native pop-up button metrics and lands off the field.
   // Touch keeps the system picker; [data-native-select] on a select or an ancestor opts out.
-  if (doc?.addEventListener) {
-    // Set the tooltip for an ellipsized status before the shared tooltip handles first hover.
-    doc.addEventListener("pointerover", event => {
-      const status = event.target.closest?.(".ui-dialog-actions .ui-dialog-status");
-      if (!status || status.contains(event.relatedTarget)) return;
-      if (status.scrollWidth > status.clientWidth) status.dataset.tooltip = status.textContent;
-      else delete status.dataset.tooltip;
-    }, true);
-    // A menu has one active item. While focus is in a menu (a key opened it, or arrows moved in it), a mouse
-    // or pen moving over another enabled item moves focus there, so the pointer and the keys share that one
-    // item and hover never lights a second row (components.css draws hover only on the focused item, or in
-    // a menu that does not hold focus). Submenus count as part of the menu that holds them.
-    doc.addEventListener("pointermove", event => {
-      if (event.pointerType === "touch" || event.buttons) return;
-      const item = event.target.closest?.('[role^="menuitem"]');
-      if (!item || item === doc.activeElement || item.matches(':disabled,[aria-disabled="true"]')) return;
-      let menu = item.closest('[role="menu"]');
-      for (let outer = menu?.parentElement?.closest('[role="menu"]'); outer; outer = outer.parentElement?.closest('[role="menu"]')) menu = outer;
-      if (menu?.contains(doc.activeElement)) item.focus({preventScroll: true});
-    }, true);
-    let touch = false;
-    const mac = /Mac|iP/.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || "");
+  {
+    const mac = /Mac|iP/.test(G.navigator?.userAgentData?.platform || G.navigator?.platform || "");
     const ours = s => s?.tagName === "SELECT" && !s.multiple && !(s.size > 1) && !s.disabled && !s.closest("[data-native-select]");
     const show = s => {
-      const P = globalThis.WaffleSelectPopup;
-      if (P) P.open(s); else globalThis.WaffleLazy?.need("WaffleSelectPopup").then(p => p.open(s), () => {});
+      const P = G.WaffleSelectPopup;
+      if (P) P.open(s); else G.WaffleLazy?.need("WaffleSelectPopup").then(p => p.open(s), () => {});
     };
-    doc.addEventListener("pointerdown", e => { touch = e.pointerType === "touch"; }, true);
-    doc.addEventListener("mousedown", e => {
-      const s = e.target;
-      if (e.button || touch || !ours(s)) return;
-      e.preventDefault(); s.focus({preventScroll: true}); show(s);
-    }, true);
-    doc.addEventListener("keydown", e => {
-      const s = e.target;
-      if (!ours(s) || e.metaKey || e.ctrlKey || globalThis.WaffleSelectPopup?.isOpen()) return;
-      const arrow = e.key === "ArrowDown" || e.key === "ArrowUp";
-      if (e.key === " " || e.key === "F4" || arrow && (e.altKey || mac)) { e.preventDefault(); show(s); }
-    }, true);
+    const cleanups = new WeakMap();
+    onDoc(({type, doc: d}) => {
+      if (!d?.addEventListener) return;
+      if (type === "detach") { cleanups.get(d)?.(); cleanups.delete(d); return; }
+      if (cleanups.has(d)) return;
+      let touch = false;
+      // Set the tooltip for an ellipsized status before the shared tooltip handles first hover.
+      const onOver = event => {
+        const status = event.target.closest?.(".ui-dialog-actions .ui-dialog-status");
+        if (!status || status.contains(event.relatedTarget)) return;
+        if (status.scrollWidth > status.clientWidth) status.dataset.tooltip = status.textContent;
+        else delete status.dataset.tooltip;
+      };
+      // A menu has one active item. While focus is in a menu (a key opened it, or arrows moved in it), a mouse
+      // or pen moving over another enabled item moves focus there, so the pointer and the keys share that one
+      // item and hover never lights a second row (components.css draws hover only on the focused item, or in
+      // a menu that does not hold focus). Submenus count as part of the menu that holds them.
+      const onMenuMove = event => {
+        if (event.pointerType === "touch" || event.buttons) return;
+        const item = event.target.closest?.('[role^="menuitem"]');
+        if (!item || item === d.activeElement || item.matches(':disabled,[aria-disabled="true"]')) return;
+        let menu = item.closest('[role="menu"]');
+        for (let outer = menu?.parentElement?.closest('[role="menu"]'); outer; outer = outer.parentElement?.closest('[role="menu"]')) menu = outer;
+        if (menu?.contains(d.activeElement)) item.focus({preventScroll: true});
+      };
+      const onPointerDown = e => { touch = e.pointerType === "touch"; };
+      const onMouseDown = e => {
+        const s = e.target;
+        if (e.button || touch || !ours(s)) return;
+        e.preventDefault(); s.focus({preventScroll: true}); show(s);
+      };
+      const onKeyDown = e => {
+        const s = e.target;
+        if (!ours(s) || e.metaKey || e.ctrlKey || G.WaffleSelectPopup?.isOpen()) return;
+        const arrow = e.key === "ArrowDown" || e.key === "ArrowUp";
+        if (e.key === " " || e.key === "F4" || arrow && (e.altKey || mac)) { e.preventDefault(); show(s); }
+      };
+      d.addEventListener("pointerover", onOver, true);
+      d.addEventListener("pointermove", onMenuMove, true);
+      d.addEventListener("pointerdown", onPointerDown, true);
+      d.addEventListener("mousedown", onMouseDown, true);
+      d.addEventListener("keydown", onKeyDown, true);
+      cleanups.set(d, () => {
+        d.removeEventListener("pointerover", onOver, true);
+        d.removeEventListener("pointermove", onMenuMove, true);
+        d.removeEventListener("pointerdown", onPointerDown, true);
+        d.removeEventListener("mousedown", onMouseDown, true);
+        d.removeEventListener("keydown", onKeyDown, true);
+      });
+    });
   }
 
   // Static .ui-search shell. WaffleUIKit.adoptSearch remains the enhancement
   // (clear button, match count, Escape). Pass type to set type="search" while cold.
   function searchField(input, {cls, type, accessory, size} = {}) {
-    const box = doc.createElement("div");
+    const targetDoc = docOf(input) || doc;
+    const box = targetDoc.createElement("div");
     box.className = "ui-search" + (cls ? " " + cls : "");
     if (size) box.dataset.size = size;
     input.classList.add("ui-field");
     if (type) input.type = "search";
-    box.append(WaffleNavCommon.icon("search"), input);
+    const searchIcon = targetDoc === doc ? WaffleNavCommon.icon("search") : targetDoc.importNode(WaffleNavCommon.icon("search"), true);
+    box.append(searchIcon, input);
     if (accessory) box.append(accessory);
-    return globalThis.WaffleUIKit?.adoptSearch(input) || box;
+    return G.WaffleUIKit?.adoptSearch(input) || box;
   }
 
-  function confirm(message, {title = "Confirm", confirmLabel = "Continue", cancelLabel = "Cancel", danger = false} = {}) {
-    if (!doc?.body || typeof HTMLDialogElement === "undefined") return Promise.resolve(true);
+  function confirm(message, {title = "Confirm", confirmLabel = "Continue", cancelLabel = "Cancel", danger = false, doc: targetDoc = doc} = {}) {
+    if (!targetDoc?.body || typeof HTMLDialogElement === "undefined") return Promise.resolve(true);
     return new Promise(resolve => {
       let ok = false;
-      const p = doc.createElement("p"); p.textContent = String(message);
+      const p = targetDoc.createElement("p"); p.textContent = String(message);
       const d = dialog({
         title,
+        doc: targetDoc,
         body: [p],
         actions: [
           {label: cancelLabel, run: () => { ok = false; }},
@@ -330,5 +383,5 @@ globalThis.WaffleUI = (() => {
     });
   }
 
-  return {adoptDialog, adoptActions, button, nativeButton, dialog, confirm, openDialog, setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
+  return {adoptDialog, adoptActions, orderActions, button, nativeButton, dialog, confirm, openDialog, setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
 })();

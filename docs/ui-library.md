@@ -550,6 +550,16 @@ Inline `@reference` chips for design objects (`<button type="button" class="ui-m
   - **Master-Detail Manager** (`.ui-split-manager`): `240 px` `--chrome` sidebar (`.ui-manager-side` containing `.ui-manager-side-list`, optional `.ui-manager-side-sep` and pinned `.ui-manager-side-foot` creation bar) beside `.ui-manager-main` (`.ui-manager-bar` header/filter row and `.ui-manager-table-wrap` holding a flush `.ui-table[data-flush]`). Used for Design Rule Sets, Component Classes and Variant Management.
   - **Live PCB & Analysis Workspace** (`.ui-split-workspace`): strict single-rail parameter column (`.ui-workspace-controls` with hairline-separated `.ui-workspace-sec` / `.ui-workspace-sec-hd`) beside a live stage (`.ui-workspace-stage` with `.ui-workspace-stage-hd`, `.ui-cad-well` dark-CAD preview surface and `.ui-stat-grid` / `.ui-stat-cell` metric strip). Used for Via Fencing, PDN Analyzer, Thermal Analysis, Board Shape, Panelize and Signal Integrity.
 
+<a id="tool-surface"></a>
+### Tool surfaces
+
+![Tool surfaces](ui-library/tool-surface.png)
+
+- **Use** `WaffleShell.openTool(spec)` for interactive, canvas-coupled CAD tools that float inside the viewport, dock into `WaffleDock` (`left`, `right`, `bottom`), or tear off into an OS utility window (`window`).
+- **Markup** `<section class="ui-tool-surface">` (with `container-type: inline-size; container-name: ui-tool`) containing `.ui-tool-head` (`.ui-tool-title`, `.ui-tool-badge`, `.ui-tool-head-actions`, `.ui-tool-controls` with Dock/Float, `#i-popout` and `.ui-close.ui-tool-close-btn`), `.ui-tool-content` and an optional `.ui-tool-foot`.
+- **Host attributes and container queries** `WaffleDock` stamps `data-dock-host="float|left|right|bottom|window"` and `data-dock-tabbed="true|false"` on the root. When `data-dock-tabbed="true"` or `data-dock-host="window"`, `.ui-tool-title` and `.ui-tool-close-btn` hide because the dock tab or OS title bar owns them. Responsive docked layouts use `@container ui-tool (max-width: 599px)` and `@container ui-tool (max-width: 419px)`.
+- **Tokens** `--surface`, `--ink`, `--head-ink`, `--panel-head`, `--divider`, `--s-*`, `--fs-12`, `--fw-semibold`.
+
 ## Composition guide
 
 Build modern, sleek surfaces with the rules above. These are the house conventions.

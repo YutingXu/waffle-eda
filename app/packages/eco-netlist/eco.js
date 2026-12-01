@@ -1167,6 +1167,7 @@ globalThis.WaffleECO = (() => {
   }
   function showBoard(boardId,msg){
     const H=globalThis.WaffleNavHost;if(!H?.selectDocument)return;
+    globalThis.WaffleToolSurface?.get?.("eco")?.close?.();
     for(const d of document.querySelectorAll("dialog.eco-dialog[open]"))d.close();
     setTimeout(()=>{try{
       if(H.currentId?.()!==boardId)H.selectDocument(boardId);
@@ -1201,12 +1202,68 @@ globalThis.WaffleECO = (() => {
     const pts=A.symbolPoints(g).map(p=>A.world(p,item));
     return A.bounds(pts.length?pts:[[item.x,item.y]]);
   }
+  let pendingOpen=null;
   function open(ctx,o={}){
+    if(o.settings&&globalThis.WaffleProjectWindowClient?.isMirror?.()){
+      const client=globalThis.WaffleProjectWindowClient;
+      if(typeof client.forward==="function"){
+        Promise.resolve(client.forward("tool-action",{action:"sync-settings",args:{docId:ctx?.doc?.id||null}})).catch(err=>{
+          ctx?.info?.(err?.message||"Open Sync Settings from the main project window.");
+        });
+      }else ctx?.info?.("Open Sync Settings from the main project window.");
+      return null;
+    }
     const proj=()=>ctx.currentProject?.()||ctx.project;
     const project=proj(),sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
-    if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return;}
+    if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return null;}
+    const directionInit=o.reverse||o.direction==="sch"?"sch":"pcb";
+    if(o.settings)return mountECO(ctx,o,null);
+    pendingOpen={ctx,o};
+    return globalThis.WaffleShell.openTool({
+      id:"eco",
+      title:directionInit==="sch"?"Update Schematics from PCB":"Update PCB from Schematics",
+      scope:"any",
+      requiresWriter:true,
+      action:directionInit==="sch"?"eco-reverse":"eco",
+      args:{reverse:directionInit==="sch",docId:ctx.doc?.id||null},
+      defaultHost:"float",
+      preferredDockArea:"right",
+      defaultSize:{w:840,h:640},
+      minSize:{w:360,h:320},
+      rememberPosition:true,
+      tearable:true,
+      className:"ui-split-dialog eco-dialog",
+      build(sctx){
+        const cur=pendingOpen||{ctx,o};
+        pendingOpen=null;
+        return mountECO(cur.ctx,cur.o,sctx);
+      },
+      onReuse(sctx,args){
+        const cur=pendingOpen;
+        pendingOpen=null;
+        mountReuse?.(cur?.ctx||ctx,args);
+      },
+      onClose(){
+        mountClose?.();
+      }
+    });
+  }
+  let mountReuse=null,mountClose=null;
+  function mountECO(ctx,o={},sctx=null){
+    const proj=()=>ctx.currentProject?.()||ctx.project;
+    let project=proj(),sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
+    if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return sctx?sctx.doc().createDocumentFragment():null;}
     const H=globalThis.WaffleNavHost;
-    const node=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
+    const tDoc=()=>sctx?sctx.doc():document;
+    const tWin=()=>sctx?sctx.win():window;
+    const node=(tag,text,cls)=>WaffleNavCommon.elementIn(tDoc(),tag,text,cls);
+    const icon=name=>{
+      const ns="http://www.w3.org/2000/svg",svg=tDoc().createElementNS(ns,"svg"),use=tDoc().createElementNS(ns,"use");
+      svg.setAttribute("class","icon");svg.setAttribute("aria-hidden","true");
+      if(name)use.setAttribute("href","#i-"+name);
+      svg.append(use);return svg;
+    };
+    const opt=(label,value)=>{const x=node("option",label);x.value=value;return x;};
     const button=(label,act,title,cls,variant)=>{
       const b=node("button",label,cls?"ui-button "+cls:"ui-button");
       b.type="button";b.onclick=act;
@@ -1216,36 +1273,52 @@ globalThis.WaffleECO = (() => {
       return b;
     };
     const check=(label,value,title)=>{const l=node("label",null,"ui-checkbox-row eco-opt"),c=node("input",null,"ui-checkbox");c.type="checkbox";c.checked=value;l.append(c,node("span",label));if(title)l.title=title;return [l,c];};
-    const dialog=node("dialog",null,"work-dialog ui-dialog ui-split-dialog eco-dialog");dialog.setAttribute("aria-label","Engineering change order");
-    dialog.dataset.docked="true";
+    const dialog=sctx?null:node("dialog",null,"work-dialog ui-dialog ui-split-dialog eco-dialog");
+    if(dialog){dialog.setAttribute("aria-label","Engineering change order");dialog.dataset.docked="true";}
     let direction=o.reverse||o.direction==="sch"?"sch":"pcb";
     // Altium updates from the whole project; a single sheet stays one choice away.
     let scope="*",boardId=ctx.doc?.kind==="pcb"?ctx.doc.id:(globalThis.Waffle?.preferredDocument?.(project,"pcb",ctx.doc?.id)?.id||boards[0].id);
     let current=null,result=null,checked=null,executed=false,filter="all",query="",focus=null,warned=null,diff=null,settings=!!o.settings;
+    let stale=false,executing=false;
     const startDoc=H?.currentId?.(),startSel=H?.selection?.()||[];
     const collapsed=new Set();
     let matchDecisions=[],planToken=0,closed=false,matchPage=0,planScope="";
-    const head=node("div",null,"ui-split-head"),headMain=node("div",null,"ui-split-head-main"),title=node("h2",null,"ui-dialog-title"),sub=node("span","Comparing…","ui-badge eco-sub");
-    headMain.append(title,sub);
+    const isOpen=()=>sctx?!closed:!!dialog?.open;
+    const sub=node("span","Comparing…","ui-badge eco-sub");
     const gear=button("",()=>{settings=!settings;render();},"Never-sync rules, defaults for new parts and the sync history","eco-gear","secondary");
-    gear.dataset.size="sm";gear.append(WaffleNavCommon.icon("settings"),node("span","Sync Settings"));
-    const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Float ECO dialog");dockBtn.setAttribute("aria-pressed","true");dockBtn.title="Float dialog";dockBtn.append(WaffleNavCommon.icon("right"));
-    dockBtn.onclick=()=>{
-      const docked=dialog.dataset.docked==="true";
-      if(docked)delete dialog.dataset.docked; else dialog.dataset.docked="true";
-      dockBtn.setAttribute("aria-pressed",docked?"false":"true");
-      dockBtn.title=docked?"Dock to side":"Float dialog";
-      dockBtn.setAttribute("aria-label",docked?"Dock ECO dialog to side":"Float ECO dialog");
-    };
-    const closeX=node("button","","ui-close");closeX.type="button";closeX.setAttribute("aria-label","Close Engineering Change Order");closeX.onclick=()=>dialog.close();
-    const headTools=node("div",null,"ui-split-head-actions");headTools.append(gear,dockBtn,closeX);
-    head.append(headMain,headTools);
+    gear.dataset.size="sm";gear.setAttribute("aria-label","Sync Settings");gear.append(icon("settings"),node("span","Sync Settings"));
+    let head=null,title=null;
+    if(sctx){
+      sctx.setBadge(sub);
+      sctx.setHeaderActions(gear);
+    }else{
+      head=node("div",null,"ui-split-head");const headMain=node("div",null,"ui-split-head-main");title=node("h2",null,"ui-dialog-title");
+      headMain.append(title,sub);
+      const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Float ECO dialog");dockBtn.setAttribute("aria-pressed","true");dockBtn.title="Float dialog";dockBtn.append(icon("right"));
+      dockBtn.onclick=()=>{
+        const docked=dialog.dataset.docked==="true";
+        if(docked)delete dialog.dataset.docked;else dialog.dataset.docked="true";
+        dockBtn.setAttribute("aria-pressed",docked?"false":"true");
+        dockBtn.title=docked?"Dock to side":"Float dialog";
+        dockBtn.setAttribute("aria-label",docked?"Dock ECO dialog to side":"Float ECO dialog");
+      };
+      const closeX=node("button","","ui-close");closeX.type="button";closeX.setAttribute("aria-label","Close Engineering Change Order");closeX.onclick=()=>dialog.close();
+      const headTools=node("div",null,"ui-split-head-actions");headTools.append(gear,dockBtn,closeX);
+      head.append(headMain,headTools);
+    }
     const dir=node("select",null,"ui-field");dir.setAttribute("aria-label","Direction");
-    dir.add(new Option("Update PCB from schematics","pcb"));dir.add(new Option("Update schematics from PCB","sch"));dir.value=direction;
+    dir.add(opt("Update PCB from schematics","pcb"));dir.add(opt("Update schematics from PCB","sch"));dir.value=direction;
     const source=node("select",null,"ui-field"),target=node("select",null,"ui-field");source.setAttribute("aria-label","Schematics");target.setAttribute("aria-label","Board");
-    source.add(new Option("All schematics","*"));for(const s of sheets)source.add(new Option(s.name,s.id));
-    for(const b of boards)target.add(new Option(b.name,b.id));
-    source.value=scope;target.value=boardId;
+    const populateDocs=()=>{
+      const p=proj();
+      sheets=p.documents.filter(d=>d.kind==="schematic");boards=p.documents.filter(d=>d.kind==="pcb");
+      source.replaceChildren(opt("All schematics","*"),...sheets.map(s=>opt(s.name,s.id)));
+      target.replaceChildren(...boards.map(b=>opt(b.name,b.id)));
+      if(scope!=="*"&&!sheets.some(s=>s.id===scope))scope="*";
+      if(!boards.some(b=>b.id===boardId))boardId=boards[0]?.id||"";
+      source.value=scope;target.value=boardId;
+    };
+    populateDocs();
     const [removeLabel,removeBox]=check("Remove footprints without schematic parts",false,"Lists unlinked board footprints as Remove changes, ticked. Locked footprints are never removed.");
     const roomsAvailable=!!globalThis.WaffleRooms;
     const [roomsLabel,roomsBox]=check("Create a room per sheet",roomsAvailable&&pref("rooms",false),roomsAvailable?"Adds a room (placement area) around each sheet's new footprints, as Altium does.":"Rooms need the multichannel module.");
@@ -1263,14 +1336,21 @@ globalThis.WaffleECO = (() => {
     tools.append(WaffleUI.searchField(search),chips);
     globalThis.WaffleUIKit?.adoptSearch?.(search);
     const controls=node("div",null,"eco-controls");controls.append(bar,opts,tools);
+    const staleBox=node("div",null,"ui-notice eco-stale");staleBox.dataset.tone="info";staleBox.hidden=true;
+    const staleDot=node("span",null,"ui-dot");staleDot.dataset.tone="info";staleDot.setAttribute("aria-hidden","true");
+    const staleText=node("div",null,"ui-notice-text");staleText.append(node("p","The design changed while ECO was open."));
+    const staleActions=node("div",null,"ui-notice-actions");
+    const recompareBtn=button("Re-compare",()=>{stale=false;staleBox.hidden=true;compare();},"Re-compare schematic and board",null,"secondary");
+    recompareBtn.dataset.size="sm";staleActions.append(recompareBtn);
+    staleBox.append(staleDot,staleText,staleActions);
     const body=node("div",null,"eco-body");
-    const wrap=node("div",null,"eco-table-wrap"),table=node("table",null,"ui-table eco-table"),thead=node("thead"),tbody=node("tbody");
+    const wrap=node("div",null,"eco-table-wrap"),table=node("table",null,"ui-table eco-table eco-changes-table"),thead=node("thead"),tbody=node("tbody");
     table.dataset.flush="";
     const all=node("input");all.type="checkbox";all.setAttribute("aria-label","Include all changes");
     const hr=node("tr"),th0=node("th",null,"eco-enable");th0.append(all);hr.append(th0);
     for(const [t,c] of [["Change","eco-what"],["Where","eco-doc"],["Check","eco-state"],["Done","eco-state"],["Message","eco-msg"],["",""]])hr.append(node("th",t,c));
     thead.append(hr);table.append(thead,tbody);
-    const emptyWrap=node("div",null,"eco-empty-wrap"),emptyBox=node("div",null,"ui-empty");
+    const emptyWrap=node("div",null,"eco-empty-wrap"),emptyBox=node("div",null,"ui-empty eco-empty");
     emptyBox.dataset.centred="";emptyWrap.append(emptyBox);emptyWrap.hidden=true;
     wrap.append(table,emptyWrap);
     const matchBox=node("details",null,"eco-matches"),matchSummary=node("summary",null,"ui-disclosure-marker"),matchLabel=node("span"),matchCount=node("span",null,"ui-count"),matchBody=node("div");
@@ -1284,7 +1364,6 @@ globalThis.WaffleECO = (() => {
     const notes=node("details",null,"eco-notes"),notesSum=node("summary"),notesList=node("ul");notes.append(notesSum,notesList);
     const status=node("span",null,"eco-status");status.setAttribute("role","status");
     const say=t=>{status.textContent=t;};
-    const footer=node("footer",null,"ui-split-foot eco-actions");
     const footStart=node("div",null,"ui-split-foot-start");
     const footEnd=node("div",null,"ui-split-foot-end work-actions");
     const doOpenFile=async()=>{
@@ -1294,7 +1373,7 @@ globalThis.WaffleECO = (() => {
         direction=r.plan.direction;scope=r.plan.scope;boardId=r.plan.board;dir.value=direction;source.value=scope;target.value=boardId;
         planToken++;current=r.plan;matchDecisions=current.options.matchDecisions||[];planScope=JSON.stringify([scope,boardId,direction]);
         if(current.review?.pending)matchBox.open=true;
-        result=checked=diff=warned=null;executed=false;render();
+        result=checked=diff=warned=null;executed=false;stale=false;render();
         say("Opened "+f.name+(r.stale?". "+r.stale+" outdated change"+(r.stale===1?" was":"s were")+" left out.":". Review and validate the changes."));
       }catch(e){say(e.message);}
     };
@@ -1318,7 +1397,7 @@ globalThis.WaffleECO = (() => {
       const token=++diffToken;diff=null;diffBox.hidden=true;
       const run=D=>{
         const opts={geometry:true,validate:false,worker:false};
-        const p=D.compareAsync?D.compareAsync(proj(),copy,opts,()=>token===diffToken&&dialog.open):Promise.resolve(D.compare(proj(),copy,opts));
+        const p=D.compareAsync?D.compareAsync(proj(),copy,opts,()=>token===diffToken&&isOpen()):Promise.resolve(D.compare(proj(),copy,opts));
         return p.then(r=>{if(!r||token!==diffToken)return;diff=r;renderDiff();});
       };
       const D=globalThis.WaffleDiff;
@@ -1334,7 +1413,7 @@ globalThis.WaffleECO = (() => {
     let ghosts=null,offRender=null,shownDoc=null;
     function paintGhosts(ctx2,info){
       if(!ghosts||H?.currentId?.()!==ghosts.doc)return;
-      const px=1/info.scale,css=k=>{try{return getComputedStyle(document.documentElement).getPropertyValue(k).trim();}catch{return "";}};
+      const px=1/info.scale,css=k=>{try{return tWin().getComputedStyle(tDoc().documentElement).getPropertyValue(k).trim()||globalThis.getComputedStyle(document.documentElement).getPropertyValue(k).trim();}catch{return "";}};
       ctx2.save();ctx2.lineWidth=1.5*px;ctx2.setLineDash([4*px,3*px]);ctx2.strokeStyle=css("--accent")||"#2f81f7";ctx2.fillStyle=ctx2.strokeStyle;
       for(const b of ghosts.boxes){ctx2.globalAlpha=.12;ctx2.fillRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);ctx2.globalAlpha=1;ctx2.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);}
       ctx2.restore();
@@ -1366,10 +1445,12 @@ globalThis.WaffleECO = (() => {
       ghosts={doc:doc.id,boxes:ghost};
       const all2=A.bounds(boxes.flatMap(b=>[[b[0],b[1]],[b[2],b[3]]]));
       if(all2){
-        // Fit the box into the part of the canvas the docked dialog leaves visible (its left side).
+        // Fit the box into the part of the canvas the docked surface leaves visible (its left side).
         const m=Math.max(3,(all2[2]-all2[0])*.4,(all2[3]-all2[1])*.4),z=[all2[0]-m,all2[1]-m,all2[2]+m,all2[3]+m];
-        const cr=H.canvas?.()?.getBoundingClientRect?.(),dr=dialog.getBoundingClientRect();
-        const f=cr?.width?Math.max(.2,Math.min(1,(dr.left-cr.left-16)/cr.width)):1;
+        const cr=H.canvas?.()?.getBoundingClientRect?.();
+        const surfaceEl=sctx?(sctx.hostState().host!=="window"?body.closest?.(".ui-tool-surface"):null):dialog;
+        const dr=surfaceEl?.getBoundingClientRect?.();
+        const f=cr?.width&&dr&&dr.left>cr.left+cr.width*.2&&dr.left<cr.right?Math.max(.2,Math.min(1,(dr.left-cr.left-16)/cr.width)):1;
         if(f<.9){const w=Math.max(z[2]-z[0],(z[3]-z[1])*(cr.width*f)/Math.max(1,cr.height));z[0]=(z[0]+z[2])/2-w/2;z[2]=z[0]+w/f;}
         H.zoomTo?.(z);
       }
@@ -1397,10 +1478,20 @@ globalThis.WaffleECO = (() => {
         if(warned.length&&!confirmArmed){confirmArmed=true;render();say("Read the notes above, then Execute again to apply.");run2.focus();return;}
         let r=null;const p=current;
         let arranged=null;
-        ctx.edit(()=>{const had=new Set((proj().documents.find(d=>d.id===p.board)?.items||[]).map(i=>i.id));r=execute(proj(),p);
-          const bd=proj().documents.find(d=>d.id===p.board),AR=globalThis.WaffleArrange;
-          if(arrangeBox.checked&&!arrangeLabel.hidden&&AR&&bd?.outline?.length>=3){const ids=bd.items.filter(i=>i.kind==="part"&&!had.has(i.id)).map(i=>i.id);if(ids.length)try{arranged=AR.arrange(bd,null,{project:proj(),ids,region:"board"});}catch{}}});
-        result=r;checked=r;executed=true;confirmArmed=false;clearPreview();render();renderDiff();
+        executing=true;
+        try{
+          ctx.edit(()=>{const had=new Set((proj().documents.find(d=>d.id===p.board)?.items||[]).map(i=>i.id));r=execute(proj(),p);
+            const bd=proj().documents.find(d=>d.id===p.board),AR=globalThis.WaffleArrange;
+            if(arrangeBox.checked&&!arrangeLabel.hidden&&AR&&bd?.outline?.length>=3){const ids=bd.items.filter(i=>i.kind==="part"&&!had.has(i.id)).map(i=>i.id);if(ids.length)try{arranged=AR.arrange(bd,null,{project:proj(),ids,region:"board"});}catch{}}});
+        }finally{executing=false;}
+        result=r;checked=r;executed=true;confirmArmed=false;stale=false;clearPreview();render();renderDiff();
+        if(sctx){
+          const d=tDoc(),active=d.activeElement;
+          if(!active||active===d.body||active===run2){
+            const targetFocus=!reportBox.hidden?reportBox:(body.closest?.(".ui-tool-surface")||body);
+            if(targetFocus){targetFocus.tabIndex=-1;targetFocus.focus({preventScroll:true});}
+          }
+        }
         const msg=r.applied+" change"+(r.applied===1?"":"s")+" executed"+(r.failed?", "+r.failed+" failed":"")+(arranged?.moved?" · "+arranged.moved+" arranged inside the board"+(arranged.failed.length?" ("+arranged.failed.length+" did not fit)":""):"");
         say(msg+". Undo reverts the whole ECO.");ctx.info(msg);
         const added=p.changes.filter(c=>c.action==="addComponent"&&r.rows.find(x=>x.id===c.id)?.state==="done").length;
@@ -1411,12 +1502,13 @@ globalThis.WaffleECO = (() => {
       }catch(e){say(e.message);}
     },"Apply the ticked changes (one undo step)","is-primary","primary");
     footStart.append(ecoFileBtn,status);
-    footEnd.append(button("Close",()=>dialog.close(),null,null,"secondary"),validate,run2);
-    footer.append(footStart,footEnd);
-    dialog.append(head,controls,matchBox,body,detail,warnBox,diffBox,reportBox,notes,footer);
+    if(sctx)footEnd.append(validate,run2);
+    else footEnd.append(button("Close",()=>dialog.close(),null,null,"secondary"),validate,run2);
+    globalThis.WaffleUI?.orderActions?.(footEnd);
     const memo=()=>loadMemo(memoKey(boardId,direction)),saveMemoNow=()=>saveMemo(memoKey(boardId,direction),memo());
     async function compare(){
       scope=source.value;boardId=target.value;direction=dir.value;
+      stale=false;staleBox.hidden=true;
       const key=JSON.stringify([scope,boardId,direction]),token=++planToken;
       if(key!==planScope){matchDecisions=[];matchPage=0;planScope=key;}
       const active=()=>token===planToken&&!closed;
@@ -1563,8 +1655,8 @@ globalThis.WaffleECO = (() => {
           const row=entry.source;
           origin.textContent=row.ref+" · "+row.sheet+coordinates(row,sameSource);
           const pick=node("select",null,"ui-field");pick.setAttribute("aria-label","Footprint for "+row.ref);
-          pick.add(new Option("New schematic component",""));
-          for(const id of row.candidates){const target=targets.get(id),op=new Option(name(target),id);
+          pick.add(opt("New schematic component",""));
+          for(const id of row.candidates){const target=targets.get(id),op=opt(name(target),id);
             op.disabled=target.assigned&&row.choice!==id;pick.add(op);}
           pick.value=(own(row,"choice")?row.choice:row.proposed)||"";destination.append(pick);
           const explain=()=>{const e=row.evidence.find(e=>e.target===pick.value);
@@ -1578,8 +1670,8 @@ globalThis.WaffleECO = (() => {
           const t=entry.target;origin.textContent="—";destination.textContent=name(t);
           why.textContent=t.locked?"Locked footprint":"No schematic component paired";
           const pick=node("select",null,"ui-field");pick.setAttribute("aria-label","Unpaired footprint "+t.ref);
-          pick.add(new Option("Choose…",""));pick.add(new Option("Keep on board","keep"));
-          if(!t.locked&&direction==="pcb")pick.add(new Option("Remove footprint","remove"));pick.value=t.choice||"";
+          pick.add(opt("Choose…",""));pick.add(opt("Keep on board","keep"));
+          if(!t.locked&&direction==="pcb")pick.add(opt("Remove footprint","remove"));pick.value=t.choice||"";
           pick.disabled=executed||t.locked||direction==="sch";pick.onchange=()=>{if(pick.value)chooseMatch(null,t.target,pick.value);};action.append(pick);
         }else{
           const m=entry.pair;origin.textContent=m.sourceRef+" · "+m.sheet+at(m.sourceAt);destination.textContent=m.targetRef+at(m.targetAt);
@@ -1607,7 +1699,13 @@ globalThis.WaffleECO = (() => {
     matchBox.ontoggle=renderMatches;
     function render(){
       const b=boards.find(x=>x.id===boardId);
-      title.textContent=settings?"Sync Settings":direction==="sch"?"Update Schematics from PCB":"Update PCB from Schematics";
+      const nextTitle=settings?"Sync Settings":direction==="sch"?"Update Schematics from PCB":"Update PCB from Schematics";
+      if(sctx){
+        sctx.setTitle(nextTitle);
+        sctx.setFooterHidden(settings);
+      }else if(title){
+        title.textContent=nextTitle;
+      }
       const totalChanges=(current?.changes||[]).filter(c=>!c.ignored).length,conflicts=(current?.changes||[]).filter(c=>c.conflict).length,pending=current?.review?.pending||0;
       if(settings){sub.textContent=b?.name||"";delete sub.dataset.tone;}
       else if(!current){sub.textContent="Comparing…";delete sub.dataset.tone;}
@@ -1618,6 +1716,7 @@ globalThis.WaffleECO = (() => {
       gear.setAttribute("aria-pressed",String(settings));
       removeLabel.hidden=roomsLabel.hidden=arrangeLabel.hidden=direction==="sch";
       for(const n of [controls,matchBox,wrap,notes,warnBox,diffBox,reportBox,validate,run2,ecoFileBtn])n.classList.toggle("is-hidden",settings);
+      staleBox.hidden=settings||!stale;
       page.hidden=!settings;
       if(settings){renderSettings();detail.hidden=true;return;}
       renderMatches();renderChips();
@@ -1707,18 +1806,79 @@ globalThis.WaffleECO = (() => {
     dir.onchange=source.onchange=target.onchange=removeBox.onchange=compare;
     roomsBox.onchange=()=>{setPref("rooms",roomsBox.checked);compare();};
     arrangeBox.onchange=()=>setPref("arrange",arrangeBox.checked);
-    document.body.append(dialog);
-    dialog.onclose=()=>{
-      closed=true;planToken++;diffToken++;clearPreview();offRender?.();
+    run2.dataset.uiDefault="false";
+    let offChange=null,offDoc=null,offReplace=null;
+    const cleanup=()=>{
+      closed=true;planToken++;diffToken++;
+      offChange?.();offChange=null;
+      offDoc?.();offDoc=null;
+      offReplace?.();offReplace=null;
+      clearPreview();offRender?.();offRender=null;
       // The preview switched documents or selection: go back unless the update ran.
       if(!executed&&H){try{if(shownDoc&&startDoc&&H.currentId()!==startDoc)H.selectDocument(startDoc);H.select?.(startSel);}catch{}}
-      dialog.remove();
     };
-    run2.dataset.uiDefault="false";
+    if(sctx){
+      if(H?.on){
+        offChange=H.on("change",detail=>{
+          if(closed||executing||detail?.source==="pours")return;
+          if(!stale){stale=true;if(!settings)staleBox.hidden=false;}
+        });
+        offDoc=H.on("document",()=>{
+          if(closed)return;
+          const prevSig=JSON.stringify([sheets.map(s=>[s.id,s.name]),boards.map(b=>[b.id,b.name])]);
+          const p=proj();
+          const nextSig=JSON.stringify([p.documents.filter(d=>d.kind==="schematic").map(s=>[s.id,s.name]),p.documents.filter(d=>d.kind==="pcb").map(b=>[b.id,b.name])]);
+          if(nextSig===prevSig)return;
+          const prevBoard=boardId;
+          populateDocs();
+          if(!sheets.length||!boards.length){sctx.close();return;}
+          if(boardId!==prevBoard)compare();
+        });
+        offReplace=H.on("replace",()=>{
+          if(closed)return;
+          populateDocs();
+          if(!sheets.length||!boards.length){sctx.close();return;}
+          if(!executing)compare();
+        });
+      }
+      mountReuse=(nextCtx,args)=>{
+        if(closed)return;
+        if(nextCtx)ctx=nextCtx;
+        populateDocs();
+        let needCompare=false,needRender=false;
+        if(args&&typeof args.reverse==="boolean"){
+          const nextDir=args.reverse?"sch":"pcb";
+          if(nextDir!==direction){direction=nextDir;dir.value=direction;executed=false;needCompare=true;}
+        }
+        if(args?.docId&&boards.some(b=>b.id===args.docId)&&args.docId!==boardId){
+          boardId=args.docId;target.value=boardId;executed=false;needCompare=true;
+        }
+        if(settings){settings=false;needRender=true;}
+        if(needCompare||stale||executed)compare();
+        else if(needRender)render();
+      };
+      mountClose=()=>{
+        mountReuse=null;mountClose=null;
+        cleanup();
+      };
+      const content=tDoc().createDocumentFragment();
+      content.append(controls,staleBox,matchBox,body,detail,warnBox,diffBox,reportBox,notes);
+      const footer=tDoc().createDocumentFragment();
+      footer.append(footStart,footEnd);
+      compare();
+      // Net class and pair directives need the rules module, which the editor loads on demand.
+      if(!globalThis.WaffleRules&&globalThis.WaffleLazy?.need)WaffleLazy.need("WaffleRules").then(()=>{if(isOpen()&&!executed&&!checked)compare();},()=>{});
+      return {content,footer};
+    }
+    const footer=node("footer",null,"ui-split-foot eco-actions");
+    footer.append(footStart,footEnd);
+    dialog.append(head,controls,staleBox,matchBox,body,detail,warnBox,diffBox,reportBox,notes,footer);
+    document.body.append(dialog);
+    dialog.onclose=()=>{cleanup();dialog.remove();};
     globalThis.WaffleShell?.adoptDialog?.(dialog, {title, body, actions:footEnd, sheet:true, order:"provided", defaultAction:false});
     dialog.showModal();compare();
     // Net class and pair directives need the rules module, which the editor loads on demand.
-    if(!globalThis.WaffleRules&&globalThis.WaffleLazy?.need)WaffleLazy.need("WaffleRules").then(()=>{if(dialog.open&&!executed&&!checked)compare();},()=>{});
+    if(!globalThis.WaffleRules&&globalThis.WaffleLazy?.need)WaffleLazy.need("WaffleRules").then(()=>{if(isOpen()&&!executed&&!checked)compare();},()=>{});
     return dialog;
   }
   const workflows={"eco-reverse":{open:c=>open(c,{reverse:true})}};

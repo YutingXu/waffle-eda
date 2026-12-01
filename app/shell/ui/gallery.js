@@ -436,6 +436,39 @@ globalThis.WaffleUIGallery = (() => {
           split.append(ctrl, stage);
           return split;
         })())),
+      family("tool-surface", "Tool surfaces", "Dockable and tearable CAD tools hosted in WaffleDock; container queries adapt layouts at <= 599 px and <= 419 px.",
+        ...(() => {
+          const makeSurface = (host, tabbed, titleText, narrow) => {
+            const isWin = host === "window";
+            const s = k.el("section", "ui-tool-surface" + (narrow ? " ui-gallery-tool-narrow" : ""));
+            s.dataset.dockHost = host;
+            s.dataset.dockTabbed = String(tabbed);
+            const head = k.el("header", "ui-tool-head");
+            const h2 = k.el("h2", "ui-tool-title", titleText);
+            const badge = k.el("div", "ui-tool-badge"); badge.append(k.badge("28 vias", "success"));
+            const ctrls = k.el("div", "ui-tool-controls");
+            const dockBtn = k.iconButton(host === "float" ? "right" : "dview", host === "float" ? "Dock to side" : "Float panel", {size: "sm"});
+            dockBtn.hidden = isWin;
+            const redockBtn = k.button("Dock back", {variant: "quiet", size: "sm"});
+            redockBtn.hidden = !isWin;
+            const popBtn = k.iconButton("popout", "Pop out to window", {size: "sm"});
+            popBtn.hidden = isWin;
+            const close = k.closeButton(null, "Close"); close.classList.add("ui-tool-close-btn");
+            ctrls.append(dockBtn, redockBtn, popBtn, close);
+            head.append(h2, badge, ctrls);
+            const body = k.el("div", "ui-tool-content");
+            body.append(k.propRow("Pitch", k.field({type: "number", value: "1.2", unit: "mm", label: "Pitch"})));
+            const foot = k.el("footer", "ui-tool-foot");
+            foot.append(b("Place", {variant: "primary"}));
+            s.append(head, body, foot);
+            return s;
+          };
+          return [
+            specimen("Floating", makeSurface("float", false, "Via Fencing — Sensor board", false)),
+            specimen("Docked narrow", makeSurface("right", true, "Via Fencing", true)),
+            specimen("Torn-off window", makeSurface("window", false, "Via Fencing — Sensor board", false))
+          ];
+        })()),
     ];
   }
 

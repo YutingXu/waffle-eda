@@ -17,7 +17,7 @@ module.exports=async function componentMatch(browser){
       globalThis.matchFixture={p,sch,pcb,reopen(doc){return WaffleECO.open({project:p,doc,info(){},edit:f=>f()});}};
       matchFixture.reopen(sch);
     });
-    const dlg=page.getByRole("dialog",{name:"Engineering change order"}),rows=dlg.locator(".eco-matches tbody tr");
+    const dlg=page.locator('[data-tool-surface="eco"]'),rows=dlg.locator(".eco-matches tbody tr");
     const execute=dlg.locator(".eco-actions button").last();
     await rows.nth(1).waitFor();assert.ok(await execute.isDisabled());
     assert.doesNotMatch(await rows.first().locator("td").first().innerText(),/ mm\)/);

@@ -432,6 +432,7 @@ namespace Waffle.Windows
         partial void ArchiveAction(int id,string action,Dictionary<string,object> request,ref bool handled);
 
         public Action<Dictionary<string,object>,Action<object,string>> WorkspaceMessage { get; set; }
+        public Action<Dictionary<string,object>,Action<object,string>> ToolWindowMessage { get; set; }
 
         void Dispatch(int id, string action, Dictionary<string, object> request)
         {
@@ -448,6 +449,11 @@ namespace Waffle.Windows
                     if (!ready || WorkspaceMessage == null) throw new HostError("Project windows need a ready native editor.");
                     var page = pageGeneration;
                     WorkspaceMessage(request, (value,error) => { if (page == pageGeneration) Reply(id,value,error); });
+                    return;
+                case "toolWindow":
+                    if (!ready || ToolWindowMessage == null) throw new HostError("Tool windows need a ready native editor.");
+                    var toolPage = pageGeneration;
+                    ToolWindowMessage(request, (value, error) => { if (toolPage == pageGeneration) Reply(id, value, error); });
                     return;
                 case "notebookMedia": DecodeNotebook(id,request); return;
                 case "notebookTransfer": case "notebookClip": case "notebookDerivative": case "notebookPaste":

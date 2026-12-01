@@ -1,0 +1,232 @@
+"use strict";
+// End-to-end browser test for WaffleShell.openTool / WaffleToolSurface + WaffleDock transient tools.
+// Run: node tests/ui/browser-tool-surface.cjs
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const {pathToFileURL} = require("node:url");
+
+async function testToolSurface(browser) {
+  const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.setDefaultTimeout(8000);
+  const frames = (n = 2) => page.evaluate(n => new Promise(done => {
+    const step = () => --n ? requestAnimationFrame(step) : done();
+    requestAnimationFrame(step);
+  }), n);
+
+  try {
+    await page.goto(pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
+    await page.evaluate(() => WaffleLazy.need(["WaffleDock", "WaffleToolSurface"]));
+
+    // 1. Open floating by default with automatic "<Title> — <Project>" title and single header bar.
+    const opened = await page.evaluate(async () => {
+      window.__toolEvents = {reuse: [], host: [], closed: 0};
+      const K = await WaffleLazy.need("WaffleUIKit");
+      await WaffleShell.openTool({
+        id: "test-tool",
+        title: "Test Tool",
+        scope: "pcb",
+        defaultSize: {w: 640, h: 420},
+        minSize: {w: 300, h: 260},
+        preferredDockArea: "right",
+        build(ctx) {
+          const wrap = ctx.doc().createElement("div");
+          wrap.className = "test-tool-body";
+          const btn = K.button("Apply", {variant: "primary", run: () => {}});
+          btn.classList.add("test-tool-apply");
+          wrap.append(K.propRow("Spacing", K.field({type: "number", value: "0.5", unit: "mm", label: "Spacing"})), btn);
+          return wrap;
+        },
+        onReuse(ctx, args) { window.__toolEvents.reuse.push(args); },
+        onHostChange(st) { window.__toolEvents.host.push(st); },
+        onClose() { window.__toolEvents.closed++; },
+      });
+      const root = document.querySelector('[data-tool-surface="test-tool"]');
+      const floatEl = root?.closest("#dock-floats > .dock-float");
+      const bar = floatEl?.querySelector(".dock-float-bar");
+      const rect = root.getBoundingClientRect();
+      const floatRect = floatEl.getBoundingClientRect();
+      return {
+        inFloats: !!floatEl,
+        toolFloatAttr: floatEl?.dataset.toolFloat,
+        floatBarHidden: bar ? getComputedStyle(bar).display === "none" : false,
+        title: root.querySelector(".ui-tool-title")?.textContent,
+        host: root.dataset.dockHost,
+        tabbed: root.dataset.dockTabbed,
+        width: Math.round(rect.width),
+        floatWidth: Math.round(floatRect.width),
+      };
+    });
+    assert.equal(opened.inFloats, true, "opens inside #dock-floats");
+    assert.equal(opened.toolFloatAttr, "true", "single tool float stamps data-tool-float=true");
+    assert.equal(opened.floatBarHidden, true, "duplicate .dock-float-bar is hidden");
+    assert.equal(opened.title, "Test Tool", "in-window title uses short baseTitle: " + opened.title);
+    assert.equal(opened.host, "float");
+    assert.equal(opened.tabbed, "false");
+    assert.equal(opened.floatWidth, 640);
+    assert.ok(opened.width >= 638 && opened.width <= 640);
+
+    // 2. Re-opening with same id invokes onReuse instead of duplicating.
+    const reused = await page.evaluate(async () => {
+      await WaffleShell.openTool({
+        id: "test-tool",
+        title: "Test Tool",
+        args: {mode: "edge"},
+        build() { return document.createElement("div"); },
+      });
+      return {
+        count: document.querySelectorAll('[data-tool-surface="test-tool"]').length,
+        reuse: window.__toolEvents.reuse,
+      };
+    });
+    assert.equal(reused.count, 1, "deduplicates open tool");
+    assert.deepEqual(reused.reuse, [{mode: "edge"}], "passes args to onReuse");
+
+    // 3. Click Dock button -> docks to right side bar (#properties) with short tab title and narrow width.
+    await page.locator('[data-tool-surface="test-tool"] .ui-tool-controls button[aria-label="Dock to side"]').click();
+    await frames(3);
+    const dockedRight = await page.evaluate(() => {
+      const root = document.querySelector('[data-tool-surface="test-tool"]');
+      const tab = document.getElementById("dock-tab-test-tool");
+      return {
+        inProperties: !!root?.closest("#properties"),
+        host: root?.dataset.dockHost,
+        tabbed: root?.dataset.dockTabbed,
+        tabText: tab?.textContent,
+        width: Math.round(root?.getBoundingClientRect().width || 0),
+        titleVisible: root ? getComputedStyle(root.querySelector(".ui-tool-title")).display !== "none" : false,
+      };
+    });
+    assert.equal(dockedRight.inProperties, true, "docked inside #properties");
+    assert.equal(dockedRight.host, "right");
+    assert.equal(dockedRight.tabbed, "true");
+    assert.equal(dockedRight.tabText, "Test Tool", "dock tab uses short title");
+    assert.ok(dockedRight.width > 0 && dockedRight.width < 420, "docked width fits narrow container query: " + dockedRight.width);
+    assert.equal(dockedRight.titleVisible, false, "duplicate header title hides when tabbed");
+
+    // 4. Float back via header button, then drag .ui-tool-head to left edge -> preview appears & docks left.
+    await page.locator('[data-tool-surface="test-tool"] .ui-tool-controls button[aria-label="Float panel"]').click();
+    await frames(3);
+    const headBox = await page.locator('[data-tool-surface="test-tool"] > .ui-tool-head').boundingBox();
+    const editorBox = await page.locator("#editor-area").boundingBox();
+    await page.mouse.move(headBox.x + 80, headBox.y + headBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(editorBox.x + 20, editorBox.y + editorBox.height / 2, {steps: 8});
+    await frames(2);
+    const previewShown = await page.evaluate(() => {
+      const p = document.querySelector(".dock-preview");
+      return !!p && !p.hidden && p.getBoundingClientRect().width > 50;
+    });
+    assert.equal(previewShown, true, "dragging .ui-tool-head shows .dock-preview over dock edge");
+    await page.mouse.up();
+    await frames(3);
+    const dockedLeft = await page.evaluate(() => {
+      const root = document.querySelector('[data-tool-surface="test-tool"]');
+      return {inNavigator: !!root?.closest("#navigator"), host: root?.dataset.dockHost};
+    });
+    assert.equal(dockedLeft.inNavigator, true, "dropped into #navigator");
+    assert.equal(dockedLeft.host, "left");
+
+    // 5. Verify workbench.layout stays clean and workbench.toolSlots persists across close & reopen.
+    await page.waitForTimeout(200);
+    const prefCheck = await page.evaluate(() => {
+      const layoutStr = JSON.stringify(WafflePref.get("workbench.layout") || {});
+      const slot = WafflePref.get("workbench.toolSlots")?.["test-tool"];
+      return {inLayout: layoutStr.includes("test-tool"), slot};
+    });
+    assert.equal(prefCheck.inLayout, false, "workbench.layout never persists transient tools");
+    assert.equal(prefCheck.slot?.where, "left", "workbench.toolSlots persists tool placement");
+
+    // 6. Escape inside docked transient tool keeps it open and returns focus to canvas;
+    //    Escape inside floating transient tool closes it cleanly.
+    await page.locator('[data-tool-surface="test-tool"] .test-tool-apply').focus();
+    await page.keyboard.press("Escape");
+    await frames(3);
+    const afterDockedEsc = await page.evaluate(() => ({
+      present: !!document.querySelector('[data-tool-surface="test-tool"]'),
+      closed: window.__toolEvents.closed,
+      canvasFocused: document.activeElement?.id === "canvas",
+    }));
+    assert.equal(afterDockedEsc.present, true, "Escape keeps docked transient tool open");
+    assert.equal(afterDockedEsc.closed, 0, "onClose not fired for docked Escape");
+    assert.equal(afterDockedEsc.canvasFocused, true, "docked Escape returns focus to canvas");
+
+    // Close via surface close button and reopen -> restores remembered "left" slot.
+    await page.locator('[data-tool-surface="test-tool"] .ui-tool-close-btn').click();
+    await frames(3);
+    assert.equal(await page.evaluate(() => !!document.querySelector('[data-tool-surface="test-tool"]')), false, "tab close closes docked tool");
+    assert.equal(await page.evaluate(() => window.__toolEvents.closed), 1, "onClose invoked once on tab close");
+
+    await page.evaluate(() => WaffleShell.openTool({
+      id: "test-tool",
+      title: "Test Tool",
+      scope: "pcb",
+      defaultHost: "float",
+      build(ctx) {
+        const wrap = ctx.doc().createElement("div");
+        const btn = WaffleUIKit.button("Apply", {variant: "primary", run: () => {}});
+        btn.classList.add("test-tool-apply");
+        wrap.append(btn);
+        return wrap;
+      },
+      onClose() { window.__toolEvents.closed++; },
+    }));
+    await frames(3);
+    const reopenedHost = await page.evaluate(() => document.querySelector('[data-tool-surface="test-tool"]')?.dataset.dockHost);
+    assert.equal(reopenedHost, "left", "reopening restores saved workbench.toolSlots placement");
+
+    // Float and press Escape -> closes floating transient tool.
+    await page.locator('[data-tool-surface="test-tool"] .ui-tool-controls button[aria-label="Float panel"]').click();
+    await frames(3);
+    await page.locator('[data-tool-surface="test-tool"] .test-tool-apply').focus();
+    await page.keyboard.press("Escape");
+    await frames(3);
+    const afterFloatEsc = await page.evaluate(() => ({
+      present: !!document.querySelector('[data-tool-surface="test-tool"]'),
+      closed: window.__toolEvents.closed,
+    }));
+    assert.equal(afterFloatEsc.present, false, "Escape closes focused floating transient tool");
+    assert.equal(afterFloatEsc.closed, 2, "onClose invoked on floating Escape");
+
+    // Reopen again for quirks audit.
+    await page.evaluate(() => WaffleShell.openTool({
+      id: "test-tool",
+      title: "Test Tool",
+      scope: "pcb",
+      defaultHost: "float",
+      build() { return document.createElement("div"); },
+    }));
+    await frames(3);
+
+    // 7. Zero browser quirks inside the tool surface.
+    const quirks = await page.evaluate(() => {
+      const out = [];
+      for (const n of document.querySelectorAll('[data-tool-surface="test-tool"] *')) {
+        if (!n.getClientRects().length) continue;
+        const cs = getComputedStyle(n);
+        if (/pointer|grab/.test(cs.cursor) && !n.matches("a[href]")) out.push("cursor " + cs.cursor + " on " + n.className);
+        const field = n.closest("input,textarea,[contenteditable=true],.ui-selectable,pre,code,output");
+        if (!field && cs.userSelect !== "none" && [...n.childNodes].some(c => c.nodeType === 3 && c.textContent.trim()))
+          out.push("selectable text on " + n.className);
+      }
+      return out;
+    });
+    assert.deepEqual(quirks, [], "zero browser quirks inside tool surface");
+    assert.deepEqual(errors, [], "zero page errors");
+    console.log("browser-tool-surface: ok");
+  } finally {
+    await page.close();
+  }
+}
+
+module.exports = testToolSurface;
+
+if (require.main === module) {
+  require("../support/standalone-chromium.cjs")(
+    () => process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"},
+    browser => testToolSurface(browser),
+    error => { console.error(error); process.exitCode = 1; });
+}
