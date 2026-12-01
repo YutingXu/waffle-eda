@@ -53,8 +53,8 @@
   --shadow-drawer:#00000040;--swatch-edge:#00000066;--preview-edge:#00000040;--shadow-side:#00000030;--shadow-vc:#00000040;--swatch-line:#00000059;--danger:#b3261e;
   --warning:#7a4f00;--info:#1d4f91;--danger-fill:#b3261e;--on-danger:#ffffff;--insight:#5b3fc0;--insight-ink:#4b33a6;}
 :root[data-theme=classic] :is(.msg-panel,.erc-options) {--msg-fatal:#a1160d;--msg-error:#b3261e;--erc-none:#cfe5cf;--erc-warning:#f0dca8;--erc-error:#f1c8b0;--erc-fatal:#efbcbc}
-/* Light-theme badge and notice tints stay soft enough for WCAG AA (4.5:1) over panel, chrome and header surfaces. */
-:root:is([data-theme=light],[data-theme=classic]) {
+/* Light: badge and notice tints stay soft enough for WCAG AA (4.5:1) over panel, chrome and header surfaces. */
+:root[data-theme=light] {
   --tint-danger:color-mix(in srgb,var(--error) 10%,transparent);--tint-warning:color-mix(in srgb,var(--warning) 10%,transparent);
   --tint-success:color-mix(in srgb,var(--success) 10%,transparent);--tint-info:color-mix(in srgb,var(--info) 10%,transparent);
   --tint-accent:color-mix(in srgb,var(--accent) 12%,transparent);--tint-insight:color-mix(in srgb,var(--insight) 10%,transparent);
