@@ -111,7 +111,7 @@ COMMANDS = {
     # headless command needs the same body, courtyard and per-layer copper providers.
     "query": cmd("Objects matching a design query, such as track where width < 0.2 mm, part where value = \"10k\", via in net GND or pad on layer Top near U3 within 2 mm "
                  "(Design Query Language), or the Filter panel's spelling (IsTrack And OnLayer('Top') And Width < 0.2mm). Returns object IDs and component pads/pins. "
-                 "Edit commands take the same query as where.", "read", WHERE_MODULES,
+                 "Edit commands take the same query as where. To read fields of the matches, use the query tool.", "read", WHERE_MODULES,
                   dict(expression=S(2000, minLength=1), document_id=DOC, apply={"enum": ["none", "select", "zoom", "mask", "highlight"]}), ["expression"]),
     "find_similar": cmd("Find Similar Objects: objects of the same kind whose properties match (same/different/any) a reference object. "
                         "On schematics: parts, wires, net labels, ports and power ports (criteria such as libRef, value, footprint, net, sheet; "
@@ -681,7 +681,7 @@ def schema(name, automation):
 
 def _brief(description, properties, required):
     """One line an agent can choose a command from: the first sentence and the argument names."""
-    first = re.split(r"(?<=[.:;])\s", description.strip(), 1)[0]
+    first = re.split(r"(?<=\.)\s(?![^()]*\))", description.strip(), 1)[0]
     return {"description": first if len(first) <= 160 else first[:157] + "…",
             "args": ", ".join(k + "*" if k in required else k for k in properties)}
 

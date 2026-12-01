@@ -65,6 +65,10 @@ def main():
                 assert everywhere["count"] > found["count"] and {row["documentId"] for row in everywhere["rows"]} == {"analog", "control"}, everywhere
                 counted = mcp.call("query", dict(query=THIN, document_id="analog", count_only=True))
                 assert counted["count"] == found["count"] and counted["command"] == "butter.query.count" and not counted["rows"], counted
+                # A name resolves to one document, and the result says which; a count has no rows to show it.
+                assert found["document_id"] == counted["document_id"] == "analog" and "document_id" not in everywhere, counted
+                page = mcp.call("query", dict(query="object"))
+                assert len(page["rows"]) == 25 < page["count"] and page["cursor"], (page["count"], len(page["rows"]))
                 first = mcp.call("query", dict(query=THIN, document_id="analog", limit=1))
                 rest = mcp.call("query", dict(query=THIN, document_id="analog", limit=200, cursor=first["cursor"]))
                 assert [row["id"] for row in first["rows"] + rest["rows"]] == [row["id"] for row in found["rows"]], (first, rest)
@@ -74,6 +78,10 @@ def main():
                 assert prose["status"] == "error" and not prose["complete"] and prose["diagnostic"]["span"] == [0, 6], prose
                 assert "no document nope" in mcp.tool("query", dict(query="track", document_id="nope"), error=True, timeout=30)
                 assert "requires query" in mcp.tool("query", dict(expression="track"), error=True, timeout=30)
+                # Errors use the tool's own argument names, and the tool has no mode to refuse.
+                assert "leave out fields, limit and cursor" in mcp.tool("query", dict(query="track", count_only=True, fields=["width"]), error=True, timeout=30)
+                assert "arguments.cursor requires key" in mcp.tool("query", dict(query="track", cursor=dict(bogus=1)), error=True, timeout=30)
+                assert "unknown field mode" in mcp.tool("query", dict(query="track", mode="write"), error=True, timeout=30)
 
                 # An unknown argument names the ones the command takes.
                 wrong = mcp.tool("run_command", dict(command="butter.query.search", mode="read", args=dict(query=THIN)), error=True, timeout=30)
@@ -87,6 +95,7 @@ def main():
                 rows = {row["command"]: row for row in listing["commands"]}
                 assert size < 40000 and listing["total"] == len(rows) > 50 and all("schema" not in row for row in rows.values()), size
                 assert rows["query"]["args"].startswith("expression*") and rows["butter.query.search"]["args"].startswith("source"), rows["query"]
+                assert rows["align_to_grid"]["description"].endswith("grid)."), rows["align_to_grid"]  # a whole sentence, not cut at a colon
                 one = mcp.tool("list_commands", dict(command="butter.query.search"), timeout=30)["commands"]
                 assert len(one) == 1 and "source" in one[0]["schema"]["properties"], one
                 if not flags:
