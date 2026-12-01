@@ -122,6 +122,11 @@ globalThis.WaffleDocViews = (() => {
       if (stage.id === "canvas-stage" && openPanes.length === 1) {
         stage.setAttribute("role", under ? "group" : "tabpanel");
         if (under) stage.removeAttribute("aria-labelledby"); else stage.setAttribute("aria-labelledby", "current-document-tab");
+        // The canvas never shows a document without its tab. An imported project opens on its report with every
+        // tab closed (import-reports.js showImport): closing the report, or choosing the document under it,
+        // opens that document's tab.
+        const tab = !under && pane.docId ? d.querySelector('#document-tabs > [data-tab="' + CSS.escape(pane.docId) + '"]') : null;
+        if (tab?.hidden) { if (G.WaffleVSKeys) G.WaffleVSKeys.show(pane.docId); else tab.hidden = false; }
       }
     });
     for (const strip of d.querySelectorAll("#document-tabs, .pane-tabs")) {

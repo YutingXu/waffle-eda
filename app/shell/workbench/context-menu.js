@@ -202,7 +202,7 @@ globalThis.WaffleContextMenu = (() => {
   function hasAction(ctx, action) {
     return !!document.querySelector('[data-action="' + action + '"]') || !!globalThis.WaffleKeymap?.command?.(action) || !!globalThis.WaffleLazy?.forAction?.(action, ctx.kind);
   }
-  function showProperties(ctx) {if (document.body.classList.contains("hide-right")) ctx.host.act("toggle-right"); document.getElementById("inspector")?.focus?.();}
+  function showProperties() {globalThis.WaffleWorkbench?.revealPanel?.("properties"); document.getElementById("inspector")?.focus?.();}
   function editOutline(ctx) {ctx.host.select([ctx.item.id], ctx.item.id); ctx.host.info("Drag a vertex handle to move it, or a midpoint to add a vertex. Escape ends.");}
   function pourProperties(ctx) {
     const P = globalThis.WafflePolygonPour, h = ctx.host;
@@ -676,11 +676,7 @@ globalThis.WaffleContextMenu = (() => {
       const head = NC().el("div", heading, "nav-menu-head"); head.setAttribute("role", "presentation"); root.prepend(head);
     } else root.classList.add("action-menu");
     root.addEventListener("keydown", keys);
-    root.addEventListener("pointermove", ev => {
-      if (ev.pointerType === "touch") return;
-      const row = ev.target.closest(".nav-menu-item:not(:disabled)");
-      if (row && row !== document.activeElement) row.focus({preventScroll:true});
-    });
+    // The pointer moves focus between rows through the library's one-active-item rule (shell/ui/dialog.js).
     root.addEventListener("focusout", ev => {
       const menu = ev.currentTarget;
       if (root !== menu || menu.contains(ev.relatedTarget) ||

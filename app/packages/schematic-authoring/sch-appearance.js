@@ -107,6 +107,38 @@ globalThis.WaffleSchAppearance = (() => {
     if(v===undefined){const c=metricsCtx();if(c){c.font="100px "+face;c.textBaseline="alphabetic";v=c.measureText("X").actualBoundingBoxAscent/100;}if(!Number.isFinite(v))v=.7;baselineShifts.set(face+"|cap",v);}
     return v;
   }
+  // The box glyph() paints: the measured advance, the font's ascent and descent, a little side
+  // bearing, turned by the paint's angle about the anchor. Four corners in the frame the text is
+  // drawn in. Part text outlines (sch-fields.js) and hit tests (canvas.js) use it, so a press lands
+  // where the text is drawn.
+  const fontBoxes=new Map();
+  function fontBox(face){
+    let m=fontBoxes.get(face);
+    if(!m){
+      m={ascent:.89,descent:.22};const c=metricsCtx();
+      if(c){c.font="100px "+face;c.textBaseline="alphabetic";const t=c.measureText("Hg");
+        if(Number.isFinite(t.fontBoundingBoxAscent))m={ascent:t.fontBoundingBoxAscent/100,descent:t.fontBoundingBoxDescent/100};}
+      fontBoxes.set(face,m);
+    }
+    return m;
+  }
+  function advance(text,face){
+    const c=metricsCtx();
+    if(!c)return text.length*.55;
+    c.font="100px "+face;return c.measureText(text).width/100;
+  }
+  const paintFace=paint=>(paint.italic?"italic ":"")+(paint.bold?"bold ":"")+fontStack(paint.family);
+  // The width glyph() advances for the text (negation marks removed).
+  function textAdvance(text,paint){
+    const w=advance(negation(text).text,paintFace(paint))*(paint.size||fontSize);
+    return paint.maxWidth>0?Math.min(w,paint.maxWidth):w;
+  }
+  function textQuad(text,at,paint){
+    const size=paint.size||fontSize,face=paintFace(paint),w=textAdvance(text,paint);
+    const m=fontBox(face),dy=baselineShift(face,paint.baseline||"alphabetic")*size;
+    const x0=paint.align==="right"?-w:paint.align==="center"?-w/2:0,pad=size*.08,top=dy-m.ascent*size,bottom=dy+m.descent*size;
+    return [[x0-pad,top],[x0+w+pad,top],[x0+w+pad,bottom],[x0-pad,bottom]].map(q=>{const r=A.rotate(q,paint.angle||0);return [r[0]+at[0],r[1]+at[1]];});
+  }
   function glyph(ctx,text,x,y,paint,scale,override){
     if(!text || paint.size*scale<2.4)return;
     ctx.save();ctx.translate(x,y);if(paint.angle)ctx.rotate(A.rad(paint.angle));
@@ -243,8 +275,9 @@ globalThis.WaffleSchAppearance = (() => {
     const rv=plain(project?.revision)&&typeof project.revision.letter==="string"?project.revision:null;
     const revTable=paramTable(rv?{Revision:rv.letter,RevisionStatus:{draft:"Draft",released:"Released",obsolete:"Obsolete"}[rv.status]||"Draft",RevisionDate:rv.date||"",RevisionNotes:rv.notes||""}:null);
     const tables=[paramTable(sheetParams&&plain(doc?.sheet)?doc.sheet.params:null),paramTable(doc?.parameters),revTable,paramTable(projectParameters ?? project?.parameters)];
-    return text.replace(/(^|[\s([{,;:/])=([A-Za-z_][A-Za-z0-9_]*)/g,(all,lead,name)=>{
-      const key=name.toLowerCase();
+    // A name with spaces is quoted, as in part text (Waffle.partText): ="Drawn By".
+    return text.replace(/(^|[\s([{,;:/])=(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))/g,(all,lead,double,single,bare)=>{
+      const key=(double??single??bare).trim().toLowerCase();
       for(const t of tables)if(t.has(key)&&t.get(key)!=="")return lead+t.get(key);
       const v=builtin[key];
       return lead+(v==null||v===""?missing:v);
@@ -624,5 +657,5 @@ globalThis.WaffleSchAppearance = (() => {
     ctx.info("Restored sheet appearance · "+matched+" matched objects"+(custom?" · "+custom+" custom symbol placements kept":""));
   }
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
-  return {sheetSizes:SIZES,isInfinite,drawingBounds,sheetOf,validateSheet,resolveSpecialStrings,setProject,sheetSettings,pageBounds,page,shape,glyph,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
+  return {sheetSizes:SIZES,isInfinite,drawingBounds,sheetOf,validateSheet,resolveSpecialStrings,setProject,sheetSettings,pageBounds,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};
 })();
