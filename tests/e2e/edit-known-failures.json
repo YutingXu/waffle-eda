@@ -131,6 +131,30 @@
     "sch_edit.eagle.sch.model.pins",
     "sch_edit.eagle.sch.model.nets"
    ]
+  },
+  {
+   "project": "census-eagle-edit",
+   "bug": "Not a writer defect: EAGLE joins a pwr pin to the net named after it, so the export writes a power pin that is not on that net as a passive pin (app/packages/import-export-eagle-easyeda/export-eagle.js passiveFor, reported as approximated). tests/fixtures/census/eagle/census.sch wires U1's pwr pin VDD (pad 1) to net VCC; it stays on VCC and is written direction=\"pas\". The oracle reads U1.1 as power in the source and the model and passive in the saved file: one wrong pin electrical at every stage",
+   "checks": [
+    "clean.eagle.sch.untouched.pins",
+    "clean.eagle.sch.model.pins",
+    "slide.eagle.sch.untouched.pins",
+    "slide.eagle.sch.model.pins",
+    "drag.eagle.sch.untouched.pins",
+    "drag.eagle.sch.model.pins",
+    "rework.eagle.sch.untouched.pins",
+    "rework.eagle.sch.model.pins",
+    "sch_edit.eagle.sch.untouched.pins",
+    "sch_edit.eagle.sch.model.pins"
+   ]
+  },
+  {
+   "project": "census-eagle-edit",
+   "bug": "The sch_edit stage moves U1 by 2.54 mm. The import joins U1's unwired pwr pins GND@1 (pad EP) and GND@2 (pads 7, B1) to GND with zero-length named wires on the pins (app/packages/import-export-eagle-easyeda/import-eagle.js, implicitNet); a zero-length wire has no arm, so the move (app/kernel/model/model.js transformPart, schematicAttachments) leaves both wires behind and EP and B1 are off GND in the moved model. The export then writes GND and GND@2 as passive pins (export-eagle.js passiveFor): U1.EP and U1.B1 read as power in the source and the model and passive in the saved file, two more wrong pin electricals at sch_edit",
+   "checks": [
+    "sch_edit.eagle.sch.untouched.pins",
+    "sch_edit.eagle.sch.model.pins"
+   ]
   }
  ],
  "limits": {
@@ -331,8 +355,8 @@
    "clean.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -344,8 +368,8 @@
    "clean.eagle.sch.model.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -381,8 +405,8 @@
    "slide.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -394,8 +418,8 @@
    "slide.eagle.sch.model.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -431,8 +455,8 @@
    "drag.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -444,8 +468,8 @@
    "drag.eagle.sch.model.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -477,8 +501,8 @@
    "rework.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -490,8 +514,8 @@
    "rework.eagle.sch.model.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 1,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -523,8 +547,8 @@
    "sch_edit.eagle.sch.untouched.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 3,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0
@@ -536,8 +560,8 @@
    "sch_edit.eagle.sch.model.pins": {
     "missing": 1,
     "extra": 0,
-    "wrongName": 6,
-    "wrongElectrical": 0,
+    "wrongName": 5,
+    "wrongElectrical": 3,
     "wrongSwapGroup": 0,
     "wrongHidden": 0,
     "wrongPos": 0

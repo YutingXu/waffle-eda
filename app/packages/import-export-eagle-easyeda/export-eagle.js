@@ -28,12 +28,13 @@ globalThis.WaffleEagleExport = (() => {
   const fileStem = name => (String(name || "Waffle").split(/[\\/]/).pop().replace(/\.(sch|brd)$/i,"")
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g,"-").replace(/[. ]+$/,"").trim() || "Waffle");
   const token = (name,fallback) => (String(name || "").trim().replace(/[\s\u0000-\u001f/\\]/g,"_").slice(0,120) || fallback);
-  function names() {
+  // A name taken again gets a numbered suffix; pins use EAGLE's "@" (GND@2 shows and joins as GND).
+  function names(separator = "_") {
     const used = new Set();
     return (value, fallback) => {
       const stem = token(value,fallback);
       let name = stem;
-      for (let i = 2; used.has(name.toUpperCase()); i++) name = stem + "_" + i;
+      for (let i = 2; used.has(name.toUpperCase()); i++) name = stem + separator + i;
       used.add(name.toUpperCase());
       return name;
     };
@@ -500,7 +501,7 @@ globalThis.WaffleEagleExport = (() => {
   }
   // One gate's EAGLE pins: stacked pins with one label share a pin, and each gets the name it is written with.
   function pinGroups(pins,pkg,def) {
-    const reserve = names(), groups = new Map();
+    const reserve = names("@"), groups = new Map();
     const mapped = number => globalThis.Waffle?.padsForPin && def ? Waffle.padsForPin(def, number) : [number];
     for (const pin of pins) {
       const number = String(pin.number ?? ""), label = String(pin.name || number || "Pin");
@@ -683,7 +684,8 @@ globalThis.WaffleEagleExport = (() => {
     }
     // EAGLE joins a pwr pin to the net named after the pin, whether or not the pin is shown; Waffle
     // leaves a power pin on whatever net it is wired to. Keep direction="pwr" only where the two agree,
-    // comparing the pin name and the net name as they are written (EAGLE ignores their case).
+    // comparing the net name with the pin name as they are written, less the pin's @n suffix, which EAGLE
+    // neither shows nor joins on (import-eagle.js pinLabel); EAGLE ignores their case.
     const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
     const partGroups = new Map();
     for (const doc of docs) for (const item of doc.items) {
@@ -704,7 +706,7 @@ globalThis.WaffleEagleExport = (() => {
         if (!placed.length) continue;
         // A pin reference is written only on a net the graph keeps, under that net's name.
         const nets = placed.map(g=>graphs.get(g.doc).byPin.get(g.item.id+"/"+pin.number));
-        const on = net => net != null && net.toUpperCase() === name.toUpperCase();
+        const on = net => net != null && net.toUpperCase() === name.replace(/@\d+$/,"").toUpperCase();
         if (!(common ? nets.some(on) && nets.every(net=>net == null || on(net)) : nets.every(on))) out.add(pin);
       }
       return out;

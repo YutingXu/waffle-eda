@@ -265,6 +265,10 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   const at = pad => pads.find(p=>p.pad === pad);
   assert.deepEqual([at("U1/EP")?.board,at("U1/EP")?.net,at("U1/EP")?.direction],["GND","GND","pwr"],"U1 EP is on GND in the board and the schematic");
   assert.deepEqual([at("U1/1")?.board,at("U1/1")?.net],["VCC","VCC"],"VDD, wired to VCC, stays on VCC");
+  // B1 (GND@2 in the source, on no board signal) keeps EAGLE's @n name, so it stays a pwr pin that EAGLE joins to GND.
+  const b1 = allOf(sch,"connect").find(c=>c.attrs.pad === "B1"), u1 = sets.get(allOf(sch,"part").find(p=>p.attrs.name === "U1").attrs.deviceset);
+  const b1Pin = allOf(symbols.get(allOf(u1,"gate").find(g=>g.attrs.name === b1?.attrs.gate)?.attrs.symbol) || {children:[]},"pin").find(q=>q.attrs.name === b1?.attrs.pin);
+  assert.deepEqual([b1?.attrs.pin,b1Pin?.attrs.direction],["GND@2","pwr"],"U1 B1 is written as pwr pin GND@2");
   // SENSE (board) and SENSE_OUT (schematic) are named apart in the census sources themselves.
   assert.deepEqual(pads.filter(p=>p.net?.toUpperCase() !== p.board.toUpperCase()).map(p=>p.pad+" "+p.board+"/"+p.net),["U1/2 SENSE/SENSE_OUT"],"no power pad changes net");
 }
@@ -459,14 +463,15 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   const reg = {id:"reg",name:"REG",prefix:"U",value:"REG",symbol:{shapes:[],pins},
     footprint:{name:"REG8",pads:pins.map((q,k)=>({number:q.number,x:k,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}};
   // U1: hidden VCC on +5V, hidden VDD unwired, visible VOUT unwired, visible VIN on +12V, VDD/IO (written VDD_IO)
-  //     on VDD/IO, hidden vbat on VBAT (EAGLE ignores case), and two GND pins on GND (the second is written GND_2).
-  // U2: every pin on the net named after the pin as it is written.
-  const {out,text,dirsOf} = build(reg,[["u1","1","+5V"],["u1","4","+12V"],["u1","5","VDD/IO"],["u1","6","VBAT"],["u1","7","GND"],["u1","8","GND"],
-    ["u2","1","VCC"],["u2","2","VDD"],["u2","3","VOUT"],["u2","4","VIN"],["u2","5","VDD_IO"],["u2","6","vbat"],["u2","7","GND"],["u2","8","GND_2"]]);
-  assert.deepEqual(dirsOf("U1"),{VCC:"pas",VDD:"pas",VOUT:"pas",VIN:"pas",VDD_IO:"pas",vbat:"pwr",GND:"pwr",GND_2:"pas"},
+  //     on VDD/IO, hidden vbat on VBAT (EAGLE ignores case), GND on GND, and the second GND pin (written
+  //     GND@2, which EAGLE shows and joins as GND) on GND_2.
+  // U2: every pin on the net named after the pin as it is written, less an @n suffix: both GND pins on GND.
+  const {out,text,dirsOf} = build(reg,[["u1","1","+5V"],["u1","4","+12V"],["u1","5","VDD/IO"],["u1","6","VBAT"],["u1","7","GND"],["u1","8","GND_2"],
+    ["u2","1","VCC"],["u2","2","VDD"],["u2","3","VOUT"],["u2","4","VIN"],["u2","5","VDD_IO"],["u2","6","vbat"],["u2","7","GND"],["u2","8","GND"]]);
+  assert.deepEqual(dirsOf("U1"),{VCC:"pas",VDD:"pas",VOUT:"pas",VIN:"pas",VDD_IO:"pas",vbat:"pwr",GND:"pwr","GND@2":"pas"},
     "hidden or visible power pins off the net named after their written name export as passive");
-  assert.deepEqual(dirsOf("U2"),{VCC:"pwr",VDD:"pwr",VOUT:"pwr",VIN:"pwr",VDD_IO:"pwr",vbat:"pwr",GND:"pwr",GND_2:"pwr"},
-    "power pins on the net named after their written name stay pwr");
+  assert.deepEqual(dirsOf("U2"),{VCC:"pwr",VDD:"pwr",VOUT:"pwr",VIN:"pwr",VDD_IO:"pwr",vbat:"pwr",GND:"pwr","GND@2":"pwr"},
+    "power pins on the net named after their written name stay pwr; a repeated pin name takes EAGLE's @n suffix");
   assert.ok(out.rows.some(r=>r.source.object==="u1" && r.status==="approximated" && POWER.test(r.reason)),"export report records the demoted power pins on the part");
   assert.ok(!out.rows.some(r=>r.source.object==="u2" && POWER.test(r.reason)),"a part with every power pin on its own net needs no row");
   for (const n of [3,4]) assert.ok(out.rows.some(r=>r.source.object==="reg/G$1/pin/"+n && r.status==="approximated" && POWER.test(r.reason)),
