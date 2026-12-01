@@ -739,6 +739,28 @@ test("commit removes a redundant same-net loop", () => {
   assert.deepEqual(plan.remove, ["old"]);
 });
 
+test("commit removes redundant chains of pieces and vias, and keeps branched or locked ones", () => {
+  const pads = [
+    {id:"a", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"b", kind:"pad", x:10, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}
+  ];
+  const track = (id, points, layer = "Top", extra = {}) => ({id, kind:"track", points, width:.25, layer, net:"SIG", ...extra});
+  const via = (id, x, y) => ({id, kind:"via", x, y, diameter:.6, drill:.3, layer:"Multi", net:"SIG"});
+  const removed = items => {
+    const s = R.begin({kind:"pcb", items:[...pads, ...items]}, new Map(), {net:"SIG", layer:"Top", start:[0, 0]});
+    assert.ok(s.move([10, 0]).reached); s.click();
+    return s.commit().remove.sort();
+  };
+  const pieces = (lock = {}) => [track("o1", [[0, 0], [0, 4], [5, 4]]), track("o2", [[5, 4], [10, 4], [10, 0]], "Top", lock)];
+  assert.deepEqual(removed(pieces()), ["o1", "o2"], "two pieces end to end");
+  assert.deepEqual(removed(pieces({locked:true})), [], "a locked piece keeps the chain");
+  assert.deepEqual(removed([...pieces(), track("stub", [[5, 4], [5, 7]])]), [], "a branch at the joint keeps the chain");
+  const viaLoop = [track("t1", [[0, 0], [0, 4], [3, 4]]), via("v1", 3, 4), track("b1", [[3, 4], [7, 4]], "Bottom"), via("v2", 7, 4), track("t2", [[7, 4], [10, 4], [10, 0]])];
+  assert.deepEqual(removed(viaLoop), ["b1", "t1", "t2", "v1", "v2"], "a loop through vias and the bottom layer");
+  assert.deepEqual(removed([...viaLoop, track("b2", [[7, 4], [7, 8]], "Bottom")]), [], "a third track on a via keeps the chain");
+  assert.deepEqual(removed([...viaLoop, {id:"mid", kind:"pad", x:5, y:4, w:.5, h:.5, shape:"round", layer:"Bottom", net:"SIG"}]), [], "a pad inside the chain keeps it");
+});
+
 test("gloss merges end-to-end tracks, removes redundant vertices and straightens wiggles", () => {
   const board = {kind:"pcb", items:[
     {id:"g1", kind:"track", points:[[0, 0], [1, 0], [2, 0], [2, 0], [3, 1], [4, 1], [4, 1.0000001]], width:.25, layer:"Top", net:"X"},

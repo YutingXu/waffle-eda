@@ -2072,7 +2072,7 @@ globalThis.WaffleRouter = (() => {
         }
         for (const v of st.vias) add.push(...viaItems(v, idOf, net));
         const modify = add.length ? shovedModify(W, st.base) : [];
-        const remove = opt.removeLoops === false ? [] : loops(W, netId, add.filter(i => i.kind === "track"), new Set(modify.map(m => m.id)));
+        const remove = opt.removeLoops === false ? [] : loops(W, netId, add.filter(i => i.kind === "track"), new Set(modify.map(m => m.id)), st.vias);
         W.scene.reset();
         let length = 0; for (const t of add) if (t.points) length += pathLength(t.points);
         return {add, remove, modify, length};
@@ -2138,11 +2138,61 @@ globalThis.WaffleRouter = (() => {
     }
     return true;
   }
-  // Same-net tracks made redundant by the new route: both ends touch it, nothing else does.
-  function loops(W, netId, added, skip) {
+  // Same-net copper made redundant by the new route: a chain of tracks, joined end to end (exactly two
+  // tracks meet, nothing else) or through vias that join exactly two tracks and no pad, whose two ends
+  // both touch the route or one of its vias (`vias`: {x, y, diameter, lo, hi}). The chain's tracks and
+  // interior vias are removed. A pad, a branch, or locked or shoved (`skip`) copper inside keeps it.
+  function loops(W, netId, added, skip, vias = []) {
     if (netId < 0 || !added.length) return [];
     const out = [];
-    const onRoute = (p, layer) => added.some(t => t.layer === layer && t.points.some((q, i) => i && pt2(p[0], p[1], t.points[i - 1][0], t.points[i - 1][1], q[0], q[1]) < 1e-10));
+    const onRoute = (p, li) => added.some(t => layerIndex(t.layer) === li && t.points.some((q, i) => i && pt2(p[0], p[1], t.points[i - 1][0], t.points[i - 1][1], q[0], q[1]) < 1e-10)) ||
+      vias.some(v => v.lo <= li && li <= v.hi && Math.hypot(p[0] - v.x, p[1] - v.y) <= v.diameter / 2 + 1e-6);
+    // Same-net owners whose copper comes within r of p on layers lo..hi.
+    const near = (p, r, lo, hi) => {
+      const m = candidates(W, p[0], p[1], p[0], p[1], r + 1e-4, lo, hi), list = Array.from(W.qb.subarray(0, m)), found = [];
+      for (const f of list) { const o = W.own[f]; if (o >= 0 && W.net[f] === netId && !found.includes(o) && fdist(W, f, p[0], p[1], p[0], p[1]) <= r + 1e-4) found.push(o); }
+      return found;
+    };
+    const free = o => { const rec = W.owners[o]; return !rec.parent && !rec.item.locked && !skip.has(rec.id); };
+    const endsOf = o => { const p = W.owners[o].item.points; return [p[0], p[p.length - 1]]; };
+    // Another same-net pad, via or track touching a track's interior (away from both ends).
+    const branched = o => {
+      const p = W.owners[o].item.points, li = layerIndex(W.owners[o].item.layer);
+      for (let k = 1; k < p.length; k++) {
+        const m = candidates(W, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], 1e-4, li, li), list = Array.from(W.qb.subarray(0, m));
+        for (const f of list) {
+          const o2 = W.own[f];
+          if (o2 < 0 || o2 === o || W.net[f] !== netId || fdist(W, f, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1]) > 1e-4) continue;
+          if (fdist(W, f, p[0][0], p[0][1], p[0][0], p[0][1]) > 1e-4 && fdist(W, f, p[p.length - 1][0], p[p.length - 1][1], p[p.length - 1][0], p[p.length - 1][1]) > 1e-4) return true;
+        }
+      }
+      return false;
+    };
+    const usable = o => W.owners[o].kind === "track" && W.owners[o].item.points?.length >= 2 && free(o) && !branched(o);
+    // Follows the chain from track o's end e to the route (drag-reroute.js chainFrom, through vias too).
+    // Returns the end point reached on the route, or null.
+    function walkTo(o, e, pieces, via) {
+      for (let guard = 0; guard < 256; guard++) {
+        const li = layerIndex(W.owners[o].item.layer), p = endsOf(o)[e];
+        if (onRoute(p, li)) return p;
+        const cs = near(p, 0, li, li).filter(k => k !== o), v = cs.find(k => W.owners[k].kind === "via");
+        let next, at = p, r = 0;
+        if (v != null) {
+          const vr = W.owners[v], it = vr.item;
+          if (!free(v) || via.includes(v)) return null;
+          at = [it.x, it.y]; r = (finite(it.diameter) ? it.diameter : .6) / 2;
+          const joined = near(at, r, vr.viaSpan?.[0] ?? W.lo[vr.first], vr.viaSpan?.[1] ?? W.hi[vr.first]).filter(k => k !== v);
+          if (joined.length !== 2 || !joined.includes(o) || cs.some(k => k !== v && !joined.includes(k))) return null;
+          next = joined.find(k => k !== o); via.push(v);
+        } else if (cs.length === 1) next = cs[0];
+        else return null;
+        if (pieces.includes(next) || !usable(next)) return null;
+        const [a, b] = endsOf(next), da = dist(a, at), db = dist(b, at);
+        if (Math.min(da, db) > r + 1e-4) return null;   // the joint is in its interior: a branch
+        pieces.push(next); o = next; e = da <= db ? 1 : 0;
+      }
+      return null;
+    }
     const seen = new Set();
     for (const t of added) {
       const li = layerIndex(t.layer);
@@ -2151,25 +2201,10 @@ globalThis.WaffleRouter = (() => {
         const list = Array.from(qb.subarray(0, m));
         for (const f of list) {
           const o = W.own[f]; if (o < 0 || seen.has(o) || W.net[f] !== netId) continue; seen.add(o);
-          const rec = W.owners[o]; if (rec.kind !== "track" || skip.has(rec.id) || rec.item.locked) continue;
-          const p = rec.item.points;
-          if (p.length >= 2 && onRoute(p[0], rec.item.layer) && onRoute(p[p.length - 1], rec.item.layer) && Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) > 1e-6) {
-            // Keep the track if another same-net pad, via or branch connects to its interior.
-            let branched = false;
-            for (let k = 1; k < p.length && !branched; k++) {
-              const m2 = candidates(W, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], 1e-4, li, li);
-              for (let j = 0; j < m2; j++) {
-                const f2 = W.qb[j], o2 = W.own[f2];
-                if (o2 < 0 || o2 === o || W.net[f2] !== netId) continue;
-                if (fdist(W, f2, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1]) > 1e-4) continue;
-                if (fdist(W, f2, p[0][0], p[0][1], p[0][0], p[0][1]) > 1e-4 &&
-                    fdist(W, f2, p[p.length - 1][0], p[p.length - 1][1], p[p.length - 1][0], p[p.length - 1][1]) > 1e-4) {
-                  branched = true; break;
-                }
-              }
-            }
-            if (!branched) out.push(rec.id);
-          }
+          if (!usable(o)) continue;
+          const pieces = [o], via = [], p0 = walkTo(o, 0, pieces, via), p1 = p0 && walkTo(o, 1, pieces, via);
+          for (const k of pieces) seen.add(k);
+          if (p1 && dist(p0, p1) > 1e-6) for (const k of [...pieces, ...via]) out.push(W.owners[k].id);
         }
       }
     }
