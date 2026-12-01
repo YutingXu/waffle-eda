@@ -1,5 +1,5 @@
 "use strict";
-// Query language (app/checks/query.js): grammar, evaluation on the example project and a 25k-object
+// Query language (app/packages/query/query.js): grammar, evaluation on the example project and a 25k-object
 // board, rule-scope reuse (rules.js "query" scope kind), the MCP entry point, and robustness
 // (deep nesting, long input, random input: always a QueryError or a result, never a hang).
 const assert = require("node:assert/strict");

@@ -59,7 +59,7 @@ check("the shipped closing bracket tuning command is harvested",
 
 with tempfile.TemporaryDirectory() as folder:
     app = os.path.join(folder, "app")
-    editor = os.path.join(app, "editor")
+    editor = os.path.join(app, "shell", "commands-keymap")
     os.makedirs(editor)
     with open(os.path.join(editor, "keymap.js"), "w", encoding="utf-8") as f:
         f.write(r'''const BUILTIN=[

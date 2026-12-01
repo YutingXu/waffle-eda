@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/canvas/frame-monitor.js");
+require("../../app/shell/canvas-host/frame-monitor.js");
 const {createSampler} = globalThis.WaffleFrameMonitor;
 
 function harness() {

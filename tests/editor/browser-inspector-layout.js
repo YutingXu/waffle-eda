@@ -45,7 +45,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   if (await filterToggle.getAttribute("aria-expanded") === "false") await filterToggle[touch ? "tap" : "click"]();
   await filter.waitFor();
 
-  // A real pointer opens the app's own option list (ui/select-popup.js) below the field; touch keeps
+  // A real pointer opens the app's own option list (shell/ui/select-popup.js) below the field; touch keeps
   // the platform picker. Escape closes either and returns focus to the field, where type-to-select works.
   if (touch) await filter.tap(); else await filter.click();
   if (touch) {

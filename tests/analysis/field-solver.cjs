@@ -2,8 +2,8 @@
 // WaffleFieldSolver (2D finite-difference quasi-static solver) against exact and
 // published reference values, and against the closed-form WaffleImpedance models.
 const assert=require("node:assert/strict");
-require("../../app/analysis/impedance.js");
-require("../../app/analysis/field-solver.js");
+require("../../app/packages/impedance/impedance.js");
+require("../../app/packages/impedance/field-solver.js");
 const F=WaffleFieldSolver,I=WaffleImpedance,mil=.0254;
 const near=(a,b,rel,m)=>assert.ok(Math.abs(a-b)<=Math.abs(b)*rel,(m?m+": ":"")+a+" vs "+b+" (±"+(rel*100)+"%)");
 const ok=r=>{assert.ok(r.ok,r.error);return r;};

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const root = __dirname + "/../../extensions/examples/";
 const harness = require(root + "harness.cjs");
-require("../../app/extension-host/extension-palette.js");
+require("../../app/shell/extension-host/extension-palette.js");
 assert.equal(globalThis.WaffleExtensionPaletteView, undefined, "manifest declarations load without parsing palette views");
 let provider, shown, handlers, invalidations = 0;
 globalThis.WafflePalette = {

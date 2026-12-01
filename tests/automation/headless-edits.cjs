@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
-  "find-replace", "automation/legacy-command-contract", "commands-headless"])
+  "find-replace", "legacy-command-contract", "commands-headless"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 

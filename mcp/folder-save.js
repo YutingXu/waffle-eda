@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../app/core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../app/shared/encoding-crypto/base64.js");
 
 globalThis.WaffleMCPFolderSave = (() => {
   const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model;

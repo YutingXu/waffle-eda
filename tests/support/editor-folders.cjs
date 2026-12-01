@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 // member hashes and verified saved projections are the same code used by the application.
 module.exports = function editorFolders(native) {
   // Reuse the page's codec so its parsed member objects match the worker/archive adapters.
-  if (!globalThis.WaffleFormat2Model) require("../../app/formats/format-2-model.js");
+  if (!globalThis.WaffleFormat2Model) require("../../app/kernel/format2/format-2-model.js");
   const M = WaffleFormat2Model, F = WaffleFormat2;
   // LinkeDOM has no IndexedDB. Store the real private draft records in this test window.
   const {list,read,write} = require("../project/folder-drafts.cjs").shelf();

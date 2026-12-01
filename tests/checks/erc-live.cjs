@@ -1,5 +1,5 @@
 "use strict";
-// Live ERC (app/checks/erc.js steps with options.cache, checks.js): each sheet's graph and findings, the
+// Live ERC (app/packages/erc/erc.js steps with options.cache, checks.js): each sheet's graph and findings, the
 // project compile (kept while no sheet's connectivity changed) and each project net's findings are reused
 // while unchanged. Random edits on a synthetic hierarchy-free 8-sheet project and on every corpus project
 // with sheets: the live (cached) result always equals a fresh run. Prints the time per edit.

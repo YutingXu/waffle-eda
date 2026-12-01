@@ -3,9 +3,9 @@
 // The JSC and Node inventories both exercise the portable regression cases.
 // Node also runs every corpus case in its own supervised process.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-require("../../app/formats/ipc2581.js");
+require("../../app/packages/fab-outputs/ipc2581.js");
 const sample = name => fs.readFileSync(path.join(__dirname, "../fixtures", name), "utf8");
-const stepSource = fs.readFileSync(path.join(__dirname, "../../app/formats/step-import.js"), "utf8");
+const stepSource = fs.readFileSync(path.join(__dirname, "../../app/packages/mcad-dxf/step-import.js"), "utf8");
 function stepHost() {
   const workers = [], timers = new Map();
   let next = 0, deny = false;

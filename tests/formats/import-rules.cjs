@@ -1,4 +1,4 @@
-// Imported board rules (app/formats/import-rules.js): an imported Altium board is checked against its own
+// Imported board rules (app/packages/translator-worker/import-rules.js): an imported Altium board is checked against its own
 // rules once the user accepts them ("Use the board's rules", the pcb.importRules preference or MCP
 // import_design source_rules:"use"). The real fixture showed 111 markers under Waffle's defaults
 // (52 Clearance + 59 Routing Via Style; the via hits went when DRC got a 10 nm size tolerance for
@@ -8,7 +8,7 @@
 // Fixture: tests/fixtures/altium/pidp11-io-expander/ (BSD-2-Clause; see its NOTICE).
 // Run: scripts/test-jsc.sh import-rules   (or node tests/formats/import-rules.cjs)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "query", "net-intent", "signals", "rules", "drc", "drc-fixes", "import-rules"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, R = WaffleRules, I = WaffleImportRules, DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
@@ -334,7 +334,7 @@ for(const side of [1,2]){
 
 // A physical drill with zero copper participates in explicit drill checks, even when its selection outline is larger.
 {
-  require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
   const board=A.sheet("pcb","Drills"),rules=R.create();
   board.items=[{id:"np",kind:"pad",x:0,y:0,w:4,h:4,drill:1,layer:"Multi",net:"A",holeOnly:true,plated:false},
     {id:"land",kind:"pad",x:.7,y:0,w:.5,h:.5,drill:0,shape:"round",layer:"Top",net:"B"},

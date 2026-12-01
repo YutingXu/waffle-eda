@@ -2,7 +2,7 @@
 // Census of KiCad boards (.kicad_pcb) and their project settings (.kicad_pro): see census.cjs.
 //
 // census() lists every object and every field the files hold, read with the oracle's
-// s-expression parser (kicad-oracle.cjs), which shares no code with app/formats/import-kicad.js.
+// s-expression parser (kicad-oracle.cjs), which shares no code with app/packages/import-export-kicad/import-kicad.js.
 // Nothing here requires or calls app code. An object is a list token (footprint, pad, segment,
 // zone...); its kind is the token path ("footprint/pad", "zone/filled_polygon",
 // "setup/stackup/layer"). Its fields are its positional atoms (a pad's number, type and shape)

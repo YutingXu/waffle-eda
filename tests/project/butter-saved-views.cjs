@@ -5,7 +5,7 @@ for (const name of ["uuid-v7","model","source-file","format-2-codec","format-2-u
   "design-query-record","link-record","saved-views","parts","sch-objects","pcb-appearance","net-intent","signals","rules",
   "design-query","query","butter-query-service","proposal","butter","drawing"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-require("../../app/project/saved-view-commands.js");
+require("../../app/packages/slides-views/saved-view-commands.js");
 
 const {WaffleFormat2:F,WaffleFormat2Model:M,WaffleSavedViews:V,WaffleButter:B,WaffleProposal:P} = globalThis;
 const dir = path.join(__dirname,"../fixtures/butter-acceptance/saved-views"), read = name => fs.readFileSync(path.join(dir,name));
@@ -17,7 +17,7 @@ for (const member of members) {
   if (member.kind === "library") project.library.push(M.library(file));
   else project.documents.push(M.document(file,{name:member.name}));
 }
-const descriptor = require("../../app/automation/descriptors/saved-views.json"), [copper, schematic] = project.savedViews;
+const descriptor = require("../../app/shell/commands-keymap/descriptors/saved-views.json"), [copper, schematic] = project.savedViews;
 const command = (name, args, context = {}) => B.invoke("savedViews", descriptor.commands.find(s => s.id === name), args,
   {project, source:"mcp", revision:1, scope:project, ...context}, (receipt, {ops, file, commit}) => {commit();return {...receipt, ops, file};});
 

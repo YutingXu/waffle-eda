@@ -1,8 +1,8 @@
 # GPU board renderer
 
 Status: **the default board renderer where WebGL2 is hardware-accelerated** (Automatic, since 2026-11-19). The
-renderer is `app/canvas/canvas-gpu.js`; the choice is Preferences › Display › Renderer (`display.renderer`: Automatic
-(GPU when hardware-accelerated) / GPU / 2D), decided by `app/canvas/canvas-gpu-pref.js`. The 2D renderer in `canvas.js`
+renderer is `app/shell/canvas-host/canvas-gpu.js`; the choice is Preferences › Display › Renderer (`display.renderer`: Automatic
+(GPU when hardware-accelerated) / GPU / 2D), decided by `app/shell/canvas-host/canvas-gpu-pref.js`. The 2D renderer in `canvas.js`
 stays the fallback and draws print, PDF, exports, diff views, previews and thumbnails. Headless and MCP never load
 either GPU file: without a page there is no probe, and boards stay 2D.
 
@@ -311,8 +311,8 @@ The earlier comparison measured 1.9–2.2 ms for a synchronous journal scan and 
 
 | File | What |
 |---|---|
-| `app/canvas/canvas-gpu.js` (lazy, 73 KB) | The renderer. API: `render(I, doc, defs, opts, gesture)`, `status(I?)`, `stats(I?, reset)`, `finish()`, `composite()`, `reset()`, `refresh()`, `loseContext(I?, restoreAfterMs)`, `enable(true | false | null)` (a session override for tests), `mode("prints" | "journal")`. |
-| `app/canvas/canvas-gpu-pref.js` (lazy) | Preferences › Display › Renderer, the hardware probe and the renderer choice. The editor requests the GPU after a visible PCB frame. AtriumPrefs stores the choice and migrates the old experimental switch. |
+| `app/shell/canvas-host/canvas-gpu.js` (lazy, 73 KB) | The renderer. API: `render(I, doc, defs, opts, gesture)`, `status(I?)`, `stats(I?, reset)`, `finish()`, `composite()`, `reset()`, `refresh()`, `loseContext(I?, restoreAfterMs)`, `enable(true | false | null)` (a session override for tests), `mode("prints" | "journal")`. |
+| `app/shell/canvas-host/canvas-gpu-pref.js` (lazy) | Preferences › Display › Renderer, the hardware probe and the renderer choice. The editor requests the GPU after a visible PCB frame. AtriumPrefs stores the choice and migrates the old experimental switch. |
 | `app/canvas.js` | `padText` on `I`, and the gesture flag passed to the hook. |
 | `app/editor.js` | `editorPane: true` on the other split pane's render. |
 | `app/about.js` | About shows "Board renderer: GPU (WebGL2, device)" or "2D: reason". |
@@ -483,7 +483,7 @@ ordering in settled and moving frames, and grid placement on both sides of a hal
 
 ### Fault injection
 
-`FAULTS=all` (both runners) reruns the suite once per fault; `app/canvas/canvas-gpu.js` `fault()` breaks one thing on
+`FAULTS=all` (both runners) reruns the suite once per fault; `app/shell/canvas-host/canvas-gpu.js` `fault()` breaks one thing on
 purpose (`globalThis.__atriumGpuFault`, test pages only). Every fault must fail at least one case. Result
 2026-11-20 (cases over budget; first cases caught):
 

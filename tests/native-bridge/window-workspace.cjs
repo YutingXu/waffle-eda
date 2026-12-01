@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-require("../../app/native-bridge/window-workspace.js");
+require("../../app/shell/project-io-staging/window-workspace.js");
 
 const W = globalThis.WaffleWindowWorkspace;
 const uuid = n => "01938100-0000-7000-8000-" + String(n).padStart(12, "0");
@@ -72,7 +72,7 @@ globalThis.__testDone = (async () => {
     }
     return packet;
   }};
-  require("../../app/native-bridge/project-window-client.js");
+  require("../../app/shell/project-io-staging/project-window-client.js");
   const client = WaffleProjectWindowClient;
   await client.receive({type:"arrival",tab:schematic});
   await client.receive({type:"change",revision});

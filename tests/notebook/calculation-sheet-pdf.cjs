@@ -4,7 +4,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const {nativeCAD} = require("../support/native-cad.cjs");
 for (const name of ["model","parts","spatial","connectivity","pcb-appearance","pcb-pours","stackup","sch-appearance","sch-objects",
   "hierarchy","multichannel","rules","erc","netlist","netlist-text","vectorize","pcb-text-rich","pcb-text","canvas","zip","bom",
-  "fab-outputs","path-record","pdf","vendor/dejavu-sans","pdf-fonts","print","vendor/stix-two-math","math-font","math-tex",
+  "fab-outputs","path-record","pdf","shared/pdf-fonts/vendor/dejavu-sans","pdf-fonts","print","shared/pdf-fonts/vendor/stix-two-math","math-font","math-tex",
   "math","math-pdf","note-fields","calculation-helpers","calculation-intent","calculation-core","calculation-records",
   "calculation-design","calculation-graph","calculation-checks","calculations","calculation-display","widget-catalogue",
   "sheet-widgets","notebook-output"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));

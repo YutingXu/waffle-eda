@@ -1,8 +1,8 @@
 "use strict";
-// Footprint wizard package families (app/library/footprint-packages.js with app/library/footprint-wizard.js):
+// Footprint wizard package families (app/packages/library/footprint-packages.js with app/packages/library/footprint-wizard.js):
 // 1. every family × preset: valid definition, footprint checks clean (no warnings), courtyard holds
 //    all copper, silk at SILK_W and ≥ 0.2 mm from copper, assembly body and height, deterministic,
-//    and DFM-clean on the JLCPCB 2-layer preset (app/checks/dfm.js);
+//    and DFM-clean on the JLCPCB 2-layer preset (app/packages/dfm-dfa/dfm.js);
 // 2. goldens of representative presets (tests/goldens/footprint-packages.json);
 // 3. a cross-check against KiCad's IPC-generated footprints (published land values, see
 //    docs/footprint-wizard.md for the supported package families);
@@ -12,7 +12,7 @@
 // Golden refresh: FPW_GOLDEN=emit prints the file between @@GOLDEN and @@END.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "board-shape", "hierarchy", "component-classes", "query", "stackup", "rules", "viastack",
-  "polygon-pour", "fab-presets", "fab-presets/jlcpcb", "dfm", "library-panel", "footprint-wizard", "footprint-packages", "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "dfm", "library-panel", "footprint-wizard", "footprint-packages", "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const W = WaffleFootprintWizard, L = WaffleLibrary, D = WaffleDFM, LIM = WaffleFabPresets.limits("jlcpcb-2l");
 const near = (a, b, t, msg) => assert.ok(Math.abs(a - b) <= t + 1e-9, (msg || "") + ": expected " + b + " ± " + t + ", got " + a);
 const padBox = p => { const a = Math.abs(Math.round((p.angle || 0) / 90)) % 2, w = a ? p.h : p.w, h = a ? p.w : p.h; return [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2]; };

@@ -3,7 +3,7 @@
 // ordinary findings and no marker painter to pull in the worker's dependency.
 const assert = require("node:assert/strict");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "connectivity-live", "pcb-appearance", "pcb-text", "vectorize",
-  "pcb-text-rich", "designator-place", "pcb/mask-openings", "rules", "drc", "checks", "drc-fixes", "drc-view", "problem-marks", "drc-markers", "drc-inspector", "length-tuning", "undo-store"]) {
+  "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "drc", "checks", "drc-fixes", "drc-view", "problem-marks", "drc-markers", "drc-inspector", "length-tuning", "undo-store"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
 const V = WaffleDRCView, K = WaffleChecks, U = WaffleUndoStore, fixes = WaffleDRCFixes;

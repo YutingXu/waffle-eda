@@ -163,7 +163,7 @@ made.prefix = "R"; made.value = "10k";
 {
   // 3D models stored once (format 1.4): a library copy and an edited def are hoisted into project.blobs;
   // status, Save to library and copy/paste between projects still see the model.
-  require("../../app/editor/edit-selection.js");
+  require("../../app/shell/workbench/edit-selection.js");
   const step = "ISO-10303-21;\nHEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;\n";
   const withModel = {...clone(made), id: "lib-r", rev: 2, footprint: {...clone(made.footprint), model3d: {file: "r.step", stepText: step, offset: [0, 0, 0], rotation: [0, 0, 0]}}};
   const lib = {id: "lab", name: "Lab", defs: [withModel]};

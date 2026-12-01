@@ -1,5 +1,5 @@
 "use strict";
-// Library catalogue v2 (app/library/catalogue.js, PARITY-3 task 6): one category scheme with a tree,
+// Library catalogue v2 (app/packages/library/catalogue.js, PARITY-3 task 6): one category scheme with a tree,
 // hidden duplicates of the built-in parts, unique footprints in the picker, parametric facets,
 // and Unicode-folded search that leaves stored names alone.
 const assert = require("node:assert/strict");

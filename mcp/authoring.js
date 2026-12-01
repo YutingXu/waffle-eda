@@ -4,8 +4,8 @@
 //   WaffleAuthorV2.headless(op, args, ctx, body) with ctx {project, mutable, touched, page, board, defsOf, author, endpoint, applyPlan}
 //   ops: find_parts, place_part, connect, export_netlist, import_netlist, multi_route
 //
-// Parts come from the project library, the starter library (app/library/starter-library.js) and the built-in
-// parts (app/library/parts.js), by ID, name or a query over value, footprint, category and part-number
+// Parts come from the project library, the starter library (app/packages/library/starter-library.js) and the built-in
+// parts (app/packages/library/parts.js), by ID, name or a query over value, footprint, category and part-number
 // parameters. Part numbers are only ever read from parameters a library already has: nothing here
 // invents a manufacturer or supplier part number. Strings that come from the design or a netlist file
 // are returned under untrusted_design_text.

@@ -21,7 +21,7 @@ doc.items.push(block);
 const lazy=[];
 globalThis.WaffleLazy={modules:()=>["WaffleDesignQuery"],need(name) {
   lazy.push(name); assert.equal(name,"WaffleDesignQuery");
-  require("../../app/checks/design-query.js");
+  require("../../app/packages/query/design-query.js");
   return Promise.resolve(WaffleDesignQuery);
 }};
 const opts={documentId:doc.id,revision:"s1"};

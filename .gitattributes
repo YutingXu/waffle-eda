@@ -1,7 +1,7 @@
 # The datasheet bundler verifies these original PDF.js release bytes.
-/app/vendor/pdfjs/LICENSE -text
-/app/vendor/pdfjs/pdf.min.mjs -text
-/app/vendor/pdfjs/pdf.worker.min.mjs -text
+/app/packages/datasheets/pdfjs/LICENSE -text
+/app/packages/datasheets/pdfjs/pdf.min.mjs -text
+/app/packages/datasheets/pdfjs/pdf.worker.min.mjs -text
 
 # The slide test compares canonical format 2 manifest bytes.
 /tests/fixtures/butter-acceptance/slides/*.waffle text eol=lf

@@ -1,5 +1,5 @@
 "use strict";
-// WafflePower (app/core/power.js): page visibility and the host's occlusion and power-saving
+// WafflePower (app/kernel/runtime/power.js): page visibility and the host's occlusion and power-saving
 // (lowPower) reports, Efficiency mode (Automatic / Always / Off, stored as general.efficiency),
 // change events, <html data-efficient>, delay() and frame(); and the modules that follow it: motion
 // (no canvas effects), collaboration polling backoff, the worker pool cap, autosave's debounce.
@@ -19,8 +19,8 @@ let batteryAsked = 0;
 const setNavigator = v => Object.defineProperty(globalThis, "navigator", {value: v, configurable: true, writable: true});
 setNavigator({platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)",
   getBattery: () => { batteryAsked++; return Promise.resolve({charging: false, addEventListener() {}}); }});
-require("../../app/editor/theme.js");
-require("../../app/core/power.js");
+require("../../app/shell/prefs-theme-i18n/theme.js");
+require("../../app/kernel/runtime/power.js");
 const P = WafflePower;
 
 // ---- defaults: visible, not efficient, Automatic -------------------------------------------------
@@ -93,7 +93,7 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
     const saved = {G: globalThis.WafflePower, nav: globalThis.navigator, pre: globalThis.__wafflePowerState};
     if (nav) setNavigator(nav);
     if (pre === undefined) delete globalThis.__wafflePowerState; else globalThis.__wafflePowerState = pre;
-    const path = require.resolve("../../app/core/power.js");
+    const path = require.resolve("../../app/kernel/runtime/power.js");
     delete require.cache[path]; require(path);
     const X = globalThis.WafflePower;
     globalThis.WafflePower = saved.G; setNavigator(saved.nav);
@@ -137,7 +137,7 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
 
 // ---- motion: no canvas effects in Efficiency mode, unless Animations is Full ------------------------
 {
-  require("../../app/editor/editor-motion.js");
+  require("../../app/shell/workbench/editor-motion.js");
   P.setMode("always");
   assert.equal(WaffleMotion.level(), "off");
   P.setMode("off");
@@ -146,7 +146,7 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
 
 // ---- collaboration: the poll backs off while nothing changes and nobody else is here -------------
 (async () => {
-  require("../../app/project/collab-lock.js");
+  require("../../app/packages/collab-ui/collab-lock.js");
   const delays = [], st = globalThis.setTimeout, ct = globalThis.clearTimeout;
   let t = 1e6;
   const host = {list: async () => ({session: "me", machine: "m", now: t, locks: [], project: {size: 1, modified: 1, inode: 1}}),

@@ -1,7 +1,7 @@
 """Hand-written notes for docs/extension-api.md (read by scripts/gen-extension-api.py).
 
 The generator takes the list of calls, their permissions, parameter counts and the limits from
-the source (app/core/atrium-api.js, app/extension-host/extensions.js). This file only adds words: a summary, a name
+the source (app/kernel/runtime/atrium-api.js, app/shell/extension-host/extensions.js). This file only adds words: a summary, a name
 and description per parameter, the return value and an example. `--check` fails when a call in
 the source has no note here, when a note names a call that no longer exists, or when the number
 of parameters differs from the handler's signature.

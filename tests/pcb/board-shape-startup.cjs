@@ -8,7 +8,7 @@ const app = path.join(__dirname, "../../app");
 const read = name => String(fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(app, name), "utf8"));
 const evaluate = (context, code) => vm.runInContext(code, context);
 const load = (context, files) => files.forEach(name => evaluate(context, read(name)));
-const eager = [...read("index.html").matchAll(/<script src="((?:pcb\/)?board-shape[^"]*)"><\/script>/g)].map(match => match[1]);
+const eager = [...read("index.html").matchAll(/<script src="((?:kernel\/geometry\/)?board-shape[^"]*)"><\/script>/g)].map(match => match[1]);
 const modules = ["uuid-v7.js", "model.js", "pcb-appearance.js", "spatial.js", "connectivity.js", "canvas.js"];
 const makeContext = shapeFiles => {
   const context = vm.createContext({console, performance: {now: () => 0}, setTimeout, clearTimeout, __waffleUUIDSeed: "dafedcafba0123456789"});
@@ -106,8 +106,8 @@ async function shapeBeforeItsStyle() {
   fullContext.document = {
     createElement: () => ({}),
     head: {append(node) {
-      if (node.href === "pcb/board-shape.css") { sheet = node; return; }
-      if (node.src === "pcb/board-shape-ui.js") fullContext.WaffleBoardShapeUI = api;
+      if (node.href === "packages/pcb-editing/board-shape.css") { sheet = node; return; }
+      if (node.src === "packages/pcb-editing/board-shape-ui.js") fullContext.WaffleBoardShapeUI = api;
       else load(fullContext, [node.src]);
       node.onload();
     }}

@@ -1,5 +1,5 @@
 "use strict";
-// Adversarial review of the design-diff engine (app/history/diff.js). Each check states the behaviour the
+// Adversarial review of the design-diff engine (app/packages/history-diff-merge/diff.js). Each check states the behaviour the
 // engine should have. Runs under Node and the JSC shim:
 //   scripts/test-jsc.sh diff-review      node tests/history/diff-review.cjs
 // All checks run; failures are listed together at the end.

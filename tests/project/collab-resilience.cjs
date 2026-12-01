@@ -1,6 +1,6 @@
 "use strict";
 // Live sessions on bad networks, end to end in plain Node: two (or three) real session modules
-// (app/project/collab-presence.js with the real CRDT), each in its own V8 context with a minimal DOM,
+// (app/packages/collab-ui/collab-presence.js with the real CRDT), each in its own V8 context with a minimal DOM,
 // joined by a scripted network that can drop an editor, lose what is in flight, and bring it back.
 // The transport's own resilience (stalled sockets, retries, data channels outliving the relay) is in
 // tests/project/collab-transport.cjs; this suite checks what the session does with it:
@@ -15,7 +15,7 @@
 //     so, Save As offered; while unreachable the status says it is the host's computer;
 //   * hostile peers: only the verified host can confirm edits, end the session or say it relays;
 //   * energy: the heartbeat rides the transport's beat; an unchanged heartbeat draws nothing;
-//   * with the Undo journal (app/history/undo-store.js) in the editors: a guest's offline pastes,
+//   * with the Undo journal (app/kernel/transactions/undo-store.js) in the editors: a guest's offline pastes,
 //     deletes and personal undo publish from the journal (itemEdits {structure}) and still reach the
 //     host past the bounded log; a copy that no longer fits the session publishes nothing through the
 //     whole-project audit at save; Use the Host's Copy starts a replica whose kept view takes scoped
@@ -23,8 +23,8 @@
 const assert = require("node:assert/strict");
 const vm = require("node:vm"), fs = require("node:fs"), path = require("node:path");
 const root = path.resolve(__dirname, "../..");
-const FILES = ["app/core/uuid-v7.js", "app/core/model.js", "app/formats/format-2-codec.js", "app/project/collab-crdt.js", "app/editor/nav-common.js"];
-const code = Object.fromEntries([...FILES, "app/history/undo-store.js", "app/project/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
+const FILES = ["app/shared/encoding-crypto/uuid-v7.js", "app/kernel/model/model.js", "app/kernel/format2/format-2-codec.js", "app/kernel/collab/collab-crdt.js", "app/shell/workbench/nav-common.js"];
+const code = Object.fromEntries([...FILES, "app/kernel/transactions/undo-store.js", "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
 const tick = () => new Promise(r => setImmediate(r));
 const paint = () => new Promise(r => setTimeout(r, 60));   // the bar repaints 30 ms after a change
 async function until(test, what, n = 400) { for (let i = 0; i < n; i++) { if (test()) return; await tick(); await new Promise(r => setTimeout(r, 2)); } throw Error("timed out: " + what); }
@@ -124,7 +124,7 @@ function editor(net, name, project, o = {}) {
     crypto: globalThis.crypto, document, window: null, MutationObserver: class { observe() {} }, requestAnimationFrame: f => setTimeout(f, 0), cancelAnimationFrame: clearTimeout});
   ctx.window = ctx;
   for (const f of FILES) vm.runInContext(code[f], ctx, {filename: f});
-  if (o.journal) { vm.runInContext(code["app/history/undo-store.js"], ctx, {filename: "app/history/undo-store.js"}); U = ctx.WaffleUndoStore; U.mark(current); }
+  if (o.journal) { vm.runInContext(code["app/kernel/transactions/undo-store.js"], ctx, {filename: "app/kernel/transactions/undo-store.js"}); U = ctx.WaffleUndoStore; U.mark(current); }
   const prefs = new Map([["collab.realtime", true], ["collab.displayName", name]]), stored = new Map();
   Object.assign(ctx.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
   Object.assign(ctx, {
@@ -134,7 +134,7 @@ function editor(net, name, project, o = {}) {
     WaffleCollabObjectMotion: {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}},
     WaffleCollabTransport: net.transport(name)
   });
-  vm.runInContext(code["app/project/collab-presence.js"], ctx, {filename: "app/project/collab-presence.js"});
+  vm.runInContext(code["app/packages/collab-ui/collab-presence.js"], ctx, {filename: "app/packages/collab-ui/collab-presence.js"});
   const e = {name, id, ctx, up: true, notes, acts, counts, area, Live: ctx.WaffleCollabLive, parse: vm.runInContext("JSON.parse", ctx),
     get project() { return current; }, set project(p) { current = p; },
     session: () => ctx.WaffleCollabLive.session(),
@@ -166,7 +166,7 @@ function fixture(vias = 0, o = {}) {
       {id: "hv", kind: "via", x: 1, y: 1, diameter: .5}]});
   return A.validate(p);
 }
-require("../../app/core/uuid-v7.js"); require("../../app/core/model.js");
+require("../../app/shared/encoding-crypto/uuid-v7.js"); require("../../app/kernel/model/model.js");
 const clone = v => JSON.parse(JSON.stringify(v));
 const kvCount = e => e.project.documents.find(d => d.id === "doc-pcb").items.filter(i => /^kv/.test(i.id)).length;
 const deleteKv = (e, n) => e.edit(p => { const d = p.documents.find(x => x.id === "doc-pcb"); let k = 0; d.items = d.items.filter(i => !(/^kv/.test(i.id) && k++ < n)); });

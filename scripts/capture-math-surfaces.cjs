@@ -10,8 +10,8 @@ const {parseArgs} = require("node:util");
 const {chromium} = require("playwright-core");
 const {corpus} = require("./check-math-reference.cjs");
 
-const mathFiles = ["core/base64.js", "vendor/stix-two-math.js", "notebook/math-font.js", "notebook/math-tex.js", "notebook/math.js"];
-const printFiles = ["core/path-record.js", "formats/pdf.js", "formats/pdf-fonts.js", "formats/print.js", "notebook/math-pdf.js"];
+const mathFiles = ["shared/encoding-crypto/base64.js", "shared/pdf-fonts/vendor/stix-two-math.js", "packages/notebook-authoring/math-font.js", "packages/notebook-authoring/math-tex.js", "packages/notebook-authoring/math.js"];
+const printFiles = ["shared/geometry-graphics/path-record.js", "shared/pdf-fonts/pdf.js", "shared/pdf-fonts/pdf-fonts.js", "packages/fab-outputs/print.js", "packages/notebook-authoring/math-pdf.js"];
 const surfaces = ["canvas", "svg", "standalone-svg"];
 
 async function main() {

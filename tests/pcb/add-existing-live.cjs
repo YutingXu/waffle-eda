@@ -1,6 +1,6 @@
 "use strict";
 // Projects panel › Add Existing to Project… (openFiles(files, {into: true})) in the real editor
-// (tests/integration/integration.cjs) while hosting a live session (app/project/collab-presence.js over a scripted transport):
+// (tests/integration/integration.cjs) while hosting a live session (app/packages/collab-ui/collab-presence.js over a scripted transport):
 //   * the document joins the open project as an edit: no "replace" event, so the session stays joined
 //     (it once left with "this window opened another project"), and the new document reaches the peers;
 //   * the Messages panel, the other documents' views and their hidden layers stay as they were.

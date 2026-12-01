@@ -1,5 +1,5 @@
 "use strict";
-// PCB editing tools (app/pcb/pcb-edit.js, app/pcb/teardrops.js): flip to the bottom side through
+// PCB editing tools (app/packages/pcb-editing/pcb-edit.js, app/packages/pcb-editing/teardrops.js): flip to the bottom side through
 // Gerber, PnP, connectivity and DRC; lock and unions; multi-object editing; Find Similar
 // and the selection filter; object snap and HUD (with per-move benchmarks); teardrops;
 // the flipped board camera (canvas.js, once integrated).
@@ -124,8 +124,8 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
 
 {
   const {appFile} = require("../support/app-source-paths.cjs");
-  require(appFile("automation/legacy-command-contract.js"));
-  require(appFile("automation/commands-headless.js"));
+  require(appFile("legacy-command-contract.js"));
+  require(appFile("shell/commands-keymap/commands-headless.js"));
   const project = A.project("Find Similar");
   const doc = board(project);
   doc.items = [
@@ -222,7 +222,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
 // ---------------------------------------------------------------- flipped board camera (canvas.js after integration)
 {
   globalThis.document = globalThis.document || undefined;
-  try { require("../../app/canvas/canvas.js"); } catch {}
+  try { require("../../app/shell/canvas-host/canvas.js"); } catch {}
   const C = globalThis.WaffleCanvas;
   if (C?.create) {
     const stub = new Proxy({}, {get: (t, k) => k in t ? t[k] : typeof k === "string" && /^(fill|stroke|line|font|text|global)/.test(k) && !/^(fill|stroke)(Rect|Text)?$/.test(k) ? undefined : () => ({width: 0})});

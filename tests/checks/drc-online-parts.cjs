@@ -1,5 +1,5 @@
 "use strict";
-// Online DRC re-checks a large edit in parts (app/checks/drc-view.js online().update with timeRemaining):
+// Online DRC re-checks a large edit in parts (app/packages/drc/drc-view.js online().update with timeRemaining):
 // one part per idle slice, mode "partial" until every part is done, and the same violations as one
 // pass and as a full check of the edited board.
 // Node: node tests/checks/drc-online-parts.cjs   JSC: scripts/test-jsc.sh drc-online-parts

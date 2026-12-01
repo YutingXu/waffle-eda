@@ -1,15 +1,15 @@
 "use strict";
-// Release (app/formats/release.js): package names, pre-flight gates and overrides, versioned packages with
+// Release (app/shell/project-io-staging/release.js): package names, pre-flight gates and overrides, versioned packages with
 // release.json and RELEASE.md, vendor bundles, zip packages, per-variant releases, the input-hash
 // cache, release records and compare, v1 job-set migration, the worker's module list and the
-// Gerber thumbnail renderer (app/formats/release-preview.js, DOM-free part).
+// Gerber thumbnail renderer (app/shell/project-io-staging/release-preview.js, DOM-free part).
 require("../support/utc.cjs");   // package names carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs",
-  "vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release", "release-preview", "translator-provenance", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs",
+  "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release", "release-preview", "translator-provenance", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const project = () => WaffleParts.example();
@@ -545,11 +545,11 @@ globalThis.__testDone = (async () => {
   // ---- The Release client and worker share one ordered module inventory ------------
   {
     assert.equal(R.WORKER_GLOBALS, globalThis.WaffleReleaseWorkerModules);
-    const workerDir = path.dirname(require.resolve("../../app/workers/release-worker.js"));
+    const workerDir = path.dirname(require.resolve("../../app/packages/fab-outputs/release-worker.js"));
     const manifest = new Map(R.WORKER_GLOBALS);
     assert.equal(manifest.size, R.WORKER_GLOBALS.length);
     assert.equal(new Set(manifest.values()).size, manifest.size);
-    assert.equal(manifest.get("WaffleFabPresetsJLCPCB"), "../fab-presets/jlcpcb.js");
+    assert.equal(manifest.get("WaffleFabPresetsJLCPCB"), "./presets/jlcpcb.js");
     const profiles = [...manifest.keys()].filter(name => /^WaffleFabPresets/.test(name) || name === "WaffleFabProfiles");
     assert.deepEqual(profiles, ["WaffleFabPresets", "WaffleFabPresetsJLCPCB", "WaffleFabProfiles"]);
     for (const [, f] of R.WORKER_GLOBALS) assert.ok(fs.existsSync(path.resolve(workerDir, f)), f);
@@ -557,8 +557,8 @@ globalThis.__testDone = (async () => {
 
   // ---- The DFM gate uses the selected Gerber outputs' mask openings ------------------
   {
-    require("../../app/pcb/viastack.js");
-    require("../../app/checks/dfm.js");
+    require("../../app/packages/pcb-stackup/viastack.js");
+    require("../../app/packages/dfm-dfa/dfm.js");
     const {parseGerber} = require("./gerber-compare.cjs");
     const p = Waffle.project("Mask policy"), board = Waffle.sheet("pcb", "Board");
     board.fabPreset = {id: "jlcpcb-2l"};

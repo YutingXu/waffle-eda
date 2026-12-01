@@ -1,7 +1,7 @@
 "use strict";
 // Explicit second-look experiment. Both policies call the same suggest/validate APIs with the same limits.
 const {definitions,now} = require("./runtime.cjs");
-require("../../app/pcb/route-suggest-engine.js");
+require("../../app/packages/pcb-routing/route-suggest-engine.js");
 const {inspect,delta,summary,evaluate} = require("./quality.cjs");
 const {route} = require("./profiles.cjs");
 const A=WaffleAutorouter, E=WaffleRouteSuggestEngine;

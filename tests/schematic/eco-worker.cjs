@@ -15,7 +15,7 @@ globalThis.WaffleECO = {
   comparisonSummary: plan => ({count:plan.changes.length})
 };
 globalThis.WaffleECOFindings = {forBoard: (project, board, plan) => plan.changes.map(c => ({text:c.object}))};
-require("../../app/schematic/eco-worker.js");
+require("../../app/packages/eco-netlist/eco-worker.js");
 const W = globalThis.WaffleECOWorker;
 
 const board = {id:"pcb", kind:"pcb", items:[]}, project = {documents:[board]};

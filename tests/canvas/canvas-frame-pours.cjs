@@ -1,10 +1,10 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/core/spatial.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/canvas/canvas.js");
-require("../../app/canvas/pcb-net-labels.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/shell/canvas-host/canvas.js");
+require("../../app/shell/canvas-host/pcb-net-labels.js");
 
 const events = [], defs = new Map();
 const ctx = new Proxy({}, {get: (target, key) => target[key] ?? (() => {})});
@@ -123,7 +123,7 @@ verify(edited, ["fill", "labels"]);
 
 // The retained fast path still reuses the existing physical layer. Labels are
 // resolved for the shown frame, and unchanged pixels do not fetch live copper.
-require("../../app/canvas/canvas-fast.js");
+require("../../app/shell/canvas-host/canvas-fast.js");
 globalThis.OffscreenCanvas = class {
   getContext() { return new Proxy({}, {get: (target, key) => target[key] ?? (() => {})}); }
 };

@@ -1,0 +1,244 @@
+/* Gerber/Excellon Viewer, PCB Gerber Overlay & Visual Diff layout.
+   Reuses WaffleUIKit controls and packages/history-diff-merge/diff-view.css tokens strictly. */
+
+.gv-root {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--ink);
+  outline: none;
+}
+
+.gv-head {
+  flex: none;
+  border-block-end: 1px solid var(--divider);
+  padding: var(--s-4) var(--s-8);
+  flex-wrap: wrap;
+}
+
+.gv-split {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  --ui-split-list: clamp(232px, 24vw, 320px);
+}
+
+.gv-side {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--chrome);
+  overflow: auto;
+}
+
+.gv-layer-list {
+  flex: 1 1 auto;
+  min-block-size: 80px;
+  overflow: auto;
+}
+
+.gv-side-foot {
+  flex: none;
+  margin-top: auto;
+  border-block-start: 1px solid var(--divider);
+  padding: var(--s-8);
+  display: grid;
+  gap: var(--s-6);
+}
+
+.gv-stage {
+  position: relative;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: hidden;
+  background: var(--canvas-bg);
+}
+
+.gv-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.gv-stage-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--s-24);
+  pointer-events: none;
+}
+
+.gv-stage-empty > .ui-empty {
+  pointer-events: auto;
+}
+
+.gv-hud {
+  position: absolute;
+  inset-inline: var(--s-8);
+  inset-block-end: var(--s-8);
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  pointer-events: none;
+  z-index: var(--z-sticky);
+}
+
+.gv-readout {
+  padding: var(--s-2) var(--s-8);
+  border-radius: var(--r-md);
+  background: var(--bar-bg);
+  border: 1px solid var(--bar-line);
+  color: var(--coords-ink);
+  font-family: var(--mono);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gv-coords {
+  margin-inline-start: auto;
+}
+
+.gv-measure-readout {
+  color: var(--accent-text);
+}
+
+.gv-swatch {
+  display: inline-block;
+  inline-size: var(--s-12);
+  block-size: var(--s-12);
+  border-radius: var(--r-sm);
+  background: var(--swatch, var(--accent));
+  border: 1px solid var(--swatch-edge);
+  flex: none;
+}
+
+.gv-row-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  flex: none;
+}
+
+.gv-opacity {
+  inline-size: clamp(64px, 7vw, 96px);
+}
+
+.gv-drop-note {
+  margin: var(--s-6) var(--s-8) 0;
+}
+
+.gv-drop-hint {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  padding: var(--s-4) var(--s-8);
+}
+
+/* PCB Gerber Overlay floating panel inside #canvas-stage */
+.go-panel {
+  position: absolute;
+  inset-block-start: var(--s-8);
+  inset-inline-end: var(--s-8);
+  inline-size: min(320px, calc(100% - var(--s-16)));
+  max-block-size: calc(100% - var(--s-16));
+  z-index: var(--z-float);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--elev-2);
+  overflow: hidden;
+}
+
+.go-panel .ui-panel-body {
+  display: grid;
+  gap: var(--s-8);
+  align-content: start;
+}
+
+.go-nudge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-6);
+}
+
+.go-layer-list {
+  max-block-size: 220px;
+  overflow: auto;
+}
+
+/* Gerber Diff extensions reusing diff-view.css */
+.gd-root.dv {
+  position: relative;
+  inset: auto;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.gd-canvas {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.gd-canvas:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: -2px;
+}
+
+.gd-root.dv.mode-xor .dv-before {
+  display: none;
+}
+
+.gd-root.dv.mode-overlay .dv-before {
+  background: transparent;
+}
+
+.gd-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+}
+
+.gd-metrics {
+  display: grid;
+  gap: var(--s-4);
+  padding: var(--s-8);
+  border-block-end: 1px solid var(--line);
+}
+
+.gd-pair-list {
+  max-block-size: 200px;
+  overflow: auto;
+}
+
+.gd-xor-key {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+
+.gd-xor-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+
+@media (max-width: 720px) {
+  .gv-split.ui-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(160px, 42%) 1px minmax(200px, 1fr);
+  }
+  .gv-split.ui-split > .ui-splitter {
+    inline-size: auto;
+    block-size: 1px;
+  }
+}

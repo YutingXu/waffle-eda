@@ -1,10 +1,10 @@
 "use strict";
-// The customisable bars model (app/editor/bars.js, headless): normalising stored values, the default
+// The customisable bars model (app/shell/workbench/bars.js, headless): normalising stored values, the default
 // read from the static #tools markup, unknown ids, limits, malformed data and per-kind storage.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
-const B = require(appFile("editor/bars.js"));
+const B = require(appFile("shell/workbench/bars.js"));
 const {SEP, LIMITS} = B;
 
 // The markup's entries, as bars.js reads them from the DOM: [{id, scope} | {sep:true}].

@@ -20,7 +20,7 @@ class ImportWorker {
     if (blob) {
       blob.text().then(source => this.start(source)).catch(error => this.onerror?.(error));
     } else {
-      assert.equal(url, pathToFileURL(path.join(__dirname, "../../app/workers/import-worker.js")).href);
+      assert.equal(url, pathToFileURL(path.join(__dirname, "../../app/packages/translator-worker/import-worker.js")).href);
       this.start();
     }
   }
@@ -160,10 +160,10 @@ async function setup({demo=true,coldScripts=[]}={}) {
     if(loaded.has(src))return;
     loaded.add(src);
     const file=path.join(app,src);
-    if(src==="vendor/cfb.min.js")globalThis.CFB=require(file);
+    if(src==="shared/encoding-crypto/vendor/cfb.min.js")globalThis.CFB=require(file);
     // Supply this capability only to the translator. Other modules keep their
     // existing LinkeDOM host environment.
-    else if(src==="workers/import-worker-client.js")vm.compileFunction(fs.readFileSync(file,"utf8"),["Worker"],{filename:file})(ImportWorker);
+    else if(src==="packages/translator-worker/import-worker-client.js")vm.compileFunction(fs.readFileSync(file,"utf8"),["Worker"],{filename:file})(ImportWorker);
     else vm.runInThisContext(fs.readFileSync(file,"utf8"),{filename:file});
   };
   // LinkeDOM parses the page but does not execute its scripts or emit normal loading events.
@@ -296,8 +296,8 @@ async function run(){
   for(const [cmd,title] of [["mcp","AI integration"],["rules","Rules and Constraints Editor"],["blocks","Layout blocks"],["symbols","Symbol styles"]]){
     action(cmd);await until(()=>document.querySelector("dialog[open] h2"),"open "+cmd);assert.equal(node("dialog[open] h2").textContent.toLowerCase(),title.toLowerCase());
     if(cmd==="rules"){
-      const stylesheet=node('head link[rel="stylesheet"][href="checks/rules-editor.css"]');
-      assert.equal(stylesheet.nextElementSibling?.id,"lazy-style:checks/rules-editor.css",
+      const stylesheet=node('head link[rel="stylesheet"][href="packages/drc/rules-editor.css"]');
+      assert.equal(stylesheet.nextElementSibling?.id,"lazy-style:packages/drc/rules-editor.css",
         "the Rules stylesheet settles in its original cascade slot");
       // A document tab over the pane (doc-views.js), not a floating window: Escape shows the canvas and keeps the tab.
       assert.ok(node(".doc-view:not([hidden]) dialog.rules-window"),"the editor is in a view over the pane");
@@ -492,7 +492,7 @@ async function run(){
   console.log("PASS pour intent follows the command palette and ignores unrelated editor input");
   const diagnostics = await WaffleLazy.need("WaffleMotionDiagnostics");
   assert.equal(diagnostics.inspect("sample", {from:0, to:80, elapsedMs:50, durationMs:200, curve:"linear"}).value, 20);
-  assert.ok(!WaffleLazy.files(["WaffleMotionDiagnostics"]).includes("automation/editor-command-host.js"), "diagnostics need the broker without opening the Butter editor");
+  assert.ok(!WaffleLazy.files(["WaffleMotionDiagnostics"]).includes("shell/commands-keymap/editor-command-host.js"), "diagnostics need the broker without opening the Butter editor");
   console.log("PASS cold developer diagnostics load their registered providers on demand");
 }
 

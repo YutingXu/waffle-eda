@@ -3,7 +3,7 @@
 // In-page audit: every visible text button in open dialogs and docked panels must read as a
 // button. A button passes when it has a visible box (a border or fill that stands apart from
 // the surface behind it) or a link style (underlined, or coloured unlike the surrounding text).
-// Secondary buttons use the shared soft fill (9% ink, no outline; ui/controls.css), which reads as
+// Secondary buttons use the shared soft fill (9% ink, no outline; shell/ui/controls.css), which reads as
 // a box at a lower luminance contrast than an outline, so a fill passes from 1.15:1 (the soft fill measures about 1.2:1 on every surface).
 // Menu rows, tabs, list rows and icon-only buttons are exempt: their containers frame them.
 // Returns [{text, where, why}] for the failures. Used by browser-inspector-layout.js.

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Hardware-accelerated board renderer (app/canvas/canvas-gpu.js): the 2D canvas
+# Hardware-accelerated board renderer (app/shell/canvas-host/canvas-gpu.js): the 2D canvas
 # against WebGL2 on the 25.6k-object board with 64 nets and ten pours, in the real editor in headless Chrome
 # WITH the GPU (Metal through ANGLE; unlike scripts/perf-canvas.sh, which uses CPU raster). Runs
 # tests/canvas/perf-gpu.js over the DevTools protocol and prints its JSON. Nothing is budgeted: it is a measurement.

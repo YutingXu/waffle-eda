@@ -1,5 +1,5 @@
 "use strict";
-// Fab Capability Presets (app/formats/fab-presets.js, app/fab-presets/jlcpcb.json): the data and its sources,
+// Fab Capability Presets (app/packages/fab-outputs/fab-presets.js, app/packages/fab-outputs/presets/jlcpcb.json): the data and its sources,
 // preset application as one idempotent change, the preview diff, adopting updated data, the JLCPCB
 // BOM / CPL goldens against JLCPCB's documented format, the vendor bundle, MCP operations, and the
 // controlled-impedance widths of the stack-ups against JLCPCB calculator results.
@@ -8,13 +8,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "query", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "stackup",
-  "board-shape", "rigid-flex", "viastack", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers",
+  "board-shape", "rigid-flex", "viastack", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers",
   "output-jobs", "impedance", "field-solver", "dfm"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const FP = WaffleFabPresets, ST = WaffleStackup, I = WaffleImpedance, J = WaffleOutputJobs, MIL = .0254;
 const APP = path.join(__dirname, "../../app"), GOLD = path.join(__dirname, "../goldens/fab-presets");
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
-const json = JSON.parse(fs.readFileSync(path.join(APP, "fab-presets", "jlcpcb.json"), "utf8"));
+const json = JSON.parse(fs.readFileSync(path.join(APP, "packages", "fab-outputs", "presets", "jlcpcb.json"), "utf8"));
 
 // ---- data: format, every value sourced or marked unverified, loader in step with the JSON
 assert.equal(json.format, "atrium-fab-preset"); assert.equal(json.version, 1); assert.match(json.retrieved, /^\d{4}-\d{2}-\d{2}$/);
@@ -26,7 +26,7 @@ for (const [k, s] of Object.entries(json.sources)) { assert.match(s.url, /^https
   if ("src" in o && o.src !== null) assert.ok(json.sources[o.src], where + ": unknown source " + o.src);
   for (const [k, v] of Object.entries(o)) if (k !== "sources") walk(v, where + "." + k);
 })(json, "jlcpcb");
-const loader = fs.readFileSync(path.join(APP, "fab-presets", "jlcpcb.js"), "utf8");
+const loader = fs.readFileSync(path.join(APP, "packages", "fab-outputs", "presets", "jlcpcb.js"), "utf8");
 assert.deepEqual(JSON.parse(loader.slice(loader.indexOf("define(") + 7, loader.lastIndexOf(");"))), json, "jlcpcb.js is generated from jlcpcb.json (scripts/fab-presets.py)");
 assert.throws(() => FP.readData({...json, version: 2}), /newer Waffle/);
 assert.throws(() => FP.readData({...json, format: "x"}), /Not a fab preset/);
@@ -241,7 +241,7 @@ assert.ok(solverChecks >= 2, "the field solver checked the published points");
 }
 // ---- the new-project step: File › New / start page templates that start with a preset
 globalThis.__testDone = (async () => {
-  require("../../app/project/templates.js"); require("../../app/formats/fab-presets-start.js");
+  require("../../app/packages/editor-tools/templates.js"); require("../../app/packages/fab-outputs/fab-presets-start.js");
   const T = WaffleTemplates;
   for (const [id, layers] of [["jlcpcb-2l", 2], ["jlcpcb-4l", 4], ["jlcpcb-6l", 6]]) {
     assert.ok(T.list().some(t => t.id === id), id + " is offered");

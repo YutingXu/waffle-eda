@@ -65,7 +65,7 @@ def check():
 
 
 def coverage():
-    descriptor = json.loads((ROOT / "app/automation/descriptors/windows.json").read_text())
+    descriptor = json.loads((ROOT / "app/shell/commands-keymap/descriptors/windows.json").read_text())
     report = {}
     flags = ("--enable-butter", "windows")
     with tempfile.TemporaryDirectory(prefix="waffle-workspace-stdio-") as scratch:

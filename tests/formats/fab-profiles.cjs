@@ -3,7 +3,7 @@
 // profile, the board comparison and .waffle-fab import/export.
 const assert=require("node:assert/strict");
 const mem=new Map();globalThis.localStorage={getItem:k=>mem.has(k)?mem.get(k):null,setItem:(k,v)=>mem.set(k,String(v)),removeItem:k=>mem.delete(k)};
-for(const m of ["model","stackup","rules","viastack","fab-presets","fab-presets/jlcpcb","fab-profiles"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","stackup","rules","viastack","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const F=WaffleFabProfiles,R=WaffleRules,V=WaffleViaStack;
 const board=(items,extra={})=>({kind:"pcb",name:"T",id:"b",grid:1,items,notes:[],outline:[[0,0],[60,0],[60,40],[0,40]],...extra});
 const track=(id,net,points,width=.2,layer="Top")=>({kind:"track",id,net,points,width,layer});
@@ -29,7 +29,7 @@ const b=board(items),proj={name:"P",library:[],documents:[b]};   // installing w
 let res=F.applyProfile(b,"jlcpcb-2l",{mode:"replace",project:proj});
 R.validate(res.rules);
 const named=t=>res.rules.list.filter(r=>r.type===t);
-// The JLCPCB profiles are the sourced fab presets (app/fab-presets/jlcpcb.json): the same rules as Design › Fab Preset….
+// The JLCPCB profiles are the sourced fab presets (app/packages/fab-outputs/presets/jlcpcb.json): the same rules as Design › Fab Preset….
 for(const [type,label] of [["clearance","Clearance"],["width","Width"],["viaStyle","Routing Vias"],["holeSize","Hole Size"],["holeToHole","Hole To Hole"],["boardOutlineClearance","Board Outline Clearance"],["solderMask","Solder Mask Expansion"],["silkToMask","Silk To Mask"]]){
   assert.deepEqual(named(type).map(r=>r.name),["JLCPCB – "+label],type+" is replaced by the preset rule");
   assert.match(named(type)[0].comment,/From fab preset JLCPCB 2-layer \(cheapest\) \(2026\.11\.19\)/);

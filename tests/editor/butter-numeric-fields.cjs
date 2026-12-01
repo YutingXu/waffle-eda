@@ -5,7 +5,7 @@ for (const module of ["model", "parts", "design-query-record", "rules", "project
   "calculation-intent","calculation-core","query-fields","calculation-helpers","calculation-records","calculation-graph",
   "calculation-design","calculations","numeric-fields","proposal","butter","butter-numericFields"])
   require(require("../support/app-source-paths.cjs").appFile(module+".js"));
-const descriptor = require("../../app/automation/descriptors/numeric-fields.json");
+const descriptor = require("../../app/shell/commands-keymap/descriptors/numeric-fields.json");
 
 async function main() {
   const B = WaffleButter, A = Waffle;

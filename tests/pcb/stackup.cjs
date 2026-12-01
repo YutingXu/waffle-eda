@@ -2,7 +2,7 @@
 // Layer Stack Manager model: defaults, presets, edits, blocked removal, drill
 // pairs, Altium import and the delay from WaffleImpedance.
 const assert=require("node:assert/strict");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const m of ["model","altium-rules","pcb-import","impedance","stackup","undo-store"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,A=Waffle;
 const close=(a,b,eps=1e-6,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" differs from "+b);
@@ -347,7 +347,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
 // A derived stack follows the journal: a board without inner layers stays two layers while edits
 // use none, and grows (then shrinks) as soon as an edit uses one.
 {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U=WaffleUndoStore,project=A.project("Derived"),doc=board();project.documents.push(doc);
   const t={id:"t",kind:"track",layer:"Top",width:.2,points:[[0,0],[1,0]]};doc.items.push(t,{id:"v",kind:"via",x:2,y:2,layer:"Multi"});
   U.reset();U.record(project);

@@ -23,7 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
 SKIP = {"worker-source.js", "engine-core.js", "engine-mvp.js", "engine-simd128.js"}
 # The library itself: not counted as a site that uses it.
-LIBRARY = {"app/ui/kit.js", "app/ui/gallery.js", "app/ui/gallery.css", "app/ui/components.css", "app/ui/controls.css"}
+LIBRARY = {"app/shell/ui/kit.js", "app/shell/ui/gallery.js", "app/shell/ui/gallery.css", "app/shell/ui/components.css", "app/shell/ui/controls.css"}
 
 # family: (title, library implementation, library class/API patterns, ad hoc class pattern)
 FAMILIES = [
@@ -34,7 +34,7 @@ FAMILIES = [
     ("close", "Close buttons", "`.ui-close`, `WaffleUIKit.closeButton`", r"ui-close|closeButton\(", r"[a-z0-9-]+-close"),
     ("field", "Text and number fields with units", "`.ui-field`, `.ui-field-measure`, `.ui-field-unit`", r"ui-field", r"[a-z0-9]+-(?:input|field|unit)"),
     ("stepper", "Steppers", "`.ui-stepper`, `.ui-stepper-value`, `.ui-stepper-button`, `WaffleUIKit.stepper`", r"ui-stepper|\.stepper\(|\.adoptStepper\(", r"[a-z0-9]+-stepper"),
-    ("select", "Selects", "every native single-line `<select>`; `ui/dialog.js` routes it to `WaffleSelectPopup`", r"WaffleSelectPopup|ui-select-list|[\"']select[\"']|<select", r"[a-z0-9]+-select"),
+    ("select", "Selects", "every native single-line `<select>`; `shell/ui/dialog.js` routes it to `WaffleSelectPopup`", r"WaffleSelectPopup|ui-select-list|[\"']select[\"']|<select", r"[a-z0-9]+-select"),
     ("switch", "Switches", "`label.ui-switch-row > input.ui-switch[role=switch]`", r"ui-switch", r"[a-z0-9]+-(?:switch|toggle)"),
     ("checkbox", "Checkboxes", "`.ui-checkbox`, `.ui-checkbox-row`", r"ui-checkbox", r"[a-z0-9]+-(?:check|checkbox)"),
     ("radio", "Radio buttons", "`.ui-radio`, `.ui-radio-row`, `.ui-radio-group`", r"ui-radio", r"[a-z0-9]+-radio"),
@@ -46,7 +46,7 @@ FAMILIES = [
     ("badge", "Badges, counts and dots", "`.ui-badge`, `.ui-count`, `.ui-dot`", r"ui-(?:badge|count|dot)\b", r"[a-z0-9]+-(?:badge|count|dot)"),
     ("search", "Search fields", "`.ui-search`, `WaffleUIKit.search`", r"ui-search", r"[a-z0-9]+-search(?:-box|-wrap)?"),
     ("row", "List rows and tree rows", "`.ui-row`, `.ui-tree-row`, `.ui-list`", r"ui-(?:row|tree-row|list)\b", r"[a-z0-9]+-(?:row|item|entry|twisty)"),
-    ("table", "Tables and grids", "`.ui-table`; editable grids `ui/spreadsheet.css`", r"ui-table|ui-sheet-grid|WaffleWindowedTable", r"[a-z0-9]+-(?:table|grid)"),
+    ("table", "Tables and grids", "`.ui-table`; editable grids `shell/ui/spreadsheet.css`", r"ui-table|ui-sheet-grid|WaffleWindowedTable", r"[a-z0-9]+-(?:table|grid)"),
     ("toolbar", "Toolbars", "`.ui-toolbar`, `.ui-toolbar-sep`", r"ui-toolbar", r"[a-z0-9]+-(?:toolbar|bar)"),
     ("menu", "Menus and context menus", "`WaffleContextMenu` (`.nav-menu`), menu bar `.menu-items`", r"WaffleContextMenu|actionMenu\(|nav-menu", r"[a-z0-9]+-menu"),
     ("popover", "Popovers and hover cards", "`.ui-popover`; tooltips and hover cards `WaffleTooltip`", r"ui-popover|WaffleTooltip|data-tooltip", r"[a-z0-9]+-(?:pop|popover|card|peek)"),
@@ -60,7 +60,7 @@ FAMILIES = [
     ("prop-row", "Property rows", "`.ui-prop-row` (Properties included); `.ui-field-row`", r"ui-prop-row|field-row", r"[a-z0-9]+-(?:prop|kv|field-row|form-row)"),
     ("settings-row", "Settings rows", "`.ui-settings-group`, `.ui-settings-row`, `WaffleUIKit.settingRow`", r"ui-settings-(?:group|row)|\.settingRow\(|\.settingGroup\(", r"[a-z0-9]+-settings?-row"),
     ("panel", "Splitters and panels", "`.ui-panel`, `.ui-splitter`; dock sashes `dock.css`", r"ui-(?:panel|splitter)|pane-heading", r"[a-z0-9]+-(?:sash|splitter|resizer|gutter|panel-head)"),
-    ("drag", "Drag handles and drop targets", "`.ui-drag-handle`, `.ui-drop-target[data-drop]`, `ui/spatial-motion` lift", r"ui-(?:drag|drop)", r"[a-z0-9]+-(?:grip|handle|drop|dropzone)"),
+    ("drag", "Drag handles and drop targets", "`.ui-drag-handle`, `.ui-drop-target[data-drop]`, `shell/ui/spatial-motion` lift", r"ui-(?:drag|drop)", r"[a-z0-9]+-(?:grip|handle|drop|dropzone)"),
 ]
 
 CLASS_DEF = re.compile(r"\.([a-zA-Z][\w-]*)")

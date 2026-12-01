@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","parts","board-shape","board-shape-sources","altium-ids","pcb-import","io","altium-export"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const A = Waffle, S = WaffleBoardShape, X = WaffleAltiumExport;
 const fixture = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/designer-ascii-geometry.txt");

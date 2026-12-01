@@ -53,9 +53,9 @@ async function cameraPolicy(page) {
     const raf = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
     let next = -1;
     const steps = new Map();
-    // Step only the shared WaffleMotion loop (app/editor/editor-motion.js) by hand; other frames run normally.
+    // Step only the shared WaffleMotion loop (app/shell/workbench/editor-motion.js) by hand; other frames run normally.
     window.requestAnimationFrame = callback => {
-      if ((new Error().stack.split("\n")[2] || "").includes("/editor/editor-motion.js:")) {
+      if ((new Error().stack.split("\n")[2] || "").includes("/shell/workbench/editor-motion.js:")) {
         const id = next--;
         steps.set(id,callback);
         return id;

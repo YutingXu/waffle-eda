@@ -13,7 +13,7 @@
 #      ROBUSTNESS=powerVisibility,contextLost,... (select lifecycle checks, with all other robustness checks off)
 H=${0:A:h}; ROOT=${H:h:h:h}; W=${1:-${TMPDIR:-/tmp}/atrium-gpu-pixels-wk}; W=${W:A}
 I=${HARNESS_INSTALL:-$HOME/Library/Caches/atrium-harness-gpu}
-# FAULTS=all|holes,...: one app run per injected fault (app/canvas/canvas-gpu.js fault()); each must fail the suite.
+# FAULTS=all|holes,...: one app run per injected fault (app/shell/canvas-host/canvas-gpu.js fault()); each must fail the suite.
 if [[ -n ${FAULTS:-} ]]; then
   list=(${(s:,:)FAULTS}); [[ $FAULTS == all ]] && list=(holes offset order padText netColor smallVias selection trackWidth pourPatch planning wireGeometry wireTintOrder)
   missed=0; print "Fault injection in WKWebView: each fault must fail the pixel test"

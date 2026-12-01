@@ -54,7 +54,7 @@ assert.equal(raw.value(wide.rows[0].id,output).value,1);
 }
 
 {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U=WaffleUndoStore,board=Waffle.sheet("pcb","Board"),part=doc.items[0],history=[],future=[];
   const track={id:"track",kind:"track",width:.2,x1:0,y1:0,x2:3,y2:0,layer:"F.Cu"};
   board.items=[track];p.documents.push(board);
@@ -130,7 +130,7 @@ unsubscribe();assert.equal(drops,1);delete globalThis.WaffleNumericFields;
 if(process.argv.includes("--numeric-peer")){
   const revision=process.argv[process.argv.indexOf("--numeric-peer")+1];
   assert.match(revision,/^[a-f0-9]{8,40}$/);
-  const source=require("node:child_process").execFileSync("git",["show",revision+":app/editor/numeric-fields.js"],{encoding:"utf8"});
+  const source=require("node:child_process").execFileSync("git",["show",revision+":app/packages/calculations/numeric-fields.js"],{encoding:"utf8"});
   require("node:vm").runInThisContext(source,{filename:"numeric-fields-"+revision+".js"});
   const peer=globalThis.WaffleNumericFields;
   owner.widget.state=T.change(s,r[3],c[3],{content:null});
@@ -158,8 +158,8 @@ if(process.argv.includes("--numeric-peer")){
 }
 
 {
-  require("../../app/notebook/preferred-values.js");
-  require("../../app/notebook/calculation-helpers.js");
+  require("../../app/shared/engineering-constants/preferred-values.js");
+  require("../../app/packages/calculations/calculation-helpers.js");
   let table=T.create(4,5,()=>String(++id));
   const [first,,third,fourth]=table.rows.map(row=>row.id),[result,,,,seriesColumn]=table.columns.map(col=>col.id);
   table=T.batch(table,[{rowId:third,columnId:seriesColumn,content:{kind:"literal",text:"7"}},

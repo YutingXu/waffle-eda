@@ -3,7 +3,7 @@ const assert=require("node:assert/strict");
 const vm=require("node:vm");
 const source=require("node:fs").readFileSync(require("node:path").join(__dirname,"../bridge.js"),"utf8");
 const diagnostics=["performance-diagnostics.js","diagnostics.js"].map(file=>
-  require("node:fs").readFileSync(require("node:path").join(__dirname,"../../app/checks",file),"utf8")).join("\n");
+  require("node:fs").readFileSync(require("node:path").join(__dirname,"../../app/shell/problems-diagnostics",file),"utf8")).join("\n");
 const crypto=require("node:crypto").webcrypto;
 
 async function main() {

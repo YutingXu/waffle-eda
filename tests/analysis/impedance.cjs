@@ -1,7 +1,7 @@
 "use strict";
 // WaffleImpedance closed-form solver against published reference values.
 const assert=require("node:assert/strict");
-require("../../app/analysis/impedance.js");
+require("../../app/packages/impedance/impedance.js");
 const I=WaffleImpedance,mil=.0254;
 const near=(a,b,rel,m)=>assert.ok(Math.abs(a-b)<=Math.abs(b)*rel,(m?m+": ":"")+a+" vs "+b+" (±"+(rel*100)+"%)");
 

@@ -1,6 +1,6 @@
 "use strict";
 
-// A pointer drag ends when its capture ends (ui/pointer-drag.js, docs/design-system.md › Layers).
+// A pointer drag ends when its capture ends (shell/ui/pointer-drag.js, docs/design-system.md › Layers).
 //
 // Stolen capture, for every handle that drags through WafflePointerDrag.follow: the handle is dragged
 // with the mouse, another element takes the pointer's capture and the button is released over it, as

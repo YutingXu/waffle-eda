@@ -5,11 +5,11 @@
 const assert = require("node:assert/strict");
 const {F4,F5,mirroredLandPoint,mirroredTopRow,landContacts}=require("../support/a1-geometry.cjs");
 const {segSeg:segDist} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/net-intent.js");
-require("../../app/core/signals.js");
-require("../../app/pcb/length-tuning.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/insights/net-intent.js");
+require("../../app/kernel/model/signals.js");
+require("../../app/packages/pcb-routing/length-tuning.js");
 const L = globalThis.WaffleLength, A = globalThis.Waffle;
 const bench = (globalThis.process?.argv || []).includes("--bench");
 const now = () => globalThis.performance.now();
@@ -498,7 +498,7 @@ if (bench) {
   console.log("session begin " + beginMs.toFixed(1) + " ms on 25k objects; move worst " + worst.toFixed(2) + " ms; 60 mm drag among 4000 vias: worst move " + worst2.toFixed(2) + " ms");
 }
 test("a differential pair's members are timed in odd mode (its gap and profile)", () => {
-  require("../../app/checks/rules.js"); require("../../app/pcb/stackup.js"); require("../../app/analysis/impedance.js");
+  require("../../app/packages/drc/rules.js"); require("../../app/packages/pcb-stackup/stackup.js"); require("../../app/packages/impedance/impedance.js");
   const p = A.project("Odd", WaffleParts.catalogue), b = p.documents.find(d => d.kind === "pcb"), D = new Map(p.library.map(d => [d.id, d]));
   const tr = (id, net, y) => ({id, kind: "track", net, layer: "Top", width: .15, points: [[0, y], [20, y]]});
   b.items = [tr("a", "D_P", 0), tr("b", "D_N", .3), tr("c", "X", 5)]; A.validate(p);

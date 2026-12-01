@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP route_bus (Interactive Bus Routing's engine, app/pcb/bus-route.js) on the DDR4-style fixture.
+"""MCP route_bus (Interactive Bus Routing's engine, app/packages/pcb-routing/bus-route.js) on the DDR4-style fixture.
 
 The native fixture uses the synthetic footprints from tests/pcb/ddr-board.js: a BGA-like
 controller U1 and two x8 DRAMs. The byte lane DQ0-7, DQS0 pair and DM0 is routed by net class from U1 to U2 with two

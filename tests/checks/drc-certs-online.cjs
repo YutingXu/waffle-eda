@@ -1,5 +1,5 @@
 "use strict";
-// Online DRC with margin certificates (app/checks/drc-view.js online(), app/checks/drc-certs.js): once the store is
+// Online DRC with margin certificates (app/packages/drc/drc-view.js online(), app/packages/drc/drc-certs.js): once the store is
 // built (idle work after the first check), an edit re-measures only the Clearance pairs it can have
 // brought too close and a rule edit is answered from the stored distances. After random edits and rule
 // edits, with keep-outs and a net tie on the board, the online result equals a full check of the same

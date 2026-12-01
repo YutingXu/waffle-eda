@@ -100,7 +100,7 @@ function scopedBoard(source){
 {
   const {doc,p,project}=scopedBoard("track near origin of U3 within 16 mm"),defs=new Map(),opts={project};
   const anchor={id:"external-anchor",kind:"part",ref:"U3",x:60,y:15,angle:0};doc.items.push(anchor);
-  require("../../app/history/undo-store.js");const U=WaffleUndoStore;
+  require("../../app/kernel/transactions/undo-store.js");const U=WaffleUndoStore;
   U.reset();U.touch(project);U.sync(project);
   PP.apply(doc,defs,opts);
   assert.ok(copperAt(20,15.8,doc.pcbDrawing.pours));

@@ -1,11 +1,11 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/editor/labs.js");
-require("../../app/editor/keymap.js");
-require("../../app/editor/keymap-presets.js"); // Waffle Classic and KiCad-like (lazy in the app)
-require("../../app/editor/editor-keys.js");
+require("../../app/shell/prefs-theme-i18n/labs.js");
+require("../../app/shell/commands-keymap/keymap.js");
+require("../../app/shell/commands-keymap/keymap-presets.js"); // Waffle Classic and KiCad-like (lazy in the app)
+require("../../app/shell/commands-keymap/editor-keys.js");
 
-// Frozen copy of the pre-keymap handler (app/editor/editor-keys.js before the keymap refactor).
+// Frozen copy of the pre-keymap handler (app/shell/commands-keymap/editor-keys.js before the keymap refactor).
 // The keymap test replays every key in many editor states through both and compares.
 const legacy=(()=>{
   const chords=[

@@ -9,7 +9,7 @@
 //     sometimes with gaps) and by the task key (no journal);
 //   - the serial path (repourAll / apply) and the parallel path (repourParallel on a pool that
 //     answers in random order);
-//   - the real undo store (app/history/undo-store.js) through edits, undo and redo.
+//   - the real undo store (app/kernel/transactions/undo-store.js) through edits, undo and redo.
 // Run: scripts/test-jsc.sh repour-incremental   (ATRIUM_ENGINE=wasm|js picks the core) or node.
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","rules","polygon-pour","undo-store"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));

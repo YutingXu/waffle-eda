@@ -1,5 +1,5 @@
 "use strict";
-// Leaving a project (app/project/leave-project.js): one ordered transaction asks an editor tab, an unfinished review
+// Leaving a project (app/shell/project-io-staging/leave-project.js): one ordered transaction asks an editor tab, an unfinished review
 // note, an unapplied table entry and the project's save prompt, in that order. A cancel at any step keeps the project
 // and every piece of work; work changed while the destination loads asks again; and a foreign import's Discard deletes
 // its recovery copy only when the switch commits, so a cancel after it keeps the copy.

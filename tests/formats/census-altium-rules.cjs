@@ -1,6 +1,6 @@
 "use strict";
 // The Altium import census (tests/e2e/census-altium.cjs) for the source fields it used to leave unmapped
-// or lost, and the importer's side of them (app/formats/pcb-import.js).
+// or lost, and the importer's side of them (app/packages/import-export-altium/pcb-import.js).
 //
 // 1. On the vendored boards every one of those rows is accounted for: held, reported by an import note,
 //    or outside a design's meaning.

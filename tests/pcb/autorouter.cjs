@@ -5,12 +5,12 @@
 // and an SVG renderer) are exported for tests/pcb/fanout.cjs.
 const assert = require("node:assert/strict");
 const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");
-require("../../app/pcb/autorouter.js");
-try { require("../../app/pcb/fanout.js"); } catch { /* fanout is optional for the core tests */ }
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/pcb-autorouter/autorouter.js");
+try { require("../../app/packages/pcb-autorouter/fanout.js"); } catch { /* fanout is optional for the core tests */ }
 require("./autorouter-bench-boards.js");
 const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter;
 const {denseFootprints: footprints, fineRules, lib} = globalThis.WaffleBenchBoards;
@@ -388,7 +388,7 @@ test("the Blob and file workers route without page globals", () => {
     scope.self = scope;
     if (entry === "blob") vm.runInContext(AR.workerSource(), scope);
     else {
-      const workerDir = path.dirname(require.resolve("../../app/workers/autorouter-worker.js"));
+      const workerDir = path.dirname(require.resolve("../../app/packages/pcb-autorouter/autorouter-worker.js"));
       scope.importScripts = (...files) => {
         for (const file of files) {
           const src = fs.readFileSync(path.resolve(workerDir, file), "utf8");

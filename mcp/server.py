@@ -44,7 +44,7 @@ PERFORMANCE_PROJECTIONS = ("shareable", "exact")
 STRING = {"type": "string"}
 BOOL = {"type": "boolean"}
 PAGES = {"offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}
-# Mirrors WaffleProposal.V1_FIELDS (app/automation/proposal.js); tests/automation/security-proposals.py checks they match.
+# Mirrors WaffleProposal.V1_FIELDS (app/kernel/transactions/proposal.js); tests/automation/security-proposals.py checks they match.
 EDIT_FIELDS = {"value", "ref", "x", "y", "angle"}
 REVIEW_AREAS = ["PCB", "Schematic", "Library", "Rules", "Blocks", "Project"]
 REVIEW_STATUSES = ["Added", "Changed", "Removed"]
@@ -213,7 +213,7 @@ def proposal_v1_token():
 
 
 # Butter features out of beta are on for every workspace; --enable-butter adds the others.
-# Mirrors GRADUATED in app/editor/prefs.js (tests/automation/butter-acceptance.py checks they agree).
+# Mirrors GRADUATED in app/shell/prefs-theme-i18n/prefs.js (tests/automation/butter-acceptance.py checks they agree).
 GRADUATED_BUTTER = frozenset({"links", "query", "tables", "slides", "datasheets"})
 
 

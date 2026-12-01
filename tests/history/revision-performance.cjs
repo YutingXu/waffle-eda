@@ -27,7 +27,7 @@ function createFixtures(dir, dimension) {
   // This process never supplies its heap, CPU or RSS measurements to the report.
   load(currentApp);
   require("../pcb/dense-board.js");
-  require(path.join(currentApp, "schematic/eco.js"));
+  require(path.join(currentApp, "packages/eco-netlist/eco.js"));
   const { d } = makeWaffleBenchmarkBoard(dimension);
   d.id = "pcb-perf";
   const project = Waffle.project("Dense signal board", WaffleParts.catalogue);

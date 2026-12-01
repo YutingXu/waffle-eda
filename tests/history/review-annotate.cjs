@@ -6,7 +6,7 @@
 // and no listeners or renderer while the mode is off.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-for (const m of ["model", "nav-common", "keymap", "ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "nav-common", "keymap", "shell/ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const C = WaffleReviewComments, N = WaffleReviewAnnotate;
 
 function project() {
@@ -149,7 +149,7 @@ Waffle.validate(p);
   globalThis.requestAnimationFrame = () => 1;
   globalThis.WaffleNavCommon = {...saved.NC, ready: () => {}, setChecked() {}, isMac: () => false};
   try {
-    vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app/history/review-annotate.js"), "utf8"));
+    vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app/packages/review/review-annotate.js"), "utf8"));
     const M = globalThis.WaffleReviewAnnotate;
     M.attach(host);
     const count = () => [...listeners.values()].reduce((n, s) => n + s.size, 0);

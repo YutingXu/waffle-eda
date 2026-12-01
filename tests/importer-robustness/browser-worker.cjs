@@ -8,14 +8,14 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const {snapshot, unchanged} = require("./prototypes.cjs");
 const app = path.resolve(__dirname, "../../app");
-const worker = path.join(app, "workers/import-worker.js");
+const worker = path.join(app, "packages/translator-worker/import-worker.js");
 globalThis.self = globalThis;
 globalThis.onmessage = null;
 globalThis.importScripts = (...names) => {
   for (const name of names) {
     const file = path.resolve(path.dirname(worker), name);
     const mod = require(file);
-    if (file === path.join(app, "vendor/cfb.min.js")) globalThis.CFB = mod;
+    if (file === path.join(app, "shared/encoding-crypto/vendor/cfb.min.js")) globalThis.CFB = mod;
   }
 };
 globalThis.postMessage = msg => parentPort.postMessage(msg);

@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 const path=require("node:path");
 const fs=require("node:fs");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../pcb/dense-board.js");require("./frame-benchmark.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../pcb/dense-board.js");require("./frame-benchmark.js");
 const B=WaffleFrameBenchmark;
 async function main(){
   const board=makeWaffleBenchmarkBoard();assert.equal(board.d.items.length,25600);

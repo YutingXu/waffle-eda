@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-require('../../app/core/model.js');require('../../app/checks/altium-rules.js');require('../../app/formats/pcb-import.js');require('../../app/formats/io.js');
-globalThis.CFB=require('../../app/vendor/cfb.min.js');
+require('../../app/kernel/model/model.js');require('../../app/packages/drc/altium-rules.js');require('../../app/packages/import-export-altium/pcb-import.js');require('../../app/packages/import-export-altium/io.js');
+globalThis.CFB=require('../../app/shared/encoding-crypto/vendor/cfb.min.js');
 const source=WaffleAltiumRules;
 const base="RULEKIND=Width|NAME=Via input|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=InNet('VDD')|SCOPE2EXPRESSION=All|PRIORITY=2|MINLIMIT=10mil|MAXLIMIT=17mil";
 const detail=source.describe(base);assert.equal(detail.priority,'2');assert.equal(detail.candidate.net,'VDD');assert.equal(detail.candidate.value,.254);

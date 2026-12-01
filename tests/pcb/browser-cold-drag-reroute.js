@@ -60,7 +60,7 @@ async function setupBoardPage(browser, {holdRouter = false, failRouter = false, 
 
     if (holdRouter) {
       const head = document.head, append = head.append.bind(head), held = [];
-      const routerFiles = new Set(["pcb/router.js", "pcb/diffpair.js", "pcb/route-feel.js", "pcb/drag-reroute.js"]);
+      const routerFiles = new Set(["packages/pcb-routing/router.js", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js"]);
       head.append = (...nodes) => {
         for (const node of nodes) {
           if (node.tagName === "SCRIPT" && routerFiles.has(node.getAttribute("src"))) held.push(node);

@@ -14,7 +14,7 @@ for (const [name, file] of modules) {
 for (const name of ["uuid-v7", "model", "parts", "source-file", "spatial", "connectivity", "pcb-pours",
   "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "impedance", "rigid-flex", "rules",
   "viastack", "board-shape", "board-shape-editing", "polygon-pour", "bom", "netlist", "variants", "fab-outputs",
-  "panel", "vendor/zipjs-deflate", "odb-eda", "odb"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
+  "panel", "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
 
 function publicComponents(componentFile, eda) {
   const names = [...eda.matchAll(/^NET\s+(\S+)/gm)].map(match => match[1]);

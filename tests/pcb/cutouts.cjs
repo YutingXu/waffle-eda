@@ -3,7 +3,7 @@
 // interactive router, the autorouter and fanout keep out of WaffleBoardShape.holes;
 // Altium ISBOARDCUTOUT regions import as cutouts; drill and pick-and-place follow doc.origin.
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "parts", "board-shape", "board-shape-editing", "spatial", "pcb-appearance", "pcb-pours", "connectivity", "altium-rules", "rules", "polygon-pour", "router", "autorouter",
   "fanout", "pcb-import", "zip", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["model","parts","spatial","connectivity","pcb-appearance","pcb-pours","stackup","sch-appearance","sch-objects","hierarchy",
   "multichannel","rules","erc","netlist","netlist-text","vectorize","pcb-text-rich","pcb-text","canvas","zip","bom","fab-outputs","path-record",
-  "pdf","vendor/dejavu-sans","pdf-fonts","print","drawing-views","drawing"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  "pdf","shared/pdf-fonts/vendor/dejavu-sans","pdf-fonts","print","drawing-views","drawing"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 
 const PR=WafflePrint, P=WafflePDF, date=new Date("2026-01-05T00:00:00Z");
 const raw=bytes=>new TextDecoder("latin1").decode(bytes);

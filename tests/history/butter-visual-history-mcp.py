@@ -11,7 +11,7 @@ from unittest import TestCase
 
 ROOT = Path(__file__).resolve().parents[2]
 PREFIX = "butter.visualHistory."
-DESCRIPTOR = json.loads((ROOT / "app/automation/descriptors/visual-history.json").read_text(encoding="utf8"))
+DESCRIPTOR = json.loads((ROOT / "app/shell/commands-keymap/descriptors/visual-history.json").read_text(encoding="utf8"))
 SPECS = {c["id"]: c for c in DESCRIPTOR["commands"]}
 SESSION_ONLY_READS = frozenset({"session-list", "session-preview", "session-compare", "session-thumbnail",
                                "clipboard-list", "clipboard-preview"})

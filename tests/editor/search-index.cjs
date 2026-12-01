@@ -1,5 +1,5 @@
 "use strict";
-// Search everything (app/editor/search-index.js + palette.js searchAll): golden ranking queries (typos,
+// Search everything (app/shell/palette-search/search-index.js + palette.js searchAll): golden ranking queries (typos,
 // transpositions, acronyms, synonyms, designators, pins), Unicode normalisation, kind and usage
 // ranking, incremental re-indexing after edits, and per-keystroke latency on the 25.6k-object
 // board with a 50,000-part library.
@@ -207,10 +207,10 @@ for (let n = 0; n < 4000; n++) churn.remove("k" + n);
 assert.ok(churn.stats().stale < 2001, "compacted");
 assert.equal(churn.search("part 4999")[0].rec.key, "k4999");
 
-// Board net classes (signal model net tags, app/core/signals.js) have independent targets and follow rename,
+// Board net classes (signal model net tags, app/kernel/model/signals.js) have independent targets and follow rename,
 // deletion and undo.
 {
-  require("../../app/checks/net-intent.js");require("../../app/core/signals.js");require("../../app/checks/rules.js");require("../../app/history/undo-store.js");
+  require("../../app/packages/insights/net-intent.js");require("../../app/kernel/model/signals.js");require("../../app/packages/drc/rules.js");require("../../app/kernel/transactions/undo-store.js");
   const U = WaffleUndoStore, SG = WaffleSignals, name = "Review traces", renamed = "Review inputs";
   const left = Waffle.sheet("pcb", "Driver"), right = Waffle.sheet("pcb", "Receiver");
   const p = {documents: [left, right], library: []}, defs = new Map(), index = S.create();
@@ -258,7 +258,7 @@ for (let i=0; i<big.library.length; i++) {
   if (i % 9 === 0) big.library[i].symbol = null;
   if (i % 7 === 0) big.library[i].footprint = null;
 }
-require("../../app/library/component-families.js");
+require("../../app/packages/library/component-families.js");
 WaffleComponentFamilies.create(big,"Receiver front ends",[{defId:"bench-3",part:"AD5940"},{defId:"bench-8",part:"AD5941"}]);
 WaffleComponentFamilies.create(big,"Precision impedance",[{defId:"bench-13",part:"AD5941"}]);
 const bigDefs = new Map(big.library.map(d => [d.id, d]));
@@ -407,7 +407,7 @@ console.log("search index: " + stats.records + " records, " + stats.tokens + " t
 }
 // Enhanced family lookup follows the owner's canonical metadata and its undo journal.
 {
-  require("../../app/library/component-families.js");
+  require("../../app/packages/library/component-families.js");
   require("../../mcp/authoring.js");
   const A = Waffle, F = WaffleComponentFamilies, U = WaffleUndoStore;
   const family = "Precision impedance AFE", rename = "Measurement network";

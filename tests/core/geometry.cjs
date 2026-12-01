@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const G = require("../../app/core/geometry.js");
+const G = require("../../app/shared/geometry-graphics/geometry.js");
 
 function checkRing(ring, examples) {
   for (const points of [ring, [...ring].reverse()]) {

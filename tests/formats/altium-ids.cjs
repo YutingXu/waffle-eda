@@ -1,5 +1,5 @@
 "use strict";
-// Stable ids of imported Altium objects (app/formats/altium-ids.js, used by sch-import.js and pcb-import.js):
+// Stable ids of imported Altium objects (app/shared/parsers/altium-ids.js, used by sch-import.js and pcb-import.js):
 //  1. Importing one file twice gives identical ids (documents, objects, library entries, links),
 //     from the Altium ids where the file has them: schematic record UniqueIDs, PcbDoc component
 //     UNIQUEIDs, primitive GUIDs (PrimitiveGuids) and pad UNIQUEIDs; else from what the object is.
@@ -12,7 +12,7 @@
 // Fixtures: tests/fixtures/altium (PiDP-11 project, PairsXSignals, signals-ascii) and synthetic ASCII files.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "altium-ids", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "import-worker-client", "connectivity", "pcb-draw", "component-classes", "rules", "revision-review", "diff",
   "eco", "merge3", "worker-source"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));

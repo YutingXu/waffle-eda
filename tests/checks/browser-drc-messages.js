@@ -6,7 +6,7 @@ const path = require("node:path");
 const {readFileSync} = require("node:fs");
 
 function onlyOneOwner() {
-  const source = name => readFileSync(path.join(__dirname, "../../app/checks", name), "utf8");
+  const source = name => readFileSync(path.join(__dirname, "../../app/packages/drc", name), "utf8");
   assert.doesNotMatch(source("drc.js"), /openDialog|drc-panel/);
   assert.doesNotMatch(source("drc-view.js"), /function overlay\(|ctx\.arc\(|#00ff00/);
   assert.match(source("drc-view.js"), /\.renderFor\(host, d, shown\.get\(d\.id\)/);

@@ -24,11 +24,11 @@
 //   as the app learns them from the user's routes (route-habits.js).
 //   score      composite used for tuning: layer + corner + via match - 0.5*lenErr - 0.15*dist
 const fs = require("node:fs"), path = require("node:path");
-globalThis.CFB ??= (() => { try { return require("../../app/vendor/cfb.min.js"); } catch { return undefined; } })();
+globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); } catch { return undefined; } })();
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-pours", "import-link", "connectivity", "net-ties", "rules", "router"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 for (const f of ["sexpr", "import-kicad", "import-eagle", "import-easyeda", "altium-rules", "source-file", "sch-import", "pcb-import", "io"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importer optional */ } }
-require("../../app/pcb/route-suggest-engine.js");
-require("../../app/pcb/route-habits.js");
+require("../../app/packages/pcb-routing/route-suggest-engine.js");
+require("../../app/packages/pcb-routing/route-habits.js");
 require("./autorouter-bench-boards.js");
 const H = require("./autorouter.cjs");
 const A = globalThis.Waffle, E = globalThis.WaffleRouteSuggestEngine, B = globalThis.WaffleBenchBoards;

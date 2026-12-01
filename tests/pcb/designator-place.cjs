@@ -3,9 +3,9 @@
 // Node:  node tests/pcb/designator-place.cjs
 // JSC:   jsc shim.js -- tests/pcb/designator-place.cjs
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/pcb/designator-place.js");require("../../app/pcb/designator-plan.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/pcb-placement/designator-place.js");require("../../app/packages/pcb-placement/designator-plan.js");
 const D = globalThis.WaffleDesignators, A = globalThis.Waffle;
 const now = () => globalThis.performance.now();
 let passed = 0;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 // Live-session smoke test against a relay: two headless Chromium editors join one room with the
-// real transport (app/project/collab-transport.js), exchange edits, and report the path each mode used and
+// real transport (app/packages/collab-ui/collab-transport.js), exchange edits, and report the path each mode used and
 // the round-trip time of an edit and its echo.
 //
 //   node scripts/collab-smoke.cjs wss://collab.example.org [--host-token TOKEN] [--modes auto,turn,relay] [--rounds 20] [--json]
@@ -34,7 +34,7 @@ function serve() {
   const page = "<!doctype html><meta charset=utf-8><title>Waffle collab smoke</title><script src=/collab-transport.js></script>";
   const server = http.createServer((req, res) => {
     if (req.url === "/") { res.writeHead(200, {"content-type": "text/html"}); res.end(page); return; }
-    if (req.url === "/collab-transport.js") { res.writeHead(200, {"content-type": "text/javascript"}); res.end(fs.readFileSync(path.join(APP, "project/collab-transport.js"))); return; }
+    if (req.url === "/collab-transport.js") { res.writeHead(200, {"content-type": "text/javascript"}); res.end(fs.readFileSync(path.join(APP, "packages/collab-ui/collab-transport.js"))); return; }
     res.writeHead(404); res.end();
   });
   return new Promise(r => server.listen(0, "127.0.0.1", () => r(server)));

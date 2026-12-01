@@ -37,7 +37,7 @@ module.exports = async function focusRings(browser) {
       let reads = 0;
       const getClientRects = Element.prototype.getClientRects;
       Element.prototype.getClientRects = function() {
-        if (document.currentScript?.src?.endsWith("/editor/shell.js") &&
+        if (document.currentScript?.src?.endsWith("/shell/workbench/shell.js") &&
             this.closest("[role=toolbar],#projects-tree")) reads++;
         return getClientRects.call(this);
       };

@@ -11,7 +11,7 @@ from board_runner import APP
 import confined_files
 
 
-MODULES = {"window-workspace": (APP / "native-bridge/window-workspace.js", (), False)}
+MODULES = {"window-workspace": (APP / "shell/project-io-staging/window-workspace.js", (), False)}
 STATE = "project-windows-headless-v1.json"
 LOCK = "project-windows-headless-v1.lock"
 LIMIT = 1 << 20  # Same bound as the native local workspace file.

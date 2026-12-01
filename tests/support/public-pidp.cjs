@@ -3,7 +3,7 @@ const fs = require("node:fs"), path = require("node:path");
 
 // Start routing and performance checks from the original public Altium schematic and board.
 function publicPiDP(app = path.join(__dirname, "..", "..", "app")) {
-  globalThis.CFB = require(path.join(app, "vendor", "cfb.min.js"));
+  globalThis.CFB = require(path.join(app, "shared", "encoding-crypto", "vendor", "cfb.min.js"));
   for (const module of ["model","board-shape","source-file","altium-ids","altium-rules","sch-import","pcb-import","sexpr","io"]) {
     require(require("./app-source-paths.cjs").appFileFrom(app, module + ".js"));
   }

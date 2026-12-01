@@ -1,5 +1,5 @@
 "use strict";
-// Your First Board tutorial (app/editor/tutorial.js), headless: the whole tutorial is driven to completion
+// Your First Board tutorial (app/packages/onboarding-compat/tutorial.js), headless: the whole tutorial is driven to completion
 // with Skip, which runs the same operations as the MCP tools; every step must then complete from
 // the project's state (a change subscription), not from a "Next" click. Also: the live key map in
 // the instructions, the Altium/KiCad tracks, pause on another project, resume, and the string table.

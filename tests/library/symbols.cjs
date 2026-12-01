@@ -1,9 +1,9 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/formats/sch-import.js");
-require("../../app/library/symbols.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/import-export-altium/sch-import.js");
+require("../../app/packages/library/symbols.js");
 const A=globalThis.Waffle, S=globalThis.WaffleSymbols;
 const project=WaffleParts.example();
 const original=structuredClone(project);

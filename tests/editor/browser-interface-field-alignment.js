@@ -228,7 +228,7 @@ async function surfaces(page, sample, profile) {
   await changeDocument(page,"schematic",["netlabel"]);
   await sample("Schematic · net label",inspector,["Text",/^X/]);
   // A generic resistor's Properties section stacks its Value caption above the field and its hints
-  // (library/generic-parts.css), beside same-row Package and rating rows.
+  // (packages/library/generic-parts.css), beside same-row Package and rating rows.
   await page.evaluate(async () => {
     await WaffleLazy.need("WaffleGenericPartsUI");
     const host = WaffleNavHost;
@@ -275,13 +275,13 @@ async function narrowSurfaces(page, sample) {
   const size = page.viewportSize();
   const closeDialogs = () => page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close()));
   try {
-    // Multichannel (schematic/multichannel.css) stacks its form at 620 px.
+    // Multichannel (packages/schematic-authoring/multichannel.css) stacks its form at 620 px.
     await page.setViewportSize({width:600,height:900});
     await changeDocument(page,"schematic");
     await openAction(page,"multichannel");
     await sample("Narrow · Multichannel",page.locator("dialog.mc-dialog[open]"),[{control:"Channel naming",mode:"stacked"}]);
     await closeDialogs();
-    // The Rules form (checks/rules-editor.css) stacks at 720 px.
+    // The Rules form (packages/drc/rules-editor.css) stacks at 720 px.
     await page.setViewportSize({width:700,height:900});
     await changeDocument(page,"pcb");
     await openAction(page,"rules");
@@ -289,7 +289,7 @@ async function narrowSurfaces(page, sample) {
     await rules.locator("[role=treeitem][aria-level='4']").first().click();
     await sample("Narrow · Rules",rules,[{control:"Rule name",mode:"stacked"},{control:"Severity",mode:"stacked"}]);
     await closeDialogs();
-    // The sheet widget editor (notebook/sheet-widgets.css) stacks at 420 px.
+    // The sheet widget editor (packages/widgets/sheet-widgets.css) stacks at 420 px.
     await page.setViewportSize({width:400,height:900});
     await changeDocument(page,"schematic");
     await page.evaluate(async () => {

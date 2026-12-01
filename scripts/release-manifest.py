@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Write and sign the release manifest that Help › Check for Updates… reads (app/editor/update-check.js,
+"""Write and sign the release manifest that Help › Check for Updates… reads (app/shell/workbench/update-check.js,
 docs/upgrading.md). Uses only the Python standard library and the openssl command (Ed25519).
 
   scripts/release-manifest.py keygen <private.pem>
-      Make a signing key. Prints the public key (64 hex digits) to put in app/editor/update-check.js
+      Make a signing key. Prints the public key (64 hex digits) to put in app/shell/workbench/update-check.js
       PUBLIC_KEY. Keep the private key out of the repository (a GitHub Actions secret).
 
   scripts/release-manifest.py build --version 0.7.0 --out waffle-release.json \\
@@ -11,7 +11,7 @@ docs/upgrading.md). Uses only the Python standard library and the openssl comman
         [--notes "First line" --notes "Second line"] FILE...
       List each release file with its SHA-256 and size. The platform comes from the file name
       (macOS, windows, .deb). The format and extension API versions come from the native project codec and
-      app/core/atrium-api.js, so the manifest states what the release reads and writes.
+      app/kernel/runtime/atrium-api.js, so the manifest states what the release reads and writes.
       Pass downloadable files only. Use --notes for the text the updater should show.
 
   scripts/release-manifest.py sign --key <private.pem> waffle-release.json
@@ -61,9 +61,9 @@ def platform_of(name):
 
 
 def versions():
-    codec = (ROOT / "app" / "formats/format-2-codec.js").read_text(encoding="utf-8")
+    codec = (ROOT / "app" / "kernel/format2/format-2-codec.js").read_text(encoding="utf-8")
     fmt = re.search(r'^  const FORMAT = "(\d+\.\d+)";$', codec, re.M).group(1)
-    api = int(re.search(r"VERSION\s*[:=]\s*(\d+)", (ROOT / "app" / "core/atrium-api.js").read_text()).group(1))
+    api = int(re.search(r"VERSION\s*[:=]\s*(\d+)", (ROOT / "app" / "kernel/runtime/atrium-api.js").read_text()).group(1))
     return fmt, api
 
 
@@ -134,7 +134,7 @@ def main(argv):
     if args.cmd == "configure":
         if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", args.repository):
             parser.error("expected a GitHub owner/repository")
-        asset = ROOT / "app" / "editor/update-check.js"
+        asset = ROOT / "app" / "shell/workbench/update-check.js"
         source, count = re.subn(r'^  const RELEASE_REPOSITORY = "[^"]*";$',
                                 "  const RELEASE_REPOSITORY = " + json.dumps(args.repository) + ";",
                                 asset.read_text(), flags=re.M)
@@ -147,7 +147,7 @@ def main(argv):
             sys.exit(args.out + " exists; not replaced.")
         openssl("genpkey", "-algorithm", "ed25519", "-out", args.out)
         Path(args.out).chmod(0o600)
-        print("public key (app/editor/update-check.js PUBLIC_KEY):", public_hex(args.out))
+        print("public key (app/shell/workbench/update-check.js PUBLIC_KEY):", public_hex(args.out))
         return 0
     return {"build": build, "sign": sign, "verify": verify}[args.cmd](args) or 0
 

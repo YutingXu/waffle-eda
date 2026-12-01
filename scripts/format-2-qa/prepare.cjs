@@ -16,13 +16,13 @@ function put(relative, bytes) {
   fs.writeFileSync(destination, bytes, {flag:"wx"});
 }
 try {
-  for (const mod of ["core/model", "compat", "pcb/pcb-appearance", "formats/io", "project/source-file", "project/revisions", "formats/sexpr",
-                     "core/signals", "formats/translator-provenance", "formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"]) {
+  for (const mod of ["kernel/model/model", "compat", "packages/pcb-editing/pcb-appearance", "packages/import-export-altium/io", "kernel/format2/source-file", "packages/history-diff-merge/revisions", "shared/parsers/sexpr",
+                     "kernel/model/signals", "packages/translator-worker/translator-provenance", "kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"]) {
     require(path.resolve(product, "app", mod + ".js"));
   }
-  const modelCodec = path.resolve(product, "app", "formats/format-2-models.js");
+  const modelCodec = path.resolve(product, "app", "kernel/format2/format-2-models.js");
   if (fs.existsSync(modelCodec)) {
-    for (const mod of ["core/zip", "vendor/zipjs-deflate", "formats/format-2-models"]) require(path.resolve(product, "app", mod + ".js"));
+    for (const mod of ["shared/encoding-crypto/zip", "shared/encoding-crypto/vendor/zipjs-deflate", "kernel/format2/format-2-models"]) require(path.resolve(product, "app", mod + ".js"));
   }
   const frozen = fs.readFileSync(snapshot);
   const input = WaffleIO.read("project.waffle", frozen).project;

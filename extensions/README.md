@@ -20,7 +20,7 @@ Prepare a fresh checkout with `python3 scripts/prepare-assets.py` before running
   - The editor never `eval`s extension or script text.
 - **Capabilities.** Every API call is a message to the editor, which attributes it to the worker it came from (never to an id inside the message) and checks that extension's granted permissions on every message. Revoking a permission takes effect on the next call, and revoking `read:project` stops design events.
 - **Copies, not references.** Reads return copies of exactly what you asked for. Use `fields`, `limit` and `offset`: a read returns at most 20 000 objects.
-- **Guarded edits.** Writes are collected as operations, validated, turned into an [WaffleProposal v2](../app/automation/proposal.js) whose every change is guarded by the value it replaces, and applied in one undo step. A change drafted against data that has since changed is refused.
+- **Guarded edits.** Writes are collected as operations, validated, turned into an [WaffleProposal v2](../app/kernel/transactions/proposal.js) whose every change is guarded by the value it replaces, and applied in one undo step. A change drafted against data that has since changed is refused.
 - **Limits.**
   - Time: 5 s per command by default. `timeoutMs` raises it to 120 s, or 10 min with `"worker": "dedicated"`. At the limit the worker is terminated, even inside a `for (;;) {}`.
   - Background CPU: outside a running command (and while waiting for the user) a worker may use at most half a core over 10 s and must answer a 1 s heartbeat; otherwise it is terminated. Three strikes disable the extension.
@@ -289,7 +289,7 @@ Extensions and project files are untrusted. An extension is limited to what the 
 | One extension using another's permissions (shared intrinsics, listening to its messages) | One worker per extension; the host attributes each message to the worker channel it arrived on. |
 | Exfiltration or downloading code (`fetch`, `import()`, `FontFace`, `WebSocket`, …) | Workers run under the sandbox iframe's CSP `default-src 'none'`, enforced by WebKit/Chromium below JavaScript; blocked globals are also removed. Network access only through the host-mediated `fetch` for granted hosts. |
 | A forged or changed project bundle running as a trusted one | Trust and grants are bound to `id@sha256(canonical [manifest, files])`. A changed bundle is blocked, and trusting it always shows its permissions again. The digest is re-checked at activation. |
-| Proposals planting code into the project (worm) | Proposals cannot write `project.extensions`, `project.scripts` or other code-bearing fields (`app/automation/proposal.js`, `app/core/atrium-api.js`). |
+| Proposals planting code into the project (worm) | Proposals cannot write `project.extensions`, `project.scripts` or other code-bearing fields (`app/kernel/transactions/proposal.js`, `app/kernel/runtime/atrium-api.js`). |
 | Confused deputy | `api.commands.execute` reaches only the extension's own commands and `waffle.*` view commands. |
 | UI lock-out and phishing | One consent dialog at a time with a capped queue, dismissal limit, "(extension)" labels, a Disable button in each extension dialog, Esc×3 pause, CPU budget and heartbeat. |
 | Zip bombs | Declared sizes are checked against the 32 MB budget before inflating, and inflation stops at the declared size. |

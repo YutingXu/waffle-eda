@@ -6,7 +6,7 @@ const app = path.join(__dirname, "../../app");
 if (!globalThis.WaffleTranslators && fs.existsSync(path.join(app, "translator-worker-modules.js"))) {
   require("../../app/translator-worker-modules.js");
   for (const name of WaffleTranslatorWorkerModules["import-formats"]) {
-    if (name === "vendor/cfb.min.js") globalThis.CFB = require(require("../support/app-source-paths.cjs").appFileFrom(app, name));
+    if (name === "shared/encoding-crypto/vendor/cfb.min.js") globalThis.CFB = require(require("../support/app-source-paths.cjs").appFileFrom(app, name));
     else require(require("../support/app-source-paths.cjs").appFileFrom(app, name));
   }
   for (const name of ["translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators"])

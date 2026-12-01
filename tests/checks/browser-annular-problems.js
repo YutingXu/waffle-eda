@@ -9,7 +9,7 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {chromium} = require("../support/playwright.cjs");
 const {projectZIP, openProjectZIP, readProjectZIP} = require("../support/browser-native-project.cjs");
-require("../../app/pcb/stackup.js");
+require("../../app/packages/pcb-stackup/stackup.js");
 
 const root = path.resolve(__dirname, "../..");
 const app = process.argv.includes("--app") ? path.resolve(process.argv[process.argv.indexOf("--app") + 1]) : path.join(root, "app");

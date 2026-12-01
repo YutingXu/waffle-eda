@@ -10,7 +10,7 @@ module.exports = function installImportWorker({client = false, configureWorker} 
   if (client) keys.push("WaffleLazy");
   const originals = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const app = path.resolve(__dirname, "../../app");
-  const worker = path.join(app, "workers/import-worker.js");
+  const worker = path.join(app, "packages/translator-worker/import-worker.js");
   globalThis.URL ||= class URL { constructor(name, base) { this.href = String(base).replace(/[^/]*$/, "") + name; } };
   globalThis.location ||= {href: "file:///application/index.html"};
   globalThis.Worker = class Worker {

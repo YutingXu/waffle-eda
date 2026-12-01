@@ -28,7 +28,7 @@ function readSource(id, cache) {
 }
 
 async function openSource(page, files) {
-  require(path.join(root, "app/formats/sexpr.js"));
+  require(path.join(root, "app/shared/parsers/sexpr.js"));
   const parser = globalThis.WaffleSexpr;
   const expected = files.filter(f => f.name.endsWith(".kicad_sch")).map(f => {
     const tree = parser.parse(f.buffer.toString("utf8"));

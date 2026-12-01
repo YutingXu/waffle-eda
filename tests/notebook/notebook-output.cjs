@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/formats/notebook-output.js");
+require("../../app/packages/fab-outputs/notebook-output.js");
 const O=WaffleNotebookOutput;
 const simple={id:"plain",kind:"schematic",items:[{kind:"textframe",text:"$19.99"}]};
 const rich={id:"notes",kind:"schematic",items:[{kind:"textframe",richText:{blocks:[{runs:[{type:"text",text:"See R1"}]}]}}]};

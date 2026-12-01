@@ -1,8 +1,8 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/schematic/sch-objects.js");
-require("../../app/editor/editor-demand.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/schematic-authoring/sch-objects.js");
+require("../../app/shell/workbench/editor-demand.js");
 
 const listeners = new Map(), hostEvents = new Map(), loaded = [], queue = [];
 let cancelled = 0, shown = true, efficient = true;
@@ -66,7 +66,7 @@ efficient = true;
 let tool = "select", requests = 0;
 globalThis.WaffleLazy = {need(name) {
   assert.equal(name, "WaffleSchObjectTools"); requests++;
-  require("../../app/schematic/sch-object-tools.js");
+  require("../../app/packages/schematic-authoring/sch-object-tools.js");
   return {then(fn) {return fn(globalThis.WaffleSchObjectTools);}};
 }};
 globalThis.WaffleSchObjects.command("sch-bus", {...host, setTool(t) {tool = t;}, info() {}, draw() {}});

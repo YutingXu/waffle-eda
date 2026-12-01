@@ -1,5 +1,5 @@
 "use strict";
-// Get set up (app/editor/welcome.js): step state and persistence, feature detection of the optional steps
+// Get set up (app/packages/onboarding-compat/welcome.js): step state and persistence, feature detection of the optional steps
 // (renderer, efficiency, fab presets, languages), that loading it and reading values changes nothing,
 // that each choice applies through its owner (key map, theme, preferences), and the start page's
 // fab preset for new blank projects. Runs under Node and JavaScriptCore (scripts/test-jsc.sh welcome).
@@ -20,7 +20,7 @@ globalThis.WaffleKeymap = {preset: () => preset, setPreset: id => { keyCalls.pus
 const snapshot = () => JSON.stringify([...store]);
 const themeBefore = JSON.stringify(T.get()), prefsBefore = JSON.stringify(P.get()), storeBefore = snapshot();
 writes.length = 0;
-require("../../app/editor/welcome.js");
+require("../../app/packages/onboarding-compat/welcome.js");
 const W = WaffleWelcome;
 
 // ---- loading and reading change nothing --------------------------------------------------------------
@@ -87,7 +87,7 @@ store.set(W.STORE, JSON.stringify({v: 1, seen: true, done: {from: true}, skipped
 assert.deepEqual(W.state().skipped, {}); assert.equal(W.state().from, "");
 W.reset(); assert.equal(W.firstLaunch(), true); assert.equal(store.has(W.STORE), false);
 // Prefs storage registration: per-viewer state (Reset all clears it; an export leaves it out).
-require("../../app/editor/prefs-storage.js");
+require("../../app/shell/prefs-theme-i18n/prefs-storage.js");
 assert.equal(WafflePrefsStorage.kind(W.STORE), "state");
 
 // ---- feature detection ---------------------------------------------------------------------------------
@@ -128,7 +128,7 @@ assert.ok(W.steps().includes("language")); W.choose("language", "de"); assert.eq
 P.set("general.language", "system"); delete globalThis.WaffleI18nCore;
 
 // ---- fab preset for new projects (and the start page applying it) --------------------------------------
-for (const m of ["parts", "library-panel", "footprint-wizard", "starter-library", "impedance", "stackup", "viastack", "polygon-pour", "rules", "rigid-flex", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "templates", "start-page"])
+for (const m of ["parts", "library-panel", "footprint-wizard", "starter-library", "impedance", "stackup", "viastack", "polygon-pour", "rules", "rigid-flex", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "templates", "start-page"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 assert.ok(W.steps().includes("fab"), "fab presets present: the fab step");
 assert.equal(W.value("fab"), "", "Generic by default");

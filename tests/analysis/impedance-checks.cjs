@@ -1,5 +1,5 @@
 "use strict";
-// Impedance checks (app/analysis/impedance-checks.js): the pure checks on plain inputs (design window,
+// Impedance checks (app/packages/impedance/impedance-checks.js): the pure checks on plain inputs (design window,
 // neck-down budget per end at its edge, missing reference copper, reference change at a via with
 // and without a stitching via or capacitor, untargeted layer), then the DRC adapter on a board.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh impedance-checks).

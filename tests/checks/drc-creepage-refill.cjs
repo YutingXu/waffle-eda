@@ -1,5 +1,5 @@
 "use strict";
-// Online Creepage Distance after a refill (app/checks/drc-view.js with app/checks/creepage.js): creepage measures poured
+// Online Creepage Distance after a refill (app/packages/drc/drc-view.js with app/packages/drc/creepage.js): creepage measures poured
 // copper (pcbDrawing.pours, creepage.js regionFeatures), so a refill must re-run it like the other checks
 // that read pours. Deleting a track lets a 400 V pour refill closer to a ground track; the online marker
 // appears with the refill, without another edit, and equals a full check.
@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "nav-common", "spatial", "connectivity", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "project-rules",
-  "stroke-font","vectorize","pcb-text-rich","pcb-text","pcb/mask-openings","pcb/resolved-geometry-curves","pcb/geometry-material","pcb/resolved-geometry",
+  "stroke-font","vectorize","pcb-text-rich","pcb-text","kernel/geometry/mask-openings","kernel/geometry/resolved-geometry-curves","kernel/geometry/geometry-material","kernel/geometry/resolved-geometry",
   "pcb-pours", "stackup", "board-shape", "pcb-appearance", "pcb-draw", "component-classes", "viastack", "polygon-pour", "net-intent-index", "erc", "drc", "checks", "drc-pours", "creepage", "drc-view", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, V = WaffleDRCView, R = WaffleRules, PR = WaffleProjectRules, PP = WafflePolygonPour;
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];

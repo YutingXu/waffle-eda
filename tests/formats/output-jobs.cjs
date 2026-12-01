@@ -1,12 +1,12 @@
 "use strict";
-// Output job sets (app/formats/output-jobs.js): format and validation, presets with
+// Output job sets (app/shell/project-io-staging/output-jobs.js): format and validation, presets with
 // board-house layouts, the headless runner, manifest checksums, DRC/ERC
 // thresholds, ZIP packaging, path safety and the asynchronous runner.
 require("../support/utc.cjs");   // job folders carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const J = WaffleOutputJobs, Z = WaffleZip, date = new Date(Date.UTC(2026, 10, 18, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const project = () => WaffleParts.example();
@@ -248,7 +248,7 @@ assert.equal(WaffleFabProfiles.outputLayout("oshpark-2l"), null);
 // ---- Asynchronous runner with progress and an asynchronous PDF -----------------
 globalThis.__testDone = (async () => {
   const p = project(), events = [];
-  require("../../app/checks/diagnostics.js");
+  require("../../app/shell/problems-diagnostics/diagnostics.js");
   const one = {name:"Synthetic",outputs:[{kind:"readme"}]}, original = J.run(p, one, {date});
   const recording = WaffleDiagnostics.startPerformance();
   try {

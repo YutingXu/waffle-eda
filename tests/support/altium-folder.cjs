@@ -2,7 +2,7 @@
 // Save an imported editor model and its retained original through the same typed
 // records, gzip model store and checked import index used by a Waffle folder.
 require("./native-cad.cjs");
-for (const name of ["sexpr","zip","vendor/zipjs-deflate","format-2-models","signals","translator-provenance","import-sidecars"]) {
+for (const name of ["sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models","signals","translator-provenance","import-sidecars"]) {
   require(require("./app-source-paths.cjs").appFile(name + ".js"));
 }
 require("../../app/translator-worker-modules.js");

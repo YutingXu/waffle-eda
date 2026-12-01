@@ -1,5 +1,5 @@
 "use strict";
-// Pour Manager model (app/pcb/pour-manager.js): rows, inline edits, pour order, affected pours,
+// Pour Manager model (app/packages/pcb-pours/pour-manager.js): rows, inline edits, pour order, affected pours,
 // repour through the engine's public API, poured area and the preview thumbnail.
 const assert=require("node:assert/strict");
 for(const m of ["model","spatial","pcb-appearance","pcb-pours","polygon-pour","pour-manager"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));

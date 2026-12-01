@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
   "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
@@ -28,7 +28,7 @@ assert.deepEqual(independent.provenance.identityBindings.map(row => row[0]), pro
 const repeated = T.import(design,{source_rules:"use",identityBindings:provenance.identityBindings});
 assert.deepEqual(owners(repeated.model), owners(model));
 assert.deepEqual(repeated.report.modelObjects, report.modelObjects);
-const compare = require("../../app/history/diff.js");
+const compare = require("../../app/packages/history-diff-merge/diff.js");
 const parts = model.documents.flatMap(d => d.items.filter(i => i.kind === "part"));
 const matched = compare.match(model, independent.model);
 assert.ok(parts.every(i => matched.items.has(i.id)), "independent imports compare their source-equivalent components");

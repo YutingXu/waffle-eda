@@ -3,9 +3,9 @@
 // Node:  node tests/pcb/smart-guides.cjs [--bench]
 // JSC:   jsc shim.js -- tests/pcb/smart-guides.cjs [--bench]
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/pcb/smart-guides.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/pcb-editing/smart-guides.js");
 const G = globalThis.WaffleGuides, A = globalThis.Waffle;
 const now = () => globalThis.performance.now();
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= (eps ?? 1e-9), (msg || "") + " " + a + " vs " + b);

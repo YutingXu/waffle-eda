@@ -1,5 +1,5 @@
 "use strict";
-// Design Insights, incremental against full (app/checks/insights.js): seeded random edit sequences on
+// Design Insights, incremental against full (app/packages/insights/insights.js): seeded random edit sequences on
 // real designs (the public PiDP-11 board and sheet, the native signal-board and sample-sensor
 // projects) and the 25.6k-object benchmark board. Every edit goes through the undo store the way the
 // editor makes it (a local edit with or without a touched hint, Undo, Redo, a change made without a

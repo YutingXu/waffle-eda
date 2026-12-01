@@ -2,8 +2,8 @@
 // WafflePDF writer: deflate round trip, file structure (xref offsets, trailer),
 // fonts and encoding, links, bookmarks, images and determinism.
 const assert = require("node:assert/strict");
-require("../../app/core/path-record.js");
-require("../../app/formats/pdf.js");
+require("../../app/shared/geometry-graphics/path-record.js");
+require("../../app/shared/pdf-fonts/pdf.js");
 const P = WafflePDF;
 
 // ---- a minimal inflate (stored and fixed-Huffman blocks) to check deflate ----

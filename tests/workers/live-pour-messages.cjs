@@ -1,5 +1,5 @@
 "use strict";
-// The live pour worker (app/workers/live-pour-worker.js) answers a refill in messages of bounded size,
+// The live pour worker (app/packages/pcb-pours/live-pour-worker.js) answers a refill in messages of bounded size,
 // also when new copper travels as runs: on a board with 2,500 vias in one pour, the first fill and a
 // refill after one via moved send no message over 128 KB of copper (plus a little for the fields),
 // and the copper the editor builds from them equals a full repour.
@@ -20,7 +20,7 @@ const bootstrap = `
   const {readFileSync} = require("node:fs");
   const {resolve} = require("node:path");
   globalThis.importScripts = (...files) => {
-    for (const file of files) new Function("require", "module", readFileSync(resolve(app,"workers",file),"utf8"))();
+    for (const file of files) new Function("require", "module", readFileSync(resolve(app,"packages","pcb-pours",file),"utf8"))();
   };
   globalThis.postMessage = data => parentPort.postMessage(data);
   importScripts("live-pour-worker.js");

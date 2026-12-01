@@ -48,7 +48,7 @@ module.exports=async function paletteLabs(browser) {
   const timeout=7000, requests=new EventEmitter(), held=Promise.withResolvers(), searchData=Promise.withResolvers();
   const server=await serveApp({cacheControl:"no-store",beforeRead(pathname) {
     scripts.add(pathname.split("/").pop());
-    if (pathname === "/editor/palette.js") {
+    if (pathname === "/shell/palette-search/palette.js") {
       requests.emit("palette");
       return held.promise;
     }

@@ -1,5 +1,5 @@
 "use strict";
-// Document tab context menu (app/project/doc-tabs.js, context-menu.js explorer) in the real editor DOM (LinkeDOM, as
+// Document tab context menu (app/shell/navigation/doc-tabs.js, context-menu.js explorer) in the real editor DOM (LinkeDOM, as
 // tests/integration/integration.cjs): Close, Close Others, Close Documents to the Right / Left, Close All, Close All <type>
 // Documents and Close Saved Documents; one unsaved-changes prompt per batch (Save All / Save Selected, Don't
 // Save, Cancel); split panes (Left and Right count in the strip that was clicked); the keyboard Close Document;

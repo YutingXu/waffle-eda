@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["uuid-v7","model","parts","spatial","connectivity","pcb-pours","pcb-appearance","zip",
   "stackup","rigid-flex","rules","viastack","board-shape","polygon-pour","bom","netlist","variants",
-  "fab-outputs","vendor/zipjs-deflate","odb-eda","odb"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  "fab-outputs","shared/encoding-crypto/vendor/zipjs-deflate","odb-eda","odb"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
 const G = globalThis, A = G.Waffle, V = G.WaffleVariants;
 const project = A.project("CADNET and assembly", G.WaffleParts.catalogue);

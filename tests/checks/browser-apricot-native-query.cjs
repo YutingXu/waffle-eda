@@ -494,7 +494,7 @@ async function queryConsumers(page,requested) {
   const pdf = await page.waitForFunction(() => window.queryBOMPDF).then(handle => handle.jsonValue());
   assert.match(pdf.name,/-BOM\.pdf$/);
   const bytes = Uint8Array.from(Buffer.from(pdf.base64,"base64"));
-  const {openDocument,pageText} = await import(pathToFileURL(path.join(root,"app","notebook","datasheet-document.mjs")).href);
+  const {openDocument,pageText} = await import(pathToFileURL(path.join(root,"app","packages","datasheets","datasheet-document.mjs")).href);
   const document = await openDocument(bytes);
   try {
     assert.equal(document.numPages,1);
@@ -577,7 +577,7 @@ async function run(){
     const folder=nativeFolder(work);
     browser=await chromium.launch({...(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:"chrome"}),args:["--allow-file-access-from-files"]});
     result.browser=browser.version();
-    if (include("settings") && fs.existsSync(path.join(root,"app/automation/descriptors/query.json"))) {
+    if (include("settings") && fs.existsSync(path.join(root,"app/shell/commands-keymap/descriptors/query.json"))) {
       const opened=await openPage(browser,dir,commits,folder);
       try { result.settings=await require("../editor/browser-butter-settings.js")(opened.page,opened.requested,root,menuAction); }
       finally { await opened.page.close(); }

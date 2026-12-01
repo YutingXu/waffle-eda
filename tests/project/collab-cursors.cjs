@@ -1,7 +1,7 @@
 "use strict";
 // Drive the real cursor renderer with a deterministic display clock and a recording 2D canvas.
 const assert = require("node:assert/strict");
-require("../../app/project/collab-cursors.js");
+require("../../app/packages/collab-ui/collab-cursors.js");
 let now = 0, frame = null, fullMotion = true;
 Object.defineProperty(globalThis, "performance", {value: {now: () => now}, configurable: true});
 globalThis.requestAnimationFrame = fn => { assert.equal(frame, null); frame = fn; return 1; };

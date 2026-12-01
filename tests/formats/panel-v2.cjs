@@ -1,5 +1,5 @@
 "use strict";
-// Panelisation v2 (app/pcb/panel.js): presets, separate X/Y gaps, alternating rotation,
+// Panelisation v2 (app/packages/panelize/panel.js): presets, separate X/Y gaps, alternating rotation,
 // dragged (manual) tabs, copper thieving, routing-bit fillets, the component checks (tabs on
 // components and edge connectors, V-score through components, overhangs), the panel drawing,
 // fill-a-size, the headless report/setup and format compatibility (old panels unchanged, unknown
@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "spatial", "stackup", "pcb-pours", "pcb-appearance", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check: gerberCheck} = require("./gerber-check.cjs");
 const A = Waffle, P = WafflePanel;
 const date = new Date(Date.UTC(2026, 10, 19, 12));

@@ -1,5 +1,5 @@
 "use strict";
-// Interactive Bus Routing (app/pcb/bus-route.js) on a DDR4-style board (tests/pcb/ddr-board.js): bus discovery and ordering,
+// Interactive Bus Routing (app/packages/pcb-routing/bus-route.js) on a DDR4-style board (tests/pcb/ddr-board.js): bus discovery and ordering,
 // parallel spacing, diff pairs kept coupled, walkaround and group push, via arrays, arcs, neck-down, live length
 // readout, finishing into the destination pads with pin swaps, tune-to-tolerance, and DRC 0. Geometry is checked
 // independently of the router (segment distances computed here).

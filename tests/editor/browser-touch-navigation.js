@@ -134,7 +134,7 @@ async function checkTrustedWheel(page) {
 async function checkColdWheel(page) {
   let release;
   const ready = new Promise(resolve => {release = resolve;});
-  const pattern = "**/canvas/camera.js";
+  const pattern = "**/shell/canvas-host/camera.js";
   await page.route(pattern, async route => {await ready; await route.continue();});
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);

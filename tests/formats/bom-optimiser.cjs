@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/core/zip.js");require("../../app/formats/bom.js");require("../../app/formats/bom-optimiser.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/bom/bom-optimiser.js");
 const A=Waffle,B=WaffleBOM,O=WaffleBOMOptimiser;
 
 // ------------------------------------------------------------ value parsing
@@ -116,7 +116,7 @@ assert.equal(typeof B.optimise,"function");assert.ok(B.optimise(nb).proposals);
 
 // ------------------------------------------------------------ inline hints (bom.js Lines grid)
 {
-  require("../../app/editor/prefs-storage.js");
+  require("../../app/shell/prefs-theme-i18n/prefs-storage.js");
   const hp=WaffleParts.example(),[hs,hb]=hp.documents;
   const put=(ref,base,value,params)=>{
     const s={...A.clone(hs.items.find(i=>i.ref===base)),id:"s-"+ref,ref,link:"link-"+ref,value};if(params)s.parameters=params;

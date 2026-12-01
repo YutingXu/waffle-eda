@@ -1,7 +1,7 @@
 "use strict";
 
 // Pin Preferences › Energy › Efficiency to Off in a Playwright page or context, before the app loads.
-// Efficiency mode turns decorative motion off (<html data-efficient>, app/core/power.js), and in the
+// Efficiency mode turns decorative motion off (<html data-efficient>, app/kernel/runtime/power.js), and in the
 // default Automatic mode it follows the host's battery. Without this pin, a suite that measures
 // transitions or motion fails on a laptop running on battery: every transition reads 0s.
 // A suite that sets general.efficiency itself keeps its own value, and other stored preferences stay.

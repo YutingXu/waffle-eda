@@ -1,5 +1,5 @@
 "use strict";
-// GPU board renderer pixel test (app/canvas/canvas-gpu.js): the composited GPU frame
+// GPU board renderer pixel test (app/shell/canvas-host/canvas-gpu.js): the composited GPU frame
 // (WebGL2 canvas plus the 2D layer above it) against the 2D renderer's exact frame of the same inputs, in the
 // real editor. Runs in headless Chrome (scripts/gpu-pixels.sh, over the DevTools protocol) and in WKWebView
 // (native/tests/macos-harness/gpu-pixels.sh, through the real Desktop class).
@@ -25,7 +25,7 @@
 // Budgets are per case and per host (tests/canvas/gpu-pixels-budgets.json, o.budgets): 1.2 × the real GPU output's
 // interiorPx, solidPx and c_* + 6 px, 1.1 × its edgeMean + 0.15, from a calibration run (CALIBRATE=1). The runs are
 // deterministic per host (connection lines computed before each view, idle-time 2D indexes built first), so
-// the margins can be that tight. Fault injection (FAULTS=all; app/canvas/canvas-gpu.js fault()) proves each budget
+// the margins can be that tight. Fault injection (FAULTS=all; app/shell/canvas-host/canvas-gpu.js fault()) proves each budget
 // set catches: dropped hole colours, a layer offset by 1 px, a layer out of order, missing pad numbers, wrong
 // net colours, missing small vias, selected copper drawn above everything, tracks 10 % thin, unclipped pour
 // patches, missing Board Planning. A case without a calibrated budget uses the global fallback (o.budget):
@@ -432,7 +432,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     out.startup = startup;
     if (!startup.idle || !startup.demanded) out.failures.push("startup GPU demand: " + JSON.stringify(startup));
   }
-  // Fault injection (app/canvas/canvas-gpu.js fault()): every view is rebuilt with the fault in place.
+  // Fault injection (app/shell/canvas-host/canvas-gpu.js fault()): every view is rebuilt with the fault in place.
   if (o.fault) globalThis.__waffleGpuFault = o.fault; else delete globalThis.__waffleGpuFault;
   GPU().reset();
   const list = o.boards || ["dense", "pours", "starter", ...Object.keys(globalThis.__gpuFixtures || {})];

@@ -24,11 +24,11 @@ import re
 from board_runner import MODULES, APP, HERE
 
 for _name, _spec in {
-    "starter-library": (APP / "library/starter-library.js", ("headless", "library", "footprint-wizard"), True),
-    "netlist-text": (APP / "schematic/netlist-text.js", ("netlist", "multichannel", "signals", "erc"), False),
-    "multi-route": (APP / "pcb/multi-route.js", ("headless", "router"), True),
-    "bus-route": (APP / "pcb/bus-route.js", ("headless", "router", "multi-route", "length", "pin-swap", "query"), True),
-    "pin-swap": (APP / "pcb/pin-swap.js", ("headless", "connectivity"), True),
+    "starter-library": (APP / "packages/library/starter-library.js", ("headless", "library", "footprint-wizard"), True),
+    "netlist-text": (APP / "packages/eco-netlist/netlist-text.js", ("netlist", "multichannel", "signals", "erc"), False),
+    "multi-route": (APP / "packages/pcb-routing/multi-route.js", ("headless", "router"), True),
+    "bus-route": (APP / "packages/pcb-routing/bus-route.js", ("headless", "router", "multi-route", "length", "pin-swap", "query"), True),
+    "pin-swap": (APP / "packages/pcb-editing/pin-swap.js", ("headless", "connectivity"), True),
     "authoring": (HERE / "authoring.js", ("headless", "sch-author", "starter-library", "netlist", "eco"), False),
 }.items():
     MODULES.setdefault(_name, _spec)

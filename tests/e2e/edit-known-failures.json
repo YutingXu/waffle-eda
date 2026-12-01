@@ -92,7 +92,7 @@
   },
   {
    "project": "demo-eagle-edit",
-   "bug": "Eagle schematic exporter falls back to pin numbers (\"1\"..\"7\") instead of symbol pin names (\"-IN\", \"+IN\", \"OUT\") on IC1 because demo-eagle.brd has no SO8 package for IC1 (app/formats/export-eagle.js pinSymbols).",
+   "bug": "Eagle schematic exporter falls back to pin numbers (\"1\"..\"7\") instead of symbol pin names (\"-IN\", \"+IN\", \"OUT\") on IC1 because demo-eagle.brd has no SO8 package for IC1 (app/packages/import-export-eagle-easyeda/export-eagle.js pinSymbols).",
    "checks": [
     "clean.eagle.sch.untouched.pins",
     "clean.eagle.sch.model.pins",
@@ -108,7 +108,7 @@
   },
   {
    "project": "census-eagle-edit",
-   "bug": "tests/fixtures/census/eagle/census.sch defines U1 with QFN11 (11 pads including pad 7 and B1 on GND@2) while census.brd defines U1 with QFN-CENSUS (5 pads: 1, 2, 3, EP, B1); Eagle export links U1 to QFN-CENSUS, dropping stacked pin U1.7 and naming unmatched pins by pad number (app/formats/export-eagle.js).",
+   "bug": "tests/fixtures/census/eagle/census.sch defines U1 with QFN11 (11 pads including pad 7 and B1 on GND@2) while census.brd defines U1 with QFN-CENSUS (5 pads: 1, 2, 3, EP, B1); Eagle export links U1 to QFN-CENSUS, dropping stacked pin U1.7 and naming unmatched pins by pad number (app/packages/import-export-eagle-easyeda/export-eagle.js).",
    "checks": [
     "clean.eagle.sch.untouched.pins",
     "clean.eagle.sch.untouched.nets",

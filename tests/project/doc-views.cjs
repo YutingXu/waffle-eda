@@ -1,5 +1,5 @@
 "use strict";
-// Document views (app/project/doc-views.js): a non-document tab (the Rules and Constraints Editor) over a pane's canvas,
+// Document views (app/shell/navigation/doc-views.js): a non-document tab (the Rules and Constraints Editor) over a pane's canvas,
 // with its tab in the document strip, or in its pane's strip while split; choosing a document in that pane
 // shows the canvas again; closing the second pane moves its view to the first; × closes it.
 const assert = require("node:assert/strict");
@@ -12,9 +12,9 @@ const {loadDOM} = require("../integration/integration.cjs");
   let ps = [{canvas: document.getElementById("c1"), active: true}];
   const listeners = {};
   globalThis.WaffleNavHost = {panes: () => ps, canvas: () => ps.find(p => p.active).canvas};
-  require("../../app/editor/nav-common.js");
+  require("../../app/shell/workbench/nav-common.js");
   globalThis.WaffleNavCommon.ready = f => f({on: (ev, fn) => { (listeners[ev] ||= []).push(fn); }});
-  require("../../app/project/doc-views.js");
+  require("../../app/shell/navigation/doc-views.js");
   const V = globalThis.WaffleDocViews;
   let closed = 0, mounted = 0;
   const box = V.open("rules", {title: "Rules and Constraints", mount: el => { mounted++; el.append(document.createElement("dialog")); }, onClose: () => { closed++; }});

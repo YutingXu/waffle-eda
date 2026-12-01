@@ -1,5 +1,5 @@
 "use strict";
-// Panelization (app/pcb/panel.js): layout and profile tracing, the embedded-array behaviour (board
+// Panelization (app/packages/panelize/panel.js): layout and profile tracing, the embedded-array behaviour (board
 // edits flow into the panel), panel Gerber/drill/pick-and-place through fab-outputs.js (every
 // Gerber passes gerber-check), V-score, the approximate panel check, order notes, the flat
 // preview document, panel STEP and output jobs with a panel.
@@ -7,7 +7,7 @@ const assert=require("node:assert/strict");
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 const mem=new Map();globalThis.localStorage??={getItem:k=>mem.has(k)?mem.get(k):null,setItem:(k,v)=>mem.set(k,String(v)),removeItem:k=>mem.delete(k)};
 for(const m of ["model","parts","altium-rules","rules","connectivity","drc","messages","erc","spatial","stackup","pcb-pours","pcb-appearance","board-shape","rigid-flex","zip",
-  "fab-outputs","fab-presets","fab-presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  "fab-outputs","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const {check:gerberCheck}=require("../formats/gerber-check.cjs");
 const A=Waffle,P=WafflePanel,F=WaffleFabOutputs,J=WaffleOutputJobs;
 const date=new Date(Date.UTC(2026,10,18,12,0,0));

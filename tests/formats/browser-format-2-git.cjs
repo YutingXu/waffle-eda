@@ -125,7 +125,7 @@ async function run() {
     for (const request of reads.filter(r => r.op === "folderRevisions")) {
       assert.ok(request.args.revisions.every(id => openRows.has(id) || log.commits.some(row => openRows.has(row.revision) && row.parents[0] === id)));
     }
-    const viewerScript = "**/history/diff-view.js";
+    const viewerScript = "**/packages/history-diff-merge/diff-view.js";
     await page.route(viewerScript, route => route.abort(), {times: 1});
     await row(info.merge).click();
     await details.getByRole("button", {name:"Compare", exact:true}).click();

@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 globalThis.WaffleClipHistory={contains:()=>true,persistMedia:()=>false};
-require("../../app/notebook/clipboard-media.js");
+require("../../app/packages/editor-tools/clipboard-media.js");
 const M=WaffleClipboardMedia, sha="0".repeat(64),ref={sha256:sha,mediaType:"image/png",size:3};
 const bytes=new Uint8Array([2,3,5]),source={id:"a"},target={id:"b"};
 const clip={items:[{kind:"image",asset:ref}]},staged=[],freed=[];

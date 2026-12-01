@@ -171,7 +171,7 @@ async function test() {
   assert.deepEqual(packedReasons,[{label:'Graphic',count:5021,detail:'×'+WaffleI18n.number(5000)+' Layer B · ×12 Layer A',additionalDetails:['×7 Layer C']}]);
   const usedRules=plan=>Object.values(plan.summary).flat().filter(r=>r.label==='Design rule').reduce((n,r)=>n+r.count,0);
   for (const format of ['kicad','altium','eagle','easyeda']) assert.equal(usedRules(await E.prepare({format,project:bare})),0,format);
-  require('../../app/checks/rules.js');
+  require('../../app/packages/drc/rules.js');
   const book=WaffleRules.migrate(null);
   bare.rules={format:book.format,version:3,units:book.units,list:book.list};
   const clearance=book.list.find(r=>r.type==='clearance');

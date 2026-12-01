@@ -1,9 +1,9 @@
 "use strict";
 const assert = require("node:assert/strict");
 globalThis.document = {querySelector:()=>null, baseURI:"https://example.invalid/app/"};
-require("../../app/history/project-history-summary.js");
-require("../../app/history/project-history-data.js");
-require("../../app/history/git-picker.js");
+require("../../app/packages/history-diff-merge/project-history-summary.js");
+require("../../app/packages/history-diff-merge/project-history-data.js");
+require("../../app/packages/history-diff-merge/git-picker.js");
 const signal = () => new AbortController();
 const pause = () => new Promise(resolve=>setTimeout(resolve,0));
 

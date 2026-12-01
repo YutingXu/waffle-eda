@@ -1,5 +1,5 @@
 "use strict";
-// Undo store touched sets and content hashes (app/history/undo-store.js). Random edit sequences on a board
+// Undo store touched sets and content hashes (app/kernel/transactions/undo-store.js). Random edit sequences on a board
 // and on a multi-sheet hierarchical project, each edit recorded from the items it reports (hinted),
 // with a few unhinted edits and derived changes mixed in; then undo all the way back must give the
 // original bytes, redo all the way forward the final bytes, and random jumps each step's bytes.

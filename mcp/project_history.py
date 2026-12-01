@@ -5,10 +5,10 @@ import time
 from board_runner import APP, MODULES
 from git_head import BaselineError, OutsideWorktree, ProjectHistory, SOURCE_EXTENSIONS, TIMEOUT, query
 
-MODULES.setdefault("project-history-summary", (APP / "history/project-history-summary.js", ("diff",), False))
-MODULES.setdefault("history-catalogue", (APP / "library/parts.js", ("model",), False))
-MODULES.setdefault("history-assemble", (APP / "workers/import-worker-client.js", ("import-formats", "history-catalogue"), False))
-MODULES.setdefault("history-source", (APP / "history/project-history-source.js", ("history-assemble", "project-history-summary"), False))
+MODULES.setdefault("project-history-summary", (APP / "packages/history-diff-merge/project-history-summary.js", ("diff",), False))
+MODULES.setdefault("history-catalogue", (APP / "packages/library/parts.js", ("model",), False))
+MODULES.setdefault("history-assemble", (APP / "packages/translator-worker/import-worker-client.js", ("import-formats", "history-catalogue"), False))
+MODULES.setdefault("history-source", (APP / "packages/history-diff-merge/project-history-source.js", ("history-assemble", "project-history-summary"), False))
 LIMIT = 20
 
 

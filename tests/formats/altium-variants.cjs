@@ -4,7 +4,7 @@
 // Kind=0/1/2 + ParamVariation + =Param resolution, Format-2 persistence, BOM parity,
 // assemble()/adoptIdentities() wiring, and .PrjPcb export -> re-import round-trip.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [
@@ -16,7 +16,7 @@ for (const name of [
   "variants", "zip", "bom", "sch-curves", "schematic-output", "altium-export",
   "polygon-pour", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
   "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators",
-  "workers/import-worker-client"
+  "packages/translator-worker/import-worker-client"
 ]) require(appFile(name + ".js"));
 
 const A = Waffle, V = WaffleVariants, B = WaffleBOM, T = WaffleTranslators, X = WaffleAltiumExport;

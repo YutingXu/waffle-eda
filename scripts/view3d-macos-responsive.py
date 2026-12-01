@@ -200,7 +200,7 @@ def main():
                      visible_window=True) as exe:
         if args.control:
             anchor, mutant, _ = CONTROLS[args.control]
-            module = Path("app/canvas/view3d.js")
+            module = Path("app/packages/view3d/view3d.js")
             if not (product / module).is_file():
                 module = Path("app/view3d.js")  # Pre-restructure comparison checkout.
             path = exe.parents[1] / "Resources" / module

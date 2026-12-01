@@ -1,5 +1,5 @@
 "use strict";
-// Symbol Wizard (app/library/symbol-wizard.js): column detection for tab, CSV and PDF-text pin tables,
+// Symbol Wizard (app/packages/library/symbol-wizard.js): column detection for tab, CSV and PDF-text pin tables,
 // smart typing, active-low names, layouts (function, gates, package), validation, KiCad and
 // existing-symbol import and the headless MCP entry point. The three sample tables are
 // made-up parts written for Waffle in the style of an MCU, an op amp and an LDO datasheet.
@@ -178,7 +178,7 @@ const onGrid = v => Math.abs(v / G - Math.round(v / G)) < 1e-6;
   // An Altium file's components as pin tables (the import path of Import file…): the BSD-2
   // PiDP-11 I/O Expander SchDoc fixture (tests/fixtures/altium/pidp11-io-expander, see its NOTICE).
   const fs = require("node:fs"), path = require("node:path");
-  globalThis.CFB = require("../../app/vendor/cfb.min.js");
+  globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for (const f of ["sch-objects", "hierarchy", "import-link", "source-file", "sch-import", "io"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
   const file = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc");
   const lib = WaffleIO.read("PiDP11IOExpander.SchDoc", new Uint8Array(fs.readFileSync(file))).library.filter(d => d.symbol?.pins?.length >= 8);

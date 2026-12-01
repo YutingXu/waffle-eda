@@ -3,7 +3,7 @@
 // The plotted Gerber is decoded independently of the manufacturing writer.
 const assert = require("node:assert/strict");
 const C = require("./gerber-compare.cjs");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const k of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text", "stackup", "rules", "viastack",
     "board-shape", "fab-outputs", "source-file", "altium-ids", "pcb-import", "pcb-patch", "source-copy", "io", "import-link", "import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(k + ".js"));
 const A = Waffle, F = WaffleFabOutputs, unit = .00000254, tick = mm => Math.round(mm / unit);

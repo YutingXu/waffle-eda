@@ -4,9 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const {F2,F4} = require("../support/a1-geometry.cjs");
-require("../../app/core/model.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/pcb/resolved-geometry-curves.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/kernel/geometry/resolved-geometry-curves.js");
 
 
 const board = {id: "board", kind: "pcb"};
@@ -37,7 +37,7 @@ const world = {
     return {style: {}, setAttribute() {}, getContext() { contexts++; return null; }};
   }},
 };
-const file = process.argv[2] || path.join(__dirname, "../../app/canvas/canvas-gpu.js");
+const file = process.argv[2] || path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js");
 const sandbox = vm.createContext(world);
 // Expose the production scene updater inside this Node VM only. The idle
 // cases still use render(), including its normal GPU preparation path.
@@ -341,7 +341,7 @@ console.log("F2 ordinary and batched Canvas and cold and committed GPU keep the 
 console.log("GPU region fills keep their cutouts open");
 
 {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U=WaffleUndoStore, project=Waffle.project("Mutable analytic tracks");
   const doc=project.documents.find(d=>d.kind==="pcb");
   const straight=(id,x)=>({id,kind:"track",layer:"Top",net:"guard",width:.8,points:[[x,-5],[x,5]]});
@@ -396,7 +396,7 @@ console.log("GPU region fills keep their cutouts open");
 {
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const name of ["pcb-text","stackup","viastack","board-shape","pcb-pours","panel","undo-store"]) require(appFile(name+".js"));
-  for (const name of ["mask-openings","geometry-material","resolved-geometry"]) require("../../app/pcb/"+name+".js");
+  for (const name of ["mask-openings","geometry-material","resolved-geometry"]) require(appFile(name+".js"));
   const U = WaffleUndoStore, R = WaffleResolvedGeometry;
   const project = Waffle.project("Repeated panel sources",[]), source = project.documents.find(d=>d.kind==="pcb");
   source.outline = [[0,0],[24,0],[24,16],[0,16]];
@@ -438,7 +438,7 @@ console.log("GPU region fills keep their cutouts open");
     view.render(panel,definitions,opts);
     return rec.list.slice(start).filter(op=>op.k==="p").map(op=>[op.layer?.name,op.d,op.fill]);
   }
-  require("../../app/checks/diagnostics.js");
+  require("../../app/shell/problems-diagnostics/diagnostics.js");
   rec.canvas.isConnected = true; opts.editorPane = true;
   const recording = WaffleDiagnostics.startPerformance();
   const initialInk = fitForPaint(), flat = view.internals().cache.doc, projection = WafflePanel.projectionOf(flat);
@@ -1331,7 +1331,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 
 // Keep the full pixel result when a band's new footprint is smaller or moves away.
 {
-  require("../../app/pcb/pcb-draw.js");
+  require("../../app/packages/pcb-editing/pcb-draw.js");
   const webKit=vm.createContext({WafflePCBAppearance,WaffleResolvedLand,WaffleSpatial,navigator:{userAgent:"AppleWebKit"}});
   vm.runInContext(gpuCode.replace(sceneExport,"{textLayer, L, render, damage, stats,"),webKit);
   const {textLayer,L}=webKit.WaffleCanvasGPU;
@@ -2523,7 +2523,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   if (hz !== 60) continue;
   {
     // A deterministic delivery delay stays separate from row work and stops at the recorder boundary.
-    const source=fs.readFileSync(path.join(__dirname,"../../app/checks/performance-diagnostics.js"),"utf8");
+    const source=fs.readFileSync(path.join(__dirname,"../../app/shell/problems-diagnostics/performance-diagnostics.js"),"utf8");
     vm.runInContext(source,sliceVM);
     const diagnostics=sliceVM.WaffleDiagnostics=sliceVM.WafflePerformanceDiagnostics;
     const stage=name=>diagnostics.performanceSnapshot().rows.find(row=>row.operation===name);
@@ -2857,7 +2857,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   // Drive the LOD publisher through the editor's draw/settle route. The prior
   // generic redraw scheduled a stationary frame during a retained camera move.
   const appFile = name => path.join(__dirname,"../../app",name);
-  const editor = fs.readFileSync(appFile("editor/editor.js"),"utf8");
+  const editor = fs.readFileSync(appFile("shell/workbench/editor.js"),"utf8");
   const from = editor.indexOf("  function draw(){activeDirty=true;"), to = editor.indexOf("  // perf1:",from);
   assert.ok(from >= 0 && to > from);
   const hostForLOD = vm.runInContext(`({view,panes,activePane,schedule})=>{
@@ -2883,7 +2883,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   }`,sliceVM);
   const canvasStub = sliceVM.WaffleCanvas;
   sliceVM.Waffle = Waffle;
-  vm.runInContext(fs.readFileSync(appFile("canvas/canvas.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("shell/canvas-host/canvas.js"),"utf8"),sliceVM);
   const createView = sliceVM.WaffleCanvas.create;
   sliceVM.WaffleCanvas = canvasStub;
   for (const kind of ["queued movement", "programmatic camera", "unowned motion", "changed revision"]) {
@@ -2983,8 +2983,8 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   sliceVM.atob = atob;
   sliceVM.btoa = btoa;
   sliceVM.WaffleIdle.idle = run => task(() => run({timeRemaining:()=>6}), time + .25);
-  vm.runInContext(fs.readFileSync(appFile("core/base64.js"),"utf8"),sliceVM);
-  vm.runInContext(fs.readFileSync(appFile("pcb/pcb-pours.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("shared/encoding-crypto/base64.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("packages/pcb-pours/pcb-pours.js"),"utf8"),sliceVM);
   const pours = sliceVM.WafflePCBPours;
   // A ring of its own per case: the pour engine builds a level at once for runs another region already has it for.
   const ringOf = r => Array.from({length:1800},(_,n)=>[r*Math.cos(n*Math.PI/900),r*Math.sin(n*Math.PI/900)]);
@@ -3206,7 +3206,7 @@ function renderStageAttribution() {
     return code.replace(declaration, "$1 return G.stageLeaves." + name + "(...arguments);");
   }, gpuCode).replace(sceneExport, "{render, damage, stats, views, pourCoverage, scene, L,");
   const diagnostics = ["performance-diagnostics.js", "diagnostics.js"].map(file =>
-    fs.readFileSync(path.join(__dirname, "../../app/checks", file), "utf8")).join("\n");
+    fs.readFileSync(path.join(__dirname, "../../app/shell/problems-diagnostics", file), "utf8")).join("\n");
   function rendererContext(userAgent, realText = false) {
     const context = vm.createContext({
       WafflePCBAppearance, WaffleResolvedLand, WaffleCanvasGPUPref:{decision:() => ({use:true})}, stageLeaves:leaf,
@@ -3482,7 +3482,7 @@ done.catch(error => { console.error(error); process.exitCode = 1; });
   // A cold board owner need not decode unrelated copper to report the
   // invalidation. Drive the real resolver with the committed Undo journal.
   require("../support/3d-geometry.cjs");
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const A = Waffle, R = WaffleResolvedGeometry, U = WaffleUndoStore, P = WafflePCBPours;
   const project = A.project("Stored copper damage");
   const doc = project.documents.find(d => d.kind === "pcb");

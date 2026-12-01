@@ -1,5 +1,5 @@
 "use strict";
-// GPU board renderer experiment (app/canvas/canvas-gpu.js): 2D canvas against
+// GPU board renderer experiment (app/shell/canvas-host/canvas-gpu.js): 2D canvas against
 // WebGL2 on the 25.6k-object board of tests/pcb/dense-board.js with 64 nets and ten poured polygons, in the
 // real editor. Runs in Chrome (scripts/perf-gpu.sh, over the DevTools protocol) and in WKWebView
 // (native/tests/macos-harness/gpu.sh). For each renderer:

@@ -1,16 +1,16 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-require("../../app/project/source-file.js");
-require("../../app/formats/format-2-codec.js");
-require("../../app/formats/format-2-units.js");
-require("../../app/formats/format-2-values.js");
-require("../../app/formats/format-2-model.js");
-require("../../app/formats/import-sidecars.js");
-require("../../app/formats/format-2-closure.js");
-require("../../app/project/folder-project-engine.js");
-require("../../app/formats/format-2-git.js");
-require("../../app/history/merge3.js");
+require("../../app/kernel/format2/source-file.js");
+require("../../app/kernel/format2/format-2-codec.js");
+require("../../app/kernel/format2/format-2-units.js");
+require("../../app/kernel/format2/format-2-values.js");
+require("../../app/kernel/format2/format-2-model.js");
+require("../../app/packages/translator-worker/import-sidecars.js");
+require("../../app/kernel/format2/format-2-closure.js");
+require("../../app/kernel/format2/folder-project-engine.js");
+require("../../app/packages/history-diff-merge/format-2-git.js");
+require("../../app/packages/history-diff-merge/merge3.js");
 const F = globalThis.WaffleFormat2;
 const {mergeRecords, run} = globalThis.WaffleFormat2Git;
 const M3 = globalThis.WaffleMerge3;

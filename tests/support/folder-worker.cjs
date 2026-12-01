@@ -1,12 +1,14 @@
 "use strict";
+const path = require("node:path");
 const {Worker} = require("node:worker_threads");
+const {appFile} = require("./app-source-paths.cjs");
 
 // LinkeDOM has no browser Workers. Run the same packaged entry with real messages and transfers.
 module.exports = function installFolderWorker() {
   const pool = globalThis.WaffleWorkerPool, live = new Set();
   globalThis.WaffleWorkerPool = {...pool, script(name) {
-    if (name !== "workers/folder-project-worker.js") return pool.script(name);
-    const thread = new Worker(require.resolve("../workers/import-worker.cjs"),{workerData:{source:'importScripts("folder-project-worker.js");'}});
+    if (name !== "kernel/format2/folder-project-worker.js") return pool.script(name);
+    const thread = new Worker(require.resolve("../workers/import-worker.cjs"),{workerData:{folder:path.dirname(appFile("folder-project-worker.js")),source:'importScripts("folder-project-worker.js");'}});
     live.add(thread);
     const jobs = new Set();
     const worker = {postMessage:(message,transfers)=>{

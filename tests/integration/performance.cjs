@@ -1,12 +1,12 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {performance}=require("node:perf_hooks");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/core/spatial.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/canvas/canvas.js");
-require("../../app/history/undo-store.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/shell/canvas-host/canvas.js");
+require("../../app/kernel/transactions/undo-store.js");
 const A=Waffle, spatial=WaffleSpatial;
 const argv=new Set(process.argv.slice(2));
 function viewport(){
@@ -47,9 +47,9 @@ function checkSharedLibrary(){
   off();U.reset();
 }
 function checkPouredConnections(){
-  require("../../app/checks/connectivity.js");
-  require("../../app/pcb/pcb-pours.js");
-  require("../../app/pcb/polygon-pour.js");
+  require("../../app/packages/connectivity/connectivity.js");
+  require("../../app/packages/pcb-pours/pcb-pours.js");
+  require("../../app/packages/pcb-pours/polygon-pour.js");
   const p=A.project("Poured link"),d=p.documents[1],defs=new Map();
   d.items=["a","b"].map((id,n)=>({id,kind:"pad",layer:"Top",x:n*8,y:0,w:1,h:1,net:"N"}));
   const region=WafflePCBPours.region([[[-1,-1],[9,-1],[9,1],[-1,1]]],"Top","N",{links:[["a",0],["b",0]]});

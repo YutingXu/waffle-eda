@@ -9,7 +9,7 @@ module.exports = async function denseEditRefresh(browser) {
   const richText = new Promise(resolve=>{releaseRichText=resolve;});
   try {
     await context.route(/^https?:/,route=>route.abort());
-    await context.route("**/pcb/pcb-text-rich.js",async route=>{await richText;await route.continue();},{times:1});
+    await context.route("**/packages/pcb-editing/pcb-text-rich.js",async route=>{await richText;await route.continue();},{times:1});
     const page = await context.newPage(), errors=[];
     page.on("pageerror",error=>errors.push(error.message));
     await page.addInitScript(()=>{globalThis.__wafflePowerState={occluded:true};});

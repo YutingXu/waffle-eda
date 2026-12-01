@@ -1,5 +1,5 @@
 "use strict";
-// The unified check engine (app/checks/checks.js):
+// The unified check engine (app/shell/problems-diagnostics/checks.js):
 //   - the registry covers every DRC rule type, ERC check, DFM check and Design Insight, under stable ids;
 //   - the adapters turn each engine's own output into the one violation shape without losing or merging
 //     anything, on the native design corpus and original public PiDP board (keys are stable, positions are not part of them, and a
@@ -16,7 +16,7 @@ const {publicPiDP}=require("../support/public-pidp.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store", "eco",
-  "fab-presets", "fab-presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "checks", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "checks", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const K = WaffleChecks, A = Waffle, U = WaffleUndoStore, E = WaffleERC, R = WaffleRules;
 let passed = 0;
@@ -176,7 +176,7 @@ test("waived board violations are neither problems nor counted, and are listed o
 
 test("the status and Problems share an incremental report across documents, sources and waivers", () => {
   K.clear();
-  require("../../app/checks/waivers.js");
+  require("../../app/kernel/records/waivers.js");
   const W = WaffleWaivers, p = A.project("Two boards");
   const first = p.documents.find(doc => doc.kind === "pcb"), other = A.sheet("pcb", "Other board");
   p.documents.push(other);
@@ -274,9 +274,9 @@ function drain(budget = 100, order = []) {
 }
 
 test("one scheduler: layout rules first, hints and live ERC at idle, abandon, slices, covered windows", () => {
-  require("../../app/canvas/canvas-hover.js");
-  require("../../app/checks/problem-marks.js");
-  require("../../app/checks/insights-ui.js");
+  require("../../app/shell/canvas-host/canvas-hover.js");
+  require("../../app/shell/problems-diagnostics/problem-marks.js");
+  require("../../app/packages/insights/insights-ui.js");
   const pkg = {id: "pkg", footprint: {pads: [{kind: "pad", number: "1", layer: "Top", x: 0, y: 0, w: .5, h: 1, shape: "rect"}], shapes: []}};
   const res = {id: "res", name: "R", prefix: "R", symbol: {pins: [{number: "1", name: "1", x: 0, y: 0, electrical: 4}, {number: "2", name: "2", x: 10, y: 0, electrical: 4}]}, footprint: pkg.footprint};
   const sheet = {kind: "schematic", id: "s", name: "Sheet", items: [{kind: "part", id: "r1", def: "res", ref: "R1", x: 0, y: 0, angle: 0}]};

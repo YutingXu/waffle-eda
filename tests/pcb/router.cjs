@@ -4,10 +4,10 @@
 // independent geometry checker, not the engine's own.
 const assert = require("node:assert/strict");
 const {segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
-require("../../app/library/parts.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/diffpair.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/diffpair.js");
 require("./dense-board.js");
 const {now: timer, cpuNow, retrySamples} = require("../analysis/timing-check.js");
 const R = globalThis.WaffleRouter;
@@ -246,8 +246,8 @@ test("applying a plan reports only destination items modified in place", () => {
 });
 
 test("an unresolved via span still guards the interactive route", () => {
-  require("../../app/pcb/stackup.js");
-  require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/stackup.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
   const copper = ["Top", "Inner 1", "Inner 2", "Bottom"];
   const board = {kind:"pcb", items:[], stackup:WaffleStackup.build(Array(4).fill("Signal"))};
   const defs = new Map(), rules = {clearance:.05, trackWidth:.08};
@@ -274,9 +274,9 @@ test("an unresolved via span still guards the interactive route", () => {
 });
 
 test("the live router preserves variable via lands when it shoves the owner", () => {
-  require("../../app/pcb/stackup.js");
-  require("../../app/pcb/viastack.js");
-  require("../../app/history/undo-store.js");
+  require("../../app/packages/pcb-stackup/stackup.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const via={id:"layered-via",kind:"via",x:0,y:0,layer:"Multi",net:"OTHER",diameter:1.2,drill:.28,
     fromLayer:"Top",toLayer:"Inner 2",stackMode:"full",padStack:{Top:{diameter:1.2,shape:"rect"},"Inner 1":{diameter:.4},"Inner 2":{diameter:0}}};
   const board={kind:"pcb",id:"via-board",name:"Via board",items:[via],stackup:WaffleStackup.build(Array(4).fill("Signal"))};
@@ -325,8 +325,8 @@ test("the live router preserves variable via lands when it shoves the owner", ()
 });
 
 test("the live router treats back-drilled layers as clear of via copper", () => {
-  require("../../app/pcb/stackup.js");
-  require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/stackup.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
   const via={id:"bd-via",kind:"via",x:0,y:0,layer:"Multi",net:"OTHER",diameter:1.2,drill:.3,
     backdrill:{from:"bottom",toLayer:"Inner 1",stubMax:.1,diameter:.5}};
   const board={kind:"pcb",id:"bd-board",name:"BD",items:[via],stackup:WaffleStackup.build(Array(4).fill("Signal"))};
@@ -494,7 +494,7 @@ test("per-net clearance comes from WaffleRules.query when present", () => {
 test("version 2 rules from rules.js: net clearance, preferred width, via style and pair rules", () => {
   const saved = globalThis.WaffleRules;
   delete globalThis.WaffleRules;
-  require("../../app/checks/rules.js");
+  require("../../app/packages/drc/rules.js");
   const Rules = globalThis.WaffleRules;
   try {
     const set = Rules.create();

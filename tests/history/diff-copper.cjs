@@ -1,5 +1,5 @@
 "use strict";
-// Poured copper in the design diff (app/history/diff.js pourChanges): copper is compared by geometry
+// Poured copper in the design diff (app/packages/history-diff-merge/diff.js pourChanges): copper is compared by geometry
 // within copperTolerance, per (board, layer, net, polygon). The same copper stored another way
 // (rotated rings, reversed ring / hole / region order, extra collinear vertices, ±30 nm float
 // noise, regions split differently, other signatures) is no change and no suppressed difference;

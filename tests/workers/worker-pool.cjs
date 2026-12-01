@@ -11,8 +11,8 @@ globalThis.Worker = class Worker {
   postMessage(packet) { inbox.push({worker:this, packet}); }
   terminate() { this.ended = true; }
 };
-require("../../app/workers/worker-pool.js");
-require("../../app/checks/diagnostics.js");
+require("../../app/shell/loader-workers/worker-pool.js");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 const W = WaffleWorkerPool;
 const diagnostics = WaffleDiagnostics;
 const performanceRow = (component, operation) =>
@@ -192,9 +192,13 @@ globalThis.__testDone = (async () => {
     function URL(input, base) {
       if (!base || input.includes("://")) { this.href = input; return; }
       let folder = base.slice(0, base.lastIndexOf("/") + 1);
-      if (input.startsWith("../")) {
-        folder = folder.slice(0, folder.lastIndexOf("/", folder.length - 2) + 1);
-        input = input.slice(3);
+      while (input.startsWith("../") || input.startsWith("./")) {
+        if (input.startsWith("../")) {
+          folder = folder.slice(0, folder.lastIndexOf("/", folder.length - 2) + 1);
+          input = input.slice(3);
+        } else {
+          input = input.slice(2);
+        }
       }
       this.href = folder + (input === "." ? "" : input);
     }
@@ -216,7 +220,7 @@ globalThis.__testDone = (async () => {
       scope.self = scope;
       if (source) vm.runInContext(source, scope);
       else {
-        const entry = path.join(__dirname, "../../app/workers", path.basename(url));
+        const entry = path.join(__dirname, "../../app", url.replace("https://synthetic.invalid/app/", ""));
         const read = filename => vm.runInContext(fs.readFileSync(filename, "utf8"), scope);
         scope.importScripts = (...names) => names.forEach(name => read(path.resolve(path.dirname(entry), name)));
         read(entry);
@@ -250,10 +254,10 @@ globalThis.__testDone = (async () => {
       loaded.add(filename);
       vm.runInThisContext(fs.readFileSync(filename, "utf8"), {filename});
     };
-    load("../../app/analysis/electrical-material.js");
-    await rejected("https://synthetic.invalid/app/analysis/pdn.js", () => load("../../app/analysis/pdn.js"), () => WafflePDN.run({meta: {}}), "https://synthetic.invalid/app/workers/pdn-worker.js", "No copper layers.");
-    await rejected("https://synthetic.invalid/app/analysis/thermal.js", () => load("../../app/analysis/thermal.js"), () => WaffleThermal.run({meta: {}}), "https://synthetic.invalid/app/workers/thermal-worker.js", "Nothing to solve.");
-    await rejected("https://synthetic.invalid/app/analysis/field-solver.js", () => load("../../app/analysis/field-solver.js"), () => WaffleFieldSolver.async({structure: "microstrip", w: .3, h: .2, er: 4.3}), "https://synthetic.invalid/app/workers/field-solver-worker.js");
+    load("../../app/shared/engineering-constants/electrical-material.js");
+    await rejected("https://synthetic.invalid/app/packages/pdn/pdn.js", () => load("../../app/packages/pdn/pdn.js"), () => WafflePDN.run({meta: {}}), "https://synthetic.invalid/app/packages/pdn/pdn-worker.js", "No copper layers.");
+    await rejected("https://synthetic.invalid/app/packages/thermal/thermal.js", () => load("../../app/packages/thermal/thermal.js"), () => WaffleThermal.run({meta: {}}), "https://synthetic.invalid/app/packages/thermal/thermal-worker.js", "Nothing to solve.");
+    await rejected("https://synthetic.invalid/app/packages/impedance/field-solver.js", () => load("../../app/packages/impedance/field-solver.js"), () => WaffleFieldSolver.async({structure: "microstrip", w: .3, h: .2, er: 4.3}), "https://synthetic.invalid/app/packages/impedance/field-solver-worker.js");
     resetLifetime(); installWorker(false);
     const ok = WafflePDN.run({meta: {}});
     assert.ok(launched.at(-1).url.startsWith("blob:solver/"), "successful construction returns the blob worker");
@@ -265,8 +269,8 @@ globalThis.__testDone = (async () => {
     bootSolver(launched.at(-1).url, created.at(-1).text, "Nothing to solve.");
     const cancelled = assert.rejects(thermal.promise, /Cancelled\./); thermal.cancel(); await cancelled;
     resetLifetime(); installWorker(true);
-    const blocked = W.script("workers/diff-worker.js");
-    assert.equal(blocked.url, "https://synthetic.invalid/app/workers/diff-worker.js");
+    const blocked = W.script("packages/history-diff-merge/diff-worker.js");
+    assert.equal(blocked.url, "https://synthetic.invalid/app/packages/history-diff-merge/diff-worker.js");
     assert.equal(live.size, 1); flush(30000); assert.equal(live.size, 0, "script() releases a rejected blob URL and uses the file");
   } finally {
     globalThis.Worker = saved.Worker; globalThis.Blob = saved.Blob; globalThis.URL = saved.URL;

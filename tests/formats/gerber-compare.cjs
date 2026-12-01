@@ -1,5 +1,5 @@
 "use strict";
-// Single-owner wrapper around app/formats/gerber-parse.js (WaffleGerberParser).
+// Single-owner wrapper around app/packages/fab-outputs/gerber-parse.js (WaffleGerberParser).
 // Keeps existing Node/JSC test imports and CLI usage intact without duplicating parser code.
 const {appFile} = require("../support/app-source-paths.cjs");
 require(appFile("gerber-parse.js"));

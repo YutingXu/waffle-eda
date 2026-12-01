@@ -66,7 +66,7 @@ def dock_registrations(source, script):
 
 def field_surfaces():
     """Collect the shipped Dock surface IDs, including panels adopted when first opened."""
-    source = "app/editor/dock.js"
+    source = "app/shell/workbench/dock.js"
     dock = (ROOT / source).read_text()
     known = re.search(r"\bconst KNOWN\s*=\s*\[(.*?)\];", dock, re.S)
     if not known:
@@ -137,7 +137,7 @@ def main():
                 if not re.search(r'\bclass="[^"]*\bui-dialog\b', declaration):
                     missing.append(f"{source} is missing shared dialog styling in {declaration.strip()}.")
             continue
-        shell = DOCK if source == "app/editor/dock.js" else SHELL
+        shell = DOCK if source == "app/shell/workbench/dock.js" else SHELL
         for kind, pattern in (("element", CONSTRUCTOR), ("popover", ROLE), ("shell", shell), ("library", LIBRARY)):
             matches = list(pattern.finditer(script))
             if matches:
@@ -145,7 +145,7 @@ def main():
                 locations.extend(location(source, kind, script, match.start()) for match in matches)
                 shared = {"element": r"ui-dialog|adoptDialog|WaffleShell\.dialog|Waffle(?:Shell|UI)\.openDialog",
                           "popover": r"ui-popover",
-                          "shell": r"\bdialog\(" if source == "app/editor/dock.js" else r"\.dialog\(",
+                          "shell": r"\bdialog\(" if source == "app/shell/workbench/dock.js" else r"\.dialog\(",
                           "library": r"\.show\("}
                 if not re.search(shared[kind], script):
                     missing.append(f"{source} is missing shared {kind} styling or construction.")

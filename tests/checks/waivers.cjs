@@ -1,5 +1,5 @@
 "use strict";
-// Waivers v2 (app/checks/waivers.js):
+// Waivers v2 (app/kernel/records/waivers.js):
 //   - while-not-worse: a measured waiver holds after a nudge that is no worse and turns stale when worse;
 //   - until-changed (every waiver made before v2) turns stale when an object changes; always holds while
 //     the objects exist; deleted objects make any waiver stale; nothing is removed except on request;

@@ -3,7 +3,9 @@
 // Run the actual editor with the DOM and simulated local IO from integration.cjs.
 const assert = require("node:assert/strict");
 const {File} = require("node:buffer");
+const path = require("node:path");
 const {Worker} = require("node:worker_threads");
+const {appFile} = require("../support/app-source-paths.cjs");
 const {setup} = require("../integration/integration.cjs");
 
 async function check(workers) {
@@ -12,7 +14,7 @@ async function check(workers) {
   globalThis.WaffleWorkerPool={...pool,script(name){
     const local=String(name).split("/").pop();
     if(local!=="diff-worker.js")return pool.script(name);
-    const thread=new Worker(require.resolve("../workers/import-worker.cjs"),{workerData:{source:"importScripts("+JSON.stringify(local)+")"}});
+    const thread=new Worker(require.resolve("../workers/import-worker.cjs"),{workerData:{folder:path.dirname(appFile(local)),source:"importScripts("+JSON.stringify(local)+")"}});
     const worker={postMessage:(...args)=>thread.postMessage(...args),terminate:()=>thread.terminate()};
     thread.on("message",data=>worker.onmessage?.({data}));
     thread.on("error",error=>worker.onerror?.(error));

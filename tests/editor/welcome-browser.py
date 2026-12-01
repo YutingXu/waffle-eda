@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Get set up (app/editor/welcome.js) in headless Chrome with Playwright.
+"""Get set up (app/packages/onboarding-compat/welcome.js) in headless Chrome with Playwright.
 
 On first launch, open Customise Waffle from the Welcome actions. Pick Altium (Coming from), Dark
 (Theme) and mm (Units). Check that the choices and progress survive a restart, that Customise Waffle

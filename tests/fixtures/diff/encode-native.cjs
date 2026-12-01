@@ -5,7 +5,7 @@ const {nativeCAD} = require("../../support/native-cad.cjs");
 if (process.argv[2] === "--base") {
   process.stdout.write(JSON.stringify(nativeCAD("design-diff")));
 } else {
-  require("../../../app/project/revisions.js");
+  require("../../../app/packages/history-diff-merge/revisions.js");
   const {base, cases} = JSON.parse(fs.readFileSync(0, "utf8"));
   let revisions = [], revisionStore = {};
   for (const [index, {name, project}] of cases.entries()) {

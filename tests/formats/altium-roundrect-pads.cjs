@@ -1,12 +1,12 @@
 "use strict";
-// Altium rounded-rectangle pads (app/formats/pcb-import.js binaryObject): a Pads6 record keeps a compatibility
+// Altium rounded-rectangle pads (app/packages/import-export-altium/pcb-import.js binaryObject): a Pads6 record keeps a compatibility
 // shape (round, sometimes rectangle) in its main block; the extended size-and-shape block holds the real
 // shape per layer (alternate shape 9) and its corner radius in percent of half the shorter side. A QFN's
 // 0.85 x 0.3 mm pads must stay rounded rectangles with that radius (never obrounds), in a PcbDoc and a
 // PcbLib, per layer in a top-middle-bottom stack, and in DFM geometry and Gerber.
 // Synthetic records only.
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "source-file", "pcb-import", "altium-rules", "io", "spatial", "connectivity", "pcb-appearance", "dfm", "zip", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle;
 const block = b => { const n = Buffer.alloc(4); n.writeUInt32LE(b.length, 0); return Buffer.concat([n, b]); };

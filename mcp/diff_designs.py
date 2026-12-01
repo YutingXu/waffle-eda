@@ -1,4 +1,4 @@
-"""diff_designs: compare two Waffle designs with the one diff engine (app/history/diff.js, WaffleDiff).
+"""diff_designs: compare two Waffle designs with the one diff engine (app/packages/history-diff-merge/diff.js, WaffleDiff).
 
 Sides are Git refs of the bound project ("HEAD", "HEAD~2", a branch, a tag or a commit), the saved
 project ("saved"), or another .waffle file inside the project folder or its Git worktree. The tool
@@ -19,8 +19,8 @@ from board_runner import MODULES, APP, HERE
 from folder_design import FolderProject
 from folder_files import FolderFiles, is_folder_selection
 
-MODULES.setdefault("waivers", (APP / "checks/waivers.js", ("headless",), False))  # waivers: the "waivers" diff category
-MODULES.setdefault("diff", (APP / "history/diff.js", ("headless", "base64", "geometry", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "notebook"), False))  # signals: model-level signal and tag diffs (format 1.4)
+MODULES.setdefault("waivers", (APP / "kernel/records/waivers.js", ("headless",), False))  # waivers: the "waivers" diff category
+MODULES.setdefault("diff", (APP / "packages/history-diff-merge/diff.js", ("headless", "base64", "geometry", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "notebook"), False))  # signals: model-level signal and tag diffs (format 1.4)
 MODULES.setdefault("diff-runner", (HERE / "diff-runner.js", ("diff",), False))
 
 EMPTY = b'{"format":"atrium","version":1,"name":"(none)","library":[],"documents":[]}'

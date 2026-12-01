@@ -9,7 +9,7 @@ async function coldEditorSearch(browser, url) {
   page.setDefaultTimeout(5000);
   let release;
   const ready = new Promise(resolve => { release = resolve; });
-  await page.route("**/ui/kit.js", async route => { await ready; await route.continue(); });
+  await page.route("**/shell/ui/kit.js", async route => { await ready; await route.continue(); });
   await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({
     format:"atrium-prefs", version:1, values:{"general.startPage":"never"}
   })));

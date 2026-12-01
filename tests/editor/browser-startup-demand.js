@@ -11,9 +11,9 @@ async function fresh(browser, run, settings) {
   const legacyContractRequests = [], graphRequests = [], pcbConnectivityRequests = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => {
-    if (request.url().endsWith("/automation/legacy-command-contract.js")) legacyContractRequests.push(request.url());
-    if (request.url().endsWith("/ui/commit-graph.js")) graphRequests.push(request.url());
-    if (request.url().endsWith("/checks/connectivity.js")) pcbConnectivityRequests.push(request.url());
+    if (request.url().endsWith("/shell/commands-keymap/legacy-command-contract.js")) legacyContractRequests.push(request.url());
+    if (request.url().endsWith("/shell/ui/commit-graph.js")) graphRequests.push(request.url());
+    if (request.url().endsWith("/packages/connectivity/connectivity.js")) pcbConnectivityRequests.push(request.url());
   });
   page.setDefaultTimeout(8000);
   try {
@@ -61,7 +61,7 @@ async function editingCommandDemand(browser) {
   try {
     await page.addInitScript(() => {
       const pending = new Map(), append = Element.prototype.append;
-      const held = new Set(["pcb/smart-guides.js","schematic/sch-place.js","editor/context-menu.js"]);
+      const held = new Set(["packages/pcb-editing/smart-guides.js","packages/schematic-authoring/sch-place.js","shell/workbench/context-menu.js"]);
       globalThis.releaseCommandModule = name => {
         const load = pending.get(name);
         if (!load) return false;
@@ -96,7 +96,7 @@ async function editingCommandDemand(browser) {
     });
     assert.equal(alignCold,true,"the first alignment dispatch waits for the guide script");
     assert.deepEqual(await xs(),[10,20]);
-    await page.waitForFunction(() => releaseCommandModule("pcb/smart-guides.js"));
+    await page.waitForFunction(() => releaseCommandModule("packages/pcb-editing/smart-guides.js"));
     await page.waitForFunction(ids => ids.every(id => WaffleNavHost.doc().items.find(item => item.id === id).points[0][0] === 10),fixture.ids);
     await page.evaluate(ids => {
       const h = WaffleNavHost;
@@ -116,7 +116,7 @@ async function editingCommandDemand(browser) {
     });
     assert.equal(mirrorCold,true,"the first mirror dispatch waits for schematic placement");
     assert.equal(await mirrored(),false);
-    await page.waitForFunction(() => releaseCommandModule("schematic/sch-place.js"));
+    await page.waitForFunction(() => releaseCommandModule("packages/schematic-authoring/sch-place.js"));
     await page.waitForFunction(id => WaffleNavHost.doc().items.find(item => item.id === id)?.mirror === true,fixture.symbol);
     await page.evaluate(() => WaffleNavHost.act("mirror-x"));
     assert.equal(await mirrored(),false,"the warm command mirrors a second time");
@@ -141,7 +141,7 @@ async function editingCommandDemand(browser) {
     assert.equal(await more.getAttribute("aria-expanded"),"false");
     await more.press("ArrowDown");
     assert.equal(await page.evaluate(() => !!globalThis.WaffleContextMenu),false,"the first status use waits for Context Menu");
-    await page.waitForFunction(() => releaseCommandModule("editor/context-menu.js"));
+    await page.waitForFunction(() => releaseCommandModule("shell/workbench/context-menu.js"));
     const menu = page.getByRole("menu",{name:"More status controls",exact:true});
     for (let presses = 1; presses <= 2; presses++) {
       await menu.waitFor();
@@ -224,12 +224,12 @@ async function physicalConnectivityDemand(browser) {
 
   const page = await browser.newPage({viewport:{width:1400,height:900}}), errors = [], requests = [];
   page.on("pageerror",e => errors.push(e.message));
-  page.on("request",request => {if (request.url().endsWith("/checks/connectivity.js")) requests.push(request.url());});
+  page.on("request",request => {if (request.url().endsWith("/packages/connectivity/connectivity.js")) requests.push(request.url());});
   try {
     await page.addInitScript(() => {
       const append = Element.prototype.append;
       Element.prototype.append = function (...nodes) {
-        if (this !== document.head || nodes[0]?.getAttribute?.("src") !== "checks/connectivity.js")
+        if (this !== document.head || nodes[0]?.getAttribute?.("src") !== "packages/connectivity/connectivity.js")
           return append.apply(this,nodes);
         globalThis.releasePhysicalConnectivity = () => {
           Element.prototype.append = append;
@@ -285,7 +285,7 @@ async function diffConnectivityRetry(browser) {
       model.drcDelta = (...args) => { globalThis.diffConnectivityRuns++; return run(...args); };
       const head = document.head, append = head.append;
       head.append = function (...nodes) {
-        if (nodes[0]?.getAttribute?.("src") !== "checks/connectivity.js") return append.apply(this,nodes);
+        if (nodes[0]?.getAttribute?.("src") !== "packages/connectivity/connectivity.js") return append.apply(this,nodes);
         head.append = append;
         globalThis.rejectDiffConnectivity = () => nodes[0].dispatchEvent(new Event("error"));
       };

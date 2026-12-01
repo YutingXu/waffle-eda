@@ -99,7 +99,7 @@ async function checkAuthoredRecord() {
 }
 
 function checkParameterBinding() {
-  require("../../app/checks/design-query.js");
+  require("../../app/packages/query/design-query.js");
   const dir = path.join(root,"tests/fixtures/format-2/query-parameter");
   const file = M.parse(read(path.join(dir,"Parameters.waffle"))), row = file.get("minimum");
   const {project,members} = M.manifest(file), ref = members.find(r => r.kind==="pcb");

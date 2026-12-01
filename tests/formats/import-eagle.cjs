@@ -1,5 +1,5 @@
 "use strict";
-// Eagle 6–9 XML import (app/formats/import-eagle.js). Fixtures in tests/fixtures/import are
+// Eagle 6–9 XML import (app/packages/import-export-eagle-easyeda/import-eagle.js). Fixtures in tests/fixtures/import are
 // synthetic designs written for this test (MIT, like the rest of the repository).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-eagle", "net-intent", "signals", "rules", "import-link", "library-pairing", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));

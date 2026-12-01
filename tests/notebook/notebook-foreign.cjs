@@ -7,7 +7,7 @@ const app = path.resolve(__dirname,"../../app");
 require(path.join(app,"translator-worker-modules"));
 for(const family of ["import-formats","kicad-schematic","altium-export","altium-io","source-copy","frame-conversion"]){
   for(const file of WaffleTranslatorWorkerModules[family]){
-    if(file==="vendor/cfb.min.js")globalThis.CFB=require(require("../support/app-source-paths.cjs").appFileFrom(app, file));
+    if(file==="shared/encoding-crypto/vendor/cfb.min.js")globalThis.CFB=require(require("../support/app-source-paths.cjs").appFileFrom(app, file));
     else require(require("../support/app-source-paths.cjs").appFileFrom(app, file));
   }
 }

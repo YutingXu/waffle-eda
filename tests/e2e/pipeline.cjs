@@ -965,7 +965,7 @@ function newlyRed(clean, mutated) {
 // exporter regression (not only a model error) is shown to turn the suite red.
 const SOURCE_MUTATIONS = {
   // Revert 2d00bf08: pour (and zero-width region) outlines drawn at the 0.18 mm default width in copper colour ("spaghetti").
-  "pour-outline-stroke":{file:"app/canvas/canvas.js", find:"PCB.boardStrokeWidth(i)",
+  "pour-outline-stroke":{file:"app/shell/canvas-host/canvas.js", find:"PCB.boardStrokeWidth(i)",
     replace:"(PCB.boardStrokeWidth(i) === 0 ? .18 : PCB.boardStrokeWidth(i))"},
 };
 function applySourceMutation(name, readText) {

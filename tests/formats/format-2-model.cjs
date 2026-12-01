@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["model", "source-file", "sexpr", "revisions", "translator-provenance", "format-2-codec", "format-2-units",
   "format-2-values", "format-2-model", "format-2-closure", "format-2-worker",
-  "zip", "vendor/zipjs-deflate", "format-2-models", "folder-project-engine", "import-sidecars", "project-archive"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models", "folder-project-engine", "import-sidecars", "project-archive"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, C = WaffleFormat2Closure;
 const utf8 = value => new TextEncoder().encode(value);
 const text = file => new TextDecoder().decode(F.serialize(file));

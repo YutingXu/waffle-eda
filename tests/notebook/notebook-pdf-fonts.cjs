@@ -2,7 +2,7 @@
 // An authoring face can register before print is loaded. Ordinary sheets must stay on their
 // own metrics and a document embeds only the fonts, weights and glyphs it used.
 const assert=require("node:assert/strict");
-for (const n of ["path-record","pdf","vendor/dejavu-sans","vendor/stix-two-math","math-font"]) require(require("../support/app-source-paths.cjs").appFile(n+".js"));
+for (const n of ["path-record","pdf","shared/pdf-fonts/vendor/dejavu-sans","shared/pdf-fonts/vendor/stix-two-math","math-font"]) require(require("../support/app-source-paths.cjs").appFile(n+".js"));
 const P=WafflePDF;
 let loads=0;
 P.registerTypeface("Sheet serif",()=>{loads++;return WaffleMathFont.bytes();});

@@ -157,15 +157,15 @@ def canonical_tokens(path, decl):
         return False
     if path == "app/style.css":
         return decl.context == (":root",)
-    if path == "app/editor/theme.css" and len(decl.context) == 1:
+    if path == "app/shell/prefs-theme-i18n/theme.css" and len(decl.context) == 1:
         selector = decl.context[0]
         if re.fullmatch(THEME_SELECTOR, selector):
             return True
         if decl.prop in SEVERITY_TOKENS and re.fullmatch(THEME_SELECTOR + r" :is\(\.msg-panel,\s*\.erc-options\)", selector):
             return True
-    if path == "app/checks/erc.css" and decl.prop in SEVERITY_TOKENS:
+    if path == "app/packages/erc/erc.css" and decl.prop in SEVERITY_TOKENS:
         return decl.context == (".msg-panel,.erc-options",)
-    return path == "app/extension-host/extensions.css" and decl.context == (":root",) and decl.prop in PLOT_TOKENS
+    return path == "app/shell/extension-host/extensions.css" and decl.context == (":root",) and decl.prop in PLOT_TOKENS
 
 
 def geometry_roles(prop):
@@ -317,13 +317,15 @@ def style_declarations(path, source):
 
 def authored(path):
     suffix = Path(path).suffix
+    vendored = ("/vendor/", "/pdfjs/", "/notebook-fonts/", "/presets/")
     if suffix in {".css", ".scss", ".less"}:
-        return "/vendor/" not in path
+        return not any(v in path for v in vendored)
     return (
         path.startswith(SOURCE_ROOTS)
         and suffix in {".js", ".mjs", ".cjs", ".html", ".svelte"}
         and path not in GENERATED
-        and not path.startswith(("app/vendor/", "app/locales/", "app/extensions/packages/"))
+        and not any(v in path for v in vendored)
+        and not path.startswith(("app/locales/", "app/extensions/packages/"))
     )
 
 
@@ -407,7 +409,7 @@ def self_test():
         "--other": 1, "--depth": 1,
     })
     assert Counter(key[1] for key, _, _ in findings("app/style.css", css)) == expect
-    assert len(list(findings("app/editor/theme.css", ":root[data-theme=light] { --panel: #fff; color: #bbb }"))) == 1
+    assert len(list(findings("app/shell/prefs-theme-i18n/theme.css", ":root[data-theme=light] { --panel: #fff; color: #bbb }"))) == 1
 
     html = """<!-- <div style="color:#abc"></div> -->
       <style>.m { background-color: #abcd; }</style>

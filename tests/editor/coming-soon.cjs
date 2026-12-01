@@ -3,7 +3,7 @@
 // rules.js), Z-axis clearance over polygon pours (z-clearance.js). Fixtures: synthetic, built here.
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour", "stackup", "connectivity", "altium-rules", "rules", "viastack", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "rule-sets", "rule-groups",
+for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour", "stackup", "connectivity", "altium-rules", "rules", "viastack", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "rule-groups",
   "z-clearance", "drc", "router", "board-shape", "via-fence", "impedance", "rigid-flex", "si", "return-path", "related-parts"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, R = WaffleRules, G = WaffleRuleGroups, RS = WaffleRuleSets, Z = WaffleZClearance, S = WaffleStackup;

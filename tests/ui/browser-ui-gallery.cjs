@@ -157,7 +157,7 @@ async function checkCustomButtonHover(browser, failures) {
 }
 
 // Full motion: a pointer change slides the segmented control's raised face by a rounded clip-path from the old
-// segment to the new one (ui/kit.js, ui/controls.css), and the checkbox tick and radio dot grow in with
+// segment to the new one (shell/ui/kit.js, shell/ui/controls.css), and the checkbox tick and radio dot grow in with
 // background-size. Reduced and Efficiency change both at once. The probe runs inside the change's own event,
 // after the kit's handler, so it pauses each transition before the kit's end-of-slide timer can fire.
 async function checkToggleMotion(browser, failures) {

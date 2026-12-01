@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),crypto=require("node:crypto");
-for(const m of ["vendor/notebook-fonts/faces","pdf-fonts","notebook-fonts"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["packages/notebook-authoring/notebook-fonts/faces","pdf-fonts","notebook-fonts"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 (async()=>{
   const bytes=Buffer.from(WaffleNotebookFontData.serif.bytes,"base64"),sha256=crypto.createHash("sha256").update(bytes).digest("hex");
   const assetRef={sha256,mediaType:"font/ttf",byteLength:bytes.length},font={source:"asset",assetRef,license:"OFL-1.1"};

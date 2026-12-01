@@ -1,9 +1,9 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/core/spatial.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/canvas/canvas.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/model/spatial.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/shell/canvas-host/canvas.js");
 const via=(id,x,fromLayer,toLayer)=>({id,kind:"via",x,y:0,diameter:.8,drill:.3,layer:"Multi",fromLayer,toLayer});
 const def={id:"fp",footprint:{shapes:[],pads:[
   {...via("embedded",0,"Inner 2","Bottom"),w:.8,h:.8,number:""},

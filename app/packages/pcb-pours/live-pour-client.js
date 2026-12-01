@@ -1,0 +1,332 @@
+"use strict";
+// DRC and live refill both mirror a board at its committed journal position. A cold read
+// sends bounded messages; an ordinary edit sends only changed rows, in document order.
+globalThis.WaffleLivePourClient = (() => {
+  const ROWS = 64, SLICE_MS = 4, IDLE_MS = 30000, TIMEOUT_MS = 120000;
+  // A DRC request waits behind any rule pass already running on the mirror, which cannot be
+  // interrupted. A full Manual DRC of the largest boards takes seconds, so only a hung worker
+  // reaches these limits. The certificate store is idle work and may take longer.
+  const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, certificates:300000};
+  const moved = () => Object.assign(Error("The board changed."), {cancelled:true});
+  let workers = 0; // numbers every worker a client starts on this page
+  const defer = () => new Promise(resolve => {
+    if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(resolve, {timeout:50});
+    else setTimeout(resolve, 0);
+  });
+
+  // keep (optional): while it returns true, an idle worker and its mirror are not retired.
+  function create(createWorker = () => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"), copy, keep) {
+    let worker, mirror, active, retire = 0, sequence = 0, generation = 0;
+    // Command macros receive read-only proxies. Project those to plain records one bounded
+    // message at a time; editor documents already support native structured cloning.
+    const post = data => worker.postMessage(copy ? copy(data) : data);
+    function ask(data, still, drive) {
+      return new Promise((resolve, reject) => {
+        const span = globalThis.WaffleDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
+        const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
+        active = request;
+        const drc = data.type === "drc", limit = drc ? DRC_TIMEOUT_MS[data.operation] ?? DRC_TIMEOUT_MS.batch : TIMEOUT_MS;
+        const hung = () => close(Object.assign(Error(drc ? "The design rule worker stopped responding." : "The live pour worker stopped responding."), {hung:true}));
+        // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit
+        // starts when the worker reports that it started this request.
+        request.timer = setTimeout(hung, drc ? limit + DRC_TIMEOUT_MS.batch : limit);
+        request.started = () => {clearTimeout(request.timer); request.timer = setTimeout(hung, limit);};
+        drive(request.id).then(() => {
+          if (active !== request || !still()) throw moved();
+          request.span?.start();
+          post({...data, id:request.id});
+        }).catch(error => {
+          if (active !== request) return;
+          // An interrupted reset or delta may only have sent part of its data.
+          mirror = null;
+          finish(request, error);
+        });
+      });
+    }
+
+    function finish(request, error, result) {
+      if (active !== request) return;
+      active = null; clearTimeout(request.timer);
+      idle();
+      request.span?.end(error?.cancelled ? "cancelled" : error ? "failed" : "completed");
+      if (error) request.reject(error);
+      else request.resolve(result);
+    }
+    // An owner that still needs the mirror keeps it warm; otherwise it is retired after IDLE_MS.
+    function idle() {
+      if (!worker || active || retire) return;
+      // A kept worker is asked again later: its owner may stop needing it without telling the client.
+      retire = setTimeout(() => {retire = 0; if (!active) {if (keep?.()) idle(); else close();}}, IDLE_MS);
+    }
+    function close(error = moved()) {
+      clearTimeout(retire); retire = 0;
+      worker?.terminate();
+      worker = null; mirror = null;
+      if (active) finish(active, error);
+    }
+    function cancel() {
+      if (!active) return;
+      const request = active;
+      // A job that has reached the solve already applied its delta. Incomplete setup
+      // never advances the mirror cursor.
+      try {worker?.postMessage({type:"cancel", id:request.id});}
+      catch {mirror = null;}
+      finish(request, moved());
+    }
+    function open() {
+      if (worker) return;
+      let opened;
+      try {opened = createWorker();} catch { /* reported below */ }
+      // The caller can use its editor-thread path instead.
+      if (!opened) throw Object.assign(Error("The board worker could not start."), {unavailable:true});
+      worker = opened; generation = ++workers;
+      const crashed = event => {
+        event.preventDefault?.();
+        if (worker === opened) close(Error(event.message || "The board worker could not start."));
+      };
+      opened.onerror = crashed;
+      opened.onmessageerror = crashed;
+      opened.onmessage = ({data}) => {
+        const request = active;
+        if (worker !== opened || !request || data.id !== request.id) return;
+        const t = performance.now();
+        // Bytes received for new copper (its data, links and arcs as cloned, and the run tables).
+        const weigh = value => typeof value === "string" ? value.length : ArrayBuffer.isView(value) ? value.byteLength :
+          Array.isArray(value) ? value.reduce((n, x) => n + (typeof x === "number" ? 8 : weigh(x)), 8) :
+          value && typeof value === "object" ? Object.values(value).reduce((n, x) => n + weigh(x), 8) : 8;
+        if (data.type === "started") request.started?.();
+        else if (data.type === "regions") {
+          // Rows: a kept region's index, a region held as runs ({fields, runs: keys}), or a region.
+          request.rows.push(...data.rows);
+          // A run larger than a message comes in parts (more: true until the last): its arcs and bytes are joined.
+          for (const run of data.runs || []) {
+            const had = request.runs.get(run.id);
+            let next = run;
+            if (had?.more) {
+              next = {...had, more: !!run.more};
+              for (const field of ["bytes", "arcs"]) if (run[field]) {
+                const a = had[field], joined = new a.constructor(a.length + run[field].length);
+                joined.set(a); joined.set(run[field], a.length); next[field] = joined;
+              }
+            }
+            request.runs.set(run.id, next); request.bytes += weigh(run);
+          }
+          for (const row of data.rows) if (typeof row !== "number") request.bytes += weigh(row);
+        } else if (data.type === "regionField") {
+          const row = request.rows.at(-1), field = row[data.field];
+          if (field == null) row[data.field] = data.value;
+          else if (Array.isArray(field)) field.push(...data.value);
+          else row[data.field] += data.value;
+          request.bytes += weigh(data.value);
+        } else if (data.error) {
+          mirror = null; finish(request, Error(data.error));
+        } else {
+          request.span?.ready();
+          finish(request, null, {...data.result, rows:request.rows, runs:request.runs, request:request.id, receive:request.receive, bytes:request.bytes, worker:generation});
+        }
+        request.receive = Math.max(request.receive, performance.now() - t);
+      };
+    }
+
+    function* batches(type, values, index, stats, ids) {
+      let rows = [];
+      for (const row of values) {
+        const huge = (row.points?.length || 0) > 4096 || (globalThis.WafflePCBPours?.dataLength?.(row) ?? row.data?.length ?? 0) > 131072 ||
+          (row.links?.length || 0) > 4096 || (row.arcs?.length || 0) > 4096;
+        if (!huge) rows.push(row);
+        if (rows.length && (huge || rows.length === ROWS)) {
+          yield {type, index, rows};
+          rows = [];
+        }
+        if (huge) {
+          // Long contours and polyline arrays also use bounded clone messages.
+          const {points, data, links, arcs, ...small} = row;
+          yield {type, index, rows:[small]};
+          for (const [field, value, size] of [["points",points,4096], ["data",data,131072], ["links",links,4096], ["arcs",arcs,4096]]) {
+            if (value == null) continue;
+            if (!value.length) yield {type:"field", field, value};
+            else for (let k = 0; k < value.length; k += size) yield {type:"field", field, value:value.slice(k, k+size)};
+          }
+        }
+        if (ids) ids.add(row.id);
+        stats.rows++;
+      }
+      if (rows.length) yield {type, index, rows};
+    }
+    // One document's fields, drawing, items and copper, replacing that document in the mirror.
+    function* documentRows(d, index, stats, ids) {
+      const {items, pcbDrawing, ...fields} = d;
+      const {pours, ...drawing} = pcbDrawing || {};
+      yield {type:"document", index, fields, drawing:pcbDrawing ? drawing : null};
+      yield* batches("items", items || [], index, stats, ids);
+      if (pours) {
+        if (!pours.length) yield {type:"copper", index, rows:[]};
+        else yield* batches("copper", pours, index, stats);
+      }
+    }
+    function* snapshot(project, doc, defs, stats, ids) {
+      const {documents, library, ...fields} = project;
+      const board = documents.indexOf(doc);
+      yield {type:"reset", fields, board};
+      for (let index = 0; index < documents.length; index++)
+        yield* documentRows(documents[index], index, stats, index === board ? ids : null);
+      yield* batches("definitions", defs.values(), null, stats);
+    }
+    function stableVersions(a, b, doc, check) {
+      if (!a || !b || a.length !== b.length) return false;
+      return a.every(([d, v], k) => {
+        const [next, x] = b[k];
+        return d === next && v && x && v.floor === x.floor && v.outer === x.outer &&
+          (v.pours === x.pours || check && d === doc) && v.project === x.project && v.library === x.library &&
+          v.parameters === x.parameters && (d === doc || v.items === x.items);
+      });
+    }
+    // The board's journal edits since the mirror's cursor. In-place changes and appends keep their
+    // positions; otherwise (undo of a delete, an insert, a reorder) the changed rows are removed and
+    // reinserted at their current positions. Unchanged rows keep their relative order in both.
+    function boardEdits(doc, journal, previous) {
+      const ordered = journal.orderedItemChanges?.(doc, previous.seq, id => previous.ids.has(id));
+      if (ordered) return ordered;
+      const change = journal.recordedChanges?.(doc, previous.seq);
+      if (!change?.ids) return null;
+      const at = new Map();
+      if (change.items.size) doc.items.forEach((item, k) => {if (change.items.get(item.id) === item) at.set(item.id, k);});
+      if (at.size !== change.items.size) return null;
+      return {change, at, length:doc.items.length, insert:[...change.items.values()].sort((a, b) => at.get(a.id) - at.get(b.id))};
+    }
+    // A DRC mirror follows project and other documents' edits without a new snapshot. A new journal
+    // floor or library resets it; so does a change to the document list.
+    function checkEdits(previous, versions, doc, project, journal) {
+      const a = previous.versions;
+      if (!a || a.length !== versions.length) return null;
+      const plan = {documents:[], outer:false, project:false};
+      for (let k = 0; k < versions.length; k++) {
+        const [d, v] = a[k], [next, x] = versions[k];
+        if (d !== next || !v || !x || v.floor !== x.floor || v.library !== x.library) return null;
+        if (v.project !== x.project || v.parameters !== x.parameters) plan.project = true;
+        if (d === doc) plan.outer = v.outer !== x.outer;
+        else if (v.items !== x.items || v.outer !== x.outer || v.pours !== x.pours) plan.documents.push(k);
+      }
+      const items = boardEdits(doc, journal, previous);
+      return items && Object.assign(items, plan);
+    }
+    function versionsFor(project, journal) {
+      const versions = journal?.projectDocumentVersions?.(project,true);
+      return project.documents.map((d,i) => [d,versions?.[i] ?? journal?.documentVersions?.(d,project,true) ?? journal?.verifiedDocumentVersions?.(d,project)]);
+    }
+
+    async function send(doc, defs, project, journal, still, command) {
+      if (!still()) throw moved();
+      // A newer request supersedes the active one. The worker keeps every delta it received.
+      if (active) cancel();
+      const start = performance.now();
+      open();
+      clearTimeout(retire); retire = 0;
+      const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
+      const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = globalThis.WafflePourMarker?.read(drawing);
+      const previous = mirror, check = command.type === "drc";
+      const scoped = !check && WafflePolygonPour._internal.scopedWorkerSnapshot(doc,project);
+      const sameCopper = previous && previous.pours === pours && previous.signatures === signatures &&
+        previous.unverified === unverified && previous.stamp === doc.sourcePourSignature && previous.pourVersion === v?.pours;
+      const edits = !scoped && v && previous?.doc === doc && previous.project === project && (check ? checkEdits(previous, versions, doc, project, journal) :
+        previous.defs === defs && sameCopper && stableVersions(previous.versions, versions, doc, check) &&
+        journal.orderedItemChanges?.(doc, previous.seq, id => previous.ids.has(id)));
+      const setup = performance.now() - start;
+      const stats = {mode:edits ? "journal" : scoped ? "scoped-snapshot" : "snapshot", rows:0, messages:0, ms:setup, longest:setup, clone:0};
+      const ids = edits ? previous.ids : new Set();
+      const index = project.documents.indexOf(doc);
+      // Only small journal deltas go in one message. A larger delta can still use the mirror,
+      // but each buffer must be posted in its own slice, just like a cold snapshot.
+      function* changes() {
+        if (edits.project) {
+          const {documents, library, ...fields} = project;
+          yield {type:"project", fields};
+        }
+        for (const k of edits.documents || []) yield* documentRows(project.documents[k], k, stats);
+        if (edits.outer) {
+          const {items, pcbDrawing, ...fields} = doc;
+          yield {type:"fields", index, fields};
+        }
+        if (check && (!sameCopper || edits.outer)) {
+          const {pours:regions,...fields} = drawing || {};
+          yield {type:"drawing",index,drawing:drawing ? fields : null,hasPours:!!regions,stamp:doc.sourcePourSignature};
+          // Refills replace changed regions. Send retained regions by their old position,
+          // preserving the identities used by the incremental copper checker. Undo can change
+          // the regions array in place, so positions come from its rows as last sent.
+          const held = new Map();
+          previous.pourRows?.forEach((row,i) => held.set(row,i));
+          if (regions) yield* batches("copper",regions.map(row => held.get(row) ?? row),index,stats);
+        }
+        const {change, append, insert} = edits;
+        if (insert) {
+          if (change.ids.size) yield {type:"remove", keys:[...change.ids]};
+          for (const row of insert) yield* batches("insert", [row], edits.at.get(row.id), stats);
+          yield {type:"count", length:edits.length};
+          return;
+        }
+        const added = new Set(append.map(row => row.id)), removed = [];
+        for (const id of change.ids) if (!added.has(id) && !change.items.has(id)) removed.push(id);
+        if (removed.length) yield {type:"remove", keys:removed};
+        for (const id of change.ids) {
+          const row = !added.has(id) && change.items.get(id);
+          if (row) yield* batches("replace", [row], null, stats);
+        }
+        yield* batches("append", append, null, stats);
+      }
+      const messages = edits ? changes() : snapshot(project, doc, defs, stats, ids);
+      // Invalidate a partial mirror until every message has been sent.
+      mirror = null;
+      const result = await ask({...command, incremental:!!edits, from:edits ? previous.seq : null,
+        variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength}, still, async id => {
+        let item;
+        do {
+          if (!still() || active?.id !== id) throw moved();
+          const start = performance.now();
+          do {
+            item = messages.next();
+            if (item.done) break;
+            const before = performance.now();
+            post(item.value);
+            stats.clone = Math.max(stats.clone, performance.now() - before);
+            stats.messages++;
+          } while (performance.now() - start < SLICE_MS);
+          const elapsed = performance.now() - start;
+          stats.ms += elapsed;
+          stats.longest = Math.max(stats.longest, elapsed);
+          if (!item.done) await defer();
+        } while (!item.done);
+        if (edits) {
+          for (const id of edits.change.ids) if (!edits.change.items.has(id)) ids.delete(id);
+          for (const row of edits.insert ?? edits.append) ids.add(row.id);
+        }
+        mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature};
+      });
+      return {...result, transport:{...stats, receive:result.receive}};
+    }
+    function accept({request}, doc, defs, project, journal) {
+      if (!mirror || mirror.doc !== doc || !worker) return;
+      worker.postMessage({type:"accept", id:request});
+      const versions = versionsFor(project, journal);
+      const version = versions.find(([d]) => d === doc)?.[1];
+      Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
+        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
+    }
+    const refill = (doc, defs, project, journal, known, failed, still) =>
+      send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});
+    const check = (doc, defs, project, journal, still, options) =>
+      send(doc,defs,project,journal,still,{type:"drc",...options});
+    return {refill, check, accept, cancel, close, idle};
+  }
+  async function check(doc, defs, project, still, {copy,keep,...options}, session) {
+    if (!globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
+    if (!still()) throw moved();
+    const client = session?.worker ?? create(() => WaffleWorkerPool.blobWorker(
+      '"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + WaffleDRCWorkerSource),copy,keep);
+    if (session) session.worker = client;
+    const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
+      [key,globalThis.WafflePref?.get?.(key,false) === true]));
+    try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});}
+    finally {if (!session) client.close();}
+  }
+  return Object.freeze({create,check});
+})();

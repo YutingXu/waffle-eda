@@ -11,8 +11,8 @@ const prepared = spawnSync(python, ["-B", path.join(__dirname, "../scripts/prepa
 if (prepared.error) throw prepared.error;
 if (prepared.status !== 0) process.exit(prepared.status ?? 1);
 
-require("../app/core/model.js");
-require("../app/library/parts.js");
+require("../app/kernel/model/model.js");
+require("../app/packages/library/parts.js");
 const {nativeRoundTrip}=require("./support/native-cad.cjs");
 const A = globalThis.Waffle;
 const fixturesAt = process.argv.indexOf("--fixtures");
@@ -140,8 +140,8 @@ async function main(){
   if(!process.exitCode) console.log(cases.length+" checks passed");
 }
 
-globalThis.CFB = require("../app/vendor/cfb.min.js");
-require("../app/formats/sch-import.js"); require("../app/formats/pcb-import.js"); require("../app/formats/io.js");
+globalThis.CFB = require("../app/shared/encoding-crypto/vendor/cfb.min.js");
+require("../app/packages/import-export-altium/sch-import.js"); require("../app/packages/import-export-altium/pcb-import.js"); require("../app/packages/import-export-altium/io.js");
 
 test("the file opener accepts Altium ASCII schematics and rejects unrelated documents", () => {
   const bytes = new TextEncoder().encode("|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0\r\n|RECORD=31\r\n|RECORD=27|LocationCount=2|X1=10|Y1=12|X2=20|Y2=12\r\n");
@@ -175,16 +175,18 @@ test("ASCII PCB copper retains dimensions, layer and assigned net", () => {
 
 test("Project History summarises Altium revisions with a net identifier scope", async () => {
   const vm = require("node:vm");
-  const workerDir = path.join(__dirname, "../app/workers");
+  const stack = [path.join(__dirname, "../app/packages/history-diff-merge")];
   const worker = vm.createContext({TextDecoder, TextEncoder, atob, btoa, crypto: crypto.webcrypto});
   worker.self = worker;
   worker.importScripts = (...names) => {
     for (const name of names) {
-      const filename = path.resolve(workerDir, name);
-      vm.runInContext(fs.readFileSync(filename, "utf8"), worker, {filename});
+      const filename = path.resolve(stack[stack.length - 1], name);
+      stack.push(path.dirname(filename));
+      try { vm.runInContext(fs.readFileSync(filename, "utf8"), worker, {filename}); }
+      finally { stack.pop(); }
     }
   };
-  worker.importScripts("diff-worker.js");
+  worker.importScripts("./diff-worker.js");
 
   function revision(wireEnd) {
     const manifest = "[Design]\r\nHierarchyMode=3\r\n[Document1]\r\nDocumentPath=Main.SchDoc\r\n";

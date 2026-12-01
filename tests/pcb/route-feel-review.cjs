@@ -1,5 +1,5 @@
 "use strict";
-// Review PoCs for app/pcb/route-feel.js. Each test states the behaviour an
+// Review PoCs for app/packages/pcb-routing/route-feel.js. Each test states the behaviour an
 // Altium user expects; the ones that fail today are the bugs the review ranks. Run:
 //   scripts/test-jsc.sh route-feel-review      (or: node tests/pcb/route-feel-review.cjs)
 const assert = require("node:assert/strict");
@@ -12,8 +12,8 @@ const rafQueue = [], micro = [];
 globalThis.requestAnimationFrame = cb => { rafQueue.push(cb); return rafQueue.length; };
 globalThis.queueMicrotask = cb => { micro.push(cb); };
 globalThis.setTimeout = (cb, ms) => { micro.push(cb); return 1; };
-require("../../app/core/model.js");
-require("../../app/pcb/route-feel.js");
+require("../../app/kernel/model/model.js");
+require("../../app/packages/pcb-routing/route-feel.js");
 const F = globalThis.WaffleRouteFeel;
 let failed = 0;
 const test = (name, run) => { try { run(); console.log("PASS " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n  " + (e && e.message || e)); } };

@@ -176,17 +176,17 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   assert.deepEqual(WaffleLazy.forAction("diff-compare-with", "schematic"), ["WaffleDiffView"]);
   assert.deepEqual(WaffleLazy.forAction("review-changes", "pcb"), ["WaffleGitPicker"]);
   const files = WaffleLazy.files();
-  for (const f of ["history/diff-model.js", "history/diff-view.js", "formats/diff-export.js"]) assert.ok(files.includes(f), f + " is registered lazily");
-  assert.ok(files.indexOf("history/diff.js") < files.indexOf("history/diff-model.js") && files.indexOf("history/diff-model.js") < files.indexOf("history/diff-view.js"), "the engine loads first");
+  for (const f of ["packages/history-diff-merge/diff-model.js", "packages/history-diff-merge/diff-view.js", "packages/history-diff-merge/diff-export.js"]) assert.ok(files.includes(f), f + " is registered lazily");
+  assert.ok(files.indexOf("packages/history-diff-merge/diff.js") < files.indexOf("packages/history-diff-merge/diff-model.js") && files.indexOf("packages/history-diff-merge/diff-model.js") < files.indexOf("packages/history-diff-merge/diff-view.js"), "the engine loads first");
   assert.ok(!fs.existsSync(path.join(APP, "diff-core.js")) && !files.includes("diff-core.js"), "one diff engine");
   // Signals compare as models in the page, the worker, MCP and VS Code alike (never as a raw project field in one of them).
-  assert.ok(files.indexOf("core/signals.js") >= 0 && files.indexOf("core/signals.js") < files.indexOf("history/diff.js"), "signals.js loads with the engine");
-  assert.match(fs.readFileSync(path.join(APP, "workers/diff-worker.js"), "utf8"), /importScripts\([^)]*"\.\.\/core\/signals\.js"[^)]*"\.\.\/history\/diff\.js"\)/, "the worker compares signals too");
-  assert.match(fs.readFileSync(path.join(__dirname, "../../mcp/commands.py"), "utf8"), /"diff": _mod\("history\/diff",[^)]*"signals"\)/, "and MCP diff_designs");
+  assert.ok(files.indexOf("kernel/model/signals.js") >= 0 && files.indexOf("kernel/model/signals.js") < files.indexOf("packages/history-diff-merge/diff.js"), "signals.js loads with the engine");
+  assert.match(fs.readFileSync(path.join(APP, "packages/history-diff-merge/diff-worker.js"), "utf8"), /importScripts\([^)]*"\.\.\/\.\.\/kernel\/model\/signals\.js"[^)]*"\.\/diff\.js"\)/, "the worker compares signals too");
+  assert.match(fs.readFileSync(path.join(__dirname, "../../mcp/commands.py"), "utf8"), /"diff": _mod\("packages\/history-diff-merge\/diff",[^)]*"signals"\)/, "and MCP diff_designs");
   assert.equal(typeof WaffleDiff.warm, "function", "the view warms the worker while it paints");
   assert.equal(WaffleDiff.warm(base, P1), false, "small designs compare in slices: no worker");
   const html = fs.readFileSync(path.join(APP, "index.html"), "utf8");
-  assert.ok(!/<script src="(?:history\/diff-(?:model|view)|formats\/diff-export)\.js">/.test(html), "no diff code loads at startup");
+  assert.ok(!/<script src="packages\/history-diff-merge\/diff-(?:model|view|export)\.js">/.test(html), "no diff code loads at startup");
   assert.ok(html.includes('data-action="diff-compare"'), "Project › Compare…");
   console.log("diff-ui: ok");
 })().catch(e => { console.error(e); throw e; });

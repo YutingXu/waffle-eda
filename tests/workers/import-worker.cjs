@@ -18,15 +18,17 @@ if (!isMainThread) {
   const port = moveMessagePortToContext(parentPort, w);
   w.self = w;
   w.postMessage = (message, transfers) => port.postMessage(message, transfers);
+  // A browser resolves importScripts() against the folder of the worker entry; the import worker's unless told.
+  const folder = workerData.folder ?? path.dirname(worker);
   w.importScripts = (...files) => files.forEach(f => {
-    const file = path.resolve(path.dirname(worker), f);
+    const file = path.resolve(folder, f);
     vm.runInContext(fs.readFileSync(file, "utf8"), w, {filename: file});
   });
   port.onmessage = event => w.onmessage(event);
   port.start();
   vm.runInContext(workerData.source ?? fileText("import-worker.js"),w,{filename:"import-worker.js"});
 } else {
-  globalThis.CFB = require("../../app/vendor/cfb.min.js");
+  globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for(const module of ["model","design-query-record","signals","source-file","altium-ids","altium-rules","pcb-pours","pcb-import","sch-import","pcb-patch","sch-patch","source-copy","io","translator-table","translator-registry","panel","import-sidecars"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 
   const workers = [];

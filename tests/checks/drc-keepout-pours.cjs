@@ -6,10 +6,10 @@ const assert = require("node:assert/strict");
 const {resolve} = require("node:path");
 const root = resolve(__dirname, "../..");
 const {appFile} = require(resolve(root, "tests/support/app-source-paths.cjs"));
-for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc", "checks", "drc-online", "drc-view", "checks/problem-marks",
+for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc", "checks", "drc-online", "drc-view", "shell/problems-diagnostics/problem-marks",
   "drc-markers", "drc-certs", "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours",
-  "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "pcb/mask-openings", "pcb/resolved-geometry-curves",
-  "pcb/geometry-material", "pcb/resolved-geometry", "parts", "drc-pours"])
+  "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
+  "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours"])
   require(appFile(m + ".js"));
 require(resolve(root, "tests/pcb/dense-board.js"));
 const P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, V = WaffleDRCView;

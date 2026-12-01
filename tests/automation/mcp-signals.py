@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP signals tool (app/editor/signals-panel.js headless) on a native signal project.
+"""MCP signals tool (app/packages/editor-tools/signals-panel.js headless) on a native signal project.
 
 Read actions (list, get, suggest, legacy) and edits (declare by nets and by legs, update, flip, tag, split, merge,
 remove, accept, decline) through the server, written with --allow-write; the rules tool's set_net_class and the

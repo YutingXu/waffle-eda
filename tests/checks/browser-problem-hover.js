@@ -1,5 +1,5 @@
 "use strict";
-// Problem hover card (app/checks/problem-hover.js): resting the pointer on an ERC marker on a sheet, and on a
+// Problem hover card (app/shell/problems-diagnostics/problem-hover.js): resting the pointer on an ERC marker on a sheet, and on a
 // DRC marker and a Design Insight on a board, shows a small card beside the marker that says what it is
 // (title, one line, the objects; every problem of a stacked marker). It never covers the marker or its
 // objects, never takes the focus, never shows during a drag or another tool, and closes on pointer
