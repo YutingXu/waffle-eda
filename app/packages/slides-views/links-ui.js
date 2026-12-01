@@ -77,8 +77,11 @@ globalThis.WaffleLinksUI = (() => {
     });
     section = details;
     // Two inspector mutations can each start a placement before the first lands: the newest wins.
-    inspector.querySelector(":scope > .intel-links")?.remove();
+    // Focus inside the section it replaces (the cold-start stand-in) moves to this one's summary.
+    const stale = inspector.querySelector(":scope > .intel-links"), focused = !!stale?.contains(G.document.activeElement);
+    stale?.remove();
     inspector.append(details);
+    if (focused) summary.focus({preventScroll:true});
     if (details.open) await populate();
   }
   async function linkRow(record, {showSource = false} = {}) {

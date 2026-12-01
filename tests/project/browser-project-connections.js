@@ -191,6 +191,42 @@ module.exports = async function projectConnections(browser) {
       await cold.evaluate(() => WaffleNavHost.act("undo"));
       assert.deepEqual(await scopeState(), ["automatic","global",0,0]);
     } finally {await cold.close();}
+    // Enter on the stand-in's summary loads Links; focus moves to the real section's summary, so a
+    // second Enter collapses it.
+    const keyed = await fresh();
+    try {
+      // Properties rebuilds and the canvas takes focus as the start page closes; wait for that first.
+      await keyed.waitForFunction(() => document.activeElement?.id === "canvas");
+      const summary = keyed.locator("#inspector .intel-links > summary");
+      await summary.waitFor();
+      await keyed.evaluate(() => { window.linksStandIn = document.querySelector("#inspector .intel-links"); });
+      await summary.focus();
+      await keyed.keyboard.press("Enter");
+      await keyed.waitForFunction(() => {
+        const section = document.querySelector("#inspector .intel-links");
+        return !!section && section !== window.linksStandIn && section.open && !section.querySelector("[aria-busy]");
+      });
+      assert.ok(await keyed.evaluate(() => document.activeElement === document.querySelector("#inspector .intel-links > summary")),
+        "focus stays on the Links summary when the stand-in is replaced");
+      await keyed.keyboard.press("Enter");
+      assert.equal(await keyed.evaluate(() => document.querySelector("#inspector .intel-links").open), false);
+    } finally {await keyed.close();}
+    // Collapsing the stand-in before the Links stack arrives leaves it collapsed and not busy.
+    const raced = await fresh();
+    try {
+      await raced.waitForFunction(() => document.activeElement?.id === "canvas");
+      await raced.locator("#inspector .intel-links").waitFor();
+      assert.deepEqual(await raced.evaluate(async () => {
+        const standIn = document.querySelector("#inspector .intel-links"), cold = !globalThis.WaffleLinksUI;
+        // This listener runs after the stand-in's own, in the same task, before links-ui can load.
+        standIn.addEventListener("toggle", () => { standIn.open = false; }, {once:true});
+        standIn.open = true;
+        await WaffleIntelUI.view("links");
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const section = document.querySelector("#inspector .intel-links");
+        return {cold, open:section.open, busy:!!section.querySelector("[aria-busy]")};
+      }), {cold:true, open:false, busy:false});
+    } finally {await raced.close();}
     const imported = await fresh();
     let workingCopy, sheetId;
     try {

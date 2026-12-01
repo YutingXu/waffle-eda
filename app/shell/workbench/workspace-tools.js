@@ -332,7 +332,9 @@ globalThis.WaffleIntelUI = (() => {
         if (!details.open) return;
         body.setAttribute("aria-busy", "true");
         view("links").then(ui => {
-          if (details.isConnected) ui.inspect(inspector, {open:true});
+          body.removeAttribute("aria-busy");
+          // Collapsed again while loading: the stand-in stays, and the next expand mounts the section.
+          if (details.isConnected && details.open) ui.inspect(inspector, {open:true});
         }).catch(error => {
           body.removeAttribute("aria-busy");
           G.console?.warn?.(error);
