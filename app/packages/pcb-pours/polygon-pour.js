@@ -7778,9 +7778,23 @@ globalThis.WafflePolygonPour=(()=>{
     const orderRow=number("pourIndex","Pour order","");
     const pourOverRow=choice("pourOverSameNet","Pour over",[["true","All same-net objects"],["false","Don't pour over same net"]]);
     const deadCopperRow=check("removeDeadCopper","Remove dead copper");
+    // Internal plane (powerPlane), on an inner layer only: antipads and thermals start at the drill.
+    // A plane with reliefs of its own (pad, via; Altium's) uses them at 45°, so the relief rows show
+    // and edit those and the angle row hides; without them it uses the rows' pour reliefs.
+    const planeRow=check("powerPlane","Internal plane"),RELIEF={reliefEntries:"entries",reliefConductorWidth:"width",reliefAirGap:"airGap"};
+    const planeGroup=S.powerPlane?.pad||S.powerPlane?.via||null,inner=()=>/^Inner /.test(fields.get("layer").input.value);
+    let planeShown=false;
+    const syncPlane=()=>{
+      planeRow.hidden=!inner();
+      const show=!!planeGroup&&inner()&&fields.get("powerPlane").input.checked;
+      if(show!==planeShown)for(const [k,g] of Object.entries(RELIEF)){const f=fields.get(k),v=show?planeGroup[g]:S[k];f.input.value=f.kind==="length"?fmt(v):String(v);}
+      planeShown=show;angleRow.hidden=show;
+    };
     const padStyleRow=choice("connectStyle","Pads",[["auto","Auto (smart)"],["relief","Relief Connect"],["direct","Direct Connect"],["none","No Connect"]]);
     const viaStyleRow=choice("viaConnectStyle","Vias",[["auto","Auto (smart)"],["direct","Direct Connect"],["relief","Relief Connect"],["none","No Connect"]]);
-    fields.get("layer").input.addEventListener("change",()=>{const v=fields.get("layer").input.value;setLayerSwatch(v);layerLabel.textContent=appearance()?.name?.(v)||v;refresh();});
+    const angleRow=segChoice("reliefAngle","Angle",[[90,"90°"],[45,"45°"]],refresh);
+    fields.get("layer").input.addEventListener("change",()=>{const v=fields.get("layer").input.value;setLayerSwatch(v);layerLabel.textContent=appearance()?.name?.(v)||v;syncPlane();refresh();});
+    fields.get("powerPlane").input.addEventListener("change",()=>{syncPlane();refresh();});
     fields.get("net").input.addEventListener("change",()=>{const v=fields.get("net").input.value;netBadge.textContent=v||"No Net";if(v)netBadge.dataset.tone="accent";else delete netBadge.dataset.tone;refresh();});
     fields.get("pourIndex").input.addEventListener("input",()=>{orderSub.textContent="Order #"+(fields.get("pourIndex").input.value.trim()||"0");});
     for(const k of ["pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle"])fields.get(k).input.addEventListener("change",refresh);
@@ -7791,7 +7805,7 @@ globalThis.WafflePolygonPour=(()=>{
           el("div",{class:"pp-preview-wrap"},preview,status),
           section("Properties",
             el("label",{class:"ui-prop-row pp-field"},el("span",{text:"Name"}),name),
-            layerRow,netRow,orderRow),
+            layerRow,planeRow,netRow,orderRow),
           section("Net Options",
             pourOverRow,
             deadCopperRow)),
@@ -7803,10 +7817,10 @@ globalThis.WafflePolygonPour=(()=>{
             hatchRows),
           section("Thermal Relief & Connections",
             pair(padStyleRow,viaStyleRow),
-            pair(segChoice("reliefEntries","Spokes",[[2,"2"],[4,"4"]],refresh),segChoice("reliefAngle","Angle",[[90,"90°"],[45,"45°"]],refresh)),
+            pair(segChoice("reliefEntries","Spokes",[[2,"2"],[4,"4"]],refresh),angleRow),
             pair(length("reliefConductorWidth","Spoke width"),length("reliefAirGap","Air gap")))),
         connectView));
-    syncFillMode();
+    syncFillMode();syncPlane();
     fields.get("pourOverSameNet").input.value=String(!!S.pourOverSameNet);
     function read(){
       const out={name:name.value.trim()};
@@ -7823,6 +7837,18 @@ globalThis.WafflePolygonPour=(()=>{
           out[key]=v;
         }
       }
+      // A plane keeps what it had (source plane, reliefs); relief rows that show its own reliefs and
+      // were changed set them for pads and vias, and the pour's reliefs stay as they were.
+      if(out.powerPlane&&inner()){
+        const plane={...S.powerPlane};
+        if(planeShown){
+          const g={};for(const [k,n] of Object.entries(RELIEF)){g[n]=out[k];out[k]=S[k];}
+          out.reliefAngle=S.reliefAngle;
+          if(Object.entries(g).some(([n,v])=>n==="entries"?v!==planeGroup.entries:Math.abs(v-parse(fmt(planeGroup[n])))>1e-9))
+            for(const k of ["pad","via"])plane[k]={expansion:(plane[k]||planeGroup).expansion||0,...g};
+        }
+        out.powerPlane=plane;
+      }else out.powerPlane=undefined;
       if(out.reliefConductorWidth<=0&&out.connectStyle==="relief")throw Error("Spoke width must be greater than zero.");
       if(out.arcApproximation<=0)throw Error("Arc approx. must be greater than zero.");
       if(out.clearance===null)out.clearance=undefined;
@@ -7837,6 +7863,7 @@ globalThis.WafflePolygonPour=(()=>{
       const p={...base,...values};if(values.clearance===undefined)delete p.clearance;
       if(values.connectOverrides===undefined)delete p.connectOverrides;
       if(values.neckWidth===undefined)delete p.neckWidth;
+      if(values.powerPlane===undefined)delete p.powerPlane;
       if(!values.name)delete p.name;
       return p;
     }
