@@ -2810,6 +2810,11 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         out5 = self.tool("set_board_outline", {"corners": [{"style": "radius", "size": 3}], "mode": "write"})
         self.assertEqual(len(out5["corners"]["applied"]), 5)
         self.assertIn("already smooth", self.tool("set_board_outline", {"corners": [{"style": "radius", "size": 1}], "mode": "write"}, error=True))
+        # Vertex indices in one list all name the outline as given: vertices 0 and 2 of a rectangle are opposite corners.
+        self.tool("set_board_outline", {"rect": [0, 0, 50, 40], "mode": "write"})
+        out6 = self.tool("set_board_outline", {"corners": [{"style": "chamfer", "size": 2, "vertex": 0}, {"style": "chamfer", "size": 2, "vertex": 2}], "mode": "write"})
+        (x0, y0), (x2, y2) = [c["at"] for c in out6["corners"]["applied"]]
+        self.assertEqual((abs(x2 - x0), abs(y2 - y0)), (50, 40))
         # Reject unclosed contour ring and cutout outside outer bounds.
         self.assertIn("closed ring", self.tool("set_board_outline", {
             "contour": [{"kind": "line", "a": [0, 0], "b": [10, 0]}, {"kind": "line", "a": [10, 0], "b": [10, 10]}],

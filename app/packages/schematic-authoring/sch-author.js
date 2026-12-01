@@ -356,14 +356,14 @@ globalThis.WaffleSchAuthor = (() => {
     return {document_id: doc.id, points: doc.outline, width: round(b[2] - b[0]), height: round(b[3] - b[1]),
       cutouts: doc.boardShape?.cutouts?.length || 0, ...(replaced ? {replaced} : {}), ...(corners ? {corners} : {})};
   }
-  // Corner fillets and chamfers (WaffleBoardShapeEditing.roundCorners): each request {style, size} names
+  // Corner fillets and chamfers (WaffleBoardShapeEditing.roundCornersEach): each request {style, size} names
   // one corner by its point (at) or contour (-1 outline, else cutout index) and vertex index, a whole
-  // contour, or every corner. Reports what was cut and why the rest was not.
+  // contour, or every corner, all of the shape as given. Reports what was cut and why the rest was not.
   function roundBoardCorners(shape, list) {
     const BS = globalThis.WaffleBoardShapeEditing;
-    if (!BS?.roundCorners) fail("Board shape editing (board-shape-editing.js) is not loaded.");
+    if (!BS?.roundCornersEach) fail("Board shape editing (board-shape-editing.js) is not loaded.");
     if (!Array.isArray(list) || !list.length) fail("corners must be a non-empty list of {style, size, at | contour | vertex}.");
-    const out = {applied: [], skipped: []}, contours = s => [s.contour, ...(s.cutouts || [])];
+    const contours = s => [s.contour, ...(s.cutouts || [])];
     const cornerAt = (p, n) => {
       if (!Array.isArray(p) || p.length !== 2 || !num(p[0]) || !num(p[1])) fail("corners[" + n + "].at is [x, y] in mm.");
       for (const [ci, contour] of contours(shape).entries()) {
@@ -372,17 +372,15 @@ globalThis.WaffleSchAuthor = (() => {
       }
       return fail("corners[" + n + "]: no board corner is within 0.01 mm of [" + p.join(", ") + "].");
     };
-    for (const [n, c] of list.entries()) {
+    const items = list.map((c, n) => {
       if (!c || typeof c !== "object") fail("corners[" + n + "] must be an object.");
-      const ref = c.at != null ? cornerAt(c.at, n) : c.vertex != null ? {contour: c.contour ?? -1, index: c.vertex} : c.contour != null ? {contour: c.contour} : "all";
-      const before = shape, r = BS.roundCorners(shape, ref, {style: c.style, size: c.size});
-      const at = x => BS.head(contours(before)[x.contour + 1][x.index]).map(round);
-      out.applied.push(...r.applied.map(x => ({...x, at: at(x)})));
-      out.skipped.push(...r.skipped.map(x => ({...x.ref, at: at(x.ref), reason: x.reason})));
-      shape = r.shape;
-    }
-    if (!out.applied.length && out.skipped.some(x => !/sharp/i.test(x.reason))) fail("No corner was cut: " + out.skipped[0].reason);
-    return {shape, corners: out};
+      return {style: c.style, size: c.size, ref: c.at != null ? cornerAt(c.at, n) : c.vertex != null ? {contour: c.contour ?? -1, index: c.vertex} : c.contour != null ? {contour: c.contour} : "all"};
+    });
+    const r = BS.roundCornersEach(shape, items), at = x => BS.head(contours(shape)[x.contour + 1][x.index]).map(round);
+    const out = {applied: r.applied.map(x => ({...x, at: at(x)})), skipped: r.skipped.map(x => ({...x.ref, at: at(x.ref), reason: x.reason})),
+      ...(r.reduced.length ? {reduced: r.reduced.map(x => ({...x.ref, at: at(x.ref), size: x.size, reason: x.reason}))} : {})};
+    if (!out.applied.length && out.skipped.some(x => !/sharp/i.test(x.reason))) fail("No corner was cut: " + out.skipped.find(x => !/sharp/i.test(x.reason)).reason);
+    return {shape: r.shape, corners: out};
   }
   function findPart(doc, ref) {
     const list = doc.items.filter(i => i.kind === "part" && (i.id === ref || up(i.ref) === up(ref)));

@@ -242,6 +242,42 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));
   assert.deepEqual(S.analyze(S.resize(rr,{corners:{all}})).corners.tr,all);
   close(S.area(S.resize(L,{corners:{all:{style:"chamfer",size:2}}})),1192,1e-9,"L chamfered through resize");
   close(S.area(S.resize(L,{width:80,corners:[{ref:"all",style:"chamfer",size:2}]})),2400-8,1e-9,"scaled first, then chamfered");
+  // The result stays simple: a fillet that would cross the far wall of a 1 mm channel, or run through a cutout, or leave
+  // a cutout outside the board, is made as large as still fits (reduced) and the shape never crosses itself.
+  const bent=S.normalize(S.fromPolygon([[0,0],[40,0],[40,-40],[0,-40],[0,-11],[29,-11],[29,-30],[30,-30],[30,-10],[0,-10]]));
+  const vk=(s,p,ci=-1)=>[s.contour,...s.cutouts][ci+1].findIndex(g=>Math.hypot(S.head(g)[0]-p[0],S.head(g)[1]-p[1])<1e-9);
+  assert.equal(S.crossingProblem(bent),null);assert.deepEqual(S.misplacedCutouts(bent),[]);
+  const bow={version:1,contour:S.fromPolygon([[0,0],[10,-10],[10,0],[0,-10]]).contour,cutouts:[]};
+  assert.match(S.crossingProblem(bow),/outline would cross or touch itself/);
+  for(const [name,shape,p] of [["channel",bent,[30,-10]],["cutout",S.addCutout(L,S.fromPolygon([[36,-1],[38.5,-1],[38.5,-3],[36,-3]]).contour),[40,0]],
+    ["island",S.addCutout(L,S.fromPolygon([[39.2,-.5],[39.5,-.5],[39.5,-.8],[39.2,-.8]]).contour),[40,0]]]){
+    const k=vk(shape,p),one=S.roundCorners(shape,{contour:-1,index:k},{style:"radius",size:8});
+    assert.deepEqual(one.applied,[{contour:-1,index:k}],name);assert.equal(one.reduced.length,1,name);
+    assert.ok(one.reduced[0].size<8&&one.reduced[0].size>.05&&/cross|cutout/.test(one.reduced[0].reason),name+": "+JSON.stringify(one.reduced));
+    assert.equal(S.crossingProblem(one.shape),null,name);assert.deepEqual(S.misplacedCutouts(one.shape),[],name);
+    const all=S.roundCorners(shape,"all",{style:"radius",size:8});assert.equal(S.crossingProblem(all.shape),null,name+" all");assert.deepEqual(S.misplacedCutouts(all.shape),[],name+" all");
+    assert.doesNotThrow(()=>S.roundCorner(shape,{contour:-1,index:k},{style:"chamfer",size:8}),name);
+  }
+  // Refs name the shape as given, also in a list; roundCornersEach applies requests in order against the given vertices.
+  const pair=S.roundCorners(L,[{contour:-1,index:0},{contour:-1,index:2}],{style:"chamfer",size:2});
+  assert.deepEqual(pair.applied,[{contour:-1,index:0},{contour:-1,index:2}]);
+  for(const i of [0,2]){const p=S.head(L.contour[i]);assert.ok(!pair.shape.contour.some(g=>Math.hypot(S.head(g)[0]-p[0],S.head(g)[1]-p[1])<1e-9),"vertex "+i+" is cut");}
+  const each=S.roundCornersEach(L,[{ref:{contour:-1,index:0},style:"chamfer",size:2},{ref:{contour:-1,index:2},style:"radius",size:2},{ref:{contour:-1,index:0},style:"radius",size:1}]);
+  assert.deepEqual(each.applied,[{contour:-1,index:0},{contour:-1,index:2}]);assert.match(each.skipped[0].reason,/earlier request/);
+  assert.equal(each.shape.contour.filter(g=>g.kind==="arc").length,1);
+  for(const i of [0,2]){const p=S.head(L.contour[i]);assert.ok(!each.shape.contour.some(g=>Math.hypot(S.head(g)[0]-p[0],S.head(g)[1]-p[1])<1e-9),"request "+i+" cut its own vertex");}
+  // resize keeps cutout corners: by contour and with all.
+  const byHole=S.resize(holed,{corners:[{ref:{contour:0},style:"radius",size:1}]});
+  assert.equal(byHole.cutouts[0].filter(g=>g.kind==="arc").length,4);close(S.area(byHole),S.area(holed)+4*(1-Math.PI/4),1e-9,"resize cuts the cutout");
+  const allHole=S.resize(holed,{corners:{all:{style:"radius",size:1}}});
+  assert.equal(allHole.cutouts[0].filter(g=>g.kind==="arc").length,4);assert.equal(allHole.contour.filter(g=>g.kind==="arc").length,6);
+  const rectHole=S.resize(S.addCutout(S.rect({x:0,y:0,width:30,height:20}),S.fromPolygon([[5,-5],[10,-5],[10,-10],[5,-10]]).contour),{corners:{all:{style:"radius",size:1}}});
+  assert.equal(rectHole.cutouts[0].filter(g=>g.kind==="arc").length,4,"a rectangle's all reaches its cutouts");
+  // A duplicate point does not block the real corner.
+  const dup={version:1,contour:[S.line([0,0],[40,0]),S.line([40,0],[40,0]),S.line([40,0],[40,-20]),S.line([40,-20],[0,-20]),S.line([0,-20],[0,0])],cutouts:[]};
+  const dr=S.roundCorners(dup,"all",{style:"radius",size:3});
+  assert.equal(dr.applied.length,4);assert.deepEqual(dr.skipped,[]);close(S.area(dr.shape),800-4*(1-Math.PI/4)*9,1e-9,"duplicate point");
+  assert.equal(dr.shape.contour.length,8);
   // The shared corner math: a 90 degree corner, fillet radius 1.
   const q=S.cornerCut([0,0],[10,0],[10,-10],1);
   assert.deepEqual([q.T1,q.T2,q.C].map(p=>p.map(v=>+v.toFixed(9))),[[9,0],[10,-1],[9,-1]]);assert.equal(q.r,1);

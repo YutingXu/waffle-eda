@@ -4,7 +4,7 @@ globalThis.WaffleBoardShapeEditing = (() => {
   const geometry = globalThis.WaffleBoardShape;
   const {TOL, CORNERS, roundPoint: P, roundScalar: r6, pointAt: at, contourBounds, head,
     sweep, rect, circle:circleShape, contourLength, signedArea, bounds, scale, translate, arc, line, ends, tail,
-    fromBulge, bulgeOf, angleOf, within, splitArc, arcThrough, orient, dedupe, polyArea, flattenContour, cornerCut} = geometry;
+    fromBulge, bulgeOf, angleOf, within, splitArc, arcThrough, orient, dedupe, polyArea, flattenContour, cornerCut, segLength, crossingProblem, misplacedCutouts} = geometry;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const D2R = Math.PI / 180;
 
@@ -41,20 +41,23 @@ globalThis.WaffleBoardShapeEditing = (() => {
     const params = analyze(shape);
     let out;
     const all = o.corners?.all;
-    if (params && !Array.isArray(o.corners)) out = rect({...params, x: ll[0], y: ll[1], width, height, corners: all ? {bl: all, br: all, tr: all, tl: all} : o.corners || params.corners});
-    else {
-      const list = Array.isArray(o.corners) ? o.corners : all ? [{ref: "all", ...all}] : [];
+    let list = [];
+    if (params && !Array.isArray(o.corners)) {
+      out = rect({...params, x: ll[0], y: ll[1], width, height, corners: all ? {bl: all, br: all, tr: all, tl: all} : o.corners || params.corners});
+      if (all) list = (shape.cutouts || []).map((_, i) => ({ref: {contour: i}, ...all}));
+    } else {
+      list = Array.isArray(o.corners) ? o.corners : all ? [{ref: "all", ...all}] : [];
       if (!list.length && o.corners && Object.values(o.corners).some(c => c && c.style !== "sharp")) throw Error("Corner names bl, br, tr and tl apply to rectangular boards only; give vertex references or all.");
       out = params ? rect({...params, x: ll[0], y: ll[1], width, height}) : scale(shape, width / w, height / h, ll);
-      for (const c of list) {
-        const r = roundCorners(out, c.ref ?? "all", c);
-        if (!r.applied.length && r.skipped.length && c.style !== "sharp") throw Error(r.skipped[0].reason);
-        out = r.shape;
-      }
     }
     // Unscaled cutouts keep their material islands; translate moves both.
     out = {...out, cutouts: shape.cutouts || []};
     if (shape.cutoutRegions) out.cutoutRegions = shape.cutoutRegions; else delete out.cutoutRegions;
+    if (list.length) {
+      const r = roundCornersEach(out, list);
+      if (!(params && all) && !r.applied.length && r.skipped.some(s => !/sharp/.test(s.reason))) throw Error(r.skipped.find(s => !/sharp/.test(s.reason)).reason);
+      out = r.shape;
+    }
     out = translate(out, x - ll[0], y - ll[1]);
     return {...out, source: shape.source || "vertices"};
   }
@@ -143,18 +146,19 @@ globalThis.WaffleBoardShapeEditing = (() => {
     return withContour(shape, ref, c);
   }
   // Round or chamfer corners of any contour. refs: "all" (every contour), one
-  // ref or a list; a ref without an index means every vertex of that contour.
-  // spec: {style: "radius" | "chamfer" | "sharp", size}. Only corners where two
-  // lines meet are cut, concave ones too. Neighbours never overlap: on a shared
-  // edge each takes at most half, or what the other leaves. A line meeting an arc
-  // tangentially is already smooth; any other corner on an arc is refused.
-  // "sharp" cannot undo a cut (the shape keeps no history), so it changes nothing.
-  // Returns {shape, applied:[ref], skipped:[{ref, reason}]}.
-  function roundCorners(shape, refs, spec = {}) {
-    const style = spec.style || "sharp", size = +spec.size;
-    if (!["radius", "chamfer", "sharp"].includes(style)) throw Error("Corner style is radius, chamfer or sharp.");
-    if (style !== "sharp" && !(size > 0 && size < 1e6)) throw Error("Give the corner size in mm, above zero.");
-    const want = new Map(), applied = [], skipped = [];
+  // ref or a list, all naming vertices of the shape as given; a ref without an
+  // index means every vertex of that contour. spec: {style: "radius" | "chamfer" |
+  // "sharp", size}. Only corners where two lines meet are cut, concave ones too;
+  // zero-length segments are dropped first (a ref on one names the next vertex).
+  // Neighbours never overlap: on a shared edge each takes at most half, or what
+  // the other leaves. A line meeting an arc tangentially is already smooth; any
+  // other corner on an arc is refused. Corners are cut one at a time and the shape
+  // must stay simple (crossingProblem, misplacedCutouts): a cut that would break it
+  // is made as large as still fits (listed in reduced) or skipped. "sharp" cannot
+  // undo a cut (the shape keeps no history), so it changes nothing.
+  // Returns {shape, applied:[ref], skipped:[{ref, reason}], reduced:[{ref, size, reason}]}.
+  function cornerRefs(shape, refs) {
+    const want = new Map();
     const list = refs === "all" ? [shape.contour, ...(shape.cutouts || [])].map((_, i) => ({contour: i - 1})) : Array.isArray(refs) ? refs : [refs];
     for (const r of list) {
       const ci = r?.contour == null || r.contour < 0 ? -1 : r.contour, n = contourAt(shape, {contour: ci}).length;
@@ -162,12 +166,23 @@ globalThis.WaffleBoardShapeEditing = (() => {
       if (!want.has(ci)) want.set(ci, new Set());
       for (let k = 0; k < n; k++) if (r?.index == null || r.index === k) want.get(ci).add(k);
     }
+    return want;
+  }
+  function roundCorners(shape, refs, spec = {}) {
+    const style = spec.style || "sharp", size = +spec.size;
+    if (!["radius", "chamfer", "sharp"].includes(style)) throw Error("Corner style is radius, chamfer or sharp.");
+    if (style !== "sharp" && !(size > 0 && size < 1e6)) throw Error("Give the corner size in mm, above zero.");
+    const want = cornerRefs(shape, refs), applied = [], skipped = [], reduced = [];
     const dir = (g, end) => { if (g.kind === "line") { const l = dist(g.a, g.b) || 1; return [(g.b[0] - g.a[0]) / l, (g.b[1] - g.a[1]) / l]; } const a = (end ? g.end : g.start) * D2R, s = g.ccw ? 1 : -1; return [-s * Math.sin(a), -s * Math.cos(a)]; };
+    const misplaced = new Set(misplacedCutouts(shape));
     let out = shape;
     for (const [ci, set] of want) {
-      const c = contourAt(shape, {contour: ci}), n = c.length, wanted = new Map(), cuts = new Map();
-      const skip = (k, reason) => skipped.push({ref: {contour: ci, index: k}, reason});
-      for (const k of [...set].sort((x, y) => x - y)) {
+      // Without zero-length segments; idx maps a clean index back to the shape's.
+      const given = contourAt(shape, {contour: ci}), idx = [], c = [];
+      given.forEach((g, k) => { if (segLength(g) > 1e-9) { idx.push(k); c.push(g); } });
+      const n = c.length, wanted = new Map(), cuts = new Map(), clean = k => { for (let j = 0; j < given.length; j++) { const i = idx.indexOf((k + j) % given.length); if (i >= 0) return i; } return -1; };
+      const ref = k => ({contour: ci, index: idx[k]}), skip = (k, reason) => skipped.push({ref: ref(k), reason});
+      for (const k of [...new Set([...set].map(clean))].filter(k => k >= 0).sort((x, y) => x - y)) {
         const g0 = c[(k - 1 + n) % n], g1 = c[k];
         if (style === "sharp") { skip(k, "A sharp corner is left as it is; a cut corner cannot be restored."); continue; }
         if (g0.kind !== "line" || g1.kind !== "line" || n < 3) {
@@ -180,24 +195,62 @@ globalThis.WaffleBoardShapeEditing = (() => {
       }
       // Each corner's room on an edge: all of it, or what the neighbour leaves (at least half).
       const room = (L, j) => wanted.has(j) ? L - Math.min(wanted.get(j), L / 2) : L;
+      const limit = k => Math.min(room(dist(c[(k - 1 + n) % n].a, c[k].a), (k - 1 + n) % n), room(dist(c[k].a, c[k].b), (k + 1) % n));
+      const cutAt = (k, s) => { const g = cornerCut(c[(k - 1 + n) % n].a, c[k].a, c[k].b, s, {style, limit: limit(k)}); return g && g.t > 1e-6 ? {...g, seg: g.style === "chamfer" ? line(g.T1, g.T2) : arc(g.C, g.r, g.start, g.end, g.ccw)} : null; };
+      const build = cut => {
+        const next = [];
+        for (let i = 0; i < n; i++) {
+          const g = c[i], s = cut.get(i), e = cut.get((i + 1) % n);
+          if (s) next.push(s.seg);
+          if (g.kind !== "line") { next.push(g); continue; }
+          const a = s ? s.T2 : g.a, b = e ? e.T1 : g.b;
+          if (dist(a, b) > 1e-6) next.push(line(a, b));
+        }
+        return next;
+      };
+      // One corner at a time against the shape cut so far; the shape must stay simple.
+      const problem = (k, g) => {
+        const t = withContour(out, {contour: ci}, build(new Map(cuts).set(k, g)));
+        return crossingProblem(t, [g.seg]) || (misplacedCutouts(t).some(i => !misplaced.has(i)) ? "A cutout would end up outside the board or inside another cutout." : null);
+      };
       for (const k of wanted.keys()) {
-        const g0 = c[(k - 1 + n) % n], g1 = c[k];
-        const g = cornerCut(g0.a, g1.a, g1.b, size, {style, limit: Math.min(room(dist(g0.a, g0.b), (k - 1 + n) % n), room(dist(g1.a, g1.b), (k + 1) % n))});
-        if (g && g.t > 1e-6) cuts.set(k, g); else skip(k, "There is no room on the edges for this corner.");
+        const g = cutAt(k, size), why = g ? problem(k, g) : "There is no room on the edges for this corner.";
+        if (!why) { cuts.set(k, g); continue; }
+        if (!g) { skip(k, why); continue; }
+        // As large as still fits.
+        let lo = 0, hi = size, best = null;
+        for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2, h = cutAt(k, m); if (h && !problem(k, h)) { lo = m; best = h; } else hi = m; }
+        if (best && lo >= Math.min(1e-3, size / 2)) { cuts.set(k, best); reduced.push({ref: ref(k), size: r6(lo), reason: why}); }
+        else skip(k, why);
       }
       if (!cuts.size) continue;
-      const next = [];
-      for (let i = 0; i < n; i++) {
-        const g = c[i], s = cuts.get(i), e = cuts.get((i + 1) % n);
-        if (s) next.push(s.style === "chamfer" ? line(s.T1, s.T2) : arc(s.C, s.r, s.start, s.end, s.ccw));
-        if (g.kind !== "line") { next.push(g); continue; }
-        const a = s ? s.T2 : g.a, b = e ? e.T1 : g.b;
-        if (dist(a, b) > 1e-6) next.push(line(a, b));
-      }
-      for (const k of cuts.keys()) applied.push({contour: ci, index: k});
-      out = withContour(out, {contour: ci}, next);
+      for (const k of cuts.keys()) applied.push(ref(k));
+      out = withContour(out, {contour: ci}, build(cuts));
     }
-    return {shape: out, applied, skipped};
+    return {shape: out, applied, skipped, reduced};
+  }
+  // Several requests [{ref, style, size}], every ref naming corners of the shape as
+  // given, applied in order; a corner an earlier request cut is skipped. Refs in the
+  // result are the given shape's.
+  function roundCornersEach(shape, items) {
+    const contours = s => [s.contour, ...(s.cutouts || [])], applied = [], skipped = [], reduced = [];
+    const plans = items.map(it => [...cornerRefs(shape, it.ref ?? "all")].flatMap(([ci, set]) => [...set].map(index => ({ref: {contour: ci, index}, p: head(contours(shape)[ci + 1][index])}))));
+    let out = shape;
+    items.forEach((it, n) => {
+      const back = new Map(), refs = [], key = x => x.contour + ":" + x.index;
+      for (const {ref, p} of plans[n]) {
+        const index = contours(out)[ref.contour + 1].findIndex(g => dist(head(g), p) < 1e-6);
+        if (index < 0) { skipped.push({ref, reason: "An earlier request already cut this corner."}); continue; }
+        refs.push({contour: ref.contour, index});
+        if (!back.has(key(refs.at(-1)))) back.set(key(refs.at(-1)), ref);
+      }
+      const r = roundCorners(out, refs, it), map = x => back.get(key(x)) || x;
+      applied.push(...r.applied.map(map));
+      skipped.push(...r.skipped.map(x => ({...x, ref: map(x.ref)})));
+      reduced.push(...r.reduced.map(x => ({...x, ref: map(x.ref)})));
+      out = r.shape;
+    });
+    return {shape: out, applied, skipped, reduced};
   }
   // One corner (ref {contour, index}); throws the reason when it cannot be cut.
   function roundCorner(shape, ref, spec) {
@@ -299,6 +352,6 @@ globalThis.WaffleBoardShapeEditing = (() => {
     return [o, offset(o, -Math.abs(width))];
   }
 
-  return Object.assign(geometry, { PRESETS, analyze, resize, wizard, holeItems, vertices, moveVertex, roundCorner, roundCorners,
+  return Object.assign(geometry, { PRESETS, analyze, resize, wizard, holeItems, vertices, moveVertex, roundCorner, roundCorners, roundCornersEach,
     insertVertex, deleteVertex, convertToArc, convertToLine, addCutout, removeCutout, offset, keepoutRing});
 })();
